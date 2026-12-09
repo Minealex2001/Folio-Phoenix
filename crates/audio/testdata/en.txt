@@ -1,0 +1,17 @@
+Good morning everyone, and thanks for joining the weekly sync for the Folio project.
+Today we have three topics: the status of the Rust migration, the second quarter budget, and the release date.
+I will start with the migration. We have finished 70 percent of the code and expect to be done by March 15.
+The main issue is transcription performance, because the previous application froze for several seconds at a time.
+Sarah Mitchell suggests using the Whisper small model with five bit quantization to reduce memory usage.
+I agree, but first we need to measure latency with real meeting audio.
+Second topic, the budget. We were allocated $48,000 and so far we have spent $31,500.
+Daniel Okafor says the cloud storage service will cost around $1,200 per month.
+That would leave us with no margin, so I suggest negotiating an annual discount with the vendor.
+Perfect, so Daniel will prepare a price comparison before Friday.
+Moving on to the third topic, the release date. The design team needs two more weeks to polish the interface.
+If everything goes well, the beta will ship on April 2 and the final version at the end of May.
+One technical question: are we going to use the WASAPI loopback API to capture system audio and the microphone at the same time?
+Yes, the capture loop runs on its own thread and sends samples at 16 kilohertz, mono, through a ring buffer.
+Also, the voice activity detector will cut segments on silence instead of using fixed length chunks.
+Great. As action items, Emily Walker will review the documentation, and Raj Patel will test the app on Windows 11.
+To wrap up, remember that the next meeting is on Thursday at 10:30 in the morning. Thank you all, and have a great day.

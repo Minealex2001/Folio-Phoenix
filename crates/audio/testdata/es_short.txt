@@ -1,0 +1,4 @@
+Buenos días a todos, gracias por conectarse a la reunión de seguimiento del proyecto Folio.
+Hoy vamos a revisar tres puntos: el estado de la migración a Rust, el presupuesto del segundo trimestre y la fecha de lanzamiento.
+Empiezo yo con la migración. Hemos completado el 70 por ciento del código y esperamos terminar para el 15 de marzo.
+El principal problema es el rendimiento de la transcripción, porque la aplicación anterior se bloqueaba durante varios segundos.

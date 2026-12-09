@@ -1,0 +1,33 @@
+[package]
+name = "folio-audio"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+description = "Prototype: in-process audio capture + streaming Whisper transcription"
+
+# Isolated from the main Folio workspace for now.
+[workspace]
+
+[features]
+default = []
+# Vendor-neutral GPU on Windows/Linux (NVIDIA, AMD, Intel). Needs the Vulkan SDK (headers + glslc) at BUILD time only.
+gpu-vulkan = ["whisper-rs/vulkan"]
+# Apple GPU. Enabled automatically on macOS through the target-specific dependency below (untested here).
+gpu-metal = ["whisper-rs/metal"]
+# Optional vendor-specific extra (not tested).
+cuda = ["whisper-rs/cuda"]
+
+[dependencies]
+whisper-rs = { version = "0.16", features = ["log_backend"] }
+log = "0.4"
+cpal = "0.18"
+crossbeam-channel = "0.5"
+hound = "3.5"
+voice_activity_detector = "0.2"
+anyhow = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal", "log_backend"] }
+
+[profile.release]
+debug = false

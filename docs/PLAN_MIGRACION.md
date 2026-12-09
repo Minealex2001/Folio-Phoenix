@@ -21,9 +21,9 @@ Estado a 2026-12-09, noche. Commits: `735864a` (prototipo y núcleo) y `bb8bd2e`
 | Workspace de Cargo | Hecho. Crates: `folio-core`, `folio-store`, `folio-app`; `folio-audio` en `crates/audio`, todavía fuera del workspace |
 | Ventana GPUI con una libreta real y una página enorme | Hecho y verificado con la libreta de estrés (página de 10.000 bloques) |
 | Edición básica de párrafo | Hecho. Sin probar en ventana real: IME (japonés, chino) y atajos con Ctrl |
-| Sonda de transcripción Whisper en vivo | En curso. whisper.cpp compila; CMake y modelos instalados; mediciones en CPU en marcha y GPU (Vulkan) después |
+| Sonda de transcripción Whisper en vivo | Hecha (2026-12-10). `crates/audio` (`folio-audio`), fuera del workspace. Funciona en CPU y en GPU con Vulkan; resultados abajo y en `crates/audio/ESTADO.md` |
 
-Para cerrar la fase 0 falta: resultados de la sonda de transcripción, una pasada manual del autor por la app, y recuperar el tiempo de primer fotograma en la página grande (48 ms ahora; objetivo 12 ms o menos en compilación de desarrollo).
+Para cerrar la fase 0 falta: una pasada manual del autor por la app. El primer fotograma de la página de 10.000 bloques mejoró (de 48 ms a unos 19 ms en desarrollo) sin llegar al objetivo de 12 ms; en compilación de publicación el subagente midió menos de 1 ms.
 
 Respuesta a la pregunta de la fase 0: para editor y almacenamiento, GPUI y Rust sirven. La página de 10.000 bloques se abre y se edita, y guardar un bloque cuesta en torno a 1 ms.
 
@@ -44,6 +44,22 @@ Respuesta a la pregunta de la fase 0: para editor y almacenamiento, GPUI y Rust 
 - Fidelidad v1: las 10.766 líneas de bloques y los 1.162 `meta.json` de las libretas reales se leen y se reescriben idénticos byte a byte. Importar a SQLite y exportar de vuelta también es idéntico en las libretas reales pequeñas.
 - Libreta de estrés (generada con `tools/gen_stress_vault.py`: 1.200 páginas, 51.454 bloques, 33 tipos de bloque): importación a SQLite en 667 ms; árbol en 3,9 ms; página de 10.000 bloques cargada en 37 ms.
 - Cifras del subagente, sin verificar aparte: escritura de una edición con mediana de 1,1 ms; coste por fotograma al hacer scroll de 1,4 a 1,6 ms de CPU; en una libreta sintética de 200.000 bloques, abrir 20 ms (338 ms en v1) y buscar ~0,4 ms (~300 ms en v1), con 2,3 veces más tamaño en disco.
+
+### Resultados de la sonda de transcripción (2026-12-10)
+
+Medido en este PC (Ryzen 7 9700X, RTX 5080) con voz sintética limpia, una ejecución por fila; en reuniones reales el error será mayor. Cifras del subagente, leídas de sus ficheros de resultados.
+
+| Configuración | Error es | Error en | Retraso del texto |
+|---|---|---|---|
+| GPU (Vulkan), `large-v3-turbo` | 1,9 % | 1,3 % | 0,6 s |
+| CPU, `small` cuantizado (q5_1) | 2,8 % | 1,0 % | 2,7 s |
+| CPU, `base` | 4,1 % | sin dato | 1,1 s |
+
+- **Decisión:** GPU con `large-v3-turbo` por defecto, y `small` cuantizado en CPU como alternativa automática (ya implementada). `medium` y `large-v3-turbo` no siguen el tiempo real en CPU.
+- **El método de corte importa tanto como el modelo:** corte por silencios (VAD) con solape y contexto frente a trozos fijos de 10 s baja el error en inglés del 13-16 % al 1 %, y en español del 7-13 % al 3 %.
+- **Interfaz:** en CPU con 7 hilos el hilo de interfaz simulado se retrasa 25-62 ms; con 4 hilos, 3,5 ms; en GPU, 1 ms. Hay que limitar hilos y prioridad en CPU.
+- **Pendiente:** captura del audio del sistema con sonido real, Metal en macOS, Vulkan en gráficas AMD e Intel, vocabulario propio para nombres y términos, diarización, sustituir el VAD basado en ONNX Runtime (arrastra DirectML), y la compilación con Vulkan dentro del repo (hoy necesita una carpeta corta, `E:/fvk`, por el límite de longitud de rutas).
+
 
 ### Bugs y pendientes abiertos
 

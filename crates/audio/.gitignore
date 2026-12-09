@@ -1,0 +1,8 @@
+/target
+/target-vk
+
+*.log
+
+# Audio de prueba generado (testdata/gen_tts.ps1, gen_noise.py)
+/testdata/*.wav
+!/testdata/jfk.wav

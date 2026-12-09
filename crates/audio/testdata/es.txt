@@ -1,0 +1,17 @@
+Buenos días a todos, gracias por conectarse a la reunión de seguimiento del proyecto Folio.
+Hoy vamos a revisar tres puntos: el estado de la migración a Rust, el presupuesto del segundo trimestre y la fecha de lanzamiento.
+Empiezo yo con la migración. Hemos completado el 70 por ciento del código y esperamos terminar para el 15 de marzo.
+El principal problema es el rendimiento de la transcripción, porque la aplicación anterior se bloqueaba durante varios segundos.
+María García propone usar el modelo Whisper small con cuantización de cinco bits para reducir el consumo de memoria.
+Estoy de acuerdo, pero primero necesitamos medir la latencia con audio real de reuniones.
+Segundo punto, el presupuesto. Tenemos asignados 48.000 euros y hasta ahora hemos gastado 31.500.
+Carlos Fernández comenta que el servicio de almacenamiento en la nube costará unos 1.200 euros al mes.
+Eso nos dejaría sin margen, así que sugiero negociar un descuento anual con el proveedor.
+Perfecto, quedamos en que Carlos preparará una comparativa de precios antes del viernes.
+Pasamos al tercer punto, la fecha de lanzamiento. El equipo de diseño necesita dos semanas más para pulir la interfaz.
+Si todo va bien, la versión beta saldrá el 2 de abril y la versión final a finales de mayo.
+Una duda técnica: ¿vamos a usar la API de WASAPI para capturar el audio del sistema y del micrófono a la vez?
+Sí, el bucle de captura se ejecuta en un hilo independiente y envía las muestras a 16.000 hertz, en mono.
+Además, el detector de actividad de voz cortará los segmentos cuando haya silencio, en lugar de usar fragmentos fijos.
+Muy bien. Como acciones pendientes, Ana López revisará la documentación, y Pedro Sánchez probará la aplicación en Windows 11.
+Para terminar, recordad que la próxima reunión será el jueves a las 10:30 de la mañana. Gracias a todos y buen día.
