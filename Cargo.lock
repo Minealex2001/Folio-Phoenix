@@ -1177,9 +1177,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "folio-core",
+ "folio-store",
  "gpui",
  "gpui_platform",
  "serde_json",
+ "tempfile",
  "unicode-segmentation",
 ]
 

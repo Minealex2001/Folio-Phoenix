@@ -6,6 +6,10 @@ use gpui::{App, Global, Hsla, Pixels, SharedString, px, rgb, rgba};
 /// User-visible product name; the only place UI text should take it from.
 pub const APP_NAME: &str = "Folio";
 
+/// Title of the main window: debug builds are marked so they cannot be mistaken
+/// for the real app (they also use a different data folder, see `paths`).
+pub const WINDOW_TITLE: &str = if cfg!(debug_assertions) { "Folio (dev)" } else { "Folio" };
+
 pub struct Theme {
     // Surfaces
     pub bg: Hsla,
@@ -22,6 +26,9 @@ pub struct Theme {
     pub scrollbar_thumb_active: Hsla,
     pub editor_bg: Hsla,
     pub selection: Hsla,
+    /// Dimming layer behind overlays (search, dialogs).
+    pub backdrop: Hsla,
+    pub overlay_bg: Hsla,
 
     // Text
     pub text: Hsla,
@@ -120,6 +127,8 @@ impl Theme {
             scrollbar_thumb_active: ca(0xe8e4dc60),
             editor_bg: c(0x22201d),
             selection: ca(0xc8956a40),
+            backdrop: ca(0x00000099),
+            overlay_bg: c(0x2b2825),
 
             text: c(0xe8e4dc),
             text_muted: c(0xa8a196),

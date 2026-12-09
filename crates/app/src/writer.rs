@@ -1,0 +1,756 @@
+//! The single writer: one thread owns the notebook's `Store` connection and
+//! executes every change in order, off the UI thread.
+//!
+//! Guarantees (all covered by tests below):
+//!
+//! * **Order.** Changes are executed in the order they were sent. Typing is
+//!   coalesced: a pending text change for a block is replaced by a newer one
+//!   (debounce 300 ms after the last keystroke, never later than 2 s after the
+//!   first), but any other kind of change ends the typing run and makes pending
+//!   text changes due immediately, so structure never overtakes text.
+//! * **Durability.** Each executed change is one SQLite transaction on a
+//!   connection with `synchronous = FULL`: once the writer has *acknowledged*
+//!   a change (`flush`/`shutdown` returned, or `state()` says `Saved` after it
+//!   was sent) it survives a crash or power cut.
+//! * **Atomicity.** A change is applied completely or not at all; killing the
+//!   writer at any moment (`abort`, or the process dying) leaves a consistent
+//!   store that holds every acknowledged change and a prefix of the rest.
+//! * **Clean exit.** Dropping the last handle, or `shutdown`, first writes
+//!   everything still queued.
+//! * **Errors never crash the app.** A failing change is retried a few times,
+//!   then dropped and reported through `state()`; later changes still run.
+
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use folio_core::PageMeta;
+use folio_store::{Store, StoreOptions, Synchronous};
+
+use crate::edit::{BlockOp, apply};
+
+#[derive(Clone, Debug)]
+pub struct WriterOptions {
+    pub debounce: Duration,
+    pub max_delay: Duration,
+    pub synchronous: Synchronous,
+    pub actor: String,
+    pub retries: u32,
+    pub retry_delay: Duration,
+}
+
+impl Default for WriterOptions {
+    fn default() -> Self {
+        Self {
+            debounce: Duration::from_millis(300),
+            max_delay: Duration::from_secs(2),
+            synchronous: Synchronous::Full,
+            actor: "folio-app".into(),
+            retries: 3,
+            retry_delay: Duration::from_millis(250),
+        }
+    }
+}
+
+/// What the status line shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveState {
+    Saved,
+    /// Changes are queued (typing is waiting out its debounce).
+    Unsaved(u64),
+    /// A commit is running right now.
+    Saving,
+    /// Some change could not be written (the message is the last error).
+    Error(String),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LatencyStats {
+    pub n: usize,
+    pub min_ms: f64,
+    pub median_ms: f64,
+    pub p99_ms: f64,
+    pub max_ms: f64,
+}
+
+#[derive(Default)]
+struct Shared {
+    sent: AtomicU64,
+    /// Changes finished: committed, merged into another one, or given up.
+    done: AtomicU64,
+    inflight: AtomicBool,
+    errors: AtomicU64,
+    /// Changes that addressed a block that no longer exists (should stay 0).
+    misses: AtomicU64,
+    last_error: Mutex<Option<String>>,
+    latencies_us: Mutex<Vec<u32>>,
+}
+
+enum Cmd {
+    Ops { page: String, ops: Vec<BlockOp> },
+    Title { page: String, title: String },
+    CreatePage { parent: Option<String>, title: String, reply: Sender<Result<PageMeta, String>> },
+    Trash { page: String, reply: Sender<Result<Vec<String>, String>> },
+    RepairIds { page: String, reply: Sender<Result<usize, String>> },
+    Flush(Sender<()>),
+    Stop(Sender<()>),
+    /// Test hook: die without writing anything else (a crash).
+    Abort,
+}
+
+enum Kind {
+    Block { page: String, op: BlockOp },
+    Title { page: String, title: String },
+    CreatePage { parent: Option<String>, title: String, reply: Sender<Result<PageMeta, String>> },
+    Trash { page: String, reply: Sender<Result<Vec<String>, String>> },
+    RepairIds { page: String, reply: Sender<Result<usize, String>> },
+}
+
+struct Item {
+    kind: Kind,
+    first: Instant,
+    last: Instant,
+    force: bool,
+}
+
+impl Item {
+    fn new(kind: Kind) -> Self {
+        let now = Instant::now();
+        Item { kind, first: now, last: now, force: false }
+    }
+
+    fn coalescible(&self) -> bool {
+        matches!(self.kind, Kind::Title { .. } | Kind::Block { op: BlockOp::Text { .. }, .. })
+    }
+
+    fn deadline(&self, o: &WriterOptions) -> Instant {
+        if self.force || !self.coalescible() {
+            self.first
+        } else {
+            (self.last + o.debounce).min(self.first + o.max_delay)
+        }
+    }
+}
+
+struct Inner {
+    tx: Sender<Cmd>,
+    shared: Arc<Shared>,
+    join: Mutex<Option<JoinHandle<()>>>,
+    stopped: AtomicBool,
+}
+
+/// Cloneable handle to the writer thread.
+#[derive(Clone)]
+pub struct WriterHandle {
+    inner: Arc<Inner>,
+}
+
+impl WriterHandle {
+    /// Open the store at `path` (it must exist) and start the writer thread.
+    pub fn spawn(path: &Path, opts: WriterOptions) -> Result<Self> {
+        let store = Store::open(
+            path,
+            StoreOptions { synchronous: opts.synchronous, actor: opts.actor.clone(), cache_kib: 16 * 1024 },
+        )?;
+        let (tx, rx) = channel();
+        let shared = Arc::new(Shared::default());
+        let sh = shared.clone();
+        let join = std::thread::Builder::new()
+            .name("folio-writer".into())
+            .spawn(move || run(rx, store, sh, opts))?;
+        Ok(Self {
+            inner: Arc::new(Inner { tx, shared, join: Mutex::new(Some(join)), stopped: AtomicBool::new(false) }),
+        })
+    }
+
+    fn send(&self, cmd: Cmd, count: u64) -> bool {
+        let sh = &self.inner.shared;
+        sh.sent.fetch_add(count, Ordering::SeqCst);
+        if self.inner.tx.send(cmd).is_err() {
+            sh.done.fetch_add(count, Ordering::SeqCst);
+            sh.errors.fetch_add(1, Ordering::SeqCst);
+            *sh.last_error.lock().unwrap() = Some("the writer is not running".into());
+            return false;
+        }
+        true
+    }
+
+    /// Queue block changes of `page` (in order).
+    pub fn send_ops(&self, page: &str, ops: Vec<BlockOp>) {
+        if ops.is_empty() {
+            return;
+        }
+        let n = ops.len() as u64;
+        self.send(Cmd::Ops { page: page.to_string(), ops }, n);
+    }
+
+    /// Queue a page rename (coalesced like typing).
+    pub fn rename(&self, page: &str, title: &str) {
+        self.send(Cmd::Title { page: page.to_string(), title: title.to_string() }, 1);
+    }
+
+    pub fn create_page(&self, parent: Option<&str>, title: &str) -> Receiver<Result<PageMeta, String>> {
+        let (reply, rx) = channel();
+        let cmd = Cmd::CreatePage { parent: parent.map(str::to_string), title: title.to_string(), reply };
+        self.send(cmd, 1);
+        rx
+    }
+
+    pub fn trash_page(&self, page: &str) -> Receiver<Result<Vec<String>, String>> {
+        let (reply, rx) = channel();
+        self.send(Cmd::Trash { page: page.to_string(), reply }, 1);
+        rx
+    }
+
+    pub fn repair_ids(&self, page: &str) -> Receiver<Result<usize, String>> {
+        let (reply, rx) = channel();
+        self.send(Cmd::RepairIds { page: page.to_string(), reply }, 1);
+        rx
+    }
+
+    /// Ask for everything queued so far to be written; the receiver gets a
+    /// message once it is durable.
+    pub fn flush_async(&self) -> Receiver<()> {
+        let (reply, rx) = channel();
+        self.send(Cmd::Flush(reply), 0);
+        rx
+    }
+
+    /// Block until everything queued so far is durable. False on timeout or
+    /// if the writer is gone.
+    pub fn flush(&self, timeout: Duration) -> bool {
+        self.flush_async().recv_timeout(timeout).is_ok()
+    }
+
+    /// Write everything queued, then stop the thread. Idempotent.
+    pub fn shutdown(&self, timeout: Duration) -> bool {
+        if self.inner.stopped.swap(true, Ordering::SeqCst) {
+            return true;
+        }
+        let (reply, rx) = channel();
+        if self.inner.tx.send(Cmd::Stop(reply)).is_err() {
+            return true;
+        }
+        let ok = rx.recv_timeout(timeout).is_ok();
+        if ok && let Some(j) = self.inner.join.lock().unwrap().take() {
+            let _ = j.join();
+        }
+        ok
+    }
+
+    /// Test hook: kill the writer without writing what is still queued.
+    #[cfg(test)]
+    pub fn abort(&self) {
+        self.inner.stopped.store(true, Ordering::SeqCst);
+        let _ = self.inner.tx.send(Cmd::Abort);
+        if let Some(j) = self.inner.join.lock().unwrap().take() {
+            let _ = j.join();
+        }
+    }
+
+    pub fn state(&self) -> SaveState {
+        let sh = &self.inner.shared;
+        if sh.errors.load(Ordering::SeqCst) > 0 {
+            let msg = sh.last_error.lock().unwrap().clone().unwrap_or_default();
+            return SaveState::Error(msg);
+        }
+        if sh.inflight.load(Ordering::SeqCst) {
+            return SaveState::Saving;
+        }
+        let pending = sh.sent.load(Ordering::SeqCst).saturating_sub(sh.done.load(Ordering::SeqCst));
+        if pending > 0 { SaveState::Unsaved(pending) } else { SaveState::Saved }
+    }
+
+    #[cfg(test)]
+    pub fn misses(&self) -> u64 {
+        self.inner.shared.misses.load(Ordering::SeqCst)
+    }
+
+    pub fn latency_stats(&self) -> Option<LatencyStats> {
+        latency_stats(&self.inner.shared)
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        if self.stopped.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let (reply, rx) = channel();
+        if self.tx.send(Cmd::Stop(reply)).is_ok() {
+            let _ = rx.recv_timeout(Duration::from_secs(30));
+        }
+        if let Some(j) = self.join.lock().unwrap().take() {
+            let _ = j.join();
+        }
+    }
+}
+
+fn latency_stats(sh: &Shared) -> Option<LatencyStats> {
+    let mut v = sh.latencies_us.lock().unwrap().clone();
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_unstable();
+    let at = |q: f64| v[(((v.len() - 1) as f64) * q).round() as usize] as f64 / 1000.0;
+    Some(LatencyStats { n: v.len(), min_ms: at(0.0), median_ms: at(0.5), p99_ms: at(0.99), max_ms: at(1.0) })
+}
+
+// ---------------------------------------------------------------- the thread
+
+fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions) {
+    let mut q: VecDeque<Item> = VecDeque::new();
+    loop {
+        let timeout = q.front().map(|h| h.deadline(&opts).saturating_duration_since(Instant::now()));
+        let mut cmds: Vec<Cmd> = Vec::new();
+        match timeout {
+            Some(t) if t.is_zero() => {}
+            Some(t) => match rx.recv_timeout(t) {
+                Ok(c) => cmds.push(c),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    drain(&mut q, &mut store, &sh, &opts);
+                    return;
+                }
+            },
+            None => match rx.recv() {
+                Ok(c) => cmds.push(c),
+                Err(_) => return,
+            },
+        }
+        while let Ok(c) = rx.try_recv() {
+            cmds.push(c);
+        }
+        for cmd in cmds {
+            match cmd {
+                Cmd::Ops { page, ops } => {
+                    for op in ops {
+                        enqueue_op(&mut q, &sh, page.clone(), op);
+                    }
+                }
+                Cmd::Title { page, title } => {
+                    let merged = q.iter_mut().rev().find_map(|it| match &mut it.kind {
+                        Kind::Title { page: p, title: t } if *p == page => Some((t, &mut it.last)),
+                        _ => None,
+                    });
+                    if let Some((t, last)) = merged {
+                        *t = title;
+                        *last = Instant::now();
+                        sh.done.fetch_add(1, Ordering::SeqCst);
+                    } else {
+                        q.push_back(Item::new(Kind::Title { page, title }));
+                    }
+                }
+                Cmd::CreatePage { parent, title, reply } => {
+                    push_structural(&mut q, Kind::CreatePage { parent, title, reply });
+                }
+                Cmd::Trash { page, reply } => push_structural(&mut q, Kind::Trash { page, reply }),
+                Cmd::RepairIds { page, reply } => push_structural(&mut q, Kind::RepairIds { page, reply }),
+                Cmd::Flush(reply) => {
+                    drain(&mut q, &mut store, &sh, &opts);
+                    let _ = reply.send(());
+                }
+                Cmd::Stop(reply) => {
+                    drain(&mut q, &mut store, &sh, &opts);
+                    if let Some(s) = latency_stats(&sh) {
+                        eprintln!(
+                            "[folio] writer: {} commits, latency ms min {:.2} / median {:.2} / p99 {:.2} / max {:.2}",
+                            s.n, s.min_ms, s.median_ms, s.p99_ms, s.max_ms
+                        );
+                    }
+                    let _ = reply.send(());
+                    return;
+                }
+                Cmd::Abort => return,
+            }
+        }
+        while q.front().is_some_and(|h| h.deadline(&opts) <= Instant::now()) {
+            let it = q.pop_front().unwrap();
+            execute(&mut store, it, &sh, &opts);
+        }
+    }
+}
+
+fn force_all(q: &mut VecDeque<Item>) {
+    for it in q.iter_mut() {
+        it.force = true;
+    }
+}
+
+fn push_structural(q: &mut VecDeque<Item>, kind: Kind) {
+    force_all(q);
+    q.push_back(Item::new(kind));
+}
+
+fn enqueue_op(q: &mut VecDeque<Item>, sh: &Shared, page: String, op: BlockOp) {
+    if let BlockOp::Text { id, text } = &op {
+        // The newest queued change that touches this block decides what to do.
+        for it in q.iter_mut().rev() {
+            let Kind::Block { page: p, op: queued } = &mut it.kind else { continue };
+            if *p != page || queued.block_id() != id {
+                continue;
+            }
+            match queued {
+                BlockOp::Text { text: t, .. } => {
+                    *t = text.clone();
+                    it.last = Instant::now();
+                    sh.done.fetch_add(1, Ordering::SeqCst);
+                    return;
+                }
+                BlockOp::Insert { block, .. } => {
+                    block.text = text.clone();
+                    sh.done.fetch_add(1, Ordering::SeqCst);
+                    return;
+                }
+                _ => break,
+            }
+        }
+        q.push_back(Item::new(Kind::Block { page, op }));
+        return;
+    }
+    // Anything else ends the typing run.
+    force_all(q);
+    if let BlockOp::Delete { id } = &op {
+        // Text queued for a block about to vanish is moot.
+        let before = q.len();
+        q.retain(|it| {
+            !matches!(&it.kind, Kind::Block { page: p, op: BlockOp::Text { id: i, .. } } if *p == page && i == id)
+        });
+        sh.done.fetch_add((before - q.len()) as u64, Ordering::SeqCst);
+    }
+    q.push_back(Item::new(Kind::Block { page, op }));
+}
+
+fn drain(q: &mut VecDeque<Item>, store: &mut Store, sh: &Shared, opts: &WriterOptions) {
+    force_all(q);
+    while let Some(it) = q.pop_front() {
+        execute(store, it, sh, opts);
+    }
+}
+
+/// What one executed item produced.
+enum Done {
+    Applied,
+    /// A block change whose block is gone.
+    Missed,
+    Page(PageMeta),
+    Trashed(Vec<String>),
+    Repaired(usize),
+}
+
+fn exec_once(store: &mut Store, kind: &Kind) -> Result<Done> {
+    Ok(match kind {
+        Kind::Block { page, op } => {
+            if apply(store, page, op)? { Done::Applied } else { Done::Missed }
+        }
+        Kind::Title { page, title } => {
+            if store.rename_page(page, title)? { Done::Applied } else { Done::Missed }
+        }
+        Kind::CreatePage { parent, title, .. } => Done::Page(store.create_page(parent.as_deref(), title)?),
+        Kind::Trash { page, .. } => Done::Trashed(store.trash_page(page)?),
+        Kind::RepairIds { page, .. } => Done::Repaired(store.repair_block_ids(page)?),
+    })
+}
+
+fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
+    sh.inflight.store(true, Ordering::SeqCst);
+    let mut attempt = 0;
+    let (result, took): (Result<Done, String>, Duration) = loop {
+        attempt += 1;
+        let t0 = Instant::now();
+        let r = catch_unwind(AssertUnwindSafe(|| exec_once(store, &it.kind)));
+        let took = t0.elapsed();
+        let r = match r {
+            Ok(r) => r.map_err(|e| format!("{e:#}")),
+            Err(p) => Err(format!(
+                "internal error: {}",
+                p.downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_else(|| "panic".into())
+            )),
+        };
+        if r.is_ok() || attempt > opts.retries {
+            break (r, took);
+        }
+        std::thread::sleep(opts.retry_delay);
+    };
+    match &result {
+        Ok(done) => {
+            if matches!(done, Done::Missed) {
+                sh.misses.fetch_add(1, Ordering::SeqCst);
+                eprintln!("[folio] writer: a change addressed a row that is not in the store");
+            }
+            sh.latencies_us.lock().unwrap().push(took.as_micros().min(u32::MAX as u128) as u32);
+        }
+        Err(msg) => {
+            eprintln!("[folio] writer: change dropped after {attempt} attempts: {msg}");
+            sh.errors.fetch_add(1, Ordering::SeqCst);
+            *sh.last_error.lock().unwrap() = Some(msg.clone());
+        }
+    }
+    crate::trace!("writer: committed in {:.2} ms ({})", took.as_secs_f64() * 1000.0, if result.is_ok() { "ok" } else { "ERR" });
+    // Page-level operations hand their result to whoever asked.
+    match (it.kind, result) {
+        (Kind::CreatePage { reply, .. }, Ok(Done::Page(m))) => {
+            let _ = reply.send(Ok(m));
+        }
+        (Kind::CreatePage { reply, .. }, Err(e)) => {
+            let _ = reply.send(Err(e));
+        }
+        (Kind::Trash { reply, .. }, Ok(Done::Trashed(ids))) => {
+            let _ = reply.send(Ok(ids));
+        }
+        (Kind::Trash { reply, .. }, Err(e)) => {
+            let _ = reply.send(Err(e));
+        }
+        (Kind::RepairIds { reply, .. }, Ok(Done::Repaired(n))) => {
+            let _ = reply.send(Ok(n));
+        }
+        (Kind::RepairIds { reply, .. }, Err(e)) => {
+            let _ = reply.send(Err(e));
+        }
+        _ => {}
+    }
+    sh.done.fetch_add(1, Ordering::SeqCst);
+    sh.inflight.store(false, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use folio_core::Block;
+    use serde_json::Map;
+    use tempfile::TempDir;
+
+    fn blk(id: &str, text: &str) -> Block {
+        Block { id: id.into(), kind: "paragraph".into(), text: text.into(), depth: 0, checked: None, extra: Map::new() }
+    }
+
+    fn fast() -> WriterOptions {
+        WriterOptions {
+            debounce: Duration::from_millis(40),
+            max_delay: Duration::from_millis(400),
+            retry_delay: Duration::from_millis(1),
+            ..Default::default()
+        }
+    }
+
+    fn setup() -> (TempDir, std::path::PathBuf, String) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("notebook.db");
+        let mut s = Store::create(&path, StoreOptions::default()).unwrap();
+        let p = s.create_page(None, "t").unwrap();
+        drop(s);
+        (dir, path, p.id)
+    }
+
+    fn open(path: &Path) -> Store {
+        Store::open(path, StoreOptions::default()).unwrap()
+    }
+
+    fn texts(s: &Store, page: &str) -> Vec<String> {
+        s.load_blocks(page).unwrap().into_iter().map(|b| b.text).collect()
+    }
+
+    #[test]
+    fn typing_is_coalesced_and_flush_makes_it_visible() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(&path, fast()).unwrap();
+        for i in 0..50 {
+            w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "x".repeat(i + 1) }]);
+        }
+        assert!(matches!(w.state(), SaveState::Unsaved(_) | SaveState::Saving | SaveState::Saved));
+        assert!(w.flush(Duration::from_secs(5)));
+        assert_eq!(w.state(), SaveState::Saved);
+        let s = open(&path);
+        assert_eq!(texts(&s, &page), vec!["x".repeat(50)]);
+        let text_ops = s.page_history(&page, 100).unwrap().iter().filter(|o| o.kind == "block.text").count();
+        assert!(text_ops <= 3, "50 keystrokes should coalesce, got {text_ops} commits");
+        assert_eq!(w.misses(), 0);
+        assert!(w.latency_stats().is_some());
+    }
+
+    #[test]
+    fn max_delay_bounds_the_wait_while_typing_continues() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(
+            &path,
+            WriterOptions { debounce: Duration::from_millis(300), max_delay: Duration::from_millis(500), ..fast() },
+        )
+        .unwrap();
+        let t0 = Instant::now();
+        let mut i = 0;
+        // keystroke every 100 ms: the debounce alone would never fire
+        while t0.elapsed() < Duration::from_millis(900) {
+            i += 1;
+            w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: format!("v{i}") }]);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mid = texts(&open(&path), &page);
+        assert!(mid[0].starts_with('v'), "max delay should have forced a write, got {mid:?}");
+        assert!(w.flush(Duration::from_secs(5)));
+        assert_eq!(texts(&open(&path), &page), vec![format!("v{i}")]);
+    }
+
+    #[test]
+    fn structural_change_orders_after_text_and_forces_it() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(
+            &path,
+            WriterOptions { debounce: Duration::from_secs(30), max_delay: Duration::from_secs(60), ..fast() },
+        )
+        .unwrap();
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "left".into() }]);
+        w.send_ops(
+            &page,
+            vec![BlockOp::Insert { prev: Some(b0.clone()), next: None, block: blk("n1", "right") }],
+        );
+        // text is due because the insert followed it: no flush needed
+        for _ in 0..200 {
+            if w.state() == SaveState::Saved {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(w.state(), SaveState::Saved);
+        assert_eq!(texts(&open(&path), &page), vec!["left", "right"]);
+    }
+
+    #[test]
+    fn text_after_insert_merges_into_the_insert() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(
+            &path,
+            WriterOptions { debounce: Duration::from_millis(100), ..fast() },
+        )
+        .unwrap();
+        w.send_ops(&page, vec![BlockOp::Insert { prev: Some(b0), next: None, block: blk("n1", "") }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: "n1".into(), text: "typed".into() }]);
+        assert!(w.flush(Duration::from_secs(5)));
+        assert_eq!(texts(&open(&path), &page), vec!["", "typed"]);
+        assert_eq!(w.misses(), 0);
+    }
+
+    #[test]
+    fn acknowledged_saves_survive_a_crash_and_the_store_stays_consistent() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(
+            &path,
+            WriterOptions { debounce: Duration::from_secs(30), max_delay: Duration::from_secs(60), ..fast() },
+        )
+        .unwrap();
+        // acknowledged: structure + text, then flush returns
+        w.send_ops(
+            &page,
+            vec![
+                BlockOp::Insert { prev: Some(b0.clone()), next: None, block: blk("a", "first") },
+                BlockOp::Insert { prev: Some("a".into()), next: None, block: blk("b", "second") },
+            ],
+        );
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "zero".into() }]);
+        assert!(w.flush(Duration::from_secs(5)));
+        // not acknowledged: typing still waiting out a 30 s debounce
+        w.send_ops(&page, vec![BlockOp::Text { id: "a".into(), text: "LOST".into() }]);
+        w.abort(); // the process "dies" here
+        let s = open(&path);
+        assert_eq!(texts(&s, &page), vec!["zero", "first", "second"]);
+        assert!(s.check_consistency().unwrap().is_empty());
+        // ... and the unacknowledged edit is simply not there (never half-applied)
+    }
+
+    #[test]
+    fn abort_after_structural_send_is_all_or_nothing_per_change() {
+        for _ in 0..20 {
+            let (_d, path, page) = setup();
+            let b0 = format!("{page}_b0");
+            let w = WriterHandle::spawn(&path, fast()).unwrap();
+            for i in 0..30 {
+                let prev = if i == 0 { b0.clone() } else { format!("n{}", i - 1) };
+                w.send_ops(
+                    &page,
+                    vec![BlockOp::Insert { prev: Some(prev), next: None, block: blk(&format!("n{i}"), "x") }],
+                );
+            }
+            w.abort();
+            let s = open(&path);
+            assert!(s.check_consistency().unwrap().is_empty());
+            // a prefix of the inserts, in order, nothing else
+            let ids: Vec<String> = s.load_blocks(&page).unwrap().into_iter().map(|b| b.id).collect();
+            assert_eq!(ids[0], b0);
+            for (k, id) in ids[1..].iter().enumerate() {
+                assert_eq!(id, &format!("n{k}"));
+            }
+        }
+    }
+
+    #[test]
+    fn dropping_the_last_handle_writes_everything() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        {
+            let w = WriterHandle::spawn(
+                &path,
+                WriterOptions { debounce: Duration::from_secs(30), max_delay: Duration::from_secs(60), ..fast() },
+            )
+            .unwrap();
+            w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "kept".into() }]);
+            w.rename(&page, "New title");
+        }
+        let s = open(&path);
+        assert_eq!(texts(&s, &page), vec!["kept"]);
+        assert_eq!(s.page_tree().unwrap()[0].meta.title, "New title");
+    }
+
+    #[test]
+    fn a_failing_change_is_reported_and_later_changes_still_run() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(&path, fast()).unwrap();
+        // inserting into a page that does not exist violates the foreign key
+        w.send_ops("no-such-page", vec![BlockOp::Insert { prev: None, next: None, block: blk("z", "z") }]);
+        w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "still works".into() }]);
+        assert!(w.flush(Duration::from_secs(5)));
+        assert!(matches!(w.state(), SaveState::Error(_)));
+        assert_eq!(texts(&open(&path), &page), vec!["still works"]);
+    }
+
+    #[test]
+    fn page_operations_reply_and_keep_order() {
+        let (_d, path, page) = setup();
+        let w = WriterHandle::spawn(&path, fast()).unwrap();
+        let rx = w.create_page(Some(&page), "child");
+        let meta = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(meta.parent_id.as_deref(), Some(page.as_str()));
+        // typing into the new page right away is fine: the page exists by now
+        w.send_ops(&meta.id, vec![BlockOp::Text { id: format!("{}_b0", meta.id), text: "hi".into() }]);
+        let trashed = w.trash_page(&page).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(trashed.len(), 2);
+        assert!(w.flush(Duration::from_secs(5)));
+        let s = open(&path);
+        assert!(s.page_tree().unwrap().is_empty());
+        assert_eq!(texts(&s, &meta.id), vec!["hi"]);
+        assert!(w.trash_page("missing").recv_timeout(Duration::from_secs(5)).unwrap().is_err());
+    }
+
+    #[test]
+    fn shutdown_is_idempotent_and_later_sends_report_an_error() {
+        let (_d, path, page) = setup();
+        let w = WriterHandle::spawn(&path, fast()).unwrap();
+        assert!(w.shutdown(Duration::from_secs(5)));
+        assert!(w.shutdown(Duration::from_secs(5)));
+        w.send_ops(&page, vec![BlockOp::Delete { id: "x".into() }]);
+        assert!(matches!(w.state(), SaveState::Error(_)));
+    }
+}

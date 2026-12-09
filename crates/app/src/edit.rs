@@ -1,0 +1,233 @@
+//! Store-facing description of a document change: the narrowest store call
+//! that reproduces it (`BlockOp`), the diff that derives those calls from a
+//! splice of the block list, and the function that executes one on a `Store`.
+//!
+//! No GPUI types in here.
+
+use std::collections::{HashMap, HashSet};
+
+use anyhow::Result;
+use folio_core::Block;
+use folio_store::{BlockPatch, Store};
+
+use crate::model::DocBlock;
+
+/// One change to one page of the store.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BlockOp {
+    /// Only the text changed (typing, deleting, pasting).
+    Text { id: String, text: String },
+    /// Kind, depth, checked flag or extra fields changed.
+    Fields { id: String, patch: BlockPatch },
+    /// A new block directly after `prev`; with no `prev`, directly before
+    /// `next`; with neither, at the end.
+    Insert { prev: Option<String>, next: Option<String>, block: Block },
+    Delete { id: String },
+}
+
+impl BlockOp {
+    pub fn block_id(&self) -> &str {
+        match self {
+            BlockOp::Text { id, .. } | BlockOp::Fields { id, .. } | BlockOp::Delete { id } => id,
+            BlockOp::Insert { block, .. } => &block.id,
+        }
+    }
+}
+
+/// What differs between two versions of the same block, as store calls.
+fn field_ops(old: &Block, new: &Block, out: &mut Vec<BlockOp>) {
+    if old.text != new.text {
+        out.push(BlockOp::Text { id: new.id.clone(), text: new.text.clone() });
+    }
+    let mut patch = BlockPatch::default();
+    if old.kind != new.kind {
+        patch.kind = Some(new.kind.clone());
+    }
+    if old.depth != new.depth {
+        patch.depth = Some(new.depth);
+    }
+    if old.checked != new.checked {
+        patch.checked = Some(new.checked);
+    }
+    if old.extra != new.extra {
+        patch.extra = Some(new.extra.clone());
+    }
+    if patch != BlockPatch::default() {
+        out.push(BlockOp::Fields { id: new.id.clone(), patch });
+    }
+}
+
+/// The document changed by replacing `removed` with `blocks[at..at + inserted_len]`
+/// (`blocks` is the list after the change). Returns the store calls, in the order
+/// they must run, that turn the stored page into `blocks`.
+pub fn diff_splice(blocks: &[DocBlock], at: usize, removed: &[DocBlock], inserted_len: usize) -> Vec<BlockOp> {
+    let at = at.min(blocks.len());
+    let end = (at + inserted_len).min(blocks.len());
+    let ins = &blocks[at..end];
+
+    let mut rem_pos: HashMap<&str, usize> = HashMap::new();
+    for (i, b) in removed.iter().enumerate() {
+        rem_pos.entry(b.id.as_str()).or_insert(i);
+    }
+    let ins_ids: HashSet<&str> = ins.iter().map(|b| b.id.as_str()).collect();
+    // Blocks kept by id must keep their relative order, else replace everything.
+    let mut ordered = true;
+    let mut last: Option<usize> = None;
+    for b in ins {
+        if let Some(&p) = rem_pos.get(b.id.as_str()) {
+            if last.is_some_and(|l| p <= l) {
+                ordered = false;
+            }
+            last = Some(p);
+        }
+    }
+    let kept = |b: &DocBlock| ordered && rem_pos.contains_key(b.id.as_str());
+
+    let mut ops = Vec::new();
+    for r in removed {
+        if !ordered || !ins_ids.contains(r.id.as_str()) {
+            ops.push(BlockOp::Delete { id: r.id.clone() });
+        }
+    }
+    for (k, b) in ins.iter().enumerate() {
+        if kept(b) {
+            let old = &removed[rem_pos[b.id.as_str()]];
+            field_ops(&old.to_core(), &b.to_core(), &mut ops);
+            continue;
+        }
+        let idx = at + k;
+        let (prev, next) = if idx > 0 {
+            (Some(blocks[idx - 1].id.clone()), None)
+        } else {
+            // First block of the page: put it before the first block that
+            // already exists in the store (kept, or untouched after the run).
+            let next = ins[k + 1..]
+                .iter()
+                .find(|x| kept(x))
+                .or_else(|| blocks.get(end))
+                .map(|x| x.id.clone());
+            (None, next)
+        };
+        ops.push(BlockOp::Insert { prev, next, block: b.to_core() });
+    }
+    ops
+}
+
+/// Run one op against the store. `Ok(false)`: the block it addresses is gone.
+pub fn apply(store: &mut Store, page: &str, op: &BlockOp) -> Result<bool> {
+    Ok(match op {
+        BlockOp::Text { id, text } => store.update_block_text(page, id, text)?,
+        BlockOp::Fields { id, patch } => store.update_block_fields(page, id, patch)?,
+        BlockOp::Insert { prev, next, block } => {
+            store.insert_block_between(page, prev.as_deref(), next.as_deref(), block)?;
+            true
+        }
+        BlockOp::Delete { id } => store.delete_block(page, id)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Kind, prepare_blocks};
+    use serde_json::Map;
+
+    fn doc(ids_texts: &[(&str, &str)]) -> Vec<DocBlock> {
+        prepare_blocks(
+            ids_texts
+                .iter()
+                .map(|(i, t)| Block {
+                    id: (*i).into(),
+                    kind: "paragraph".into(),
+                    text: (*t).into(),
+                    depth: 0,
+                    checked: None,
+                    extra: Map::new(),
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn typing_is_a_single_text_op() {
+        let before = doc(&[("a", "x"), ("b", "y")]);
+        let mut after = before.clone();
+        after[0].source = "xz".into();
+        let ops = diff_splice(&after, 0, &before[0..1], 1);
+        assert_eq!(ops, vec![BlockOp::Text { id: "a".into(), text: "xz".into() }]);
+    }
+
+    #[test]
+    fn kind_depth_checked_are_one_fields_op() {
+        let before = doc(&[("a", "x")]);
+        let mut after = before.clone();
+        after[0].set_kind(Kind::Todo);
+        after[0].checked = true;
+        after[0].depth = 2;
+        let ops = diff_splice(&after, 0, &before, 1);
+        assert_eq!(
+            ops,
+            vec![BlockOp::Fields {
+                id: "a".into(),
+                patch: BlockPatch {
+                    kind: Some("todo".into()),
+                    depth: Some(2),
+                    checked: Some(Some(true)),
+                    ..Default::default()
+                }
+            }]
+        );
+    }
+
+    #[test]
+    fn split_updates_one_and_inserts_after() {
+        let before = doc(&[("a", "hello world"), ("c", "tail")]);
+        let mut after = doc(&[("a", "hello"), ("b", " world"), ("c", "tail")]);
+        after[1].source = " world".into();
+        let ops = diff_splice(&after, 0, &before[0..1], 2);
+        assert_eq!(ops.len(), 2);
+        assert!(matches!(&ops[0], BlockOp::Text { id, text } if id == "a" && text == "hello"));
+        assert!(
+            matches!(&ops[1], BlockOp::Insert { prev: Some(p), next: None, block } if p == "a" && block.id == "b")
+        );
+    }
+
+    #[test]
+    fn merge_updates_first_and_deletes_second() {
+        let before = doc(&[("a", "ab"), ("b", "cd")]);
+        let after = doc(&[("a", "abcd")]);
+        let ops = diff_splice(&after, 0, &before, 1);
+        assert_eq!(
+            ops,
+            vec![BlockOp::Delete { id: "b".into() }, BlockOp::Text { id: "a".into(), text: "abcd".into() }]
+        );
+    }
+
+    #[test]
+    fn insert_at_start_goes_before_existing_block() {
+        let after = doc(&[("x", ""), ("y", ""), ("z", "kept")]);
+        let ops = diff_splice(&after, 0, &[], 2);
+        assert!(matches!(&ops[0], BlockOp::Insert { prev: None, next: Some(n), block } if n == "z" && block.id == "x"));
+        assert!(matches!(&ops[1], BlockOp::Insert { prev: Some(p), next: None, block } if p == "x" && block.id == "y"));
+        // into an empty page
+        let only = doc(&[("x", "")]);
+        let ops = diff_splice(&only, 0, &[], 1);
+        assert!(matches!(&ops[0], BlockOp::Insert { prev: None, next: None, .. }));
+    }
+
+    #[test]
+    fn reordered_kept_blocks_fall_back_to_replace() {
+        let before = doc(&[("a", "1"), ("b", "2")]);
+        let after = doc(&[("b", "2"), ("a", "1")]);
+        let ops = diff_splice(&after, 0, &before, 2);
+        let dels = ops.iter().filter(|o| matches!(o, BlockOp::Delete { .. })).count();
+        let ins = ops.iter().filter(|o| matches!(o, BlockOp::Insert { .. })).count();
+        assert_eq!((dels, ins), (2, 2));
+    }
+
+    #[test]
+    fn identical_blocks_produce_no_ops() {
+        let before = doc(&[("a", "x")]);
+        assert!(diff_splice(&before, 0, &before, 1).is_empty());
+    }
+}

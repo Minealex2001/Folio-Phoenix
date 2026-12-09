@@ -2,63 +2,26 @@
 //! changes it. No GPUI types; `PageView` drives this and mirrors the changes
 //! into the virtualized list.
 //!
-//! All mutations go through [`Doc::splice`], so history, dirty tracking and
-//! numbering have exactly one place to hook into.
+//! All mutations go through [`Doc::splice`] (or undo/redo), so history, the
+//! list of store changes (`take_ops`) and numbering have exactly one place to
+//! hook into.
 
-use std::collections::HashSet;
 use std::ops::Range;
 
 use folio_core::Block;
 
+use crate::edit::{BlockOp, diff_splice};
 use crate::history::{Applied, Caret, Class, History};
 use crate::ids;
 use crate::model::{DocBlock, Kind, renumber};
 use crate::ops::{self, BackspacePlan, EnterPlan};
 use crate::shortcuts::Shortcut;
 
-/// Which blocks differ from what was loaded (by persistent id).
-#[derive(Debug, Default, Clone)]
-pub struct Dirty {
-    modified: HashSet<String>,
-    created: HashSet<String>,
-    deleted: HashSet<String>,
-}
-
-impl Dirty {
-    /// Note that `removed` blocks were replaced by `inserted` ones.
-    pub fn record(&mut self, removed: &[DocBlock], inserted: &[DocBlock]) {
-        let in_ids: HashSet<&str> = inserted.iter().map(|b| b.id.as_str()).collect();
-        let out_ids: HashSet<&str> = removed.iter().map(|b| b.id.as_str()).collect();
-        for b in removed {
-            if !in_ids.contains(b.id.as_str()) {
-                self.modified.remove(&b.id);
-                if !self.created.remove(&b.id) {
-                    self.deleted.insert(b.id.clone());
-                }
-            }
-        }
-        for b in inserted {
-            if out_ids.contains(b.id.as_str()) {
-                if !self.created.contains(&b.id) {
-                    self.modified.insert(b.id.clone());
-                }
-            } else if self.deleted.remove(&b.id) {
-                self.modified.insert(b.id.clone());
-            } else {
-                self.created.insert(b.id.clone());
-            }
-        }
-    }
-
-    pub fn count(&self) -> usize {
-        self.modified.len() + self.created.len() + self.deleted.len()
-    }
-}
-
 pub struct Doc {
     pub blocks: Vec<DocBlock>,
     pub history: History<DocBlock>,
-    pub dirty: Dirty,
+    /// Store changes made since the last `take_ops`, in order.
+    ops: Vec<BlockOp>,
     next_uid: u64,
     id_prefix: String,
 }
@@ -79,10 +42,15 @@ impl Doc {
         Doc {
             blocks,
             history: History::new(),
-            dirty: Dirty::default(),
+            ops: Vec::new(),
             next_uid,
             id_prefix,
         }
+    }
+
+    /// The store changes made by edits since the last call.
+    pub fn take_ops(&mut self) -> Vec<BlockOp> {
+        std::mem::take(&mut self.ops)
     }
 
     pub fn index_of(&self, uid: u64) -> Option<usize> {
@@ -114,8 +82,9 @@ impl Doc {
     ) {
         let at = at.min(self.blocks.len());
         let end = (at + remove).min(self.blocks.len());
+        let inserted_len = new.len();
         let removed: Vec<DocBlock> = self.blocks.splice(at..end, new.iter().cloned()).collect();
-        self.dirty.record(&removed, &new);
+        self.ops.extend(diff_splice(&self.blocks, at, &removed, inserted_len));
         self.history.record(at, removed, new, before, after, class, now_ms);
         if class == Class::Discrete {
             renumber(&mut self.blocks);
@@ -136,10 +105,10 @@ impl Doc {
 
     fn after_apply(&mut self, a: &Applied<DocBlock>) {
         let range = a.at..(a.at + a.inserted_len).min(self.blocks.len());
-        for b in &mut self.blocks[range.clone()] {
+        for b in &mut self.blocks[range] {
             b.refresh();
         }
-        self.dirty.record(&a.removed, &self.blocks[range]);
+        self.ops.extend(diff_splice(&self.blocks, a.at, &a.removed, a.inserted_len));
         renumber(&mut self.blocks);
     }
 
@@ -357,6 +326,7 @@ mod tests {
     use super::*;
     use crate::model::prepare_blocks;
     use serde_json::Map;
+    use std::collections::HashSet;
 
     fn doc(items: &[(&str, &str)]) -> Doc {
         let blocks = items
@@ -392,11 +362,14 @@ mod tests {
         assert_ne!(d.blocks[1].id, d.blocks[0].id);
         let uids: HashSet<_> = d.blocks.iter().map(|b| b.uid).collect();
         assert_eq!(uids.len(), 3);
-        assert_eq!(d.dirty.count(), 2); // one modified, one created
+        let ops = d.take_ops();
+        assert_eq!(ops.len(), 2); // text of the first, insert of the second
+        assert!(matches!(ops[1], BlockOp::Insert { .. }));
         let a = d.undo().unwrap();
         assert_eq!(texts(&d), ["hello world", "tail"]);
         assert_eq!(a.caret.sel, 5..5);
-        assert_eq!(d.dirty.count(), 1); // created block is gone; first stays modified
+        let ops = d.take_ops();
+        assert!(matches!(ops.as_slice(), [BlockOp::Delete { .. }, BlockOp::Text { .. }]));
         d.redo().unwrap();
         assert_eq!(texts(&d), ["hello", " world", "tail"]);
     }
@@ -485,12 +458,12 @@ mod tests {
     }
 
     #[test]
-    fn typing_coalesces_and_tracks_dirty() {
+    fn typing_coalesces_in_history_and_emits_text_ops() {
         let mut d = doc(&[("paragraph", "")]);
         d.edit_text(0, "a", 0..0, 1..1, true, 0);
         d.edit_text(0, "ab", 1..1, 2..2, true, 50);
         d.edit_text(0, "abc", 2..2, 3..3, true, 100);
-        assert_eq!(d.dirty.count(), 1);
+        assert_eq!(d.take_ops().len(), 3); // one text change per keystroke; the writer coalesces
         let a = d.undo().unwrap();
         assert_eq!(texts(&d), [""]);
         assert_eq!(a.caret.sel, 0..0);
@@ -531,7 +504,8 @@ mod tests {
         assert_eq!(snap[0].kind, "text");
         assert_eq!(snap[1].kind, "heading1");
         assert_eq!(snap[2].kind, "weird");
-        assert_eq!(d.dirty.count(), 0);
+        let mut d = d;
+        assert!(d.take_ops().is_empty());
     }
 
     #[test]
@@ -553,7 +527,7 @@ mod tests {
         assert_eq!(d.blocks.len(), 1);
         d.undo().unwrap();
         assert!(d.blocks.is_empty());
-        assert_eq!(d.dirty.count(), 0);
+        assert_eq!(d.take_ops().len(), 2); // insert, then its undo (delete)
     }
 
     #[test]

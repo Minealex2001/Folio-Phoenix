@@ -61,6 +61,17 @@ pub struct Inserted {
     pub rebalanced: bool,
 }
 
+/// Columns of a block to change (`None` = leave as is). `checked: Some(None)`
+/// clears the flag.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BlockPatch {
+    pub text: Option<String>,
+    pub kind: Option<String>,
+    pub depth: Option<u32>,
+    pub checked: Option<Option<bool>>,
+    pub extra: Option<Map<String, Value>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpRecord {
     pub id: i64,
@@ -501,6 +512,114 @@ impl Store {
         Ok(true)
     }
 
+    /// Change only the columns set in `patch` of one block (`text`, `kind`,
+    /// `depth`, `checked`, `extra`). One-row transaction. The FTS trigger only
+    /// fires when `text` is part of the patch. Returns false if the block does
+    /// not exist (or the patch is empty).
+    pub fn update_block_fields(&mut self, page_id: &str, block_id: &str, patch: &BlockPatch) -> Result<bool> {
+        use rusqlite::types::Value as Sql;
+        let mut sets: Vec<&str> = Vec::new();
+        let mut vals: Vec<Sql> = Vec::new();
+        if let Some(t) = &patch.text {
+            sets.push("text = ?");
+            vals.push(Sql::Text(t.clone()));
+        }
+        if let Some(k) = &patch.kind {
+            sets.push("kind = ?");
+            vals.push(Sql::Text(k.clone()));
+        }
+        if let Some(d) = patch.depth {
+            sets.push("depth = ?");
+            vals.push(Sql::Integer(d as i64));
+        }
+        if let Some(c) = patch.checked {
+            sets.push("checked = ?");
+            vals.push(c.map_or(Sql::Null, |b| Sql::Integer(i64::from(b))));
+        }
+        if let Some(e) = &patch.extra {
+            sets.push("extra = ?");
+            vals.push(extra_to_sql(e).map_or(Sql::Null, Sql::Text));
+        }
+        if sets.is_empty() {
+            return Ok(false);
+        }
+        let actor = self.actor.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let sql = format!(
+            "UPDATE blocks SET {} WHERE seq = (SELECT seq FROM blocks WHERE page_id = ? AND id = ? ORDER BY ord LIMIT 1)",
+            sets.join(", ")
+        );
+        vals.push(Sql::Text(page_id.to_string()));
+        vals.push(Sql::Text(block_id.to_string()));
+        let n = tx.prepare_cached(&sql)?.execute(rusqlite::params_from_iter(vals))?;
+        if n == 0 {
+            return Ok(false);
+        }
+        let payload = serde_json::json!({
+            "text": patch.text, "kind": patch.kind, "depth": patch.depth,
+            "checked": patch.checked, "extra": patch.extra,
+        })
+        .to_string();
+        log_op(&tx, &actor, Some(page_id), Some(block_id), "block.update", Some(&payload))?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Change a page's title (the FTS trigger keeps the title index in sync).
+    pub fn rename_page(&mut self, page_id: &str, title: &str) -> Result<bool> {
+        let actor = self.actor.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n = tx
+            .prepare_cached("UPDATE pages SET title = ?1 WHERE id = ?2")?
+            .execute(params![title, page_id])?;
+        if n == 0 {
+            return Ok(false);
+        }
+        log_op(&tx, &actor, Some(page_id), None, "page.rename", Some(&serde_json::json!({ "title": title }).to_string()))?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Give every block of the page with an empty id, or an id that repeats an
+    /// earlier block's, a fresh unique id (v1 data may contain such blocks, and
+    /// every id-addressed edit needs unambiguous ids). Returns how many changed.
+    pub fn repair_block_ids(&mut self, page_id: &str) -> Result<usize> {
+        let actor = self.actor.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows: Vec<(i64, String)> = {
+            let mut st = tx.prepare_cached("SELECT seq, id FROM blocks WHERE page_id = ?1 ORDER BY ord")?;
+            st.query_map([page_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let mut seen = std::collections::HashSet::with_capacity(rows.len());
+        let mut fixed = 0usize;
+        for (seq, id) in rows {
+            if id.is_empty() || !seen.insert(id) {
+                let new_id = format!("{page_id}_{}", uuid::Uuid::new_v4());
+                tx.prepare_cached("UPDATE blocks SET id = ?1 WHERE seq = ?2")?.execute(params![new_id, seq])?;
+                seen.insert(new_id);
+                fixed += 1;
+            }
+        }
+        if fixed > 0 {
+            log_op(&tx, &actor, Some(page_id), None, "page.repair_ids", Some(&serde_json::json!({ "blocks": fixed }).to_string()))?;
+            tx.commit()?;
+        }
+        Ok(fixed)
+    }
+
+    /// Small key/value area (`kv` table).
+    pub fn kv_get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM kv WHERE key = ?1", [key], |r| r.get::<_, Vec<u8>>(0))
+            .optional()?)
+    }
+
+    pub fn kv_set(&mut self, key: &str, value: &[u8]) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO kv(key, value) VALUES (?1, ?2)", params![key, value])?;
+        Ok(())
+    }
+
     /// Insert `block` between `prev` and `next` (block ids). `prev = None`: directly
     /// before `next`; `next = None`: directly after `prev`; both `None`: at the end.
     pub fn insert_block_between(
@@ -646,7 +765,20 @@ fn neighbors(
         Ok(tx.prepare_cached(sql)?.query_row(p, |r| r.get(0)).optional()?)
     };
     Ok(match (prev, next) {
-        (Some(p), Some(n)) => (Some(block_ord(tx, page, p)?.1), Some(block_ord(tx, page, n)?.1)),
+        (Some(p), Some(n)) => {
+            // `next` may no longer be adjacent to `prev`: bound by the true successor
+            let lo = block_ord(tx, page, p)?.1;
+            let hi = block_ord(tx, page, n)?.1;
+            let succ = one(
+                "SELECT ord FROM blocks WHERE page_id = ?1 AND ord > ?2 AND seq != ?3 ORDER BY ord LIMIT 1",
+                &[&page, &lo, &ex],
+            )?;
+            let hi = match succ {
+                Some(s) if s < hi => s,
+                _ => hi,
+            };
+            (Some(lo), Some(hi))
+        }
         (Some(p), None) => {
             let lo = block_ord(tx, page, p)?.1;
             let hi = one(

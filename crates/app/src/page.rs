@@ -11,10 +11,11 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
 use folio_core::Block;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, IntoElement,
-    KeyBinding, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    AnyElement, App, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Render, SharedString, Subscription, WeakEntity, Window, actions, canvas,
     div, list, point, prelude::*, px,
 };
@@ -26,6 +27,7 @@ use crate::history::{Applied, Caret, Class};
 use crate::markup;
 use crate::model::{DocBlock, Kind};
 use crate::perf::Perf;
+use crate::writer::WriterHandle;
 use crate::shortcuts;
 use crate::text;
 use crate::theme::Theme;
@@ -55,8 +57,17 @@ pub struct Timings {
 }
 
 pub enum PageEvent {
-    /// The number of modified blocks changed (for the status line).
-    DirtyChanged,
+    /// The content changed (the save state in the status line may need a refresh).
+    Changed,
+    /// The title was edited in the page header.
+    TitleChanged { page_id: String, title: String },
+}
+
+/// What the list row that holds the editor is (see `PageView::mark_focus_row`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RowTarget {
+    Title,
+    Block(u64),
 }
 
 impl EventEmitter<PageEvent> for PageView {}
@@ -80,7 +91,19 @@ pub struct PageView {
     /// List width for which unmeasured rows last got a height hint (see render).
     hinted_width: Option<Pixels>,
     clock: Instant,
-    last_dirty: usize,
+    /// Where edits are sent (None: in-memory page, e.g. `--stress`).
+    writer: Option<WriterHandle>,
+    /// The editor is pointed at the page title instead of a block.
+    editing_title: bool,
+    /// The list row that carries the editor's focus handle, so GPUI keeps
+    /// rendering it (and therefore keeps routing keys and text input to the
+    /// editor) even when it is scrolled out of view.
+    focus_row: Option<RowTarget>,
+    /// A splice may have dropped the handle of `focus_row`; set it again.
+    focus_row_stale: bool,
+    /// Block to scroll to once the page has loaded (search results).
+    scroll_to_block: Option<String>,
+    pending_title_edit: bool,
     /// While the scrollbar thumb is dragged: grab offset inside the thumb.
     scroll_drag: Option<Pixels>,
 }
@@ -110,7 +133,12 @@ impl PageView {
             focus_handle: cx.focus_handle(),
             hinted_width: None,
             clock: Instant::now(),
-            last_dirty: 0,
+            writer: None,
+            editing_title: false,
+            focus_row: None,
+            focus_row_stale: false,
+            scroll_to_block: None,
+            pending_title_edit: false,
             scroll_drag: None,
         }
     }
@@ -125,32 +153,37 @@ impl PageView {
         self.visible.len()
     }
 
-    /// Number of blocks modified, created or deleted since the page was loaded.
-    pub fn dirty_count(&self) -> usize {
-        self.doc.dirty.count()
+    pub fn set_writer(&mut self, writer: Option<WriterHandle>) {
+        self.writer = writer;
     }
 
-    /// The page's current blocks, ready to be written by the save queue.
-    #[allow(dead_code)] // consumed by the saving task
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    pub fn page_id(&self) -> Option<&str> {
+        self.page_id.as_deref()
+    }
+
+    /// The page's current blocks (tests compare them with the store).
+    #[cfg(test)]
     pub fn blocks_snapshot(&self) -> Vec<Block> {
         self.doc.blocks_snapshot()
     }
 
-    /// Called after every change of the page content: typing, structure
-    /// changes, todo toggles, undo/redo.
-    fn on_page_changed(&mut self, _cx: &mut Context<Self>) {
-        // The save queue will be plugged in here (it can take
-        // `self.blocks_snapshot()` or the dirty block ids). Intentionally empty:
-        // edits live in memory only for now.
+    /// Hand the store changes of the last edit to the writer. Runs after
+    /// every change of the page content: typing, structure changes, todo
+    /// toggles, undo/redo.
+    fn send_changes(&mut self) {
+        let ops = self.doc.take_ops();
+        if let (Some(w), Some(page)) = (&self.writer, &self.page_id) {
+            w.send_ops(page, ops);
+        }
     }
 
     fn content_changed(&mut self, cx: &mut Context<Self>) {
-        self.on_page_changed(cx);
-        let dirty = self.doc.dirty.count();
-        if dirty != self.last_dirty {
-            self.last_dirty = dirty;
-            cx.emit(PageEvent::DirtyChanged);
-        }
+        self.send_changes();
+        cx.emit(PageEvent::Changed);
         cx.notify();
     }
 
@@ -171,7 +204,14 @@ impl PageView {
         self.emoji = emoji;
         self.page_id = page_id;
         self.state = PageState::Loading;
+        // Nothing of the previous page may stay editable (undo, typing, ...).
+        self.doc = Doc::new(Vec::new(), None);
+        self.visible.clear();
+        self.list_state.reset(0);
         self.editing = None;
+        self.editing_title = false;
+        self.focus_row = None;
+        cx.emit(PageEvent::Changed);
         cx.notify();
     }
 
@@ -180,8 +220,9 @@ impl PageView {
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
         self.editing = None;
+        self.editing_title = false;
+        self.focus_row = None;
         self.list_state.reset(0);
-        self.reset_dirty_state(cx);
         cx.notify();
     }
 
@@ -193,6 +234,8 @@ impl PageView {
     pub fn set_blocks(&mut self, blocks: Vec<DocBlock>, load: Duration, cx: &mut Context<Self>) {
         self.doc = Doc::new(blocks, self.page_id.as_deref());
         self.editing = None;
+        self.editing_title = false;
+        self.focus_row = None;
         self.recompute_visible();
         self.list_state.reset_with_uniform_height(
             self.visible.len() + HEADER_ROWS + FOOTER_ROWS,
@@ -205,14 +248,25 @@ impl PageView {
             first_frame: None,
         });
         self.pending_first_frame = Some(Instant::now());
-        self.reset_dirty_state(cx);
+        if let Some(id) = self.scroll_to_block.take() {
+            self.scroll_to_block_id(&id);
+        }
+        cx.emit(PageEvent::Changed);
         cx.notify();
     }
 
-    fn reset_dirty_state(&mut self, cx: &mut Context<Self>) {
-        if self.last_dirty != 0 {
-            self.last_dirty = 0;
-            cx.emit(PageEvent::DirtyChanged);
+    /// Ask for `block_id` to be scrolled to once the page is loaded.
+    pub fn set_scroll_target(&mut self, block_id: Option<String>) {
+        self.scroll_to_block = block_id;
+    }
+
+    /// Put the row of block `id` at the top of the viewport (a block that
+    /// a toggle hides is expanded first).
+    pub fn scroll_to_block_id(&mut self, id: &str) {
+        let Some(ix) = self.doc.blocks.iter().position(|b| b.id == id) else { return };
+        self.expand_to(ix);
+        if let Some(row) = self.row_for_block(ix) {
+            self.list_state.scroll_to(ListOffset { item_ix: row.saturating_sub(1), offset_in_item: px(0.) });
         }
     }
 
@@ -258,6 +312,7 @@ impl PageView {
         if removed > 0 || added > 0 {
             let start = HEADER_ROWS + prefix;
             self.list_state.splice(start..start + removed, added);
+            self.focus_row_stale = true;
         }
     }
 
@@ -398,6 +453,7 @@ impl PageView {
             self.end_editing(Some(window), cx);
             return;
         }
+        self.editing_title = false;
         self.expand_to(ix);
         if self.editing != Some(uid) {
             if let Some(prev) = self.editing {
@@ -415,13 +471,152 @@ impl PageView {
                 e.begin_drag();
             }
             e.focus(window, cx);
+            if reveal {
+                e.request_reveal();
+            }
         });
         self.editing = Some(uid);
+        crate::trace!(
+            "start_editing block {ix} row {:?} reveal {reveal}; list top {:?}; row bounds {:?}",
+            self.row_for_block(ix),
+            self.list_state.logical_scroll_top(),
+            self.row_for_block(ix).and_then(|r| self.list_state.bounds_for_item(r))
+        );
+        let handle = editor.focus_handle(cx);
+        self.mark_focus_row(RowTarget::Block(uid), handle);
         self.remeasure_block(ix);
-        if reveal && let Some(row) = self.row_for_block(ix) {
+        // A row that is not on screen (nor measured) is brought near first; the
+        // editor then scrolls its caret line into view once it is laid out
+        // (`TextEditor::request_reveal`), which is exact where this is not.
+        if reveal
+            && let Some(row) = self.row_for_block(ix)
+            && self.list_state.bounds_for_item(row).is_none()
+        {
             self.list_state.scroll_to_reveal_item(row);
         }
         cx.notify();
+    }
+
+    fn row_of(&self, target: RowTarget) -> Option<usize> {
+        match target {
+            RowTarget::Title => Some(0),
+            RowTarget::Block(uid) => self.doc.index_of(uid).and_then(|ix| self.row_for_block(ix)),
+        }
+    }
+
+    /// Replace one list row (same content) so that it carries `handle`
+    /// (`None`: no handle), keeping the scroll position even if the row is the
+    /// one at the top of the viewport.
+    fn set_row_handle(&mut self, row: usize, handle: Option<FocusHandle>) {
+        let top = self.list_state.logical_scroll_top();
+        self.list_state.splice_focusable(row..row + 1, [handle]);
+        if top.item_ix == row {
+            self.list_state.scroll_to(top);
+        }
+    }
+
+    /// Make `target`'s row the only one that holds the editor's focus handle.
+    fn mark_focus_row(&mut self, target: RowTarget, handle: FocusHandle) {
+        if self.focus_row == Some(target) && !self.focus_row_stale {
+            return;
+        }
+        if let Some(prev) = self.focus_row.take()
+            && prev != target
+            && let Some(row) = self.row_of(prev)
+        {
+            self.set_row_handle(row, None);
+        }
+        if let Some(row) = self.row_of(target) {
+            self.set_row_handle(row, Some(handle));
+        }
+        self.focus_row = Some(target);
+        self.focus_row_stale = false;
+    }
+
+    fn clear_focus_row(&mut self) {
+        if let Some(prev) = self.focus_row.take()
+            && let Some(row) = self.row_of(prev)
+        {
+            self.set_row_handle(row, None);
+        }
+        self.focus_row_stale = false;
+    }
+
+    // -- the title ----------------------------------------------------------------
+
+    /// Ask for the title to be edited as soon as the page is ready.
+    pub fn request_title_edit(&mut self) {
+        self.pending_title_edit = true;
+    }
+
+    pub fn start_editing_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.state, PageState::Ready) {
+            return;
+        }
+        if let Some(prev) = self.editing.take() {
+            self.finish_block(prev);
+        }
+        self.doc.history.seal();
+        self.editing_title = true;
+        let editor = self.ensure_editor(window, cx);
+        let text = self.title.to_string();
+        let end = text.len();
+        editor.update(cx, |e, cx| {
+            e.load(text, end..end, window, cx);
+            e.focus(window, cx);
+        });
+        let handle = editor.focus_handle(cx);
+        self.mark_focus_row(RowTarget::Title, handle);
+        self.list_state.remeasure_items(0..1);
+        cx.notify();
+    }
+
+    fn end_title_editing(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if !self.editing_title {
+            return;
+        }
+        self.editing_title = false;
+        self.clear_focus_row();
+        self.list_state.remeasure_items(0..1);
+        if let Some(window) = window {
+            window.focus(&self.focus_handle, cx);
+        }
+        cx.notify();
+    }
+
+    fn on_title_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            EditorEvent::Edited { .. } => {
+                let Some((text, _)) = self.editor_state(cx) else { return };
+                let clean = text.replace(['\n', '\r'], " ");
+                self.title = clean.clone().into();
+                self.list_state.remeasure_items(0..1);
+                if let Some(id) = self.page_id.clone() {
+                    if let Some(w) = &self.writer {
+                        w.rename(&id, &clean);
+                    }
+                    cx.emit(PageEvent::TitleChanged { page_id: id, title: clean });
+                }
+                cx.emit(PageEvent::Changed);
+                cx.notify();
+            }
+            EditorEvent::Enter | EditorEvent::Nav(Nav::Down(_) | Nav::Right) => {
+                self.end_title_editing(Some(window), cx);
+                let first = self
+                    .visible
+                    .iter()
+                    .map(|&i| &self.doc.blocks[i])
+                    .find(|b| b.kind.is_editable())
+                    .map(|b| b.uid);
+                match first {
+                    Some(uid) => self.start_editing(uid, 0..0, false, true, window, cx),
+                    None => self.create_first_block(window, cx),
+                }
+            }
+            EditorEvent::Escape => self.end_title_editing(Some(window), cx),
+            EditorEvent::Blurred => self.end_title_editing(None, cx),
+            _ => {}
+        }
     }
 
     /// Bring a block's read-only rendering up to date after editing it.
@@ -436,6 +631,7 @@ impl PageView {
         if let Some(uid) = self.editing.take() {
             self.finish_block(uid);
         }
+        self.clear_focus_row();
         self.doc.history.seal();
         if let Some(window) = window {
             window.focus(&self.focus_handle, cx);
@@ -444,6 +640,10 @@ impl PageView {
     }
 
     fn on_editor_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_title {
+            self.on_title_event(ev, window, cx);
+            return;
+        }
         match ev {
             EditorEvent::Edited {
                 before,
@@ -477,6 +677,7 @@ impl PageView {
             return;
         };
         let now = self.now_ms();
+        crate::trace!("edited block {ix}: len {} sel {:?}; list top {:?}", text.len(), sel, self.list_state.logical_scroll_top());
         if self.doc.edit_text(ix, &text, before, sel.clone(), !command, now) {
             // Typing in a block only re-measures that block's row.
             self.remeasure_block(ix);
@@ -529,6 +730,7 @@ impl PageView {
         if let Some(uid) = was_editing {
             self.remeasure_uid(uid);
         }
+        crate::trace!("structural edit; caret uid {} sel {:?}", edited.caret.uid, edited.caret.sel);
         self.focus_caret(edited.caret, window, cx);
         self.content_changed(cx);
         true
@@ -605,6 +807,9 @@ impl PageView {
     // -- undo / redo ----------------------------------------------------------------
 
     fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_edit_blocks() {
+            return;
+        }
         let old = self.visible_uids();
         if let Some(applied) = self.doc.undo() {
             self.after_history(old, applied, window, cx);
@@ -612,10 +817,17 @@ impl PageView {
     }
 
     fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_edit_blocks() {
+            return;
+        }
         let old = self.visible_uids();
         if let Some(applied) = self.doc.redo() {
             self.after_history(old, applied, window, cx);
         }
+    }
+
+    fn can_edit_blocks(&self) -> bool {
+        matches!(self.state, PageState::Ready) && !self.editing_title
     }
 
     fn after_history(
@@ -638,20 +850,30 @@ impl PageView {
 
     /// A press on the page that no block handled: the empty area.
     fn on_background_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() {
+        if self.editing_title {
+            self.end_title_editing(Some(window), cx);
+        } else if self.editing.is_some() {
             self.end_editing(Some(window), cx);
         } else {
             window.focus(&self.focus_handle, cx);
         }
         if matches!(self.state, PageState::Ready) && self.doc.blocks.is_empty() {
             // Nothing to click on: the first click creates the first paragraph.
-            self.structural(window, cx, |doc, now| {
-                let b = doc.new_block(Kind::Paragraph, 0, String::new());
-                let caret = Caret { uid: b.uid, sel: 0..0 };
-                doc.splice(0, 0, vec![b], caret.clone(), caret.clone(), Class::Discrete, now);
-                Some(Edited { caret })
-            });
+            self.create_first_block(window, cx);
         }
+    }
+
+    /// A page with no blocks gets its first (empty paragraph) block.
+    fn create_first_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.doc.blocks.is_empty() {
+            return;
+        }
+        self.structural(window, cx, |doc, now| {
+            let b = doc.new_block(Kind::Paragraph, 0, String::new());
+            let caret = Caret { uid: b.uid, sel: 0..0 };
+            doc.splice(0, 0, vec![b], caret.clone(), caret.clone(), Class::Discrete, now);
+            Some(Edited { caret })
+        });
     }
 
     fn end_text_drag(&mut self, cx: &mut Context<Self>) {
@@ -789,7 +1011,7 @@ impl PageView {
 
     fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
-            self.render_header(theme)
+            self.render_header(theme, weak)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
             let block = &self.doc.blocks[block_ix];
             let editor = self
@@ -832,7 +1054,28 @@ impl PageView {
             .into_any_element()
     }
 
-    fn render_header(&self, theme: &Theme) -> AnyElement {
+    fn render_header(&self, theme: &Theme, weak: &WeakEntity<Self>) -> AnyElement {
+        let title_box = div()
+            .id("page-title")
+            .font_family(theme.serif.clone())
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_size(theme.title_size)
+            .line_height(theme.title_size * 1.2);
+        let title_box = match self.editor.as_ref().filter(|_| self.editing_title) {
+            Some((editor, _)) => title_box.child(editor.clone()),
+            None => {
+                let weak = weak.clone();
+                let empty = self.title.is_empty();
+                title_box
+                    .cursor_text()
+                    .when(empty, |d| d.text_color(theme.text_faint))
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        weak.update(cx, |p, cx| p.start_editing_title(window, cx)).ok();
+                    })
+                    .child(if empty { SharedString::from("Untitled") } else { self.title.clone() })
+            }
+        };
         div()
             .pt(px(64.))
             .pb(px(20.))
@@ -842,18 +1085,7 @@ impl PageView {
             .when_some(self.emoji.clone(), |d, emoji| {
                 d.child(div().text_size(px(44.)).line_height(px(56.)).child(emoji))
             })
-            .child(
-                div()
-                    .font_family(theme.serif.clone())
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_size(theme.title_size)
-                    .line_height(theme.title_size * 1.2)
-                    .child(if self.title.is_empty() {
-                        SharedString::from("Untitled")
-                    } else {
-                        self.title.clone()
-                    }),
-            )
+            .child(title_box)
             .into_any_element()
     }
 }
@@ -894,6 +1126,10 @@ impl Render for PageView {
                 .with_uniform_item_height(px(ROW_HEIGHT_HINT));
         }
 
+        if self.pending_title_edit && matches!(self.state, PageState::Ready) {
+            self.pending_title_edit = false;
+            cx.defer_in(window, |this, window, cx| this.start_editing_title(window, cx));
+        }
         let theme = cx.global::<Theme>();
         let center_msg = |msg: SharedString, color| {
             div()

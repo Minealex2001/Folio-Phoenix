@@ -1,10 +1,12 @@
-//! Left sidebar: vault name + virtualized page tree (uniform_list).
+//! Left sidebar: notebook name, "New page" button and the virtualized page tree.
 
 use std::ops::Range;
 
-use gpui::{Context, IntoElement, SharedString, Window, div, prelude::*, px, uniform_list};
+use gpui::{
+    Context, IntoElement, MouseButton, SharedString, Window, div, prelude::*, px, uniform_list,
+};
 
-use crate::app::FolioApp;
+use crate::app::{FolioApp, SIDEBAR_CONTEXT, sidebar_action_handlers};
 use crate::theme::Theme;
 
 impl FolioApp {
@@ -32,11 +34,42 @@ impl FolioApp {
                     .line_height(px(26.))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .truncate()
-                    .child(if self.vault_name.is_empty() {
+                    .child(if self.notebook_name.is_empty() {
                         SharedString::from("…")
                     } else {
-                        self.vault_name.clone()
+                        self.notebook_name.clone()
                     }),
+            )
+            .child(
+                div()
+                    .id("new-page")
+                    .mt(px(8.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(theme.radius_small)
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(13.))
+                    .text_color(theme.text_muted)
+                    .hover(|s| s.bg(theme.sidebar_hover))
+                    .on_click(cx.listener(|this, _, _, cx| this.new_page(None, cx)))
+                    .child("+ New page   Ctrl+N"),
+            )
+            .child(
+                div()
+                    .id("search-button")
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(theme.radius_small)
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(13.))
+                    .text_color(theme.text_muted)
+                    .hover(|s| s.bg(theme.sidebar_hover))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))
+                    .child("Search   Ctrl+K"),
             );
 
         let body = if let Some((msg, is_error)) = &self.sidebar_message {
@@ -62,7 +95,9 @@ impl FolioApp {
             .into_any_element()
         };
 
-        div()
+        sidebar_action_handlers(div(), cx)
+            .key_context(SIDEBAR_CONTEXT)
+            .track_focus(&self.sidebar_focus)
             .w(theme.sidebar_width)
             .flex_shrink_0()
             .h_full()
@@ -80,12 +115,14 @@ impl FolioApp {
         let row = &self.rows[ix];
         let selected = self.selected == Some(ix);
         let indent = px(10.) + theme.sidebar_indent_per_depth * row.depth.min(12) as f32;
+        let parent_id = row.id.clone();
         div()
             .id(("page", ix))
+            .group("sidebar-row")
             .h(theme.sidebar_row_height)
             .mx(px(8.))
             .pl(indent)
-            .pr(px(8.))
+            .pr(px(4.))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -96,7 +133,14 @@ impl FolioApp {
             .text_color(if selected { theme.text } else { theme.text_muted })
             .when(selected, |d| d.bg(theme.sidebar_selected))
             .when(!selected, |d| d.hover(|s| s.bg(theme.sidebar_hover)))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_page(ix, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.sidebar_focus, cx);
+                this.open_page(ix, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, window, cx| this.ask_trash(ix, window, cx)),
+            )
             .child(
                 div()
                     .w(px(18.))
@@ -106,7 +150,28 @@ impl FolioApp {
                     .text_color(theme.text_faint)
                     .child(row.emoji.clone().unwrap_or_else(|| SharedString::from("·"))),
             )
-            .child(div().flex_1().min_w_0().truncate().child(row.title.clone()))
+            .child(div().flex_1().min_w_0().truncate().child(row.display_title()))
+            .child(
+                div()
+                    .id(("add-child", ix))
+                    .w(px(20.))
+                    .h(px(20.))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme.radius_small)
+                    .text_color(theme.text_muted)
+                    .invisible()
+                    .group_hover("sidebar-row", |s| s.visible())
+                    .hover(|s| s.bg(theme.sidebar_selected))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.new_page(Some(parent_id.clone()), cx)
+                    }))
+                    .child("+"),
+            )
             .into_any_element()
     }
 }

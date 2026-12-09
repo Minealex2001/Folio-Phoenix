@@ -513,3 +513,64 @@ fn create_and_trash_pages_and_tree() {
     assert_eq!(s.load_blocks(&a.id).unwrap().len(), 1);
     assert!(s.create_page(Some("missing"), "x").is_err());
 }
+
+#[test]
+fn patch_rename_repair_and_kv() {
+    use folio_store::BlockPatch;
+    let dir = TempDir::new().unwrap();
+    let mut s = new_store(&dir);
+    let page = setup_page(&mut s);
+    let first = s.load_blocks(&page).unwrap()[0].id.clone();
+    // kind/depth/checked/extra only: text and FTS untouched
+    let mut extra = serde_json::Map::new();
+    extra.insert("color".into(), serde_json::json!("red"));
+    let patch = BlockPatch {
+        kind: Some("todo".into()),
+        depth: Some(2),
+        checked: Some(Some(true)),
+        extra: Some(extra.clone()),
+        ..Default::default()
+    };
+    assert!(s.update_block_fields(&page, &first, &patch).unwrap());
+    let b = s.load_blocks(&page).unwrap()[0].clone();
+    assert_eq!((b.kind.as_str(), b.depth, b.checked), ("todo", 2, Some(true)));
+    assert_eq!(b.extra, extra);
+    let clear = BlockPatch { checked: Some(None), extra: Some(serde_json::Map::new()), text: Some("zzfind".into()), ..Default::default() };
+    assert!(s.update_block_fields(&page, &first, &clear).unwrap());
+    let b = s.load_blocks(&page).unwrap()[0].clone();
+    assert_eq!((b.checked, b.extra.len(), b.text.as_str()), (None, 0, "zzfind"));
+    assert_eq!(s.search_count("zzfind").unwrap(), 1);
+    assert!(!s.update_block_fields(&page, "nope", &patch).unwrap());
+    assert!(!s.update_block_fields(&page, &first, &BlockPatch::default()).unwrap());
+
+    assert!(s.rename_page(&page, "Quokka title").unwrap());
+    assert!(!s.rename_page("missing", "x").unwrap());
+    assert_eq!(s.search("quokka", 5).unwrap().len(), 1);
+
+    // duplicate / empty ids get repaired, order and text kept
+    let p2 = s.create_page(None, "dups").unwrap().id;
+    let only = s.load_blocks(&p2).unwrap()[0].id.clone();
+    s.insert_block_between(&p2, Some(&only), None, &blk(&only, "dup of first")).unwrap();
+    s.insert_block_between(&p2, Some(&only), None, &blk("", "x")).unwrap();
+    let mut blocks = s.load_blocks(&p2).unwrap();
+    blocks[1].id.clear();
+    // the store generated an id for the empty one; force an empty id directly
+    s.run_in_tx(|tx| {
+        tx.execute("UPDATE blocks SET id = '' WHERE page_id = ?1 AND text = 'x'", [&p2])?;
+        Ok(())
+    })
+    .unwrap();
+    let before: Vec<String> = s.load_blocks(&p2).unwrap().iter().map(|b| b.text.clone()).collect();
+    assert_eq!(s.repair_block_ids(&p2).unwrap(), 2);
+    let after = s.load_blocks(&p2).unwrap();
+    assert_eq!(after.iter().map(|b| b.text.clone()).collect::<Vec<_>>(), before);
+    let uniq: std::collections::HashSet<_> = after.iter().map(|b| b.id.clone()).collect();
+    assert_eq!(uniq.len(), after.len());
+    assert!(after.iter().all(|b| !b.id.is_empty()));
+    assert_eq!(s.repair_block_ids(&p2).unwrap(), 0);
+
+    assert_eq!(s.kv_get("k").unwrap(), None);
+    s.kv_set("k", b"v").unwrap();
+    assert_eq!(s.kv_get("k").unwrap().as_deref(), Some(&b"v"[..]));
+    assert_consistent(&s);
+}

@@ -66,6 +66,9 @@ No se reabren. Si algo cambia, se anota aquí con fecha.
 - **Reparto del trabajo.** Los subagentes con modelos más baratos hacen la mayor parte de la implementación.
 - **Backend.** El backend Spring Boot (`https://api.folio.com.es`, repo aparte) no se reescribe: la app nueva es un cliente más de esa API. Esto es una consecuencia de lo anterior (inferencia mía, no una decisión explícita).
 
+- **Formato nativo v2 en SQLite (decidido el 2026-12-09).** Cada libreta es una base SQLite (crate `folio-store`): una fila por bloque, árbol transaccional, búsqueda FTS5 y registro de operaciones. El formato v1 se mantiene solo para importar y exportar; la importación crea una libreta nueva y no toca la original. Medido sobre una libreta sintética de 200.000 bloques: abrir 20 ms frente a 338 ms, buscar ~0,4 ms frente a ~300 ms, a cambio de ocupar 2,3 veces más en disco. Pendiente de afinar: guardar diferencias en vez de texto completo en el registro de operaciones, y evitar renumerar la página entera tras muchas inserciones en el mismo punto.
+- **Datos de la app nueva fuera de la carpeta de la app antigua.** `%LOCALAPPDATA%\FolioDev` en compilaciones de desarrollo; nunca se escribe en `%APPDATA%\Folio`.
+
 ---
 
 ## 4. Fases
@@ -124,6 +127,8 @@ No se reabren. Si algo cambia, se anota aquí con fecha.
 **Hecha cuando.** Existe una página de muestra con todos los componentes en claro y oscuro, y las fases siguientes construyen sobre ella sin inventar estilos sueltos.
 
 **Riesgos.** Sin accesibilidad oficial en GPUI (ver sección 6); gastar demasiado tiempo en diseño antes de tener el editor.
+
+**Referencias visuales del autor.** La interfaz actual del prototipo es provisional, solo para desarrollo. La dirección de diseño objetivo está en tres maquetas en la carpeta superior del repositorio (`E:/Repositories/Folio/`): `Folio 2.0_ productividad en modo oscuro.png`, `Folio 2.0_ productividad en armonía salvaje.png` y `Panel Folio 2.0 en modo oscuro.png` (más tres `.jpg` con capturas de otras apps que el autor toma como referencia: una nota diaria con calendario lateral, tipos de objeto en la barra lateral y encabezados de sección con fondo de color; un documento con tipografía serif, portada y panel de estilo por documento; y una barra lateral densa con menús flotantes limpios). Rasgos comunes: fondo casi negro, acento verde musgo/oliva, logotipo de hoja, tarjetas con radios amplios y bordes muy tenues, serif en títulos grandes y sans en el resto, cabecera de página con imagen de portada e icono, propiedades de página (estado, última edición, etiquetas), barra lateral con navegación fija (Inicio, Notas, Tareas, Calendario, Reuniones, Quill) y árbol de Espacios, panel derecho de Quill, pestañas y barra de formato sobre el editor, y una pantalla de Inicio con resumen del día, tareas, notas recientes, calendario y captura rápida.
 
 ### Fase 3. Estructura de la app
 
@@ -424,4 +429,3 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 - **Libretas v0 (`vault.bin`):** si se soporta su migración o solo el formato v1.
 - **Editor visual en vivo, paquetes visuales y widgets de Home:** si se mantienen tal cual, se rediseñan o se descartan una vez exista el sistema de diseño propio.
 - **Cliente web:** si habrá algún día un cliente web de Folio.
-- **Formato de almacenamiento nativo (v2).** El autor acepta sustituir el formato v1 por uno más eficiente siempre que exista migración automática desde v1. Candidato: base SQLite por libreta (una fila por bloque, transacciones, búsqueda FTS5, registro de operaciones para el historial), con importación desde v1 y exportación a ficheros planos. Se decide con un prototipo medido contra v1 sobre la libreta de estrés; hasta entonces el núcleo lee y escribe v1.

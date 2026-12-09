@@ -214,6 +214,8 @@ pub struct TextEditor {
     layout: Option<TextLayout>,
     is_selecting: bool,
     pending: Option<PendingCursor>,
+    /// Scroll the caret line into view at the next paint (keyboard moves, typing).
+    reveal: bool,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -235,6 +237,7 @@ impl TextEditor {
             layout: None,
             is_selecting: false,
             pending: None,
+            reveal: false,
             _subs: vec![blur],
         }
     }
@@ -271,6 +274,14 @@ impl TextEditor {
         self.is_selecting = false;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
+    }
+
+    /// Scroll the caret line into view once the editor has been laid out.
+    /// Done from inside the paint pass (`Window::request_autoscroll`), so it
+    /// works for rows that were not measured yet and never moves a caret that
+    /// is already visible.
+    pub fn request_reveal(&mut self) {
+        self.reveal = true;
     }
 
     /// Put the caret on the first/last visual line at window-x `x` once laid out.
@@ -320,7 +331,8 @@ impl TextEditor {
         cx.notify();
     }
 
-    fn moved(&self, cx: &mut Context<Self>) {
+    fn moved(&mut self, cx: &mut Context<Self>) {
+        self.reveal = true;
         cx.emit(EditorEvent::Moved);
     }
 
@@ -608,6 +620,8 @@ impl TextEditor {
             }
         }
         self.moved(cx);
+        // A click puts the caret where the pointer is: never scroll for it.
+        self.reveal = false;
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
@@ -624,6 +638,7 @@ impl TextEditor {
         cx: &mut Context<Self>,
     ) {
         self.parsed = markup::parse(&self.content);
+        self.reveal = true;
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(EditorEvent::Edited {
             before,
@@ -847,7 +862,8 @@ impl Render for TextEditor {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .w_full()
+            // 8px wider than its container on each side, with 8px padding, so the
+            // text wraps exactly like the read-only text it replaces.
             .mx(px(-8.))
             .px(px(8.))
             .rounded(theme.radius_small)
@@ -1137,6 +1153,20 @@ impl Element for EditorElement {
         let editor = self.editor.read(cx);
         let selected = editor.selected_range.clone();
         let cursor = editor.cursor_offset();
+        if self.editor.read(cx).reveal {
+            let p = layout.position_for_index(cursor);
+            let caret = Bounds::new(
+                bounds.origin + p,
+                size(px(1.5), line_height),
+            );
+            // A little air above/below, so the line is not flush with the edge.
+            let air = px(6.);
+            window.request_autoscroll(Bounds::from_corners(
+                point(caret.left(), caret.top() - air),
+                point(caret.right(), caret.bottom() + air),
+            ));
+            self.editor.update(cx, |e, _| e.reveal = false);
+        }
         let theme = cx.global::<Theme>();
 
         let mut selection = Vec::new();

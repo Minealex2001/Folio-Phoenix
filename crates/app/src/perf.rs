@@ -18,6 +18,9 @@ pub struct Perf {
     /// (end time, cpu duration) of recent frames.
     frames: VecDeque<(Instant, Duration)>,
     last_scroll: Option<Instant>,
+    /// CPU ms of frames drawn while scrolling since the burst began (reported
+    /// once the burst ends, with `FOLIO_TRACE=1`).
+    burst: Vec<f32>,
 }
 
 pub struct FrameStats {
@@ -38,6 +41,21 @@ impl Perf {
         };
         let now = Instant::now();
         self.frames.push_back((now, now - start));
+        let scrolling = self.last_scroll.is_some_and(|t| now - t < Duration::from_millis(400));
+        if scrolling {
+            self.burst.push((now - start).as_secs_f32() * 1000.);
+        } else if !self.burst.is_empty() && crate::trace::enabled() {
+            let mut v = std::mem::take(&mut self.burst);
+            v.sort_by(|a, b| a.total_cmp(b));
+            let avg = v.iter().sum::<f32>() / v.len() as f32;
+            let at = |q: f32| v[(((v.len() - 1) as f32) * q).round() as usize];
+            eprintln!(
+                "[folio] scroll burst: {} frames, frame cpu ms avg {:.2} / median {:.2} / p99 {:.2} / max {:.2}",
+                v.len(), avg, at(0.5), at(0.99), at(1.0)
+            );
+        } else {
+            self.burst.clear();
+        }
         while let Some(&(t, _)) = self.frames.front() {
             if now - t > WINDOW {
                 self.frames.pop_front();
@@ -45,6 +63,11 @@ impl Perf {
                 break;
             }
         }
+    }
+
+    /// A scroll burst has finished but has not been reported yet.
+    pub fn burst_ended(&self) -> bool {
+        !self.burst.is_empty() && self.last_scroll.is_some_and(|t| t.elapsed() > Duration::from_millis(500))
     }
 
     pub fn note_scroll(&mut self) {
