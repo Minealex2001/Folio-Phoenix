@@ -59,7 +59,7 @@ CREATE INDEX pages_parent ON pages(parent_id, sort_key);
 -- One row per block. `extra` = remaining block fields (verbatim JSON), NULL if none.
 CREATE TABLE blocks (
   seq     INTEGER PRIMARY KEY,
-  id      TEXT NOT NULL,                    -- not UNIQUE: v1 data may repeat ids
+  id      TEXT NOT NULL,                    -- not UNIQUE in v1 (v1 data may repeat ids); see migration 2
   page_id TEXT NOT NULL REFERENCES pages(id),
   ord     TEXT NOT NULL,                    -- fractional index within the page
   kind    TEXT NOT NULL,
@@ -96,8 +96,49 @@ CREATE VIRTUAL TABLE pages_fts USING fts5(
   tokenize='unicode61 remove_diacritics 2');
 " }; }
 
-pub const MIGRATIONS: &[Migration] =
-    &[Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) }];
+/// Version 2: block ids become unique and non-empty.
+///
+/// Version 1 allowed repeated and empty block ids (v1 vaults contain them), so
+/// existing databases are repaired first: of several rows sharing an id the one
+/// with the lowest `seq` keeps it, every other row (and every empty id) gets a
+/// fresh `<page>_r<random>` id and its original id is kept in `v1_id` (so v1
+/// export still writes the original bytes). Then the UNIQUE index is created.
+/// `blocks_page_id` is dropped: `blocks_id` serves every id lookup.
+const UNIQUE_BLOCK_IDS: &str = "
+ALTER TABLE blocks ADD COLUMN v1_id TEXT;       -- original v1 id when `id` was replaced (NULL = id is the v1 id)
+CREATE INDEX blocks_id_tmp ON blocks(id);       -- makes the repair below linear, not quadratic
+CREATE TEMP TABLE folio_id_fix AS
+  SELECT seq FROM blocks
+   WHERE id = '' OR seq <> (SELECT MIN(seq) FROM blocks b2 WHERE b2.id = blocks.id);
+UPDATE blocks
+   SET v1_id = id, id = page_id || '_r' || lower(hex(randomblob(12)))
+ WHERE seq IN (SELECT seq FROM folio_id_fix);
+INSERT INTO ops(ts, actor, kind, payload)
+  SELECT CAST(strftime('%s','now') AS INTEGER) * 1000, 'migration', 'blocks.repair_ids',
+         json_object('blocks', COUNT(*))
+    FROM folio_id_fix HAVING COUNT(*) > 0;
+DROP TABLE folio_id_fix;
+DROP INDEX blocks_id_tmp;
+DROP INDEX blocks_page_id;
+CREATE UNIQUE INDEX blocks_id ON blocks(id);
+CREATE TRIGGER blocks_id_nonempty_i BEFORE INSERT ON blocks WHEN new.id = '' BEGIN
+  SELECT RAISE(ABORT, 'block id must not be empty');
+END;
+CREATE TRIGGER blocks_id_nonempty_u BEFORE UPDATE OF id ON blocks WHEN new.id = '' BEGIN
+  SELECT RAISE(ABORT, 'block id must not be empty');
+END;
+CREATE TRIGGER pages_id_nonempty_i BEFORE INSERT ON pages WHEN new.id = '' BEGIN
+  SELECT RAISE(ABORT, 'page id must not be empty');
+END;
+CREATE TRIGGER pages_id_nonempty_u BEFORE UPDATE OF id ON pages WHEN new.id = '' BEGIN
+  SELECT RAISE(ABORT, 'page id must not be empty');
+END;
+";
+
+pub const MIGRATIONS: &[Migration] = &[
+    Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
+    Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
+];
 
 pub fn latest_version() -> i64 {
     MIGRATIONS.len() as i64
@@ -146,11 +187,12 @@ mod tests {
 
         let extra = [
             MIGRATIONS[0],
+            MIGRATIONS[1],
             Migration { name: "add_flag", sql: "ALTER TABLE pages ADD COLUMN flag INTEGER DEFAULT 0;" },
         ];
         migrate_with(&mut conn, &extra).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 2);
+        assert_eq!(n, 3);
         conn.execute("UPDATE pages SET flag = 1", []).unwrap(); // column exists
         // a build that only knows v1 must refuse this file
         assert!(migrate(&mut conn).is_err());
@@ -162,6 +204,7 @@ mod tests {
         migrate(&mut conn).unwrap();
         let bad = [
             MIGRATIONS[0],
+            MIGRATIONS[1],
             Migration { name: "bad", sql: "CREATE TABLE t(x); SELECT nonsense_fn();" },
         ];
         assert!(migrate_with(&mut conn, &bad).is_err());
@@ -170,6 +213,6 @@ mod tests {
             .unwrap();
         assert_eq!(has_t, 0);
         let v: i64 = conn.query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 1);
+        assert_eq!(v, 2);
     }
 }

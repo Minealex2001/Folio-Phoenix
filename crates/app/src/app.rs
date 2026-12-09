@@ -9,9 +9,11 @@ use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use folio_core::PageTreeEntry;
+use folio_store::Store;
 use gpui::{
     App, Context, Entity, FocusHandle, Global, IntoElement, KeyBinding, MouseButton, Render,
     SharedString, Task, UniformListScrollHandle, Window, actions, canvas, div, prelude::*, px,
@@ -39,6 +41,9 @@ actions!(
         CancelTrash
     ]
 );
+
+/// `--bench-open`: how many times the synthetic page is opened.
+const BENCH_ROUNDS: u32 = 3;
 
 pub const ROOT_CONTEXT: &str = "FolioRoot";
 pub const SIDEBAR_CONTEXT: &str = "FolioSidebar";
@@ -107,6 +112,8 @@ fn rows_from(tree: Vec<PageTreeEntry>) -> Vec<SidebarRow> {
 pub struct FolioApp {
     pub(crate) page: Entity<PageView>,
     db: Option<PathBuf>,
+    /// Long-lived read connection for loading pages (background thread only).
+    reader: Option<Arc<Mutex<Store>>>,
     writer: Option<WriterHandle>,
     writer_global: Rc<RefCell<Option<WriterHandle>>>,
     pub(crate) notebook_name: SharedString,
@@ -122,6 +129,8 @@ pub struct FolioApp {
     save_state: SaveState,
     perf: Rc<RefCell<Perf>>,
     open_largest: bool,
+    bench_round: u32,
+    bench_blocks: usize,
     _startup_task: Option<Task<()>>,
     load_task: Option<Task<()>>,
     op_task: Option<Task<()>>,
@@ -146,12 +155,38 @@ fn guarded<T>(f: impl FnOnce() -> anyhow::Result<T>) -> Result<T, String> {
 
 /// Load one page's blocks (after everything queued for writing is on disk, so
 /// leaving a page and coming back never shows stale text).
-fn load_page(db: &PathBuf, writer: Option<&WriterHandle>, id: &str) -> Result<Vec<DocBlock>, String> {
+fn load_page(
+    db: &PathBuf,
+    reader: Option<&Arc<Mutex<Store>>>,
+    writer: Option<&WriterHandle>,
+    id: &str,
+) -> Result<Vec<DocBlock>, String> {
     guarded(|| {
+        let t0 = Instant::now();
         if let Some(w) = writer {
             w.flush(Duration::from_secs(10));
         }
-        let mut blocks = open_reader(db)?.load_blocks(id)?;
+        let t_flush = t0.elapsed();
+        // The shared connection is only ever used here (one load at a time);
+        // if it is busy or poisoned, open a private one.
+        let shared = reader.and_then(|r| r.try_lock().ok());
+        let own;
+        let reader: &Store = match shared.as_deref() {
+            Some(s) => s,
+            None => {
+                own = open_reader(db)?;
+                &own
+            }
+        };
+        let t_open = t0.elapsed();
+        let mut blocks = reader.load_blocks(id)?;
+        crate::trace!(
+            "load_page: flush {:.1} ms, open {:.1} ms, query+rows {:.1} ms ({} blocks)",
+            t_flush.as_secs_f64() * 1e3,
+            (t_open - t_flush).as_secs_f64() * 1e3,
+            (t0.elapsed() - t_open).as_secs_f64() * 1e3,
+            blocks.len()
+        );
         // v1 data can hold blocks with empty or repeated ids; edits address
         // blocks by id, so give those fresh ones (through the writer) first.
         let mut seen = std::collections::HashSet::with_capacity(blocks.len());
@@ -163,9 +198,12 @@ fn load_page(db: &PathBuf, writer: Option<&WriterHandle>, id: &str) -> Result<Ve
                 .map_err(|e| anyhow::anyhow!("repairing block ids: {e}"))?
                 .map_err(|e| anyhow::anyhow!(e))?;
             crate::trace!("repaired {n} block ids");
-            blocks = open_reader(db)?.load_blocks(id)?;
+            blocks = reader.load_blocks(id)?;
         }
-        Ok(prepare_blocks(blocks))
+        let t_p = Instant::now();
+        let prepared = prepare_blocks(blocks);
+        crate::trace!("load_page: prepare_blocks {:.1} ms", t_p.elapsed().as_secs_f64() * 1e3);
+        Ok(prepared)
     })
 }
 
@@ -176,6 +214,16 @@ impl FolioApp {
             PageEvent::Changed => {
                 this.poll_save_state(cx);
                 cx.notify();
+            }
+            PageEvent::BenchFrame => {
+                // Round 1 is the cold open (fonts, glyphs); later rounds reopen
+                // an identical page in the warm app.
+                this.bench_round += 1;
+                if this.bench_round < BENCH_ROUNDS {
+                    this.start_stress(this.bench_blocks, cx);
+                } else {
+                    cx.quit();
+                }
             }
             PageEvent::TitleChanged { page_id, title } => {
                 if let Some(row) = this.rows.iter_mut().find(|r| &r.id == page_id) {
@@ -197,6 +245,7 @@ impl FolioApp {
         let mut this = Self {
             page,
             db: None,
+            reader: None,
             writer: None,
             writer_global,
             notebook_name: SharedString::default(),
@@ -211,6 +260,8 @@ impl FolioApp {
             save_state: SaveState::Saved,
             perf,
             open_largest: startup.open_largest,
+            bench_round: 0,
+            bench_blocks: 0,
             _startup_task: None,
             load_task: None,
             op_task: None,
@@ -250,6 +301,7 @@ impl FolioApp {
     // -- startup ---------------------------------------------------------------------
 
     fn start_stress(&mut self, n: usize, cx: &mut Context<Self>) {
+        self.bench_blocks = n;
         self.notebook_name = "Stress test (in memory, not saved)".into();
         self.rows = vec![SidebarRow {
             id: "stress".into(),
@@ -264,9 +316,16 @@ impl FolioApp {
         });
         let page = self.page.clone();
         self.load_task = Some(cx.spawn(async move |_, cx| {
-            let t0 = Instant::now();
-            let blocks = cx.background_spawn(async move { prepare_blocks(stress_blocks(n)) }).await;
-            let elapsed = t0.elapsed();
+            // "Load" is what opening a stored page costs after the rows are
+            // read: preparing the blocks. Generating the text is not counted.
+            let (blocks, elapsed) = cx
+                .background_spawn(async move {
+                    let raw = stress_blocks(n);
+                    let t0 = Instant::now();
+                    let prepared = prepare_blocks(raw);
+                    (prepared, t0.elapsed())
+                })
+                .await;
             page.update(cx, |p, cx| p.set_blocks(blocks, elapsed, cx));
         }));
     }
@@ -302,6 +361,7 @@ impl FolioApp {
                 self.sidebar_message =
                     if self.rows.is_empty() { Some(("No pages yet — press Ctrl+N".into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
+                self.reader = Some(n.reader);
                 *self.writer_global.borrow_mut() = Some(n.writer.clone());
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
                 self.writer = Some(n.writer);
@@ -354,10 +414,11 @@ impl FolioApp {
         });
         let page = self.page.clone();
         let writer = self.writer.clone();
+        let reader = self.reader.clone();
         // Replacing the task drops (cancels) any load still in flight.
         self.load_task = Some(cx.spawn(async move |_, cx| {
             let t0 = Instant::now();
-            let result = cx.background_spawn(async move { load_page(&db, writer.as_ref(), &id) }).await;
+            let result = cx.background_spawn(async move { load_page(&db, reader.as_ref(), writer.as_ref(), &id) }).await;
             let elapsed = t0.elapsed();
             page.update(cx, |p, cx| match result {
                 Ok(blocks) => p.set_blocks(blocks, elapsed, cx),

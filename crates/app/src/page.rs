@@ -14,15 +14,16 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 use folio_core::Block;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    AnyElement, App, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
     KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Render, SharedString, Subscription, WeakEntity, Window, actions, canvas,
-    div, list, point, prelude::*, px,
+    div, fill, list, point, prelude::*, px, size, Bounds,
 };
 
 use crate::blocks::{RowCtx, render_block};
 use crate::doc::{Doc, Edited};
 use crate::editor::{EditorEvent, Nav, TextEditor};
+use crate::heights::{FOOTER_UID, HEADER_UID, HeightModel, RowInfo, Shape, thumb};
 use crate::history::{Applied, Caret, Class};
 use crate::markup;
 use crate::model::{DocBlock, Kind};
@@ -35,6 +36,11 @@ use crate::theme::Theme;
 actions!(folio_page, [Undo, Redo]);
 
 const CONTEXT: &str = "FolioPage";
+
+thread_local! {
+    /// (rows built, time spent building them) since the last `FOLIO_TRACE` report.
+    static ROW_STATS: std::cell::Cell<(u32, Duration)> = const { std::cell::Cell::new((0, Duration::ZERO)) };
+}
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -61,6 +67,8 @@ pub enum PageEvent {
     Changed,
     /// The title was edited in the page header.
     TitleChanged { page_id: String, title: String },
+    /// `--bench-open`: the first frame of a page was painted and reported.
+    BenchFrame,
 }
 
 /// What the list row that holds the editor is (see `PageView::mark_focus_row`).
@@ -88,8 +96,11 @@ pub struct PageView {
     editing: Option<u64>,
     editor: Option<(Entity<TextEditor>, Subscription)>,
     focus_handle: FocusHandle,
-    /// List width for which unmeasured rows last got a height hint (see render).
-    hinted_width: Option<Pixels>,
+    /// Row heights (estimated / measured) behind the scrollbar thumb.
+    heights: Rc<RefCell<HeightModel>>,
+    sb: Rc<Sb>,
+    /// The row list of `heights` is out of date (rebuilt at the next render).
+    rows_dirty: bool,
     clock: Instant,
     /// Where edits are sent (None: in-memory page, e.g. `--stress`).
     writer: Option<WriterHandle>,
@@ -106,18 +117,129 @@ pub struct PageView {
     pending_title_edit: bool,
     /// While the scrollbar thumb is dragged: grab offset inside the thumb.
     scroll_drag: Option<Pixels>,
+    /// The glyph warm-up has been painted (see `glyph_warmup`).
+    warmed: bool,
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
 const HEADER_ROWS: usize = 1;
 const FOOTER_ROWS: usize = 1;
-/// Height hint for unmeasured rows, so the scrollbar is roughly right at once.
+/// Height hint for the list's unmeasured rows before the model knows better.
 const ROW_HEIGHT_HINT: f32 = 34.;
+
+/// Why the list's scroll offset may legitimately change (see `scrollbar_probe`).
+const CAUSE_WHEEL: u8 = 1;
+const CAUSE_DRAG: u8 = 2;
+/// Typing / caret moves ask the editor to keep the caret in view.
+const CAUSE_REVEAL: u8 = 4;
+/// The page itself scrolled the list (`scroll_to`, ...).
+const CAUSE_OURS: u8 = 8;
+/// Rows were spliced into / out of the list.
+const CAUSE_STRUCT: u8 = 16;
+
+/// Thumb geometry of the last frame, in window pixels / track pixels.
+#[derive(Clone, Copy, Debug)]
+struct Geo {
+    vp_top: f32,
+    vp: f32,
+    thumb_h: f32,
+    thumb_top: f32,
+}
+
+/// Scrollbar state shared with the canvases that paint it.
+#[derive(Default)]
+struct Sb {
+    geo: std::cell::Cell<Option<Geo>>,
+    /// While dragging: where the thumb is drawn (follows the mouse exactly).
+    drag_top: std::cell::Cell<Option<f32>>,
+    /// List width the unmeasured rows were last given a height hint for.
+    hinted: std::cell::Cell<f32>,
+    last_top: std::cell::Cell<Option<(usize, f32)>>,
+    last_width: std::cell::Cell<f32>,
+    /// `CAUSE_*` bits since the last frame.
+    cause: std::cell::Cell<u8>,
+}
+
+/// Runs right after the list has been laid out in a frame: feeds the heights
+/// the list measured into the model, re-hints unmeasured rows after a width
+/// change, logs scroll-offset changes (`FOLIO_TRACE`), and returns the thumb.
+fn scrollbar_probe(
+    list: &ListState,
+    heights: &Rc<RefCell<HeightModel>>,
+    sb: &Sb,
+    _track: Bounds<Pixels>,
+) -> Option<Geo> {
+    let vpb = list.viewport_bounds();
+    let width = f32::from(vpb.size.width);
+    let mut m = heights.borrow_mut();
+    let top = list.logical_scroll_top();
+    let n = m.row_count().min(list.item_count());
+    for row in top.item_ix..n.min(top.item_ix + 300) {
+        match list.bounds_for_item(row) {
+            Some(b) => m.record(row, f32::from(b.size.height)),
+            None => break,
+        }
+    }
+    if width > 0. && (sb.hinted.get() - width).abs() > 0.5 {
+        sb.hinted.set(width);
+        // Unmeasured rows (all of them after a width change) count as the
+        // mean estimate instead of 0, which keeps wheel clamping sane.
+        let _ = list.clone().with_uniform_item_height(px(m.average()));
+    }
+
+    let cur = (top.item_ix, f32::from(top.offset_in_item));
+    if let Some(prev) = sb.last_top.get()
+        && (prev.0 != cur.0 || (prev.1 - cur.1).abs() > 0.5)
+        && crate::trace::enabled()
+    {
+        let cause = sb.cause.get();
+        let kind = if cause & (CAUSE_WHEEL | CAUSE_DRAG) != 0 {
+            "user"
+        } else if (sb.last_width.get() - width).abs() > 0.5 {
+            "resize"
+        } else if cause & CAUSE_REVEAL != 0 {
+            "reveal"
+        } else if cause & CAUSE_OURS != 0 {
+            "page"
+        } else if cause & CAUSE_STRUCT != 0 {
+            "splice"
+        } else {
+            "UNEXPLAINED"
+        };
+        crate::trace!(
+            "scroll top {:?} -> {:?} [{kind}] causes={cause:#b} row heights around top: {:?}",
+            prev,
+            cur,
+            (top.item_ix.saturating_sub(1)..(top.item_ix + 2).min(m.row_count()))
+                .map(|r| (r, m.height(r)))
+                .collect::<Vec<_>>()
+        );
+    }
+    sb.last_top.set(Some(cur));
+    sb.last_width.set(width);
+    sb.cause.set(0);
+
+    let vp = f32::from(vpb.size.height);
+    let pos = m.offset_of(top.item_ix) + f32::from(top.offset_in_item);
+    let Some((thumb_h, thumb_top)) = thumb(vp, m.total(), pos) else {
+        sb.geo.set(None);
+        return None;
+    };
+    let geo = Geo { vp_top: f32::from(vpb.top()), vp, thumb_h, thumb_top };
+    sb.geo.set(Some(geo));
+    Some(geo)
+}
 
 impl PageView {
     pub fn new(perf: Rc<RefCell<Perf>>, cx: &mut Context<Self>) -> Self {
         let list_state = ListState::new(0, ListAlignment::Top, px(800.));
-        list_state.set_scroll_handler(move |_, _, _| perf.borrow_mut().note_scroll());
+        let sb = Rc::new(Sb::default());
+        let heights = Rc::new(RefCell::new(HeightModel::new(cx.global::<Theme>().metrics())));
+        let sb_scroll = sb.clone();
+        list_state.set_scroll_handler(move |_, _, _| {
+            sb_scroll.cause.set(sb_scroll.cause.get() | CAUSE_WHEEL);
+            perf.borrow_mut().note_scroll()
+        });
         Self {
             title: SharedString::default(),
             emoji: None,
@@ -131,7 +253,9 @@ impl PageView {
             editing: None,
             editor: None,
             focus_handle: cx.focus_handle(),
-            hinted_width: None,
+            heights,
+            sb,
+            rows_dirty: true,
             clock: Instant::now(),
             writer: None,
             editing_title: false,
@@ -140,6 +264,7 @@ impl PageView {
             scroll_to_block: None,
             pending_title_edit: false,
             scroll_drag: None,
+            warmed: false,
         }
     }
 
@@ -207,6 +332,8 @@ impl PageView {
         // Nothing of the previous page may stay editable (undo, typing, ...).
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
+        self.heights.borrow_mut().clear();
+        self.rows_dirty = true;
         self.list_state.reset(0);
         self.editing = None;
         self.editing_title = false;
@@ -219,6 +346,8 @@ impl PageView {
         self.state = PageState::Error(message.into());
         self.doc = Doc::new(Vec::new(), None);
         self.visible.clear();
+        self.heights.borrow_mut().clear();
+        self.rows_dirty = true;
         self.editing = None;
         self.editing_title = false;
         self.focus_row = None;
@@ -231,17 +360,50 @@ impl PageView {
         cx.notify();
     }
 
+    fn first_frame_painted(&mut self, t0: Instant, cx: &mut Context<Self>) {
+        let elapsed = t0.elapsed();
+        let (rows, row_time) = ROW_STATS.with(|s| s.replace((0, Duration::ZERO)));
+        crate::trace!(
+            "first frame: {rows} rows built in {:.1} ms (element construction only), total {:.1} ms",
+            row_time.as_secs_f64() * 1e3,
+            elapsed.as_secs_f64() * 1e3
+        );
+        if let Some(t) = self.timings.as_mut() {
+            t.first_frame = Some(elapsed);
+            let (load, first) = (t.load.as_secs_f64() * 1000., elapsed.as_secs_f64() * 1000.);
+            eprintln!(
+                "[folio] page shown: {} blocks, load {load:.1} ms, first frame {first:.1} ms",
+                self.doc.blocks.len(),
+            );
+            if crate::perf::bench_open() {
+                eprintln!("[folio] bench-open: blocks={} load_ms={load:.1} first_frame_ms={first:.1}", self.doc.blocks.len());
+                cx.emit(PageEvent::BenchFrame);
+            }
+        }
+        cx.emit(PageEvent::Changed);
+    }
+
     pub fn set_blocks(&mut self, blocks: Vec<DocBlock>, load: Duration, cx: &mut Context<Self>) {
+        let t0 = Instant::now();
         self.doc = Doc::new(blocks, self.page_id.as_deref());
         self.editing = None;
         self.editing_title = false;
         self.focus_row = None;
+        let t1 = t0.elapsed();
         self.recompute_visible();
+        let t2 = t0.elapsed();
         self.list_state.reset_with_uniform_height(
             self.visible.len() + HEADER_ROWS + FOOTER_ROWS,
             px(ROW_HEIGHT_HINT),
         );
-        self.hinted_width = None;
+        crate::trace!(
+            "set_blocks: Doc::new {:.2} ms, recompute_visible {:.2} ms, list reset {:.2} ms",
+            t1.as_secs_f64() * 1e3,
+            (t2 - t1).as_secs_f64() * 1e3,
+            (t0.elapsed() - t2).as_secs_f64() * 1e3
+        );
+        self.heights.borrow_mut().clear();
+        self.rows_dirty = true;
         self.state = PageState::Ready;
         self.timings = Some(Timings {
             load,
@@ -266,6 +428,7 @@ impl PageView {
         let Some(ix) = self.doc.blocks.iter().position(|b| b.id == id) else { return };
         self.expand_to(ix);
         if let Some(row) = self.row_for_block(ix) {
+            self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS);
             self.list_state.scroll_to(ListOffset { item_ix: row.saturating_sub(1), offset_in_item: px(0.) });
         }
     }
@@ -297,6 +460,7 @@ impl PageView {
     /// difference to the list with one `splice`, so scrolling is undisturbed.
     fn sync_rows(&mut self, old: &[u64]) {
         self.recompute_visible();
+        self.rows_dirty = true;
         let new = self.visible_uids();
         let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
         let max_suffix = old.len().min(new.len()) - prefix;
@@ -313,6 +477,63 @@ impl PageView {
             let start = HEADER_ROWS + prefix;
             self.list_state.splice(start..start + removed, added);
             self.focus_row_stale = true;
+            self.sb.cause.set(self.sb.cause.get() | CAUSE_STRUCT);
+        }
+    }
+
+    /// Row descriptions for the height model: header, visible blocks, footer.
+    fn rebuild_rows(&mut self, m: crate::heights::Metrics) {
+        let body = m.body_size;
+        let lh = m.body_line_height;
+        let gap2 = m.block_gap * 2.;
+        let text = |lead: f32, chrome: f32, font: f32, line: f32| Shape::Text { lead, chrome: chrome + gap2, font, line };
+        let mut rows = Vec::with_capacity(self.visible.len() + 2);
+        rows.push(RowInfo {
+            uid: HEADER_UID,
+            shape: Shape::Header { emoji: self.emoji.is_some() },
+            depth: 0,
+            chars: self.title.len().max(8) as u32,
+            newlines: 0,
+        });
+        for &i in &self.visible {
+            let b = &self.doc.blocks[i];
+            let h = |ix: usize, top: f32| {
+                let size = m.heading_sizes[ix];
+                text(0., top, size, size * m.heading_line_height)
+            };
+            let shape = match &b.kind {
+                Kind::Paragraph => text(0., 0., body, lh),
+                Kind::H1 => h(0, 22.),
+                Kind::H2 => h(1, 16.),
+                Kind::H3 => h(2, 10.),
+                Kind::Bullet | Kind::Numbered(_) => text(28., 0., body, lh),
+                Kind::Todo => text(26., 0., body, lh),
+                Kind::Quote => text(18., 0., body, lh),
+                Kind::Callout { .. } => text(66., 8. + 24. + 2., body, lh),
+                Kind::Toggle => text(24., 0., body, lh),
+                Kind::Divider => Shape::Fixed(24. + 1. + gap2),
+                Kind::Code { .. } => Shape::Code { chrome: gap2 + 8. + 2. + 8. + m.small_size * 1.4 + 4. + 12., line: m.code_size * 1.5 },
+                Kind::Other(_) => Shape::Fixed(gap2 + 8. + 16. + 2. + m.small_size * 1.5),
+            };
+            rows.push(RowInfo {
+                uid: b.uid,
+                shape,
+                depth: b.depth,
+                chars: b.source.len() as u32,
+                newlines: b.source.bytes().filter(|&c| c == b'\n').count() as u32,
+            });
+        }
+        rows.push(RowInfo { uid: FOOTER_UID, shape: Shape::Footer, depth: 0, chars: 0, newlines: 0 });
+        self.heights.borrow_mut().set_rows(rows);
+        self.rows_dirty = false;
+    }
+
+    /// Tell the height model a block's text changed (typing).
+    fn note_text_changed(&self, block_ix: usize) {
+        if let Some(row) = self.row_for_block(block_ix) {
+            let b = &self.doc.blocks[block_ix];
+            let nl = b.source.bytes().filter(|&c| c == b'\n').count() as u32;
+            self.heights.borrow_mut().update_text(row, b.source.len() as u32, nl);
         }
     }
 
@@ -492,7 +713,11 @@ impl PageView {
             && let Some(row) = self.row_for_block(ix)
             && self.list_state.bounds_for_item(row).is_none()
         {
+            self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS);
             self.list_state.scroll_to_reveal_item(row);
+        }
+        if reveal {
+            self.sb.cause.set(self.sb.cause.get() | CAUSE_REVEAL);
         }
         cx.notify();
     }
@@ -511,6 +736,7 @@ impl PageView {
         let top = self.list_state.logical_scroll_top();
         self.list_state.splice_focusable(row..row + 1, [handle]);
         if top.item_ix == row {
+            self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS);
             self.list_state.scroll_to(top);
         }
     }
@@ -591,6 +817,8 @@ impl PageView {
                 let clean = text.replace(['\n', '\r'], " ");
                 self.title = clean.clone().into();
                 self.list_state.remeasure_items(0..1);
+                self.heights.borrow_mut().update_text(0, clean.len().max(8) as u32, 0);
+                self.sb.cause.set(self.sb.cause.get() | CAUSE_REVEAL);
                 if let Some(id) = self.page_id.clone() {
                     if let Some(w) = &self.writer {
                         w.rename(&id, &clean);
@@ -681,6 +909,8 @@ impl PageView {
         if self.doc.edit_text(ix, &text, before, sel.clone(), !command, now) {
             // Typing in a block only re-measures that block's row.
             self.remeasure_block(ix);
+            self.note_text_changed(ix);
+            self.sb.cause.set(self.sb.cause.get() | CAUSE_REVEAL);
             self.content_changed(cx);
         }
         if typed_space && sel.is_empty() {
@@ -883,68 +1113,62 @@ impl PageView {
     }
 
     // -- scrollbar -------------------------------------------------------------------------
-
-    /// (viewport top, viewport height, max scroll offset, thumb height, thumb top)
-    fn scrollbar_geometry(&self) -> Option<(Pixels, Pixels, Pixels, Pixels, Pixels)> {
-        let max_offset = self.list_state.max_offset_for_scrollbar().y;
-        let offset = -self.list_state.scroll_px_offset_for_scrollbar().y;
-        let bounds = self.list_state.viewport_bounds();
-        let viewport = bounds.size.height;
-        if max_offset <= px(0.) || viewport <= px(0.) {
-            return None;
-        }
-        let total = viewport + max_offset;
-        let thumb_h = (viewport * (viewport / total)).max(px(28.)).min(viewport);
-        let frac = (offset / max_offset).clamp(0., 1.);
-        let top = (viewport - thumb_h) * frac;
-        Some((bounds.top(), viewport, max_offset, thumb_h, top))
-    }
+    //
+    // The thumb is computed from `HeightModel` (estimates refined by measured
+    // rows), not from the list's own totals, which count unmeasured rows as 0
+    // after every width change. `sb.geo` is refreshed each frame by
+    // `scrollbar_probe`, right after the list has been laid out.
 
     fn begin_scroll_drag(&mut self, y: Pixels, cx: &mut Context<Self>) {
-        let Some((vp_top, _, _, thumb_h, top)) = self.scrollbar_geometry() else {
-            return;
-        };
-        let rel = y - vp_top;
+        let Some(geo) = self.sb.geo.get() else { return };
+        let rel = f32::from(y) - geo.vp_top;
         // On the thumb: keep the grab point; on the track: centre the thumb there.
-        let grab = if rel >= top && rel <= top + thumb_h {
-            rel - top
+        let grab = if rel >= geo.thumb_top && rel <= geo.thumb_top + geo.thumb_h {
+            rel - geo.thumb_top
         } else {
-            thumb_h / 2.
+            geo.thumb_h / 2.
         };
-        self.scroll_drag = Some(grab);
-        self.list_state.scrollbar_drag_started();
+        self.scroll_drag = Some(px(grab));
         self.drag_scrollbar(y, cx);
     }
 
     fn drag_scrollbar(&mut self, y: Pixels, cx: &mut Context<Self>) {
         let Some(grab) = self.scroll_drag else { return };
-        let Some((vp_top, viewport, max_offset, thumb_h, _)) = self.scrollbar_geometry() else {
-            return;
-        };
-        let track = viewport - thumb_h;
-        if track <= px(0.) {
+        let Some(geo) = self.sb.geo.get() else { return };
+        let track = geo.vp - geo.thumb_h;
+        if track <= 0. {
             return;
         }
-        let new_top = (y - vp_top - grab).max(px(0.)).min(track);
+        let new_top = (f32::from(y) - geo.vp_top - f32::from(grab)).clamp(0., track);
+        self.sb.drag_top.set(Some(new_top));
         let frac = new_top / track;
-        self.list_state
-            .set_offset_from_scrollbar(point(px(0.), -(max_offset * frac)));
+        let (total, row, off) = {
+            let m = self.heights.borrow();
+            let target = frac * (m.total() - geo.vp).max(0.);
+            let (row, off) = m.row_at(target);
+            (m.total(), row, off)
+        };
+        crate::trace!("scrollbar drag: frac {frac:.3} -> row {row} +{off:.0}px (model total {total:.0})");
+        self.sb.cause.set(self.sb.cause.get() | CAUSE_DRAG);
+        self.list_state.scroll_to(ListOffset { item_ix: row, offset_in_item: px(off) });
         cx.notify();
     }
 
     fn end_scroll_drag(&mut self, cx: &mut Context<Self>) {
         if self.scroll_drag.take().is_some() {
-            self.list_state.scrollbar_drag_ended();
+            self.sb.drag_top.set(None);
             cx.notify();
         }
     }
 
     fn render_scrollbar(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
-        let Some((_, _, _, thumb_h, top)) = self.scrollbar_geometry() else {
-            return div().into_any_element();
-        };
         let dragging = self.scroll_drag.is_some();
         let weak = cx.entity().downgrade();
+        let sb = self.sb.clone();
+        let heights = self.heights.clone();
+        let list_state = self.list_state.clone();
+        let (thumb_w, color) =
+            (theme.scrollbar_thumb_width, if dragging { theme.scrollbar_thumb_active } else { theme.scrollbar_thumb });
         div()
             .absolute()
             .top_0()
@@ -958,19 +1182,25 @@ impl PageView {
                     this.begin_scroll_drag(ev.position.y, cx);
                 }),
             )
+            // Prepaints after the list (a later sibling): its layout is final.
             .child(
-                div()
-                    .absolute()
-                    .top(top)
-                    .right(px(2.))
-                    .w(theme.scrollbar_thumb_width)
-                    .h(thumb_h)
-                    .rounded(theme.scrollbar_thumb_width / 2.)
-                    .bg(if dragging {
-                        theme.scrollbar_thumb_active
-                    } else {
-                        theme.scrollbar_thumb
-                    }),
+                canvas(
+                    {
+                        let sb = sb.clone();
+                        move |bounds, _, _| scrollbar_probe(&list_state, &heights, &sb, bounds)
+                    },
+                    move |bounds, geo, window, _| {
+                        let Some(geo) = geo else { return };
+                        let top = sb.drag_top.get().unwrap_or(geo.thumb_top);
+                        let thumb = Bounds::new(
+                            point(bounds.right() - thumb_w - px(2.), bounds.top() + px(top)),
+                            size(thumb_w, px(geo.thumb_h)),
+                        );
+                        window.paint_quad(fill(thumb, color).corner_radii(thumb_w / 2.));
+                    },
+                )
+                .absolute()
+                .size_full(),
             )
             // While dragging, follow the mouse everywhere in the window.
             .when(dragging, |d| {
@@ -1054,6 +1284,40 @@ impl PageView {
             .into_any_element()
     }
 
+    /// Invisible text in every font the first screen of a page uses. Painted
+    /// once while the notebook opens, it puts the glyphs in the GPU atlas, so
+    /// the page's first frame does not pay for rasterizing them.
+    fn glyph_warmup(theme: &Theme) -> AnyElement {
+        let sample: String = (0x20u8..0x7f).map(char::from).chain("\u{2022}\u{25e6}\u{25aa}\u{2713}".chars()).collect();
+        let line = |family: &SharedString, weight, italic: bool, size: Pixels| {
+            div()
+                .font_family(family.clone())
+                .font_weight(weight)
+                .when(italic, |d| d.italic())
+                .text_size(size)
+                .line_height(size * 1.2)
+                .whitespace_nowrap()
+                .child(SharedString::from(sample.clone()))
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .opacity(0.)
+            .flex()
+            .flex_col()
+            .child(line(&theme.sans, FontWeight::NORMAL, false, theme.body_size))
+            .child(line(&theme.sans, FontWeight::BOLD, false, theme.body_size))
+            .child(line(&theme.sans, FontWeight::NORMAL, true, theme.body_size))
+            .child(line(&theme.sans, FontWeight::NORMAL, false, theme.body_size * 0.95))
+            .child(line(&theme.serif, FontWeight::SEMIBOLD, false, theme.title_size))
+            .child(line(&theme.serif, FontWeight::SEMIBOLD, false, theme.h1_size))
+            .child(line(&theme.serif, FontWeight::SEMIBOLD, false, theme.h2_size))
+            .child(line(&theme.serif, FontWeight::SEMIBOLD, false, theme.h3_size))
+            .child(line(&theme.mono, FontWeight::NORMAL, false, theme.code_size))
+            .into_any_element()
+    }
+
     fn render_header(&self, theme: &Theme, weak: &WeakEntity<Self>) -> AnyElement {
         let title_box = div()
             .id("page-title")
@@ -1092,38 +1356,25 @@ impl PageView {
 
 impl Render for PageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(t0) = self.pending_first_frame.take() {
-            // The callback runs when the next frame starts, i.e. once the frame
-            // being built now has been drawn.
-            cx.on_next_frame(window, move |this, _, cx| {
-                let elapsed = t0.elapsed();
-                if let Some(t) = this.timings.as_mut() {
-                    t.first_frame = Some(elapsed);
-                    eprintln!(
-                        "[folio] page shown: {} blocks, load {:.1} ms, first frame {:.1} ms",
-                        this.doc.blocks.len(),
-                        t.load.as_secs_f64() * 1000.,
-                        elapsed.as_secs_f64() * 1000.
-                    );
-                }
-                cx.notify();
+        crate::trace!("page render (state ready: {})", matches!(self.state, PageState::Ready));
+        // "First frame": from the page arriving to the end of the paint of the
+        // frame that shows it (CPU only: render + layout + prepaint + paint).
+        // A canvas painted last reports it.
+        let probe = self.pending_first_frame.take();
+        if let Some(t0) = probe {
+            // Also report when the next frame starts (includes frame pacing).
+            cx.on_next_frame(window, move |this, _, _| {
+                crate::trace!(
+                    "first frame: next frame started {:.1} ms after the page arrived",
+                    t0.elapsed().as_secs_f64() * 1000.
+                );
+                let _ = this;
             });
         }
 
-        // GPUI's list drops all size hints whenever its width changes (incl.
-        // the very first layout), leaving unmeasured rows at height 0, so the
-        // scrollbar would only know about rows seen so far. Re-apply the hint
-        // once per new width; measured rows keep their real height as hint.
-        let width = self.list_state.viewport_bounds().size.width;
-        if matches!(self.state, PageState::Ready)
-            && width > px(0.)
-            && self.hinted_width != Some(width)
-        {
-            self.hinted_width = Some(width);
-            let _ = self
-                .list_state
-                .clone()
-                .with_uniform_item_height(px(ROW_HEIGHT_HINT));
+        if self.rows_dirty {
+            let m = cx.global::<Theme>().metrics();
+            self.rebuild_rows(m);
         }
 
         if self.pending_title_edit && matches!(self.state, PageState::Ready) {
@@ -1142,6 +1393,14 @@ impl Render for PageView {
                 .into_any_element()
         };
         let body: AnyElement = match &self.state {
+            PageState::Empty(msg) if !self.warmed => {
+                self.warmed = true;
+                div()
+                    .size_full()
+                    .child(center_msg(msg.clone(), theme.text_faint))
+                    .child(Self::glyph_warmup(theme))
+                    .into_any_element()
+            }
             PageState::Empty(msg) => center_msg(msg.clone(), theme.text_faint),
             PageState::Loading => center_msg("Loading…".into(), theme.text_faint),
             PageState::Error(msg) => center_msg(msg.clone(), theme.error),
@@ -1152,14 +1411,73 @@ impl Render for PageView {
                         return div().into_any_element();
                     };
                     let theme = cx.global::<Theme>();
-                    view.read(cx).render_row(row, &weak, theme)
+                    let t = Instant::now();
+                    let el = view.read(cx).render_row(row, &weak, theme);
+                    ROW_STATS.with(|s| {
+                        let (n, d) = s.get();
+                        s.set((n + 1, d + t.elapsed()));
+                    });
+                    el
                 })
                 .size_full();
+                let weak = cx.entity().downgrade();
                 div()
                     .relative()
                     .size_full()
+                    .when_some(probe.filter(|_| crate::trace::enabled()), |d, t0| {
+                        d.child(
+                            canvas(
+                                move |_, _, _| {
+                                    crate::trace!(
+                                        "first frame: list prepaint starts {:.1} ms after the page arrived",
+                                        t0.elapsed().as_secs_f64() * 1000.
+                                    );
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_0(),
+                        )
+                    })
+                    // Prepaints before the list (earlier sibling, same bounds): sees the
+                    // new width first. GPUI drops every measured height on a width
+                    // change and keeps only the pixel offset inside the top row, so
+                    // ask it to keep the *fraction* of the top row instead (the
+                    // top block stays put instead of jumping).
+                    .child(
+                        canvas(
+                            {
+                                let list_state = self.list_state.clone();
+                                let heights = self.heights.clone();
+                                move |bounds, _, _| {
+                                    let w = f32::from(bounds.size.width);
+                                    let last = f32::from(list_state.viewport_bounds().size.width);
+                                    if last > 0. && (last - w).abs() > 0.5 {
+                                        crate::trace!("list width {last} -> {w}: anchoring on the top row");
+                                        list_state.remeasure();
+                                    }
+                                    heights.borrow_mut().set_width(w);
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(rows)
                     .child(self.render_scrollbar(theme, cx))
+                    .when_some(probe, |d, t0| {
+                        d.child(
+                            canvas(
+                                |_, _, _| (),
+                                move |_, _, _, cx| {
+                                    weak.update(cx, |p, cx| p.first_frame_painted(t0, cx)).ok();
+                                },
+                            )
+                            .absolute()
+                            .size_0(),
+                        )
+                    })
                     .into_any_element()
             }
         };

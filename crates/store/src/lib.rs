@@ -12,5 +12,5 @@ mod store;
 mod v1io;
 
 pub use search::{SearchHit, fts_query};
-pub use store::{BlockPatch, Counts, Inserted, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
+pub use store::{BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
 pub use v1io::{ExportReport, ImportReport};

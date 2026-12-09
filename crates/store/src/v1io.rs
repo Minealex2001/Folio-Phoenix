@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::order;
 use crate::schema::{DROP_FTS_TRIGGERS, FTS_TRIGGERS};
-use crate::store::{Store, extra_to_sql, log_op, now_ms};
+use crate::store::{Store, extra_to_sql, fresh_block_id, log_op, now_ms};
 
 #[derive(Debug, Clone)]
 pub struct ImportReport {
@@ -22,8 +22,17 @@ pub struct ImportReport {
     pub blocks: usize,
     /// Pages whose blocks.jsonl could not be parsed (imported without blocks).
     pub pages_load_failed: usize,
-    /// Blocks whose id is empty or repeats an earlier id on the same page.
+    /// Blocks whose v1 id was replaced by a fresh unique id because it is empty or
+    /// repeats an earlier block's id (on the same page or on another page): the
+    /// sum of the three counters below. The original id is kept (`v1_id`) and
+    /// written back by `export_v1`.
     pub duplicate_or_empty_block_ids: usize,
+    /// ... of which: empty (or missing / null) id.
+    pub empty_block_ids: usize,
+    /// ... of which: repeats an id used earlier on the same page.
+    pub duplicate_block_ids_in_page: usize,
+    /// ... of which: repeats an id used on a page imported earlier.
+    pub duplicate_block_ids_across_pages: usize,
     /// `tree.json` was missing/unparseable, so sibling order fell back to id order.
     pub tree_json_unreadable: bool,
     pub elapsed: Duration,
@@ -75,6 +84,18 @@ fn group_key<'a>(m: &'a PageMeta, by_id: &HashMap<&str, &PageMeta>) -> &'a str {
     }
 }
 
+/// Does `dir` (which exists) live on a case-insensitive file system?
+fn fs_is_case_insensitive(dir: &Path) -> bool {
+    let a = dir.join(".folio_case_probe");
+    let b = dir.join(".FOLIO_CASE_PROBE");
+    if fs::write(&a, b"").is_err() {
+        return false;
+    }
+    let insensitive = b.exists();
+    let _ = fs::remove_file(&a);
+    insensitive
+}
+
 fn page_dir_rel(id: &str) -> Result<String> {
     if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\', '\0', ':']) {
         bail!("invalid page id");
@@ -108,7 +129,7 @@ impl Store {
 
         let mut blocks_total = 0usize;
         let mut failed = 0usize;
-        let mut dup = 0usize;
+        let (mut n_empty, mut n_dup_page, mut n_dup_other) = (0usize, 0usize, 0usize);
         {
             let mut ins_page = tx.prepare(
                 "INSERT INTO pages(id, parent_id, sort_key, title, emoji, trashed_at, extra)
@@ -120,14 +141,16 @@ impl Store {
                 ins_page.execute(params![m.id, m.parent_id, key, m.title, m.emoji, trashed, extra])?;
             }
             let mut ins_block = tx.prepare(
-                "INSERT INTO blocks(id, page_id, ord, kind, text, depth, checked, extra)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                "INSERT INTO blocks(id, page_id, ord, kind, text, depth, checked, extra, v1_id)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             )?;
+            // every id handed out so far -> index of the page that owns it
+            let mut owner: HashMap<String, usize> = HashMap::new();
             let ts = now_ms();
             let mut ins_op = tx.prepare(
                 "INSERT INTO ops(ts, actor, page_id, block_id, kind, payload) VALUES (?1,?2,?3,NULL,'page.import',?4)",
             )?;
-            for m in &metas {
+            for (page_no, m) in metas.iter().enumerate() {
                 let blocks = match vault.load_blocks(&m.id) {
                     Ok(b) => b,
                     Err(_) => {
@@ -136,20 +159,43 @@ impl Store {
                     }
                 };
                 let keys = order::spread(blocks.len());
-                let mut seen: HashSet<&str> = HashSet::with_capacity(blocks.len());
                 for (b, k) in blocks.iter().zip(&keys) {
-                    if b.id.is_empty() || !seen.insert(b.id.as_str()) {
-                        dup += 1;
-                    }
+                    // ids must be unique in the notebook: keep the first user of an id,
+                    // give every later duplicate (and every empty id) a fresh one and
+                    // remember the original for export
+                    let replaced = if b.id.is_empty() {
+                        n_empty += 1;
+                        true
+                    } else if let Some(&first) = owner.get(&b.id) {
+                        if first == page_no {
+                            n_dup_page += 1;
+                        } else {
+                            n_dup_other += 1;
+                        }
+                        true
+                    } else {
+                        false
+                    };
+                    let id = if replaced {
+                        let mut id = fresh_block_id(&m.id);
+                        while owner.contains_key(&id) {
+                            id = fresh_block_id(&m.id);
+                        }
+                        id
+                    } else {
+                        b.id.clone()
+                    };
+                    owner.insert(id.clone(), page_no);
                     ins_block.execute(params![
-                        b.id,
+                        id,
                         m.id,
                         k,
                         b.kind,
                         b.text,
                         b.depth as i64,
                         b.checked.map(i64::from),
-                        extra_to_sql(&b.extra)
+                        extra_to_sql(&b.extra),
+                        replaced.then_some(b.id.as_str())
                     ])?;
                 }
                 blocks_total += blocks.len();
@@ -162,13 +208,16 @@ impl Store {
         tx.execute("INSERT INTO pages_fts(pages_fts) VALUES('rebuild')", [])?;
         tx.execute("INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')", [])?;
         tx.execute_batch(FTS_TRIGGERS)?;
-        log_op(&tx, &actor, None, None, "vault.import", Some(&serde_json::json!({"pages": metas.len(), "blocks": blocks_total}).to_string()))?;
+        log_op(&tx, &actor, None, None, "vault.import", Some(&serde_json::json!({"pages": metas.len(), "blocks": blocks_total, "ids_replaced": n_empty + n_dup_page + n_dup_other}).to_string()))?;
         tx.commit()?;
         Ok(ImportReport {
             pages: metas.len(),
             blocks: blocks_total,
             pages_load_failed: failed,
-            duplicate_or_empty_block_ids: dup,
+            duplicate_or_empty_block_ids: n_empty + n_dup_page + n_dup_other,
+            empty_block_ids: n_empty,
+            duplicate_block_ids_in_page: n_dup_page,
+            duplicate_block_ids_across_pages: n_dup_other,
             tree_json_unreadable: !tree_ok,
             elapsed: t0.elapsed(),
         })
@@ -202,6 +251,19 @@ impl Store {
                 });
             }
         }
+        // Page ids are case-sensitive in the store, but a v1 page is a directory named
+        // after its id: on a case-insensitive file system two ids that differ only by
+        // case would write into the same directory and silently overwrite each other.
+        if fs_is_case_insensitive(dest_repo) {
+            let mut dirs: HashSet<String> = HashSet::with_capacity(metas.len());
+            for m in &metas {
+                if !dirs.insert(page_dir_rel(&m.id)?.to_lowercase()) {
+                    bail!(
+                        "two pages have ids that differ only by letter case; the destination file system                          is case-insensitive, so they cannot both be exported as v1 page directories"
+                    );
+                }
+            }
+        }
         let by_id: HashMap<&str, &PageMeta> = metas.iter().map(|m| (m.id.as_str(), m)).collect();
         let mut tree: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for m in &metas {
@@ -220,7 +282,7 @@ impl Store {
 
         let mut blocks_total = 0usize;
         let mut st = self.conn.prepare(
-            "SELECT id, kind, text, depth, checked, extra FROM blocks WHERE page_id = ?1 ORDER BY ord",
+            "SELECT COALESCE(v1_id, id), kind, text, depth, checked, extra FROM blocks WHERE page_id = ?1 ORDER BY ord",
         )?;
         for m in &metas {
             let dir = dest_repo.join(page_dir_rel(&m.id)?);

@@ -20,12 +20,12 @@ pub fn rich_text(
     theme: &Theme,
     muted_strike: bool,
 ) -> (AnyElement, Option<TextLayout>) {
-    if block.display.is_empty() {
+    if block.display().is_empty() {
         // Keep one line of height for empty blocks.
         return (div().child(SharedString::from(" ")).into_any_element(), None);
     }
     let highlights: Vec<_> = block
-        .runs
+        .runs()
         .iter()
         .map(|run| {
             let m = run.marks;
@@ -49,12 +49,12 @@ pub fn rich_text(
         })
         .collect();
     let mono: Vec<_> = block
-        .runs
+        .runs()
         .iter()
         .filter(|r| r.marks.code)
         .map(|r| (r.range.clone(), theme.mono.clone()))
         .collect();
-    let text = StyledText::new(SharedString::from(block.display.clone()))
+    let text = StyledText::new(SharedString::from(block.display().clone()))
         .with_highlights(highlights)
         .with_font_family_overrides(mono);
     let layout = text.layout().clone();
@@ -255,10 +255,10 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
                     .font_family(theme.mono.clone())
                     .text_size(theme.code_size)
                     .line_height(theme.code_size * 1.5)
-                    .child(if block.display.is_empty() {
+                    .child(if block.display().is_empty() {
                         SharedString::from(" ")
                     } else {
-                        SharedString::from(block.display.clone())
+                        SharedString::from(block.display().clone())
                     }),
             )
             .into_any_element(),

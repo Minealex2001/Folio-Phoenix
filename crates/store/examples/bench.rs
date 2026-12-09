@@ -231,7 +231,7 @@ fn run_dataset(label: &str, repo: &Path, work: &Path, exe: &Path) -> Result<()> 
         println!("checkpoint(TRUNCATE) after import took {}", dur(ckpt_time));
         println!(
             "v2 breakdown: blocks+indexes {}, fts(blocks) {}, fts(pages) {}, pages+indexes {}, ops+index {}",
-            by(&["blocks", "blocks_page_ord", "blocks_page_id", "sqlite_autoindex_blocks_1"]),
+            by(&["blocks", "blocks_page_ord", "blocks_id", "sqlite_autoindex_blocks_1"]),
             by(&["blocks_fts_data", "blocks_fts_idx", "blocks_fts_docsize", "blocks_fts_config"]),
             by(&["pages_fts_data", "pages_fts_idx", "pages_fts_docsize", "pages_fts_config"]),
             by(&["pages", "pages_parent", "sqlite_autoindex_pages_1"]),

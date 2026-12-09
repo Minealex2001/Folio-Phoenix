@@ -2,6 +2,7 @@
 //! background executor; no GPUI types.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -41,6 +42,9 @@ pub struct OpenedNotebook {
     pub tree: Vec<PageTreeEntry>,
     pub writer: WriterHandle,
     pub largest_page: Option<String>,
+    /// The read connection used for the tree, kept open so opening a page
+    /// does not pay for a new connection (~5 ms) every time.
+    pub reader: Arc<Mutex<Store>>,
     pub elapsed: Duration,
     pub tree_elapsed: Duration,
 }
@@ -183,9 +187,16 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     let tree = reader.page_tree()?;
     let tree_elapsed = t1.elapsed();
     let largest_page = if startup.open_largest { reader.largest_page()?.map(|(id, _)| id) } else { None };
-    drop(reader);
     let writer = WriterHandle::spawn(&info.db, WriterOptions::default())?;
-    Ok(OpenedNotebook { info, tree, writer, largest_page, elapsed: t0.elapsed(), tree_elapsed })
+    Ok(OpenedNotebook {
+        info,
+        tree,
+        writer,
+        largest_page,
+        reader: Arc::new(Mutex::new(reader)),
+        elapsed: t0.elapsed(),
+        tree_elapsed,
+    })
 }
 
 #[cfg(test)]

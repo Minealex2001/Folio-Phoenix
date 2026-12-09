@@ -4,10 +4,12 @@
 //! top of it (`doc`, `ops`, `history`) can be unit-tested without a window.
 //!
 //! `prepare_blocks` is pure and `Send`, so it runs on the background executor
-//! together with `load_blocks`: inline Markdown is parsed once, running numbers
-//! for numbered lists are computed once, and the render path only has to turn
-//! ready-made ranges into GPUI highlights.
+//! together with `load_blocks`. It only classifies blocks and computes running
+//! numbers (cheap, O(n)); inline Markdown is parsed lazily, the first time a
+//! block is rendered (`DocBlock::inline`), so opening a page of 10,000 blocks
+//! costs only what its visible rows need.
 
+use std::cell::OnceCell;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -86,7 +88,16 @@ impl Kind {
     }
 }
 
-/// A run of formatted text inside `DocBlock::display`.
+/// Displayed text of a block plus its formatted runs (see `DocBlock::inline`).
+#[derive(Debug, Clone)]
+pub struct Inline {
+    /// Text as displayed (inline markers removed).
+    pub display: Arc<str>,
+    /// Only runs that carry formatting; sorted and non-overlapping.
+    pub runs: Vec<InlineRun>,
+}
+
+/// A run of formatted text inside `Inline::display`.
 #[derive(Debug, Clone)]
 pub struct InlineRun {
     pub range: Range<usize>,
@@ -110,10 +121,8 @@ pub struct DocBlock {
     pub checked_raw: Option<bool>,
     /// Original block text (Markdown-inline source, or raw payload).
     pub source: String,
-    /// Text as displayed (inline markers removed).
-    pub display: Arc<str>,
-    /// Only runs that carry formatting; sorted and non-overlapping.
-    pub runs: Vec<InlineRun>,
+    /// Parsed on first use (see `inline`), reset by `refresh`/`set_kind`.
+    inline: OnceCell<Inline>,
     /// Toggle blocks: children (deeper blocks that follow) are hidden.
     pub collapsed: bool,
     /// Unknown fields, preserved for a lossless round trip.
@@ -131,8 +140,7 @@ impl DocBlock {
             checked: false,
             checked_raw: None,
             source: text,
-            display: Arc::from(""),
-            runs: Vec::new(),
+            inline: OnceCell::new(),
             collapsed: false,
             extra: Map::new(),
         };
@@ -140,19 +148,43 @@ impl DocBlock {
         b
     }
 
-    /// Recompute `display`/`runs` from `source`.
+    /// Displayed text and formatted runs, parsed from `source` the first time
+    /// they are asked for.
+    pub fn inline(&self) -> &Inline {
+        self.inline.get_or_init(|| match &self.kind {
+            k if k.is_text() => {
+                let (display, runs) = inline_runs(&self.source);
+                Inline { display, runs }
+            }
+            Kind::Code { .. } => Inline { display: Arc::from(self.source.as_str()), runs: Vec::new() },
+            _ => Inline { display: Arc::from(""), runs: Vec::new() },
+        })
+    }
+
+    pub fn display(&self) -> &Arc<str> {
+        &self.inline().display
+    }
+
+    pub fn runs(&self) -> &[InlineRun] {
+        &self.inline().runs
+    }
+
+    /// Whether the inline text has been parsed yet (tests).
+    #[cfg(test)]
+    pub fn inline_parsed(&self) -> bool {
+        self.inline.get().is_some()
+    }
+
+    /// Forget the parsed text; it is rebuilt from `source` when next needed.
     pub fn refresh(&mut self) {
-        if self.kind.is_text() {
-            let (display, runs) = inline_runs(&self.source);
-            self.display = display;
-            self.runs = runs;
-        }
+        self.inline = OnceCell::new();
     }
 
     /// Change the kind (canonical type name from now on).
     pub fn set_kind(&mut self, kind: Kind) {
         self.type_name = kind.type_name();
         self.kind = kind;
+        self.inline = OnceCell::new();
     }
 
     /// Back to a core block, for saving.
@@ -226,12 +258,6 @@ pub fn prepare_blocks(blocks: Vec<Block>) -> Vec<DocBlock> {
             other => Kind::Other(Arc::from(other)),
         };
 
-        let (display, runs) = match &kind {
-            k if k.is_text() => inline_runs(&block.text),
-            Kind::Code { .. } => (Arc::from(block.text.as_str()), Vec::new()),
-            _ => (Arc::from(""), Vec::new()),
-        };
-
         out.push(DocBlock {
             uid: i as u64,
             id: block.id,
@@ -241,8 +267,7 @@ pub fn prepare_blocks(blocks: Vec<Block>) -> Vec<DocBlock> {
             checked: block.checked.unwrap_or(false),
             checked_raw: block.checked,
             source: block.text,
-            display,
-            runs,
+            inline: OnceCell::new(),
             collapsed: false,
             extra: block.extra,
         });
@@ -325,6 +350,38 @@ mod tests {
         let core = doc[0].to_core();
         assert_eq!(core.kind, "todo");
         assert_eq!(core.checked, Some(false));
+    }
+
+    /// Regression guard for the first-frame/load time of huge pages: preparing
+    /// a page must not parse inline Markdown (that happens when a row is first
+    /// rendered), so its cost stays O(n) with a tiny constant.
+    #[test]
+    fn preparing_a_10k_page_parses_nothing_until_rows_are_rendered() {
+        let raw = crate::stress::stress_blocks(10_000);
+        assert_eq!(raw.len(), 10_000);
+        let t = std::time::Instant::now();
+        let blocks = prepare_blocks(raw);
+        let took = t.elapsed();
+        assert!(blocks.iter().all(|b| !b.inline_parsed()), "inline text was parsed eagerly");
+        // ~1 ms optimized, a few ms unoptimized; eager parsing was 10-16 ms.
+        assert!(took < std::time::Duration::from_millis(250), "prepare_blocks took {took:?}");
+        // Asking for the text parses just that block.
+        let styled = blocks.iter().find(|b| b.kind.is_text() && b.source.contains("**")).expect("a bold block");
+        assert!(!styled.display().contains("**"));
+        assert!(styled.runs().iter().any(|r| r.marks.bold));
+        assert_eq!(blocks.iter().filter(|b| b.inline_parsed()).count(), 1);
+    }
+
+    #[test]
+    fn lazy_inline_follows_source_changes_after_refresh() {
+        let mut b = prepare_blocks(vec![block("paragraph", "a **b**", 0)]).remove(0);
+        assert_eq!(&**b.display(), "a b");
+        b.source = "plain".into();
+        b.refresh();
+        assert_eq!(&**b.display(), "plain");
+        assert!(b.runs().is_empty());
+        b.set_kind(Kind::Code { language: None });
+        assert_eq!(&**b.display(), "plain");
     }
 
     #[test]

@@ -12,38 +12,62 @@ Qué hay detrás de este plan: el inventario completo de funciones de la app act
 
 ## 2. Dónde estamos
 
-### Fase 0 (estado a 2026-12-09)
+Estado a 2026-12-09, noche. Commits: `735864a` (prototipo y núcleo) y `bb8bd2e` (almacén SQLite, edición real, gestión de páginas). Tests del workspace: 132 pasan.
+
+### Fase 0. Prototipo de validación
 
 | Elemento | Estado |
 |---|---|
-| Workspace de Cargo (`crates/`) | Hecho |
-| Lectura de libretas en `folio-core` | Hecho (8 tests) |
-| Aplicación GPUI (`folio-app`) | Hecho: barra lateral virtualizada, página con bloques de texto y formato inline; los bloques especiales salen como tarjeta con el nombre del tipo |
-| Edición básica de párrafo (cursor, selección, IME) | Hecho en memoria, sin guardar. Pendiente: colocar el cursor donde se hace clic, ocultar el Markdown en crudo al editar, probar IME real y portapapeles |
-| Sonda de transcripción Whisper en vivo | No empezada. Necesita `cmake` instalado y aprobar la descarga de un modelo |
-| Crate `folio-audio` | No existe todavía |
+| Workspace de Cargo | Hecho. Crates: `folio-core`, `folio-store`, `folio-app`; `folio-audio` en `crates/audio`, todavía fuera del workspace |
+| Ventana GPUI con una libreta real y una página enorme | Hecho y verificado con la libreta de estrés (página de 10.000 bloques) |
+| Edición básica de párrafo | Hecho. Sin probar en ventana real: IME (japonés, chino) y atajos con Ctrl |
+| Sonda de transcripción Whisper en vivo | En curso. whisper.cpp compila; CMake y modelos instalados; mediciones en CPU en marcha y GPU (Vulkan) después |
 
-Verificado hasta ahora:
+Para cerrar la fase 0 falta: resultados de la sonda de transcripción, una pasada manual del autor por la app, y recuperar el tiempo de primer fotograma en la página grande (48 ms ahora; objetivo 12 ms o menos en compilación de desarrollo).
 
-- Las 10.766 líneas de bloques de las tres libretas locales reales se leen y se reescriben idénticas byte a byte con `folio-core`.
-- Con la libreta de prueba de estrés (1.069 páginas, `tree.json` corrupto), la app abre la libreta y monta el árbol en 129 ms, carga la página de 8.101 bloques en 4 ms y pinta su primer fotograma en 7 ms (compilación de desarrollo, en el PC de desarrollo).
-- El coste por fotograma al hacer scroll (~1 ms de CPU) está medido con eventos de rueda simulados; falta confirmarlo a mano con ratón real.
+Respuesta a la pregunta de la fase 0: para editor y almacenamiento, GPUI y Rust sirven. La página de 10.000 bloques se abre y se edita, y guardar un bloque cuesta en torno a 1 ms.
 
-Lo que GPUI 0.3 no trae hecho y hubo que escribir o queda por escribir: campo de texto multilínea con ajuste de línea y selección (~700 líneas propias), barra de scroll para listas (la actual no se puede arrastrar) y selección de texto a través de varios bloques (exige un modelo de selección a nivel de página).
+### Trabajo adelantado de otras fases
 
-Cómo ejecutarlo: `./x.ps1 build -p folio-app` y después `target\debug\folio.exe --vault-name StressTest --open-largest`.
+| Fase | Hecho | Falta |
+|---|---|---|
+| 1. Núcleo | Lectura y escritura del formato v1 con fidelidad byte a byte; reparación de `tree.json`; almacén SQLite nativo con importación y exportación v1; búsqueda FTS5; registro de operaciones | Historial de versiones sobre el registro, cifrado, adjuntos |
+| 2. Sistema de diseño | Nada: el tema actual es provisional. Referencias visuales recogidas (ver fase 2) | Todo |
+| 3. Estructura de la app | Barra lateral virtualizada con crear, renombrar y mandar a la papelera; búsqueda con Ctrl+K; carpeta de datos propia; arranque con la última libreta | Pestañas, paleta de comandos, ajustes, bandeja, atajos globales, bloqueo, i18n, Inicio |
+| 4. Editor, tanda 1 | Cursor donde se hace clic, selección, partir y unir bloques, formato en vivo con marcadores atenuados, atajos Markdown, sangrado, deshacer y rehacer, guardado por bloque en segundo plano | Menú `/`, menciones de página, arrastrar bloques, selección múltiple entre bloques, apariencia de bloque, bloques de código editables |
+| 4. Editor, tandas 2 y 3 | Los bloques especiales se muestran como tarjeta con el nombre del tipo | Todo, incluidas las tablas en formato antiguo de texto con barras |
+| 5. Notas de reunión | Solo la sonda de la fase 0 | Todo |
+| 6 y 7 | Sin empezar | Todo |
 
-### Resto de fases
+### Cifras verificadas
 
-| Fase | Estado |
-|---|---|
-| 1. Núcleo | Sin empezar (la lectura de libretas ya existe en `folio-core`) |
-| 2. Sistema de diseño | Sin empezar |
-| 3. Estructura de la app | Sin empezar |
-| 4. Editor de bloques | Sin empezar |
-| 5. Notas de reunión | Sin empezar (depende de la sonda de la fase 0) |
-| 6. Paridad tipo Notion/Obsidian/AppFlowy | Sin empezar |
-| 7. Integraciones, colaboración y Cloud | Sin empezar |
+- Fidelidad v1: las 10.766 líneas de bloques y los 1.162 `meta.json` de las libretas reales se leen y se reescriben idénticos byte a byte. Importar a SQLite y exportar de vuelta también es idéntico en las libretas reales pequeñas.
+- Libreta de estrés (generada con `tools/gen_stress_vault.py`: 1.200 páginas, 51.454 bloques, 33 tipos de bloque): importación a SQLite en 667 ms; árbol en 3,9 ms; página de 10.000 bloques cargada en 37 ms.
+- Cifras del subagente, sin verificar aparte: escritura de una edición con mediana de 1,1 ms; coste por fotograma al hacer scroll de 1,4 a 1,6 ms de CPU; en una libreta sintética de 200.000 bloques, abrir 20 ms (338 ms en v1) y buscar ~0,4 ms (~300 ms en v1), con 2,3 veces más tamaño en disco.
+
+### Bugs y pendientes abiertos
+
+En arreglo ahora mismo:
+
+- Primer fotograma lento en páginas enormes.
+- Barra de scroll imprecisa hasta que se miden las filas, y anclaje de la vista al redimensionar.
+- Salto de scroll de unos 60 px al escribir, visto una vez y no reproducido.
+- Renumeración de la página entera tras muchas inserciones en el mismo punto.
+- Identificadores de bloque duplicados o vacíos heredados del formato v1.
+
+Hallados en la app Flutter, fuera del alcance de la reescritura salvo tolerarlos: `tree.json` inflado (cada página listada bajo muchos padres, crecimiento cuadrático; presente en las tres libretas reales) y `FEATURES.md` con marcadores de conflicto de Git sin resolver.
+
+### Cómo ejecutar
+
+Desde PowerShell en la raíz del repositorio, siempre con `./x.ps1` en lugar de `cargo`:
+
+- Compilar: `./x.ps1 build -p folio-app`
+- Tests: `./x.ps1 test --workspace`
+- Abrir la última libreta en su página más grande: `target/debug/folio.exe --open-largest`
+- Importar una libreta antigua por nombre: `target/debug/folio.exe --import-name "<nombre>"`
+- Regenerar la libreta de estrés: `python tools/gen_stress_vault.py`
+
+La app nueva guarda sus libretas en `%LOCALAPPDATA%/FolioDev/notebooks` y nunca escribe en la carpeta de la app Flutter.
 
 ---
 
@@ -68,6 +92,10 @@ No se reabren. Si algo cambia, se anota aquí con fecha.
 
 - **Formato nativo v2 en SQLite (decidido el 2026-12-09).** Cada libreta es una base SQLite (crate `folio-store`): una fila por bloque, árbol transaccional, búsqueda FTS5 y registro de operaciones. El formato v1 se mantiene solo para importar y exportar; la importación crea una libreta nueva y no toca la original. Medido sobre una libreta sintética de 200.000 bloques: abrir 20 ms frente a 338 ms, buscar ~0,4 ms frente a ~300 ms, a cambio de ocupar 2,3 veces más en disco. Pendiente de afinar: guardar diferencias en vez de texto completo en el registro de operaciones, y evitar renumerar la página entera tras muchas inserciones en el mismo punto.
 - **Datos de la app nueva fuera de la carpeta de la app antigua.** `%LOCALAPPDATA%\FolioDev` en compilaciones de desarrollo; nunca se escribe en `%APPDATA%\Folio`.
+
+- **Libretas v0 (`vault.bin`) fuera de alcance (decidido el 2026-12-09).** La app nueva solo importa el formato v1. Quien tenga una libreta v0 la migra primero a v1 abriéndola con la app Flutter. Al encontrar una libreta v0, la app nueva debe decirlo con claridad en lugar de fallar o ignorarla.
+
+- **Integración nativa con cada sistema operativo (decidido el 2026-12-09).** La app nueva debe usar las capacidades propias de cada sistema en lugar de reimplementarlas o conformarse con el mínimo común. Se organiza en un crate `folio-platform` con una interfaz por capacidad y una implementación por sistema (Windows primero), de modo que el resto de la app no contenga código específico de plataforma. Detalle en la sección "Integración nativa por sistema" de la fase 3.
 
 ---
 
@@ -150,6 +178,64 @@ No se reabren. Si algo cambia, se anota aquí con fecha.
 **Hecha cuando.** Se puede abrir una libreta cifrada con contraseña, navegar el árbol y las pestañas, buscar y cambiar ajustes, sin editor completo todavía.
 
 **Riesgos.** API de ventana, bandeja y hotkeys globales fuera de GPUI (hay que escoger crates y verificar que funcionan con GPUI); IME y teclados no latinos; coste de migrar las cadenas de 6 idiomas.
+
+#### Integración nativa por sistema
+
+Principio: cada capacidad usa la API propia del sistema. Lo marcado "sin verificar" depende de lo que GPUI 0.3 exponga o de bindings que hay que comprobar.
+
+| Capacidad | Windows | macOS | Linux |
+|---|---|---|---|
+| Ventana y aspecto | Barra de título integrada, fondo Mica/acrílico, Snap Layouts, color de acento y modo claro/oscuro del sistema | Barra de título unificada, vibrancy, pantalla completa nativa | Decoraciones del compositor, tema claro/oscuro por portal |
+| Menús | Menús contextuales propios | Barra de menús del sistema y menú del Dock | Menú de aplicación si el escritorio lo ofrece |
+| Notificaciones | Toasts con acciones y centro de actividades | Centro de notificaciones con acciones | Notificaciones por D-Bus |
+| Barra de tareas / Dock | Jump Lists (páginas recientes, nueva nota), progreso y distintivo en el icono | Distintivo y menú del Dock | Acciones en el `.desktop` |
+| Bandeja y arranque | Icono de bandeja, iniciar con Windows | Icono en la barra de menús, ítem de inicio de sesión | StatusNotifierItem, autostart XDG |
+| Atajos globales | RegisterHotKey | Atajos globales del sistema | Portal de atajos globales |
+| Desbloqueo y secretos | Windows Hello; claves en el Administrador de credenciales / DPAPI | Touch ID; claves en el Llavero | Secret Service (libsecret) |
+| Passkeys | API WebAuthn de Windows | AuthenticationServices | Sin verificar |
+| Búsqueda del sistema | Indexador de Windows Search (sin verificar) | Core Spotlight | Sin verificar |
+| Compartir y abrir | Contrato de compartir, asociación de archivos, protocolo `folio://`, "Abrir con" | Menú Compartir, Servicios, Quick Look, protocolo `folio://` | Portales de archivos, manejador de `folio://` |
+| Audio (notas de reunión) | WASAPI con captura de bucle del sistema | ScreenCaptureKit / Core Audio para audio del sistema | PipeWire |
+| Controles multimedia | System Media Transport Controls | Now Playing | MPRIS |
+| Texto | IME y corrector del sistema | Servicios de texto, dictado y corrector del sistema | IBus/Fcitx |
+| Accesibilidad | UI Automation | VoiceOver | AT-SPI |
+| Automatización | Sin verificar | Atajos (App Intents) | Sin verificar |
+| Distribución | MSIX / Microsoft Store e instalador | `.app` firmada y notarizada | Flatpak / AppImage |
+
+Orden: Windows completo antes de empezar macOS y Linux. Dentro de Windows, primero lo que cambia el uso diario (ventana y aspecto, notificaciones, Jump Lists, Windows Hello, protocolo `folio://`, bandeja y atajos globales).
+
+#### Funciones del sistema poco usadas por apps de notas (decidido el 2026-12-09)
+
+El autor ha aceptado todas las de Windows y macOS de la investigación (`docs/INVESTIGACION_FUNCIONES_SO.md`). Linux queda fuera por ahora. Reparto por fases:
+
+| Función | Sistema | Fase | Notas |
+|---|---|---|---|
+| Reinicio y recuperación gestionados por el sistema (Restart Manager) | Windows | 3 | Restaurar pestañas y borradores tras cuelgue o actualización |
+| Modo eficiencia (EcoQoS) para trabajo en segundo plano | Windows | 3 | Infraestructura en `folio-platform`; la usan indexado (fase 1) y transcripción (fase 5) |
+| Windows Hello con passkey que deriva la clave de la libreta (PRF) | Windows | 3 | Depende del cifrado de la fase 1. Requiere Windows 11 24H2 actualizado; mantener contraseña como alternativa |
+| Claves en el Secure Enclave con Touch ID | macOS | 3 | Equivalente al anterior |
+| Corrector ortográfico del sistema | Windows | 4, tanda 1 | Subrayado y sugerencias en el editor |
+| Excluir lo copiado del historial y del portapapeles en la nube | Windows | 4, tanda 1 | Activado por defecto en libretas cifradas |
+| OCR del sistema en imágenes pegadas | Windows | 4, tanda 2 | Motor clásico en cualquier PC; el acelerado por NPU como mejora opcional. El texto reconocido se guarda en la libreta y entra en la búsqueda |
+| OCR con Vision | macOS | 4, tanda 2 | Equivalente al anterior |
+| Captura de audio por proceso | Windows | 5 | Grabar solo la app de la reunión |
+| Captura de audio por proceso (Core Audio taps / ScreenCaptureKit) | macOS | 5 | Equivalente al anterior |
+| Transcripción del sistema (SpeechAnalyzer) | macOS | 5 | Motor alternativo a Whisper en macOS; necesita módulo en Swift |
+| Identidad de paquete (paquete disperso firmado) | Windows | 6 | Habilitador de las tres filas siguientes. Exige certificado de firma de confianza, que tiene coste |
+| Modelo de lenguaje local de Windows | Windows | 6 | Motor opcional del asistente, con detección de capacidad. Solo equipos con NPU; el modelo cambia en enero de 2027 |
+| Acciones de app | Windows | 6 | "Crear nota", "añadir tarea" |
+| Widgets del tablero | Windows | 6 | Tareas de hoy y próxima reunión; junto con la pantalla de Inicio |
+| Modelo de lenguaje de Apple (Foundation Models) | macOS | 6 | Motor opcional del asistente; módulo en Swift |
+| Calendario y recordatorios del sistema (EventKit) | macOS | 6 | Sincronización en ambos sentidos sin OAuth |
+| Spotlight y Quick Look | macOS | 6 | Opción por libreta; desactivado en libretas cifradas |
+| Acciones para Atajos y Siri (App Intents) | macOS | 6 | Módulo en Swift |
+
+Reglas comunes:
+
+- Todo lo que saque contenido en claro fuera de la libreta (índices del sistema, vistas previas, widgets con texto, portapapeles en la nube) es una opción explícita por libreta y está desactivado en las cifradas.
+- Windows se completa antes de empezar macOS. Dentro de cada fase, las filas de macOS se hacen en una ronda posterior, cuando haya un Mac para compilar y probar; hasta entonces quedan sin verificar.
+- Las funciones que dependen de hardware o de versión del sistema se detectan en tiempo de ejecución y la app funciona igual sin ellas.
+- Antes de implementar cada fila hay que reconfirmar la API en la documentación oficial: buena parte de la investigación, sobre todo macOS y las API clásicas de Windows, no se contrastó en esa sesión.
 
 ### Fase 4. Editor de bloques
 
@@ -253,7 +339,7 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 | Vault | Escritura atómica y mutex de persistencia | 1 |
 | Vault | Protecciones anti-pérdida (vaciado, árbol vacío, restore) | 1 |
 | Vault | Pantalla de recuperación (.bak, pre-migración, ZIP) | 1 |
-| Vault | Migración desde formato v0 (`vault.bin`) | Se decide más adelante: solo si existen libretas v0 |
+| Vault | Migración desde formato v0 (`vault.bin`) | Descartada: se migra antes a v1 con la app Flutter |
 | Vault | Varias libretas y cambio de libreta | 1 |
 | Vault | Índice de búsqueda | 1 |
 | Vault | Adjuntos direccionados por contenido | 1 |
@@ -426,6 +512,5 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 - **Cuándo vuelve el móvil:** no antes de la fase 7.
 - **Orden de las integraciones** de la fase 7.
 - **Formato de internacionalización en Rust** para las cadenas de los ARB existentes (fase 3).
-- **Libretas v0 (`vault.bin`):** si se soporta su migración o solo el formato v1.
 - **Editor visual en vivo, paquetes visuales y widgets de Home:** si se mantienen tal cual, se rediseñan o se descartan una vez exista el sistema de diseño propio.
 - **Cliente web:** si habrá algún día un cliente web de Folio.

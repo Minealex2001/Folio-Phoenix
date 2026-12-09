@@ -8,7 +8,19 @@
 //! interval between consecutive frames while the user is scrolling.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+/// `--bench-open`: print the open timings of a synthetic page and quit.
+static BENCH_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn set_bench_open(on: bool) {
+    BENCH_OPEN.store(on, Ordering::Relaxed);
+}
+
+pub fn bench_open() -> bool {
+    BENCH_OPEN.load(Ordering::Relaxed)
+}
 
 const WINDOW: Duration = Duration::from_secs(1);
 

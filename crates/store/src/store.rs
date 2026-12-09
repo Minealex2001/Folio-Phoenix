@@ -9,7 +9,7 @@ use folio_core::{Block, PageMeta, PageTreeEntry, block_to_canonical_json};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Map, Value};
 
-use crate::order::{self, MAX_KEY_LEN};
+use crate::order::{self, Jitter, MAX_KEY_LEN, Run, SHORT_KEY_LEN};
 use crate::schema;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,14 +51,34 @@ pub struct Store {
     pub(crate) conn: Connection,
     pub(crate) path: PathBuf,
     pub(crate) actor: String,
-    /// Number of whole-page key renumberings performed by this handle.
+    /// Number of local key rebalances performed by this handle (a rebalance
+    /// re-keys a small window of blocks around the hot spot, never a whole page).
     pub rebalances: u64,
+    /// Total number of block rows re-keyed by those rebalances.
+    pub rows_rekeyed: u64,
+    /// The block this handle placed last: (page, key, run it continued). Used to
+    /// recognise "insert after / before the block I just inserted" runs.
+    hint: Option<Hint>,
+    jitter: Option<Jitter>,
 }
+
+type Hint = (String, String, Run);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inserted {
-    /// The page's keys had to be renumbered (key exceeded `MAX_KEY_LEN`).
+    /// A window of the page's keys around the insert position had to be re-keyed
+    /// (the new key would have exceeded `MAX_KEY_LEN`).
     pub rebalanced: bool,
+}
+
+/// Result of [`Store::insert_block`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InsertedBlock {
+    /// The id the block got (the given one, or a generated one if it was empty).
+    pub id: String,
+    pub rebalanced: bool,
+    /// Rows re-keyed by the rebalance (0 if none).
+    pub rows_rekeyed: usize,
 }
 
 /// Columns of a block to change (`None` = leave as is). `checked: Some(None)`
@@ -202,7 +222,7 @@ impl Store {
         conn.pragma_update(None, "cache_size", -opts.cache_kib)?;
         conn.pragma_update(None, "wal_autocheckpoint", 1000)?;
         schema::migrate(&mut conn)?;
-        Ok(Self { conn, path: path.to_path_buf(), actor: opts.actor, rebalances: 0 })
+        Ok(Self { conn, path: path.to_path_buf(), actor: opts.actor, rebalances: 0, rows_rekeyed: 0, hint: None, jitter: None })
     }
 
     pub fn path(&self) -> &Path {
@@ -497,17 +517,24 @@ impl Store {
     }
 
     /// Replace one block's text. One-row transaction: row + FTS (trigger) + op.
-    /// Returns false if the block does not exist.
+    /// Returns false if the block does not exist. Block ids are unique in the
+    /// notebook, so exactly one row is addressed.
     pub fn update_block_text(&mut self, page_id: &str, block_id: &str, text: &str) -> Result<bool> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let n = tx
-            .prepare_cached("UPDATE blocks SET text = ?1 WHERE page_id = ?2 AND id = ?3")?
-            .execute(params![text, page_id, block_id])?;
-        if n == 0 {
-            return Ok(false);
-        }
-        log_op(&tx, &actor, Some(page_id), Some(block_id), "block.text", Some(&serde_json::json!({ "text": text }).to_string()))?;
+        let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
+        update_text(&tx, &actor, seq, page_id, block_id, text)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Like [`Store::update_block_text`], addressing the row by `seq` (see
+    /// [`Store::block_row`]). Returns false if there is no such row.
+    pub fn update_block_text_row(&mut self, row: i64, text: &str) -> Result<bool> {
+        let actor = self.actor.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
+        update_text(&tx, &actor, row, &page, &id, text)?;
         tx.commit()?;
         Ok(true)
     }
@@ -517,52 +544,59 @@ impl Store {
     /// fires when `text` is part of the patch. Returns false if the block does
     /// not exist (or the patch is empty).
     pub fn update_block_fields(&mut self, page_id: &str, block_id: &str, patch: &BlockPatch) -> Result<bool> {
-        use rusqlite::types::Value as Sql;
-        let mut sets: Vec<&str> = Vec::new();
-        let mut vals: Vec<Sql> = Vec::new();
-        if let Some(t) = &patch.text {
-            sets.push("text = ?");
-            vals.push(Sql::Text(t.clone()));
-        }
-        if let Some(k) = &patch.kind {
-            sets.push("kind = ?");
-            vals.push(Sql::Text(k.clone()));
-        }
-        if let Some(d) = patch.depth {
-            sets.push("depth = ?");
-            vals.push(Sql::Integer(d as i64));
-        }
-        if let Some(c) = patch.checked {
-            sets.push("checked = ?");
-            vals.push(c.map_or(Sql::Null, |b| Sql::Integer(i64::from(b))));
-        }
-        if let Some(e) = &patch.extra {
-            sets.push("extra = ?");
-            vals.push(extra_to_sql(e).map_or(Sql::Null, Sql::Text));
-        }
-        if sets.is_empty() {
+        if patch_is_empty(patch) {
             return Ok(false);
         }
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sql = format!(
-            "UPDATE blocks SET {} WHERE seq = (SELECT seq FROM blocks WHERE page_id = ? AND id = ? ORDER BY ord LIMIT 1)",
-            sets.join(", ")
-        );
-        vals.push(Sql::Text(page_id.to_string()));
-        vals.push(Sql::Text(block_id.to_string()));
-        let n = tx.prepare_cached(&sql)?.execute(rusqlite::params_from_iter(vals))?;
-        if n == 0 {
-            return Ok(false);
-        }
-        let payload = serde_json::json!({
-            "text": patch.text, "kind": patch.kind, "depth": patch.depth,
-            "checked": patch.checked, "extra": patch.extra,
-        })
-        .to_string();
-        log_op(&tx, &actor, Some(page_id), Some(block_id), "block.update", Some(&payload))?;
+        let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
+        update_fields(&tx, &actor, seq, page_id, block_id, patch)?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Like [`Store::update_block_fields`], addressing the row by `seq`.
+    pub fn update_block_fields_row(&mut self, row: i64, patch: &BlockPatch) -> Result<bool> {
+        if patch_is_empty(patch) {
+            return Ok(false);
+        }
+        let actor = self.actor.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
+        update_fields(&tx, &actor, row, &page, &id, patch)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// The row handle (`seq`, stable for the block's lifetime) of a block.
+    pub fn block_row(&self, page_id: &str, block_id: &str) -> Result<Option<i64>> {
+        block_seq(&self.conn, page_id, block_id)
+    }
+
+    /// Where a block id lives in this notebook: (page id, row handle).
+    pub fn find_block(&self, block_id: &str) -> Result<Option<(String, i64)>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT page_id, seq FROM blocks WHERE id = ?1")?
+            .query_row([block_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// The id the block had in the v1 file, if the store had to replace it
+    /// (empty or repeated v1 id). `None`: the id is the v1 id.
+    pub fn block_v1_id(&self, page_id: &str, block_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT v1_id FROM blocks WHERE page_id = ?1 AND id = ?2")?
+            .query_row(params![page_id, block_id], |r| r.get(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// Number of blocks whose id differs from their v1 id (replaced at import
+    /// or by the id migration).
+    pub fn replaced_block_ids(&self) -> Result<i64> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM blocks WHERE v1_id IS NOT NULL", [], |r| r.get(0))?)
     }
 
     /// Change a page's title (the FTS trigger keeps the title index in sync).
@@ -580,31 +614,29 @@ impl Store {
         Ok(true)
     }
 
-    /// Give every block of the page with an empty id, or an id that repeats an
-    /// earlier block's, a fresh unique id (v1 data may contain such blocks, and
-    /// every id-addressed edit needs unambiguous ids). Returns how many changed.
+    /// Give every block of the page with an empty id a fresh unique id. Since
+    /// schema version 2 block ids are unique and non-empty by construction
+    /// (UNIQUE index + trigger; import replaces bad v1 ids), so this finds
+    /// nothing to do on a healthy notebook and returns 0. Kept for callers that
+    /// used it to clean up pages imported by older builds. The original id is
+    /// kept in `v1_id`.
     pub fn repair_block_ids(&mut self, page_id: &str) -> Result<usize> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let rows: Vec<(i64, String)> = {
-            let mut st = tx.prepare_cached("SELECT seq, id FROM blocks WHERE page_id = ?1 ORDER BY ord")?;
-            st.query_map([page_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        let rows: Vec<i64> = {
+            let mut st = tx.prepare_cached("SELECT seq FROM blocks WHERE page_id = ?1 AND id = ''")?;
+            st.query_map([page_id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
-        let mut seen = std::collections::HashSet::with_capacity(rows.len());
-        let mut fixed = 0usize;
-        for (seq, id) in rows {
-            if id.is_empty() || !seen.insert(id) {
-                let new_id = format!("{page_id}_{}", uuid::Uuid::new_v4());
-                tx.prepare_cached("UPDATE blocks SET id = ?1 WHERE seq = ?2")?.execute(params![new_id, seq])?;
-                seen.insert(new_id);
-                fixed += 1;
-            }
+        for seq in &rows {
+            let new_id = fresh_block_id(page_id);
+            tx.prepare_cached("UPDATE blocks SET v1_id = COALESCE(v1_id, id), id = ?1 WHERE seq = ?2")?
+                .execute(params![new_id, seq])?;
         }
-        if fixed > 0 {
-            log_op(&tx, &actor, Some(page_id), None, "page.repair_ids", Some(&serde_json::json!({ "blocks": fixed }).to_string()))?;
+        if !rows.is_empty() {
+            log_op(&tx, &actor, Some(page_id), None, "page.repair_ids", Some(&serde_json::json!({ "blocks": rows.len() }).to_string()))?;
             tx.commit()?;
         }
-        Ok(fixed)
+        Ok(rows.len())
     }
 
     /// Small key/value area (`kv` table).
@@ -622,6 +654,8 @@ impl Store {
 
     /// Insert `block` between `prev` and `next` (block ids). `prev = None`: directly
     /// before `next`; `next = None`: directly after `prev`; both `None`: at the end.
+    /// Errors if `block.id` is already used anywhere in the notebook (an empty id
+    /// is replaced by a generated one; [`Store::insert_block`] returns it).
     pub fn insert_block_between(
         &mut self,
         page_id: &str,
@@ -629,15 +663,29 @@ impl Store {
         next: Option<&str>,
         block: &Block,
     ) -> Result<Inserted> {
+        let r = self.insert_block(page_id, prev, next, block)?;
+        Ok(Inserted { rebalanced: r.rebalanced })
+    }
+
+    /// [`Store::insert_block`] with the final id and rebalance statistics.
+    pub fn insert_block(
+        &mut self,
+        page_id: &str,
+        prev: Option<&str>,
+        next: Option<&str>,
+        block: &Block,
+    ) -> Result<InsertedBlock> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (lo, hi) = neighbors(&tx, page_id, prev, next, None)?;
-        let key = order::key_between(lo.as_deref(), hi.as_deref())?;
         let id = if block.id.is_empty() {
             format!("{page_id}_b{}", uuid::Uuid::new_v4().simple())
         } else {
             block.id.clone()
         };
+        if tx.prepare_cached("SELECT 1 FROM blocks WHERE id = ?1")?.exists([&id])? {
+            bail!("block id {id:?} already exists in this notebook");
+        }
+        let (key, rekeyed, run) = place_key(&tx, &actor, page_id, prev, next, None, &self.hint, &mut self.jitter)?;
         tx.prepare_cached(
             "INSERT INTO blocks(id, page_id, ord, kind, text, depth, checked, extra)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
@@ -653,33 +701,30 @@ impl Store {
             extra_to_sql(&block.extra)
         ])?;
         log_op(&tx, &actor, Some(page_id), Some(&id), "block.insert", Some(&block_to_canonical_json(block)))?;
-        let rebalanced = key.len() > MAX_KEY_LEN;
-        if rebalanced {
-            rebalance_page(&tx, &actor, page_id)?;
-        }
         tx.commit()?;
-        self.rebalances += u64::from(rebalanced);
-        Ok(Inserted { rebalanced })
+        self.hint = Some((page_id.to_string(), key, run));
+        if let Some(n) = rekeyed {
+            self.rebalances += 1;
+            self.rows_rekeyed += n as u64;
+        }
+        Ok(InsertedBlock { id, rebalanced: rekeyed.is_some(), rows_rekeyed: rekeyed.unwrap_or(0) })
     }
 
     pub fn delete_block(&mut self, page_id: &str, block_id: &str) -> Result<bool> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let old: Option<Block> = {
-            let mut st = tx.prepare_cached(&format!(
-                "SELECT {BLOCK_COLS} FROM blocks WHERE page_id = ?1 AND id = ?2 ORDER BY ord LIMIT 1"
-            ))?;
-            let mut q = st.query(params![page_id, block_id])?;
-            match q.next()? {
-                Some(r) => Some(row_to_block(r)?),
-                None => None,
-            }
-        };
-        let Some(old) = old else { return Ok(false) };
-        tx.prepare_cached("DELETE FROM blocks WHERE page_id = ?1 AND id = ?2")?
-            .execute(params![page_id, block_id])?;
-        // the payload keeps the deleted block, so history can restore it
-        log_op(&tx, &actor, Some(page_id), Some(block_id), "block.delete", Some(&block_to_canonical_json(&old)))?;
+        let Some(seq) = block_seq(&tx, page_id, block_id)? else { return Ok(false) };
+        delete_row(&tx, &actor, seq, page_id, block_id)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Like [`Store::delete_block`], addressing the row by `seq`.
+    pub fn delete_block_row(&mut self, row: i64) -> Result<bool> {
+        let actor = self.actor.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let Some((page, id)) = row_ident(&tx, row)? else { return Ok(false) };
+        delete_row(&tx, &actor, row, &page, &id)?;
         tx.commit()?;
         Ok(true)
     }
@@ -698,17 +743,23 @@ impl Store {
         }
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (seq, _) = block_ord(&tx, page_id, block_id)?;
-        let (lo, hi) = neighbors(&tx, page_id, prev, next, Some(seq))?;
-        let key = order::key_between(lo.as_deref(), hi.as_deref())?;
+        let (key, rekeyed, run) = place_key(&tx, &actor, page_id, prev, next, Some(seq), &self.hint, &mut self.jitter)?;
         tx.prepare_cached("UPDATE blocks SET ord = ?1 WHERE seq = ?2")?.execute(params![key, seq])?;
         log_op(&tx, &actor, Some(page_id), Some(block_id), "block.move", Some(&serde_json::json!({"after": prev, "before": next}).to_string()))?;
-        let rebalanced = key.len() > MAX_KEY_LEN;
-        if rebalanced {
-            rebalance_page(&tx, &actor, page_id)?;
-        }
         tx.commit()?;
-        self.rebalances += u64::from(rebalanced);
-        Ok(Inserted { rebalanced })
+        self.hint = Some((page_id.to_string(), key, run));
+        if let Some(n) = rekeyed {
+            self.rebalances += 1;
+            self.rows_rekeyed += n as u64;
+        }
+        Ok(Inserted { rebalanced: rekeyed.is_some() })
+    }
+
+    /// Make the key generator deterministic-random ("jitter", reduces key
+    /// collisions between two devices inserting at the same position). `None`
+    /// (the default) turns it off. Same seed + same operations = same keys.
+    pub fn set_key_jitter(&mut self, seed: Option<u64>) {
+        self.jitter = seed.map(Jitter::new);
     }
 
     // ---------------------------------------------------------------- history
@@ -746,10 +797,87 @@ pub fn file_sizes(db: &Path) -> (u64, u64, u64) {
 }
 
 fn block_ord(tx: &Connection, page: &str, id: &str) -> Result<(i64, String)> {
-    tx.prepare_cached("SELECT seq, ord FROM blocks WHERE page_id = ?1 AND id = ?2 ORDER BY ord LIMIT 1")?
+    tx.prepare_cached("SELECT seq, ord FROM blocks WHERE page_id = ?1 AND id = ?2")?
         .query_row(params![page, id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?
         .ok_or_else(|| anyhow!("block not found"))
+}
+
+fn block_seq(conn: &Connection, page: &str, id: &str) -> Result<Option<i64>> {
+    Ok(conn
+        .prepare_cached("SELECT seq FROM blocks WHERE page_id = ?1 AND id = ?2")?
+        .query_row(params![page, id], |r| r.get(0))
+        .optional()?)
+}
+
+fn row_ident(conn: &Connection, seq: i64) -> Result<Option<(String, String)>> {
+    Ok(conn
+        .prepare_cached("SELECT page_id, id FROM blocks WHERE seq = ?1")?
+        .query_row([seq], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?)
+}
+
+/// A new block id that cannot collide with a v1 id in practice.
+pub(crate) fn fresh_block_id(page_id: &str) -> String {
+    format!("{page_id}_r{}", uuid::Uuid::new_v4().simple())
+}
+
+fn update_text(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str, text: &str) -> Result<()> {
+    tx.prepare_cached("UPDATE blocks SET text = ?1 WHERE seq = ?2")?.execute(params![text, seq])?;
+    log_op(tx, actor, Some(page), Some(id), "block.text", Some(&serde_json::json!({ "text": text }).to_string()))
+}
+
+fn patch_is_empty(p: &BlockPatch) -> bool {
+    p.text.is_none() && p.kind.is_none() && p.depth.is_none() && p.checked.is_none() && p.extra.is_none()
+}
+
+fn update_fields(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str, patch: &BlockPatch) -> Result<()> {
+    use rusqlite::types::Value as Sql;
+    let mut sets: Vec<&str> = Vec::new();
+    let mut vals: Vec<Sql> = Vec::new();
+    if let Some(t) = &patch.text {
+        sets.push("text = ?");
+        vals.push(Sql::Text(t.clone()));
+    }
+    if let Some(k) = &patch.kind {
+        sets.push("kind = ?");
+        vals.push(Sql::Text(k.clone()));
+    }
+    if let Some(d) = patch.depth {
+        sets.push("depth = ?");
+        vals.push(Sql::Integer(d as i64));
+    }
+    if let Some(c) = patch.checked {
+        sets.push("checked = ?");
+        vals.push(c.map_or(Sql::Null, |b| Sql::Integer(i64::from(b))));
+    }
+    if let Some(e) = &patch.extra {
+        sets.push("extra = ?");
+        vals.push(extra_to_sql(e).map_or(Sql::Null, Sql::Text));
+    }
+    vals.push(Sql::Integer(seq));
+    let sql = format!("UPDATE blocks SET {} WHERE seq = ?", sets.join(", "));
+    tx.prepare_cached(&sql)?.execute(rusqlite::params_from_iter(vals))?;
+    let payload = serde_json::json!({
+        "text": patch.text, "kind": patch.kind, "depth": patch.depth,
+        "checked": patch.checked, "extra": patch.extra,
+    })
+    .to_string();
+    log_op(tx, actor, Some(page), Some(id), "block.update", Some(&payload))
+}
+
+fn delete_row(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str) -> Result<()> {
+    let old: Block = {
+        let mut st = tx.prepare_cached(&format!("SELECT {BLOCK_COLS} FROM blocks WHERE seq = ?1"))?;
+        let mut q = st.query([seq])?;
+        match q.next()? {
+            Some(r) => row_to_block(r)?,
+            None => bail!("block not found"),
+        }
+    };
+    tx.prepare_cached("DELETE FROM blocks WHERE seq = ?1")?.execute([seq])?;
+    // the payload keeps the deleted block, so history can restore it
+    log_op(tx, actor, Some(page), Some(id), "block.delete", Some(&block_to_canonical_json(&old)))
 }
 
 /// Order keys of the two blocks that bound the new position.
@@ -805,19 +933,139 @@ fn neighbors(
     })
 }
 
-/// Renumber every block of a page with evenly spaced short keys. Two passes
-/// because the unique index is checked row by row.
-fn rebalance_page(tx: &Connection, actor: &str, page: &str) -> Result<()> {
-    let seqs: Vec<i64> = {
-        let mut st = tx.prepare_cached("SELECT seq FROM blocks WHERE page_id = ?1 ORDER BY ord")?;
-        st.query_map([page], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
-    };
-    tx.prepare_cached("UPDATE blocks SET ord = '~' || seq WHERE page_id = ?1")?.execute([page])?;
-    let keys = order::spread(seqs.len());
-    let mut up = tx.prepare_cached("UPDATE blocks SET ord = ?1 WHERE seq = ?2")?;
-    for (seq, key) in seqs.iter().zip(&keys) {
-        up.execute(params![key, seq])?;
+/// Which run the new key continues, judged from the block this handle placed
+/// last: (detected, to use). A run is only acted on (counter keys) once it has
+/// been seen twice in a row in the same direction, so one-off inserts and
+/// zig-zag patterns keep using plain midpoints.
+fn run_for(hint: &Option<Hint>, page: &str, lo: Option<&str>, hi: Option<&str>) -> (Run, Run) {
+    match hint {
+        Some((p, k, prev_run)) if p == page => {
+            let seen = if lo == Some(k.as_str()) {
+                Run::Ascending
+            } else if hi == Some(k.as_str()) {
+                Run::Descending
+            } else {
+                Run::None
+            };
+            (seen, if seen == *prev_run { seen } else { Run::None })
+        }
+        _ => (Run::None, Run::None),
     }
-    log_op(tx, actor, Some(page), None, "page.rebalance", Some(&serde_json::json!({"blocks": seqs.len()}).to_string()))?;
-    Ok(())
+}
+
+/// The key for a block going between `prev` and `next`. If it would be longer
+/// than `MAX_KEY_LEN`, a window of blocks around the position is re-keyed first
+/// (returns how many) and the key is computed again. Also returns the run the
+/// insert continued (for the hint).
+#[allow(clippy::too_many_arguments)]
+fn place_key(
+    tx: &Connection,
+    actor: &str,
+    page: &str,
+    prev: Option<&str>,
+    next: Option<&str>,
+    exclude: Option<i64>,
+    hint: &Option<Hint>,
+    jitter: &mut Option<Jitter>,
+) -> Result<(String, Option<usize>, Run)> {
+    let (lo, hi) = neighbors(tx, page, prev, next, exclude)?;
+    let (seen, run) = run_for(hint, page, lo.as_deref(), hi.as_deref());
+    let key = order::key_between_with(lo.as_deref(), hi.as_deref(), run, jitter.as_mut())?;
+    if key.len() <= MAX_KEY_LEN {
+        return Ok((key, None, seen));
+    }
+    let n = rebalance_window(tx, actor, page, lo.as_deref(), hi.as_deref(), exclude)?;
+    let (lo, hi) = neighbors(tx, page, prev, next, exclude)?;
+    let (_, run) = run_for(hint, page, lo.as_deref(), hi.as_deref());
+    let key = order::key_between_with(lo.as_deref(), hi.as_deref(), run, jitter.as_mut())?;
+    Ok((key, Some(n), seen))
+}
+
+/// Up to `limit` rows of `page` on one side of a gap, nearest first, as
+/// (seq, ord); `start` (the nearest key) is included. `None`: nothing on that side.
+fn fetch_side(
+    tx: &Connection,
+    page: &str,
+    start: Option<&str>,
+    up: bool,
+    exclude: i64,
+    limit: usize,
+) -> Result<Vec<(i64, String)>> {
+    let Some(start) = start else { return Ok(Vec::new()) };
+    let sql = if up {
+        "SELECT seq, ord FROM blocks WHERE page_id = ?1 AND ord >= ?2 AND seq != ?3 ORDER BY ord LIMIT ?4"
+    } else {
+        "SELECT seq, ord FROM blocks WHERE page_id = ?1 AND ord <= ?2 AND seq != ?3 ORDER BY ord DESC LIMIT ?4"
+    };
+    let mut st = tx.prepare_cached(sql)?;
+    let v = st
+        .query_map(params![page, start, exclude, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(v)
+}
+
+/// Re-key a window of blocks around the gap (`lo`, `hi`). The window starts at
+/// a handful of rows on each side and doubles until the keys that result from
+/// spreading its rows evenly between the two (unchanged) blocks just outside it
+/// are all at most `SHORT_KEY_LEN` characters. Hammering one spot makes the
+/// keys there longer and denser, so the window grows with the damage (a few
+/// dozen rows for ordinary typing, more the longer one spot is hammered, the
+/// whole page only if every key of it is long); the amortised cost stays a
+/// small constant number of rows per insert. Spreading leaves room for ~4000
+/// inserts per gap. `exclude` is a block that is being moved and must not count.
+/// Returns the number of blocks re-keyed.
+fn rebalance_window(
+    tx: &Connection,
+    actor: &str,
+    page: &str,
+    lo: Option<&str>,
+    hi: Option<&str>,
+    exclude: Option<i64>,
+) -> Result<usize> {
+    let ex = exclude.unwrap_or(-1);
+    if exclude.is_some() {
+        // the moved block is re-keyed right after; get its old key out of the way
+        tx.prepare_cached("UPDATE blocks SET ord = '~' || seq WHERE seq = ?1")?.execute([ex])?;
+    }
+    let mut per_side = 4usize;
+    let (window, keys) = loop {
+        let mut left = fetch_side(tx, page, lo, false, ex, per_side + 1)?;
+        let mut right = fetch_side(tx, page, hi, true, ex, per_side + 1)?;
+        let lbound = (left.len() > per_side).then(|| left.pop().expect("non-empty").1);
+        let rbound = (right.len() > per_side).then(|| right.pop().expect("non-empty").1);
+        left.reverse();
+        left.extend(right);
+        let window = left;
+        if window.is_empty() {
+            return Ok(0);
+        }
+        let keys = order::spread_between(lbound.as_deref(), rbound.as_deref(), window.len())?;
+        let whole_side = lbound.is_none() && rbound.is_none();
+        if whole_side || keys.iter().all(|k| k.len() <= SHORT_KEY_LEN) {
+            break (window, keys);
+        }
+        per_side *= 2;
+    };
+    // two passes: the unique index is checked row by row and new keys may equal old ones
+    {
+        let mut tmp = tx.prepare_cached("UPDATE blocks SET ord = '~' || seq WHERE seq = ?1")?;
+        for (seq, _) in &window {
+            tmp.execute([seq])?;
+        }
+        let mut up = tx.prepare_cached("UPDATE blocks SET ord = ?1 WHERE seq = ?2")?;
+        for ((seq, _), key) in window.iter().zip(&keys) {
+            up.execute(params![key, seq])?;
+        }
+    }
+    let first: String = tx.query_row("SELECT id FROM blocks WHERE seq = ?1", [window[0].0], |r| r.get(0))?;
+    let last: String = tx.query_row("SELECT id FROM blocks WHERE seq = ?1", [window[window.len() - 1].0], |r| r.get(0))?;
+    log_op(
+        tx,
+        actor,
+        Some(page),
+        None,
+        "page.rebalance",
+        Some(&serde_json::json!({"blocks": window.len(), "first": first, "last": last}).to_string()),
+    )?;
+    Ok(window.len())
 }

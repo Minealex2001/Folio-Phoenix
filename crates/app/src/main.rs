@@ -6,6 +6,7 @@ mod blocks;
 mod doc;
 mod edit;
 mod editor;
+mod heights;
 mod history;
 mod ids;
 mod markup;
@@ -43,10 +44,12 @@ const USAGE: &str = "usage: folio [--notebook ID_OR_NAME] [--open-largest] [--da
   folio --new-synthetic PAGES BLOCKS     new synthetic notebook
   folio --huge-page N                    (with or without --new-synthetic) one page of N blocks
   folio --stress N                       in-memory synthetic page, nothing is stored
-  folio --open-largest                   also open the page with the most blocks";
+  folio --open-largest                   also open the page with the most blocks
+  folio --bench-open [N]                 in-memory synthetic page of N blocks (default 10000): print load and
+                                         first-frame times (`bench-open:` line on stderr) and quit";
 
 fn parse_args() -> Result<Startup, String> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
     let mut stress = None;
     let mut notebook = None;
     let mut import = None;
@@ -55,6 +58,7 @@ fn parse_args() -> Result<Startup, String> {
     let mut huge: Option<usize> = None;
     let mut open_largest = false;
     let mut data_dir = None;
+    let mut bench = false;
     let num = |args: &mut dyn Iterator<Item = String>, what: &str| -> Result<usize, String> {
         let v = args.next().ok_or(format!("{what} needs a number"))?;
         v.parse::<usize>().map_err(|_| format!("invalid number: {v}"))
@@ -72,12 +76,22 @@ fn parse_args() -> Result<Startup, String> {
             }
             "--huge-page" => huge = Some(num(&mut args, "--huge-page")?),
             "--open-largest" => open_largest = true,
+            "--bench-open" => {
+                bench = true;
+                // Optional block count.
+                stress = Some(
+                    args.next_if(|a| a.parse::<usize>().is_ok())
+                        .and_then(|a| a.parse().ok())
+                        .unwrap_or(10_000),
+                );
+            }
             "--data-dir" => data_dir = Some(PathBuf::from(args.next().ok_or("--data-dir needs a directory")?)),
             "-h" | "--help" => return Err(USAGE.into()),
             s => return Err(format!("unknown argument: {s}
 {USAGE}")),
         }
     }
+    perf::set_bench_open(bench);
     let source = if let Some(n) = stress {
         Source::Stress(n)
     } else if let Some(r) = import {
@@ -127,7 +141,15 @@ fn main() {
                 focus: true,
                 ..Default::default()
             },
-            move |_, cx| cx.new(|cx| FolioApp::new(startup, perf, cx)),
+            move |window, cx| {
+                // The notebook opens on the background executor once the app
+                // exists; warm the text system while that runs.
+                let app = cx.new(|cx| FolioApp::new(startup, perf, cx));
+                let t0 = std::time::Instant::now();
+                cx.global::<theme::Theme>().warm_text(window);
+                trace!("warm_text: {:.1} ms", t0.elapsed().as_secs_f64() * 1000.);
+                app
+            },
         );
         cx.spawn(async move |cx| {
             if let Err(e) = opened.await {

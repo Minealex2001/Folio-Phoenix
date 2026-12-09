@@ -80,7 +80,14 @@ fn round_trip(src: &Path, work: &Path) -> RoundTrip {
             }
         }
         // the store itself returns the same blocks
-        if store.load_blocks(id).unwrap() != blocks {
+        let mut from_store = store.load_blocks(id).unwrap();
+        for b in &mut from_store {
+            // ids replaced at import (empty / repeated in the v1 file) come back as the original
+            if let Some(v1) = store.block_v1_id(id, &b.id).unwrap() {
+                b.id = v1;
+            }
+        }
+        if from_store != blocks {
             rt.canonical_mismatch.push(format!("store.load_blocks of page #{}", rt.canonical_mismatch.len()));
         }
     }
@@ -207,6 +214,14 @@ fn round_trip_real_vaults() {
         let copy = dir.path().join("copy");
         copy_dir(repo, &copy);
         let rt = round_trip(&copy, dir.path());
+        {
+            let st = Store::open(dir.path().join("rt.folio"), StoreOptions::default()).unwrap();
+            println!(
+                "real vault #{n}: block ids replaced at import (empty/dup): {}, unique index ok: {}",
+                st.replaced_block_ids().unwrap(),
+                st.check_consistency().unwrap().is_empty()
+            );
+        }
         println!(
             "real vault #{n}: pages={} blocks={} canonical_mismatch={} originals_not_canonical={} raw_mismatch={} load_failed={}",
             rt.pages, rt.blocks, rt.canonical_mismatch.len(), rt.originals_not_canonical, rt.raw_mismatch, rt.load_failed
@@ -280,73 +295,275 @@ fn order_basic_insert_move_delete_and_history() {
     assert!(h[1].payload.as_deref().unwrap().contains("new text"));
 }
 
-/// 10,000 inserts at the same position, both worst-case directions, plus a
-/// repeated "append" pattern. Order stays exact; key length stays bounded.
-#[test]
-fn order_10k_inserts_same_position_bounded_keys() {
-    for dir_after in [true, false] {
-        let dir = TempDir::new().unwrap();
-        let mut s = new_store(&dir);
-        let page = setup_page(&mut s); // b0, A, B
-        let mut expected: Vec<String> = Vec::new();
-        let n = 10_000;
-        for i in 0..n {
-            let id = format!("n{i}");
-            if dir_after {
-                // always "right after A": every new block lands before the previous one
-                s.insert_block_between(&page, Some("A"), None, &blk(&id, "t")).unwrap();
-                expected.insert(0, id);
-            } else {
-                // always "right before B": every new block lands after the previous one
-                s.insert_block_between(&page, None, Some("B"), &blk(&id, "t")).unwrap();
-                expected.push(id);
-            }
-        }
-        let got = ids(&s, &page);
-        assert_eq!(got.len(), n + 3);
-        assert_eq!(got[2..2 + n], expected[..], "order wrong (after={dir_after})");
-        let keys = s.block_keys(&page).unwrap();
-        assert!(keys.windows(2).all(|w| w[0] < w[1]));
-        let max_len = keys.iter().map(String::len).max().unwrap();
-        let avg = keys.iter().map(String::len).sum::<usize>() as f64 / keys.len() as f64;
-        println!(
-            "10k inserts {}: max key len {max_len}, avg {avg:.1}, page renumberings {}",
-            if dir_after { "after A" } else { "before B" },
-            s.rebalances
-        );
-        assert!(max_len <= folio_store::order::MAX_KEY_LEN + 1);
-        assert!(s.rebalances > 0);
-        assert_consistent(&s);
-    }
+/// One block per call; returns (id of the new block, rows re-keyed by that call).
+fn ins(s: &mut Store, page: &str, prev: Option<&str>, next: Option<&str>, id: &str) -> usize {
+    let r = s.insert_block(page, prev, next, &blk(id, "t")).unwrap();
+    assert_eq!(r.id, id);
+    r.rows_rekeyed
 }
 
+struct Pattern {
+    max_key_len: usize,
+    avg_key_len: f64,
+    rebalances: u64,
+    rows_rekeyed: u64,
+    max_rows_per_rebalance: usize,
+    page_len: usize,
+}
+
+/// `n` inserts of one access pattern into the standard 3-block page (b0, A, B).
+/// `expected_before` / `expected_after`: the model is a list; each pattern says where
+/// the new id lands. Checks exact order and key ordering/length, returns statistics.
+fn run_pattern(name: &str, n: usize, mut step: impl FnMut(&mut Store, &str, usize, &mut Vec<String>) -> usize) -> Pattern {
+    let dir = TempDir::new().unwrap();
+    let mut s = new_store(&dir);
+    let page = setup_page(&mut s); // b0, A, B
+    let mut model = ids(&s, &page);
+    let mut max_rows = 0;
+    for i in 0..n {
+        max_rows = max_rows.max(step(&mut s, &page, i, &mut model));
+    }
+    assert_eq!(ids(&s, &page), model, "{name}: order wrong");
+    let keys = s.block_keys(&page).unwrap();
+    assert_eq!(keys.len(), n + 3);
+    assert!(keys.windows(2).all(|w| w[0] < w[1]), "{name}: keys not strictly increasing");
+    assert!(keys.iter().all(|k| folio_store::order::is_valid_key(k)));
+    let max_key_len = keys.iter().map(String::len).max().unwrap();
+    let avg_key_len = keys.iter().map(String::len).sum::<usize>() as f64 / keys.len() as f64;
+    assert!(max_key_len <= folio_store::order::MAX_KEY_LEN, "{name}: key of {max_key_len} chars");
+    assert_consistent(&s);
+    let p = Pattern { max_key_len, avg_key_len, rebalances: s.rebalances, rows_rekeyed: s.rows_rekeyed, max_rows_per_rebalance: max_rows, page_len: keys.len() };
+    println!(
+        "{name:<28} n={n}: max key len {}, avg {:.1}, rebalances {}, rows re-keyed {} (max {} per rebalance)",
+        p.max_key_len, p.avg_key_len, p.rebalances, p.rows_rekeyed, p.max_rows_per_rebalance
+    );
+    p
+}
+
+/// 10,000 inserts at the same spot, in every direction. Order stays exact; keys stay
+/// short; no rebalance ever touches anything near a whole page.
 #[test]
-fn order_random_inserts_match_model() {
+fn order_10k_sequential_patterns() {
+    let n = 10_000;
+    // "insert right after A", A fixed: each new block lands before the previous one
+    let p = run_pattern("after fixed block", n, |s, page, i, m| {
+        let id = format!("n{i}");
+        let r = ins(s, page, Some("A"), None, &id);
+        m.insert(2, id);
+        r
+    });
+    assert!(p.max_key_len <= 12 && p.rebalances == 0, "descending run must not need rebalances");
+    // "insert right before B", B fixed: each new block lands after the previous one
+    let p = run_pattern("before fixed block", n, |s, page, i, m| {
+        let id = format!("n{i}");
+        let r = ins(s, page, None, Some("B"), &id);
+        let at = m.len() - 1;
+        m.insert(at, id);
+        r
+    });
+    assert!(p.max_key_len <= 12 && p.rebalances == 0);
+    // append: after the last block / at the end (both spellings)
+    let p = run_pattern("append after last block", n, |s, page, i, m| {
+        let id = format!("n{i}");
+        let last = m.last().unwrap().clone();
+        let r = ins(s, page, Some(&last), None, &id);
+        m.push(id);
+        r
+    });
+    assert!(p.max_key_len <= 12 && p.rebalances == 0);
+    let p = run_pattern("append at end (None, None)", n, |s, page, i, m| {
+        let id = format!("n{i}");
+        let r = ins(s, page, None, None, &id);
+        m.push(id);
+        r
+    });
+    assert!(p.max_key_len <= 12 && p.rebalances == 0);
+    // prepend before the first block
+    let p = run_pattern("prepend before first block", n, |s, page, i, m| {
+        let id = format!("n{i}");
+        let first = m[0].clone();
+        let r = ins(s, page, None, Some(&first), &id);
+        m.insert(0, id);
+        r
+    });
+    assert!(p.max_key_len <= 12 && p.rebalances == 0);
+    // Enter-key typing in the middle: always after the block inserted last, B fixed after it
+    let p = run_pattern("after previously inserted", n, |s, page, i, m| {
+        let id = format!("n{i}");
+        let prev = if i == 0 { "A".to_string() } else { format!("n{}", i - 1) };
+        let r = ins(s, page, Some(&prev), Some("B"), &id);
+        let at = m.iter().position(|x| *x == prev).unwrap() + 1;
+        m.insert(at, id);
+        r
+    });
+    assert!(p.max_key_len <= 12 && p.rebalances == 0);
+    // mirror: always before the block inserted last, A fixed before it
+    let p = run_pattern("before previously inserted", n, |s, page, i, m| {
+        let id = format!("n{i}");
+        let next = if i == 0 { "B".to_string() } else { format!("n{}", i - 1) };
+        let r = ins(s, page, Some("A"), Some(&next), &id);
+        let at = m.iter().position(|x| *x == next).unwrap();
+        m.insert(at, id);
+        r
+    });
+    assert!(p.max_key_len <= 12 && p.rebalances == 0);
+}
+
+/// The adversarial case no counter can help with: always split the gap between the two
+/// most recent inserts, alternating sides. Keys must still stay bounded, and every
+/// rebalance must be local.
+#[test]
+fn order_10k_zigzag_rebalances_are_local() {
+    let n = 10_000;
+    let mut gap: (String, String) = ("A".into(), "B".into());
+    let mut flip = false;
+    let p = run_pattern("zigzag (adversarial)", n, |s, page, i, m| {
+        let id = format!("n{i}");
+        let r = ins(s, page, Some(&gap.0), Some(&gap.1), &id);
+        let at = m.iter().position(|x| *x == gap.1).unwrap();
+        m.insert(at, id.clone());
+        if flip {
+            gap.0 = id;
+        } else {
+            gap.1 = id;
+        }
+        flip = !flip;
+        r
+    });
+    assert!(p.rebalances > 0, "the adversarial pattern is expected to need local rebalances");
+    // In this test every one of the 10,000 inserts piles into one gap, so by the end the
+    // "hot spot" is most of the page; the window never exceeds half of it, and the average
+    // cost stays a few rows per insert (a whole-page renumbering every ~250 inserts cost 10,000).
+    assert!(p.max_rows_per_rebalance * 2 <= p.page_len, "{} rows in one rebalance", p.max_rows_per_rebalance);
+    assert!(p.rows_rekeyed < 6 * n as u64, "amortised cost {} rows/insert", p.rows_rekeyed as f64 / n as f64);
+}
+
+/// A rebalance in the middle of a big page leaves every other block's key alone and is logged.
+#[test]
+fn rebalance_is_local_and_logged() {
+    let dir = TempDir::new().unwrap();
+    let mut s = new_store(&dir);
+    let page = s.create_page(None, "big").unwrap().id;
+    let b0 = format!("{page}_b0");
+    let mut prev = b0.clone();
+    for i in 0..3000 {
+        let id = format!("k{i}");
+        ins(&mut s, &page, Some(&prev), None, &id);
+        prev = id;
+    }
+    let before = s.block_keys(&page).unwrap();
+    let blocks = ids(&s, &page);
+    let (lo, hi) = (blocks[1500].clone(), blocks[1501].clone());
+    // zigzag in one gap until a rebalance happens
+    let mut gap = (lo.clone(), hi.clone());
+    let mut flip = false;
+    let mut n = 0;
+    while s.rebalances == 0 {
+        let id = format!("z{n}");
+        ins(&mut s, &page, Some(&gap.0), Some(&gap.1), &id);
+        if flip { gap.0 = id } else { gap.1 = id }
+        flip = !flip;
+        n += 1;
+        assert!(n < 2000, "no rebalance after {n} zigzag inserts");
+    }
+    let after = s.block_keys(&page).unwrap();
+    let after_ids = ids(&s, &page);
+    // blocks far from the hot spot keep their keys exactly
+    let by_id_before: HashMap<&String, &String> = blocks.iter().zip(&before).collect();
+    let mut changed = 0;
+    for (id, key) in after_ids.iter().zip(&after) {
+        if let Some(old) = by_id_before.get(id) {
+            changed += usize::from(*old != key);
+        }
+    }
+    assert!(s.rows_rekeyed as usize >= changed && (s.rows_rekeyed as usize) < 300, "re-keyed {}", s.rows_rekeyed);
+    assert!(changed < 300, "{changed} old blocks changed keys");
+    for (i, id) in blocks.iter().enumerate() {
+        if i < 1400 || i > 1600 {
+            let pos = after_ids.iter().position(|x| x == id).unwrap();
+            assert_eq!(&after[pos], &before[i], "block {i} far from the hot spot was re-keyed");
+        }
+    }
+    let h = s.page_history(&page, 1000).unwrap();
+    let rb: Vec<_> = h.iter().filter(|o| o.kind == "page.rebalance").collect();
+    assert_eq!(rb.len() as u64, s.rebalances);
+    assert!(rb[0].payload.as_deref().unwrap().contains("\"blocks\""));
+    assert_consistent(&s);
+}
+
+/// Random inserts and moves (with runs mixed in) against a model: 20,000 operations.
+#[test]
+fn order_random_ops_match_model() {
     let dir = TempDir::new().unwrap();
     let mut s = new_store(&dir);
     let page = s.create_page(None, "rand").unwrap().id;
     let mut model: Vec<String> = vec![format!("{page}_b0")];
     let mut seed = 99u64;
-    for i in 0..1500 {
+    let mut last_pos: Option<usize> = None;
+    let mut max_rows = 0;
+    for i in 0..20_000 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let pos = (seed >> 33) as usize % (model.len() + 1); // insert at index pos
+        let r = (seed >> 33) as usize;
+        // 40% right after the previous insert, 15% right before it, else anywhere (index = insert position)
+        let pos = match (r % 100, last_pos) {
+            (0..=39, Some(p)) => (p + 1).min(model.len()),
+            (40..=54, Some(p)) => p.min(model.len()),
+            _ => (seed >> 20) as usize % (model.len() + 1),
+        };
         let id = format!("r{i}");
         let prev = (pos > 0).then(|| model[pos - 1].clone());
         let next = model.get(pos).cloned();
-        s.insert_block_between(&page, prev.as_deref(), next.as_deref(), &blk(&id, "x")).unwrap();
+        max_rows = max_rows.max(ins(&mut s, &page, prev.as_deref(), next.as_deref(), &id));
         model.insert(pos, id);
+        last_pos = Some(pos);
         if i % 5 == 0 && model.len() > 3 {
-            // also move something
-            let from = (seed >> 20) as usize % model.len();
+            let from = (seed >> 40) as usize % model.len();
             let mv = model.remove(from);
-            let to = (seed >> 40) as usize % (model.len() + 1);
+            let to = (seed >> 10) as usize % (model.len() + 1);
             let prev = (to > 0).then(|| model[to - 1].clone());
             let next = model.get(to).cloned();
             s.move_block(&page, &mv, prev.as_deref(), next.as_deref()).unwrap();
             model.insert(to, mv);
+            last_pos = None;
         }
     }
     assert_eq!(ids(&s, &page), model);
+    let keys = s.block_keys(&page).unwrap();
+    assert!(keys.windows(2).all(|w| w[0] < w[1]));
+    assert!(keys.iter().all(|k| k.len() <= folio_store::order::MAX_KEY_LEN));
+    println!(
+        "20k random ops: {} blocks, max key len {}, rebalances {}, rows re-keyed {}, max rows in one rebalance {max_rows}",
+        keys.len(), keys.iter().map(String::len).max().unwrap(), s.rebalances, s.rows_rekeyed
+    );
+    assert!(max_rows < keys.len() / 10);
+    assert_consistent(&s);
+}
+
+/// Jitter is deterministic under a seed and never breaks ordering.
+#[test]
+fn order_jitter_is_deterministic() {
+    let run = |seed: Option<u64>| {
+        let dir = TempDir::new().unwrap();
+        let mut s = new_store(&dir);
+        s.set_key_jitter(seed);
+        let page = setup_page(&mut s);
+        let mut model = ids(&s, &page);
+        let mut x = 3u64;
+        for i in 0..800 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let pos = (x >> 33) as usize % (model.len() + 1);
+            let prev = (pos > 0).then(|| model[pos - 1].clone());
+            let next = model.get(pos).cloned();
+            let id = format!("j{i}");
+            ins(&mut s, &page, prev.as_deref(), next.as_deref(), &id);
+            model.insert(pos, id);
+        }
+        assert_eq!(ids(&s, &page), model);
+        s.block_keys(&page).unwrap()
+    };
+    assert_eq!(run(Some(7)), run(Some(7)));
+    assert_ne!(run(Some(7)), run(Some(8)));
+    assert_ne!(run(Some(7)), run(None));
 }
 
 // ------------------------------------------------------------------ search
@@ -547,30 +764,224 @@ fn patch_rename_repair_and_kv() {
     assert!(!s.rename_page("missing", "x").unwrap());
     assert_eq!(s.search("quokka", 5).unwrap().len(), 1);
 
-    // duplicate / empty ids get repaired, order and text kept
+    // block ids are unique in the notebook: a repeated id is refused, an empty one is replaced
     let p2 = s.create_page(None, "dups").unwrap().id;
     let only = s.load_blocks(&p2).unwrap()[0].id.clone();
-    s.insert_block_between(&p2, Some(&only), None, &blk(&only, "dup of first")).unwrap();
-    s.insert_block_between(&p2, Some(&only), None, &blk("", "x")).unwrap();
-    let mut blocks = s.load_blocks(&p2).unwrap();
-    blocks[1].id.clear();
-    // the store generated an id for the empty one; force an empty id directly
-    s.run_in_tx(|tx| {
-        tx.execute("UPDATE blocks SET id = '' WHERE page_id = ?1 AND text = 'x'", [&p2])?;
-        Ok(())
-    })
-    .unwrap();
-    let before: Vec<String> = s.load_blocks(&p2).unwrap().iter().map(|b| b.text.clone()).collect();
-    assert_eq!(s.repair_block_ids(&p2).unwrap(), 2);
-    let after = s.load_blocks(&p2).unwrap();
-    assert_eq!(after.iter().map(|b| b.text.clone()).collect::<Vec<_>>(), before);
-    let uniq: std::collections::HashSet<_> = after.iter().map(|b| b.id.clone()).collect();
-    assert_eq!(uniq.len(), after.len());
-    assert!(after.iter().all(|b| !b.id.is_empty()));
+    assert!(s.insert_block_between(&p2, Some(&only), None, &blk(&only, "dup of first")).is_err());
+    assert!(s.insert_block_between(&p2, Some(&only), None, &blk("A", "same id on another page")).is_err());
+    let r = s.insert_block(&p2, Some(&only), None, &blk("", "x")).unwrap();
+    assert!(!r.id.is_empty());
+    assert_eq!(s.load_blocks(&p2).unwrap().len(), 2);
+    // ... and an empty id cannot be forced in either
+    assert!(s.run_in_tx(|tx| { tx.execute("UPDATE blocks SET id = '' WHERE page_id = ?1 AND text = 'x'", [&p2])?; Ok(()) }).is_err());
+    assert!(s.run_in_tx(|tx| { tx.execute("INSERT INTO blocks(id,page_id,ord,kind,text) VALUES ('',?1,'zz','paragraph','')", [&p2])?; Ok(()) }).is_err());
     assert_eq!(s.repair_block_ids(&p2).unwrap(), 0);
+    assert_eq!(s.load_blocks(&p2).unwrap().len(), 2);
 
     assert_eq!(s.kv_get("k").unwrap(), None);
     s.kv_set("k", b"v").unwrap();
     assert_eq!(s.kv_get("k").unwrap().as_deref(), Some(&b"v"[..]));
     assert_consistent(&s);
+}
+
+// -------------------------------------------------------------- block ids
+
+fn write_page(repo: &Path, id: &str, blocks: &[Block]) {
+    let meta = PageMeta { id: id.into(), title: format!("t{id}"), emoji: None, parent_id: None, trashed_at: None, extra: Default::default() };
+    let d = repo.join(page_rel(id));
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("meta.json"), page_meta_to_canonical_json(&meta)).unwrap();
+    fs::write(d.join("blocks.jsonl"), blocks_to_jsonl(blocks)).unwrap();
+}
+
+/// Duplicate ids inside a page, across pages, empty ids, ids differing only by case.
+fn dup_vault(repo: &Path) {
+    write_page(repo, "p1aa", &[blk("a", "1"), blk("a", "2"), blk("", "3"), blk("Ab", "4"), blk("ab", "5"), blk("x1", "6")]);
+    write_page(repo, "p2bb", &[blk("a", "7"), blk("x1", "8"), blk("", "9"), blk("ok", "10"), blk("x1", "11")]);
+}
+
+#[test]
+fn import_makes_block_ids_unique_and_exports_originals() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src");
+    dup_vault(&src);
+    let mut store = Store::create(dir.path().join("d.folio"), StoreOptions::default()).unwrap();
+    let rep = store.import_v1(&src).unwrap();
+    // empty: 2; same page: a (p1); other page: a, x1, x1 (p2; x1 is owned by p1)
+    assert_eq!((rep.empty_block_ids, rep.duplicate_block_ids_in_page, rep.duplicate_block_ids_across_pages), (2, 1, 3));
+    assert_eq!(rep.duplicate_or_empty_block_ids, 6);
+    assert_eq!(store.replaced_block_ids().unwrap(), 6);
+    let mut all = std::collections::HashSet::new();
+    for p in ["p1aa", "p2bb"] {
+        for b in store.load_blocks(p).unwrap() {
+            assert!(!b.id.is_empty());
+            assert!(all.insert(b.id), "duplicate id in the store");
+        }
+    }
+    assert_eq!(all.len(), 11);
+    // first user keeps the id; case-only differences are distinct ids and untouched
+    let p1 = store.load_blocks("p1aa").unwrap();
+    assert_eq!(p1[0].id, "a");
+    assert_eq!((p1[3].id.as_str(), p1[4].id.as_str()), ("Ab", "ab"));
+    assert_eq!(store.block_v1_id("p1aa", "Ab").unwrap(), None);
+    assert_eq!(store.block_v1_id("p1aa", &p1[1].id).unwrap().as_deref(), Some("a"));
+    assert_eq!(store.block_v1_id("p1aa", &p1[2].id).unwrap().as_deref(), Some(""));
+    assert_consistent(&store);
+
+    // mutations address exactly the one row
+    let dup_id = p1[1].id.clone();
+    assert!(store.update_block_text("p1aa", &dup_id, "changed").unwrap());
+    let p1b = store.load_blocks("p1aa").unwrap();
+    assert_eq!(p1b.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["1", "changed", "3", "4", "5", "6"]);
+    assert_eq!(store.load_blocks("p2bb").unwrap()[0].text, "7");
+    assert!(!store.update_block_text("p2bb", &dup_id, "wrong page").unwrap());
+    let row = store.block_row("p1aa", &dup_id).unwrap().unwrap();
+    assert_eq!(store.find_block(&dup_id).unwrap(), Some(("p1aa".to_string(), row)));
+    assert!(store.update_block_text_row(row, "by row").unwrap());
+    let patch = folio_store::BlockPatch { kind: Some("h1".into()), ..Default::default() };
+    assert!(store.update_block_fields_row(row, &patch).unwrap());
+    assert_eq!(store.load_blocks("p1aa").unwrap()[1].text, "by row");
+    assert!(store.delete_block_row(row).unwrap());
+    assert!(!store.delete_block_row(row).unwrap());
+    assert_eq!(store.load_blocks("p1aa").unwrap().len(), 5);
+    assert_eq!(store.load_blocks("p2bb").unwrap().len(), 5);
+    // a block id used on another page cannot be inserted
+    assert!(store.insert_block_between("p2bb", None, None, &blk("ok", "dup")).is_err());
+    store.delete_block_row(store.block_row("p1aa", "a").unwrap().unwrap()).unwrap();
+    // (re-import is refused, so rebuild the pristine store for the export check)
+    let mut fresh = Store::create(dir.path().join("e.folio"), StoreOptions::default()).unwrap();
+    fresh.import_v1(&src).unwrap();
+    let out = dir.path().join("out");
+    fresh.export_v1(&out).unwrap();
+    for p in ["p1aa", "p2bb"] {
+        let a = fs::read(src.join(page_rel(p)).join("blocks.jsonl")).unwrap();
+        let b = fs::read(out.join(page_rel(p)).join("blocks.jsonl")).unwrap();
+        assert_eq!(a, b, "{p}: exported bytes differ from the v1 original");
+    }
+}
+
+#[test]
+fn import_round_trip_helper_accepts_dup_vault() {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path().join("src");
+    dup_vault(&src);
+    let rt = round_trip(&src, dir.path());
+    assert!(rt.canonical_mismatch.is_empty() && rt.raw_mismatch == 0, "{rt:?}");
+}
+
+/// Page ids are case-sensitive in the store; exporting two that differ only by case
+/// must never silently overwrite one with the other.
+#[test]
+fn export_refuses_case_colliding_page_ids_on_case_insensitive_fs() {
+    let dir = TempDir::new().unwrap();
+    let mut s = new_store(&dir);
+    s.run_in_tx(|tx| {
+        for (i, id) in ["PageX", "pagex"].iter().enumerate() {
+            tx.execute(
+                "INSERT INTO pages(id, sort_key, title) VALUES (?1, ?2, 't')",
+                rusqlite::params![id, format!("a{}", i + 1)],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(s.run_in_tx(|tx| { tx.execute("INSERT INTO pages(id, sort_key, title) VALUES ('', 'zz', 't')", [])?; Ok(()) }).is_err());
+    let probe = dir.path().join("Probe");
+    fs::write(&probe, b"").unwrap();
+    let insensitive = dir.path().join("probe").exists();
+    let r = s.export_v1(&dir.path().join("out"));
+    assert_eq!(r.is_err(), insensitive);
+}
+
+/// A database created by the previous schema version (v1: blocks.id not unique) containing
+/// duplicate, empty and case-differing ids, old-style keys and history is migrated on open.
+#[test]
+fn migration_repairs_a_v1_schema_database() {
+    use rusqlite::Connection;
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("old.folio");
+    {
+        let c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "journal_mode", "WAL").unwrap();
+        c.execute_batch(folio_store::schema::MIGRATIONS[0].sql).unwrap();
+        c.execute_batch(
+            "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL);
+             INSERT INTO schema_version VALUES (1, 'initial', 0);
+             INSERT INTO pages(id, sort_key, title) VALUES ('P1','k','one'), ('P2','l','two');",
+        )
+        .unwrap();
+        let long_key = "k".repeat(40) + "7";
+        let rows: [(&str, &str, &str, &str); 9] = [
+            ("dup", "P1", "V", "first dup"),
+            ("dup", "P1", "k", "second dup"),
+            ("", "P1", "m", "empty one"),
+            ("", "P1", "n", "empty two"),
+            ("Case", "P1", &long_key, "case upper"),
+            ("case", "P1", "z1", "case lower"),
+            ("dup", "P2", "V", "dup on other page"),
+            ("solo", "P2", "k", "solo"),
+            ("", "P2", "m", "empty p2"),
+        ];
+        for (id, page, ord, text) in rows {
+            c.execute(
+                "INSERT INTO blocks(id,page_id,ord,kind,text) VALUES (?1,?2,?3,'paragraph',?4)",
+                rusqlite::params![id, page, ord, text],
+            )
+            .unwrap();
+        }
+        c.execute("INSERT INTO ops(ts,actor,page_id,kind) VALUES (1,'old','P1','page.create')", []).unwrap();
+    }
+    let mut s = Store::open(&path, StoreOptions::default()).unwrap();
+    assert_eq!(s.schema_version().unwrap(), folio_store::schema::latest_version());
+    assert_consistent(&s);
+    assert_eq!(s.counts().unwrap().blocks, 9);
+    assert_eq!(s.replaced_block_ids().unwrap(), 5); // dup x2, empty x3
+    let p1 = s.load_blocks("P1").unwrap();
+    assert_eq!(
+        p1.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+        ["first dup", "second dup", "case upper", "empty one", "empty two", "case lower"]
+    );
+    let mut seen = std::collections::HashSet::new();
+    for p in ["P1", "P2"] {
+        for b in s.load_blocks(p).unwrap() {
+            assert!(!b.id.is_empty() && seen.insert(b.id.clone()));
+        }
+    }
+    // lowest seq keeps a duplicated id; case-only differences are kept as they were
+    assert_eq!(p1[0].id, "dup");
+    assert_eq!(s.block_v1_id("P1", &p1[1].id).unwrap().as_deref(), Some("dup"));
+    assert_eq!((p1[2].id.as_str(), p1[5].id.as_str()), ("Case", "case"));
+    assert_eq!(s.load_blocks("P2").unwrap()[0].text, "dup on other page");
+    assert_ne!(s.load_blocks("P2").unwrap()[0].id, "dup");
+    assert!(s.page_history("P1", 10).unwrap().len() == 1);
+    // the migration is logged
+    let n: i64 = rusqlite::Connection::open(&path).unwrap()
+        .query_row("SELECT COUNT(*) FROM ops WHERE kind = 'blocks.repair_ids'", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1);
+    // old keys keep working: append, prepend, insert next to the 41-char key
+    let last = p1.last().unwrap().id.clone();
+    ins(&mut s, "P1", Some(&last), None, "n-append");
+    ins(&mut s, "P1", None, Some(&p1[0].id), "n-prepend");
+    ins(&mut s, "P1", Some(&p1[1].id), Some(&p1[2].id), "n-mid");
+    ins(&mut s, "P1", Some(&p1[2].id), Some(&p1[3].id), "n-mid2");
+    let ids_now: Vec<String> = s.load_blocks("P1").unwrap().into_iter().map(|b| b.id).collect();
+    assert_eq!(ids_now.first().unwrap(), "n-prepend");
+    assert_eq!(ids_now.last().unwrap(), "n-append");
+    let keys = s.block_keys("P1").unwrap();
+    assert!(keys.windows(2).all(|w| w[0] < w[1]));
+    // unique index is enforced from now on
+    assert!(s.run_in_tx(|tx| { tx.execute("INSERT INTO blocks(id,page_id,ord,kind,text) VALUES ('solo','P1','zzz','p','')", [])?; Ok(()) }).is_err());
+    drop(s);
+    // reopening does not migrate again
+    let s = Store::open(&path, StoreOptions::default()).unwrap();
+    assert_eq!(s.replaced_block_ids().unwrap(), 5);
+    assert_consistent(&s);
+    // and v1 export writes the original ids back
+    let out = dir.path().join("exp");
+    s.export_v1(&out).unwrap();
+    let text = fs::read_to_string(out.join(page_rel("P1")).join("blocks.jsonl")).unwrap();
+    let exported: Vec<Block> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let orig: Vec<&str> = exported.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(orig.iter().filter(|i| **i == "dup").count(), 2);
+    assert_eq!(orig.iter().filter(|i| i.is_empty()).count(), 2);
 }

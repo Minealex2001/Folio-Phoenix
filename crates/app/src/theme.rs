@@ -1,7 +1,9 @@
 //! All colours, fonts and sizes in one place, so a real design system can
 //! replace this module later. Calm, editorial, paper-like dark theme.
 
-use gpui::{App, Global, Hsla, Pixels, SharedString, px, rgb, rgba};
+use gpui::{
+    App, Font, FontStyle, FontWeight, Global, Hsla, Pixels, SharedString, TextRun, Window, font, px, rgb, rgba,
+};
 
 /// User-visible product name; the only place UI text should take it from.
 pub const APP_NAME: &str = "Folio";
@@ -162,6 +164,56 @@ impl Theme {
             block_gap: px(3.),
             scrollbar_width: px(14.),
             scrollbar_thumb_width: px(6.),
+        }
+    }
+
+    /// Shape one short sample in every font/size/weight the first screen of a
+    /// page uses, so font resolution and shaping caches are warm before the
+    /// first page arrives (the first frame of a page is otherwise ~2x slower).
+    /// Runs while the notebook opens in the background.
+    pub fn warm_text(&self, window: &Window) {
+        const SAMPLE: &str = "The quick brown fox jumps over the lazy dog 0123456789 \u{2022}\u{25e6}\u{25aa}\u{2713}\u{25b8}\u{25be} Untitled";
+        let ts = window.text_system();
+        let shape = |family: &SharedString, weight: FontWeight, style: FontStyle, size: Pixels| {
+            let f: Font = Font { weight, style, ..font(family.clone()) };
+            let run = TextRun {
+                len: SAMPLE.len(),
+                font: f,
+                color: self.text,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            ts.shape_line(SharedString::from(SAMPLE), size, &[run], None);
+        };
+        let n = FontWeight::NORMAL;
+        let i = FontStyle::Normal;
+        for size in [self.body_size, self.small_size, self.body_size * 0.95] {
+            shape(&self.sans, n, i, size);
+        }
+        shape(&self.sans, FontWeight::BOLD, i, self.body_size);
+        shape(&self.sans, n, FontStyle::Italic, self.body_size);
+        for size in [self.title_size, self.h1_size, self.h2_size, self.h3_size] {
+            shape(&self.serif, FontWeight::SEMIBOLD, i, size);
+        }
+        shape(&self.mono, n, i, self.code_size);
+        shape(&self.mono, n, i, self.body_size);
+    }
+
+    /// Layout constants for the row-height model (`heights.rs`).
+    pub fn metrics(&self) -> crate::heights::Metrics {
+        crate::heights::Metrics {
+            body_size: f32::from(self.body_size),
+            body_line_height: f32::from(self.body_line_height()),
+            small_size: f32::from(self.small_size),
+            code_size: f32::from(self.code_size),
+            title_size: f32::from(self.title_size),
+            heading_sizes: [f32::from(self.h1_size), f32::from(self.h2_size), f32::from(self.h3_size)],
+            heading_line_height: self.heading_line_height,
+            indent_per_depth: f32::from(self.indent_per_depth),
+            block_gap: f32::from(self.block_gap),
+            content_max_width: f32::from(self.content_max_width),
+            content_pad_x: f32::from(self.content_pad_x),
         }
     }
 
