@@ -1,0 +1,337 @@
+//! UI-side document model: core `Block`s pre-digested for rendering.
+//!
+//! No GPUI types in here: everything is plain data so the structural logic on
+//! top of it (`doc`, `ops`, `history`) can be unit-tested without a window.
+//!
+//! `prepare_blocks` is pure and `Send`, so it runs on the background executor
+//! together with `load_blocks`: inline Markdown is parsed once, running numbers
+//! for numbered lists are computed once, and the render path only has to turn
+//! ready-made ranges into GPUI highlights.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use folio_core::{Block, Marks, Span};
+use serde_json::{Map, Value};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Paragraph,
+    H1,
+    H2,
+    H3,
+    Bullet,
+    /// Running number among consecutive numbered blocks at the same depth.
+    Numbered(u32),
+    Todo,
+    Quote,
+    Callout { icon: Option<Arc<str>> },
+    Divider,
+    Code { language: Option<Arc<str>> },
+    Toggle,
+    /// Anything we do not render natively (table, image, mermaid, kanban, ...).
+    Other(Arc<str>),
+}
+
+impl Kind {
+    /// Kinds that turn into a text field when clicked.
+    pub fn is_editable(&self) -> bool {
+        self.is_text()
+    }
+
+    /// Kinds whose `text` is Markdown-inline and can be edited as text.
+    pub fn is_text(&self) -> bool {
+        matches!(
+            self,
+            Kind::Paragraph
+                | Kind::H1
+                | Kind::H2
+                | Kind::H3
+                | Kind::Bullet
+                | Kind::Numbered(_)
+                | Kind::Todo
+                | Kind::Quote
+                | Kind::Callout { .. }
+                | Kind::Toggle
+        )
+    }
+
+    /// Bullet, numbered and todo items (the kinds Enter continues and Tab indents).
+    pub fn is_list_like(&self) -> bool {
+        matches!(self, Kind::Bullet | Kind::Numbered(_) | Kind::Todo)
+    }
+
+    /// Canonical `type` string used in `blocks.jsonl`.
+    pub fn type_name(&self) -> String {
+        match self {
+            Kind::Paragraph => "paragraph".into(),
+            Kind::H1 => "h1".into(),
+            Kind::H2 => "h2".into(),
+            Kind::H3 => "h3".into(),
+            Kind::Bullet => "bullet".into(),
+            Kind::Numbered(_) => "numbered".into(),
+            Kind::Todo => "todo".into(),
+            Kind::Quote => "quote".into(),
+            Kind::Callout { .. } => "callout".into(),
+            Kind::Divider => "divider".into(),
+            Kind::Code { .. } => "code".into(),
+            Kind::Toggle => "toggle".into(),
+            Kind::Other(name) => name.to_string(),
+        }
+    }
+
+    /// Same kind ignoring payloads such as the running number.
+    pub fn same_family(&self, other: &Kind) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// A run of formatted text inside `DocBlock::display`.
+#[derive(Debug, Clone)]
+pub struct InlineRun {
+    pub range: Range<usize>,
+    pub marks: Marks,
+    pub link: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct DocBlock {
+    /// In-memory identity, unique within the page and stable across undo.
+    /// (Persistent ids may repeat in damaged data, so lists key on this.)
+    pub uid: u64,
+    pub id: String,
+    /// `type` string as loaded; replaced by the canonical name once the kind
+    /// is changed, so untouched blocks round-trip unchanged.
+    pub type_name: String,
+    pub kind: Kind,
+    pub depth: u32,
+    pub checked: bool,
+    /// `checked` as loaded, for non-todo blocks.
+    pub checked_raw: Option<bool>,
+    /// Original block text (Markdown-inline source, or raw payload).
+    pub source: String,
+    /// Text as displayed (inline markers removed).
+    pub display: Arc<str>,
+    /// Only runs that carry formatting; sorted and non-overlapping.
+    pub runs: Vec<InlineRun>,
+    /// Toggle blocks: children (deeper blocks that follow) are hidden.
+    pub collapsed: bool,
+    /// Unknown fields, preserved for a lossless round trip.
+    pub extra: Map<String, Value>,
+}
+
+impl DocBlock {
+    pub fn new_text(uid: u64, id: String, kind: Kind, depth: u32, text: String) -> Self {
+        let mut b = DocBlock {
+            uid,
+            id,
+            type_name: kind.type_name(),
+            kind,
+            depth,
+            checked: false,
+            checked_raw: None,
+            source: text,
+            display: Arc::from(""),
+            runs: Vec::new(),
+            collapsed: false,
+            extra: Map::new(),
+        };
+        b.refresh();
+        b
+    }
+
+    /// Recompute `display`/`runs` from `source`.
+    pub fn refresh(&mut self) {
+        if self.kind.is_text() {
+            let (display, runs) = inline_runs(&self.source);
+            self.display = display;
+            self.runs = runs;
+        }
+    }
+
+    /// Change the kind (canonical type name from now on).
+    pub fn set_kind(&mut self, kind: Kind) {
+        self.type_name = kind.type_name();
+        self.kind = kind;
+    }
+
+    /// Back to a core block, for saving.
+    pub fn to_core(&self) -> Block {
+        let checked = if matches!(self.kind, Kind::Todo) {
+            Some(self.checked)
+        } else {
+            self.checked_raw
+        };
+        Block {
+            id: self.id.clone(),
+            kind: self.type_name.clone(),
+            text: self.source.clone(),
+            depth: self.depth,
+            checked,
+            extra: self.extra.clone(),
+        }
+    }
+}
+
+/// Recompute the running numbers of numbered blocks.
+pub fn renumber(blocks: &mut [DocBlock]) {
+    // counters[d] = number of the last numbered block at depth d, 0 if the
+    // run at that depth was interrupted.
+    let mut counters: Vec<u32> = Vec::new();
+    for b in blocks.iter_mut() {
+        let depth = b.depth as usize;
+        counters.truncate(depth + 1);
+        while counters.len() < depth + 1 {
+            counters.push(0);
+        }
+        if let Kind::Numbered(n) = &mut b.kind {
+            counters[depth] += 1;
+            *n = counters[depth];
+        } else {
+            counters[depth] = 0;
+        }
+    }
+}
+
+pub fn prepare_blocks(blocks: Vec<Block>) -> Vec<DocBlock> {
+    let mut out = Vec::with_capacity(blocks.len());
+    for (i, block) in blocks.into_iter().enumerate() {
+        let kind = match block.kind.as_str() {
+            "paragraph" | "text" => Kind::Paragraph,
+            "h1" | "heading1" => Kind::H1,
+            "h2" | "heading2" => Kind::H2,
+            "h3" | "heading3" => Kind::H3,
+            "bullet" | "bulleted" => Kind::Bullet,
+            "numbered" => Kind::Numbered(0),
+            "todo" | "checkbox" => Kind::Todo,
+            "quote" => Kind::Quote,
+            "callout" => Kind::Callout {
+                icon: block
+                    .extra
+                    .get("icon")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(Arc::from),
+            },
+            "divider" => Kind::Divider,
+            "code" => Kind::Code {
+                language: block
+                    .extra
+                    .get("codeLanguage")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(Arc::from),
+            },
+            "toggle" => Kind::Toggle,
+            other => Kind::Other(Arc::from(other)),
+        };
+
+        let (display, runs) = match &kind {
+            k if k.is_text() => inline_runs(&block.text),
+            Kind::Code { .. } => (Arc::from(block.text.as_str()), Vec::new()),
+            _ => (Arc::from(""), Vec::new()),
+        };
+
+        out.push(DocBlock {
+            uid: i as u64,
+            id: block.id,
+            type_name: block.kind,
+            kind,
+            depth: block.depth,
+            checked: block.checked.unwrap_or(false),
+            checked_raw: block.checked,
+            source: block.text,
+            display,
+            runs,
+            collapsed: false,
+            extra: block.extra,
+        });
+    }
+    renumber(&mut out);
+    out
+}
+
+/// Parse Markdown-inline text into display text plus formatted runs.
+pub fn inline_runs(text: &str) -> (Arc<str>, Vec<InlineRun>) {
+    let spans: Vec<Span> = folio_core::parse_inline(text);
+    let mut display = String::with_capacity(text.len());
+    let mut runs = Vec::new();
+    for span in spans {
+        let start = display.len();
+        display.push_str(&span.text);
+        let end = display.len();
+        let m = span.marks;
+        let formatted = m.bold || m.italic || m.code || m.strike || m.underline;
+        if (formatted || span.link.is_some()) && end > start {
+            runs.push(InlineRun {
+                range: start..end,
+                marks: m,
+                link: span.link.is_some(),
+            });
+        }
+    }
+    (Arc::from(display), runs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(kind: &str, text: &str, depth: u32) -> Block {
+        Block {
+            id: format!("p_{text}"),
+            kind: kind.into(),
+            text: text.into(),
+            depth,
+            checked: None,
+            extra: Map::new(),
+        }
+    }
+
+    #[test]
+    fn numbering_restarts_and_nests() {
+        let blocks = prepare_blocks(vec![
+            block("numbered", "a", 0),
+            block("numbered", "b", 0),
+            block("numbered", "c", 1),
+            block("numbered", "d", 1),
+            block("numbered", "e", 0),
+            block("paragraph", "x", 0),
+            block("numbered", "f", 0),
+        ]);
+        let nums: Vec<_> = blocks
+            .iter()
+            .map(|b| match b.kind {
+                Kind::Numbered(n) => n,
+                _ => 0,
+            })
+            .collect();
+        assert_eq!(nums, vec![1, 2, 1, 2, 3, 0, 1]);
+    }
+
+    #[test]
+    fn roundtrip_keeps_unmodified_fields() {
+        let mut b = block("text", "hi **x**", 2);
+        b.extra.insert("foo".into(), Value::from(3));
+        b.checked = Some(true);
+        let doc = prepare_blocks(vec![b.clone()]);
+        assert_eq!(doc[0].to_core(), b);
+    }
+
+    #[test]
+    fn kind_change_uses_canonical_name() {
+        let mut doc = prepare_blocks(vec![block("text", "x", 0)]);
+        doc[0].set_kind(Kind::Todo);
+        let core = doc[0].to_core();
+        assert_eq!(core.kind, "todo");
+        assert_eq!(core.checked, Some(false));
+    }
+
+    #[test]
+    fn editable_kinds() {
+        assert!(Kind::Quote.is_editable());
+        assert!(Kind::Toggle.is_editable());
+        assert!(!Kind::Divider.is_editable());
+        assert!(!Kind::Code { language: None }.is_editable());
+    }
+}

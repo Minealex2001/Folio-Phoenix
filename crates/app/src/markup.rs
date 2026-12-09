@@ -1,0 +1,800 @@
+//! Markdown-inline "live preview": a source-preserving twin of
+//! `folio_core::parse_inline`.
+//!
+//! The core parser returns the display text with the markers removed, which is
+//! what read-only rendering needs. While a block is edited we want the markers
+//! to stay visible (dimmed) so cursor offsets keep mapping 1:1 to the stored
+//! string, so this module re-implements the same grammar but reports, for the
+//! *source* string, which byte ranges are markers and which carry formatting.
+//! A differential test against `parse_inline` keeps the two in step.
+//!
+//! Also here: toggling markers around a selection (Ctrl+B ...), repairing
+//! markers when a block is split in the middle of a formatted run, and the
+//! display-offset to source-offset mapping used for click hit-testing.
+
+use std::ops::Range;
+
+use folio_core::Marks;
+
+const MAX_DEPTH: usize = 32;
+
+/// A run of the source string with uniform styling.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seg {
+    pub range: Range<usize>,
+    pub marks: Marks,
+    pub link: bool,
+    /// A Markdown marker (`**`, `` ` ``, `](url)`, ...): shown dimmed.
+    pub marker: bool,
+}
+
+/// A paired construct (emphasis, strike, underline, code) with its markers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Construct {
+    pub open: Range<usize>,
+    pub close: Range<usize>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Parsed {
+    /// Contiguous, in order, covering the whole source.
+    pub segs: Vec<Seg>,
+    pub constructs: Vec<Construct>,
+}
+
+struct Parser<'a> {
+    chars: Vec<char>,
+    /// `offs[i]` = byte offset of char `i`; `offs[len]` = text length.
+    offs: Vec<usize>,
+    segs: Vec<Seg>,
+    constructs: Vec<Construct>,
+    _text: &'a str,
+}
+
+pub fn parse(text: &str) -> Parsed {
+    let chars: Vec<char> = text.chars().collect();
+    let mut offs = Vec::with_capacity(chars.len() + 1);
+    let mut o = 0;
+    for c in &chars {
+        offs.push(o);
+        o += c.len_utf8();
+    }
+    offs.push(o);
+    let n = chars.len();
+    let mut p = Parser {
+        chars,
+        offs,
+        segs: Vec::new(),
+        constructs: Vec::new(),
+        _text: text,
+    };
+    p.range(0, n, Marks::default(), false, 0);
+    let mut segs = Vec::with_capacity(p.segs.len());
+    for s in p.segs {
+        if s.range.is_empty() {
+            continue;
+        }
+        if let Some(last) = segs.last_mut() {
+            let last: &mut Seg = last;
+            if last.marks == s.marks && last.link == s.link && last.marker == s.marker {
+                last.range.end = s.range.end;
+                continue;
+            }
+        }
+        segs.push(s);
+    }
+    Parsed {
+        segs,
+        constructs: p.constructs,
+    }
+}
+
+fn is_punct(c: char) -> bool {
+    c.is_ascii_punctuation()
+}
+
+fn run_len(chars: &[char], i: usize, end: usize, c: char) -> usize {
+    let mut j = i;
+    while j < end && chars[j] == c {
+        j += 1;
+    }
+    j - i
+}
+
+fn find_code_close(chars: &[char], start: usize, n: usize, end: usize) -> Option<(usize, usize)> {
+    let mut j = start + n;
+    while j < end {
+        if chars[j] == '`' {
+            let r = run_len(chars, j, end, '`');
+            if r == n {
+                return Some((j, j + r));
+            }
+            j += r;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+fn skip_special(chars: &[char], i: usize, end: usize) -> Option<usize> {
+    match chars[i] {
+        '\\' if i + 1 < end && is_punct(chars[i + 1]) => Some(i + 2),
+        '`' => {
+            let n = run_len(chars, i, end, '`');
+            match find_code_close(chars, i, n, end) {
+                Some((_, after)) => Some(after),
+                None => Some(i + n),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn matches_ci(chars: &[char], i: usize, end: usize, pat: &str) -> bool {
+    let mut k = i;
+    for p in pat.chars() {
+        if k >= end || chars[k].to_ascii_lowercase() != p {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+fn find_emph_close(chars: &[char], from: usize, end: usize, m: char, n: usize) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        if chars[j] == m {
+            let r = run_len(chars, j, end, m);
+            let after = j + r;
+            let usable = j > from
+                && !chars[j - 1].is_whitespace()
+                && (m != '_' || after >= end || !chars[after].is_alphanumeric());
+            if usable {
+                match n {
+                    1 if r == 1 => return Some(j),
+                    1 if r >= 3 => return Some(after - 1),
+                    2 if r >= 2 => return Some(after - 2),
+                    3 if r >= 3 => return Some(after - 3),
+                    _ => {}
+                }
+            }
+            j = after;
+            continue;
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_pair_close(chars: &[char], from: usize, end: usize, c: char) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        if chars[j] == c
+            && j + 1 < end
+            && chars[j + 1] == c
+            && j > from
+            && !chars[j - 1].is_whitespace()
+        {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_u_close(chars: &[char], from: usize, end: usize) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        if chars[j] == '<' && matches_ci(chars, j, end, "</u>") {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// For `[` at `i`: (label_end, url_start, url_end, after).
+fn find_link(chars: &[char], i: usize, end: usize) -> Option<(usize, usize, usize, usize)> {
+    let mut depth = 0usize;
+    let mut j = i + 1;
+    let mut close = None;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        match chars[j] {
+            '[' => depth += 1,
+            ']' => {
+                if depth == 0 {
+                    close = Some(j);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    let close = close?;
+    if close + 1 >= end || chars[close + 1] != '(' {
+        return None;
+    }
+    let us = close + 2;
+    let mut pd = 0usize;
+    let mut k = us;
+    while k < end {
+        match chars[k] {
+            '\\' if k + 1 < end && is_punct(chars[k + 1]) => {
+                k += 2;
+                continue;
+            }
+            '(' => pd += 1,
+            ')' => {
+                if pd == 0 {
+                    return Some((close, us, k, k + 1));
+                }
+                pd -= 1;
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Same normalisation as the core parser; only its emptiness matters here
+/// (a link with an empty target is plain text).
+fn clean_url(raw: &[char]) -> String {
+    let s: String = raw.iter().collect();
+    let mut s = s.trim().to_string();
+    if s.starts_with('<') {
+        if let Some(p) = s.find('>') {
+            s = s[1..p].to_string();
+        }
+    } else if let Some(p) = s.find(char::is_whitespace) {
+        let rest = s[p..].trim_start();
+        if rest.starts_with(['"', '\'', '(']) {
+            s.truncate(p);
+        }
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\\'
+            && let Some(&n) = it.peek()
+            && is_punct(n)
+        {
+            out.push(n);
+            it.next();
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+impl Parser<'_> {
+    /// Emit chars `a..b` (char indices).
+    fn emit(&mut self, a: usize, b: usize, marks: Marks, link: bool, marker: bool) {
+        if a < b {
+            self.segs.push(Seg {
+                range: self.offs[a]..self.offs[b],
+                marks,
+                link,
+                marker,
+            });
+        }
+    }
+
+    fn construct(&mut self, open: (usize, usize), close: (usize, usize)) {
+        self.constructs.push(Construct {
+            open: self.offs[open.0]..self.offs[open.1],
+            close: self.offs[close.0]..self.offs[close.1],
+        });
+    }
+
+    fn range(&mut self, start: usize, end: usize, marks: Marks, link: bool, depth: usize) {
+        if depth > MAX_DEPTH {
+            self.emit(start, end, marks, link, false);
+            return;
+        }
+        let mut lit = start;
+        let mut i = start;
+        while i < end {
+            let c = self.chars[i];
+            match c {
+                '\\' if i + 1 < end && is_punct(self.chars[i + 1]) => {
+                    self.emit(lit, i, marks, link, false);
+                    self.emit(i, i + 1, marks, link, true);
+                    self.emit(i + 1, i + 2, marks, link, false);
+                    i += 2;
+                    lit = i;
+                }
+                '`' => {
+                    let n = run_len(&self.chars, i, end, '`');
+                    if let Some((ce, after)) = find_code_close(&self.chars, i, n, end) {
+                        self.emit(lit, i, marks, link, false);
+                        let content: String = self.chars[i + n..ce].iter().collect();
+                        let pad = content.len() > 2
+                            && content.starts_with(' ')
+                            && content.ends_with(' ')
+                            && content.chars().any(|c| c != ' ');
+                        let mut m = marks;
+                        m.code = true;
+                        self.emit(i, i + n, marks, link, true);
+                        if pad {
+                            self.emit(i + n, i + n + 1, marks, link, true);
+                            self.emit(i + n + 1, ce - 1, m, link, false);
+                            self.emit(ce - 1, ce, marks, link, true);
+                        } else {
+                            self.emit(i + n, ce, m, link, false);
+                        }
+                        self.emit(ce, after, marks, link, true);
+                        self.construct((i, i + n), (ce, after));
+                        i = after;
+                        lit = i;
+                    } else {
+                        i += n;
+                    }
+                }
+                '*' | '_' => {
+                    let k = run_len(&self.chars, i, end, c);
+                    let prev_ok = c != '_' || i == 0 || !self.chars[i - 1].is_alphanumeric();
+                    let mut done = false;
+                    if prev_ok {
+                        for n in [3usize, 2, 1] {
+                            if n > k {
+                                continue;
+                            }
+                            let inner_start = i + n;
+                            if inner_start >= end || self.chars[inner_start].is_whitespace() {
+                                continue;
+                            }
+                            if let Some(cs) = find_emph_close(&self.chars, inner_start, end, c, n) {
+                                self.emit(lit, i, marks, link, false);
+                                let mut m = marks;
+                                if n >= 2 {
+                                    m.bold = true;
+                                }
+                                if n != 2 {
+                                    m.italic = true;
+                                }
+                                self.emit(i, inner_start, marks, link, true);
+                                self.range(inner_start, cs, m, link, depth + 1);
+                                self.emit(cs, cs + n, marks, link, true);
+                                self.construct((i, inner_start), (cs, cs + n));
+                                i = cs + n;
+                                lit = i;
+                                done = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !done {
+                        i += 1;
+                    }
+                }
+                '~' if i + 2 < end
+                    && self.chars[i + 1] == '~'
+                    && !self.chars[i + 2].is_whitespace() =>
+                {
+                    if let Some(cs) = find_pair_close(&self.chars, i + 2, end, '~') {
+                        self.emit(lit, i, marks, link, false);
+                        let mut m = marks;
+                        m.strike = true;
+                        self.emit(i, i + 2, marks, link, true);
+                        self.range(i + 2, cs, m, link, depth + 1);
+                        self.emit(cs, cs + 2, marks, link, true);
+                        self.construct((i, i + 2), (cs, cs + 2));
+                        i = cs + 2;
+                        lit = i;
+                    } else {
+                        i += 1;
+                    }
+                }
+                '<' if matches_ci(&self.chars, i, end, "<u>") => {
+                    if let Some(cs) =
+                        find_u_close(&self.chars, i + 3, end).filter(|&cs| cs > i + 3)
+                    {
+                        self.emit(lit, i, marks, link, false);
+                        let mut m = marks;
+                        m.underline = true;
+                        self.emit(i, i + 3, marks, link, true);
+                        self.range(i + 3, cs, m, link, depth + 1);
+                        self.emit(cs, cs + 4, marks, link, true);
+                        self.construct((i, i + 3), (cs, cs + 4));
+                        i = cs + 4;
+                        lit = i;
+                    } else {
+                        i += 1;
+                    }
+                }
+                '[' if !link => {
+                    if let Some((le, us, ue, after)) = find_link(&self.chars, i, end) {
+                        self.emit(lit, i, marks, link, false);
+                        let has_target = !clean_url(&self.chars[us..ue]).is_empty();
+                        if le == i + 1 {
+                            // `[](url)`: the url itself is the visible label.
+                            self.emit(i, us, marks, false, true);
+                            self.emit(us, ue, marks, has_target, !has_target);
+                            self.emit(ue, after, marks, false, true);
+                        } else {
+                            self.emit(i, i + 1, marks, false, true);
+                            self.range(i + 1, le, marks, has_target, depth + 1);
+                            self.emit(le, after, marks, false, true);
+                        }
+                        i = after;
+                        lit = i;
+                    } else {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        self.emit(lit, end, marks, link, false);
+    }
+}
+
+/// Source offset for a *display* offset (marker-free text), used to turn a
+/// click in the read-only rendering into a cursor position in the source.
+pub fn display_to_source(parsed: &Parsed, source: &str, display_offset: usize) -> usize {
+    let mut cum = 0usize;
+    for s in parsed.segs.iter().filter(|s| !s.marker) {
+        let len = s.range.len();
+        if display_offset < cum + len {
+            let o = s.range.start + (display_offset - cum);
+            return crate::text::clamp_char(source, o);
+        }
+        cum += len;
+    }
+    source.len()
+}
+
+// ---------------------------------------------------------------------------
+// Toggling markers (Ctrl+B / Ctrl+I / Ctrl+E / Ctrl+Shift+S)
+// ---------------------------------------------------------------------------
+
+/// Number of `ch` directly before `at`, and directly after `at`.
+fn run_before(text: &str, at: usize, ch: char) -> usize {
+    text[..at].chars().rev().take_while(|&c| c == ch).count()
+}
+
+fn run_after(text: &str, at: usize, ch: char) -> usize {
+    text[at..].chars().take_while(|&c| c == ch).count()
+}
+
+/// Does a run of `r` marker chars (min of both sides) contain this marker?
+fn run_has_marker(marker: &str, r: usize) -> bool {
+    match marker {
+        "*" => r == 1 || r >= 3,
+        "**" => r >= 2,
+        m => r >= m.chars().count(),
+    }
+}
+
+/// Selection trimmed of surrounding whitespace.
+fn trim_range(text: &str, sel: &Range<usize>) -> Range<usize> {
+    let s = &text[sel.clone()];
+    let lead = s.len() - s.trim_start().len();
+    let trail = s.len() - s.trim_end().len();
+    if lead + trail >= s.len() {
+        return sel.clone();
+    }
+    sel.start + lead..sel.end - trail
+}
+
+/// Toggle `marker` (e.g. `**`) around the selection. An empty selection
+/// inserts an empty pair with the cursor between the markers (or removes an
+/// empty pair the cursor is in). Returns the new text and selection.
+pub fn toggle_marker(text: &str, sel: Range<usize>, marker: &str) -> (String, Range<usize>) {
+    let sel = crate::text::clamp_char(text, sel.start.min(sel.end))
+        ..crate::text::clamp_char(text, sel.start.max(sel.end));
+    let m = marker.len();
+    let ch = marker.chars().next().unwrap_or('*');
+
+    if sel.is_empty() {
+        let c = sel.start;
+        let l = run_before(text, c, ch);
+        let r = run_after(text, c, ch);
+        if l.min(r) > 0 && run_has_marker(marker, l.min(r)) {
+            // Inside an empty pair: remove it.
+            let mut out = String::with_capacity(text.len());
+            out.push_str(&text[..c - m]);
+            out.push_str(&text[c + m..]);
+            return (out, c - m..c - m);
+        }
+        let mut out = String::with_capacity(text.len() + 2 * m);
+        out.push_str(&text[..c]);
+        out.push_str(marker);
+        out.push_str(marker);
+        out.push_str(&text[c..]);
+        return (out, c + m..c + m);
+    }
+
+    let inner = trim_range(text, &sel);
+
+    // Markers just outside the selection: unwrap.
+    let l = run_before(text, inner.start, ch);
+    let r = run_after(text, inner.end, ch);
+    if l.min(r) > 0 && run_has_marker(marker, l.min(r)) {
+        let mut out = String::with_capacity(text.len());
+        out.push_str(&text[..inner.start - m]);
+        out.push_str(&text[inner.start..inner.end]);
+        out.push_str(&text[inner.end + m..]);
+        return (out, inner.start - m..inner.end - m);
+    }
+
+    // Selection includes its markers (e.g. selected `**word**`): unwrap.
+    let body = &text[inner.clone()];
+    let lead = body.chars().take_while(|&c| c == ch).count();
+    let trail = body.chars().rev().take_while(|&c| c == ch).count();
+    if lead + trail < body.chars().count()
+        && lead.min(trail) > 0
+        && run_has_marker(marker, lead.min(trail))
+    {
+        let mut out = String::with_capacity(text.len());
+        out.push_str(&text[..inner.start]);
+        out.push_str(&text[inner.start + m..inner.end - m]);
+        out.push_str(&text[inner.end..]);
+        return (out, inner.start..inner.end - 2 * m);
+    }
+
+    // Wrap.
+    let mut out = String::with_capacity(text.len() + 2 * m);
+    out.push_str(&text[..inner.start]);
+    out.push_str(marker);
+    out.push_str(&text[inner.start..inner.end]);
+    out.push_str(marker);
+    out.push_str(&text[inner.end..]);
+    (out, inner.start + m..inner.end + m)
+}
+
+// ---------------------------------------------------------------------------
+// Splitting inside a formatted run
+// ---------------------------------------------------------------------------
+
+/// Split `text` at `at`. If the split falls inside a bold/italic/strike/
+/// underline/code run, the run is closed on the left and reopened on the
+/// right so both halves keep their formatting. Whitespace next to the split
+/// stays outside the markers (a marker followed by a space would not parse).
+pub fn split_text(text: &str, at: usize) -> (String, String) {
+    let at = crate::text::clamp_char(text, at);
+    let l_end = text[..at].trim_end().len();
+    let r_start = at + (text[at..].len() - text[at..].trim_start().len());
+    let parsed = parse(text);
+    // Enclosing constructs, outermost first (smaller open start = outer).
+    let mut enclosing: Vec<&Construct> = parsed
+        .constructs
+        .iter()
+        .filter(|c| c.open.end < l_end && r_start < c.close.start)
+        .collect();
+    enclosing.sort_by_key(|c| c.open.start);
+    let mut left = String::from(&text[..l_end]);
+    for c in enclosing.iter().rev() {
+        left.push_str(&text[c.close.clone()]);
+    }
+    left.push_str(&text[l_end..at]);
+    let mut right = String::from(&text[at..r_start]);
+    for c in &enclosing {
+        right.push_str(&text[c.open.clone()]);
+    }
+    right.push_str(&text[r_start..]);
+    (left, right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use folio_core::parse_inline;
+
+    /// What the core parser says, as (text, marks, link) with adjacent equal
+    /// runs merged.
+    fn core_view(text: &str) -> Vec<(String, Marks, bool)> {
+        parse_inline(text)
+            .into_iter()
+            .map(|s| (s.text, s.marks, s.link.is_some()))
+            .collect()
+    }
+
+    fn my_view(text: &str) -> Vec<(String, Marks, bool)> {
+        let p = parse(text);
+        let mut out: Vec<(String, Marks, bool)> = Vec::new();
+        for s in p.segs.iter().filter(|s| !s.marker) {
+            let t = &text[s.range.clone()];
+            if let Some(last) = out.last_mut()
+                && last.1 == s.marks
+                && last.2 == s.link
+            {
+                last.0.push_str(t);
+                continue;
+            }
+            out.push((t.to_string(), s.marks, s.link));
+        }
+        out
+    }
+
+    fn assert_cover(text: &str) {
+        let p = parse(text);
+        let mut pos = 0;
+        for s in &p.segs {
+            assert_eq!(s.range.start, pos, "gap in {text:?}");
+            assert!(text.is_char_boundary(s.range.start) && text.is_char_boundary(s.range.end));
+            assert!(!s.range.is_empty());
+            pos = s.range.end;
+        }
+        assert_eq!(pos, text.len(), "short cover of {text:?}");
+        for c in &p.constructs {
+            assert!(c.open.end <= c.close.start);
+            assert!(text.is_char_boundary(c.open.start) && text.is_char_boundary(c.close.end));
+        }
+    }
+
+    const SAMPLES: &[&str] = &[
+        "",
+        "plain text",
+        "**bold** and *italic* and ***both***",
+        "a `code` b ``co`de`` c ` pad `",
+        "~~strike~~ <u>under</u> <U>X</U>",
+        "[label](https://example.com) and [](https://x.y)",
+        "**bold *nested* text** end",
+        "unbalanced ** and * and ~~ and ` and [x](",
+        r"escaped \*star\* and \`tick\` and \\",
+        "_under_ snake_case_word _x_y",
+        "**日本語** é😀 *e\u{301}*",
+        "[**bold link**](u) [a [b] c](u)",
+        "line one\n**line** two\n",
+        "* a *b* c",
+        "a*b*c **",
+    ];
+
+    #[test]
+    fn matches_core_parser() {
+        for t in SAMPLES {
+            assert_cover(t);
+            assert_eq!(my_view(t), core_view(t), "input {t:?}");
+        }
+    }
+
+    #[test]
+    fn matches_core_on_random_inputs() {
+        let alphabet: Vec<char> = "ab *_~`[]()<u>/\\\n😀é日".chars().collect();
+        let mut state = 0x1234_5678_9abc_def0u64;
+        for _ in 0..4000 {
+            let mut s = String::new();
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let len = (state >> 58) as usize;
+            for _ in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s.push(alphabet[(state >> 40) as usize % alphabet.len()]);
+            }
+            assert_cover(&s);
+            if !s.contains("[](") {
+                // (the core parser normalises `<url>` / titles in empty-label links)
+                assert_eq!(my_view(&s), core_view(&s), "input {s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn markers_are_flagged() {
+        let p = parse("a **b** c");
+        let markers: Vec<_> = p
+            .segs
+            .iter()
+            .filter(|s| s.marker)
+            .map(|s| s.range.clone())
+            .collect();
+        assert_eq!(markers, vec![2..4, 5..7]);
+        assert!(p.segs.iter().any(|s| s.marks.bold && !s.marker));
+    }
+
+    #[test]
+    fn display_offsets_map_to_source() {
+        let src = "a **bc** d";
+        let p = parse(src);
+        // display "a bc d"
+        assert_eq!(display_to_source(&p, src, 0), 0);
+        assert_eq!(display_to_source(&p, src, 2), 4); // before 'b'
+        assert_eq!(display_to_source(&p, src, 3), 5);
+        assert_eq!(display_to_source(&p, src, 4), 8); // the space after the marker
+        assert_eq!(display_to_source(&p, src, 99), src.len());
+        assert_eq!(display_to_source(&parse(""), "", 0), 0);
+    }
+
+    #[test]
+    fn toggle_wraps_and_unwraps() {
+        let (t, s) = toggle_marker("say hello now", 4..9, "**");
+        assert_eq!(t, "say **hello** now");
+        assert_eq!(&t[s.clone()], "hello");
+        let (t2, s2) = toggle_marker(&t, s, "**");
+        assert_eq!(t2, "say hello now");
+        assert_eq!(&t2[s2], "hello");
+    }
+
+    #[test]
+    fn toggle_selection_including_markers() {
+        let (t, s) = toggle_marker("a **bold** b", 2..10, "**");
+        assert_eq!(t, "a bold b");
+        assert_eq!(&t[s], "bold");
+    }
+
+    #[test]
+    fn toggle_italic_inside_bold_does_not_unwrap_bold() {
+        let (t, _) = toggle_marker("**word**", 2..6, "*");
+        assert_eq!(t, "***word***");
+        let (t, _) = toggle_marker("***word***", 3..7, "*");
+        assert_eq!(t, "**word**");
+        let (t, _) = toggle_marker("***word***", 3..7, "**");
+        assert_eq!(t, "*word*");
+    }
+
+    #[test]
+    fn toggle_empty_selection() {
+        let (t, s) = toggle_marker("ab", 1..1, "`");
+        assert_eq!(t, "a``b");
+        assert_eq!(s, 2..2);
+        let (t, s) = toggle_marker(&t, s, "`");
+        assert_eq!(t, "ab");
+        assert_eq!(s, 1..1);
+    }
+
+    #[test]
+    fn toggle_trims_whitespace_and_handles_unicode() {
+        let (t, s) = toggle_marker("x 日本 y", 1..9, "~~");
+        assert_eq!(t, "x ~~日本~~ y");
+        assert_eq!(&t[s], "日本");
+        // Mid-char offsets are clamped, not panicking.
+        let _ = toggle_marker("é", 1..1, "*");
+        let _ = toggle_marker("", 0..0, "**");
+        let _ = toggle_marker("   ", 0..3, "**");
+    }
+
+    #[test]
+    fn toggled_text_parses_as_formatted() {
+        let (t, _) = toggle_marker("make this loud", 5..9, "**");
+        let v = core_view(&t);
+        assert!(v.iter().any(|(s, m, _)| s == "this" && m.bold));
+    }
+
+    #[test]
+    fn split_repairs_formatting() {
+        let (l, r) = split_text("a **bold text** z", 8);
+        assert_eq!(l, "a **bold**");
+        assert_eq!(r, " **text** z");
+        // Splitting between words keeps both halves formatted.
+        let (l, r) = split_text("**bold text**", 6);
+        assert_eq!(l, "**bold**");
+        assert_eq!(r, " **text**");
+        let (l, r) = split_text("*ab*", 2);
+        assert_eq!((l.as_str(), r.as_str()), ("*a*", "*b*"));
+        let (l, r) = split_text("*abc*", 3);
+        assert_eq!((l.as_str(), r.as_str()), ("*ab*", "*c*"));
+    }
+
+    #[test]
+    fn split_plain_and_edges() {
+        assert_eq!(split_text("abc", 1), ("a".into(), "bc".into()));
+        assert_eq!(split_text("abc", 0), ("".into(), "abc".into()));
+        assert_eq!(split_text("abc", 3), ("abc".into(), "".into()));
+        assert_eq!(split_text("", 0), ("".into(), "".into()));
+        // At the edge of a run nothing is duplicated.
+        assert_eq!(split_text("**ab**", 2), ("**".into(), "ab**".into()));
+        assert_eq!(split_text("é😀", 1), ("".into(), "é😀".into()));
+    }
+}

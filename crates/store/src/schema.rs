@@ -1,0 +1,175 @@
+//! Schema and migrations. `schema_version` is an append-only table: one row per
+//! applied migration; the current version is `MAX(version)`.
+
+use anyhow::{Result, bail};
+use rusqlite::Connection;
+
+#[derive(Clone, Copy)]
+pub struct Migration {
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+/// Triggers that keep both FTS indexes in sync with `blocks` / `pages`.
+/// (Dropped and recreated around bulk import, which rebuilds the index in one pass.)
+macro_rules! fts_triggers { () => { "
+CREATE TRIGGER blocks_ai AFTER INSERT ON blocks BEGIN
+  INSERT INTO blocks_fts(rowid, text) VALUES (new.seq, new.text);
+END;
+CREATE TRIGGER blocks_ad AFTER DELETE ON blocks BEGIN
+  INSERT INTO blocks_fts(blocks_fts, rowid, text) VALUES ('delete', old.seq, old.text);
+END;
+CREATE TRIGGER blocks_au AFTER UPDATE OF text ON blocks BEGIN
+  INSERT INTO blocks_fts(blocks_fts, rowid, text) VALUES ('delete', old.seq, old.text);
+  INSERT INTO blocks_fts(rowid, text) VALUES (new.seq, new.text);
+END;
+CREATE TRIGGER pages_ai AFTER INSERT ON pages BEGIN
+  INSERT INTO pages_fts(rowid, title) VALUES (new.seq, new.title);
+END;
+CREATE TRIGGER pages_ad AFTER DELETE ON pages BEGIN
+  INSERT INTO pages_fts(pages_fts, rowid, title) VALUES ('delete', old.seq, old.title);
+END;
+CREATE TRIGGER pages_au AFTER UPDATE OF title ON pages BEGIN
+  INSERT INTO pages_fts(pages_fts, rowid, title) VALUES ('delete', old.seq, old.title);
+  INSERT INTO pages_fts(rowid, title) VALUES (new.seq, new.title);
+END;
+" }; }
+pub(crate) const FTS_TRIGGERS: &str = fts_triggers!();
+
+pub(crate) const DROP_FTS_TRIGGERS: &str = "
+DROP TRIGGER blocks_ai; DROP TRIGGER blocks_ad; DROP TRIGGER blocks_au;
+DROP TRIGGER pages_ai;  DROP TRIGGER pages_ad;  DROP TRIGGER pages_au;
+";
+
+macro_rules! v1_tables { () => { "
+-- One row per page. `extra` holds every meta.json field that has no column of
+-- its own (verbatim JSON object), so nothing is lost on export.
+CREATE TABLE pages (
+  seq        INTEGER PRIMARY KEY,           -- stable rowid for the FTS index
+  id         TEXT NOT NULL UNIQUE,
+  parent_id  TEXT,                          -- as in meta.json (NULL / '' = root)
+  sort_key   TEXT NOT NULL,                 -- fractional index among siblings
+  title      TEXT NOT NULL,
+  emoji      TEXT,
+  trashed_at TEXT,                          -- JSON text of the value; NULL = live
+  extra      TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX pages_parent ON pages(parent_id, sort_key);
+
+-- One row per block. `extra` = remaining block fields (verbatim JSON), NULL if none.
+CREATE TABLE blocks (
+  seq     INTEGER PRIMARY KEY,
+  id      TEXT NOT NULL,                    -- not UNIQUE: v1 data may repeat ids
+  page_id TEXT NOT NULL REFERENCES pages(id),
+  ord     TEXT NOT NULL,                    -- fractional index within the page
+  kind    TEXT NOT NULL,
+  text    TEXT NOT NULL,
+  depth   INTEGER NOT NULL DEFAULT 0,
+  checked INTEGER,                          -- NULL / 0 / 1
+  extra   TEXT
+);
+CREATE UNIQUE INDEX blocks_page_ord ON blocks(page_id, ord);
+CREATE INDEX blocks_page_id ON blocks(page_id, id);
+
+-- Append-only operation log (basis for history and future sync).
+CREATE TABLE ops (
+  id       INTEGER PRIMARY KEY,
+  ts       INTEGER NOT NULL,                -- unix epoch milliseconds
+  actor    TEXT NOT NULL,                   -- device / user id
+  page_id  TEXT,
+  block_id TEXT,
+  kind     TEXT NOT NULL,                   -- page.create block.text block.insert ...
+  payload  TEXT                             -- JSON
+);
+CREATE INDEX ops_page ON ops(page_id, id);
+
+-- Small key/value area (display name, raw vault/meta.json, ...).
+CREATE TABLE kv (key TEXT PRIMARY KEY, value) WITHOUT ROWID;
+
+-- Full-text search: external-content FTS5 tables (the text lives only in
+-- `blocks` / `pages`, the index adds no second copy of it).
+CREATE VIRTUAL TABLE blocks_fts USING fts5(
+  text, content='blocks', content_rowid='seq',
+  tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE pages_fts USING fts5(
+  title, content='pages', content_rowid='seq',
+  tokenize='unicode61 remove_diacritics 2');
+" }; }
+
+pub const MIGRATIONS: &[Migration] =
+    &[Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) }];
+
+pub fn latest_version() -> i64 {
+    MIGRATIONS.len() as i64
+}
+
+/// Bring the database to the latest schema. Refuses files from the future.
+pub fn migrate(conn: &mut Connection) -> Result<()> {
+    migrate_with(conn, MIGRATIONS)
+}
+
+pub(crate) fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_version (
+           version INTEGER PRIMARY KEY,
+           name TEXT NOT NULL,
+           applied_at INTEGER NOT NULL)",
+    )?;
+    let cur: i64 =
+        conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |r| r.get(0))?;
+    if cur > migrations.len() as i64 {
+        bail!("database schema version {cur} is newer than this build supports ({})", migrations.len());
+    }
+    for (i, m) in migrations.iter().enumerate().skip(cur as usize) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(m.sql)?;
+        tx.execute(
+            "INSERT INTO schema_version(version, name, applied_at) VALUES (?1, ?2, ?3)",
+            rusqlite::params![i as i64 + 1, m.name, crate::store::now_ms()],
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_apply_once_and_in_order() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap(); // idempotent
+        let v: i64 = conn.query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, latest_version());
+
+        let extra = [
+            MIGRATIONS[0],
+            Migration { name: "add_flag", sql: "ALTER TABLE pages ADD COLUMN flag INTEGER DEFAULT 0;" },
+        ];
+        migrate_with(&mut conn, &extra).unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
+        conn.execute("UPDATE pages SET flag = 1", []).unwrap(); // column exists
+        // a build that only knows v1 must refuse this file
+        assert!(migrate(&mut conn).is_err());
+    }
+
+    #[test]
+    fn failed_migration_rolls_back() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        let bad = [
+            MIGRATIONS[0],
+            Migration { name: "bad", sql: "CREATE TABLE t(x); SELECT nonsense_fn();" },
+        ];
+        assert!(migrate_with(&mut conn, &bad).is_err());
+        let has_t: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='t'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(has_t, 0);
+        let v: i64 = conn.query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, 1);
+    }
+}

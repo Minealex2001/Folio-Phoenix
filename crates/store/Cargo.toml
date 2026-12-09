@@ -1,0 +1,16 @@
+[package]
+name = "folio-store"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+folio-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+uuid = { version = "1", features = ["v4"] }
+# SQLite compiled from C source (includes FTS5, JSON1, DBSTAT); needs only a C compiler.
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"

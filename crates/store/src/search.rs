@@ -1,0 +1,120 @@
+//! Full-text search over block text and page titles (FTS5, `unicode61
+//! remove_diacritics 2`: case- and accent-insensitive, Unicode word breaks).
+
+use anyhow::Result;
+use rusqlite::params;
+
+use crate::store::Store;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHit {
+    pub page_id: String,
+    /// `None` = the page title matched.
+    pub block_id: Option<String>,
+    /// Matched terms wrapped in `[` `]`.
+    pub snippet: String,
+}
+
+/// User text -> FTS5 MATCH expression. Words are ANDed; `"quoted text"` is a
+/// phrase; a trailing `*` on a bare word makes it a prefix match. Everything
+/// is quoted, so user input can never be parsed as FTS5 syntax.
+pub fn fts_query(q: &str) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_phrase = false;
+    let flush = |cur: &mut String, phrase: bool, parts: &mut Vec<String>| {
+        let t = cur.trim();
+        if !t.is_empty() {
+            let (t, prefix) = match t.strip_suffix('*') {
+                Some(s) if !phrase && !s.is_empty() => (s, true),
+                _ => (t, false),
+            };
+            parts.push(format!("\"{}\"{}", t.replace('"', ""), if prefix { "*" } else { "" }));
+        }
+        cur.clear();
+    };
+    for c in q.chars() {
+        match c {
+            '"' => {
+                flush(&mut cur, in_phrase, &mut parts);
+                in_phrase = !in_phrase;
+            }
+            c if c.is_whitespace() && !in_phrase => flush(&mut cur, false, &mut parts),
+            c => cur.push(c),
+        }
+    }
+    flush(&mut cur, in_phrase, &mut parts);
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+impl Store {
+    /// Title hits first, then block hits, best bm25 first; trashed pages excluded.
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
+        let Some(m) = fts_query(query) else { return Ok(Vec::new()) };
+        let mut hits: Vec<SearchHit> = Vec::new();
+
+        let mut st = self.conn.prepare_cached(
+            "SELECT p.id, snippet(pages_fts, 0, '[', ']', '…', 12)
+             FROM pages_fts JOIN pages p ON p.seq = pages_fts.rowid
+             WHERE pages_fts MATCH ?1 AND p.trashed_at IS NULL
+             ORDER BY pages_fts.rank LIMIT ?2",
+        )?;
+        let mut q = st.query(params![m, limit as i64])?;
+        while let Some(r) = q.next()? {
+            hits.push(SearchHit { page_id: r.get(0)?, block_id: None, snippet: r.get(1)? });
+        }
+        drop(q);
+        if hits.len() >= limit {
+            return Ok(hits);
+        }
+
+        // Step 1: rank + filter without building snippets for every match.
+        let mut st = self.conn.prepare_cached(
+            "SELECT f.rowid, b.page_id, b.id
+             FROM blocks_fts f
+             JOIN blocks b ON b.seq = f.rowid
+             JOIN pages p ON p.id = b.page_id
+             WHERE blocks_fts MATCH ?1 AND p.trashed_at IS NULL
+             ORDER BY f.rank LIMIT ?2",
+        )?;
+        let top: Vec<(i64, String, String)> = st
+            .query_map(params![m, (limit - hits.len()) as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        // Step 2: snippet for the survivors only.
+        let mut sn = self.conn.prepare_cached(
+            "SELECT snippet(blocks_fts, 0, '[', ']', '…', 12) FROM blocks_fts
+             WHERE blocks_fts MATCH ?1 AND rowid = ?2",
+        )?;
+        for (rowid, page_id, block_id) in top {
+            let snippet: String = sn.query_row(params![m, rowid], |r| r.get(0))?;
+            hits.push(SearchHit { page_id, block_id: Some(block_id), snippet });
+        }
+        Ok(hits)
+    }
+
+    /// Number of live (non-trashed) blocks matching `query`.
+    pub fn search_count(&self, query: &str) -> Result<i64> {
+        let Some(m) = fts_query(query) else { return Ok(0) };
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM blocks_fts f
+             JOIN blocks b ON b.seq = f.rowid
+             JOIN pages p ON p.id = b.page_id
+             WHERE blocks_fts MATCH ?1 AND p.trashed_at IS NULL",
+            [m],
+            |r| r.get(0),
+        )?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn query_building() {
+        assert_eq!(fts_query("hello world").unwrap(), "\"hello\" \"world\"");
+        assert_eq!(fts_query("\"two words\" x*").unwrap(), "\"two words\" \"x\"*");
+        assert_eq!(fts_query("a\"b NEAR(").unwrap(), "\"a\" \"b NEAR(\"");
+        assert!(fts_query("   ").is_none());
+    }
+}

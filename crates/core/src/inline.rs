@@ -1,0 +1,364 @@
+//! Folio's Markdown-inline subset parser. Never panics; unbalanced markers
+//! stay literal.
+
+use crate::{Marks, Span};
+
+const MAX_DEPTH: usize = 32;
+
+pub(crate) fn parse(text: &str) -> Vec<Span> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<Span> = Vec::new();
+    parse_range(&chars, 0, chars.len(), Marks::default(), None, &mut out, 0);
+    out
+}
+
+fn push(out: &mut Vec<Span>, text: String, marks: Marks, link: &Option<String>) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = out.last_mut() {
+        if last.marks == marks && last.link == *link {
+            last.text.push_str(&text);
+            return;
+        }
+    }
+    out.push(Span {
+        text,
+        marks,
+        link: link.clone(),
+    });
+}
+
+fn is_punct(c: char) -> bool {
+    c.is_ascii_punctuation()
+}
+
+fn run_len(chars: &[char], i: usize, end: usize, c: char) -> usize {
+    let mut j = i;
+    while j < end && chars[j] == c {
+        j += 1;
+    }
+    j - i
+}
+
+/// Closing backtick run of exactly `n` backticks; returns (content_end, after).
+fn find_code_close(chars: &[char], start: usize, n: usize, end: usize) -> Option<(usize, usize)> {
+    let mut j = start + n;
+    while j < end {
+        if chars[j] == '`' {
+            let r = run_len(chars, j, end, '`');
+            if r == n {
+                return Some((j, j + r));
+            }
+            j += r;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+/// If `i` starts an escape or a code span, the index just past it.
+fn skip_special(chars: &[char], i: usize, end: usize) -> Option<usize> {
+    match chars[i] {
+        '\\' if i + 1 < end && is_punct(chars[i + 1]) => Some(i + 2),
+        '`' => {
+            let n = run_len(chars, i, end, '`');
+            match find_code_close(chars, i, n, end) {
+                Some((_, after)) => Some(after),
+                None => Some(i + n),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn matches_ci(chars: &[char], i: usize, end: usize, pat: &str) -> bool {
+    let mut k = i;
+    for p in pat.chars() {
+        if k >= end || chars[k].to_ascii_lowercase() != p {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Closer search for an emphasis run of `n` markers `m`, from `from`.
+/// Returns the index where the closing markers begin.
+fn find_emph_close(chars: &[char], from: usize, end: usize, m: char, n: usize) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        if chars[j] == m {
+            let r = run_len(chars, j, end, m);
+            let after = j + r;
+            let usable = j > from
+                && !chars[j - 1].is_whitespace()
+                && (m != '_' || after >= end || !chars[after].is_alphanumeric());
+            if usable {
+                match n {
+                    1 if r == 1 => return Some(j),
+                    1 if r >= 3 => return Some(after - 1),
+                    2 if r >= 2 => return Some(after - 2),
+                    3 if r >= 3 => return Some(after - 3),
+                    _ => {}
+                }
+            }
+            j = after;
+            continue;
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_pair_close(chars: &[char], from: usize, end: usize, c: char) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        if chars[j] == c && j + 1 < end && chars[j + 1] == c && j > from && !chars[j - 1].is_whitespace() {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+fn find_u_close(chars: &[char], from: usize, end: usize) -> Option<usize> {
+    let mut j = from;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        if chars[j] == '<' && matches_ci(chars, j, end, "</u>") {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+/// For `[` at `i`: (label_end, url_text_start, url_text_end, after).
+fn find_link(chars: &[char], i: usize, end: usize) -> Option<(usize, usize, usize, usize)> {
+    let mut depth = 0usize;
+    let mut j = i + 1;
+    let mut close = None;
+    while j < end {
+        if let Some(next) = skip_special(chars, j, end) {
+            j = next;
+            continue;
+        }
+        match chars[j] {
+            '[' => depth += 1,
+            ']' => {
+                if depth == 0 {
+                    close = Some(j);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    let close = close?;
+    if close + 1 >= end || chars[close + 1] != '(' {
+        return None;
+    }
+    let us = close + 2;
+    let mut pd = 0usize;
+    let mut k = us;
+    while k < end {
+        match chars[k] {
+            '\\' if k + 1 < end && is_punct(chars[k + 1]) => {
+                k += 2;
+                continue;
+            }
+            '(' => pd += 1,
+            ')' => {
+                if pd == 0 {
+                    return Some((close, us, k, k + 1));
+                }
+                pd -= 1;
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+fn clean_url(raw: &[char]) -> String {
+    let s: String = raw.iter().collect();
+    let mut s = s.trim().to_string();
+    if s.starts_with('<') {
+        if let Some(p) = s.find('>') {
+            s = s[1..p].to_string();
+        }
+    } else if let Some(p) = s.find(char::is_whitespace) {
+        let rest = s[p..].trim_start();
+        if rest.starts_with(['"', '\'', '(']) {
+            s.truncate(p);
+        }
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\\' {
+            if let Some(&n) = it.peek() {
+                if is_punct(n) {
+                    out.push(n);
+                    it.next();
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_range(
+    chars: &[char],
+    start: usize,
+    end: usize,
+    marks: Marks,
+    link: Option<String>,
+    out: &mut Vec<Span>,
+    depth: usize,
+) {
+    let mut lit = String::new();
+    let mut i = start;
+    macro_rules! flush {
+        () => {
+            push(out, std::mem::take(&mut lit), marks, &link)
+        };
+    }
+    if depth > MAX_DEPTH {
+        let s: String = chars[start..end].iter().collect();
+        push(out, s, marks, &link);
+        return;
+    }
+    while i < end {
+        let c = chars[i];
+        match c {
+            '\\' if i + 1 < end && is_punct(chars[i + 1]) => {
+                lit.push(chars[i + 1]);
+                i += 2;
+            }
+            '`' => {
+                let n = run_len(chars, i, end, '`');
+                if let Some((ce, after)) = find_code_close(chars, i, n, end) {
+                    flush!();
+                    let mut content: String = chars[i + n..ce].iter().collect();
+                    if content.len() > 2
+                        && content.starts_with(' ')
+                        && content.ends_with(' ')
+                        && content.chars().any(|c| c != ' ')
+                    {
+                        content = content[1..content.len() - 1].to_string();
+                    }
+                    let mut m = marks;
+                    m.code = true;
+                    push(out, content, m, &link);
+                    i = after;
+                } else {
+                    for _ in 0..n {
+                        lit.push('`');
+                    }
+                    i += n;
+                }
+            }
+            '*' | '_' => {
+                let k = run_len(chars, i, end, c);
+                let prev_ok = c != '_' || i == 0 || !chars[i - 1].is_alphanumeric();
+                let mut done = false;
+                if prev_ok {
+                    for n in [3usize, 2, 1] {
+                        if n > k {
+                            continue;
+                        }
+                        let inner_start = i + n;
+                        if inner_start >= end || chars[inner_start].is_whitespace() {
+                            continue;
+                        }
+                        if let Some(cs) = find_emph_close(chars, inner_start, end, c, n) {
+                            flush!();
+                            let mut m = marks;
+                            if n >= 2 {
+                                m.bold = true;
+                            }
+                            if n != 2 {
+                                m.italic = true;
+                            }
+                            parse_range(chars, inner_start, cs, m, link.clone(), out, depth + 1);
+                            i = cs + n;
+                            done = true;
+                            break;
+                        }
+                    }
+                }
+                if !done {
+                    lit.push(c);
+                    i += 1;
+                }
+            }
+            '~' if i + 2 < end && chars[i + 1] == '~' && !chars[i + 2].is_whitespace() => {
+                if let Some(cs) = find_pair_close(chars, i + 2, end, '~') {
+                    flush!();
+                    let mut m = marks;
+                    m.strike = true;
+                    parse_range(chars, i + 2, cs, m, link.clone(), out, depth + 1);
+                    i = cs + 2;
+                } else {
+                    lit.push('~');
+                    i += 1;
+                }
+            }
+            '<' if matches_ci(chars, i, end, "<u>") => {
+                if let Some(cs) = find_u_close(chars, i + 3, end).filter(|&cs| cs > i + 3) {
+                    flush!();
+                    let mut m = marks;
+                    m.underline = true;
+                    parse_range(chars, i + 3, cs, m, link.clone(), out, depth + 1);
+                    i = cs + 4;
+                } else {
+                    lit.push('<');
+                    i += 1;
+                }
+            }
+            '[' if link.is_none() => {
+                if let Some((le, us, ue, after)) = find_link(chars, i, end) {
+                    flush!();
+                    let url = clean_url(&chars[us..ue]);
+                    let target = if url.is_empty() { None } else { Some(url) };
+                    if le == i + 1 {
+                        if let Some(u) = target {
+                            push(out, u.clone(), marks, &Some(u));
+                        }
+                    } else {
+                        parse_range(chars, i + 1, le, marks, target, out, depth + 1);
+                    }
+                    i = after;
+                } else {
+                    lit.push('[');
+                    i += 1;
+                }
+            }
+            _ => {
+                lit.push(c);
+                i += 1;
+            }
+        }
+    }
+    flush!();
+}
