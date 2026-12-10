@@ -224,6 +224,10 @@ impl Tokens {
 
     pub fn new(appearance: Appearance, cx: &App) -> Self {
         let installed = cx.text_system().all_font_names();
+        if std::env::var_os("FOLIO_DEBUG_FONTS").is_some() {
+            let some: Vec<&String> = installed.iter().filter(|f| ["source", "inter", "georgia", "menlo", "helvetica"].iter().any(|k| f.to_lowercase().contains(k))).collect();
+            eprintln!("[folio-ui] {} font families; matching: {some:?}", installed.len());
+        }
         let dark = appearance == Appearance::Dark;
         let p = |d: u32, l: u32| hex(if dark { d } else { l });
         let mut t = Self {
