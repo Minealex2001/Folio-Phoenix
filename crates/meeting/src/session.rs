@@ -5,8 +5,10 @@
 //! "Tú" is whatever the microphone track says, "Otros" whatever the system output says. With
 //! loudspeakers the microphone also hears the others: a microphone frame quieter than half the system
 //! frame is not voice, and at the end a microphone line that repeats an overlapping system line is
-//! dropped.
+//! dropped. When the recording stops, speaker separation ([`crate::speakers`]) may name the voices of the
+//! system track «Hablante 1..N»; if it is off, has no models or fails, they stay "Otros".
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -18,6 +20,7 @@ use crate::dsp;
 use crate::journal::{self, FINAL_AUDIO, Journal, Rec, SEG_CHANNELS, SEG_RATE, SEG_SAMPLES};
 use crate::proto::{Event, Lane, Line, ProblemKind, Step};
 use crate::source::AudioSource;
+use crate::speakers::{self, DiarLoader};
 use crate::transcribe::{self, Loader, Out, Queue, Request};
 use crate::vad::{FRAME, Segmenter, Track, Utterance, Vad};
 
@@ -42,6 +45,8 @@ pub struct Config {
     pub meta: Value,
     pub mic: bool,
     pub system: bool,
+    /// Speaker separation at the end (`None`: off).
+    pub speakers: Option<DiarLoader>,
 }
 
 /// Below this much free disk the warning is shown; below [`DISK_STOP`] recording stops.
@@ -66,6 +71,7 @@ struct Core {
     last_text: [String; 2],
     finals_sent: u64,
     finals_done: u64,
+    diar: Option<DiarLoader>,
 }
 
 impl Core {
@@ -113,7 +119,7 @@ impl Core {
                     if keep {
                         let tail: String = text.chars().rev().take(200).collect::<Vec<_>>().into_iter().rev().collect();
                         self.last_text[r.lane.index()] = tail;
-                        let line = Line { lane: r.lane, start_ms: r.start_ms, end_ms: r.end_ms, text };
+                        let line = Line { lane: r.lane, start_ms: r.start_ms, end_ms: r.end_ms, text, speaker: None };
                         self.lines.push(line.clone());
                         (self.emit)(Event::Final(line));
                     }
@@ -141,8 +147,26 @@ impl Core {
     /// Speakers, the meeting's audio, the journal's last word, and `finished`.
     fn finish(mut self, duration_ms: i64, segs: &[(u32, i64, u32)]) {
         self.wait_all();
-        (self.emit)(Event::Progress { step: Step::Speakers, done: 0, total: 1 });
-        let lines = dedupe_echo(std::mem::take(&mut self.lines));
+        let mut lines = std::mem::take(&mut self.lines);
+        match self.diar.take().filter(|_| lines.iter().any(|l| l.lane == Lane::System)) {
+            Some(load) => {
+                (self.emit)(Event::Progress { step: Step::Speakers, done: 0, total: 100 });
+                let _ = self.journal.add(&Rec::Speakers, true);
+                let t0 = Instant::now();
+                let keep = lines.clone();
+                // never lose or block a recording over this: any failure (or panic) keeps "Otros"
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.separate(load, keep, duration_ms, segs))) {
+                    Ok(Ok(l)) => {
+                        (self.emit)(Event::Log { message: format!("hablantes: {} en {} ms", count_speakers(&l), t0.elapsed().as_millis()) });
+                        lines = l;
+                    }
+                    Ok(Err(e)) => (self.emit)(Event::Log { message: format!("hablantes: {e}; se queda «Otros»") }),
+                    Err(_) => (self.emit)(Event::Log { message: "hablantes: fallo interno; se queda «Otros»".into() }),
+                }
+            }
+            None => (self.emit)(Event::Progress { step: Step::Speakers, done: 0, total: 1 }),
+        }
+        let lines = dedupe_echo(lines);
         (self.emit)(Event::Progress { step: Step::Speakers, done: 1, total: 1 });
         let audio = match write_final_audio(&self.dir, segs, &self.emit) {
             Ok(p) => Some(p),
@@ -154,6 +178,84 @@ impl Core {
         let _ = self.journal.add(&Rec::Finished { duration_ms, audio: audio.as_ref().map(|_| FINAL_AUDIO.to_string()), model: self.model_name.clone() }, true);
         (self.emit)(Event::Finished { lines, audio, duration_ms, model: self.model_name.clone() });
     }
+}
+
+impl Core {
+    /// Name the system track's voices: diarize it in blocks, cut the lines where the speaker changes and
+    /// transcribe the pieces again (cleaner than cutting the text at Whisper's word times, ±0.3–0.5 s).
+    /// Progress 0–80 % for the voices, 80–100 % for the pieces.
+    fn separate(&mut self, load: DiarLoader, lines: Vec<Line>, duration_ms: i64, segs: &[(u32, i64, u32)]) -> Result<Vec<Line>, String> {
+        let emit = self.emit.clone();
+        let mut last = 0;
+        let mut step = move |p: u32| {
+            if p != last {
+                last = p;
+                emit(Event::Progress { step: Step::Speakers, done: p, total: 100 });
+            }
+        };
+        let mut d = load()?;
+        let dir = self.dir.clone();
+        let turns = speakers::diarize(d.as_mut(), duration_ms, speakers::BLOCK_MS, &mut |a, b| read_track(&dir, segs, Lane::System, a, b), &mut |f| step((f * 80.0) as u32))?;
+        drop(d);
+        if turns.is_empty() {
+            return Err("no se encontraron voces en la pista del sistema".into());
+        }
+        let plans: Vec<Vec<speakers::Piece>> = lines.iter().map(|l| if l.lane == Lane::System { speakers::plan_line(l.start_ms, l.end_ms, &turns) } else { Vec::new() }).collect();
+        let mut asked = 0usize;
+        for p in plans.iter().filter(|p| p.len() > 1).flatten() {
+            let audio = read_track(&self.dir, segs, Lane::System, p.start_ms, p.end_ms);
+            self.queue.submit(Request { lane: Lane::System, start_ms: p.start_ms, end_ms: p.end_ms, audio, partial: false, prompt: None, language: self.language.clone() });
+            asked += 1;
+        }
+        let mut texts: HashMap<(i64, i64), String> = HashMap::new();
+        let mut got = 0usize;
+        while got < asked {
+            match self.results.recv() {
+                Ok(Out::Done(r)) if !r.partial => {
+                    got += 1;
+                    let t = r.text.trim();
+                    if r.error.is_none() && !transcribe::is_hallucination(t) {
+                        texts.insert((r.start_ms, r.end_ms), t.to_string());
+                    }
+                    step(80 + (got * 20 / asked) as u32);
+                }
+                Ok(_) => {}
+                Err(_) => return Err("la transcripción se detuvo".into()),
+            }
+        }
+        step(100);
+        Ok(speakers::label(lines, &plans, &texts))
+    }
+}
+
+fn count_speakers(lines: &[Line]) -> usize {
+    let mut s: Vec<&str> = lines.iter().filter_map(|l| l.speaker.as_deref()).collect();
+    s.sort();
+    s.dedup();
+    s.len()
+}
+
+/// One track of the stored segments between two recording times, 16 kHz (silence where nothing is stored).
+fn read_track(dir: &Path, segs: &[(u32, i64, u32)], lane: Lane, from_ms: i64, to_ms: i64) -> Vec<f32> {
+    let per_ms = SEG_RATE as i64 / 1000;
+    let mut out = vec![0f32; ((to_ms - from_ms).max(0) * per_ms) as usize];
+    for (n, t0, frames) in segs {
+        if t0 + *frames as i64 / per_ms <= from_ms || *t0 >= to_ms {
+            continue;
+        }
+        let Ok((ch, _, s)) = crate::wav::read_i16(&journal::seg_path(dir, *n)) else { continue };
+        let base = (t0 - from_ms) * per_ms;
+        for (i, f) in s.chunks_exact(ch.max(1) as usize).enumerate() {
+            let j = base + i as i64;
+            if j >= out.len() as i64 {
+                break;
+            }
+            if j >= 0 {
+                out[j as usize] = dsp::from_i16(*f.get(lane.index()).unwrap_or(&0));
+            }
+        }
+    }
+    out
 }
 
 /// Words of a line, lower-case, without punctuation.
@@ -237,7 +339,7 @@ fn catch_up(core: &mut Core, dir: &Path, st: &journal::State) {
 
 /// Run a recording until `Stop` (or the end of a file source, or the control channel closing), then
 /// finish. Blocking: the worker runs it on its own thread.
-pub fn record(cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: Receiver<Ctl>, emit: Emit) {
+pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: Receiver<Ctl>, emit: Emit) {
     let journal = match Journal::open(&cfg.dir) {
         Ok(j) => j,
         Err(e) => {
@@ -247,7 +349,7 @@ pub fn record(cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl
     };
     let (tx, rx) = channel();
     let queue = Queue::start(loader, tx);
-    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0 };
+    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: cfg.speakers.take() };
 
     let mut segs: Vec<(u32, i64, u32)> = Vec::new();
     let mut t_samples: u64 = 0;
@@ -439,7 +541,7 @@ pub fn record(cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl
 }
 
 /// Finish a session from its folder alone (the worker or Folio died while it recorded or processed).
-pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name: String, emit: Emit) {
+pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name: String, speakers: Option<DiarLoader>, emit: Emit) {
     let st = match journal::read(dir) {
         Ok(s) if s.started => s,
         Ok(_) => {
@@ -463,7 +565,13 @@ pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name:
     let (tx, rx) = channel();
     let language = language.or(st.language.clone());
     let model_name = if model_name.is_empty() { st.model.clone() } else { model_name };
-    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::start(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0 };
+    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::start(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: None };
+    // a crash during speaker separation is not repeated: the recording is finished without it
+    if st.speakers_tried && st.finished.is_none() && speakers.is_some() {
+        emit(Event::Log { message: "hablantes: se omiten (el intento anterior no terminó)".into() });
+    } else {
+        core.diar = speakers;
+    }
     for (at, kind) in &st.bookmarks {
         emit(Event::Bookmark { at_ms: *at, kind: kind.clone() });
     }

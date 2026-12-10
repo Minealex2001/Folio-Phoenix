@@ -4,6 +4,7 @@
 //! - [`proto`]: the NDJSON protocol between Folio and the worker;
 //! - [`capture`] and [`source`]: devices (microphone, loopback of the system output) or WAV files;
 //! - [`vad`], [`transcribe`], [`session`]: cutting speech, the transcription queue, the recording;
+//! - [`speakers`]: who spoke on the system track, worked out when the recording stops;
 //! - [`journal`] and [`wav`]: the session folder that survives a crash;
 //! - [`models`]: the Whisper models, their download and the choice for this computer;
 //! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object.
@@ -16,6 +17,7 @@ pub mod player;
 pub mod proto;
 pub mod session;
 pub mod source;
+pub mod speakers;
 pub mod sys;
 pub mod transcribe;
 pub mod vad;

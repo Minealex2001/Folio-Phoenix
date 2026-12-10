@@ -47,7 +47,14 @@ impl Harness {
         let emit: Emit = std::sync::Arc::new(move |e| {
             let _ = etx.lock().unwrap().send(e);
         });
-        let backend = Backend { version: "test".into(), gpu_backend: None, gpus: Box::new(Vec::new), threads: 1, loader: Box::new(|_, _| echo_loader(5)) };
+        let backend = Backend {
+            version: "test".into(),
+            gpu_backend: None,
+            gpus: Box::new(Vec::new),
+            threads: 1,
+            loader: Box::new(|_, _| echo_loader(5)),
+            diarizer: Some(Box::new(|_| Box::new(|| Ok(Box::new(crate::speakers::testing::Loudness) as Box<dyn crate::speakers::Diarizer>)))),
+        };
         let thread = std::thread::spawn(move || serve(BufReader::new(r), emit, backend));
         Self { tx: Some(w), rx, seen: Vec::new(), thread: Some(thread) }
     }
@@ -90,6 +97,7 @@ fn start(dir: &Path, mic: Option<PathBuf>, system: Option<PathBuf>, speed: f32, 
         language: Some("es".into()),
         live: true,
         meta: serde_json::json!({"title": "Prueba"}),
+        speakers: None,
     })
 }
 
@@ -265,7 +273,7 @@ fn recovery_finishes_a_crashed_session_from_its_journal() {
     std::fs::write(sess.join("seg-000004.wav.tmp"), b"RIFF").unwrap();
 
     let mut h = Harness::new();
-    h.send(&Command::Recover(RecoverArgs { dir: sess.clone(), model: "m".into(), model_name: String::new(), gpu: false, language: None }));
+    h.send(&Command::Recover(RecoverArgs { dir: sess.clone(), model: "m".into(), model_name: String::new(), gpu: false, language: None, speakers: None }));
     let Event::Finished { lines, audio, duration_ms, model } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!("{:?}", h.seen) };
     assert_eq!(model, "echo", "the model named in the journal");
     assert_eq!(duration_ms, 30_000);
@@ -275,7 +283,7 @@ fn recovery_finishes_a_crashed_session_from_its_journal() {
     assert!(h.seen.iter().any(|e| matches!(e, Event::Bookmark { at_ms: 13_000, .. })));
     assert_eq!(crate::wav::read(&audio.unwrap()).unwrap().frames(), 480_000);
     // a second recovery of a finished session gives the same result without new work
-    h.send(&Command::Recover(RecoverArgs { dir: sess.clone(), model: "m".into(), model_name: String::new(), gpu: false, language: None }));
+    h.send(&Command::Recover(RecoverArgs { dir: sess.clone(), model: "m".into(), model_name: String::new(), gpu: false, language: None, speakers: None }));
     let n_before = h.seen.len();
     let Event::Finished { lines: again, .. } = h.until(30, |e| matches!(e, Event::Finished { .. })) else { unreachable!() };
     assert_eq!(again, lines);
@@ -318,7 +326,7 @@ fn a_resumed_session_continues_the_folder() {
 
 #[test]
 fn echo_of_the_others_in_the_microphone_is_dropped() {
-    let l = |lane, s, e, t: &str| Line { lane, start_ms: s, end_ms: e, text: t.into() };
+    let l = |lane, s, e, t: &str| Line { lane, start_ms: s, end_ms: e, text: t.into(), speaker: None };
     let out = session::dedupe_echo(vec![
         l(Lane::Mic, 1_000, 3_000, "Hola, ¿me oís bien?"),
         l(Lane::System, 1_100, 3_100, "hola me oís bien"),
@@ -326,4 +334,49 @@ fn echo_of_the_others_in_the_microphone_is_dropped() {
         l(Lane::System, 4_200, 5_000, "Otra cosa distinta"),
     ]);
     assert_eq!(out.iter().map(|l| (l.lane, l.start_ms)).collect::<Vec<_>>(), vec![(Lane::System, 1_100), (Lane::Mic, 4_000), (Lane::System, 4_200)]);
+}
+
+
+/// Two voices on the system track (told apart by loudness in tests): the first line holds both and is cut
+/// where they change, each piece transcribed again; names follow first appearance; the microphone stays
+/// «Tú». Without models the same recording keeps "Otros".
+#[test]
+fn speakers_are_named_and_a_line_with_two_voices_is_cut() {
+    let d = tempfile::tempdir().unwrap();
+    let model = fake_model(d.path());
+    let mut s = silence(16_000);
+    for (at, len, amp) in [(1_000usize, 2_000usize, 0.3f32), (3_000, 2_000, 0.08), (8_000, 2_000, 0.08), (12_000, 2_000, 0.3)] {
+        let t = tone(len, amp);
+        s[at * 16..at * 16 + t.len()].copy_from_slice(&t);
+    }
+    let sys = d.path().join("sys.wav");
+    crate::wav::write_atomic(&sys, 1, 16_000, &s).unwrap();
+    let mic = file(d.path(), "mic.wav", 16_000, &[(6_000, 1_000)]);
+    let seg = d.path().join("seg.onnx");
+    std::fs::write(&seg, b"x").unwrap();
+    let models = crate::proto::SpeakerModels { segmentation: seg.clone(), embedding: seg };
+    let mut h = Harness::new();
+    let Command::Start(mut a) = start(&d.path().join("s"), Some(mic.clone()), Some(sys.clone()), 0.0, &model) else { unreachable!() };
+    a.speakers = Some(models.clone());
+    h.send(&Command::Start(a));
+    let Event::Finished { lines, .. } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!("{:?}", h.seen) };
+    let got: Vec<(i64, &str)> = lines.iter().map(|l| (l.start_ms / 100, l.who())).collect();
+    assert_eq!(got.iter().map(|g| g.1).collect::<Vec<_>>(), vec!["Hablante 1", "Hablante 2", "Tú", "Hablante 2", "Hablante 1"], "{lines:?}");
+    // the cut falls where the voice changes, and each piece has its own (re-transcribed) text
+    assert!((29..=30).contains(&lines[1].start_ms.div_euclid(100)), "{lines:?}");
+    assert_eq!(lines[0].end_ms, lines[1].start_ms);
+    assert!(lines[0].text.ends_with(" ms") && lines[1].text.ends_with(" ms"), "{lines:?}");
+    assert!(h.seen.iter().any(|e| matches!(e, Event::Progress { step: crate::proto::Step::Speakers, total: 100, .. })));
+    let st = journal::read(&d.path().join("s")).unwrap();
+    assert!(st.speakers_tried, "the journal records the attempt, so a crash in it is not repeated by recovery");
+    h.close();
+    // no models on disk: exactly as before
+    let mut h = Harness::new();
+    let Command::Start(mut a) = start(&d.path().join("t"), Some(mic), Some(sys), 0.0, &model) else { unreachable!() };
+    a.speakers = Some(crate::proto::SpeakerModels { segmentation: d.path().join("none.onnx"), embedding: d.path().join("none.onnx") });
+    h.send(&Command::Start(a));
+    let Event::Finished { lines, .. } = h.until(30, |e| matches!(e, Event::Finished { .. })) else { unreachable!() };
+    assert_eq!(lines.iter().filter(|l| l.lane == Lane::System).count(), 3, "{lines:?}");
+    assert!(lines.iter().all(|l| l.speaker.is_none()));
+    h.close();
 }

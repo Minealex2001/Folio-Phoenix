@@ -1700,6 +1700,7 @@ pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio
             .child(div().flex_1().child(ProgressBar::new(1.).tone(Tone::Accent)))
             .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Comprobando el archivo…"))
             .into_any_element(),
+        _ if mm::queued(spec) => row.child(div().text_size(t.text_sm).text_color(t.text_muted).child("En cola: se descarga después del anterior")).into_any_element(),
         other => {
             let (label, note) = match &other {
                 ModelState::Paused(done, total) => (format!("Reanudar ({} de {})", mm::size_label(*done), mm::size_label(*total)), None),
@@ -1717,7 +1718,11 @@ pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio
                     mm::download(spec);
                     p2(app);
                 })))
-                .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Se descarga una vez del repositorio oficial de whisper.cpp en Hugging Face y se comprueba su huella SHA-256."))
+                .child(div().text_size(t.text_xs).text_color(t.text_faint).child(if spec.url.is_some() {
+                    "Se descarga una vez de las publicaciones oficiales de sherpa-onnx (k2-fsa) en GitHub y se comprueba su huella SHA-256."
+                } else {
+                    "Se descarga una vez del repositorio oficial de whisper.cpp en Hugging Face y se comprueba su huella SHA-256."
+                }))
                 .into_any_element()
         }
     }

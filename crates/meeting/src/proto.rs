@@ -9,7 +9,9 @@ use serde_json::Value;
 /// Bumped when a command or event changes shape.
 /// 2: `monitor` / `monitor_level` / `monitoring` (levels before recording). An older worker answers
 /// `monitor` with a `log` line and nothing else: the levels just stay at rest.
-pub const PROTOCOL: u32 = 2;
+/// 3: `speakers` in `start` / `recover` and `speaker` on lines. Both optional: an older worker ignores
+/// `speakers` and its lines stay "Otros"; an older app ignores `speaker`.
+pub const PROTOCOL: u32 = 3;
 
 /// Which track a line or a level comes from. The microphone is "Tú", the system output "Otros".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -67,6 +69,16 @@ pub struct StartArgs {
     /// Kept in the journal for recovery (notebook, page, title...).
     #[serde(default)]
     pub meta: Value,
+    /// Separate the voices of the system track when the recording stops (`None`: all "Otros").
+    #[serde(default)]
+    pub speakers: Option<SpeakerModels>,
+}
+
+/// The two model files of speaker separation (pyannote segmentation 3.0 and CAM++).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpeakerModels {
+    pub segmentation: PathBuf,
+    pub embedding: PathBuf,
 }
 
 fn yes() -> bool {
@@ -83,6 +95,8 @@ pub struct RecoverArgs {
     pub gpu: bool,
     #[serde(default)]
     pub language: Option<String>,
+    #[serde(default)]
+    pub speakers: Option<SpeakerModels>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -141,6 +155,16 @@ pub struct Line {
     pub start_ms: i64,
     pub end_ms: i64,
     pub text: String,
+    /// Who said it, when speaker separation ran («Hablante 1»...); `None` = the lane's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+}
+
+impl Line {
+    /// The name shown for this line.
+    pub fn who(&self) -> &str {
+        self.speaker.as_deref().unwrap_or(self.lane.speaker())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,19 +245,22 @@ mod tests {
             language: Some("es".into()),
             live: true,
             meta: serde_json::json!({"page": "p1"}),
+            speakers: Some(SpeakerModels { segmentation: "s.onnx".into(), embedding: "e.onnx".into() }),
         });
         let s = serde_json::to_string(&c).unwrap();
         assert!(!s.contains('\n') && s.contains(r#""cmd":"start""#), "{s}");
         assert_eq!(serde_json::from_str::<Command>(&s).unwrap(), c);
-        let e = Event::Final(Line { lane: Lane::Mic, start_ms: 1, end_ms: 2, text: "hola".into() });
+        let e = Event::Final(Line { lane: Lane::Mic, start_ms: 1, end_ms: 2, text: "hola".into(), speaker: None });
         let l = e.to_line();
-        assert!(l.contains(r#""ev":"final""#) && l.contains(r#""lane":"mic""#), "{l}");
+        assert!(l.contains(r#""ev":"final""#) && l.contains(r#""lane":"mic""#) && !l.contains("speaker"), "{l}");
         assert_eq!(serde_json::from_str::<Event>(&l).unwrap(), e);
+        let e = Event::Final(Line { lane: Lane::System, start_ms: 1, end_ms: 2, text: "sí".into(), speaker: Some("Hablante 2".into()) });
+        assert_eq!(serde_json::from_str::<Event>(&e.to_line()).unwrap(), e);
         assert_eq!(serde_json::from_str::<Command>(r#"{"cmd":"ping"}"#).unwrap(), Command::Ping);
         // defaults keep old callers working
         let min = r#"{"cmd":"start","dir":"d","source":{"kind":"devices","mic":"","system":null},"model":"m"}"#;
         match serde_json::from_str::<Command>(min).unwrap() {
-            Command::Start(a) => assert!(a.live && !a.resume && a.language.is_none()),
+            Command::Start(a) => assert!(a.live && !a.resume && a.language.is_none() && a.speakers.is_none()),
             other => panic!("{other:?}"),
         }
     }

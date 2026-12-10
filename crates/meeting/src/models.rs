@@ -1,5 +1,6 @@
-//! Whisper models: the catalogue (official files of the `ggerganov/whisper.cpp` repository on Hugging
-//! Face, sizes and SHA-256 from the repository's file list), what is on disk, the automatic choice for
+//! Models: the Whisper catalogue (official files of the `ggerganov/whisper.cpp` repository on Hugging
+//! Face, sizes and SHA-256 from the repository's file list), the speaker separation models (official
+//! k2-fsa/sherpa-onnx GitHub releases), what is on disk, the automatic choice for
 //! this computer, and the download (resumable `.part` file, free-space check, checksum, atomic rename).
 //!
 //! Models live outside every notebook (they are public, large, and shared by all notebooks).
@@ -25,6 +26,10 @@ pub struct ModelSpec {
     pub label: &'static str,
     pub bytes: u64,
     pub sha256: &'static str,
+    /// The whole URL, when the file is not under the Whisper base URL.
+    pub url: Option<&'static str>,
+    /// The download is a `.tar.bz2`: the member kept (as `file`). `bytes` and `sha256` are the archive's.
+    pub unpack: Option<&'static str>,
 }
 
 impl ModelSpec {
@@ -32,16 +37,41 @@ impl ModelSpec {
         (self.bytes / 1_000_000) as u32
     }
     pub fn url(&self, base: &str) -> String {
-        format!("{base}{}", self.file)
+        self.url.map(str::to_string).unwrap_or_else(|| format!("{base}{}", self.file))
     }
 }
 
 pub const CATALOG: [ModelSpec; 5] = [
-    ModelSpec { id: "tiny", file: "ggml-tiny.bin", name: "Whisper Tiny", label: "Muy rápido, poco preciso", bytes: 77_691_713, sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21" },
-    ModelSpec { id: "base-q8_0", file: "ggml-base-q8_0.bin", name: "Whisper Base", label: "Rápido", bytes: 81_768_585, sha256: "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9" },
-    ModelSpec { id: "small-q5_1", file: "ggml-small-q5_1.bin", name: "Whisper Small", label: "Preciso; el mejor sin tarjeta gráfica", bytes: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb" },
-    ModelSpec { id: "medium-q8_0", file: "ggml-medium-q8_0.bin", name: "Whisper Medium", label: "Avanzado; necesita tarjeta gráfica", bytes: 823_369_779, sha256: "42a1ffcbe4167d224232443396968db4d02d4e8e87e213d3ee2e03095dea6502" },
-    ModelSpec { id: "large-v3-turbo-q8_0", file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper Large v3 Turbo", label: "Máxima calidad; necesita tarjeta gráfica", bytes: 874_188_075, sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1" },
+    ModelSpec { id: "tiny", file: "ggml-tiny.bin", name: "Whisper Tiny", label: "Muy rápido, poco preciso", bytes: 77_691_713, sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21", url: None, unpack: None },
+    ModelSpec { id: "base-q8_0", file: "ggml-base-q8_0.bin", name: "Whisper Base", label: "Rápido", bytes: 81_768_585, sha256: "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9", url: None, unpack: None },
+    ModelSpec { id: "small-q5_1", file: "ggml-small-q5_1.bin", name: "Whisper Small", label: "Preciso; el mejor sin tarjeta gráfica", bytes: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", url: None, unpack: None },
+    ModelSpec { id: "medium-q8_0", file: "ggml-medium-q8_0.bin", name: "Whisper Medium", label: "Avanzado; necesita tarjeta gráfica", bytes: 823_369_779, sha256: "42a1ffcbe4167d224232443396968db4d02d4e8e87e213d3ee2e03095dea6502", url: None, unpack: None },
+    ModelSpec { id: "large-v3-turbo-q8_0", file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper Large v3 Turbo", label: "Máxima calidad; necesita tarjeta gráfica", bytes: 874_188_075, sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1", url: None, unpack: None },
+];
+
+/// Speaker separation: pyannote segmentation 3.0 (MIT, from its archive) and CAM++ VoxCeleb (Apache-2.0),
+/// as converted by k2-fsa (docs/INVESTIGACION_DIARIZACION.md).
+pub const SPEAKER_MODELS: [ModelSpec; 2] = [
+    ModelSpec {
+        id: "pyannote-segmentation-3-0",
+        file: "pyannote-segmentation-3-0.onnx",
+        name: "Segmentación de voces (pyannote 3.0)",
+        label: "Dónde habla alguien",
+        bytes: 6_958_444,
+        sha256: "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+        url: Some("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"),
+        unpack: Some("sherpa-onnx-pyannote-segmentation-3-0/model.onnx"),
+    },
+    ModelSpec {
+        id: "campplus-voxceleb",
+        file: "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+        name: "Huella de voz (CAM++)",
+        label: "Quién habla",
+        bytes: 29_596_979,
+        sha256: "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5",
+        url: Some("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"),
+        unpack: None,
+    },
 ];
 
 pub fn by_id(id: &str) -> Option<&'static ModelSpec> {
@@ -77,7 +107,8 @@ pub enum OnDisk {
 }
 
 pub fn on_disk(dir: &Path, m: &ModelSpec) -> OnDisk {
-    if std::fs::metadata(path(dir, m)).is_ok_and(|x| x.len() == m.bytes) {
+    // an unpacked member has its own size; it is only renamed into place once its archive was checked
+    if std::fs::metadata(path(dir, m)).is_ok_and(|x| x.len() == m.bytes || (m.unpack.is_some() && x.len() > 0)) {
         return OnDisk::Ready;
     }
     match std::fs::metadata(part_path(dir, m)) {
@@ -215,11 +246,42 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
             let _ = std::fs::remove_file(&part);
             return DlState::Failed("El fichero descargado no coincide con su suma de control; se ha borrado.".into());
         }
+        if let Some(member) = m.unpack {
+            return match unpack(&part, member, dir, &path(dir, m)) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&part);
+                    DlState::Done
+                }
+                Err(e) => DlState::Failed(e),
+            };
+        }
         return match std::fs::rename(&part, path(dir, m)) {
             Ok(()) => DlState::Done,
             Err(e) => DlState::Failed(e.to_string()),
         };
     }
+}
+
+/// Take `member` out of the `.tar.bz2` `archive` as `to`, with the `tar` that comes with Windows.
+fn unpack(archive: &Path, member: &str, dir: &Path, to: &Path) -> Result<(), String> {
+    let tmp = dir.join(format!("{}.unpack", to.file_name().unwrap_or_default().to_string_lossy()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let tar = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32").join("tar.exe")).unwrap_or_else(|| "tar".into());
+    let mut c = std::process::Command::new(tar);
+    c.arg("-xjf").arg(archive).arg("-C").arg(&tmp).arg(member).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let r = match c.status() {
+        Ok(s) if s.success() => std::fs::rename(tmp.join(member), to).map_err(|e| e.to_string()),
+        Ok(s) => Err(format!("No se pudo descomprimir el modelo (tar: {s})")),
+        Err(e) => Err(format!("No se pudo descomprimir el modelo: {e}")),
+    };
+    let _ = std::fs::remove_dir_all(&tmp);
+    r
 }
 
 /// Download bytes `from..total` into `part`. `Ok(false)` = cancelled.
@@ -288,6 +350,10 @@ mod tests {
             assert!(m.sha256.chars().all(|c| c.is_ascii_hexdigit()));
             assert!(m.url(BASE_URL).starts_with("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-"));
         }
+        for m in &SPEAKER_MODELS {
+            assert_eq!(m.sha256.len(), 64, "{}", m.id);
+            assert!(m.url(BASE_URL).starts_with("https://github.com/k2-fsa/sherpa-onnx/releases/download/"));
+        }
         assert_eq!(auto_choice(&[]).id, "small-q5_1");
         assert_eq!(auto_choice(&[Gpu { name: "iGPU".into(), vram_mb: 512 }]).id, "small-q5_1");
         assert_eq!(auto_choice(&[Gpu { name: "RTX".into(), vram_mb: 16_000 }]).id, "large-v3-turbo-q8_0");
@@ -338,7 +404,7 @@ mod tests {
 
     fn fake_spec(body: &[u8]) -> &'static ModelSpec {
         let sha: String = Sha256::digest(body).iter().map(|b| format!("{b:02x}")).collect();
-        Box::leak(Box::new(ModelSpec { id: "t", file: "ggml-test.bin", name: "T", label: "", bytes: body.len() as u64, sha256: Box::leak(sha.into_boxed_str()) }))
+        Box::leak(Box::new(ModelSpec { id: "t", file: "ggml-test.bin", name: "T", label: "", bytes: body.len() as u64, sha256: Box::leak(sha.into_boxed_str()), url: None, unpack: None }))
     }
 
     fn wait(d: &Download) -> DlState {
@@ -366,6 +432,30 @@ mod tests {
         assert_eq!(on_disk(dir.path(), spec), OnDisk::Ready);
         delete(dir.path(), spec).unwrap();
         assert_eq!(on_disk(dir.path(), spec), OnDisk::Missing);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_archive_is_checked_then_only_its_member_stays() {
+        let src = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(src.path().join("pkg")).unwrap();
+        std::fs::write(src.path().join("pkg").join("model.onnx"), b"onnx!").unwrap();
+        let arc = src.path().join("a.tar.bz2");
+        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("tar.exe");
+        assert!(std::process::Command::new(tar).arg("-cjf").arg(&arc).arg("-C").arg(src.path()).arg("pkg/model.onnx").status().unwrap().success());
+        let body = std::fs::read(&arc).unwrap();
+        let mut spec = *fake_spec(&body);
+        spec.file = "m.onnx";
+        spec.unpack = Some("pkg/model.onnx");
+        let spec: &'static ModelSpec = Box::leak(Box::new(spec));
+        let dir = tempfile::tempdir().unwrap();
+        let (base, h) = serve(body, None);
+        let d = Download::start(dir.path(), spec, &base);
+        assert_eq!(wait(&d), DlState::Done);
+        h.join().unwrap();
+        assert_eq!(std::fs::read(path(dir.path(), spec)).unwrap(), b"onnx!");
+        assert_eq!(on_disk(dir.path(), spec), OnDisk::Ready);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no archive or scratch folder left");
     }
 
     #[test]

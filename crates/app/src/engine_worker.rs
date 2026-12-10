@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use folio_meeting::journal;
 use folio_meeting::models::ModelSpec;
-use folio_meeting::proto::{Command as Cmd, Event, Lane, ProblemKind, RecoverArgs, Source, StartArgs, Step as WStep, WorkerStatus};
+use folio_meeting::proto::{Command as Cmd, Event, ProblemKind, RecoverArgs, Source, StartArgs, Step as WStep, WorkerStatus};
 use serde_json::{Value, json};
 
 use crate::engine::{EngineChoice, EngineError, EngineEvent, EngineStatus, MeetingEngine, ModelInfo, Recoverable, StartConfig, Step};
@@ -299,7 +299,7 @@ impl WorkerEngine {
                 a.resume = true;
                 Cmd::Start(a)
             }
-            Mode::Stopping | Mode::Recovering => Cmd::Recover(RecoverArgs { dir: s.dir.clone(), model: s.start.model.clone(), model_name: s.start.model_name.clone(), gpu: s.start.gpu, language: s.start.language.clone() }),
+            Mode::Stopping | Mode::Recovering => Cmd::Recover(RecoverArgs { dir: s.dir.clone(), model: s.start.model.clone(), model_name: s.start.model_name.clone(), gpu: s.start.gpu, language: s.start.language.clone(), speakers: s.start.speakers.clone() }),
         };
         let paused = s.paused && s.mode == Mode::Recording;
         self.out.push(EngineEvent::Problem(EngineError::Restarted));
@@ -324,7 +324,7 @@ impl WorkerEngine {
                 self.out.push(EngineEvent::Level { mic, system });
             }
             Event::Partial { lane, text, .. } => self.out.push(EngineEvent::Partial { speaker: lane.speaker().into(), text }),
-            Event::Final(l) => self.out.push(EngineEvent::Final(Segment { start_ms: Some(l.start_ms), speaker: speaker(l.lane), text: l.text })),
+            Event::Final(l) => self.out.push(EngineEvent::Final(Segment { start_ms: Some(l.start_ms), speaker: l.who().to_string(), text: l.text })),
             Event::Bookmark { at_ms, kind } => {
                 // only a recovered session sends its bookmarks back (live ones are added by the app)
                 if self.session.as_ref().is_some_and(|s| s.mode == Mode::Recovering) {
@@ -334,6 +334,7 @@ impl WorkerEngine {
             Event::Progress { step, done, total } => {
                 let (st, detail) = match step {
                     WStep::Transcribe => (Step::Transcribe, format!("{done} de {total} fragmentos")),
+                    WStep::Speakers if total > 1 => (Step::Speakers, "Separando las voces de la llamada".into()),
                     WStep::Speakers => (Step::Speakers, "Tú y Otros, por la pista de cada voz".into()),
                     WStep::Audio => (Step::Speakers, "Guardando el audio".into()),
                 };
@@ -359,7 +360,7 @@ impl WorkerEngine {
                 let Some(s) = self.session.take() else { return };
                 let name = if model.is_empty() { s.model_name.clone() } else { model };
                 self.finished = Some((s.dir.clone(), name));
-                let segments = lines.into_iter().map(|l| Segment { start_ms: Some(l.start_ms), speaker: speaker(l.lane), text: l.text }).collect();
+                let segments = lines.into_iter().map(|l| Segment { start_ms: Some(l.start_ms), speaker: l.who().to_string(), text: l.text }).collect();
                 self.out.push(EngineEvent::Finished { segments, audio: audio.map(|p| p.to_string_lossy().into_owned()), duration_ms });
             }
             Event::Failed { kind, message } => {
@@ -393,8 +394,9 @@ impl WorkerEngine {
     }
 }
 
-fn speaker(l: Lane) -> String {
-    l.speaker().to_string()
+/// The speaker models when separation is on and they are on disk.
+fn speaker_args(choice: &EngineChoice) -> Option<folio_meeting::proto::SpeakerModels> {
+    choice.speakers.then(meeting_models::speaker_models).flatten()
 }
 
 /// The UI's error for a worker problem (`None`: nothing to show).
@@ -602,6 +604,7 @@ impl WorkerEngine {
             language: cfg.language.clone(),
             live: cfg.live_transcript,
             meta: json!({ "title": cfg.title }),
+            speakers: speaker_args(&self.choice),
         };
         self.ensure()?.send(&Cmd::Start(start.clone()));
         // wait for the devices to open (a fraction of a second) so a missing microphone fails here
@@ -680,9 +683,10 @@ impl WorkerEngine {
         })?;
         let model = meeting_models::path(m).ok_or(EngineError::NotInstalled)?;
         let gpu = self.uses_gpu();
-        let args = RecoverArgs { dir: dir.clone(), model: model.clone(), model_name: m.name.into(), gpu, language: st.language.clone() };
+        let speakers = speaker_args(&self.choice);
+        let args = RecoverArgs { dir: dir.clone(), model: model.clone(), model_name: m.name.into(), gpu, language: st.language.clone(), speakers: speakers.clone() };
         self.ensure()?.send(&Cmd::Recover(args));
-        let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: m.name.into(), gpu, language: st.language, live: false, meta: st.meta };
+        let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: m.name.into(), gpu, language: st.language, live: false, meta: st.meta, speakers };
         self.finished = None;
         self.session = Some(Session { id: session_id.into(), dir, start, mode: Mode::Recovering, paused: false, elapsed_ms: kept, crashes: Vec::new(), model_name: m.name.into() });
         Ok(())

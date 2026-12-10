@@ -40,6 +40,9 @@ pub enum Rec {
     Resumed { at_ms: i64 },
     Stopped { duration_ms: i64 },
     Finished { duration_ms: i64, audio: Option<String>, model: String },
+    /// Speaker separation began. Read back, it means a crash during it: recovery skips it so that a
+    /// recording is never blocked by it.
+    Speakers,
 }
 
 pub struct Journal {
@@ -82,6 +85,7 @@ pub struct State {
     pub stopped: Option<i64>,
     pub finished: Option<(i64, Option<String>)>,
     pub started: bool,
+    pub speakers_tried: bool,
 }
 
 impl State {
@@ -134,11 +138,12 @@ pub fn read(dir: &Path) -> io::Result<State> {
                     s.segs.push((n, t0_ms, frames));
                 }
             }
-            Rec::Text { lane, start_ms, end_ms, text } => s.texts.push(Line { lane, start_ms, end_ms, text }),
+            Rec::Text { lane, start_ms, end_ms, text } => s.texts.push(Line { lane, start_ms, end_ms, text, speaker: None }),
             Rec::Bookmark { at_ms, kind } => s.bookmarks.push((at_ms, kind)),
             Rec::Resumed { .. } => {}
             Rec::Stopped { duration_ms } => s.stopped = Some(duration_ms),
             Rec::Finished { duration_ms, audio, .. } => s.finished = Some((duration_ms, audio)),
+            Rec::Speakers => s.speakers_tried = true,
         }
     }
     s.segs.sort_by_key(|x| x.0);

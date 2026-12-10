@@ -140,6 +140,8 @@ pub struct EngineChoice {
     /// Device names; empty = the system default.
     pub mic: String,
     pub system: String,
+    /// Separate the voices of the system track at the end (when its models are on disk).
+    pub speakers: bool,
 }
 
 /// Records, transcribes and separates speakers. Implemented by the worker client.

@@ -181,6 +181,33 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     }
     col = col.child(SettingsSection::new("Modelo de transcripción").child(models));
 
+    // Speakers: the switch, and while it is on, the download of what is missing (same rows as Whisper's)
+    if installed && !crate::engine::fake_enabled() {
+        use folio_meeting::models::SPEAKER_MODELS;
+        let missing: Vec<&'static folio_meeting::models::ModelSpec> = SPEAKER_MODELS.iter().filter(|m| crate::meeting_models::state(m) != crate::meeting_models::ModelState::Ready).collect();
+        let size = crate::meeting_models::size_label(SPEAKER_MODELS.iter().map(|m| m.bytes).sum());
+        let desc = match (p.speakers, missing.is_empty()) {
+            (false, _) => "Las voces de la llamada quedan juntas como «Otros».".to_string(),
+            (true, true) => "Al detener la grabación, las voces de la salida del sistema se separan en «Hablante 1», «Hablante 2»… y las frases donde cambia la voz se parten. Tu micrófono sigue siendo «Tú». Se hace en este equipo, con el procesador.".to_string(),
+            (true, false) => format!("Falta descargar sus modelos ({size}); hasta entonces las voces quedan como «Otros»."),
+        };
+        let me = cx.entity();
+        let mut g = SettingsGroup::new().row(SettingsRow::new("Separar hablantes").description(SharedString::from(desc)).control(Switch::new("mt-speakers", p.speakers).on_change(move |v: bool, _, app| {
+            meeting_prefs::update(app, |p| p.speakers = v);
+            if v {
+                crate::meeting_models::download_all(&SPEAKER_MODELS);
+            }
+            me.update(app, |_, cx| cx.notify());
+        })));
+        if p.speakers {
+            for m in missing {
+                g = g.row(SettingsRow::new(m.name).description(SharedString::from(format!("{} · {}", m.label, crate::meeting_models::size_label(m.bytes)))).control(div().w(px(300.)).child(crate::meetings_glue::model_download_row(t, m, cx))));
+            }
+        }
+        // (the models section above already repaints while a download runs)
+        col = col.child(SettingsSection::new("Hablantes").child(g));
+    }
+
     // Devices and language
     let lang_ix = LANGS.iter().position(|(k, _)| *k == p.language).unwrap_or(0);
     let langs = Segmented::new("mt-lang", LANGS.iter().map(|(_, l)| (SharedString::from(*l), None)).collect(), lang_ix).on_select({
@@ -193,7 +220,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
                 .row(SettingsRow::new("Micrófono").description("Tu voz («Tú»).").control(
                     device_list(t, "mt-mic", &p.mic, &status.mic_devices, installed, cx, |p, v| p.mic = v),
                 ))
-                .row(SettingsRow::new("Salida del sistema").description("Lo que suena en el equipo («Otros»): las voces de una videollamada.").control(
+                .row(SettingsRow::new("Salida del sistema").description("Lo que suena en el equipo («Otros», o cada voz por separado con «Separar hablantes»): las voces de una videollamada.").control(
                     device_list(t, "mt-sys", &p.system, &status.system_devices, installed, cx, |p, v| p.system = v),
                 ))
                 .row(SettingsRow::new("Idioma por defecto").description("Idioma de la transcripción; se puede cambiar en cada reunión.").control(langs)),

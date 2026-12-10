@@ -193,6 +193,15 @@ Sin verificar o verde:
   rutas largas rompen la compilación de Vulkan). «Al resumir» en la retención se queda visible por decisión
   del dueño aunque no borre hasta que exista Quill. «Sin página» del mockup no se hace: una reunión vive
   en un bloque de una página.
+- **Hablantes y bandeja** (entregados el 2026-12-10): al detener, el audio del sistema se separa en
+  «Hablante 1..N» (`crates/meeting/src/speakers.rs`, sherpa-onnx en CPU, bloques de 20 min, líneas
+  partidas donde cambia la voz; interruptor «Separar hablantes» en Ajustes › Reuniones; umbral con
+  `FOLIO_DIAR_THRESHOLD`; protocolo del worker en versión 3). Folio queda en la bandeja (`tray.rs`,
+  `shell.rs`, `instance.rs`, `autostart.rs`). Queda para el dueño: una llamada real larga con más de
+  cuatro personas, grabación en vivo, el icono y el menú de la bandeja con ratón de verdad, «Bloquear
+  ahora» desde la bandeja y el arranque real con Windows. El icono de la bandeja es provisional.
+  Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
+  tarjetas corta la última; la vista de semana del calendario se abre a la 01:00.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de

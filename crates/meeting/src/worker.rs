@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
-use crate::proto::{Command, Event, Gpu, PROTOCOL, ProblemKind, Source, WorkerStatus};
+use crate::proto::{Command, Event, Gpu, PROTOCOL, ProblemKind, Source, SpeakerModels, WorkerStatus};
 use crate::session::{self, Config, Ctl, Emit};
 use crate::source::{AudioSource, FileSource};
+use crate::speakers::DiarLoader;
 use crate::transcribe::Loader;
 
 /// What the binary provides.
@@ -21,6 +22,8 @@ pub struct Backend {
     pub threads: u32,
     /// A loader for `model` (on the GPU when `gpu`).
     pub loader: Box<dyn Fn(PathBuf, bool) -> Loader + Send + Sync>,
+    /// A loader for the speaker models (`None`: this worker cannot separate speakers).
+    pub diarizer: Option<Box<dyn Fn(SpeakerModels) -> DiarLoader + Send + Sync>>,
 }
 
 /// An event writer shared by the command loop and the session thread.
@@ -153,6 +156,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     meta: a.meta.clone(),
                     mic: mic && names.0.is_some(),
                     system: system && names.1.is_some(),
+                    speakers: diar(&backend, a.speakers.clone()),
                 };
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -175,12 +179,13 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     continue;
                 }
                 let loader = (backend.loader)(a.model.clone(), a.gpu);
+                let speakers = diar(&backend, a.speakers.clone());
                 let busy = run.busy.clone();
                 busy.store(true, Ordering::SeqCst);
                 let e = emit.clone();
                 run.ctl = None;
                 run.thread = Some(std::thread::spawn(move || {
-                    session::recover(&a.dir, loader, a.language.clone(), a.model_name.clone(), e);
+                    session::recover(&a.dir, loader, a.language.clone(), a.model_name.clone(), speakers, e);
                     busy.store(false, Ordering::SeqCst);
                 }));
             }
@@ -205,6 +210,12 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
     if let Some(t) = run.thread.take() {
         let _ = t.join();
     }
+}
+
+/// The speaker models' loader when asked for and the files are there.
+fn diar(backend: &Backend, m: Option<SpeakerModels>) -> Option<DiarLoader> {
+    let m = m.filter(|m| m.segmentation.is_file() && m.embedding.is_file())?;
+    backend.diarizer.as_ref().map(|f| f(m))
 }
 
 fn send(run: &Running, c: Ctl) {

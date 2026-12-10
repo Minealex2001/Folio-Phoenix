@@ -85,6 +85,8 @@ pub struct MeetingPrefs {
     /// Playback volume, 0..=100, and whether it is muted (the level is kept while muted).
     pub volume: u8,
     pub muted: bool,
+    /// Name the voices of the system track «Hablante 1..N» when a recording stops (needs its models).
+    pub speakers: bool,
 }
 
 impl Default for MeetingPrefs {
@@ -101,6 +103,7 @@ impl Default for MeetingPrefs {
             popup_on_top: true,
             volume: 100,
             muted: false,
+            speakers: true,
         }
     }
 }
@@ -119,6 +122,7 @@ impl MeetingPrefs {
             "popupOnTop": self.popup_on_top,
             "volume": self.volume,
             "muted": self.muted,
+            "speakers": self.speakers,
         })
     }
 
@@ -139,6 +143,7 @@ impl MeetingPrefs {
             popup_on_top: b("popupOnTop", d.popup_on_top),
             volume: v.get("volume").and_then(Value::as_u64).map(|n| n.min(100) as u8).unwrap_or(d.volume),
             muted: b("muted", d.muted),
+            speakers: b("speakers", d.speakers),
         }
     }
 
@@ -180,7 +185,7 @@ pub fn get(cx: &App) -> MeetingPrefs {
 /// The engine's part of the preferences.
 pub fn choice(cx: &App) -> crate::engine::EngineChoice {
     let p = get(cx);
-    crate::engine::EngineChoice { auto_model: p.auto_model, model: p.model, mic: p.mic, system: p.system }
+    crate::engine::EngineChoice { auto_model: p.auto_model, model: p.model, mic: p.mic, system: p.system, speakers: p.speakers }
 }
 
 /// Where the preferences are kept: the app's data folder.
@@ -214,11 +219,12 @@ mod tests {
         let d = MeetingPrefs::default();
         assert_eq!(d.retention, Retention::Always, "audio is kept always by default");
         assert!(d.popup_on_blur && d.popup_collapsed, "the popup opens by itself, collapsed");
+        assert!(d.speakers, "voices are separated once the models are downloaded");
     }
 
     #[test]
     fn round_trips_and_ignores_junk() {
-        let p = MeetingPrefs { retention: Retention::Days30, model: "base-q8_0".into(), mic: "USB".into(), popup_on_top: false, volume: 35, muted: true, ..Default::default() };
+        let p = MeetingPrefs { retention: Retention::Days30, model: "base-q8_0".into(), mic: "USB".into(), popup_on_top: false, volume: 35, muted: true, speakers: false, ..Default::default() };
         assert_eq!(MeetingPrefs::from_json(&p.to_json()), p);
         let odd = MeetingPrefs::from_json(&json!({"retention": "forever", "popupOnBlur": "yes"}));
         assert_eq!(odd, MeetingPrefs::default());

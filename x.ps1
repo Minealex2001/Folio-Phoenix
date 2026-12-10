@@ -34,7 +34,8 @@ if (-not $env:GPUI_FXC_PATH) {
 }
 
 # The meeting worker (whisper.cpp): `./x.ps1 worker [cargo build args]` builds it in release and copies
-# folio-meeting-worker.exe next to folio.exe (target\debug and target\release), where Folio looks for it.
+# folio-meeting-worker.exe and sherpa-onnx's two DLLs next to folio.exe (target\debug and target\release
+# of this checkout), where Folio looks for them. `FOLIO_WORKER_TARGET` overrides the build folder (\fmw).
 # It needs CMake, libclang and, for the GPU, the Vulkan SDK (build time only), all found below if present,
 # and a short target dir of its own: the Vulkan shader build fails in long paths (MSBuild FileTracker).
 # `./x.ps1 run -p folio-app` builds it first when it is missing or older than its sources.
@@ -72,6 +73,11 @@ function Invoke-WorkerBuild([string[]]$extra, [string]$crate = "meeting-worker",
         $d = Join-Path $root "target\$p"
         New-Item -ItemType Directory -Force $d | Out-Null
         Copy-Item (Join-Path $tgt "release\folio-meeting-worker.exe") $d -Force
+        # speaker separation (sherpa-onnx + ONNX Runtime, delay-loaded: without them the worker still records)
+        foreach ($dll in "sherpa-onnx-c-api.dll", "onnxruntime.dll") {
+            $src = Join-Path $tgt "release\$dll"
+            if (Test-Path $src) { Copy-Item $src $d -Force } else { Write-Warning "$dll not found: speakers will not be separated." }
+        }
     }
     return 0
 }

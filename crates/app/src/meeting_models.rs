@@ -13,6 +13,8 @@ use folio_meeting::proto::Gpu;
 
 static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 static DL: Mutex<Option<Download>> = Mutex::new(None);
+/// Models waiting for the running download to finish (speaker separation needs two files).
+static NEXT: Mutex<Vec<&'static ModelSpec>> = Mutex::new(Vec::new());
 /// How the last download ended when it was not a success (kept after the download is gone).
 static ENDED: Mutex<Option<(&'static str, DlState)>> = Mutex::new(None);
 
@@ -53,7 +55,7 @@ pub fn state(m: &'static ModelSpec) -> ModelState {
                 }
                 DlState::Verifying => return ModelState::Verifying,
                 DlState::Done => {
-                    *dl = None;
+                    *dl = next();
                 }
                 other => {
                     *ENDED.lock().unwrap() = Some((m.id, other));
@@ -81,6 +83,7 @@ pub fn download(m: &'static ModelSpec) {
     let Some(dir) = dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
     let base = std::env::var("FOLIO_MODELS_BASE_URL").unwrap_or_else(|_| models::BASE_URL.into());
+    NEXT.lock().unwrap().retain(|n| n.id != m.id);
     let old = DL.lock().unwrap().replace(Download::start(&dir, m, &base));
     *ENDED.lock().unwrap() = None;
     if let Some(o) = old {
@@ -91,6 +94,7 @@ pub fn download(m: &'static ModelSpec) {
 
 /// Pause the download; what was fetched stays for a later [`download`].
 pub fn pause() {
+    NEXT.lock().unwrap().clear();
     if let Some(o) = DL.lock().unwrap().take() {
         std::thread::spawn(move || drop(o));
     }
@@ -109,9 +113,50 @@ pub fn delete(m: &'static ModelSpec) -> std::io::Result<()> {
     models::delete(&dir, m)
 }
 
-/// Any download running?
+/// Any download running (or waiting its turn)?
 pub fn downloading() -> bool {
-    DL.lock().unwrap().as_ref().is_some_and(|d| matches!(d.state(), DlState::Running | DlState::Verifying))
+    let mut dl = DL.lock().unwrap();
+    if dl.as_ref().is_some_and(|d| d.state() == DlState::Done) {
+        *dl = next();
+    }
+    dl.as_ref().is_some_and(|d| matches!(d.state(), DlState::Running | DlState::Verifying))
+}
+
+/// The next queued model's download, started.
+fn next() -> Option<Download> {
+    let dir = dir()?;
+    let mut q = NEXT.lock().unwrap();
+    while !q.is_empty() {
+        let m = q.remove(0);
+        if models::on_disk(&dir, m) != OnDisk::Ready {
+            return Some(Download::start(&dir, m, models::BASE_URL));
+        }
+    }
+    None
+}
+
+/// Download each of `specs` that is not on disk, one after another.
+pub fn download_all(specs: &'static [ModelSpec]) {
+    let Some(dir) = dir() else { return };
+    let mut todo: Vec<&'static ModelSpec> = specs.iter().filter(|m| models::on_disk(&dir, m) != OnDisk::Ready).collect();
+    if todo.is_empty() {
+        return;
+    }
+    let first = todo.remove(0);
+    download(first);
+    *NEXT.lock().unwrap() = todo;
+}
+
+/// Waiting for another download to finish.
+pub fn queued(m: &ModelSpec) -> bool {
+    NEXT.lock().unwrap().iter().any(|n| n.id == m.id)
+}
+
+/// The speaker separation models, when both are on disk.
+pub fn speaker_models() -> Option<folio_meeting::proto::SpeakerModels> {
+    let dir = dir()?;
+    let [s, e] = &models::SPEAKER_MODELS;
+    (models::on_disk(&dir, s) == OnDisk::Ready && models::on_disk(&dir, e) == OnDisk::Ready).then(|| folio_meeting::proto::SpeakerModels { segmentation: models::path(&dir, s), embedding: models::path(&dir, e) })
 }
 
 /// The model to use: the automatic choice for this computer's GPUs, or the one picked in Settings.

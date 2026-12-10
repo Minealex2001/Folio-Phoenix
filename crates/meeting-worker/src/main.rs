@@ -219,6 +219,64 @@ fn loader(model: PathBuf, want_gpu: bool) -> Loader {
     })
 }
 
+/// Speaker separation with sherpa-onnx, on the processor (docs/INVESTIGACION_DIARIZACION.md).
+mod diar {
+    use folio_meeting::proto::SpeakerModels;
+    use folio_meeting::speakers::{DiarLoader, Diarizer};
+    use sherpa_onnx::{OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, SpeakerEmbeddingExtractor, SpeakerEmbeddingExtractorConfig};
+
+    /// Its DLLs are next to the worker (they are delay-loaded: without them the worker still records).
+    pub fn available() -> bool {
+        let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return false };
+        ["sherpa-onnx-c-api.dll", "onnxruntime.dll"].iter().all(|d| dir.join(d).is_file())
+    }
+
+    /// Clustering threshold. 0.7 (the study's pick) joined three of the four Windows TTS voices into
+    /// one; at 0.5 real call audio splits into many groups, which `speakers::merge_small` folds back
+    /// (a 3.5-minute real excerpt gave the same 4 speakers at 0.5, 0.6 and 0.7).
+    const THRESHOLD: f32 = 0.5;
+
+    struct Sherpa {
+        sd: OfflineSpeakerDiarization,
+        ex: SpeakerEmbeddingExtractor,
+    }
+
+    pub fn loader(m: SpeakerModels, threads: i32) -> DiarLoader {
+        Box::new(move || {
+            let emb = Some(m.embedding.to_string_lossy().into_owned());
+            let mut cfg = OfflineSpeakerDiarizationConfig::default();
+            cfg.segmentation.pyannote.model = Some(m.segmentation.to_string_lossy().into_owned());
+            cfg.segmentation.num_threads = threads;
+            cfg.segmentation.provider = Some("cpu".into());
+            cfg.embedding.model = emb.clone();
+            cfg.embedding.num_threads = threads;
+            cfg.embedding.provider = Some("cpu".into());
+            // calibration knob for tests: `FOLIO_DIAR_THRESHOLD`
+            cfg.clustering.threshold = std::env::var("FOLIO_DIAR_THRESHOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(THRESHOLD);
+            let sd = OfflineSpeakerDiarization::create(&cfg).ok_or("no se pudieron cargar los modelos de hablantes")?;
+            let ex = SpeakerEmbeddingExtractor::create(&SpeakerEmbeddingExtractorConfig { model: emb, num_threads: threads, provider: Some("cpu".into()), ..Default::default() }).ok_or("no se pudo cargar el modelo de voz")?;
+            Ok(Box::new(Sherpa { sd, ex }) as Box<dyn Diarizer>)
+        })
+    }
+
+    impl Diarizer for Sherpa {
+        fn turns(&mut self, x: &[f32], progress: &mut dyn FnMut(f32)) -> Result<Vec<(f32, f32, usize)>, String> {
+            let r = self.sd.process_with_callback(x, |a, b| progress(a as f32 / b.max(1) as f32)).ok_or("la separación de hablantes falló")?;
+            Ok(r.sort_by_start_time().iter().map(|s| (s.start, s.end, s.speaker.max(0) as usize)).collect())
+        }
+
+        fn embed(&mut self, x: &[f32]) -> Option<Vec<f32>> {
+            let s = self.ex.create_stream()?;
+            s.accept_waveform(16_000, x);
+            s.input_finished();
+            if !self.ex.is_ready(&s) {
+                return None;
+            }
+            self.ex.compute(&s)
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
@@ -247,6 +305,7 @@ fn main() {
         gpus: Box::new(gpus),
         threads: threads() as u32,
         loader: Box::new(loader),
+        diarizer: diar::available().then(|| Box::new(|m| diar::loader(m, threads() as i32)) as Box<dyn Fn(_) -> _ + Send + Sync>),
     };
     let emit = emitter(Box::new(std::io::stdout()));
     serve(BufReader::new(std::io::stdin()), emit, backend);
