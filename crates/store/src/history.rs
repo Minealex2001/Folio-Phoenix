@@ -889,6 +889,7 @@ impl Store {
                 .to_string(),
             ),
         )?;
+        crate::links::process_dirty(&tx)?;
         tx.commit()?;
         Ok(rep)
     }

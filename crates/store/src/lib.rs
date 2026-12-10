@@ -6,6 +6,7 @@
 pub mod attachments;
 pub mod crypto;
 pub mod history;
+pub mod links;
 pub mod order;
 pub mod queries;
 pub mod schema;
@@ -28,6 +29,10 @@ pub use store::{BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, St
 pub use history::{
     BlockChange, PageDiff, PageSnapshot, PruneItem, PruneReport, Retention, RestoreReport, SnapshotInfo, SnapshotMeta,
     SnapshotReason, auto_snapshot_due, diff_blocks, plan_prune,
+};
+pub use links::{
+    BacklinkGroup, BacklinkRef, BrokenLink, ExternalUrl, Extracted, Graph, GraphEdge, GraphNode, LinkBuildReport, LinkIndexStatus,
+    LinkKind, OutgoingLink, PageLink, TargetState, UnlinkedMention, extract_links, folio_page_uri, parse_folio_uri,
 };
 pub use trash::{PurgeReport, parse_iso8601_ms};
 pub use trashops::{TrashRestore, TrashedPage};
