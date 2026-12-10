@@ -1,0 +1,867 @@
+//! The meeting model: a pure reading of a `meeting_note` block, and the few edits
+//! made to it (rename or merge a speaker, bookmarks, turning an action into a task).
+//!
+//! STORED SHAPE (the old Flutter app's, kept as is; see `FolioBlock` in `models/block.dart`):
+//! - `text`: the transcript, one `Speaker N: words` line per turn (renamed speakers keep the form
+//!   `Name: words`); no timestamps;
+//! - `url`: the audio file (`attachments/…wav`);
+//! - `meetingNoteTitle`, `meetingNoteLanguage`, `meetingNoteProvider`, `meetingNoteTranscriptionEnabled`,
+//!   `meetingNoteChannelMeta`, `meetingNotePrepNotes`, `meetingNoteMetricsSummary`, `meetingNoteAutoAssistEnabled`;
+//! - `meetingNoteBookmarks`: `[{id, timestampMs, type, label?, createdAtMs?}]`, type one of
+//!   important | decision | actionItem | question | note;
+//! - `meetingNoteSummary`: `{narrative, keyPoints: [str], actionItems: [{title, taskBlockId|null}]}`.
+//!
+//! ADDITIVE KEYS (new in this app; the old app ignores them and keeps them in `extra`):
+//! - `meetingNoteSegments`: `[{startMs, speaker, text}]`, the same transcript with minutes (so a line can jump
+//!   to the audio); `text` stays the source old apps read and is kept in step;
+//! - `meetingNoteSummary.decisions`: `[{text, atMs?}]`; action items may also carry `assignee`, `dueDate`, `atMs`;
+//! - `meetingNoteExternal`: `{provider, id}`: the calendar/outlook/jira event the meeting came from. Nothing
+//!   in the app assumes where a meeting came from; this is only stored;
+//! - `meetingNoteStartedAtMs`, `meetingNoteDurationMs`, `meetingNoteModel`, `meetingNoteTags`.
+//!
+//! Reading never changes the block; every edit touches only the keys it names, so an untouched block
+//! serialises byte-identically.
+
+use folio_core::Block;
+use serde_json::{Map, Value, json};
+
+// ------------------------------------------------------------------ bookmarks
+
+/// The five bookmark types of the old app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookmarkType {
+    Important,
+    Decision,
+    ActionItem,
+    Question,
+    Note,
+}
+
+impl BookmarkType {
+    pub const ALL: [BookmarkType; 5] =
+        [Self::Important, Self::Decision, Self::ActionItem, Self::Question, Self::Note];
+
+    /// Stored spelling.
+    pub fn stored(self) -> &'static str {
+        match self {
+            Self::Important => "important",
+            Self::Decision => "decision",
+            Self::ActionItem => "actionItem",
+            Self::Question => "question",
+            Self::Note => "note",
+        }
+    }
+
+    /// Unknown or missing values are `Important`, as the old app reads them.
+    pub fn parse(s: Option<&str>) -> Self {
+        match s {
+            Some("decision") => Self::Decision,
+            Some("actionItem") => Self::ActionItem,
+            Some("question") => Self::Question,
+            Some("note") => Self::Note,
+            _ => Self::Important,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Important => "Importante",
+            Self::Decision => "Decisión",
+            Self::ActionItem => "Acción",
+            Self::Question => "Pregunta",
+            Self::Note => "Nota",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bookmark {
+    pub id: String,
+    pub at_ms: i64,
+    pub kind: BookmarkType,
+    pub label: String,
+    pub created_at_ms: Option<i64>,
+}
+
+impl Bookmark {
+    fn from_value(v: &Value) -> Option<Self> {
+        let m = v.as_object()?;
+        Some(Self {
+            id: m.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+            at_ms: m.get("timestampMs").and_then(Value::as_f64).unwrap_or(0.0) as i64,
+            kind: BookmarkType::parse(m.get("type").and_then(Value::as_str)),
+            label: m.get("label").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+            created_at_ms: m.get("createdAtMs").and_then(Value::as_f64).map(|n| n as i64),
+        })
+    }
+
+    fn to_value(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("id".into(), self.id.clone().into());
+        m.insert("timestampMs".into(), self.at_ms.into());
+        m.insert("type".into(), self.kind.stored().into());
+        if !self.label.is_empty() {
+            m.insert("label".into(), self.label.clone().into());
+        }
+        if let Some(c) = self.created_at_ms {
+            m.insert("createdAtMs".into(), c.into());
+        }
+        Value::Object(m)
+    }
+}
+
+// ------------------------------------------------------------------ transcript
+
+/// One turn of the transcript.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Segment {
+    /// Minute of the turn in the recording; `None` for transcripts made by the old app (no times stored).
+    pub start_ms: Option<i64>,
+    /// Speaker label as stored ("Speaker 1", "Marta"); empty for a line with no label.
+    pub speaker: String,
+    pub text: String,
+}
+
+/// `Name: words` as the old app writes it: a label of 2..=30 letters, digits, spaces, `_` or `-`.
+fn split_speaker(line: &str) -> Option<(&str, &str)> {
+    let (head, rest) = line.split_once(':')?;
+    let n = head.chars().count();
+    if !(2..=30).contains(&n) || !head.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '_' || c == '-') {
+        return None;
+    }
+    Some((head.trim(), rest.trim_start()))
+}
+
+/// The transcript text as segments (lines without a label keep an empty speaker).
+pub fn parse_transcript(text: &str) -> Vec<Segment> {
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| match split_speaker(l) {
+            Some((s, t)) => Segment { start_ms: None, speaker: s.to_string(), text: t.trim_end().to_string() },
+            None => Segment { start_ms: None, speaker: String::new(), text: l.trim().to_string() },
+        })
+        .collect()
+}
+
+/// The transcript text for segments (inverse of [`parse_transcript`]).
+pub fn transcript_text(segs: &[Segment]) -> String {
+    segs.iter()
+        .map(|s| if s.speaker.is_empty() { s.text.clone() } else { format!("{}: {}", s.speaker, s.text) })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn segments_from_value(v: &Value) -> Option<Vec<Segment>> {
+    Some(
+        v.as_array()?
+            .iter()
+            .filter_map(|s| {
+                let m = s.as_object()?;
+                Some(Segment {
+                    start_ms: m.get("startMs").and_then(Value::as_f64).map(|n| n as i64),
+                    speaker: m.get("speaker").and_then(Value::as_str).unwrap_or("").to_string(),
+                    text: m.get("text").and_then(Value::as_str)?.to_string(),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn segments_to_value(segs: &[Segment]) -> Value {
+    Value::Array(
+        segs.iter()
+            .map(|s| {
+                let mut m = Map::new();
+                if let Some(t) = s.start_ms {
+                    m.insert("startMs".into(), t.into());
+                }
+                m.insert("speaker".into(), s.speaker.clone().into());
+                m.insert("text".into(), s.text.clone().into());
+                Value::Object(m)
+            })
+            .collect(),
+    )
+}
+
+/// A search hit in the transcript: which turn, where in its text (byte range) and the minute.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub segment: usize,
+    pub range: std::ops::Range<usize>,
+    pub at_ms: Option<i64>,
+}
+
+/// Lower-case a char and drop its accent (always one char to one char, so positions line up).
+fn fold(c: char) -> char {
+    let c = c.to_lowercase().next().unwrap_or(c);
+    match c {
+        'á' | 'à' | 'ä' | 'â' => 'a',
+        'é' | 'è' | 'ë' | 'ê' => 'e',
+        'í' | 'ì' | 'ï' | 'î' => 'i',
+        'ó' | 'ò' | 'ö' | 'ô' => 'o',
+        'ú' | 'ù' | 'ü' | 'û' => 'u',
+        _ => c,
+    }
+}
+
+/// Every occurrence of `query` (case and accent insensitive) in `text`, as byte ranges.
+pub fn find_all(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let q: Vec<char> = query.trim().chars().map(fold).collect();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().map(|(i, c)| (i, fold(c))).collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + q.len() <= chars.len() {
+        if chars[i..i + q.len()].iter().map(|c| c.1).eq(q.iter().copied()) {
+            let start = chars[i].0;
+            let end = chars.get(i + q.len()).map_or(text.len(), |c| c.0);
+            out.push(start..end);
+            i += q.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Hits of `query` in the transcript, in order.
+pub fn search_transcript(segs: &[Segment], query: &str) -> Vec<Hit> {
+    segs.iter()
+        .enumerate()
+        .flat_map(|(i, s)| find_all(&s.text, query).into_iter().map(move |range| Hit { segment: i, range, at_ms: s.start_ms }))
+        .collect()
+}
+
+/// Rename `old` to `new` in the transcript lines (the old app's "Renombrar hablante"). Merging is
+/// renaming onto a speaker that exists. Returns whether anything changed. The text and, when present,
+/// the segments are kept in step; nothing else is touched.
+pub fn rename_speaker(block: &mut Block, old: &str, new: &str) -> bool {
+    let (old, new) = (old.trim(), new.trim());
+    // A label shorter than two characters would no longer read back as a speaker.
+    if old.is_empty() || new.chars().count() < 2 || new.chars().count() > 30 || new.contains(':') || old == new {
+        return false;
+    }
+    let mut changed = false;
+    let lines: Vec<String> = block
+        .text
+        .split('\n')
+        .map(|l| match split_speaker(l) {
+            Some((s, rest)) if s == old => {
+                changed = true;
+                format!("{new}: {rest}")
+            }
+            _ => l.to_string(),
+        })
+        .collect();
+    if changed {
+        block.text = lines.join("\n");
+    }
+    if let Some(Value::Array(a)) = block.extra.get_mut("meetingNoteSegments") {
+        for s in a.iter_mut().filter_map(Value::as_object_mut) {
+            if s.get("speaker").and_then(Value::as_str) == Some(old) {
+                s.insert("speaker".into(), new.into());
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// Speakers in order of first appearance, with their share of the words (0..=1).
+pub fn speaker_shares(segs: &[Segment]) -> Vec<(String, f32)> {
+    let mut v: Vec<(String, usize)> = Vec::new();
+    for s in segs.iter().filter(|s| !s.speaker.is_empty()) {
+        let w = s.text.split_whitespace().count().max(1);
+        match v.iter_mut().find(|(n, _)| *n == s.speaker) {
+            Some(e) => e.1 += w,
+            None => v.push((s.speaker.clone(), w)),
+        }
+    }
+    let total: usize = v.iter().map(|e| e.1).sum();
+    v.into_iter().map(|(n, w)| (n, if total == 0 { 0. } else { w as f32 / total as f32 })).collect()
+}
+
+/// The "who spoke" fingerprint: `bins` slots across the meeting, each the index (into
+/// [`speaker_shares`]' order) of whoever spoke there, or `None` for a silent bin. Position is by
+/// words spoken, so it works for transcripts with no times.
+pub fn fingerprint(segs: &[Segment], bins: usize) -> Vec<Option<usize>> {
+    let order: Vec<String> = speaker_shares(segs).into_iter().map(|e| e.0).collect();
+    let total: usize = segs.iter().map(|s| s.text.split_whitespace().count().max(1)).sum();
+    if bins == 0 || total == 0 {
+        return vec![None; bins];
+    }
+    let mut out = vec![None; bins];
+    let mut at = 0usize;
+    for s in segs {
+        let w = s.text.split_whitespace().count().max(1);
+        let who = order.iter().position(|n| *n == s.speaker);
+        let (a, b) = (at * bins / total, ((at + w) * bins).div_ceil(total).min(bins));
+        for slot in out.iter_mut().take(b).skip(a) {
+            *slot = who;
+        }
+        at += w;
+    }
+    out
+}
+
+// ------------------------------------------------------------------ summary and actions
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionItem {
+    pub title: String,
+    /// The `task` block made from it (None until the user asks for it; extraction never creates tasks).
+    pub task_block_id: Option<String>,
+    pub assignee: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub due: Option<String>,
+    pub at_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    pub text: String,
+    pub at_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub narrative: String,
+    pub key_points: Vec<String>,
+    pub decisions: Vec<Decision>,
+    pub actions: Vec<ActionItem>,
+}
+
+impl Summary {
+    pub fn is_empty(&self) -> bool {
+        self.narrative.is_empty() && self.key_points.is_empty() && self.decisions.is_empty() && self.actions.is_empty()
+    }
+}
+
+/// Where a meeting came from, when it came from somewhere (calendar event, Outlook, Jira...).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct External {
+    pub provider: String,
+    pub id: String,
+}
+
+// ------------------------------------------------------------------ the meeting
+
+/// A `meeting_note` block, read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Meeting {
+    pub block_id: String,
+    pub title: Option<String>,
+    pub language: Option<String>,
+    pub transcription_enabled: bool,
+    pub audio: Option<String>,
+    pub segments: Vec<Segment>,
+    pub bookmarks: Vec<Bookmark>,
+    pub prep_notes: Option<String>,
+    pub summary: Summary,
+    pub external: Option<External>,
+    pub started_at_ms: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub model: Option<String>,
+    pub tags: Vec<String>,
+}
+
+fn s_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    m.get(k).and_then(Value::as_str)
+}
+
+fn opt_ms(m: &Map<String, Value>, k: &str) -> Option<i64> {
+    m.get(k).and_then(Value::as_f64).map(|n| n as i64)
+}
+
+impl Meeting {
+    /// Read a block; `None` when it is not a `meeting_note`.
+    pub fn from_block(b: &Block) -> Option<Self> {
+        if b.kind != "meeting_note" {
+            return None;
+        }
+        let x = &b.extra;
+        let segments = x.get("meetingNoteSegments").and_then(segments_from_value).unwrap_or_else(|| parse_transcript(&b.text));
+        let bookmarks = x
+            .get("meetingNoteBookmarks")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Bookmark::from_value).collect())
+            .unwrap_or_default();
+        let mut summary = Summary::default();
+        if let Some(sm) = x.get("meetingNoteSummary").and_then(Value::as_object) {
+            summary.narrative = s_of(sm, "narrative").unwrap_or("").trim().to_string();
+            summary.key_points = sm
+                .get("keyPoints")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            summary.decisions = sm
+                .get("decisions")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|d| match d {
+                            Value::String(s) => Some(Decision { text: s.clone(), at_ms: None }),
+                            Value::Object(m) => Some(Decision { text: s_of(m, "text")?.to_string(), at_ms: opt_ms(m, "atMs") }),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            summary.actions = sm
+                .get("actionItems")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_object)
+                        .filter_map(|m| {
+                            let title = s_of(m, "title")?.trim().to_string();
+                            (!title.is_empty()).then(|| ActionItem {
+                                title,
+                                task_block_id: s_of(m, "taskBlockId").map(str::to_string),
+                                assignee: s_of(m, "assignee").map(str::to_string),
+                                due: s_of(m, "dueDate").map(str::to_string),
+                                at_ms: opt_ms(m, "atMs"),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        Some(Self {
+            block_id: b.id.clone(),
+            title: s_of(x, "meetingNoteTitle").map(str::trim).filter(|t| !t.is_empty()).map(str::to_string),
+            language: s_of(x, "meetingNoteLanguage").map(str::to_string),
+            transcription_enabled: x.get("meetingNoteTranscriptionEnabled").and_then(Value::as_bool) != Some(false),
+            audio: s_of(x, "url").map(str::to_string).filter(|u| !u.is_empty()),
+            segments,
+            bookmarks,
+            prep_notes: s_of(x, "meetingNotePrepNotes").map(str::to_string),
+            summary,
+            external: x.get("meetingNoteExternal").and_then(Value::as_object).and_then(|m| {
+                Some(External { provider: s_of(m, "provider")?.to_string(), id: s_of(m, "id")?.to_string() })
+            }),
+            started_at_ms: opt_ms(x, "meetingNoteStartedAtMs"),
+            duration_ms: opt_ms(x, "meetingNoteDurationMs"),
+            model: s_of(x, "meetingNoteModel").map(str::to_string),
+            tags: x
+                .get("meetingNoteTags")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// Open (not yet made into a task) actions.
+    pub fn open_actions(&self) -> usize {
+        self.summary.actions.iter().filter(|a| a.task_block_id.is_none()).count()
+    }
+
+    /// Distinct speakers, in order of appearance.
+    pub fn speakers(&self) -> Vec<String> {
+        speaker_shares(&self.segments).into_iter().map(|e| e.0).collect()
+    }
+
+    /// One line for the hub: the first sentence of the summary, else the first key point, else
+    /// the start of the transcript.
+    pub fn summary_line(&self) -> String {
+        let src = if !self.summary.narrative.is_empty() {
+            self.summary.narrative.as_str()
+        } else if let Some(k) = self.summary.key_points.first() {
+            k.as_str()
+        } else {
+            self.segments.first().map(|s| s.text.as_str()).unwrap_or("")
+        };
+        let end = src.char_indices().find(|&(i, c)| matches!(c, '.' | '!' | '?') && src[i + c.len_utf8()..].starts_with(' ')).map(|(i, c)| i + c.len_utf8());
+        src[..end.unwrap_or(src.len())].trim().to_string()
+    }
+
+    /// Text the hub searches: title, summary, key points, decisions, actions and the transcript.
+    pub fn matches_text(&self, page_title: &str, query: &str) -> bool {
+        let hay = |t: &str| !find_all(t, query).is_empty();
+        hay(page_title)
+            || self.title.as_deref().is_some_and(hay)
+            || hay(&self.summary.narrative)
+            || self.summary.key_points.iter().any(|k| hay(k))
+            || self.summary.decisions.iter().any(|d| hay(&d.text))
+            || self.summary.actions.iter().any(|a| hay(&a.title))
+            || self.segments.iter().any(|s| hay(&s.text))
+    }
+}
+
+/// The hub's filters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub open_actions: bool,
+    pub bookmarks: bool,
+    pub person: Option<String>,
+    pub tag: Option<String>,
+    pub query: String,
+}
+
+impl Filter {
+    pub fn is_empty(&self) -> bool {
+        *self == Filter::default()
+    }
+
+    pub fn accepts(&self, m: &Meeting, page_title: &str) -> bool {
+        (!self.open_actions || m.open_actions() > 0)
+            && (!self.bookmarks || !m.bookmarks.is_empty())
+            && self.person.as_ref().is_none_or(|p| m.speakers().iter().any(|s| s == p))
+            && self.tag.as_ref().is_none_or(|t| m.tags.iter().any(|x| x == t))
+            && (self.query.trim().is_empty() || m.matches_text(page_title, &self.query))
+    }
+}
+
+// ------------------------------------------------------------------ edits
+
+/// Add a bookmark (kept sorted by time). Creates the array on first use.
+pub fn add_bookmark(block: &mut Block, b: &Bookmark) {
+    let arr = block.extra.entry("meetingNoteBookmarks").or_insert_with(|| Value::Array(Vec::new()));
+    if let Value::Array(a) = arr {
+        a.push(b.to_value());
+        a.sort_by_key(|v| v.get("timestampMs").and_then(Value::as_i64).unwrap_or(0));
+    }
+}
+
+/// Mark action `index` as made into the task `task_block_id`.
+pub fn set_action_task(block: &mut Block, index: usize, task_block_id: &str) -> bool {
+    let Some(Value::Object(sm)) = block.extra.get_mut("meetingNoteSummary") else { return false };
+    let Some(Value::Array(a)) = sm.get_mut("actionItems") else { return false };
+    let Some(Value::Object(item)) = a.get_mut(index) else { return false };
+    if item.get("taskBlockId").is_some_and(|v| !v.is_null()) {
+        return false;
+    }
+    item.insert("taskBlockId".into(), task_block_id.into());
+    true
+}
+
+/// Set (or clear) the assignee and due date of action `index`.
+pub fn set_action_meta(block: &mut Block, index: usize, assignee: Option<&str>, due: Option<&str>) -> bool {
+    let Some(Value::Object(sm)) = block.extra.get_mut("meetingNoteSummary") else { return false };
+    let Some(Value::Array(a)) = sm.get_mut("actionItems") else { return false };
+    let Some(Value::Object(item)) = a.get_mut(index) else { return false };
+    for (k, v) in [("assignee", assignee), ("dueDate", due)] {
+        match v {
+            Some(v) => item.insert(k.into(), v.into()),
+            None => item.shift_remove(k),
+        };
+    }
+    true
+}
+
+/// The JSON `text` of a `task` block made from an action item (the old app's shape: `v`, `title`,
+/// `status: todo`, `createdFromBlockId`, `aiContextPageId`, plus `dueDate` and `assignee` when known).
+pub fn task_text_for(a: &ActionItem, page_id: &str, meeting_block_id: &str) -> String {
+    let mut raw = crate::task_block::apply("", &crate::task_block::Edit::Title(a.title.clone())).unwrap_or_default();
+    if let Some(d) = a.due.as_deref().and_then(folio_store::queries::normalize_due) {
+        raw = crate::task_block::apply(&raw, &crate::task_block::Edit::Due(Some(d))).unwrap_or(raw);
+    }
+    let mut v: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+    if let Some(o) = v.as_object_mut() {
+        if let Some(who) = a.assignee.as_deref().filter(|w| !w.is_empty()) {
+            o.insert("assignee".into(), who.into());
+        }
+        o.insert("createdFromBlockId".into(), meeting_block_id.into());
+        o.insert("aiContextPageId".into(), page_id.into());
+    }
+    v.to_string()
+}
+
+/// Write a finished recording into a block: segments (and the legacy transcript text), times, model.
+pub fn store_recording(block: &mut Block, segs: &[Segment], started_at_ms: i64, duration_ms: i64, model: &str) {
+    block.text = transcript_text(segs);
+    block.extra.insert("meetingNoteSegments".into(), segments_to_value(segs));
+    block.extra.insert("meetingNoteStartedAtMs".into(), started_at_ms.into());
+    block.extra.insert("meetingNoteDurationMs".into(), duration_ms.into());
+    if !model.is_empty() {
+        block.extra.insert("meetingNoteModel".into(), model.into());
+    }
+}
+
+/// A new, empty `meeting_note` block (what "Nueva reunión" inserts).
+pub fn new_block(id: String, title: &str, external: Option<&External>) -> Block {
+    let mut extra = Map::new();
+    extra.insert("meetingNoteTitle".into(), title.into());
+    if let Some(e) = external {
+        extra.insert("meetingNoteExternal".into(), json!({"provider": e.provider, "id": e.id}));
+    }
+    Block { id, kind: "meeting_note".into(), text: String::new(), depth: 0, checked: None, extra }
+}
+
+// ------------------------------------------------------------------ text
+
+/// `mm:ss`, or `h:mm:ss` from one hour.
+pub fn clock(ms: i64) -> String {
+    let s = (ms.max(0) + 500) / 1000;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 60, s % 60) }
+}
+
+/// "38 min 20 s" style length.
+pub fn length_label(ms: i64) -> String {
+    let s = (ms.max(0) + 500) / 1000;
+    match (s / 3600, s / 60 % 60) {
+        (0, 0) => format!("{s} s"),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!("{h} h {m:02} min"),
+    }
+}
+
+/// Markdown export of a meeting (the sections of the old app's export plus the minutes).
+pub fn export_markdown(title: &str, m: &Meeting) -> String {
+    let mut o = vec![format!("## {title}"), String::new()];
+    let at = |ms: Option<i64>| ms.map(|t| format!(" ({})", clock(t))).unwrap_or_default();
+    if !m.summary.narrative.is_empty() {
+        o.extend(["### Resumen".into(), String::new(), m.summary.narrative.clone(), String::new()]);
+    }
+    if !m.summary.key_points.is_empty() {
+        o.push("### Puntos clave".into());
+        o.extend(m.summary.key_points.iter().map(|k| format!("- {k}")));
+        o.push(String::new());
+    }
+    if !m.summary.decisions.is_empty() {
+        o.push("### Decisiones".into());
+        o.extend(m.summary.decisions.iter().map(|d| format!("- {}{}", d.text, at(d.at_ms))));
+        o.push(String::new());
+    }
+    if !m.summary.actions.is_empty() {
+        o.push("### Acciones".into());
+        for a in &m.summary.actions {
+            let mut extra = String::new();
+            if let Some(w) = &a.assignee {
+                extra += &format!(" @{w}");
+            }
+            if let Some(d) = &a.due {
+                extra += &format!(" (para {d})");
+            }
+            o.push(format!("- [{}] {}{extra}", if a.task_block_id.is_some() { 'x' } else { ' ' }, a.title));
+        }
+        o.push(String::new());
+    }
+    if !m.bookmarks.is_empty() {
+        o.push("### Marcadores".into());
+        for b in &m.bookmarks {
+            let label = if b.label.is_empty() { String::new() } else { format!(" — {}", b.label) };
+            o.push(format!("- {} [{}]{label}", clock(b.at_ms), b.kind.stored()));
+        }
+        o.push(String::new());
+    }
+    if !m.segments.is_empty() {
+        o.push("### Transcripción".into());
+        o.push(String::new());
+        for s in &m.segments {
+            let t = s.start_ms.map(|t| format!("[{}] ", clock(t))).unwrap_or_default();
+            o.push(if s.speaker.is_empty() { format!("{t}{}", s.text) } else { format!("{t}**{}:** {}", s.speaker, s.text) });
+            o.push(String::new());
+        }
+    }
+    o.join("\n").trim_end().to_string() + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A block as the old app writes it (key order as `gen_stress_vault.py` / Dart's `toJson`).
+    fn old_block() -> Block {
+        let line = r#"{"id":"p_m1","type":"meeting_note","text":"Speaker 1: Hola a todos. Empezamos.\nSpeaker 2: Vale, la latencia sube.\nSpeaker 1: ¿Cuánto?","url":"attachments/meeting-001.wav","meetingNoteProvider":"local","meetingNoteTitle":"Revisión","meetingNoteLanguage":"es","meetingNoteChannelMeta":{"dualChannel":true,"micChunks":3,"systemChunks":2},"meetingNoteBookmarks":[{"id":"b1","timestampMs":65000,"type":"decision","label":"Margen"},{"id":"b2","timestampMs":5000,"type":"weird"}],"meetingNoteSummary":{"actionItems":[{"taskBlockId":null,"title":"Medir la latencia"},{"taskBlockId":"p_t1","title":"Revisar el foco"}],"keyPoints":["Una","Dos"],"narrative":"Se habló del editor. Y de más cosas."},"meetingNoteMetricsSummary":{"totalWords":10,"wordsPerMinute":120.5},"futureKey":{"x":[1,2]}}"#;
+        serde_json::from_str(line).unwrap()
+    }
+
+    fn bytes(b: &Block) -> String {
+        folio_core::blocks_to_jsonl(std::slice::from_ref(b))
+    }
+
+    #[test]
+    fn reads_every_stored_field() {
+        let m = Meeting::from_block(&old_block()).unwrap();
+        assert_eq!(m.title.as_deref(), Some("Revisión"));
+        assert_eq!(m.audio.as_deref(), Some("attachments/meeting-001.wav"));
+        assert!(m.transcription_enabled);
+        assert_eq!(m.segments.len(), 3);
+        assert_eq!(m.segments[1].speaker, "Speaker 2");
+        assert_eq!(m.segments[1].start_ms, None);
+        assert_eq!(m.speakers(), vec!["Speaker 1", "Speaker 2"]);
+        assert_eq!(m.bookmarks.len(), 2);
+        assert_eq!(m.bookmarks[0].kind, BookmarkType::Decision);
+        assert_eq!(m.bookmarks[1].kind, BookmarkType::Important, "an unknown type reads as important");
+        assert_eq!(m.summary.actions.len(), 2);
+        assert_eq!(m.open_actions(), 1);
+        assert_eq!(m.summary.actions[1].task_block_id.as_deref(), Some("p_t1"));
+        assert_eq!(m.summary_line(), "Se habló del editor.");
+        assert!(Meeting::from_block(&Block { kind: "paragraph".into(), ..old_block() }).is_none());
+    }
+
+    #[test]
+    fn untouched_block_round_trips_byte_identically() {
+        let b = old_block();
+        let before = bytes(&b);
+        let _ = Meeting::from_block(&b).unwrap(); // reading is pure
+        let again: Block = serde_json::from_str(&before).unwrap();
+        assert_eq!(bytes(&again), before);
+        assert_eq!(again, b);
+        // the unknown key and the order of the others survive
+        assert!(before.contains(r#""futureKey":{"x":[1,2]}"#));
+        // an edit that changes nothing leaves the bytes alone
+        let mut c = b.clone();
+        assert!(!rename_speaker(&mut c, "Nadie", "Alguien"));
+        assert!(!rename_speaker(&mut c, "Speaker 1", "Speaker 1"));
+        assert_eq!(bytes(&c), before);
+    }
+
+    #[test]
+    fn rename_and_merge_speakers() {
+        let mut b = old_block();
+        assert!(rename_speaker(&mut b, "Speaker 1", "Marta"));
+        assert!(b.text.starts_with("Marta: Hola a todos. Empezamos.\nSpeaker 2:"));
+        assert!(b.text.ends_with("Marta: ¿Cuánto?"));
+        // merging Speaker 2 into Marta is a rename onto an existing name
+        assert!(rename_speaker(&mut b, "Speaker 2", "Marta"));
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!(m.speakers(), vec!["Marta"]);
+        // and back: bytes of the other fields are untouched
+        let mut c = old_block();
+        rename_speaker(&mut c, "Speaker 1", "Xx");
+        rename_speaker(&mut c, "Xx", "Speaker 1");
+        assert_eq!(bytes(&c), bytes(&old_block()));
+    }
+
+    #[test]
+    fn rename_keeps_segments_in_step() {
+        let mut b = old_block();
+        let segs = vec![
+            Segment { start_ms: Some(1000), speaker: "Speaker 1".into(), text: "Hola".into() },
+            Segment { start_ms: Some(9000), speaker: "Speaker 2".into(), text: "Vale".into() },
+        ];
+        store_recording(&mut b, &segs, 1_000, 60_000, "small");
+        assert_eq!(b.text, "Speaker 1: Hola\nSpeaker 2: Vale");
+        rename_speaker(&mut b, "Speaker 2", "Luis");
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!(m.segments[1].speaker, "Luis");
+        assert_eq!(m.segments[1].start_ms, Some(9000));
+        assert_eq!(b.text, "Speaker 1: Hola\nLuis: Vale");
+        assert_eq!(m.duration_ms, Some(60_000));
+    }
+
+    #[test]
+    fn bookmarks_keep_time_order_and_five_types_round_trip() {
+        let mut b = old_block();
+        for (i, t) in BookmarkType::ALL.iter().enumerate() {
+            add_bookmark(&mut b, &Bookmark { id: format!("n{i}"), at_ms: 30_000 - i as i64 * 1000, kind: *t, label: String::new(), created_at_ms: Some(7) });
+            assert_eq!(BookmarkType::parse(Some(t.stored())), *t);
+        }
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!(m.bookmarks.len(), 7);
+        assert!(m.bookmarks.windows(2).all(|w| w[0].at_ms <= w[1].at_ms));
+        assert_eq!(m.bookmarks[0].at_ms, 5000);
+        let stored = bytes(&b);
+        assert!(stored.contains(r#""type":"actionItem""#) && stored.contains(r#""createdAtMs":7"#));
+    }
+
+    #[test]
+    fn action_becomes_a_task_with_the_old_json() {
+        let mut b = old_block();
+        let mut a = Meeting::from_block(&b).unwrap().summary.actions[0].clone();
+        a.assignee = Some("Luis".into());
+        a.due = Some("2026-12-11".into());
+        let raw = task_text_for(&a, "p", &b.id);
+        let v: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!((v["v"].as_i64(), v["title"].as_str(), v["status"].as_str()), (Some(4), Some("Medir la latencia"), Some("todo")));
+        assert_eq!((v["dueDate"].as_str(), v["assignee"].as_str()), (Some("2026-12-11"), Some("Luis")));
+        assert_eq!((v["createdFromBlockId"].as_str(), v["aiContextPageId"].as_str()), (Some("p_m1"), Some("p")));
+        let parsed = crate::task_block::parse(&raw).unwrap();
+        assert_eq!(parsed.title, "Medir la latencia");
+        assert!(set_action_task(&mut b, 0, "p_task"));
+        assert!(!set_action_task(&mut b, 0, "again"), "an action becomes a task only once");
+        assert!(!set_action_task(&mut b, 9, "x"));
+        assert_eq!(Meeting::from_block(&b).unwrap().open_actions(), 0);
+        assert!(set_action_meta(&mut b, 1, Some("Irene"), Some("2026-12-12")));
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!((m.summary.actions[1].assignee.as_deref(), m.summary.actions[1].due.as_deref()), (Some("Irene"), Some("2026-12-12")));
+    }
+
+    #[test]
+    fn search_finds_hits_ignoring_case_and_accents() {
+        let segs = vec![
+            Segment { start_ms: Some(62_000), speaker: "A".into(), text: "La LATENCIA sube; otra latencia más".into() },
+            Segment { start_ms: None, speaker: "B".into(), text: "Sin nada".into() },
+            Segment { start_ms: Some(90_000), speaker: "A".into(), text: "¿Cuánto cuesta? cuanto".into() },
+        ];
+        let h = search_transcript(&segs, "latencia");
+        assert_eq!(h.len(), 2);
+        assert_eq!((h[0].segment, h[0].range.clone(), h[0].at_ms), (0, 3..11, Some(62_000)));
+        assert_eq!(&segs[0].text[h[1].range.clone()], "latencia");
+        let c = search_transcript(&segs, "CUÁNTO");
+        assert_eq!(c.len(), 2);
+        assert_eq!(&segs[2].text[c[0].range.clone()], "Cuánto");
+        assert!(search_transcript(&segs, "  ").is_empty());
+    }
+
+    #[test]
+    fn fingerprint_and_shares() {
+        let s = |who: &str, words: usize| Segment { start_ms: None, speaker: who.into(), text: vec!["x"; words].join(" ") };
+        let segs = vec![s("A", 10), s("B", 30), s("A", 10), s("", 5)];
+        let sh = speaker_shares(&segs);
+        assert_eq!(sh.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
+        assert!((sh[0].1 - 0.4).abs() < 1e-6);
+        let fp = fingerprint(&segs, 11);
+        assert_eq!(fp.len(), 11);
+        assert_eq!(fp[0], Some(0));
+        assert!(fp[4..7].iter().all(|x| *x == Some(1)));
+        assert_eq!(*fp.last().unwrap(), None, "unlabelled words leave a silent bin");
+        assert_eq!(fingerprint(&[], 5), vec![None; 5]);
+    }
+
+    #[test]
+    fn filters() {
+        let b = old_block();
+        let m = Meeting::from_block(&b).unwrap();
+        let f = |f: Filter| f.accepts(&m, "Página");
+        assert!(f(Filter::default()));
+        assert!(f(Filter { open_actions: true, ..Default::default() }));
+        assert!(f(Filter { bookmarks: true, ..Default::default() }));
+        assert!(f(Filter { person: Some("Speaker 2".into()), ..Default::default() }));
+        assert!(!f(Filter { person: Some("Marta".into()), ..Default::default() }));
+        assert!(!f(Filter { tag: Some("equipo".into()), ..Default::default() }));
+        assert!(f(Filter { query: "LATENCIA".into(), ..Default::default() }));
+        assert!(!f(Filter { query: "presupuesto".into(), ..Default::default() }));
+        let mut done = b.clone();
+        set_action_task(&mut done, 0, "t");
+        let m2 = Meeting::from_block(&done).unwrap();
+        assert!(!Filter { open_actions: true, ..Default::default() }.accepts(&m2, ""));
+    }
+
+    #[test]
+    fn external_event_and_new_block() {
+        let e = External { provider: "outlook".into(), id: "AAMk=".into() };
+        let b = new_block("p_new".into(), "Planificación", Some(&e));
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!(m.external, Some(e));
+        assert!(m.segments.is_empty() && m.audio.is_none());
+        assert_eq!(Meeting::from_block(&new_block("x".into(), "T", None)).unwrap().external, None);
+    }
+
+    #[test]
+    fn clocks_and_export() {
+        assert_eq!(clock(754_000), "12:34");
+        assert_eq!(clock(3_725_000), "1:02:05");
+        assert_eq!(length_label(2_300_000), "38 min");
+        let mut b = old_block();
+        store_recording(&mut b, &[Segment { start_ms: Some(62_000), speaker: "Marta".into(), text: "Hola".into() }], 0, 1, "");
+        let md = export_markdown("Revisión", &Meeting::from_block(&b).unwrap());
+        assert!(md.starts_with("## Revisión\n"));
+        assert!(md.contains("### Resumen") && md.contains("- [ ] Medir la latencia") && md.contains("- [x] Revisar el foco"));
+        assert!(md.contains("- 01:05 [decision] — Margen"));
+        assert!(md.contains("[01:02] **Marta:** Hola"));
+    }
+
+    #[test]
+    fn transcript_text_round_trips_for_labelled_lines() {
+        let t = "Speaker 1: Hola: qué tal\nSpeaker 2: Vale";
+        assert_eq!(transcript_text(&parse_transcript(t)), t);
+        let p = parse_transcript("sin etiqueta\nUna frase muy larga que no es una etiqueta de hablante: algo");
+        assert_eq!(p[0].speaker, "");
+        assert_eq!(p[1].speaker, "");
+    }
+}

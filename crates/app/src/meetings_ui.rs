@@ -1,0 +1,306 @@
+//! Small drawing helpers shared by the Meetings screens: speaker chips, the "who spoke" fingerprint,
+//! level meters, minute links, highlighted snippets and the cards of the states frame.
+//! Colours and sizes come from the design tokens only.
+
+use folio_ui::primitives::{Button, Tone};
+use folio_ui::{Icon, IconName, Tokens, mix};
+use gpui::prelude::*;
+use gpui::{AnyElement, ClickEvent, ElementId, Hsla, SharedString, Window, div, px};
+
+use crate::engine::EngineError;
+use crate::meeting::find_all;
+
+/// Colour of a speaker: "Tú" (the microphone) is green, the others cycle through the other tones.
+pub fn speaker_color(t: &Tokens, name: &str, order: usize) -> Hsla {
+    if name == "Tú" {
+        return t.success;
+    }
+    [t.info, t.violet, t.warning, t.accent, t.danger][order % 5]
+}
+
+/// Colours of `speakers` in order, with "Tú" fixed and the rest numbered among themselves.
+pub fn speaker_colors(t: &Tokens, speakers: &[String]) -> Vec<Hsla> {
+    let mut n = 0;
+    speakers
+        .iter()
+        .map(|s| {
+            if s == "Tú" {
+                t.success
+            } else {
+                n += 1;
+                speaker_color(t, s, n - 1)
+            }
+        })
+        .collect()
+}
+
+/// A rounded tag with a dot: the speaker's name.
+pub fn speaker_chip(t: &Tokens, name: &str, color: Hsla) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(t.space_1_5)
+        .px(t.space_2)
+        .py(px(1.))
+        .rounded(t.radius_full)
+        .bg(mix(color, t.bg_content, 0.18))
+        .text_color(mix(color, t.text_strong, 0.7))
+        .text_size(t.text_xs)
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child(div().size(px(6.)).rounded_full().bg(color))
+        .child(SharedString::from(name.to_string()))
+}
+
+/// The conversation fingerprint: a row of thin bars, each coloured by who spoke there.
+pub fn fingerprint_row(t: &Tokens, bins: &[Option<usize>], colors: &[Hsla], height: gpui::Pixels) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(2.))
+        .h(height)
+        .children(bins.iter().enumerate().map(|(i, b)| {
+            // A fixed pseudo-random height per bin: the shape is stable between frames.
+            let k = ((i * 37 + 11) % 7) as f32 / 7.;
+            let (h, c) = match b {
+                Some(s) => (height * (0.35 + 0.65 * k), colors.get(*s).copied().unwrap_or(t.text_faint)),
+                None => (px(2.), t.border),
+            };
+            div().w(px(3.)).h(h).rounded(px(1.5)).bg(c)
+        }))
+        .into_any_element()
+}
+
+/// A level meter of `n` small bars lit up to `level` (0..=1), in the danger tone while recording.
+pub fn level_bars(t: &Tokens, level: f32, n: usize, tone: Tone, height: gpui::Pixels) -> AnyElement {
+    let on = match tone {
+        Tone::Danger => t.danger,
+        Tone::Warning => t.warning,
+        _ => t.accent,
+    };
+    let lit = (level.clamp(0., 1.) * n as f32).round() as usize;
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(1.5))
+        .h(height)
+        .children((0..n).map(|i| {
+            let wave = 0.55 + 0.45 * (((i * 5 + 3) % 7) as f32 / 7.);
+            let (c, h) = if i < lit { (on, height * wave) } else { (t.border, height * 0.4) };
+            div().w(px(2.5)).h(h).rounded(px(1.)).bg(c)
+        }))
+        .into_any_element()
+}
+
+/// `mm:ss` in the mono font: a clickable minute link when `on_click` is given.
+pub fn minute_link(
+    t: &Tokens,
+    id: impl Into<ElementId>,
+    ms: i64,
+    on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>>,
+) -> AnyElement {
+    let label = SharedString::from(crate::meeting::clock(ms));
+    let base = div()
+        .id(id)
+        .flex_none()
+        .px(px(5.))
+        .rounded(t.radius_xs)
+        .font_family(t.mono.clone())
+        .text_size(t.text_caption)
+        .text_color(t.accent_text)
+        .child(label);
+    match on_click {
+        Some(f) => {
+            let hover = t.accent_soft;
+            base.cursor_pointer().hover(move |s| s.bg(hover)).on_click(move |e, w, cx| f(e, w, cx)).into_any_element()
+        }
+        None => base.text_color(t.text_faint).into_any_element(),
+    }
+}
+
+/// `text` with the hits of `query` marked, cut to about `max` characters around the first hit.
+pub fn highlighted(t: &Tokens, text: &str, query: &str, max: usize) -> AnyElement {
+    let hits = find_all(text, query);
+    let (from, to) = match hits.first() {
+        Some(h) if text.chars().count() > max => {
+            let before = text[..h.start].chars().count();
+            let start_c = before.saturating_sub(max / 4);
+            let s = text.char_indices().nth(start_c).map_or(0, |c| c.0);
+            let e = text.char_indices().nth(start_c + max).map_or(text.len(), |c| c.0);
+            (s, e)
+        }
+        _ => (0, text.len().min(text.char_indices().nth(max).map_or(text.len(), |c| c.0))),
+    };
+    let mut row = div().flex().flex_wrap().items_baseline();
+    if from > 0 {
+        row = row.child("… ");
+    }
+    let mut at = from;
+    for h in hits.iter().filter(|h| h.start >= from && h.end <= to) {
+        if h.start > at {
+            row = row.child(SharedString::from(text[at..h.start].to_string()));
+        }
+        row = row.child(
+            div()
+                .bg(t.accent_highlight)
+                .text_color(t.text_strong)
+                .rounded(px(2.))
+                .child(SharedString::from(text[h.clone()].to_string())),
+        );
+        at = h.end;
+    }
+    if at < to {
+        row = row.child(SharedString::from(text[at..to].to_string()));
+    }
+    if to < text.len() {
+        row = row.child(" …");
+    }
+    row.into_any_element()
+}
+
+/// What a problem says and offers, as the states frame writes it.
+pub struct ProblemText {
+    pub title: &'static str,
+    pub badge: &'static str,
+    pub body: String,
+    pub tone: Tone,
+    pub icon: IconName,
+}
+
+/// The text of the card for an engine problem (what happened, what is kept, what can be done).
+pub fn problem_text(e: &EngineError) -> ProblemText {
+    match e {
+        EngineError::NotInstalled => ProblemText {
+            title: "Motor de audio",
+            badge: "No instalado",
+            body: "Esta versión de Folio todavía no incluye el motor que graba y transcribe. Las reuniones que ya tienes se pueden leer, buscar y exportar.".into(),
+            tone: Tone::Neutral,
+            icon: IconName::CircleAlert,
+        },
+        EngineError::MicPermission => ProblemText {
+            title: "Micrófono",
+            badge: "Sin permiso",
+            body: "Windows no deja que Folio use el micrófono. Nada se ha grabado.".into(),
+            tone: Tone::Danger,
+            icon: IconName::Mic,
+        },
+        EngineError::SystemAudioUnavailable => ProblemText {
+            title: "Audio del sistema",
+            badge: "No disponible",
+            body: "Los altavoces están en uso exclusivo por otra aplicación, y no se puede capturar lo que suena. Se oirá tu voz, pero no la de quien hable por la videollamada.".into(),
+            tone: Tone::Warning,
+            icon: IconName::Volume2,
+        },
+        EngineError::ModelDownloadFailed { percent, done_mb, total_mb } => ProblemText {
+            title: "La descarga del modelo falló",
+            badge: "Interrumpida",
+            body: format!("Se cortó la conexión al {percent} %: {done_mb} de {total_mb} MB. Lo descargado se conserva."),
+            tone: Tone::Danger,
+            icon: IconName::CloudOff,
+        },
+        EngineError::DiskLow { free_mb, minutes_left } => ProblemText {
+            title: "Disco casi lleno",
+            badge: "Poco espacio",
+            body: format!(
+                "Quedan {:.1} GB en el disco: unas {} horas de audio. Folio sigue grabando; libera espacio o detén la reunión antes de que se llene. El audio ya grabado está a salvo.",
+                *free_mb as f32 / 1000.,
+                (*minutes_left as f32 / 60.).round()
+            ),
+            tone: Tone::Warning,
+            icon: IconName::TriangleAlert,
+        },
+        EngineError::NoGpu => ProblemText {
+            title: "Sin tarjeta gráfica compatible",
+            badge: "Procesador",
+            body: "Se transcribirá con el procesador. Sin tarjeta gráfica usamos un modelo más pequeño: la transcripción en directo irá unos segundos por detrás, y tras una reunión larga el procesado final tardará un rato.".into(),
+            tone: Tone::Info,
+            icon: IconName::Monitor,
+        },
+        EngineError::Other(m) => ProblemText {
+            title: "Algo ha fallado",
+            badge: "Error",
+            body: m.clone(),
+            tone: Tone::Danger,
+            icon: IconName::TriangleAlert,
+        },
+    }
+}
+
+/// A card for one problem, with its action buttons (the app wires what they do).
+pub fn problem_card(t: &Tokens, id: &'static str, e: &EngineError, actions: Vec<AnyElement>) -> AnyElement {
+    let p = problem_text(e);
+    let (bg, border, fg) = match p.tone {
+        Tone::Danger => (t.danger_soft, t.danger_border, t.danger_text),
+        Tone::Warning => (t.warning_soft, t.warning_border, t.warning),
+        Tone::Info => (t.info_soft, t.info_border, t.info),
+        _ => (t.surface, t.border, t.text_muted),
+    };
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(t.space_3)
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(t.space_3)
+                .p(t.space_3_5)
+                .rounded(t.radius_lg)
+                .border_1()
+                .border_color(border)
+                .bg(bg)
+                .child(
+                    div()
+                        .flex_none()
+                        .size(t.control_lg)
+                        .rounded(t.radius_md)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(mix(fg, t.bg_content, 0.14))
+                        .child(Icon::new(p.icon).size(t.icon_md).color(fg)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space_1)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(p.title))
+                                .child(
+                                    div()
+                                        .px(t.space_1_5)
+                                        .rounded(t.radius_sm)
+                                        .border_1()
+                                        .border_color(border)
+                                        .text_size(t.text_xs)
+                                        .text_color(fg)
+                                        .child(p.badge),
+                                ),
+                        )
+                        .child(div().text_size(t.text_sm).text_color(t.text_secondary).line_height(t.text_sm * t.line_relaxed).child(SharedString::from(p.body))),
+                ),
+        )
+        .when(!actions.is_empty(), |d| d.child(div().flex().items_center().gap(t.space_2).children(actions)))
+        .into_any_element()
+}
+
+/// A ghost text button used as the secondary action of a card.
+pub fn text_action(id: impl Into<ElementId>, label: &'static str, on: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static) -> AnyElement {
+    Button::new(id, label).ghost().sm().on_click(on).into_any_element()
+}
+
+/// Spanish count: "1 acción abierta" / "3 acciones abiertas".
+pub fn open_actions_label(n: usize) -> String {
+    if n == 1 { "1 acción abierta".into() } else { format!("{n} acciones abiertas") }
+}

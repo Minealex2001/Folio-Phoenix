@@ -49,7 +49,7 @@ pub fn kind_label(name: &str) -> &str {
 
 /// Kinds drawn by this module (everything else gets the placeholder).
 fn is_card(name: &str) -> bool {
-    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban")
+    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note")
 }
 
 /// Height model shape of a `Kind::Other` block (`gap2`: the vertical block gap, twice).
@@ -62,6 +62,7 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
     match name {
         "task" => crate::task_view::shape(b, m, gap2),
         "kanban" => Shape::Fixed(gap2 + 8. + crate::kanban_board::BLOCK_H),
+        "meeting_note" => Shape::Fixed(gap2 + 8. + crate::meeting_card::CARD_H),
         "bookmark" => {
             let bm = crate::bookmark::read(b);
             Shape::Fixed(gap2 + 8. + BOOKMARK_H + if bm.description.is_some() { BOOKMARK_DESC } else { 0. })
@@ -91,6 +92,7 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
             None => placeholder(name, theme),
         },
         "bookmark" => bookmark(block, rc, theme, ui),
+        "meeting_note" => crate::meeting_card::render(block, rc, theme),
         "file" | "audio" | "video" => file_card(name, block, rc, theme, ui),
         "embed" | "spotify" => embed_card(name, block, rc, theme),
         "child_page" => child_page(block, rc, theme),
@@ -598,7 +600,7 @@ mod tests {
 
     #[test]
     fn every_kind_has_a_spanish_name_and_a_fixed_or_code_shape() {
-        for n in ["mermaid", "kanban", "canvas", "database", "meeting_note", "drive", "column_list", "template_button"] {
+        for n in ["mermaid", "kanban", "canvas", "database", "drive", "column_list", "template_button"] {
             assert_ne!(kind_label(n), n, "{n} has no Spanish name");
             // The board is drawn by `kanban_board.rs`.
             assert_eq!(is_card(n), n == "kanban");

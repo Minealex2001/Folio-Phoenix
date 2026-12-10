@@ -1,0 +1,142 @@
+//! The "Reuniones" section of Ajustes: what exists today is saved (audio retention, language, the floating
+//! window); what needs the audio engine (devices, models, disk use) is listed with an honest "not installed yet".
+
+use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
+use folio_ui::prelude::*;
+use gpui::{AnyElement, Context, SharedString, div, prelude::*};
+
+use crate::engine::{EngineStatus, MeetingEngine, NoEngine};
+use crate::meeting_prefs::{self, Retention};
+use crate::settings_view::SettingsView;
+
+/// Whisper models of the old app (name, size in MB, label). Shown so the choice is visible; they can only
+/// be downloaded once the engine exists.
+pub const MODELS: [(&str, u32, &str); 5] = [
+    ("Whisper Tiny", 75, "Rápido"),
+    ("Whisper Base", 78, "Equilibrado"),
+    ("Whisper Small", 252, "Preciso"),
+    ("Whisper Medium", 785, "Avanzado"),
+    ("Whisper Large v3 Turbo", 834, "Máxima calidad"),
+];
+
+const LANGS: [(&str, &str); 3] = [("auto", "Automático"), ("es", "Español"), ("en", "English")];
+
+/// A callback that edits the saved preferences and repaints.
+fn edit<T: 'static>(cx: &Context<SettingsView>, f: impl Fn(&mut meeting_prefs::MeetingPrefs, T) + 'static) -> impl Fn(T, &mut gpui::Window, &mut gpui::App) + 'static {
+    let me = cx.entity();
+    move |v, _, app| {
+        meeting_prefs::update(app, |p| f(p, v));
+        me.update(app, |_, cx| cx.notify());
+    }
+}
+
+pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<SettingsView>) -> AnyElement {
+    let p = meeting_prefs::get(cx);
+    let installed = status.installed;
+    let mut col = div().flex().flex_col().gap(t.space_6);
+    col = col.child(
+        div().text_color(t.text_muted).text_size(t.text_sm).child("Se graban en este equipo y se transcriben en este equipo. Aquí eliges cómo se guarda y cómo se manejan desde cualquier aplicación."),
+    );
+
+    // Model
+    let mut models = SettingsGroup::new().row(
+        SettingsRow::new("Elegir el modelo automáticamente")
+            .description("Con tarjeta gráfica se usará el modelo más grande; sin ella, uno pequeño.")
+            .control(Switch::new("mt-auto", p.auto_model).on_change(edit(cx, |p, v: bool| p.auto_model = v))),
+    );
+    models = models.row(
+        SettingsRow::new(if installed { "Motor de audio" } else { "Motor de audio no instalado todavía" })
+            .description(status.hardware.clone().unwrap_or_else(|| "Esta versión de Folio aún no incluye el motor que graba y transcribe, así que los modelos no se pueden descargar todavía.".into())),
+    );
+    let list = MODELS.iter().map(|(n, mb, l)| format!("{} ({l}, {mb} MB)", n.trim_start_matches("Whisper "))).collect::<Vec<_>>().join(" · ");
+    models = models.row(
+        SettingsRow::new("Modelos")
+            .description(list)
+            .control(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { "Disponibles" } else { "No disponibles todavía" })),
+    );
+    col = col.child(SettingsSection::new("Modelo de transcripción").child(models));
+
+    // Devices and language
+    let lang_ix = LANGS.iter().position(|(k, _)| *k == p.language).unwrap_or(0);
+    let langs = Segmented::new("mt-lang", LANGS.iter().map(|(_, l)| (SharedString::from(*l), None)).collect(), lang_ix).on_select({
+        let f = edit(cx, |p, ix: usize| p.language = LANGS[ix].0.to_string());
+        move |ix, w, app| f(ix, w, app)
+    });
+    let device = |text: &str| div().text_size(t.text_sm).text_color(t.text_faint).child(SharedString::from(text.to_string()));
+    let dev_text = |chosen: &str, list: &Vec<String>| {
+        if !chosen.is_empty() {
+            chosen.to_string()
+        } else {
+            list.first().cloned().unwrap_or_else(|| if installed { "Predeterminado del sistema".into() } else { "Sin motor de audio".into() })
+        }
+    };
+    col = col.child(
+        SettingsSection::new("Dispositivos e idioma").child(
+            SettingsGroup::new()
+                .row(SettingsRow::new("Micrófono").description("Se elegirá entre los que Windows encuentre cuando el motor esté instalado.").control(device(&dev_text(&p.mic, &status.mic_devices))))
+                .row(SettingsRow::new("Salida del sistema").description("Lo que suena en el equipo: las voces de una videollamada.").control(device(&dev_text(&p.system, &status.system_devices))))
+                .row(SettingsRow::new("Idioma por defecto").description("Idioma de la transcripción; se puede cambiar en cada reunión.").control(langs)),
+        ),
+    );
+
+    // Storage
+    let ret_ix = Retention::ALL.iter().position(|r| *r == p.retention).unwrap_or(0);
+    let retention = Segmented::new("mt-ret", Retention::ALL.iter().map(|r| (SharedString::from(r.label()), None)).collect(), ret_ix).on_select({
+        let f = edit(cx, |p, ix: usize| p.retention = Retention::ALL[ix]);
+        move |ix, w, app| f(ix, w, app)
+    });
+    col = col.child(
+        SettingsSection::new("Almacenamiento").child(
+            SettingsGroup::new()
+                .row(SettingsRow::new("Conservar el audio").description(p.retention.explain()).control(retention))
+                .row(
+                    SettingsRow::new("Liberar espacio ahora")
+                        .description("Todavía no hay audio grabado por Folio que liberar.")
+                        .control(Button::new("mt-free", "Liberar audio antiguo").outline().sm().disabled(true)),
+                ),
+        ),
+    );
+
+    // Shortcuts
+    col = col.child(
+        SettingsSection::new("Atajos").child(
+            SettingsGroup::new()
+                .row(
+                    SettingsRow::new("Añadir un marcador")
+                        .description("Funciona mientras Folio está en primer plano. Los atajos de todo el sistema no están disponibles todavía: GPUI no ofrece atajos globales.")
+                        .control(div().flex().gap(t.space_1).child(Kbd::new("Ctrl")).child(Kbd::new("Mayús")).child(Kbd::new("B"))),
+                ),
+        ),
+    );
+
+    // Floating window
+    col = col.child(
+        SettingsSection::new("Ventana flotante").child(
+            SettingsGroup::new()
+                .row(
+                    SettingsRow::new("Mostrarla al salir de Folio mientras grabo")
+                        .description("Se abre sola, plegada, cuando Folio pierde el foco. Si no, solo queda la barra de la franja de pestañas.")
+                        .control(Switch::new("mt-blur", p.popup_on_blur).on_change(edit(cx, |p, v: bool| p.popup_on_blur = v))),
+                )
+                .row(
+                    SettingsRow::new("Empezar plegada")
+                        .description("Como una píldora con el tiempo y el nivel.")
+                        .control(Switch::new("mt-collapsed", p.popup_collapsed).on_change(edit(cx, |p, v: bool| p.popup_collapsed = v))),
+                )
+                .row(
+                    SettingsRow::new("Siempre encima de otras ventanas")
+                        .description("Se aplica la próxima vez que se abra la ventana.")
+                        .control(Switch::new("mt-top", p.popup_on_top).on_change(edit(cx, |p, v: bool| p.popup_on_top = v))),
+                ),
+        ),
+    );
+    col = col.child(div().flex().items_center().gap(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint)).child("Procesamiento 100 % local en tu equipo. Nada de esto sale de aquí."));
+    col.into_any_element()
+}
+
+/// The status the pane shows: the engine of this run (none, or the debug fake).
+pub fn current_status() -> EngineStatus {
+    let mut e: Box<dyn MeetingEngine> = crate::engine::engine_for_run();
+    let _ = NoEngine;
+    e.status()
+}

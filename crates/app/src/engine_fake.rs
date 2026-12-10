@@ -1,0 +1,317 @@
+//! The scripted engine behind `FOLIO_FAKE_MEETING=1` (see `engine.rs`). It records nothing and never
+//! touches a device: it plays a fixed conversation on a clock, so the recording UI can be built and
+//! looked at before the real engine exists.
+//!
+//! Extra debug variables: `FOLIO_FAKE_MEETING_PROBLEM=mic|system|disk|download|nogpu` raises that
+//! problem three seconds in; `FOLIO_FAKE_MEETING_RECOVER=1` reports one unfinished recording.
+
+use std::time::Instant;
+
+use crate::engine::{EngineError, EngineEvent, EngineStatus, MeetingEngine, ModelInfo, Recoverable, StartConfig, Step};
+use crate::meeting::{BookmarkType, Segment};
+
+struct Line {
+    at_ms: i64,
+    say_ms: i64,
+    speaker: &'static str,
+    text: &'static str,
+}
+
+const SCRIPT: [Line; 8] = [
+    Line { at_ms: 1_000, say_ms: 3_000, speaker: "Hablante 1", text: "Ahora lo gordo, que es la latencia al escribir." },
+    Line { at_ms: 6_000, say_ms: 4_000, speaker: "Hablante 2", text: "En una página de diez bloques, la latencia sube a veinte milisegundos por pulsación." },
+    Line { at_ms: 12_000, say_ms: 3_000, speaker: "Tú", text: "Luis, ¿puedes medirlo con un banco de pruebas reproducible?" },
+    Line { at_ms: 17_000, say_ms: 3_000, speaker: "Hablante 1", text: "Sí, lo dejo en un script para que cualquiera pueda repetirlo." },
+    Line { at_ms: 22_000, say_ms: 4_000, speaker: "Hablante 2", text: "Sospecho de la reordenación del índice de enlaces." },
+    Line { at_ms: 28_000, say_ms: 3_000, speaker: "Hablante 1", text: "Si es eso, se arregla con un cálculo incremental." },
+    Line { at_ms: 33_000, say_ms: 4_000, speaker: "Tú", text: "Antes de decidir nada, probamos el asa y el cálculo incremental con diez mil bloques." },
+    Line { at_ms: 40_000, say_ms: 3_000, speaker: "Hablante 2", text: "Me parece sensato. Lo dejo escrito en el documento del plan." },
+];
+
+/// How long each processing step takes (ms of engine time).
+const TRANSCRIBE_MS: i64 = 1_800;
+const SPEAKERS_MS: i64 = 1_400;
+
+pub struct FakeEngine {
+    speed: f64,
+    t0: Instant,
+    manual: Option<i64>,
+    /// Recording time banked before the running stretch.
+    banked: i64,
+    /// Engine wall time at which the running stretch began.
+    run_from: i64,
+    running: bool,
+    stopped_at: Option<i64>,
+    settled: usize,
+    partial_words: usize,
+    process_from: Option<i64>,
+    finished: bool,
+    problem: Option<EngineError>,
+    problem_sent: bool,
+    recover_demo: bool,
+    tick: u64,
+}
+
+impl FakeEngine {
+    /// `speed` multiplies the script's clock (2.0: twice as fast).
+    pub fn new(speed: f64) -> Self {
+        let problem = match std::env::var("FOLIO_FAKE_MEETING_PROBLEM").as_deref() {
+            Ok("mic") => Some(EngineError::MicPermission),
+            Ok("system") => Some(EngineError::SystemAudioUnavailable),
+            Ok("disk") => Some(EngineError::DiskLow { free_mb: 1800, minutes_left: 120 }),
+            Ok("download") => Some(EngineError::ModelDownloadFailed { percent: 63, done_mb: 525, total_mb: 834 }),
+            Ok("nogpu") => Some(EngineError::NoGpu),
+            _ => None,
+        };
+        Self {
+            speed,
+            t0: Instant::now(),
+            manual: None,
+            banked: 0,
+            run_from: 0,
+            running: false,
+            stopped_at: None,
+            settled: 0,
+            partial_words: 0,
+            process_from: None,
+            finished: false,
+            problem,
+            problem_sent: false,
+            recover_demo: std::env::var("FOLIO_FAKE_MEETING_RECOVER").as_deref() == Ok("1"),
+            tick: 0,
+        }
+    }
+
+    /// Tests: a clock moved by [`FakeEngine::advance`].
+    pub fn manual() -> Self {
+        let mut e = Self::new(1.0);
+        e.problem = None;
+        e.recover_demo = false;
+        e.manual = Some(0);
+        e
+    }
+
+    pub fn advance(&mut self, ms: i64) {
+        if let Some(m) = &mut self.manual {
+            *m += ms;
+        }
+    }
+
+    fn wall(&self) -> i64 {
+        match self.manual {
+            Some(m) => m,
+            None => (self.t0.elapsed().as_millis() as f64 * self.speed) as i64,
+        }
+    }
+}
+
+impl MeetingEngine for FakeEngine {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+
+    fn status(&mut self) -> EngineStatus {
+        let mut problems = Vec::new();
+        if let Some(p) = &self.problem
+            && matches!(p, EngineError::MicPermission | EngineError::SystemAudioUnavailable | EngineError::NoGpu | EngineError::ModelDownloadFailed { .. })
+        {
+            problems.push(p.clone());
+        }
+        EngineStatus {
+            installed: true,
+            mic_devices: vec!["Micrófono de prueba (simulado)".into()],
+            system_devices: vec!["Altavoces de prueba (simulado)".into()],
+            model: Some(ModelInfo { name: "Whisper de prueba".into(), size_mb: 834, ready: true, uses_gpu: true }),
+            hardware: Some("Motor simulado: no hay dispositivo real".into()),
+            problems,
+        }
+    }
+
+    fn start(&mut self, _cfg: &StartConfig) -> Result<(), EngineError> {
+        if let Some(p @ EngineError::MicPermission) = &self.problem {
+            return Err(p.clone());
+        }
+        self.banked = 0;
+        self.run_from = self.wall();
+        self.running = true;
+        self.stopped_at = None;
+        self.settled = 0;
+        self.partial_words = 0;
+        self.process_from = None;
+        self.finished = false;
+        self.problem_sent = false;
+        Ok(())
+    }
+
+    fn pause(&mut self) {
+        if self.running {
+            self.banked += self.wall() - self.run_from;
+            self.running = false;
+        }
+    }
+
+    fn resume(&mut self) {
+        if !self.running && self.stopped_at.is_none() {
+            self.run_from = self.wall();
+            self.running = true;
+        }
+    }
+
+    fn bookmark(&mut self, _kind: BookmarkType) {}
+
+    fn stop(&mut self) {
+        if self.stopped_at.is_none() {
+            let t = self.elapsed_ms();
+            self.stopped_at = Some(t);
+            self.running = false;
+            self.process_from = Some(self.wall());
+        }
+    }
+
+    fn elapsed_ms(&self) -> i64 {
+        if let Some(t) = self.stopped_at {
+            return t;
+        }
+        if self.running { self.banked + self.wall() - self.run_from } else { self.banked }
+    }
+
+    fn poll(&mut self) -> Vec<EngineEvent> {
+        let mut out = Vec::new();
+        if let Some(p0) = self.process_from {
+            if self.finished {
+                return out;
+            }
+            let d = self.wall() - p0;
+            if d < TRANSCRIBE_MS {
+                let f = d as f32 / TRANSCRIBE_MS as f32;
+                let total = SCRIPT.len();
+                out.push(EngineEvent::Progress { step: Step::Transcribe, fraction: Some(f), detail: format!("{} de {} fragmentos", (f * total as f32) as usize, total) });
+            } else if d < TRANSCRIBE_MS + SPEAKERS_MS {
+                let f = (d - TRANSCRIBE_MS) as f32 / SPEAKERS_MS as f32;
+                out.push(EngineEvent::Progress { step: Step::Speakers, fraction: Some(f), detail: "3 hablantes detectados".into() });
+            } else {
+                self.finished = true;
+                let segments = SCRIPT
+                    .iter()
+                    .map(|l| Segment { start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() })
+                    .collect();
+                out.push(EngineEvent::Finished { segments, audio: None, duration_ms: self.elapsed_ms() });
+            }
+            return out;
+        }
+        if !self.running {
+            return out;
+        }
+        let t = self.elapsed_ms();
+        self.tick += 1;
+        let k = self.tick as f32;
+        out.push(EngineEvent::Level { mic: 0.35 + 0.55 * (k * 0.9).sin().abs(), system: 0.2 + 0.5 * (k * 0.47).cos().abs() });
+        if let Some(p) = self.problem.clone()
+            && !self.problem_sent
+            && t >= 3_000
+            && matches!(p, EngineError::SystemAudioUnavailable | EngineError::DiskLow { .. })
+        {
+            self.problem_sent = true;
+            out.push(EngineEvent::Problem(p));
+        }
+        while self.settled < SCRIPT.len() {
+            let l = &SCRIPT[self.settled];
+            if t < l.at_ms {
+                break;
+            }
+            let words: Vec<&str> = l.text.split_whitespace().collect();
+            let shown = (((t - l.at_ms) as f32 / l.say_ms as f32) * words.len() as f32) as usize;
+            if t >= l.at_ms + l.say_ms {
+                out.push(EngineEvent::Final(Segment { start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() }));
+                self.settled += 1;
+                self.partial_words = 0;
+            } else {
+                if shown != self.partial_words && shown > 0 {
+                    self.partial_words = shown;
+                    out.push(EngineEvent::Partial { speaker: l.speaker.into(), text: words[..shown.min(words.len())].join(" ") });
+                }
+                break;
+            }
+        }
+        out
+    }
+
+    fn recoverable(&mut self) -> Vec<Recoverable> {
+        if self.recover_demo {
+            vec![Recoverable { session_id: "fake-1".into(), title: "Retrospectiva del sprint 13".into(), kept_ms: 22 * 60_000 + 14_000 }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn recover(&mut self, _session_id: &str) -> Result<(), EngineError> {
+        self.recover_demo = false;
+        self.banked = 22 * 60_000;
+        self.stopped_at = Some(self.banked);
+        self.process_from = Some(self.wall());
+        self.finished = false;
+        Ok(())
+    }
+
+    fn discard(&mut self, _session_id: &str) {
+        self.recover_demo = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> StartConfig {
+        StartConfig { title: "t".into(), language: None, mic: true, system: true, live_transcript: true }
+    }
+
+    #[test]
+    fn partial_settles_into_a_final_and_pause_stops_the_clock() {
+        let mut e = FakeEngine::manual();
+        e.start(&cfg()).unwrap();
+        e.advance(2_500);
+        let ev = e.poll();
+        assert!(ev.iter().any(|x| matches!(x, EngineEvent::Partial { speaker, .. } if speaker == "Hablante 1")));
+        e.pause();
+        e.advance(60_000);
+        assert_eq!(e.elapsed_ms(), 2_500, "paused time does not count");
+        assert!(e.poll().is_empty());
+        e.resume();
+        e.advance(1_600);
+        let ev = e.poll();
+        assert!(ev.iter().any(|x| matches!(x, EngineEvent::Final(s) if s.start_ms == Some(1_000))));
+    }
+
+    #[test]
+    fn stop_runs_the_steps_in_order_then_finishes_once() {
+        let mut e = FakeEngine::manual();
+        e.start(&cfg()).unwrap();
+        e.advance(45_000);
+        e.poll();
+        e.stop();
+        e.advance(500);
+        assert!(matches!(e.poll()[0], EngineEvent::Progress { step: Step::Transcribe, .. }));
+        e.advance(2_000);
+        assert!(matches!(e.poll()[0], EngineEvent::Progress { step: Step::Speakers, .. }));
+        e.advance(2_000);
+        match &e.poll()[0] {
+            EngineEvent::Finished { segments, duration_ms, .. } => {
+                assert_eq!(segments.len(), 8);
+                assert_eq!(*duration_ms, 45_000);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(e.poll().is_empty());
+    }
+
+    #[test]
+    fn the_real_run_never_gets_the_fake_without_the_variable() {
+        // Not set in the test environment unless someone exports it: the default engine is the honest one.
+        if std::env::var("FOLIO_FAKE_MEETING").is_err() {
+            assert_eq!(crate::engine::engine_for_run().name(), "none");
+            assert!(!crate::engine::NoEngine.status().installed);
+            assert_eq!(crate::engine::NoEngine.start(&cfg()), Err(EngineError::NotInstalled));
+        }
+    }
+}

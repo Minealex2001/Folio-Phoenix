@@ -62,6 +62,7 @@ impl FolioApp {
                 0 => Some(MainView::Home),
                 1 => Some(MainView::Page),
                 2 => Some(MainView::Tasks),
+                4 => Some(MainView::Meetings),
                 _ => None,
             };
             let Some(target) = target else { return item.disabled(true).tooltip("Próximamente") };
@@ -75,6 +76,7 @@ impl FolioApp {
                         window.focus(&focus, cx);
                     }
                 }));
+            let item = if target == MainView::Meetings { item.dot(self.meet.busy()) } else { item };
             match self.screens.open_tasks {
                 Some(n) if target == MainView::Tasks && n > 0 => item.counter(n.to_string()),
                 _ => item,
@@ -218,7 +220,7 @@ impl FolioApp {
             strip = strip.tab(
                 Tab::new(eid, title)
                     .icon(IconName::FileText)
-                    .active(active == Some(i) && matches!(self.screens.main, MainView::Page | MainView::Preview))
+                    .active(active == Some(i) && matches!(self.screens.main, MainView::Page | MainView::Preview | MainView::Meeting))
                     .max_width(t.sidebar_width)
                     .on_click(cx.listener(move |this, _, _, cx| this.switch_tab(i, cx)))
                     .on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
@@ -237,6 +239,18 @@ impl FolioApp {
                     .max_width(t.sidebar_width)
                     .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
             );
+        }
+        if self.screens.main == MainView::Meetings {
+            strip = strip.tab(
+                Tab::new("tab-meetings", "Reuniones")
+                    .icon(IconName::Video)
+                    .active(true)
+                    .max_width(t.sidebar_width)
+                    .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
+            );
+        }
+        if let Some(bar) = self.meet_bar(cx) {
+            strip = strip.trailing(bar);
         }
         strip
             .on_new_tab(cx.listener(|this, _, _, cx| this.new_page(None, Dest::NewTab, cx)))
@@ -634,6 +648,8 @@ impl Render for FolioApp {
             }))
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.cycle_tab(-1, cx)))
+            .on_action(cx.listener(|this, _: &crate::meeting_card::OpenMeeting, _, cx| this.meet_open_current(cx)))
+            .on_action(cx.listener(|this, _: &crate::meetings_glue::AddMeetingBookmark, _, cx| this.meet_live_cmd(crate::meeting_page::LiveCmd::Bookmark(crate::meeting::BookmarkType::Important), cx)))
             .on_action(cx.listener(|this, a: &crate::lock::LockNow, _, cx| this.lock_action(a, cx)))
             .on_action(cx.listener(|this, a: &crate::lock::OpenSettings, _, cx| this.settings_action(a, cx)))
             // Any input counts as activity for the auto-lock timer.
@@ -668,6 +684,10 @@ impl Render for FolioApp {
             root = root.child(toasts);
         }
         self.register_window_hooks(window, cx);
+        self.meet_window_hooks(window, cx);
+        for overlay in self.meet_overlays(cx) {
+            root = root.child(overlay);
+        }
         for overlay in self.security_overlays() {
             root = root.child(overlay);
         }

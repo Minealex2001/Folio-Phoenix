@@ -39,6 +39,10 @@ pub enum MainView {
     Graph,
     /// Read-only preview of a page version, with the page's tab and the right panel kept.
     Preview,
+    /// The meetings hub (`meetings_hub.rs`).
+    Meetings,
+    /// A meeting's own page (`meeting_page.rs`), with the page's tab kept.
+    Meeting,
 }
 
 pub struct Screens {
@@ -72,6 +76,7 @@ impl Screens {
             Ok("home") => Some(MainView::Home),
             Ok("tasks") => Some(MainView::Tasks),
             Ok("graph") => Some(MainView::Graph),
+            Ok("meetings") => Some(MainView::Meetings),
             _ => None,
         };
         let subs = vec![
@@ -126,6 +131,9 @@ impl FolioApp {
         if view == MainView::Graph {
             self.open_graph_view(cx);
         }
+        if view == MainView::Meetings {
+            self.meet_load(cx);
+        }
         if matches!(view, MainView::Home | MainView::Tasks) {
             self.refresh_screens(Duration::ZERO, cx);
         }
@@ -154,6 +162,17 @@ impl FolioApp {
             MainView::Trash => (self.trash_view.clone()?.into_any_element(), "trash"),
             MainView::Graph => (self.screens.graph.clone()?.into_any_element(), "graph"),
             MainView::Preview => (self.preview.clone()?.into_any_element(), "preview"),
+            MainView::Meetings => (
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(self.meet_notices(cx).into_iter().map(|n| div().w_full().px(t.space_6).pt(t.space_3).child(n)))
+                    .child(div().flex_1().min_h_0().child(self.meet.hub.clone()))
+                    .into_any_element(),
+                "meetings",
+            ),
+            MainView::Meeting => (self.meet.page.clone().into_any_element(), "meeting"),
         };
         // Screen switch: a short fade and rise; it replays on every change of screen.
         Some(

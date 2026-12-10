@@ -299,6 +299,7 @@ pub struct NavItem {
     icon: IconName,
     label: SharedString,
     counter: Option<SharedString>,
+    dot: bool,
     selected: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
@@ -308,11 +309,16 @@ pub struct NavItem {
 impl NavItem {
     /// Navigation row with an icon and a label.
     pub fn new(id: impl Into<ElementId>, icon: IconName, label: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), icon, label: label.into(), counter: None, selected: false, disabled: false, tooltip: None, on_click: None }
+        Self { id: id.into(), icon, label: label.into(), counter: None, dot: false, selected: false, disabled: false, tooltip: None, on_click: None }
     }
     /// Show a small counter on the right.
     pub fn counter(mut self, counter: impl Into<SharedString>) -> Self {
         self.counter = Some(counter.into());
+        self
+    }
+    /// Show a pulsing recording dot on the right (something is recording).
+    pub fn dot(mut self, dot: bool) -> Self {
+        self.dot = dot;
         self
     }
     /// Mark this row as the current destination.
@@ -362,6 +368,7 @@ impl RenderOnce for NavItem {
             .child(Icon::new(self.icon).size(t.icon_md).color(icon))
             .child(div().flex_1().min_w_0().truncate().child(self.label))
             .when_some(self.counter, |d, c| d.child(Counter::new(c)))
+            .when(self.dot, |d| d.child(crate::primitives::StatusDot::new(crate::primitives::Tone::Danger).pulsing(true)))
             .when_some(self.tooltip, |d, text| d.tooltip(crate::primitives::Tooltip::text(text)));
         tween_bool(el, fill_id, t, selected, t.motion_base, 0., move |d, v| {
             d.bg(blend(clear(fill), fill, v)).text_color(blend(quiet, strong, v))

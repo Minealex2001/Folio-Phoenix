@@ -73,6 +73,7 @@ pub fn bind_keys(cx: &mut App) {
     crate::lock::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("ctrl-n", NewPage, Some(ROOT_CONTEXT)),
+        KeyBinding::new("ctrl-shift-b", crate::meetings_glue::AddMeetingBookmark, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-k", OpenSearch, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-p", OpenSearch, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-w", CloseTab, Some(ROOT_CONTEXT)),
@@ -162,6 +163,8 @@ pub struct FolioApp {
     pub(crate) page: Entity<PageView>,
     /// Home and Tasks screens and what the main area shows (see `screens.rs`).
     pub(crate) screens: Screens,
+    /// Meetings: hub, meeting page, recording session and floating window (`meetings_glue.rs`).
+    pub(crate) meet: crate::meetings_glue::Meet,
     pub(crate) db: Option<PathBuf>,
     pub(crate) history: Entity<HistoryPanel>,
     /// The "Enlaces" tab of the right panel (see `links_view.rs`).
@@ -351,8 +354,11 @@ impl FolioApp {
             });
         let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
         let screens = Screens::new(cx);
+        crate::meeting_prefs::init(settings_dir.clone(), cx);
+        let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let mut this = Self {
             screens,
+            meet,
             page,
             history,
             links,
@@ -600,6 +606,7 @@ impl FolioApp {
         self.tabs.clear();
         self.notebook_id = None;
         self.screens_reset(cx);
+        self.meet_reset(cx);
         self.page.update(cx, |p, cx| {
             p.set_writer(None);
             p.set_loading("".into(), None, None, cx);

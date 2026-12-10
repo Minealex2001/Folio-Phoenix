@@ -1,0 +1,1148 @@
+//! The meeting page: the finished meeting as the "Cuando termina" frame of the approved mockup (summary,
+//! decisions, actions, bookmarks on the left; the transcript with search, speakers and the meeting map on
+//! the right; a playback bar) and, while recording, the live frame (the page's notes on the left, the live
+//! transcript on the right) and the processing view. It only shows data; `meetings_glue.rs` carries out the
+//! events. Everything Quill would write shows an honest "not available yet" state.
+
+use std::time::{Duration, Instant};
+
+use folio_core::Block;
+use folio_ui::motion::{Edge, slide_in};
+use folio_ui::prelude::*;
+use folio_ui::{mix, tokens};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Render, SharedString, Styled,
+    Subscription, Window, div, list, prelude::*, px,
+};
+
+use crate::clock::Clock;
+use crate::field::{FieldEvent, TextField};
+use crate::meeting::{
+    self, Bookmark, BookmarkType, Hit, Meeting, Segment, clock as fmt_clock, export_markdown, fingerprint, length_label, search_transcript, speaker_shares,
+};
+use crate::meeting_live::{Live, Phase};
+use crate::meetings_ui::{highlighted, level_bars, minute_link, speaker_chip, speaker_colors};
+use crate::page::PageView;
+
+/// Controls of the recording in progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveCmd {
+    Pause,
+    Resume,
+    Stop,
+    Bookmark(BookmarkType),
+}
+
+pub enum MeetingEvent {
+    /// Back to the hub.
+    Back,
+    /// The block changed (renamed speaker, action meta, ...): write it.
+    Save(Block),
+    /// Make action `index` a task block.
+    CreateTask(usize),
+    /// Make every action without a task a task block.
+    CreateAllTasks,
+    Export { name: String, markdown: String },
+    CopyText(String),
+    Live(LiveCmd),
+    /// Open the page in the editor (to write notes).
+    OpenNotes,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Pop {
+    None,
+    Export,
+    Speaker(String),
+    Due(usize),
+    Assignee(usize),
+    BookmarkKind,
+}
+
+enum Row {
+    Seg(usize),
+    Mark(usize),
+}
+
+pub struct MeetingPage {
+    page_id: String,
+    page_title: String,
+    block: Option<Block>,
+    meeting: Option<Meeting>,
+    clock: Clock,
+    live: Option<Live>,
+    editor: Option<Entity<PageView>>,
+    search: Entity<TextField>,
+    rename: Entity<TextField>,
+    query: String,
+    hits: Vec<Hit>,
+    hit_ix: usize,
+    list: ListState,
+    rows: Vec<Row>,
+    selected: Option<usize>,
+    pop: Pop,
+    notice: Option<(SharedString, Instant)>,
+    scroll: gpui::ScrollHandle,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<MeetingEvent> for MeetingPage {}
+
+impl MeetingPage {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextField::plain("meeting-search", "Buscar en la transcripción", cx).icon(IconName::Search).max_chars(120));
+        let rename = cx.new(|cx| TextField::plain("meeting-rename", "Nuevo nombre", cx).max_chars(30));
+        let s1 = cx.subscribe(&search, |this, f, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Changed => {
+                this.query = f.read(cx).value().to_string();
+                this.refresh_hits(cx);
+            }
+            FieldEvent::Submit => this.step_hit(1, cx),
+            _ => {}
+        });
+        let s2 = cx.subscribe(&rename, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit => this.apply_rename(cx),
+            FieldEvent::Escape => {
+                this.pop = Pop::None;
+                cx.notify();
+            }
+            _ => {}
+        });
+        Self {
+            page_id: String::new(),
+            page_title: String::new(),
+            block: None,
+            meeting: None,
+            clock: Clock::now(),
+            live: None,
+            editor: None,
+            search,
+            rename,
+            query: String::new(),
+            hits: Vec::new(),
+            hit_ix: 0,
+            list: ListState::new(0, ListAlignment::Top, px(600.)),
+            rows: Vec::new(),
+            selected: None,
+            pop: Pop::None,
+            notice: None,
+            scroll: gpui::ScrollHandle::new(),
+            _subs: vec![s1, s2],
+        }
+    }
+
+    pub fn page_id(&self) -> &str {
+        &self.page_id
+    }
+
+    pub fn block(&self) -> Option<&Block> {
+        self.block.as_ref()
+    }
+
+    pub fn has_live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Show this meeting (the stored block) of `page_id`.
+    pub fn set_meeting(&mut self, page_id: &str, page_title: &str, block: Block, clock: Clock, cx: &mut Context<Self>) {
+        if self.page_id != page_id {
+            self.query.clear();
+            self.search.update(cx, |f, cx| f.clear(cx));
+            self.selected = None;
+            self.pop = Pop::None;
+        }
+        self.page_id = page_id.to_string();
+        self.page_title = page_title.to_string();
+        self.meeting = Meeting::from_block(&block);
+        self.block = Some(block);
+        self.clock = clock;
+        self.rebuild_rows();
+        self.refresh_hits(cx);
+    }
+
+    /// The block after tasks were made from its actions (shown at once; the write goes separately).
+    pub fn set_block_after_tasks(&mut self, b: Block, cx: &mut Context<Self>) {
+        self.meeting = Meeting::from_block(&b);
+        self.block = Some(b);
+        cx.notify();
+    }
+
+    /// Forget the shown meeting (another one is loading).
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.page_id.clear();
+        self.block = None;
+        self.meeting = None;
+        self.live = None;
+        self.rebuild_rows();
+        cx.notify();
+    }
+
+    pub fn set_editor(&mut self, e: Entity<PageView>) {
+        self.editor = Some(e);
+    }
+
+    pub fn set_live(&mut self, live: Option<Live>, cx: &mut Context<Self>) {
+        let was = self.live.as_ref().map(|l| l.segments.len());
+        let changed_rows = was != live.as_ref().map(|l| l.segments.len());
+        self.live = live;
+        if changed_rows {
+            self.rebuild_rows();
+            self.list.scroll_to(gpui::ListOffset { item_ix: self.rows.len(), offset_in_item: px(0.) });
+        }
+        cx.notify();
+    }
+
+    /// Jump to a turn (from a search hit of the hub).
+    pub fn focus_segment(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.selected = Some(i);
+        if let Some(r) = self.rows.iter().position(|r| matches!(r, Row::Seg(s) if *s == i)) {
+            self.list.scroll_to_reveal_item(r);
+        }
+        cx.notify();
+    }
+
+    /// Put the hub's search text into the transcript search.
+    pub fn set_query(&mut self, q: &str, cx: &mut Context<Self>) {
+        self.search.update(cx, |f, cx| f.set_value(q, cx));
+        self.query = q.to_string();
+        self.refresh_hits(cx);
+    }
+
+    fn segments(&self) -> &[Segment] {
+        match (&self.live, &self.meeting) {
+            (Some(l), _) if l.is_active() || self.meeting.as_ref().is_none_or(|m| m.segments.is_empty()) => &l.segments,
+            (_, Some(m)) => &m.segments,
+            _ => &[],
+        }
+    }
+
+    fn bookmarks(&self) -> Vec<Bookmark> {
+        match (&self.live, &self.meeting) {
+            (Some(l), _) if l.is_active() => l.bookmarks.clone(),
+            (_, Some(m)) => m.bookmarks.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn rebuild_rows(&mut self) {
+        let segs = self.segments().to_vec();
+        let marks = self.bookmarks();
+        let mut rows = Vec::new();
+        let mut mi = 0;
+        for (i, s) in segs.iter().enumerate() {
+            // Bookmarks sit before the first turn that starts after them (only when turns have minutes).
+            while let (Some(b), Some(t)) = (marks.get(mi), s.start_ms) {
+                if b.at_ms <= t {
+                    rows.push(Row::Mark(mi));
+                    mi += 1;
+                } else {
+                    break;
+                }
+            }
+            rows.push(Row::Seg(i));
+        }
+        if segs.iter().any(|s| s.start_ms.is_some()) {
+            rows.extend((mi..marks.len()).map(Row::Mark));
+        }
+        self.list.reset(rows.len());
+        self.rows = rows;
+    }
+
+    fn refresh_hits(&mut self, cx: &mut Context<Self>) {
+        self.hits = search_transcript(self.segments(), &self.query);
+        self.hit_ix = 0;
+        if let Some(h) = self.hits.first() {
+            let seg = h.segment;
+            self.focus_segment(seg, cx);
+        }
+        cx.notify();
+    }
+
+    fn step_hit(&mut self, d: i32, cx: &mut Context<Self>) {
+        if self.hits.is_empty() {
+            return;
+        }
+        self.hit_ix = (self.hit_ix as i32 + d).rem_euclid(self.hits.len() as i32) as usize;
+        let seg = self.hits[self.hit_ix].segment;
+        self.focus_segment(seg, cx);
+    }
+
+    fn notify_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.notice = Some((text.to_string().into(), Instant::now() + Duration::from_secs(3)));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(3100)).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
+    fn apply_rename(&mut self, cx: &mut Context<Self>) {
+        let Pop::Speaker(old) = self.pop.clone() else { return };
+        let new = self.rename.read(cx).value().trim().to_string();
+        self.rename_to(&old, &new, cx);
+    }
+
+    fn rename_to(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
+        let Some(mut b) = self.block.clone() else { return };
+        if meeting::rename_speaker(&mut b, old, new) {
+            self.pop = Pop::None;
+            self.set_block_and_save(b, cx);
+        } else {
+            self.rename.update(cx, |f, cx| f.fail(cx));
+        }
+    }
+
+    fn set_block_and_save(&mut self, b: Block, cx: &mut Context<Self>) {
+        self.meeting = Meeting::from_block(&b);
+        self.block = Some(b.clone());
+        self.rebuild_rows();
+        self.refresh_hits(cx);
+        cx.emit(MeetingEvent::Save(b));
+    }
+
+    fn set_action_meta(&mut self, i: usize, assignee: Option<String>, due: Option<String>, cx: &mut Context<Self>) {
+        let Some(mut b) = self.block.clone() else { return };
+        let (a, d) = {
+            let m = self.meeting.as_ref();
+            let it = m.and_then(|m| m.summary.actions.get(i));
+            (it.and_then(|x| x.assignee.clone()), it.and_then(|x| x.due.clone()))
+        };
+        let assignee = assignee.or(a);
+        let due = due.or(d);
+        if meeting::set_action_meta(&mut b, i, assignee.as_deref(), due.as_deref()) {
+            self.pop = Pop::None;
+            self.set_block_and_save(b, cx);
+        }
+    }
+
+    fn clear_action_meta(&mut self, i: usize, what: &str, cx: &mut Context<Self>) {
+        let Some(mut b) = self.block.clone() else { return };
+        let it = self.meeting.as_ref().and_then(|m| m.summary.actions.get(i)).cloned();
+        let Some(it) = it else { return };
+        let (a, d) = if what == "due" { (it.assignee, None) } else { (None, it.due) };
+        if meeting::set_action_meta(&mut b, i, a.as_deref(), d.as_deref()) {
+            self.pop = Pop::None;
+            self.set_block_and_save(b, cx);
+        }
+    }
+
+    fn title(&self) -> String {
+        self.meeting
+            .as_ref()
+            .and_then(|m| m.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| if self.page_title.trim().is_empty() { "Reunión sin título".into() } else { self.page_title.clone() })
+    }
+
+    // ------------------------------------------------------------------ pieces
+
+    fn popover(&self, t: &folio_ui::Tokens, id: &'static str, w: f32) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .absolute()
+            .top(px(30.))
+            .left_0()
+            .occlude()
+            .w(px(w))
+            .flex()
+            .flex_col()
+            .p(t.space_1)
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface_raised)
+            .shadow_lg()
+            // A real press must not close it before the release (see page_ext.rs).
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+    }
+
+    fn menu_item(&self, t: &folio_ui::Tokens, id: SharedString, label: &str, icon: Option<IconName>, on: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
+        let hover = t.surface_hover;
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .px(t.space_2)
+            .py(t.space_1_5)
+            .rounded(t.radius_sm)
+            .text_size(t.text_sm)
+            .text_color(t.text)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .children(icon.map(|i| Icon::new(i).size(t.icon_sm).color(t.text_muted)))
+            .child(SharedString::from(label.to_string()))
+            .on_click(cx.listener(move |this, _, _, cx| on(this, cx)))
+            .into_any_element()
+    }
+
+    fn section_title(&self, t: &folio_ui::Tokens, title: &str, count: Option<usize>, right: Option<AnyElement>) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pt(t.space_6)
+            .pb(t.space_2)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    .child(div().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child(SharedString::from(title.to_string())))
+                    .children(count.map(|n| Counter::new(n.to_string()))),
+            )
+            .children(right)
+            .into_any_element()
+    }
+
+    fn card(&self, t: &folio_ui::Tokens) -> gpui::Div {
+        div().w_full().flex().flex_col().gap(t.space_2).p(t.space_4).rounded(t.radius_lg).border_1().border_color(t.border).bg(t.surface)
+    }
+
+    fn unavailable(&self, t: &folio_ui::Tokens, what: &'static str) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .text_size(t.text_sm)
+            .text_color(t.text_faint)
+            .child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint))
+            .child(what)
+            .into_any_element()
+    }
+
+    fn summary_sections(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(m) = self.meeting.clone() else { return Vec::new() };
+        let mut out: Vec<AnyElement> = Vec::new();
+        let seg_for = |ms: Option<i64>| ms;
+        // Summary
+        let sm = &m.summary;
+        let regenerate = Button::new("sum-regen", "Regenerar").ghost().sm().icon(IconName::RefreshCw).disabled(true).tooltip("Quill todavía no está disponible");
+        out.push(self.section_title(t, "Resumen", None, Some(regenerate.into_any_element())));
+        if sm.narrative.is_empty() && sm.key_points.is_empty() {
+            out.push(
+                self.card(t)
+                    .child(div().text_color(t.text_secondary).child("Esta reunión no tiene resumen."))
+                    .child(self.unavailable(t, "El resumen lo escribe Quill, que todavía no está disponible en esta versión."))
+                    .into_any_element(),
+            );
+        } else {
+            let mut c = self.card(t);
+            if !sm.narrative.is_empty() {
+                c = c.child(div().font_family(t.serif.clone()).text_size(t.text_xl).line_height(t.text_xl * 1.5).text_color(t.text_strong).child(SharedString::from(sm.narrative.clone())));
+            }
+            for k in &sm.key_points {
+                c = c.child(
+                    div()
+                        .flex()
+                        .gap(t.space_2)
+                        .text_color(t.text_secondary)
+                        .child(div().text_color(t.text_faint).child("•"))
+                        .child(div().flex_1().min_w_0().child(SharedString::from(k.clone()))),
+                );
+            }
+            out.push(c.into_any_element());
+        }
+        // Decisions
+        if !sm.decisions.is_empty() {
+            out.push(self.section_title(t, "Decisiones", Some(sm.decisions.len()), None));
+            let mut c = div().flex().flex_col().gap(t.space_2);
+            for (i, d) in sm.decisions.iter().enumerate() {
+                let at = seg_for(d.at_ms);
+                c = c.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(t.space_3)
+                        .child(Icon::new(IconName::Check).size(t.icon_sm).color(t.accent))
+                        .child(div().flex_1().text_size(t.text_body).text_color(t.text).child(SharedString::from(d.text.clone())))
+                        .children(at.map(|ms| self.minute(t, format!("dec-{i}"), ms, cx))),
+                );
+            }
+            out.push(c.into_any_element());
+        }
+        // Actions
+        out.push(self.section_title(
+            t,
+            "Acciones",
+            Some(sm.actions.len()),
+            (m.open_actions() > 0).then(|| {
+                Button::new("make-all", SharedString::from(format!("Crear las {} tareas", m.open_actions())))
+                    .outline()
+                    .sm()
+                    .icon(IconName::ListChecks)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::CreateAllTasks)))
+                    .into_any_element()
+            }),
+        ));
+        if sm.actions.is_empty() {
+            out.push(div().text_size(t.text_sm).text_color(t.text_faint).child("No hay acciones en esta reunión.").into_any_element());
+        }
+        for (i, a) in sm.actions.iter().enumerate() {
+            out.push(self.action_card(t, i, a, &m, cx));
+        }
+        // Bookmarks
+        if !m.bookmarks.is_empty() {
+            out.push(self.section_title(t, "Marcadores", Some(m.bookmarks.len()), None));
+            let mut c = div().flex().flex_col().gap(t.space_1);
+            for (i, b) in m.bookmarks.iter().enumerate() {
+                c = c.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space_3)
+                        .child(self.minute(t, format!("bm-{i}"), b.at_ms, cx))
+                        .child(Chip::new(b.kind.label()).icon(IconName::Pin))
+                        .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(SharedString::from(b.label.clone()))),
+                );
+            }
+            out.push(c.into_any_element());
+        }
+        out
+    }
+
+    /// A minute link: it selects the first turn at or after that minute, when the transcript has minutes.
+    fn minute(&self, t: &folio_ui::Tokens, id: String, ms: i64, cx: &mut Context<Self>) -> AnyElement {
+        let target = self.segments().iter().position(|s| s.start_ms.is_some_and(|x| x >= ms)).or_else(|| (!self.segments().is_empty() && self.segments().iter().any(|s| s.start_ms.is_some())).then(|| self.segments().len() - 1));
+        minute_link(
+            t,
+            SharedString::from(id),
+            ms,
+            target.map(|i| Box::new(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.focus_segment(i, cx))) as Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>),
+        )
+    }
+
+    fn action_card(&self, t: &folio_ui::Tokens, i: usize, a: &meeting::ActionItem, m: &Meeting, cx: &mut Context<Self>) -> AnyElement {
+        let today = self.clock.today();
+        let due_label = a.due.as_deref().map(|d| crate::clock::due_label(d, today));
+        let colors = speaker_colors(t, &m.speakers());
+        let chip = |id: String, icon: IconName, label: String, on: bool, pop: Pop, cx: &mut Context<Self>| {
+            let (bg, fg) = if on { (t.accent_soft, t.text_strong) } else { (t.chip, t.text_muted) };
+            let hover = t.surface_hover;
+            div()
+                .id(SharedString::from(id))
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .px(t.space_2_5)
+                .py(px(3.))
+                .rounded(t.radius_full)
+                .bg(bg)
+                .text_size(t.text_sm)
+                .text_color(fg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(Icon::new(icon).size(t.icon_xs).color(fg))
+                .child(SharedString::from(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.pop = if this.pop == pop { Pop::None } else { pop.clone() };
+                    cx.notify();
+                }))
+        };
+        let done = a.task_block_id.is_some();
+        let mut meta = div().flex().flex_wrap().items_center().gap(t.space_2);
+        if let Some(ms) = a.at_ms {
+            meta = meta.child(div().flex().items_center().gap(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child("Dicho a las").child(self.minute(t, format!("act-min-{i}"), ms, cx)));
+        }
+        let due_chip = div().relative().child(chip(format!("due-{i}"), IconName::Calendar, due_label.clone().unwrap_or_else(|| "Sin fecha".into()), due_label.is_some(), Pop::Due(i), cx)).children((self.pop == Pop::Due(i)).then(|| {
+            let mut p = self.popover(t, "pop-due", 190.);
+            for (k, (label, off)) in [("Hoy", 0), ("Mañana", 1), ("En una semana", 7)].into_iter().enumerate() {
+                let d = crate::task_block::iso_in(today, off);
+                p = p.child(self.menu_item(t, SharedString::from(format!("due-{i}-{k}")), label, None, move |this, cx| this.set_action_meta(i, None, Some(d.clone()), cx), cx));
+            }
+            p = p.child(self.menu_item(t, SharedString::from(format!("due-{i}-none")), "Sin fecha", None, move |this, cx| this.clear_action_meta(i, "due", cx), cx));
+            gpui::deferred(p).with_priority(2).into_any_element()
+        }));
+        let who = a.assignee.clone();
+        let who_chip = div().relative().child(chip(format!("who-{i}"), IconName::User, who.clone().unwrap_or_else(|| "Sin asignar".into()), who.is_some(), Pop::Assignee(i), cx)).children((self.pop == Pop::Assignee(i)).then(|| {
+            let mut p = self.popover(t, "pop-who", 200.);
+            let sp = m.speakers();
+            for (k, s) in sp.iter().enumerate() {
+                let (s2, color) = (s.clone(), colors[k]);
+                p = p.child(
+                    self.menu_item(t, SharedString::from(format!("who-{i}-{k}")), s, None, move |this, cx| this.set_action_meta(i, Some(s2.clone()), None, cx), cx),
+                );
+                let _ = color;
+            }
+            p = p.child(self.menu_item(t, SharedString::from(format!("who-{i}-none")), "Sin asignar", None, move |this, cx| this.clear_action_meta(i, "who", cx), cx));
+            gpui::deferred(p).with_priority(2).into_any_element()
+        }));
+        meta = meta.child(due_chip).child(who_chip);
+        let action: AnyElement = if done {
+            div().flex().items_center().gap(t.space_1_5).text_size(t.text_sm).text_color(t.accent_text).child(Icon::new(IconName::CircleCheck).size(t.icon_sm).color(t.accent)).child("Tarea creada").into_any_element()
+        } else {
+            Button::new(SharedString::from(format!("task-{i}")), "Crear tarea").primary().sm().icon(IconName::Plus).on_click(cx.listener(move |_, _, _, cx| cx.emit(MeetingEvent::CreateTask(i)))).into_any_element()
+        };
+        self.card(t)
+            .gap(t.space_2_5)
+            .child(div().text_size(t.text_body).text_color(t.text_strong).line_height(t.text_body * 1.4).child(SharedString::from(a.title.clone())))
+            .child(div().flex().items_center().justify_between().gap(t.space_3).child(meta).child(action))
+            .into_any_element()
+    }
+
+    fn header(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let m = self.meeting.as_ref();
+        let when = m.and_then(|m| m.started_at_ms).or(None).map(|ms| {
+            let day = (ms + self.clock.offset_ms).div_euclid(crate::clock::DAY_MS);
+            let (y, ..) = folio_store::queries::civil_from_days(self.clock.today());
+            let mins = (ms + self.clock.offset_ms).rem_euclid(crate::clock::DAY_MS) / 60_000;
+            format!("{} a las {:02}:{:02}", crate::clock::short_date(day, y), mins / 60, mins % 60)
+        });
+        let mut sub = Vec::new();
+        if let Some(w) = when {
+            sub.push(w);
+        }
+        if let Some(d) = m.and_then(|m| m.duration_ms) {
+            sub.push(length_label(d));
+        }
+        if m.and_then(|m| m.audio.as_ref()).is_some() {
+            sub.push("audio guardado en este equipo".into());
+        }
+        let speakers = m.map(|m| m.speakers()).unwrap_or_default();
+        let colors = speaker_colors(t, &speakers);
+        let mut props = div().flex().flex_wrap().items_center().gap(t.space_2);
+        props = props.child(Icon::new(IconName::Users).size(t.icon_sm).color(t.text_faint));
+        if speakers.is_empty() {
+            props = props.child(div().text_size(t.text_sm).text_color(t.text_faint).child("Sin hablantes todavía"));
+        }
+        for (k, s) in speakers.iter().enumerate() {
+            let name = s.clone();
+            props = props.child(
+                div().relative().child(
+                    speaker_chip(t, s, colors[k]).id(SharedString::from(format!("spk-{k}"))).cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                        this.pop = if this.pop == Pop::Speaker(name.clone()) { Pop::None } else { Pop::Speaker(name.clone()) };
+                        let n = name.clone();
+                        this.rename.update(cx, |f, cx| f.set_value(&n, cx));
+                        if this.pop != Pop::None {
+                            this.rename.update(cx, |f, cx| f.focus(window, cx));
+                        }
+                        cx.notify();
+                    })),
+                ).children((self.pop == Pop::Speaker(s.clone())).then(|| {
+                    let mut p = self.popover(t, "pop-speaker", 250.).p(t.space_2).gap(t.space_2);
+                    p = p.child(div().text_size(t.text_xs).text_color(t.text_muted).child("Renombrar hablante"));
+                    p = p.child(self.rename.clone());
+                    p = p.child(
+                        div().flex().justify_end().child(Button::new("rename-go", "Renombrar").primary().sm().on_click(cx.listener(|this, _, _, cx| this.apply_rename(cx)))),
+                    );
+                    let others: Vec<String> = speakers.iter().filter(|o| *o != s).cloned().collect();
+                    if !others.is_empty() {
+                        p = p.child(div().h(px(1.)).bg(t.border_subtle)).child(div().text_size(t.text_xs).text_color(t.text_muted).child("Fusionar con"));
+                        for (j, o) in others.into_iter().enumerate() {
+                            let (from, to) = (s.clone(), o.clone());
+                            p = p.child(self.menu_item(t, SharedString::from(format!("merge-{k}-{j}")), &o, Some(IconName::Users), move |this, cx| this.rename_to(&from, &to, cx), cx));
+                        }
+                    }
+                    gpui::deferred(p).with_priority(2).into_any_element()
+                })),
+            );
+        }
+        let md = self.meeting.as_ref().map(|m| export_markdown(&self.title(), m)).unwrap_or_default();
+        let transcript = self.segments().iter().map(|s| {
+            let t = s.start_ms.map(|t| format!("[{}] ", fmt_clock(t))).unwrap_or_default();
+            if s.speaker.is_empty() { format!("{t}{}", s.text) } else { format!("{t}{}: {}", s.speaker, s.text) }
+        }).collect::<Vec<_>>().join("\n");
+        let name = format!("{}.md", crate::attach::safe_name(&self.title()).trim_end_matches('.'));
+        let (md2, md3, name2) = (md.clone(), md.clone(), name.clone());
+        let export = div().relative().child(
+            Button::new("export", "Exportar").outline().sm().icon(IconName::Upload).trailing_icon(IconName::ChevronDown).on_click(cx.listener(|this, _, _, cx| {
+                this.pop = if this.pop == Pop::Export { Pop::None } else { Pop::Export };
+                cx.notify();
+            })),
+        ).children((self.pop == Pop::Export).then(|| {
+            gpui::deferred(self.popover(t, "pop-export", 230.)
+                .child(self.menu_item(t, "exp-save".into(), "Guardar como Markdown…", Some(IconName::FileText), move |this, cx| {
+                    this.pop = Pop::None;
+                    cx.emit(MeetingEvent::Export { name: name2.clone(), markdown: md2.clone() });
+                    cx.notify();
+                }, cx))
+                .child(self.menu_item(t, "exp-copy".into(), "Copiar como Markdown", Some(IconName::Copy), move |this, cx| {
+                    this.pop = Pop::None;
+                    cx.emit(MeetingEvent::CopyText(md3.clone()));
+                    this.notify_text("Markdown copiado", cx);
+                }, cx)))
+                .with_priority(2)
+                .into_any_element()
+        }));
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_3)
+            .child(
+                div().flex().items_center().gap(t.space_1_5).text_size(t.text_meta).text_color(t.text_muted)
+                    .child(div().id("crumb-hub").cursor_pointer().hover({let c = t.text_strong; move |s| s.text_color(c)}).on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::Back))).child("Reuniones"))
+                    .child(Icon::new(IconName::ChevronRight).size(t.icon_xs).color(t.text_faint))
+                    .child(SharedString::from(self.title())),
+            )
+            .child(div().font_family(t.serif.clone()).text_size(t.text_title).line_height(t.text_title * t.line_tight).text_color(t.text_strong).child(SharedString::from(self.title())))
+            .child(div().text_size(t.text_xl).text_color(t.text_muted).child(SharedString::from(if sub.is_empty() { "Reunión".to_string() } else { sub.join(" · ") })))
+            .child(props)
+            .child(
+                div().flex().items_center().gap(t.space_2).child(export).child(
+                    Button::new("copy-tr", "Copiar transcripción").ghost().sm().icon(IconName::Copy).disabled(transcript.is_empty()).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.emit(MeetingEvent::CopyText(transcript.clone()));
+                        this.notify_text("Transcripción copiada", cx);
+                    })),
+                ).child(Button::new("open-notes", "Abrir notas de la página").ghost().sm().icon(IconName::FileText).on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::OpenNotes)))),
+            )
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------------ transcript panel
+
+    fn map_bar(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let segs = self.segments();
+        let speakers: Vec<String> = speaker_shares(segs).into_iter().map(|e| e.0).collect();
+        let colors = speaker_colors(t, &speakers);
+        let bins = fingerprint(segs, 56);
+        let marks = self.bookmarks();
+        let total = self.live.as_ref().filter(|l| l.is_active()).map(|l| l.elapsed_ms).or(self.meeting.as_ref().and_then(|m| m.duration_ms)).or_else(|| segs.last().and_then(|s| s.start_ms)).unwrap_or(0);
+        let mut flags = div().relative().h(px(14.)).w_full();
+        for (i, b) in marks.iter().enumerate() {
+            if total > 0 {
+                let f = (b.at_ms as f32 / total as f32).clamp(0., 1.);
+                flags = flags.child(div().absolute().left(gpui::relative(f)).top_0().child(Icon::new(IconName::Pin).size(t.icon_xs).color(t.accent)).id(SharedString::from(format!("flag-{i}"))));
+            }
+        }
+        let last = self.live.as_ref().is_some_and(|l| l.is_active());
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(flags)
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .gap(px(1.5))
+                    .h(px(10.))
+                    .children(bins.iter().enumerate().map(|(i, b)| {
+                        let c = b.and_then(|s| colors.get(s).copied()).unwrap_or(t.border);
+                        let n = bins.len();
+                        let seg_n = segs.len();
+                        div()
+                            .id(SharedString::from(format!("map-{i}")))
+                            .flex_1()
+                            .h_full()
+                            .rounded(px(2.))
+                            .bg(if last && i + 1 == n { t.danger } else { c })
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if seg_n > 0 {
+                                    this.focus_segment((i * seg_n / n).min(seg_n - 1), cx);
+                                }
+                            }))
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_row(&self, ix: usize, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        match &self.rows[ix] {
+            Row::Mark(bi) => {
+                let b = &self.bookmarks()[*bi];
+                div()
+                    .w_full()
+                    .px(t.space_4)
+                    .py(t.space_1_5)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_2)
+                            .px(t.space_3)
+                            .py(t.space_1_5)
+                            .rounded(t.radius_full)
+                            .border_1()
+                            .border_color(t.accent_border)
+                            .bg(t.accent_faint)
+                            .text_size(t.text_xs)
+                            .text_color(t.text_secondary)
+                            .child(Icon::new(IconName::Pin).size(t.icon_xs).color(t.accent))
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.accent_text).child(b.kind.label()))
+                            .child(div().flex_1().min_w_0().truncate().child(SharedString::from(b.label.clone())))
+                            .child(div().font_family(t.mono.clone()).text_color(t.text_faint).child(SharedString::from(fmt_clock(b.at_ms)))),
+                    )
+                    .into_any_element()
+            }
+            Row::Seg(si) => {
+                let segs = self.segments();
+                let s = &segs[*si];
+                let prev_same = *si > 0 && segs[*si - 1].speaker == s.speaker;
+                let speakers: Vec<String> = speaker_shares(segs).into_iter().map(|e| e.0).collect();
+                let colors = speaker_colors(t, &speakers);
+                let color = speakers.iter().position(|x| *x == s.speaker).and_then(|k| colors.get(k).copied()).unwrap_or(t.text_faint);
+                let sel = self.selected == Some(*si);
+                let i = *si;
+                let q = self.query.trim().to_string();
+                let body = if q.is_empty() {
+                    div().child(SharedString::from(s.text.clone())).into_any_element()
+                } else {
+                    highlighted(t, &s.text, &q, 4000)
+                };
+                div()
+                    .id(SharedString::from(format!("seg-{i}")))
+                    .w_full()
+                    .flex()
+                    .gap(t.space_3)
+                    .px(t.space_4)
+                    .py(t.space_2)
+                    .border_l_2()
+                    .border_color(if sel { t.accent } else { gpui::transparent_black() })
+                    .bg(if sel { t.accent_faint } else { gpui::transparent_black() })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.focus_segment(i, cx)))
+                    .child(div().w(px(46.)).flex_none().pt(px(3.)).font_family(t.mono.clone()).text_size(t.text_caption).text_color(t.text_faint).child(SharedString::from(s.start_ms.map(fmt_clock).unwrap_or_default())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space_1)
+                            .children((!prev_same && !s.speaker.is_empty()).then(|| div().flex().child(speaker_chip(t, &s.speaker, color))))
+                            .child(div().font_family(t.serif.clone()).text_size(t.text_lg).line_height(t.text_lg * 1.45).text_color(t.text_strong).child(body)),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn transcript_panel(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let live = self.live.as_ref().filter(|l| l.is_active());
+        let segs = self.segments();
+        let n = segs.len();
+        let model = self.meeting.as_ref().and_then(|m| m.model.clone());
+        let mut head = div().flex().items_center().justify_between().px(t.space_4).pt(t.space_4).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space_2)
+                .child(div().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child("Transcripción"))
+                .children(live.map(|_| {
+                    div().flex().items_center().gap(t.space_1_5).px(t.space_2).py(px(1.)).rounded(t.radius_full).bg(t.danger_soft).text_size(t.text_xs).text_color(t.danger_text).child(StatusDot::new(Tone::Danger).pulsing(true)).child("En directo")
+                })),
+        );
+        if live.is_none() {
+            head = head.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(match model {
+                Some(m) => format!("{n} intervenciones · {m}"),
+                None => format!("{n} intervenciones"),
+            })));
+        }
+        let speakers: Vec<(String, f32)> = speaker_shares(segs);
+        let colors = speaker_colors(t, &speakers.iter().map(|s| s.0.clone()).collect::<Vec<_>>());
+        let shares = div().flex().flex_wrap().items_center().gap(t.space_3).px(t.space_4).children(speakers.iter().enumerate().map(|(k, (name, f))| {
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .text_size(t.text_xs)
+                .text_color(t.text_muted)
+                .child(div().size(px(7.)).rounded_full().bg(colors[k]))
+                .child(SharedString::from(name.clone()))
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_secondary).child(SharedString::from(format!("{} %", (f * 100.).round() as i32))))
+        }));
+        // Quill suggests speaker names: not available yet. Said once, only while labels are generic.
+        let generic = speakers.iter().any(|(s, _)| s.starts_with("Speaker ") || s.starts_with("Hablante "));
+        let suggest: Option<AnyElement> = (generic && live.is_none()).then(|| {
+            div()
+                .mx(t.space_4)
+                .flex()
+                .items_center()
+                .gap(t.space_2)
+                .px(t.space_3)
+                .py(t.space_2)
+                .rounded(t.radius_md)
+                .border_1()
+                .border_dashed()
+                .border_color(t.border)
+                .text_size(t.text_xs)
+                .text_color(t.text_faint)
+                .child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint))
+                .child(div().flex_1().min_w_0().child("Quill sugerirá los nombres de los hablantes cuando esté disponible. Mientras, púlsalos arriba para renombrarlos."))
+                .into_any_element()
+        });
+        let hits_label = if self.query.trim().is_empty() {
+            None
+        } else if self.hits.is_empty() {
+            Some("Sin coincidencias".to_string())
+        } else {
+            Some(format!("{} de {}", self.hit_ix + 1, self.hits.len()))
+        };
+        let search = div().px(t.space_4).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space_2)
+                .child(div().flex_1().child(self.search.clone()))
+                .children(hits_label.map(|l| div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(l))))
+                .children((!self.hits.is_empty()).then(|| {
+                    div()
+                        .flex()
+                        .child(IconButton::new("hit-prev", IconName::ChevronUp).sm().on_click(cx.listener(|this, _, _, cx| this.step_hit(-1, cx))))
+                        .child(IconButton::new("hit-next", IconName::ChevronDown).sm().on_click(cx.listener(|this, _, _, cx| this.step_hit(1, cx))))
+                })),
+        );
+        let body: AnyElement = if self.rows.is_empty() && live.is_none_or(|l| l.partial.is_none()) {
+            let msg = match &self.meeting {
+                Some(m) if !m.transcription_enabled => "Esta reunión se grabó solo como audio: no tiene transcripción.",
+                _ if live.is_some() => "Esperando a que alguien hable…",
+                _ => "Esta reunión no tiene transcripción.",
+            };
+            div().flex_1().flex().items_center().justify_center().px(t.space_6).text_color(t.text_faint).text_size(t.text_sm).child(msg).into_any_element()
+        } else {
+            let weak = cx.entity().downgrade();
+            let tk = t.clone();
+            let rows = list(self.list.clone(), move |ix, _w, cx| match weak.upgrade() {
+                Some(v) => v.update(cx, |this, cx| this.render_row(ix, &tk, cx)),
+                None => div().into_any_element(),
+            })
+            .size_full();
+            div().flex_1().min_h_0().child(rows).into_any_element()
+        };
+        let partial = live.and_then(|l| l.partial.clone()).map(|(who, text)| {
+            div()
+                .w_full()
+                .px(t.space_4)
+                .py(t.space_2)
+                .flex()
+                .flex_col()
+                .gap(t.space_1)
+                .child(div().flex().child(speaker_chip(t, &who, speaker_colors(t, std::slice::from_ref(&who))[0])))
+                .child(
+                    div()
+                        .font_family(t.serif.clone())
+                        .text_size(t.text_lg)
+                        .text_color(t.text_muted)
+                        .flex()
+                        .items_end()
+                        .child(SharedString::from(text.to_string()))
+                        .child(div().w(px(2.)).h(t.text_lg).ml(px(2.)).bg(t.accent)),
+                )
+        });
+        div()
+            .id("transcript-panel")
+            .w(px(380.))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .border_l_1()
+            .border_color(t.border_subtle)
+            .child(head)
+            .child(shares)
+            .children(suggest)
+            .child(search)
+            .child(div().px(t.space_4).child(self.map_bar(t, cx)))
+            .child(body)
+            .children(partial)
+            .into_any_element()
+    }
+
+    fn playback_bar(&self, t: &folio_ui::Tokens) -> AnyElement {
+        let has_audio = self.meeting.as_ref().is_some_and(|m| m.audio.is_some());
+        div()
+            .w_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(t.space_4)
+            .px(t.space_6)
+            .py(t.space_2_5)
+            .border_t_1()
+            .border_color(t.border_subtle)
+            .bg(t.bg_content)
+            .child(IconButton::new("pb-prev", IconName::SkipBack).disabled(true))
+            .child(IconButton::new("pb-play", IconName::Play).filled().disabled(true))
+            .child(IconButton::new("pb-next", IconName::SkipForward).disabled(true))
+            .child(div().font_family(t.mono.clone()).text_size(t.text_xs).text_color(t.text_faint).child("--:-- / --:--"))
+            .child(div().flex_1().h(px(6.)).rounded_full().bg(t.border))
+            .child(
+                div()
+                    .text_size(t.text_xs)
+                    .text_color(t.text_faint)
+                    .child(if has_audio { "Reproducción no disponible: Folio todavía no tiene salida de audio." } else { "Esta reunión no conserva el audio." }),
+            )
+            .into_any_element()
+    }
+
+    fn processing_view(&self, t: &folio_ui::Tokens, l: &Live) -> AnyElement {
+        let mut steps = div().flex().flex_col().gap(t.space_5);
+        let titles = [("Transcribiendo el audio restante", "fragmentos"), ("Separando a los hablantes", ""), ("Quill escribe el resumen y las acciones", "")];
+        for (i, s) in l.steps.iter().enumerate() {
+            let (title, _) = titles[i];
+            let quill = s.step == crate::engine::Step::Summary;
+            let detail = if quill {
+                "Quill todavía no está disponible: el resumen y las acciones se quedan sin escribir.".to_string()
+            } else if s.done {
+                if s.detail.is_empty() { "hecho".into() } else { format!("{} · hecho", s.detail) }
+            } else {
+                s.detail.clone()
+            };
+            let icon: AnyElement = if s.done {
+                div().size(px(24.)).rounded_full().bg(t.accent_soft).flex().items_center().justify_center().child(Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)).into_any_element()
+            } else if quill {
+                div().size(px(24.)).rounded_full().border_1().border_color(t.border).flex().items_center().justify_center().child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint)).into_any_element()
+            } else {
+                div().size(px(24.)).rounded_full().border_1().border_color(t.accent_border).flex().items_center().justify_center().child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.accent)).into_any_element()
+            };
+            steps = steps.child(
+                div()
+                    .flex()
+                    .gap(t.space_3)
+                    .child(icon)
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space_1)
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(if quill { t.text_muted } else { t.text_strong }).child(title))
+                            .child(div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(detail)))
+                            .children((!quill).then(|| ProgressBar::new(if s.done { 1. } else { s.fraction.unwrap_or(0.) }).tone(Tone::Accent))),
+                    ),
+            );
+        }
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(520.))
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_5)
+                    .p(t.space_6)
+                    .rounded(t.radius_lg)
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.surface)
+                    .child(div().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child("Terminando la reunión"))
+                    .child(div().text_color(t.text_muted).child("El audio ya está guardado. Esto se hace en tu equipo y no hace falta esperar: puedes seguir en Folio y te avisamos."))
+                    .child(steps)
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(t.space_2)
+                            .text_size(t.text_sm)
+                            .text_color(t.text_faint)
+                            .child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint))
+                            .child(div().flex_1().min_w_0().child("Si cierras Folio ahora, el audio y lo transcrito hasta aquí se conservan y el procesado sigue al volver.")),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Live controls over the transcript while recording (the tab-strip bar has the same ones).
+    fn live_strip(&self, t: &folio_ui::Tokens, l: &Live, cx: &mut Context<Self>) -> AnyElement {
+        let paused = l.phase == Phase::Paused;
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .child(div().font_family(t.mono.clone()).text_size(t.text_lg).text_color(t.danger_text).child(SharedString::from(fmt_clock(l.elapsed_ms))))
+            .child(level_bars(t, l.mic.max(l.system), 24, Tone::Danger, px(16.)))
+            .child(
+                Button::new("lv-pause", if paused { "Reanudar" } else { "Pausar" })
+                    .outline()
+                    .sm()
+                    .icon(if paused { IconName::Play } else { IconName::Pause })
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(MeetingEvent::Live(if paused { LiveCmd::Resume } else { LiveCmd::Pause })))),
+            )
+            .child(div().relative().child(Button::new("lv-mark", "Marcador").outline().sm().icon(IconName::Pin).on_click(cx.listener(|this, _, _, cx| {
+                this.pop = if this.pop == Pop::BookmarkKind { Pop::None } else { Pop::BookmarkKind };
+                cx.notify();
+            }))).children((self.pop == Pop::BookmarkKind).then(|| {
+                let mut p = self.popover(t, "pop-mark", 170.);
+                for k in BookmarkType::ALL {
+                    p = p.child(self.menu_item(t, SharedString::from(format!("mk-{}", k.stored())), k.label(), Some(IconName::Pin), move |this, cx| {
+                        this.pop = Pop::None;
+                        cx.emit(MeetingEvent::Live(LiveCmd::Bookmark(k)));
+                        cx.notify();
+                    }, cx));
+                }
+                gpui::deferred(p).with_priority(2).into_any_element()
+            })))
+            .child(Button::new("lv-stop", "Detener").danger().sm().icon(IconName::Square).on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::Live(LiveCmd::Stop)))))
+            .into_any_element()
+    }
+}
+
+impl Render for MeetingPage {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let _ = mix;
+        if self.page_id.is_empty() {
+            return div().size_full().into_any_element();
+        }
+        let live = self.live.clone();
+        let notice = self.notice.as_ref().filter(|(_, until)| *until > Instant::now()).map(|(s, _)| s.clone());
+        let main: AnyElement = match &live {
+            Some(l) if l.phase == Phase::Processing => self.processing_view(&t, l),
+            Some(l) if l.is_active() => {
+                let left: AnyElement = match &self.editor {
+                    Some(e) => div().flex_1().min_w_0().h_full().flex().flex_col().child(
+                        div().px(t.space_6).pt(t.space_3).pb(t.space_1).flex().flex_col().gap(t.space_2).child(self.live_strip(&t, l, cx)).children(l.problems.iter().map(|p| crate::meetings_ui::problem_card(&t, "live-problem", p, vec![]))),
+                    ).child(div().flex_1().min_h_0().flex().flex_col().child(e.clone())).into_any_element(),
+                    None => div().flex_1().into_any_element(),
+                };
+                div().size_full().flex().child(left).child(self.transcript_panel(&t, cx)).into_any_element()
+            }
+            _ => {
+                let mut left = div()
+                    .id("meeting-left")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(t.content_max_width + t.space_10)
+                            .mx_auto()
+                            .flex()
+                            .flex_col()
+                            .px(t.space_8)
+                            .pt(t.space_6)
+                            .pb(t.space_10)
+                            .child(self.header(&t, cx))
+                            .children(self.summary_sections(&t, cx))
+                            .child(self.section_title(&t, "Preguntar a Quill", None, None))
+                            .child(
+                                self.card(&t)
+                                    .child(InputShell::new("ask-quill").icon(IconName::Sparkles).placeholder("Pregunta a Quill sobre esta reunión").disabled(true))
+                                    .child(self.unavailable(&t, "Quill todavía no está disponible.")),
+                            ),
+                    );
+                if self.meeting.is_none() {
+                    left = left.child(div().p(t.space_6).text_color(t.text_faint).child("Esta página no tiene una nota de reunión."));
+                }
+                div().size_full().flex().child(left).child(self.transcript_panel(&t, cx)).into_any_element()
+            }
+        };
+        let show_playback = !live.as_ref().is_some_and(|l| l.phase == Phase::Processing || l.is_active());
+        let root = div().size_full().relative().flex().flex_col().child(div().flex_1().min_h_0().child(main));
+        let root = if show_playback { root.child(self.playback_bar(&t)) } else { root };
+        root.children(notice.map(|n| {
+            div().absolute().bottom(px(64.)).left_0().right_0().flex().justify_center().child(
+                slide_in(
+                    div().px(t.space_4).py(t.space_2).rounded(t.radius_full).bg(t.surface_raised).border_1().border_color(t.border).text_size(t.text_sm).text_color(t.text_strong).child(n),
+                    SharedString::from("meeting-notice"),
+                    &t,
+                    Edge::Bottom,
+                    t.space_2,
+                    t.motion_base,
+                ),
+            )
+        }))
+        .into_any_element()
+    }
+}
+

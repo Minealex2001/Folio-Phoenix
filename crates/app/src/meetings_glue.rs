@@ -1,0 +1,965 @@
+//! Glue between the app and the Meetings screens: loading the hub, opening a meeting, the pre-flight
+//! sheet, the recording session driven by a [`MeetingEngine`] (bar in the tab strip, dot on the nav row,
+//! processing, crash recovery), writing meeting blocks through the normal writer path, and the floating
+//! window. The screens themselves (`meetings_hub.rs`, `meeting_page.rs`) only show data.
+
+use std::time::Duration;
+
+use folio_core::Block;
+use folio_store::BlockPatch;
+use folio_ui::motion::{Edge, fade_in, slide_in};
+use folio_ui::prelude::*;
+use folio_ui::tokens;
+use gpui::{
+    AnyElement, AnyWindowHandle, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Subscription, Task, WindowHandle, div,
+    prelude::*, px,
+};
+
+use crate::app::{Dest, FolioApp, OpenAfter};
+use crate::clock::Clock;
+use crate::edit::BlockOp;
+use crate::engine::{EngineError, EngineStatus, MeetingEngine, Recoverable, StartConfig, engine_for_run};
+use crate::field::{FieldEvent, TextField};
+use crate::meeting::{self, BookmarkType, Meeting};
+use crate::meeting_live::{Live, Phase};
+use crate::meeting_page::{LiveCmd, MeetingEvent, MeetingPage};
+use crate::meeting_popup::PopupView;
+use crate::meetings_hub::{Entry, HubEvent, LiveInfo, MeetingsHub};
+use crate::meetings_ui::{level_bars, problem_card, text_action};
+use crate::opener::open_reader;
+use crate::screens::MainView;
+
+gpui::actions!(folio_meetings, [AddMeetingBookmark]);
+
+/// Title of the folder page new meetings are created in.
+pub const MEETINGS_FOLDER: &str = "Reuniones";
+
+/// The pre-flight sheet state ("Nueva reunión").
+pub struct Sheet {
+    pub mic: bool,
+    pub system: bool,
+    pub live: bool,
+    pub status: EngineStatus,
+    pub error: Option<EngineError>,
+}
+
+pub struct Meet {
+    pub hub: Entity<MeetingsHub>,
+    pub page: Entity<MeetingPage>,
+    engine: Box<dyn MeetingEngine>,
+    pub live: Option<Live>,
+    pub sheet: Option<Sheet>,
+    pub sheet_title: Entity<TextField>,
+    status: EngineStatus,
+    poll: Option<Task<()>>,
+    load: Option<Task<()>>,
+    popup: Option<WindowHandle<PopupView>>,
+    popup_auto: bool,
+    popup_opening: bool,
+    main_window: Option<AnyWindowHandle>,
+    hooked: bool,
+    recoverable: Vec<Recoverable>,
+    /// Problems shown as cards on the hub (dismissable).
+    problems: Vec<EngineError>,
+    /// The last meeting block opened, so the hub can refresh it after an edit.
+    _subs: Vec<Subscription>,
+}
+
+impl Meet {
+    pub fn new(editor: Entity<crate::page::PageView>, cx: &mut Context<FolioApp>) -> Self {
+        let hub = cx.new(MeetingsHub::new);
+        let page = cx.new(MeetingPage::new);
+        page.update(cx, |p, _| p.set_editor(editor));
+        let sheet_title = cx.new(|cx| TextField::plain("sheet-title", "Título de la reunión", cx).max_chars(120));
+        let subs = vec![
+            cx.subscribe(&hub, |this, _, ev: &HubEvent, cx| this.meet_hub_event(ev, cx)),
+            cx.subscribe(&page, |this, _, ev: &MeetingEvent, cx| this.meet_page_event(ev, cx)),
+            cx.subscribe(&sheet_title, |this, _, ev: &FieldEvent, cx| {
+                if matches!(ev, FieldEvent::Submit) {
+                    this.meet_start(cx);
+                }
+                if matches!(ev, FieldEvent::Escape) {
+                    this.meet.sheet = None;
+                    cx.notify();
+                }
+            }),
+        ];
+        let mut engine = engine_for_run();
+        let status = engine.status();
+        let recoverable = engine.recoverable();
+        hub.update(cx, |h, cx| h.set_engine_ready(status.installed, cx));
+        Self {
+            hub,
+            page,
+            engine,
+            live: None,
+            sheet: None,
+            sheet_title,
+            status,
+            poll: None,
+            load: None,
+            popup: None,
+            popup_auto: false,
+            popup_opening: false,
+            main_window: None,
+            hooked: false,
+            recoverable,
+            problems: Vec::new(),
+            _subs: subs,
+        }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.is_active())
+    }
+
+    /// Something is recording or being processed (the nav dot and the bar).
+    pub fn busy(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| matches!(l.phase, Phase::Recording | Phase::Paused | Phase::Processing))
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+impl FolioApp {
+    // -- screens -------------------------------------------------------------------------------
+
+    /// The "Reuniones" row of the sidebar.
+    pub(crate) fn show_meetings(&mut self, cx: &mut Context<Self>) {
+        self.page.update(cx, |p, cx| p.end_editing(None, cx));
+        self.show_main(MainView::Meetings, cx);
+        self.meet_load(cx);
+    }
+
+    /// Read every meeting of the notebook off the UI thread.
+    pub(crate) fn meet_load(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        let hub = self.meet.hub.clone();
+        self.meet.load = Some(cx.spawn(async move |this, cx| {
+            let db2 = db.clone();
+            let rows = cx.background_spawn(async move { open_reader(&db2).and_then(|s| s.meeting_blocks()).map_err(|e| format!("{e:#}")) }).await;
+            this.update(cx, |this, cx| {
+                if this.db.as_ref() != Some(&db) {
+                    return;
+                }
+                match rows {
+                    Ok(rows) => {
+                        let entries: Vec<Entry> = rows.into_iter().filter_map(Entry::from_row).collect();
+                        hub.update(cx, |h, cx| h.set_entries(entries, Clock::now(), cx));
+                    }
+                    Err(e) => eprintln!("[folio] could not load the meetings: {e}"),
+                }
+            })
+            .ok();
+        }));
+    }
+
+    pub(crate) fn meet_reset(&mut self, cx: &mut Context<Self>) {
+        self.meet.hub.update(cx, |h, cx| h.reset(cx));
+        self.meet.load = None;
+    }
+
+    /// Open a meeting's page (its tab) and show it as a meeting.
+    pub(crate) fn meet_open(&mut self, page_id: &str, segment: Option<usize>, query: Option<String>, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        self.go_to(page_id, Dest::Current, None, false, cx);
+        self.show_main(MainView::Meeting, cx);
+        self.meet.page.update(cx, |p, cx| if p.page_id() != page_id { p.clear(cx) });
+        let (page, id, writer) = (self.meet.page.clone(), page_id.to_string(), self.writer.clone());
+        let title = self.rows.iter().find(|r| r.id == id).map(|r| r.title.to_string()).unwrap_or_default();
+        self.meet.load = Some(cx.spawn(async move |this, cx| {
+            if let Some(w) = writer {
+                let rx = w.flush_async();
+                cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(10)).ok() }).await;
+            }
+            let id2 = id.clone();
+            let block = cx
+                .background_spawn(async move { open_reader(&db).and_then(|s| s.load_blocks(&id2)).ok().and_then(|bs| bs.into_iter().find(|b| b.kind == "meeting_note")) })
+                .await;
+            this.update(cx, |this, cx| {
+                let live = this.meet.live.clone().filter(|l| l.page_id == id);
+                match block {
+                    Some(b) => {
+                        page.update(cx, |p, cx| {
+                            p.set_meeting(&id, &title, b, Clock::now(), cx);
+                            p.set_live(live, cx);
+                            if let Some(q) = &query {
+                                p.set_query(q, cx);
+                            }
+                            if let Some(s) = segment {
+                                p.focus_segment(s, cx);
+                            }
+                        });
+                    }
+                    None => {
+                        // The page has no meeting block: it is just a page.
+                        this.show_main(MainView::Page, cx);
+                    }
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn meet_hub_event(&mut self, ev: &HubEvent, cx: &mut Context<Self>) {
+        match ev {
+            HubEvent::Open { page_id, segment } => {
+                let q = self.meet.hub.read(cx).query();
+                self.meet_open(&page_id.clone(), *segment, (!q.is_empty()).then_some(q), cx);
+            }
+            HubEvent::New => self.meet_open_sheet(cx),
+            HubEvent::OpenLive => self.meet_open_live(cx),
+        }
+    }
+
+    /// The card of a `meeting_note` block was clicked: show the shown page as a meeting.
+    pub(crate) fn meet_open_current(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.current_page_id().map(str::to_string) {
+            self.meet_open(&id, None, None, cx);
+        }
+    }
+
+    pub(crate) fn meet_open_live(&mut self, cx: &mut Context<Self>) {
+        if let Some(l) = self.meet.live.clone() {
+            self.meet_open(&l.page_id, None, None, cx);
+        }
+    }
+
+    fn meet_page_event(&mut self, ev: &MeetingEvent, cx: &mut Context<Self>) {
+        match ev {
+            MeetingEvent::Back => self.show_meetings(cx),
+            MeetingEvent::Save(b) => {
+                let page_id = self.meet.page.read(cx).page_id().to_string();
+                self.meet_write_block(&page_id, b.clone(), cx);
+            }
+            MeetingEvent::CreateTask(i) => self.meet_create_tasks(Some(*i), cx),
+            MeetingEvent::CreateAllTasks => self.meet_create_tasks(None, cx),
+            MeetingEvent::Export { name, markdown } => self.meet_export(name.clone(), markdown.clone(), cx),
+            MeetingEvent::CopyText(t) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(t.clone())),
+            MeetingEvent::Live(c) => self.meet_live_cmd(*c, cx),
+            MeetingEvent::OpenNotes => self.show_main(MainView::Page, cx),
+        }
+    }
+
+    // -- writing -------------------------------------------------------------------------------
+
+    /// Write the block's text and extra fields (the whole block as the model changed it).
+    fn meet_write_block(&mut self, page_id: &str, b: Block, cx: &mut Context<Self>) {
+        let Some(writer) = self.writer.clone() else { return };
+        let patch = BlockPatch { text: Some(b.text.clone()), extra: Some(b.extra.clone()), ..Default::default() };
+        writer.send_ops(page_id, vec![BlockOp::Fields { id: b.id.clone(), patch }]);
+        self.screens_dirty(cx);
+        // Refresh the hub's entry without waiting for a reload.
+        if let Some(m) = Meeting::from_block(&b) {
+            let title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
+            let e = Entry { page_id: page_id.to_string(), page_title: title, when_ms: m.started_at_ms, meeting: m };
+            // Keep the date the hub already knew when the block has none.
+            let old = self.meet.hub.read(cx).when_of(page_id);
+            let e = Entry { when_ms: e.when_ms.or(old), ..e };
+            self.meet.hub.update(cx, |h, cx| h.replace(e, cx));
+        }
+    }
+
+    /// Turn actions into `task` blocks at the end of the page (one, or all that have none yet).
+    fn meet_create_tasks(&mut self, only: Option<usize>, cx: &mut Context<Self>) {
+        let Some(writer) = self.writer.clone() else { return };
+        let (page_id, Some(mut block)) = ({ let p = self.meet.page.read(cx); (p.page_id().to_string(), p.block().cloned()) }) else { return };
+        let Some(m) = Meeting::from_block(&block) else { return };
+        let mut ops = Vec::new();
+        for (i, a) in m.summary.actions.iter().enumerate() {
+            if only.is_some_and(|o| o != i) || a.task_block_id.is_some() {
+                continue;
+            }
+            let id = format!("{page_id}_{}", crate::ids::uuid_v4());
+            let text = meeting::task_text_for(a, &page_id, &block.id);
+            if meeting::set_action_task(&mut block, i, &id) {
+                ops.push(BlockOp::Insert {
+                    prev: None,
+                    next: None,
+                    block: Block { id, kind: "task".into(), text, depth: 0, checked: None, extra: Default::default() },
+                });
+            }
+        }
+        if ops.is_empty() {
+            return;
+        }
+        writer.send_ops(&page_id, ops);
+        self.meet.page.update(cx, |p, cx| p.set_block_after_tasks(block.clone(), cx));
+        self.meet_write_block(&page_id, block, cx);
+        self.screens_dirty(cx);
+    }
+
+    /// "Guardar como Markdown": native dialog (or `FOLIO_DEBUG_SAVE_DIR` for tests).
+    fn meet_export(&mut self, name: String, markdown: String, cx: &mut Context<Self>) {
+        let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(std::path::PathBuf::from);
+        let ask = forced.is_none().then(|| {
+            let dir = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default();
+            cx.prompt_for_new_path(&dir, Some(&name))
+        });
+        cx.spawn(async move |_, cx| {
+            let dest = match (forced, ask) {
+                (Some(dir), _) => Some(dir.join(&name)),
+                (None, Some(rx)) => rx.await.ok().and_then(|r| r.ok()).flatten(),
+                _ => None,
+            };
+            let Some(dest) = dest else { return };
+            let r = cx.background_spawn(async move { std::fs::write(&dest, markdown).map(|_| dest) }).await;
+            match r {
+                Ok(p) => eprintln!("[folio] meeting exported to {}", p.display()),
+                Err(e) => eprintln!("[folio] could not export the meeting: {e}"),
+            }
+        })
+        .detach();
+    }
+
+    // -- pre-flight sheet ----------------------------------------------------------------------
+
+    pub(crate) fn meet_open_sheet(&mut self, cx: &mut Context<Self>) {
+        let status = self.meet.engine.status();
+        self.meet.status = status.clone();
+        self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None });
+        self.meet.sheet_title.update(cx, |f, cx| f.set_value("", cx));
+        if let Some(h) = self.meet.main_window {
+            let f = self.meet.sheet_title.clone();
+            cx.spawn(async move |_, cx| {
+                h.update(cx, |_, window, cx| f.update(cx, |f, cx| f.focus(window, cx))).ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn meet_close_sheet(&mut self, cx: &mut Context<Self>) {
+        self.meet.sheet = None;
+        cx.notify();
+    }
+
+    /// "Empezar a grabar": make the page and the block, start the engine.
+    pub(crate) fn meet_start(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = self.meet.sheet.as_ref() else { return };
+        if !sheet.status.installed || self.meet.busy() {
+            return;
+        }
+        let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
+        let title = {
+            let t = self.meet.sheet_title.read(cx).value().trim().to_string();
+            if t.is_empty() { "Reunión sin título".to_string() } else { t }
+        };
+        let cfg = StartConfig {
+            title: title.clone(),
+            language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
+            mic: sheet.mic,
+            system: sheet.system,
+            live_transcript: sheet.live,
+        };
+        if let Err(e) = self.meet.engine.start(&cfg) {
+            if let Some(s) = self.meet.sheet.as_mut() {
+                s.error = Some(e);
+            }
+            cx.notify();
+            return;
+        }
+        let started = now_ms();
+        self.meet.sheet = None;
+        cx.spawn(async move |this, cx| {
+            let t2 = title.clone();
+            let made: Result<(String, String), String> = cx
+                .background_spawn(async move {
+                    let folder = match open_reader(&db).and_then(|s| s.find_root_page_by_title(MEETINGS_FOLDER)).map_err(|e| format!("{e:#}"))? {
+                        Some(f) => f,
+                        None => writer.create_page(None, MEETINGS_FOLDER).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??.id,
+                    };
+                    let meta = writer.create_page(Some(&folder), &t2).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??;
+                    let b0 = format!("{}_b0", meta.id);
+                    let mut blk = meeting::new_block(b0.clone(), &t2, None);
+                    blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
+                    let notes = Block { id: format!("{}_{}", meta.id, crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
+                    writer.send_ops(
+                        &meta.id,
+                        vec![
+                            BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("meeting_note".into()), extra: Some(blk.extra.clone()), ..Default::default() } },
+                            BlockOp::Insert { prev: Some(b0.clone()), next: None, block: notes },
+                        ],
+                    );
+                    writer.flush(Duration::from_secs(10));
+                    Ok((meta.id, b0))
+                })
+                .await;
+            this.update(cx, |this, cx| match made {
+                Ok((page_id, block_id)) => {
+                    let mut live = Live::new(page_id.clone(), block_id, title, started, cfg.live_transcript);
+                    live.elapsed_ms = 0;
+                    this.meet.live = Some(live);
+                    this.meet.problems.clear();
+                    this.meet_after_tree_open(page_id, cx);
+                    this.meet_start_poll(cx);
+                    this.meet_sync_views(cx);
+                }
+                Err(e) => {
+                    this.meet.engine.stop();
+                    this.sidebar_message = Some((format!("No se pudo crear la reunión: {e}").into(), true));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The tree has a new page: reload it, then open the meeting.
+    fn meet_after_tree_open(&mut self, page_id: String, cx: &mut Context<Self>) {
+        let id = page_id.clone();
+        self.after_tree.push(Box::new(move |this, cx| this.meet_open(&id, None, None, cx)));
+        self.reload_tree(Some(OpenAfter { id: page_id, dest: Dest::NewTab, block: None, edit_title: false }), cx);
+    }
+
+    // -- the recording session -----------------------------------------------------------------
+
+    pub(crate) fn meet_live_cmd(&mut self, c: LiveCmd, cx: &mut Context<Self>) {
+        let Some(l) = self.meet.live.as_mut() else { return };
+        match c {
+            LiveCmd::Pause if l.phase == Phase::Recording => {
+                self.meet.engine.pause();
+                l.phase = Phase::Paused;
+            }
+            LiveCmd::Resume if l.phase == Phase::Paused => {
+                self.meet.engine.resume();
+                l.phase = Phase::Recording;
+            }
+            LiveCmd::Bookmark(k) if l.is_active() => {
+                let at = self.meet.engine.elapsed_ms();
+                l.add_bookmark(at, k);
+                self.meet.engine.bookmark(k);
+            }
+            LiveCmd::Stop if l.is_active() => {
+                self.meet.engine.stop();
+                l.phase = Phase::Processing;
+            }
+            _ => return,
+        }
+        self.meet_sync_views(cx);
+    }
+
+    fn meet_start_poll(&mut self, cx: &mut Context<Self>) {
+        self.meet.poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        let events = this.meet.engine.poll();
+                        let elapsed = this.meet.engine.elapsed_ms();
+                        let Some(l) = this.meet.live.as_mut() else { return false };
+                        if l.is_active() {
+                            l.elapsed_ms = elapsed;
+                        }
+                        let bookmarks_before = l.bookmarks.len();
+                        for e in events {
+                            l.apply(e);
+                        }
+                        let _ = bookmarks_before;
+                        let done = l.phase == Phase::Done;
+                        let failed = l.phase == Phase::Failed;
+                        if done {
+                            this.meet_finish(cx);
+                        } else if failed {
+                            this.meet_failed(cx);
+                        }
+                        this.meet_sync_views(cx);
+                        !(done || failed)
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// The engine finished: store the transcript, times and bookmarks in the block.
+    fn meet_finish(&mut self, cx: &mut Context<Self>) {
+        let Some(l) = self.meet.live.clone() else { return };
+        let Some((segs, audio, dur)) = l.result.clone() else { return };
+        let (page_id, block_id) = (l.page_id.clone(), l.block_id.clone());
+        let (Some(db), Some(_)) = (self.db.clone(), self.writer.clone()) else { return };
+        let started = l.started_ms;
+        let bookmarks = l.bookmarks.clone();
+        let title = l.title.clone();
+        cx.spawn(async move |this, cx| {
+            let (p2, b2) = (page_id.clone(), block_id.clone());
+            let block = cx
+                .background_spawn(async move { open_reader(&db).and_then(|s| s.load_blocks(&p2)).ok().and_then(|bs| bs.into_iter().find(|b| b.id == b2)) })
+                .await;
+            let Some(mut b) = block else { return };
+            meeting::store_recording(&mut b, &segs, started, dur, "");
+            for bm in &bookmarks {
+                meeting::add_bookmark(&mut b, bm);
+            }
+            if let Some(a) = audio {
+                b.extra.insert("url".into(), a.into());
+            }
+            this.update(cx, |this, cx| {
+                this.meet_write_block(&page_id, b.clone(), cx);
+                if this.screens.main == MainView::Meeting && this.meet.page.read(cx).page_id() == page_id {
+                    let t = this.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or(title);
+                    this.meet.page.update(cx, |p, cx| p.set_meeting(&page_id, &t, b, Clock::now(), cx));
+                }
+                this.meet.hub.update(cx, |h, cx| h.set_live(None, cx));
+                this.meet_load(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn meet_failed(&mut self, cx: &mut Context<Self>) {
+        if let Some(e) = self.meet.live.as_ref().and_then(|l| l.failed.clone()) {
+            self.meet.problems.push(e);
+        }
+        cx.notify();
+    }
+
+    /// Push the live state to every place that shows it.
+    fn meet_sync_views(&mut self, cx: &mut Context<Self>) {
+        let live = self.meet.live.clone();
+        let info = live.as_ref().filter(|l| l.is_active() || l.phase == Phase::Processing).map(|l| LiveInfo {
+            title: l.title.clone(),
+            elapsed_ms: l.elapsed_ms,
+            bookmarks: l.bookmarks.len(),
+            level: l.mic.max(l.system),
+            paused: l.phase == Phase::Paused,
+            page_title: String::new(),
+        });
+        self.meet.hub.update(cx, |h, cx| h.set_live(info, cx));
+        if self.screens.main == MainView::Meeting {
+            let same = live.as_ref().is_some_and(|l| l.page_id == self.meet.page.read(cx).page_id());
+            self.meet.page.update(cx, |p, cx| p.set_live(if same { live.clone() } else { None }, cx));
+        }
+        if let Some(h) = self.meet.popup {
+            let l = live.clone();
+            if h.update(cx, |v, _, cx| v.set_live(l, cx)).is_err() {
+                self.meet.popup = None;
+            }
+        }
+        if live.as_ref().is_none_or(|l| !l.is_active()) && self.meet.popup_auto {
+            self.meet_close_popup(cx);
+        }
+        cx.notify();
+    }
+
+    // -- floating window -------------------------------------------------------------------------
+
+    /// Hook the main window's focus once (called from the frame).
+    pub(crate) fn meet_window_hooks(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.meet.hooked {
+            return;
+        }
+        self.meet.hooked = true;
+        self.meet.main_window = Some(window.window_handle());
+        cx.observe_window_activation(window, |this, window, cx| this.meet_activation(window.is_window_active(), cx)).detach();
+        // Test hook: the main window is already inactive when the popup is wanted from the start.
+    }
+
+    fn meet_activation(&mut self, active: bool, cx: &mut Context<Self>) {
+        if active {
+            if self.meet.popup_auto {
+                self.meet_close_popup(cx);
+            }
+            return;
+        }
+        if !self.meet.is_recording() && !self.meet.live.as_ref().is_some_and(|l| l.phase == Phase::Processing) {
+            return;
+        }
+        // Opening the popup activates nothing (it never takes focus), but another Folio window could be
+        // the one in front: wait a beat and check that no window of ours is active.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            this.update(cx, |this, cx| {
+                let any_active = cx.windows().iter().any(|w| w.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false));
+                let prefs = crate::meeting_prefs::get(cx);
+                if !any_active && prefs.popup_on_blur && this.meet.popup.is_none() && !this.meet.popup_opening && this.meet.busy() {
+                    this.meet_open_popup(true, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn meet_open_popup(&mut self, auto: bool, cx: &mut Context<Self>) {
+        let Some(main) = self.meet.main_window else { return };
+        let prefs = crate::meeting_prefs::get(cx);
+        let weak = cx.entity().downgrade();
+        let live = self.meet.live.clone();
+        let task = crate::meeting_popup::open(weak, main, live, prefs.popup_collapsed, prefs.popup_on_top, cx);
+        self.meet.popup_auto = auto;
+        self.meet.popup_opening = true;
+        cx.spawn(async move |this, cx| {
+            let h = task.await.ok();
+            this.update(cx, |this, cx| {
+                this.meet.popup_opening = false;
+                match h {
+                    Some(h) if this.meet.busy() => {
+                        this.meet.popup = Some(h);
+                        this.meet_sync_views(cx);
+                    }
+                    Some(h) => {
+                        h.update(cx, |_, window, _| window.remove_window()).ok();
+                    }
+                    None => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn meet_close_popup(&mut self, cx: &mut Context<Self>) {
+        if let Some(h) = self.meet.popup.take() {
+            h.update(cx, |_, window, _| window.remove_window()).ok();
+        }
+        self.meet.popup_auto = false;
+    }
+
+    /// "Abrir en Folio" in the popup: bring the main window forward.
+    pub(crate) fn meet_focus_main(&mut self, main: AnyWindowHandle, cx: &mut Context<Self>) {
+        cx.activate(true);
+        main.update(cx, |_, window, _| window.activate_window()).ok();
+        self.meet_close_popup(cx);
+        self.meet_open_live(cx);
+    }
+
+    // -- tab-strip bar, nav dot, overlays ----------------------------------------------------------
+
+    /// The recording bar for the tab strip (None when nothing records).
+    pub(crate) fn meet_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let l = self.meet.live.as_ref()?;
+        let t = tokens(cx).clone();
+        let shell = div()
+            .id("meet-bar")
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .h(t.control_md)
+            .px(t.space_3)
+            .rounded(t.radius_full)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface);
+        match l.phase {
+            Phase::Processing => {
+                let pct = (l.processing_fraction() * 100.).round() as i32;
+                Some(
+                    shell
+                        .child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.accent))
+                        .child(div().text_size(t.text_sm).text_color(t.text_strong).child(SharedString::from(format!("Procesando · {pct} %"))))
+                        .child(Button::new("bar-see", "Ver").ghost().sm().on_click(cx.listener(|this, _, _, cx| this.meet_open_live(cx))))
+                        .into_any_element(),
+                )
+            }
+            Phase::Recording | Phase::Paused => {
+                let paused = l.phase == Phase::Paused;
+                Some(
+                    shell
+                        .child(StatusDot::new(Tone::Danger).pulsing(!paused))
+                        .child(div().font_family(t.mono.clone()).text_size(t.text_sm).text_color(t.text_strong).child(SharedString::from(meeting::clock(l.elapsed_ms))))
+                        .child(level_bars(&t, l.mic.max(l.system), 18, Tone::Danger, px(14.)))
+                        .child(
+                            IconButton::new("bar-pause", if paused { IconName::Play } else { IconName::Pause })
+                                .sm()
+                                .tooltip(if paused { "Reanudar" } else { "Pausar" })
+                                .on_click(cx.listener(move |this, _, _, cx| this.meet_live_cmd(if paused { LiveCmd::Resume } else { LiveCmd::Pause }, cx))),
+                        )
+                        .child(IconButton::new("bar-mark", IconName::Pin).sm().tooltip("Añadir marcador").on_click(cx.listener(|this, _, _, cx| this.meet_live_cmd(LiveCmd::Bookmark(BookmarkType::Important), cx))))
+                        .child(IconButton::new("bar-stop", IconName::Square).sm().tooltip("Detener").on_click(cx.listener(|this, _, _, cx| this.meet_live_cmd(LiveCmd::Stop, cx))))
+                        .child(div().w(px(1.)).h(px(16.)).bg(t.border))
+                        .child(
+                            div()
+                                .id("bar-notes")
+                                .flex()
+                                .items_center()
+                                .gap(t.space_1_5)
+                                .px(t.space_1)
+                                .cursor_pointer()
+                                .text_size(t.text_sm)
+                                .text_color(t.text_secondary)
+                                .child(Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint))
+                                .child("Notas")
+                                .on_click(cx.listener(|this, _, _, cx| this.meet_open_live(cx))),
+                        )
+                        .into_any_element(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// Dialogs over the whole window: the pre-flight sheet.
+    pub(crate) fn meet_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(sheet) = self.meet.sheet.as_ref() else { return Vec::new() };
+        let t = tokens(cx).clone();
+        let st = &sheet.status;
+        let installed = st.installed;
+        let card = |id: &'static str, icon: IconName, title: &'static str, on: bool, devices: &Vec<String>, sub: &'static str, set: fn(&mut Sheet, bool), cx: &mut Context<Self>| {
+            let device = devices.first().cloned();
+            div()
+                .id(id)
+                .w_full()
+                .flex()
+                .gap(t.space_3)
+                .p(t.space_3_5)
+                .rounded(t.radius_lg)
+                .border_1()
+                .border_color(t.border)
+                .bg(t.surface)
+                .child(div().flex_none().size(t.control_lg).rounded(t.radius_md).flex().items_center().justify_center().bg(t.accent_soft).child(Icon::new(icon).size(t.icon_md).color(t.accent)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space_2)
+                        .child(
+                            div().flex().items_center().justify_between().child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(title)).child(
+                                Switch::new(SharedString::from(format!("{id}-sw")), on).disabled(!installed).on_change({
+                                    let me = cx.entity();
+                                    move |v, _, app| me.update(app, |this, cx| {
+                                        if let Some(s) = this.meet.sheet.as_mut() {
+                                            set(s, v);
+                                        }
+                                        cx.notify();
+                                    })
+                                }),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.space_2)
+                                .px(t.space_3)
+                                .h(t.control_md)
+                                .rounded(t.radius_md)
+                                .border_1()
+                                .border_color(t.border)
+                                .text_size(t.text_sm)
+                                .text_color(if device.is_some() { t.text } else { t.text_faint })
+                                .child(Icon::new(icon).size(t.icon_sm).color(t.text_faint))
+                                .child(SharedString::from(device.unwrap_or_else(|| "El motor de audio todavía no está instalado".into()))),
+                        )
+                        .child(div().flex().items_center().justify_between().child(level_bars(&t, 0., 40, Tone::Accent, px(10.))).child(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { sub } else { "sin señal" }))),
+                )
+        };
+        let model: AnyElement = {
+            let (title, line, tag, tone_ok) = match &st.model {
+                Some(m) => (m.name.clone(), if m.ready { format!("Listo · {} MB en disco", m.size_mb) } else { format!("Se descargará: {} MB", m.size_mb) }, if m.uses_gpu { "Automático · tarjeta gráfica" } else { "Automático" }, m.ready),
+                None => ("Motor de audio no instalado todavía".to_string(), "Esta versión de Folio aún no incluye el modelo de transcripción ni el motor que graba. Las reuniones que ya tienes se pueden abrir y buscar.".to_string(), "No disponible", false),
+            };
+            div()
+                .w_full()
+                .flex()
+                .gap(t.space_3)
+                .p(t.space_3_5)
+                .rounded(t.radius_lg)
+                .border_1()
+                .border_color(t.border)
+                .bg(t.surface)
+                .child(div().flex_none().size(t.control_lg).rounded(t.radius_md).flex().items_center().justify_center().bg(t.chip).child(Icon::new(IconName::Monitor).size(t.icon_md).color(t.text_muted)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space_1)
+                        .child(div().flex().items_center().gap(t.space_2).child(Chip::new(tag)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
+                        .child(div().w_full().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(st.hardware.clone().unwrap_or_default())))
+                        .child(div().w_full().text_size(t.text_sm).text_color(if tone_ok { t.accent_text } else { t.text_muted }).child(SharedString::from(line))),
+                )
+                .into_any_element()
+        };
+        let consent = div()
+            .flex()
+            .items_start()
+            .gap(t.space_3)
+            .p(t.space_3_5)
+            .rounded(t.radius_lg)
+            .border_1()
+            .border_color(t.info_border)
+            .bg(t.info_soft)
+            .text_size(t.text_sm)
+            .text_color(t.text_secondary)
+            .child(Icon::new(IconName::ShieldCheck).size(t.icon_md).color(t.info))
+            .child(
+                div().flex_1().min_w_0().child(
+                    div()
+                        .w_full()
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child("Avisa a quienes participan de que vas a grabar."))
+                        .child("Folio no lo hace por ti. El audio y la transcripción se quedan en este equipo; Quill los lee aquí y no se envían a ningún sitio."),
+                ),
+            );
+        let mut problems: Vec<AnyElement> = Vec::new();
+        for p in st.problems.iter().filter(|p| **p != EngineError::NotInstalled) {
+            problems.push(problem_card(&t, "sheet-problem", p, vec![]));
+        }
+        if let Some(e) = &sheet.error {
+            problems.push(problem_card(&t, "sheet-error", e, vec![]));
+        }
+        let scroll = div()
+            .id("meet-sheet-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(t.space_3)
+            .p(t.space_5)
+            .child(div().flex().items_center().gap(t.space_2).text_size(t.text_xs).text_color(t.text_muted).child(Icon::new(IconName::Video).size(t.icon_xs).color(t.text_muted)).child("NUEVA REUNIÓN"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_1_5)
+                    .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Título"))
+                    .child(self.meet.sheet_title.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(t.space_3)
+                    .child(div().flex_1().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Página vinculada")).child(div().flex().items_center().gap(t.space_2).h(t.control_md).px(t.space_3).rounded(t.radius_md).border_1().border_color(t.border).text_size(t.text_sm).child(Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint)).child(SharedString::from(format!("Crear página nueva en «{MEETINGS_FOLDER}»")))))
+                    .child(div().flex_1().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Idioma de la transcripción")).child(div().flex().items_center().gap(t.space_2).h(t.control_md).px(t.space_3).rounded(t.radius_md).border_1().border_color(t.border).text_size(t.text_sm).child(Icon::new(IconName::Type).size(t.icon_sm).color(t.text_faint)).child("Automático"))),
+            )
+            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Qué se graba"))
+            .child(card("sheet-mic", IconName::Mic, "Micrófono", sheet.mic, &st.mic_devices, "Tu voz", |s, v| s.mic = v, cx))
+            .child(card("sheet-sys", IconName::Volume2, "Audio del sistema", sheet.system, &st.system_devices, "La voz de los demás", |s, v| s.system = v, cx))
+            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Transcripción"))
+            .child(model)
+            .children(problems)
+            .child(consent);
+        let footer = 
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        Checkbox::new("sheet-live", sheet.live).label("Transcribir en directo").on_change({
+                            let me = cx.entity();
+                            move |v, _, app| {
+                                me.update(app, |this, cx| {
+                                    if let Some(s) = this.meet.sheet.as_mut() {
+                                        s.live = v;
+                                    }
+                                    cx.notify();
+                                })
+                            }
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(t.space_2)
+                            .child(Button::new("sheet-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.meet_close_sheet(cx))))
+                            .child(Button::new("sheet-go", "Empezar a grabar").primary().icon(IconName::Circle).disabled(!installed).on_click(cx.listener(|this, _, _, cx| this.meet_start(cx)))),
+                    );
+        let body = div()
+            .id("meet-sheet")
+            .w(px(640.))
+            .max_h(px(740.))
+            .flex()
+            .flex_col()
+            .rounded(t.radius_lg)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface_raised)
+            .shadow_lg()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(scroll)
+            .child(div().flex_none().px(t.space_5).py(t.space_3).border_t_1().border_color(t.border).child(footer));
+        let backdrop = div()
+            .id("meet-sheet-backdrop")
+            .absolute()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(t.backdrop)
+            .on_click(cx.listener(|this, _, _, cx| this.meet_close_sheet(cx)))
+            .child(div().id("meet-sheet-wrap").on_click(|_, _, cx| cx.stop_propagation()).child(slide_in(body, SharedString::from("meet-sheet-in"), &t, Edge::Bottom, t.space_4, t.motion_slow)));
+        vec![fade_in(backdrop, "meet-sheet-fade", &t).into_any_element()]
+    }
+
+    /// Cards for problems and recoverable recordings, shown at the top of the hub.
+    pub(crate) fn meet_notices(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = tokens(cx).clone();
+        let mut out = Vec::new();
+        for r in &self.meet.recoverable {
+            let (id1, id2) = (r.session_id.clone(), r.session_id.clone());
+            out.push(
+                div()
+                    .id("recover-card")
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_3)
+                    .child(
+                        div()
+                            .p(t.space_3_5)
+                            .rounded(t.radius_lg)
+                            .border_1()
+                            .border_color(t.info_border)
+                            .bg(t.info_soft)
+                            .text_size(t.text_sm)
+                            .text_color(t.text_secondary)
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(format!("Se ha conservado el audio hasta las {}.", meeting::clock(r.kept_ms)))))
+                            .child(SharedString::from(format!("La grabación de «{}» se interrumpió, pero corre en un proceso aparte y Folio no se ha cerrado. Puedo transcribir lo que hay.", r.title))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_2)
+                            .child(Button::new("recover-go", "Recuperar y transcribir").primary().sm().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.meet_recover(&id1, cx))))
+                            .child(text_action("recover-later", "Decidir luego", cx.listener(move |this, _, _, cx| {
+                                let _ = &id2;
+                                this.meet.recoverable.clear();
+                                cx.notify();
+                            }))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        for (i, p) in self.meet.problems.clone().iter().enumerate() {
+            out.push(problem_card(&t, "hub-problem", p, vec![text_action(SharedString::from(format!("problem-ok-{i}")), "Entendido", cx.listener(move |this, _, _, cx| {
+                if i < this.meet.problems.len() {
+                    this.meet.problems.remove(i);
+                }
+                cx.notify();
+            }))]));
+        }
+        out
+    }
+
+    /// Crash recovery: the engine resumes a recording it kept; the UI follows it like a normal one.
+    fn meet_recover(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.meet.engine.recover(id).is_err() {
+            return;
+        }
+        self.meet.recoverable.clear();
+        let mut l = Live::new(String::new(), String::new(), "Reunión recuperada".into(), now_ms(), true);
+        l.phase = Phase::Processing;
+        self.meet.live = Some(l);
+        self.meet_start_poll(cx);
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn meetings_folder_is_the_one_in_the_mockup() {
+        assert_eq!(super::MEETINGS_FOLDER, "Reuniones");
+    }
+}
