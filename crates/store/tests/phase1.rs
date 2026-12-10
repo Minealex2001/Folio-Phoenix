@@ -630,7 +630,7 @@ fn version_2_database_is_upgraded_in_place() {
         assert_eq!(v, 2);
     }
     let mut s = Store::open(&path, StoreOptions::default()).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), folio_store::schema::latest_version());
     assert_eq!(s.schema_version().unwrap(), folio_store::schema::latest_version());
     assert_consistent(&s);
     // old data intact
@@ -645,6 +645,6 @@ fn version_2_database_is_upgraded_in_place() {
     drop(s);
     // reopening does not migrate again and an older build's refusal logic is unchanged
     let s = Store::open(&path, StoreOptions::default()).unwrap();
-    assert_eq!(s.schema_version().unwrap(), 4);
+    assert_eq!(s.schema_version().unwrap(), folio_store::schema::latest_version());
     assert_eq!(s.list_snapshots("P1").unwrap().len(), 2);
 }

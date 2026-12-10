@@ -73,11 +73,13 @@ pub struct Settings {
     pub appearance: AppearancePref,
     pub accent: Accent,
     pub title_font: TitleFont,
+    /// Collapse every animation to an instant change.
+    pub reduce_motion: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { appearance: AppearancePref::System, accent: Accent::Green, title_font: TitleFont::Serif }
+        Self { appearance: AppearancePref::System, accent: Accent::Green, title_font: TitleFont::Serif, reduce_motion: false }
     }
 }
 
@@ -91,6 +93,7 @@ impl Settings {
             },
             "accent": self.accent.key(),
             "titleFont": match self.title_font { TitleFont::Serif => "serif", TitleFont::Sans => "sans" },
+            "reduceMotion": self.reduce_motion,
         })
     }
 
@@ -108,6 +111,7 @@ impl Settings {
         if v.get("titleFont").and_then(Value::as_str) == Some("sans") {
             s.title_font = TitleFont::Sans;
         }
+        s.reduce_motion = v.get("reduceMotion").and_then(Value::as_bool).unwrap_or(false);
         s
     }
 
@@ -143,10 +147,9 @@ impl Settings {
 
     /// Install matching tokens (the theme adapter follows) and repaint every window.
     pub fn apply(&self, system: Appearance, cx: &mut App) {
-        let reduce_motion = cx.try_global::<Tokens>().map(|t| t.reduce_motion).unwrap_or(false);
         let mut t = Tokens::new(self.resolved(system), cx);
         t.title_font = self.title_font;
-        t.reduce_motion = reduce_motion;
+        t.reduce_motion = self.reduce_motion;
         let accent = self.accent.color(&t);
         t.set_accent(accent);
         cx.set_global(t);
@@ -181,8 +184,10 @@ mod tests {
         for appearance in [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light] {
             for accent in Accent::ALL {
                 for title_font in [TitleFont::Serif, TitleFont::Sans] {
-                    let s = Settings { appearance, accent, title_font };
-                    assert_eq!(Settings::from_json(&s.to_json()), s);
+                    for reduce_motion in [false, true] {
+                        let s = Settings { appearance, accent, title_font, reduce_motion };
+                        assert_eq!(Settings::from_json(&s.to_json()), s);
+                    }
                 }
             }
         }
@@ -192,7 +197,7 @@ mod tests {
     fn file_round_trip_and_damaged_files() {
         let d = TempDir::new().unwrap();
         assert_eq!(Settings::load(d.path()), Settings::default());
-        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans };
+        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans, reduce_motion: true };
         s.save(d.path()).unwrap();
         assert_eq!(Settings::load(d.path()), s);
         assert!(!d.path().join("settings.json.tmp").exists());

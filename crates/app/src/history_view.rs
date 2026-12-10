@@ -135,10 +135,6 @@ impl HistoryPanel {
         }
     }
 
-    pub fn page_id(&self) -> Option<&str> {
-        self.page_id.as_deref()
-    }
-
     pub fn set_selected(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
         if self.selected != id {
             self.selected = id;
@@ -754,10 +750,6 @@ impl PreviewView {
         cx.notify();
     }
 
-    pub fn diff_mode(&self) -> bool {
-        self.diff_mode
-    }
-
     pub fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(d) = self.data.clone() else { return };
         if !self.diff_mode {
@@ -841,13 +833,13 @@ impl PreviewView {
             .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Comparar con"))
             .child(
                 Chip::new("Actual")
-                    .selected(on(DiffBase::Current))
+                    .selected(on(DiffBase::Current)).solid(true)
                     .into_element_clickable("prev-base-current", cx.listener(|this, _, _, cx| this.set_base(DiffBase::Current, cx))),
             );
         if d.vs_previous.is_some() {
             row = row.child(
                 Chip::new("Anterior")
-                    .selected(on(DiffBase::Previous))
+                    .selected(on(DiffBase::Previous)).solid(true)
                     .into_element_clickable("prev-base-previous", cx.listener(|this, _, _, cx| this.set_base(DiffBase::Previous, cx))),
             );
         }
@@ -1090,7 +1082,12 @@ fn read_only_table(block: &DocBlock, theme: &Theme, struck: bool) -> AnyElement 
         }
         grid = grid.child(row);
     }
-    div().w_full().mt(px(4.)).child(div().w_full().overflow_x_hidden().child(grid)).into_any_element()
+    // Wide tables scroll sideways (Shift + wheel, or a horizontal wheel) instead of being clipped.
+    div()
+        .w_full()
+        .mt(px(4.))
+        .child(div().id(("prev-table", block.uid as usize)).w_full().overflow_x_scroll().child(grid))
+        .into_any_element()
 }
 
 fn marker(theme: &Theme, glyph: String, text: AnyElement) -> AnyElement {

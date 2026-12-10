@@ -515,6 +515,14 @@ impl FolioApp {
                         }),
                     ));
                 }
+                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Movimiento")).entry(
+                    MenuItem::new("Reducir animaciones").icon(IconName::Zap).checked(s.reduce_motion).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.close_menu(cx);
+                            this.update_settings(window, |s| s.reduce_motion = !s.reduce_motion, cx);
+                        },
+                    )),
+                );
                 menu
             }
         };
@@ -580,10 +588,7 @@ impl FolioApp {
                 },
                 cx,
             ),
-            "m" => {
-                let on = !tokens(cx).reduce_motion;
-                folio_ui::set_reduce_motion(cx, on);
-            }
+            "m" => self.update_settings(window, |s| s.reduce_motion = !s.reduce_motion, cx),
             _ => {}
         }
     }
