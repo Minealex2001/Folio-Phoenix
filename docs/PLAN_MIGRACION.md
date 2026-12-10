@@ -569,3 +569,15 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 - **Formato de internacionalización en Rust** para las cadenas de los ARB existentes (fase 3).
 - **Editor visual en vivo, paquetes visuales y widgets de Home:** si se mantienen tal cual, se rediseñan o se descartan una vez exista el sistema de diseño propio.
 - **Cliente web:** si habrá algún día un cliente web de Folio.
+
+## Decisiones del 2026-12-10 (tarde): Kanban y vista de grafo
+
+Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
+
+- **Kanban**: es un bloque dentro de la página, con botón «Pantalla completa» (no sustituye a la página como en la app antigua).
+- **Columnas**: un tablero nace con las tres habituales (por hacer, en progreso, hecho) y el usuario puede añadir, quitar, renombrar y personalizar columnas. Vale también para el tablero de la pantalla de Tareas.
+- **Límite de trabajo en curso**: solo avisa, no impide soltar la tarjeta.
+- **Agrupar por etiqueta**: una tarjeta con varias etiquetas aparece en la columna de cada una.
+- **Grafo general**: muestra todo por defecto, carpetas y páginas (jerarquía encendida). El grafo local de una página empieza sin jerarquía.
+- **Clic en un nodo**: abre la página en vista previa, con opción de pasarla a pantalla completa.
+- Enlaces en el editor: mientras se escribe se ven como enlace; su Markdown solo se abre con el cursor dentro. Igual para las menciones de página.

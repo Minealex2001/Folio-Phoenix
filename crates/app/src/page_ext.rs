@@ -856,7 +856,10 @@ impl PageView {
     #[cfg(debug_assertions)]
     pub(crate) fn debug_paste_hook(&mut self, cx: &mut Context<Self>) {
         let Ok(url) = std::env::var("FOLIO_TEST_PASTE_URL") else { return };
-        if self.editor_state(cx).is_some_and(|(t, _)| t == "<<paste>>") {
+        // `FOLIO_TEST_PASTE_EMPTY`: offer on a block that an edit has just emptied, which is
+        // the state a real paste finds (the offer is only made on an empty block).
+        let on_empty = std::env::var_os("FOLIO_TEST_PASTE_EMPTY").is_some();
+        if self.editor_state(cx).is_some_and(|(t, _)| t == "<<paste>>" || (on_empty && t.is_empty())) {
             self.offer_url(url, cx);
             if let Some(s) = self.ext.slash.as_mut() {
                 s.start = 0;
@@ -1131,7 +1134,13 @@ impl PageView {
             .map(|b| point(b.left(), b.bottom() + t.space_1))
             .unwrap_or(self.ext.slash_anchor);
         let epoch = self.ext.slash_presence.epoch();
-        let wrapper = div().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu);
+        // A press on an entry must not take the focus: the editor would see itself blurred,
+        // end the edit and close this menu before the button is released.
+        let wrapper = div()
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(menu);
         let body = if self.ext.slash_presence.is_open() {
             pop_in(wrapper, replay_id("slash-in", epoch), &t).into_any_element()
         } else {
