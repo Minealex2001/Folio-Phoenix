@@ -1,0 +1,1038 @@
+//! Block features that go beyond plain text, as a second `impl PageView`:
+//! table cells, pictures, the `/` menu, block dragging and the menus that
+//! belong to them. State lives in [`PageExt`] (one field of the page).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Edges, ExternalPaths, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Window, anchored, canvas, deferred, div, point, prelude::*, px,
+};
+
+use folio_ui::motion::{Edge, Presence, leave, pop_in, replay_id};
+use folio_ui::overlays::{MenuLabel, MenuSeparator, floating_presence};
+use folio_ui::prelude::Menu;
+use folio_ui::{IconName, tokens};
+use serde_json::Value;
+
+use crate::attach::{self, Incoming, Loaded};
+use crate::doc::{Doc, Edited};
+use crate::editor::{EditorEvent, MenuKey, Nav};
+use crate::heights::Metrics;
+use crate::history::Caret;
+use crate::image::{self, Source};
+use crate::model::Kind;
+use crate::page::{CAUSE_DRAG, CAUSE_OURS, PageEvent, PageState, PageView, RowTarget};
+use crate::slash::{self, SlashAction};
+use crate::table::{self, Table};
+use crate::{markup, text};
+
+// ---------------------------------------------------------------- state
+
+/// A picture as the page knows it.
+#[derive(Clone)]
+pub enum ImgState {
+    Loading,
+    Ready { image: Arc<gpui::Image>, size: Option<(u32, u32)> },
+    Broken(SharedString),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MenuKind {
+    Table { row: usize, col: usize },
+    Image,
+}
+
+pub struct BlockMenu {
+    pub pos: Point<Pixels>,
+    pub uid: u64,
+    pub kind: MenuKind,
+}
+
+pub struct SlashState {
+    pub uid: u64,
+    /// Byte offset of the `/` in the block text.
+    pub start: usize,
+    pub query: String,
+    pub selected: usize,
+}
+
+/// A block being dragged by its grip.
+pub struct DragState {
+    pub uid: u64,
+    pub from: usize,
+    /// Where it would land: insertion index in `doc.blocks`, depth of the root, line position (window coords).
+    pub target: Option<DropTarget>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DropTarget {
+    pub to: usize,
+    pub depth: u32,
+    pub y: f32,
+    pub x: f32,
+    pub width: f32,
+}
+
+pub struct Resize {
+    pub uid: u64,
+    pub start_x: f32,
+    pub start: f32,
+    pub col_w: f32,
+    pub current: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum TableOp {
+    InsertRow(usize),
+    RemoveRow(usize),
+    InsertCol(usize),
+    RemoveCol(usize),
+    Delete,
+}
+
+pub struct PageExt {
+    pub editing_cell: Option<(usize, usize)>,
+    pub table_scroll: RefCell<HashMap<u64, ScrollHandle>>,
+    pub menu: Option<BlockMenu>,
+    pub menu_presence: Presence,
+    pub images: RefCell<HashMap<String, ImgState>>,
+    pub pending_images: RefCell<Vec<(String, Source)>>,
+    pub slash: Option<SlashState>,
+    pub slash_presence: Presence,
+    pub slash_anchor: Point<Pixels>,
+    pub slash_recent: HashMap<SlashAction, u32>,
+    pub drag: Option<DragState>,
+    pub resize: Option<Resize>,
+    /// The block that was just dropped (settle animation) and the replay epoch.
+    pub settled: Option<(u64, usize)>,
+    pub settle_epoch: usize,
+}
+
+impl PageExt {
+    pub fn new() -> Self {
+        Self {
+            editing_cell: None,
+            table_scroll: RefCell::new(HashMap::new()),
+            menu: None,
+            menu_presence: Presence::new(false),
+            images: RefCell::new(HashMap::new()),
+            pending_images: RefCell::new(Vec::new()),
+            slash: None,
+            slash_presence: Presence::new(false),
+            slash_anchor: point(px(0.), px(0.)),
+            slash_recent: HashMap::new(),
+            drag: None,
+            resize: None,
+            settled: None,
+            settle_epoch: 0,
+        }
+    }
+}
+
+/// The key an image is cached under.
+pub fn image_key(s: &Source) -> Option<String> {
+    match s {
+        Source::Attachment(h) => Some(h.clone()),
+        Source::V1Path(p) | Source::File(p) | Source::Remote(p) => Some(p.clone()),
+        Source::Empty => None,
+    }
+}
+
+/// Where the text column starts and how wide it is, in window pixels, for a list `vp` wide
+/// that starts at `left` (see `render_row`).
+pub fn column_geometry(m: &Metrics, left: f32, vp_w: f32) -> (f32, f32) {
+    let total = m.content_max_width + m.content_pad_x * 2.;
+    let w = vp_w.min(total);
+    let col_left = left + (vp_w - w) / 2. + m.content_pad_x;
+    (col_left, (w - m.content_pad_x * 2.).max(40.))
+}
+
+/// Depth a dropped block gets from the pointer's x: in steps of one indent from the
+/// column's left edge, never deeper than one below the block it follows.
+pub fn drop_depth(x: f32, col_left: f32, indent: f32, max_depth: u32) -> u32 {
+    let d = ((x - col_left) / indent.max(1.)).round();
+    (d.max(0.) as u32).min(max_depth)
+}
+
+impl PageView {
+    // -- tables ---------------------------------------------------------------
+
+    /// Edit cell (`row`, `col`) of table block `uid`. `display_ix`: a click at that
+    /// character of the cell's displayed text; `drag`: a press is in progress.
+    pub(crate) fn start_cell_editing(
+        &mut self,
+        uid: u64,
+        row: usize,
+        col: usize,
+        display_ix: Option<usize>,
+        drag: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut ix) = self.doc.index_of(uid) else { return };
+        if !matches!(self.doc.blocks[ix].kind, Kind::Table) {
+            return;
+        }
+        self.editing_title = false;
+        self.close_slash(cx);
+        self.expand_to(ix);
+        if self.editing != Some(uid) {
+            if let Some(prev) = self.editing {
+                self.finish_block(prev);
+            }
+            ix = self.doc.index_of(uid).unwrap_or(ix);
+        }
+        self.doc.history.seal();
+        let table = self.doc.blocks[ix].table().clone();
+        let row = row.min(table.row_count() - 1);
+        let col = col.min(table.cols - 1);
+        let cell = table.cell(row, col).to_string();
+        let off = match display_ix {
+            Some(d) => text::snap_nearest(&cell, markup::display_to_source(&markup::parse(&cell), &cell, d)),
+            None => cell.len(),
+        };
+        let editor = self.ensure_editor(window, cx);
+        editor.update(cx, |e, cx| {
+            e.load(cell, off..off, window, cx);
+            if drag {
+                e.begin_drag();
+            }
+            e.focus(window, cx);
+            e.request_reveal();
+        });
+        self.editing = Some(uid);
+        self.ext.editing_cell = Some((row, col));
+        let handle = gpui::Focusable::focus_handle(editor.read(cx), cx);
+        self.mark_focus_row(RowTarget::Block(uid), handle);
+        self.remeasure_block(ix);
+        cx.emit(PageEvent::Changed);
+        cx.notify();
+    }
+
+    fn cell_to(&mut self, row: usize, col: usize, at_end: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(uid) = self.editing else { return };
+        self.start_cell_editing(uid, row, col, None, false, window, cx);
+        if !at_end && let Some((e, _)) = &self.editor {
+            e.update(cx, |e, cx| e.load(e.text().to_string(), 0..0, window, cx));
+        }
+    }
+
+    /// Events of the editor while it sits in a table cell.
+    pub(crate) fn on_cell_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ix), Some((r, c))) = (self.editing_ix(), self.ext.editing_cell) else { return };
+        let t = self.doc.blocks[ix].table().clone();
+        let (rows, cols) = (t.row_count(), t.cols);
+        match ev {
+            EditorEvent::Edited { before, command, .. } => self.cell_edited(before.clone(), *command, cx),
+            EditorEvent::Enter => {
+                if r + 1 < rows {
+                    self.cell_to(r + 1, c, true, window, cx);
+                } else {
+                    self.end_editing(Some(window), cx);
+                }
+            }
+            EditorEvent::Indent { outdent: false } | EditorEvent::Nav(Nav::Right) => {
+                if c + 1 < cols {
+                    self.cell_to(r, c + 1, false, window, cx);
+                } else if r + 1 < rows {
+                    self.cell_to(r + 1, 0, false, window, cx);
+                } else if matches!(ev, EditorEvent::Indent { .. }) {
+                    // Tab out of the last cell adds a row, like a spreadsheet.
+                    self.table_op(self.doc.blocks[ix].uid, TableOp::InsertRow(rows), window, cx);
+                    if let Some(uid) = self.doc.blocks.get(ix).map(|b| b.uid) {
+                        self.start_cell_editing(uid, rows, 0, None, false, window, cx);
+                    }
+                }
+            }
+            EditorEvent::Indent { outdent: true } | EditorEvent::Nav(Nav::Left) => {
+                if c > 0 {
+                    self.cell_to(r, c - 1, true, window, cx);
+                } else if r > 0 {
+                    self.cell_to(r - 1, cols - 1, true, window, cx);
+                }
+            }
+            EditorEvent::Nav(nav @ Nav::Up(_)) => {
+                if r > 0 {
+                    self.cell_to(r - 1, c, true, window, cx);
+                } else {
+                    self.navigate(*nav, window, cx);
+                }
+            }
+            EditorEvent::Nav(nav @ Nav::Down(_)) => {
+                if r + 1 < rows {
+                    self.cell_to(r + 1, c, true, window, cx);
+                } else {
+                    self.navigate(*nav, window, cx);
+                }
+            }
+            EditorEvent::Moved => self.doc.history.seal(),
+            EditorEvent::Escape => self.end_editing(Some(window), cx),
+            EditorEvent::Blurred => {
+                if self.editing.is_some() {
+                    self.end_editing(None, cx);
+                }
+            }
+            EditorEvent::BackspaceAtStart | EditorEvent::DeleteAtEnd | EditorEvent::MenuKey(_) | EditorEvent::PasteImage { .. } => {}
+        }
+    }
+
+    fn cell_edited(&mut self, before: Range<usize>, command: bool, cx: &mut Context<Self>) {
+        let (Some(ix), Some((r, c)), Some((text, sel))) = (self.editing_ix(), self.ext.editing_cell, self.editor_state(cx))
+        else {
+            return;
+        };
+        let mut t = (**self.doc.blocks[ix].table()).clone();
+        if !t.set_cell(r, c, &text) {
+            return;
+        }
+        let now = self.now_ms();
+        if self.doc.set_table(ix, &t, before, sel, !command, now) {
+            self.remeasure_block(ix);
+            self.note_table_changed(ix);
+            self.sb.cause.set(self.sb.cause.get() | crate::page::CAUSE_REVEAL);
+            self.content_changed(cx);
+        }
+    }
+
+    /// Tell the height model a table's row count may have changed.
+    pub(crate) fn note_table_changed(&self, block_ix: usize) {
+        if let Some(row) = self.row_for_block(block_ix) {
+            let rows = table::quick_row_count(&self.doc.blocks[block_ix].source) as u32;
+            self.heights.borrow_mut().update_text(row, rows, 0);
+        }
+    }
+
+    /// Add / remove a row or column (or the whole table). One undo step.
+    pub(crate) fn table_op(&mut self, uid: u64, op: TableOp, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        if !matches!(self.doc.blocks[ix].kind, Kind::Table) {
+            return;
+        }
+        if self.editing == Some(uid) {
+            self.end_editing(Some(window), cx);
+        }
+        let now = self.now_ms();
+        if let TableOp::Delete = op {
+            self.structural(window, cx, |doc, now| doc.convert_to(ix, Kind::Paragraph, String::new(), now));
+            return;
+        }
+        let mut t: Table = (**self.doc.blocks[ix].table()).clone();
+        let changed = match op {
+            TableOp::InsertRow(at) => {
+                t.insert_row(at);
+                true
+            }
+            TableOp::InsertCol(at) => {
+                t.insert_col(at);
+                true
+            }
+            TableOp::RemoveRow(r) => t.remove_row(r),
+            TableOp::RemoveCol(c) => t.remove_col(c),
+            TableOp::Delete => false,
+        };
+        if !changed {
+            return;
+        }
+        self.doc.history.seal();
+        self.doc.set_table(ix, &t, 0..0, 0..0, false, now);
+        self.doc.history.seal();
+        self.remeasure_block(ix);
+        self.note_table_changed(ix);
+        self.content_changed(cx);
+    }
+
+    pub(crate) fn table_scroll_handle(&self, uid: u64) -> ScrollHandle {
+        self.ext.table_scroll.borrow_mut().entry(uid).or_default().clone()
+    }
+
+    // -- block menus (right click) -----------------------------------------------------
+
+    pub(crate) fn open_block_menu(&mut self, uid: u64, kind: MenuKind, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        self.ext.menu = Some(BlockMenu { pos, uid, kind });
+        let hold = tokens(cx).motion_base;
+        if self.ext.menu_presence.is_open() {
+            self.ext.menu_presence.set(false, Duration::ZERO, cx);
+        }
+        self.ext.menu_presence.set(true, hold, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn close_block_menu(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.ext.menu_presence.set(false, hold, cx);
+    }
+
+    fn render_block_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let m = self.ext.menu.as_ref()?;
+        if !self.ext.menu_presence.mounted() {
+            return None;
+        }
+        let t = tokens(cx).clone();
+        let (uid, kind, pos) = (m.uid, m.kind, m.pos);
+        let ix = self.doc.index_of(uid)?;
+        let mut menu = Menu::new().width(t.menu_width);
+        match kind {
+            MenuKind::Table { row, col } => {
+                let tb = self.doc.blocks[ix].table();
+                let item = |label: &'static str, icon: IconName, op: TableOp, enabled: bool, danger: bool, cx: &mut Context<Self>| {
+                    folio_ui::overlays::MenuItem::new(label).icon(icon).disabled(!enabled).danger(danger).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.close_block_menu(cx);
+                            this.table_op(uid, op, window, cx);
+                        },
+                    ))
+                };
+                menu = menu
+                    .entry(MenuLabel::new("Tabla"))
+                    .entry(item("Insertar fila arriba", IconName::ArrowUp, TableOp::InsertRow(row), true, false, cx))
+                    .entry(item("Insertar fila abajo", IconName::ArrowDown, TableOp::InsertRow(row + 1), true, false, cx))
+                    .entry(item("Insertar columna a la izquierda", IconName::ArrowLeft, TableOp::InsertCol(col), true, false, cx))
+                    .entry(item("Insertar columna a la derecha", IconName::ArrowRight, TableOp::InsertCol(col + 1), true, false, cx))
+                    .entry(MenuSeparator)
+                    .entry(item("Eliminar fila", IconName::Minus, TableOp::RemoveRow(row), tb.row_count() > 1, false, cx))
+                    .entry(item("Eliminar columna", IconName::Minus, TableOp::RemoveCol(col), tb.cols > 1, false, cx))
+                    .entry(MenuSeparator)
+                    .entry(item("Eliminar tabla", IconName::Trash2, TableOp::Delete, true, true, cx));
+            }
+            MenuKind::Image => {
+                let cur = image::width_factor(&self.doc.blocks[ix].extra);
+                let item = |label: &'static str, icon: IconName, to: f32, cx: &mut Context<Self>| {
+                    folio_ui::overlays::MenuItem::new(label).icon(icon).on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_block_menu(cx);
+                        this.set_image_width(uid, to, window, cx);
+                    }))
+                };
+                menu = menu
+                    .entry(MenuLabel::new("Imagen"))
+                    .entry(item("Más pequeña", IconName::Minus, cur - 0.1, cx))
+                    .entry(item("Más grande", IconName::Plus, cur + 0.1, cx))
+                    .entry(MenuSeparator)
+                    .entry(item("50 %", IconName::Image, 0.5, cx))
+                    .entry(item("75 %", IconName::Image, 0.75, cx))
+                    .entry(item("100 %", IconName::Image, 1.0, cx));
+            }
+        }
+        let weak = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+        };
+        floating_presence(pos, menu, &self.ext.menu_presence, dismiss, cx)
+    }
+
+    // -- pictures -------------------------------------------------------------------
+
+    /// Ask for the pictures that rendering found missing to be loaded (off the UI thread).
+    pub(crate) fn start_image_loads(&mut self, reqs: Vec<(String, Source)>, cx: &mut Context<Self>) {
+        for (key, src) in reqs {
+            let writer = self.writer.clone();
+            cx.spawn(async move |this, cx| {
+                let k = key.clone();
+                let result = cx.background_spawn(async move { attach::fetch(&src, writer.as_ref()).map_err(|e| format!("{e:#}")) }).await;
+                this.update(cx, |p, cx| p.image_loaded(k, result, cx)).ok();
+            })
+            .detach();
+        }
+    }
+
+    pub(crate) fn image_loaded(&mut self, key: String, result: Result<Loaded, String>, cx: &mut Context<Self>) {
+        let state = match result {
+            Ok(l) => ImgState::Ready { image: l.image, size: l.size },
+            Err(e) => {
+                crate::trace!("image {key}: {e}");
+                ImgState::Broken("No se pudo cargar la imagen".into())
+            }
+        };
+        self.ext.images.borrow_mut().insert(key.clone(), state);
+        self.image_state_changed(&key, cx);
+    }
+
+    /// Rows showing picture `key` need new heights.
+    fn image_state_changed(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.rows_dirty = true;
+        for &i in &self.visible {
+            let b = &self.doc.blocks[i];
+            if matches!(b.kind, Kind::Image) && image_key(&image::resolve(&b.source, &b.extra).source).as_deref() == Some(key) {
+                self.remeasure_block(i);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Store a pasted or dropped picture and show it as an image block.
+    pub(crate) fn insert_image(&mut self, incoming: Incoming, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(writer), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        if !matches!(self.state, PageState::Ready) {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let w = writer.clone();
+            let result = cx.background_spawn(async move { attach::store_incoming(&w, incoming).map_err(|e| format!("{e:#}")) }).await;
+            this.update_in(cx, |p, window, cx| match result {
+                Ok((stored, loaded)) => p.place_image(stored, loaded, &writer, page, window, cx),
+                Err(e) => eprintln!("[folio] could not add the picture: {e}"),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn place_image(
+        &mut self,
+        stored: attach::Stored,
+        loaded: Loaded,
+        writer: &crate::writer::WriterHandle,
+        page: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.page_id.as_deref() != Some(page.as_str()) {
+            return;
+        }
+        self.ext.images.borrow_mut().insert(stored.hash.clone(), ImgState::Ready { image: loaded.image, size: loaded.size });
+        let at = self.editing_ix().or(self.doc.blocks.len().checked_sub(1));
+        let mut new_id = String::new();
+        let path = stored.path.clone();
+        self.structural(window, cx, |doc, now| {
+            let blank_here = at.and_then(|i| doc.blocks.get(i)).is_some_and(|b| b.kind.is_text() && text::is_blank(&b.source));
+            let j = match (at, blank_here) {
+                (Some(i), true) => {
+                    doc.convert_to(i, Kind::Image, path, now)?;
+                    i
+                }
+                (at, _) => {
+                    let depth = at.and_then(|i| doc.blocks.get(i)).map_or(0, |b| b.depth);
+                    let b = doc.new_block(Kind::Image, depth, path);
+                    let j = at.map_or(0, |i| i + 1);
+                    doc.insert_after(at, b, now)?;
+                    j
+                }
+            };
+            new_id = doc.blocks[j].id.clone();
+            Some(trailing_paragraph(doc, j, now))
+        });
+        attach::record_ref(writer, stored.hash, page, new_id);
+    }
+
+    /// Drop of files onto the page: the pictures among them become image blocks.
+    pub(crate) fn drop_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        for p in paths.paths() {
+            if p.file_name().and_then(|n| n.to_str()).is_some_and(image::is_image_name) {
+                self.insert_image(Incoming::File(p.clone()), window, cx);
+            }
+        }
+    }
+
+    /// Set an image block's width share (menu, resize drop). One undo step.
+    pub(crate) fn set_image_width(&mut self, uid: u64, factor: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let stored = image::width_to_store(factor).map(Value::from);
+        let now = self.now_ms();
+        if self.doc.set_extra(ix, "imageWidth", stored, now) {
+            self.rows_dirty = true;
+            self.remeasure_block(ix);
+            self.content_changed(cx);
+        }
+        let _ = window;
+    }
+
+    pub(crate) fn begin_image_resize(&mut self, uid: u64, x: Pixels, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let b = &self.doc.blocks[ix];
+        let m = cx.global::<crate::theme::Theme>().metrics();
+        let vp = self.list_state.viewport_bounds();
+        let (_, col_w) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
+        let start = image::width_factor(&b.extra);
+        self.ext.resize = Some(Resize {
+            uid,
+            start_x: f32::from(x),
+            start,
+            col_w: (col_w - m.indent_per_depth * b.depth as f32).max(40.),
+            current: start,
+        });
+        cx.notify();
+    }
+
+    fn resize_move(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let Some(r) = self.ext.resize.as_mut() else { return };
+        r.current = (r.start + (f32::from(x) - r.start_x) / r.col_w).clamp(image::MIN_WIDTH, image::MAX_WIDTH);
+        let uid = r.uid;
+        self.sb.cause.set(self.sb.cause.get() | CAUSE_DRAG);
+        if let Some(ix) = self.doc.index_of(uid) {
+            self.rows_dirty = true;
+            self.remeasure_block(ix);
+        }
+        cx.notify();
+    }
+
+    fn resize_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(r) = self.ext.resize.take() {
+            let f = (r.current * 20.).round() / 20.;
+            self.set_image_width(r.uid, f, window, cx);
+        }
+    }
+
+    // -- the slash menu ------------------------------------------------------------
+
+    pub(crate) fn close_slash(&mut self, cx: &mut Context<Self>) {
+        if self.ext.slash.take().is_none() {
+            return;
+        }
+        if let Some((e, _)) = &self.editor {
+            e.update(cx, |e, _| e.set_menu_open(false));
+        }
+        let hold = tokens(cx).motion_fast;
+        self.ext.slash_presence.set(false, hold, cx);
+    }
+
+    /// Look at the edited text and open, update or close the menu.
+    pub(crate) fn refresh_slash(&mut self, cx: &mut Context<Self>) {
+        let (Some(uid), Some((text, sel))) = (self.editing, self.editor_state(cx)) else {
+            self.close_slash(cx);
+            return;
+        };
+        let ok_kind = self.doc.index_of(uid).is_some_and(|i| self.doc.blocks[i].kind.is_text());
+        let trig = if ok_kind && !self.editing_title && sel.is_empty() { slash::trigger(&text, sel.end) } else { None };
+        match (trig, self.ext.slash.as_mut()) {
+            (Some((start, query)), Some(s)) if s.uid == uid && s.start == start => {
+                if s.query != query {
+                    s.query = query;
+                    s.selected = 0;
+                    cx.notify();
+                }
+            }
+            (Some((start, query)), _) => {
+                self.ext.slash = Some(SlashState { uid, start, query, selected: 0 });
+                if let Some((e, _)) = &self.editor {
+                    e.update(cx, |e, _| e.set_menu_open(true));
+                }
+                let hold = tokens(cx).motion_fast;
+                if self.ext.slash_presence.is_open() {
+                    self.ext.slash_presence.set(false, Duration::ZERO, cx);
+                }
+                self.ext.slash_presence.set(true, hold, cx);
+                cx.notify();
+            }
+            (None, _) => self.close_slash(cx),
+        }
+    }
+
+    pub(crate) fn on_menu_key(&mut self, key: MenuKey, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.ext.slash.as_mut() else { return };
+        let items = slash::filter(&s.query, &self.ext.slash_recent);
+        match key {
+            MenuKey::Up if !items.is_empty() => {
+                s.selected = (s.selected + items.len() - 1) % items.len();
+                cx.notify();
+            }
+            MenuKey::Down if !items.is_empty() => {
+                s.selected = (s.selected + 1) % items.len();
+                cx.notify();
+            }
+            MenuKey::Accept => match items.get(s.selected) {
+                Some(it) => {
+                    let action = it.action;
+                    self.apply_slash(action, window, cx);
+                }
+                None => self.close_slash(cx),
+            },
+            MenuKey::Close => self.close_slash(cx),
+            _ => {}
+        }
+    }
+
+    /// Carry out a chosen entry: the `/query` text is removed and the block converted or a block inserted.
+    pub(crate) fn apply_slash(&mut self, action: SlashAction, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ix), Some((text, sel)), Some(s)) = (self.editing_ix(), self.editor_state(cx), self.ext.slash.as_ref()) else {
+            self.close_slash(cx);
+            return;
+        };
+        let start = s.start.min(text.len());
+        self.close_slash(cx);
+        *self.ext.slash_recent.entry(action).or_insert(0) += 1;
+        let end = sel.end.clamp(start, text.len());
+        let rest = format!("{}{}", &text[..start], &text[end..]);
+        let uid = self.doc.blocks[ix].uid;
+        let caret_start = Caret { uid, sel: sel.clone() };
+        let at0 = Caret { uid, sel: start..start };
+        let text_kind = match action {
+            SlashAction::Paragraph => Some(Kind::Paragraph),
+            SlashAction::H1 => Some(Kind::H1),
+            SlashAction::H2 => Some(Kind::H2),
+            SlashAction::H3 => Some(Kind::H3),
+            SlashAction::Quote => Some(Kind::Quote),
+            SlashAction::Callout => Some(Kind::Callout { icon: None }),
+            SlashAction::Bullet => Some(Kind::Bullet),
+            SlashAction::Numbered => Some(Kind::Numbered(1)),
+            SlashAction::Todo => Some(Kind::Todo),
+            SlashAction::Toggle => Some(Kind::Toggle),
+            _ => None,
+        };
+        let now_text = rest.clone();
+        self.structural(window, cx, move |doc, now| match action {
+            _ if text_kind.is_some() => doc.convert(ix, text_kind.unwrap(), false, Some(now_text), caret_start, at0, now),
+            SlashAction::InsertDate => {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let date = slash::date_text(secs);
+                let new = format!("{}{date}{}", &text[..start], &text[end..]);
+                let pos = start + date.len();
+                doc.edit_text(ix, &new, sel, pos..pos, false, now);
+                Some(Edited { caret: Caret { uid, sel: pos..pos } })
+            }
+            SlashAction::DuplicatePrev => {
+                let src = ix.checked_sub(1)?;
+                if text::is_blank(&now_text) {
+                    doc.duplicate_to(src, ix, true, now)
+                } else {
+                    doc.edit_text(ix, &now_text, sel, start..start, false, now);
+                    doc.duplicate_to(src, ix, false, now)
+                }
+            }
+            SlashAction::Divider | SlashAction::Code | SlashAction::Table | SlashAction::Image => {
+                let (kind, payload) = match action {
+                    SlashAction::Divider => (Kind::Divider, String::new()),
+                    SlashAction::Code => (Kind::Code { language: None }, String::new()),
+                    SlashAction::Table => (Kind::Table, Table::empty(2, 2).encode()),
+                    _ => (Kind::Image, String::new()),
+                };
+                let j = if text::is_blank(&now_text) {
+                    doc.convert_to(ix, kind, payload, now)?;
+                    ix
+                } else {
+                    doc.edit_text(ix, &now_text, sel, start..start, false, now);
+                    let depth = doc.blocks[ix].depth;
+                    let b = doc.new_block(kind, depth, payload);
+                    doc.insert_after(Some(ix), b, now)?;
+                    ix + 1
+                };
+                if matches!(action, SlashAction::Table) {
+                    Some(Edited { caret: Caret { uid: doc.blocks[j].uid, sel: 0..0 } })
+                } else {
+                    Some(trailing_paragraph(doc, j, now))
+                }
+            }
+            _ => None,
+        });
+    }
+
+    fn render_slash(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = self.ext.slash.as_ref()?;
+        if !self.ext.slash_presence.mounted() {
+            return None;
+        }
+        let t = tokens(cx).clone();
+        let items = slash::filter(&s.query, &self.ext.slash_recent);
+        let mut menu = Menu::new().width(t.menu_width + t.space_8);
+        if items.is_empty() {
+            menu = menu.entry(MenuLabel::new("Sin resultados"));
+        } else {
+            let range = slash::window(items.len(), s.selected, 9);
+            for i in range {
+                let it = items[i];
+                let action = it.action;
+                menu = menu.entry(
+                    folio_ui::overlays::MenuItem::new(it.label)
+                        .id(("slash", i))
+                        .icon(it.icon)
+                        .selected(i == s.selected)
+                        .on_click(cx.listener(move |this, _, window, cx| this.apply_slash(action, window, cx))),
+                );
+            }
+        }
+        let pos = self
+            .editor
+            .as_ref()
+            .and_then(|(e, _)| e.read(cx).caret_bounds())
+            .map(|b| point(b.left(), b.bottom() + t.space_1))
+            .unwrap_or(self.ext.slash_anchor);
+        let epoch = self.ext.slash_presence.epoch();
+        let wrapper = div().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu);
+        let body = if self.ext.slash_presence.is_open() {
+            pop_in(wrapper, replay_id("slash-in", epoch), &t).into_any_element()
+        } else {
+            leave(wrapper, replay_id("slash-out", epoch), &t, Edge::Bottom, px(6.)).into_any_element()
+        };
+        Some(
+            deferred(anchored().position(pos).anchor(Anchor::TopLeft).snap_to_window_with_margin(Edges::all(t.space_2)).child(body))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+
+    // -- dragging blocks --------------------------------------------------------------
+
+    pub(crate) fn begin_block_drag(&mut self, uid: u64, cx: &mut Context<Self>) {
+        let Some(from) = self.doc.index_of(uid) else { return };
+        self.ext.drag = Some(DragState { uid, from, target: None });
+        cx.notify();
+    }
+
+    /// Find where the pointer would drop the dragged block.
+    fn drag_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(d) = self.ext.drag.as_ref() else { return };
+        let (uid, from) = (d.uid, d.from);
+        let m = cx.global::<crate::theme::Theme>().metrics();
+        let vp = self.list_state.viewport_bounds();
+        // Near the edges the page scrolls under the pointer.
+        let y = f32::from(pos.y);
+        let (top, bottom) = (f32::from(vp.top()), f32::from(vp.bottom()));
+        if y < top + 36. {
+            self.list_state.scroll_by(px(-((top + 36. - y).min(40.)) / 2.));
+        } else if y > bottom - 36. {
+            self.list_state.scroll_by(px(((y - (bottom - 36.)).min(40.)) / 2.));
+        }
+        let first = self.list_state.logical_scroll_top().item_ix;
+        let (col_left, col_w) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
+        let n_rows = self.visible.len() + 2;
+        let mut hit: Option<(usize, bool, f32)> = None; // (visible position, after?, line y)
+        for row in first..n_rows.min(first + 80) {
+            let Some(b) = self.list_state.bounds_for_item(row) else { break };
+            let (bt, bb) = (f32::from(b.top()), f32::from(b.bottom()));
+            if y < bb || row + 1 == n_rows {
+                if row < 1 {
+                    hit = Some((0, false, bt.max(top)));
+                } else if row > self.visible.len() {
+                    hit = Some((self.visible.len(), false, bt));
+                } else {
+                    let after = y > (bt + bb) / 2.;
+                    hit = Some((row - 1, after, if after { bb } else { bt }));
+                }
+                break;
+            }
+        }
+        let Some((vpos, after, line_y)) = hit else { return };
+        let to = if after {
+            self.visible.get(vpos + 1).copied().unwrap_or(self.doc.blocks.len())
+        } else {
+            self.visible.get(vpos).copied().unwrap_or(self.doc.blocks.len())
+        };
+        let max_depth = to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map_or(0, |b| b.depth + 1);
+        let depth = drop_depth(f32::from(pos.x), col_left, m.indent_per_depth, max_depth);
+        let x = col_left + depth as f32 * m.indent_per_depth;
+        self.ext.drag = Some(DragState {
+            uid,
+            from,
+            target: Some(DropTarget { to, depth, y: line_y, x, width: (col_w - depth as f32 * m.indent_per_depth).max(40.) }),
+        });
+        self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
+        cx.notify();
+    }
+
+    fn drag_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.ext.drag.take() else { return };
+        cx.notify();
+        let Some(t) = d.target else { return };
+        let Some(from) = self.doc.index_of(d.uid) else { return };
+        let moved = self.structural(window, cx, |doc, now| doc.move_subtree(from, t.to, t.depth, now));
+        if moved {
+            self.ext.settle_epoch += 1;
+            let epoch = self.ext.settle_epoch;
+            self.ext.settled = Some((d.uid, epoch));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(900)).await;
+                this.update(cx, |p, cx| {
+                    if p.ext.settled.is_some_and(|(_, e)| e == epoch) {
+                        p.ext.settled = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Window-wide mouse tracking while a block or a picture handle is dragged, and the drop line.
+    pub(crate) fn render_drag_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let dragging = self.ext.drag.is_some();
+        let resizing = self.ext.resize.is_some();
+        if !dragging && !resizing {
+            return None;
+        }
+        let theme = cx.global::<crate::theme::Theme>();
+        let weak = cx.entity().downgrade();
+        let vp = self.list_state.viewport_bounds();
+        let mut layer = div().absolute().top_0().left_0().size_full().child(
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    let w = weak.clone();
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
+                        w.update(cx, |p, cx| {
+                            if ev.pressed_button != Some(MouseButton::Left) {
+                                p.drag_end(window, cx);
+                                p.resize_end(window, cx);
+                            } else if p.ext.drag.is_some() {
+                                p.drag_move(ev.position, cx);
+                            } else {
+                                p.resize_move(ev.position.x, cx);
+                            }
+                        })
+                        .ok();
+                    });
+                    let w = weak.clone();
+                    window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Bubble {
+                            w.update(cx, |p, cx| {
+                                p.drag_end(window, cx);
+                                p.resize_end(window, cx);
+                            })
+                            .ok();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0(),
+        );
+        if let Some(t) = self.ext.drag.as_ref().and_then(|d| d.target) {
+            // The drop line: a rounded bar with a dot at its start, in the accent colour.
+            let y = t.y - f32::from(vp.top());
+            let x = t.x - f32::from(vp.left());
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .top(px(y - 1.))
+                    .left(px(x))
+                    .w(px(t.width))
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(theme.accent)
+                    .child(div().absolute().left(px(-3.)).top(px(-2.)).size(px(6.)).rounded_full().bg(theme.accent)),
+            );
+        }
+        Some(layer.into_any_element())
+    }
+
+    /// Everything the page draws on top of the list: menus.
+    pub(crate) fn render_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        out.extend(self.render_block_menu(cx));
+        out.extend(self.render_slash(cx));
+        out
+    }
+}
+
+/// After inserting a non-text block at `j`: put the caret in the block below (or a
+/// new empty paragraph when it is the last one).
+fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
+    if let Some(next) = doc.blocks.get(j + 1)
+        && next.kind.is_text()
+    {
+        return Edited { caret: Caret { uid: next.uid, sel: 0..0 } };
+    }
+    let depth = doc.blocks[j].depth;
+    let p = doc.new_block(Kind::Paragraph, depth, String::new());
+    let uid = p.uid;
+    doc.insert_after(Some(j), p, now);
+    Edited { caret: Caret { uid, sel: 0..0 } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn metrics() -> Metrics {
+        Metrics {
+            body_size: 16.,
+            body_line_height: 25.6,
+            small_size: 12.5,
+            code_size: 14.,
+            title_size: 38.,
+            heading_sizes: [30., 24., 19.5],
+            heading_line_height: 1.3,
+            indent_per_depth: 24.,
+            block_gap: 3.,
+            content_max_width: 760.,
+            content_pad_x: 48.,
+            title_line_height: 46.,
+            heading_top: [24., 18., 12.],
+            header_fixed: 90.,
+            header_emoji: 60.,
+            todo_lead: 28.,
+        }
+    }
+
+    #[test]
+    fn the_text_column_is_centred_and_capped() {
+        let m = metrics();
+        // wide window: column 760 wide, centred in 1400
+        let (left, w) = column_geometry(&m, 300., 1400.);
+        assert_eq!(w, 760.);
+        assert_eq!(left, 300. + (1400. - 856.) / 2. + 48.);
+        // narrow window: fills the list minus the padding
+        let (left, w) = column_geometry(&m, 0., 500.);
+        assert_eq!((left, w), (48., 404.));
+    }
+
+    #[test]
+    fn drop_depth_follows_x_and_is_limited() {
+        assert_eq!(drop_depth(100., 100., 24., 3), 0);
+        assert_eq!(drop_depth(130., 100., 24., 3), 1);
+        assert_eq!(drop_depth(400., 100., 24., 3), 3);
+        assert_eq!(drop_depth(10., 100., 24., 3), 0);
+        assert_eq!(drop_depth(400., 100., 24., 0), 0);
+    }
+
+    fn doc_with(kinds: &[(&str, u32)]) -> Doc {
+        use crate::model::prepare_blocks;
+        let blocks = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, (t, d))| folio_core::Block {
+                id: format!("p_b{i}"),
+                kind: "paragraph".into(),
+                text: (*t).into(),
+                depth: *d,
+                checked: None,
+                extra: Default::default(),
+            })
+            .collect();
+        Doc::new(prepare_blocks(blocks), Some("p"))
+    }
+
+    fn texts(d: &Doc) -> Vec<String> {
+        d.blocks.iter().map(|b| b.source.clone()).collect()
+    }
+
+    #[test]
+    fn trailing_paragraph_reuses_the_next_text_block_or_adds_one() {
+        let mut d = doc_with(&[("a", 0), ("b", 0)]);
+        d.convert_to(0, Kind::Divider, String::new(), 0).unwrap();
+        let e = trailing_paragraph(&mut d, 0, 1);
+        assert_eq!(e.caret.uid, d.blocks[1].uid);
+        assert_eq!(d.blocks.len(), 2);
+        d.convert_to(1, Kind::Divider, String::new(), 2).unwrap();
+        let e = trailing_paragraph(&mut d, 1, 3);
+        assert_eq!(d.blocks.len(), 3);
+        assert_eq!(e.caret.uid, d.blocks[2].uid);
+    }
+
+    // The structural tests for moving live in doc.rs's test module; here the
+    // store ops of a drag are checked end to end.
+    #[test]
+    fn dragging_a_block_sends_one_move_and_undo_sends_one_back() {
+        let mut d = doc_with(&[("a", 0), ("b", 0), ("c", 0), ("d", 0)]);
+        d.take_ops();
+        // drag "a" below "c" (insertion index 3)
+        d.move_subtree(0, 3, 0, 0).unwrap();
+        assert_eq!(texts(&d), ["b", "c", "a", "d"]);
+        let ops = d.take_ops();
+        assert_eq!(ops, vec![crate::edit::BlockOp::Move { id: "p_b0".into(), prev: Some("p_b2".into()), next: None }]);
+        d.undo().unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "d"]);
+        let ops = d.take_ops();
+        assert_eq!(ops.len(), 1, "{ops:?}");
+        assert!(matches!(&ops[0], crate::edit::BlockOp::Move { id, .. } if id == "p_b0"));
+    }
+}

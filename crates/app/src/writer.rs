@@ -99,6 +99,9 @@ enum Cmd {
     Trash { page: String, reply: Sender<Result<Vec<String>, String>> },
     RepairIds { page: String, reply: Sender<Result<usize, String>> },
     Flush(Sender<()>),
+    /// Run a closure on the store right away (attachments: add a blob, look a path up).
+    /// It does not wait for queued edits and does not end a typing run.
+    Job(Box<dyn FnOnce(&mut Store) + Send>),
     Stop(Sender<()>),
     /// Test hook: die without writing anything else (a crash).
     Abort,
@@ -188,6 +191,11 @@ impl WriterHandle {
         }
         let n = ops.len() as u64;
         self.send(Cmd::Ops { page: page.to_string(), ops }, n);
+    }
+
+    /// Run `f` on the writer's store connection (see `Cmd::Job`). False if the writer is gone.
+    pub fn run_job(&self, f: impl FnOnce(&mut Store) + Send + 'static) -> bool {
+        self.send(Cmd::Job(Box::new(f)), 0)
     }
 
     /// Queue a page rename (coalesced like typing).
@@ -355,6 +363,9 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                 Cmd::Flush(reply) => {
                     drain(&mut q, &mut store, &sh, &opts);
                     let _ = reply.send(());
+                }
+                Cmd::Job(f) => {
+                    let _ = catch_unwind(AssertUnwindSafe(|| f(&mut store)));
                 }
                 Cmd::Stop(reply) => {
                     drain(&mut q, &mut store, &sh, &opts);

@@ -14,6 +14,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use folio_core::{Block, Marks, Span};
+
+use crate::table::Table;
 use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,7 +33,11 @@ pub enum Kind {
     Divider,
     Code { language: Option<Arc<str>> },
     Toggle,
-    /// Anything we do not render natively (table, image, mermaid, kanban, ...).
+    /// Table; `source` holds one of the two encodings (see `table.rs`).
+    Table,
+    /// Image; `source` is the attachment path or URL (see `image.rs`).
+    Image,
+    /// Anything we do not render natively (mermaid, kanban, ...).
     Other(Arc<str>),
 }
 
@@ -78,6 +84,8 @@ impl Kind {
             Kind::Divider => "divider".into(),
             Kind::Code { .. } => "code".into(),
             Kind::Toggle => "toggle".into(),
+            Kind::Table => "table".into(),
+            Kind::Image => "image".into(),
             Kind::Other(name) => name.to_string(),
         }
     }
@@ -123,6 +131,8 @@ pub struct DocBlock {
     pub source: String,
     /// Parsed on first use (see `inline`), reset by `refresh`/`set_kind`.
     inline: OnceCell<Inline>,
+    /// Table blocks: `source` parsed, on first use (see `table`).
+    table: OnceCell<Arc<Table>>,
     /// Toggle blocks: children (deeper blocks that follow) are hidden.
     pub collapsed: bool,
     /// Unknown fields, preserved for a lossless round trip.
@@ -141,6 +151,7 @@ impl DocBlock {
             checked_raw: None,
             source: text,
             inline: OnceCell::new(),
+            table: OnceCell::new(),
             collapsed: false,
             extra: Map::new(),
         };
@@ -161,6 +172,11 @@ impl DocBlock {
         })
     }
 
+    /// The parsed table of a `table` block (cached until the block changes).
+    pub fn table(&self) -> &Arc<Table> {
+        self.table.get_or_init(|| Arc::new(Table::parse(&self.source)))
+    }
+
     pub fn display(&self) -> &Arc<str> {
         &self.inline().display
     }
@@ -178,6 +194,7 @@ impl DocBlock {
     /// Forget the parsed text; it is rebuilt from `source` when next needed.
     pub fn refresh(&mut self) {
         self.inline = OnceCell::new();
+        self.table = OnceCell::new();
     }
 
     /// Change the kind (canonical type name from now on).
@@ -185,6 +202,7 @@ impl DocBlock {
         self.type_name = kind.type_name();
         self.kind = kind;
         self.inline = OnceCell::new();
+        self.table = OnceCell::new();
     }
 
     /// Back to a core block, for saving.
@@ -255,6 +273,8 @@ pub fn prepare_blocks(blocks: Vec<Block>) -> Vec<DocBlock> {
                     .map(Arc::from),
             },
             "toggle" => Kind::Toggle,
+            "table" => Kind::Table,
+            "image" => Kind::Image,
             other => Kind::Other(Arc::from(other)),
         };
 
@@ -268,6 +288,7 @@ pub fn prepare_blocks(blocks: Vec<Block>) -> Vec<DocBlock> {
             checked_raw: block.checked,
             source: block.text,
             inline: OnceCell::new(),
+            table: OnceCell::new(),
             collapsed: false,
             extra: block.extra,
         });
