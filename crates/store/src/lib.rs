@@ -4,6 +4,7 @@
 //! (`Block`, `PageMeta`) and the v1 reader/writer used for import/export.
 
 pub mod attachments;
+mod calendar;
 pub mod crypto;
 pub mod history;
 pub mod links;

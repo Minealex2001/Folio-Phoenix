@@ -198,12 +198,64 @@ const TASK_INDEX: &str = "
 CREATE INDEX blocks_tasks ON blocks(kind, page_id, checked, text) WHERE kind IN ('todo','task');
 ";
 
+/// Version 6: calendar. Own calendars and events, subscriptions to external sources (a provider
+/// name and a JSON config: nothing here is specific to ICS) and the cached items of each source.
+/// Items are JSON (`ItemData`); `first_day`/`last_day` are widened UTC-day buckets for range queries
+/// (`last_day` NULL = recurring, no known end). See `calendar.rs`.
+const CALENDAR: &str = "
+CREATE TABLE cal_calendars (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  color      TEXT NOT NULL,                  -- palette key (accent, info, warning, ...)
+  visible    INTEGER NOT NULL DEFAULT 1,
+  sort       INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL                -- unix ms
+) WITHOUT ROWID;
+CREATE TABLE cal_events (
+  id          TEXT PRIMARY KEY,
+  calendar_id TEXT NOT NULL,
+  first_day   INTEGER NOT NULL,
+  last_day    INTEGER,
+  data        TEXT NOT NULL,                 -- JSON ItemData
+  updated_at  INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX cal_events_range ON cal_events(first_day, last_day);
+CREATE INDEX cal_events_calendar ON cal_events(calendar_id);
+CREATE TABLE cal_sources (
+  id              TEXT PRIMARY KEY,
+  provider        TEXT NOT NULL,             -- 'ics', later 'outlook', 'jira', ...
+  name            TEXT NOT NULL,
+  config          TEXT NOT NULL,             -- JSON, provider specific ({\"url\": ...} for ics)
+  color           TEXT NOT NULL,
+  visible         INTEGER NOT NULL DEFAULT 1,
+  interval_min    INTEGER NOT NULL DEFAULT 60,
+  last_attempt_ms INTEGER,
+  last_ok_ms      INTEGER,                   -- age of the cached copy
+  last_error      TEXT,
+  sort            INTEGER NOT NULL DEFAULT 0,
+  created_at      INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE cal_source_items (
+  source_id   TEXT NOT NULL,
+  external_id TEXT NOT NULL,                 -- the source's own id (ICS UID, Jira key, ...)
+  kind        TEXT NOT NULL,                 -- event | task
+  first_day   INTEGER NOT NULL,
+  last_day    INTEGER,
+  editable    INTEGER NOT NULL DEFAULT 0,
+  sync        TEXT NOT NULL,                 -- JSON SyncStatus
+  data        TEXT NOT NULL,                 -- JSON ItemData
+  PRIMARY KEY (source_id, external_id)
+) WITHOUT ROWID;
+CREATE INDEX cal_source_items_range ON cal_source_items(first_day, last_day);
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
     Migration { name: "attachments", sql: ATTACHMENTS },
     Migration { name: "page_history", sql: HISTORY },
     Migration { name: "task_block_index", sql: TASK_INDEX },
+    Migration { name: "calendar", sql: CALENDAR },
 ];
 
 pub fn latest_version() -> i64 {

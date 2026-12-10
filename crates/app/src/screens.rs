@@ -18,6 +18,7 @@ use crate::clock::Clock;
 use crate::edit::BlockOp;
 use crate::graph_panel::{GraphPanel, GraphPanelEvent};
 use crate::graph_view::{GraphEvent, GraphScreen};
+use crate::calendar_view::{CalEvent, CalendarScreen};
 use crate::home::{HomeEvent, HomeView};
 use crate::opener::open_reader;
 use crate::overview::{self, Overview, Request};
@@ -37,6 +38,8 @@ pub enum MainView {
     Trash,
     /// The notebook graph (`graph_view.rs`).
     Graph,
+    /// The calendar (`calendar_view.rs`).
+    Calendar,
     /// Read-only preview of a page version, with the page's tab and the right panel kept.
     Preview,
     /// The meetings hub (`meetings_hub.rs`).
@@ -54,6 +57,9 @@ pub struct Screens {
     /// The notebook graph, alive only while it is shown.
     pub graph: Option<Entity<GraphScreen>>,
     graph_sub: Option<Subscription>,
+    /// The calendar, alive only while it is shown.
+    pub calendar: Option<Entity<CalendarScreen>>,
+    calendar_sub: Option<Subscription>,
     /// The "Grafo" tab of the right panel.
     pub graph_panel: Entity<GraphPanel>,
     /// Open tasks for the sidebar counter (None until first loaded).
@@ -77,6 +83,7 @@ impl Screens {
             Ok("tasks") => Some(MainView::Tasks),
             Ok("graph") => Some(MainView::Graph),
             Ok("meetings") => Some(MainView::Meetings),
+            Ok("calendar") => Some(MainView::Calendar),
             _ => None,
         };
         let subs = vec![
@@ -84,7 +91,7 @@ impl Screens {
             cx.subscribe(&tasks, |this, _, ev: &TasksEvent, cx| this.on_tasks_event(ev, cx)),
             cx.subscribe(&graph_panel, |this, _, ev: &GraphPanelEvent, cx| this.on_graph_panel_event(ev, cx)),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
     }
 }
 
@@ -120,6 +127,10 @@ impl FolioApp {
             self.screens.graph = None;
             self.screens.graph_sub = None;
         }
+        if view != MainView::Calendar {
+            self.screens.calendar = None;
+            self.screens.calendar_sub = None;
+        }
         if view != MainView::Preview && self.preview.take().is_some() {
             self.preview_sub = None;
             self.history.update(cx, |h, cx| h.set_selected(None, cx));
@@ -133,6 +144,9 @@ impl FolioApp {
         }
         if view == MainView::Meetings {
             self.meet_load(cx);
+        }
+        if view == MainView::Calendar {
+            self.open_calendar_view(cx);
         }
         if matches!(view, MainView::Home | MainView::Tasks) {
             self.refresh_screens(Duration::ZERO, cx);
@@ -161,6 +175,7 @@ impl FolioApp {
             MainView::Tasks => (self.screens.tasks.clone().into_any_element(), "tasks"),
             MainView::Trash => (self.trash_view.clone()?.into_any_element(), "trash"),
             MainView::Graph => (self.screens.graph.clone()?.into_any_element(), "graph"),
+            MainView::Calendar => (self.screens.calendar.clone()?.into_any_element(), "calendar"),
             MainView::Preview => (self.preview.clone()?.into_any_element(), "preview"),
             MainView::Meetings => (
                 div()
@@ -202,6 +217,8 @@ impl FolioApp {
         self.screens.home.update(cx, |h, cx| h.reset(cx));
         self.screens.tasks.update(cx, |t, cx| t.reset(cx));
         self.screens.graph_panel.update(cx, |g, cx| g.reset(cx));
+        self.screens.calendar = None;
+        self.screens.calendar_sub = None;
     }
 
     /// Load what is on screen (always the counter) after `delay`. A newer request
@@ -281,6 +298,64 @@ impl FolioApp {
             GraphEvent::Close => this.show_main(MainView::Page, cx),
         }));
         self.screens.graph = Some(view);
+    }
+
+    // -- the calendar ------------------------------------------------------------------------
+
+    /// Build the calendar screen (called by `show_main`; it loads in the background).
+    fn open_calendar_view(&mut self, cx: &mut Context<Self>) {
+        let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else {
+            self.screens.main = MainView::Page;
+            return;
+        };
+        let mut view = cx.new(|cx| CalendarScreen::new(db, writer, cx));
+        if let Ok(v) = std::env::var("FOLIO_CAL_VIEW") {
+            let v = match v.as_str() {
+                "week" => Some(crate::cal_model::View::Week),
+                "day" => Some(crate::cal_model::View::Day),
+                "agenda" => Some(crate::cal_model::View::Agenda),
+                _ => None,
+            };
+            if let Some(v) = v {
+                view.update(cx, |c, cx| c.set_view(v, cx));
+            }
+        }
+        let _ = &mut view;
+        self.screens.calendar_sub = Some(cx.subscribe(&view, |this, _, ev: &CalEvent, cx| this.on_calendar_event(ev, cx)));
+        self.screens.calendar = Some(view);
+    }
+
+    fn on_calendar_event(&mut self, ev: &CalEvent, cx: &mut Context<Self>) {
+        match ev {
+            CalEvent::OpenPage { page_id, block_id } => self.go_to(page_id, Dest::Current, Some(block_id.clone()), false, cx),
+            CalEvent::ToggleTask(item) => self.toggle_task(item, cx),
+            CalEvent::TaskText { page_id, block_id, text } => {
+                if let Some(w) = self.writer.clone() {
+                    w.send_ops(page_id, vec![BlockOp::Text { id: block_id.clone(), text: text.clone() }]);
+                    self.screens.local_gen += 1;
+                }
+            }
+            CalEvent::CreateTask(t) => self.quick_add_task(t.clone(), cx),
+            CalEvent::Info(m) => self.toast_info(m.clone(), cx),
+            CalEvent::Error(m) => self.toast_error(m.clone(), cx),
+            CalEvent::Deleted { message, event } => {
+                let event = event.clone();
+                self.toast(
+                    message.clone(),
+                    folio_ui::overlays::ToastTone::Neutral,
+                    Some((
+                        "Deshacer",
+                        std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| {
+                            if let Some(c) = app.screens.calendar.clone() {
+                                let e = event.clone();
+                                c.update(cx, |c, cx| c.restore_event(e, cx));
+                            }
+                        }),
+                    )),
+                    cx,
+                );
+            }
+        }
     }
 
     // -- what the screens ask for ----------------------------------------------------------

@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod calendar;
 mod inline;
 mod queue;
 mod vault;

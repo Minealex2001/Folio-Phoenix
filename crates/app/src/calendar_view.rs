@@ -1,0 +1,1896 @@
+//! The Calendar screen: month, week, day and agenda views over the notebook's tasks, own events and
+//! external subscriptions, a collapsible side column, the new-event card, a detail card and the
+//! "Conectar calendarios" dialog.
+//!
+//! Reading and refreshing happen on the background executor (`cal_data`); the UI thread only
+//! lays out what was loaded. Writes of own events go through the writer thread; changes to tasks
+//! are asked of the app (`CalEvent`), which owns the page writer.
+
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use folio_core::calendar::{Calendar, OwnEvent, Source, Wall, When};
+use folio_store::TaskItem;
+use folio_ui::motion::{Edge, Presence, fade_in, replay_id, slide_in, tween};
+use folio_ui::overlays::{Dialog, floating_presence};
+use folio_ui::prelude::*;
+use folio_ui::forms::Segmented;
+use folio_ui::surfaces::EmptyState;
+use folio_ui::{Tokens, mix, tokens};
+use gpui::{
+    AnyElement, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString, Styled, Subscription, Task,
+    Window, canvas, div, point, prelude::*, px, size,
+};
+
+use crate::cal_composer::{Composer, ComposerEvent, EventDraft, Mode};
+use crate::cal_data::{self, CalData};
+use crate::cal_model::{
+    self as m, AgendaRow, CalItem, MIN_EVENT_MIN, Origin, SNAP_MIN, TASKS_KEY, View, WEEKDAYS_SHORT, age_text, agenda_rows, bucket_days, busy_view,
+    day_short, day_title, hm, month_overflow, now_next, place_columns, range_of, resize_end, snap, step_anchor, title, week_start,
+};
+use crate::capture::NewTask;
+use crate::clock::Clock;
+use crate::field::{FieldEvent, TextField};
+
+/// Height of one hour in the time grid.
+const HOUR_PX: f32 = 48.;
+/// Width of the side column.
+const SIDE_W: f32 = 276.;
+/// Window width under which the side column folds away on its own.
+const NARROW: f32 = 900.;
+/// Pointer travel before a press becomes a drag.
+const DRAG_PX: f32 = 4.;
+
+/// What the screen asks its owner for.
+pub enum CalEvent {
+    OpenPage { page_id: String, block_id: String },
+    ToggleTask(TaskItem),
+    TaskText { page_id: String, block_id: String, text: String },
+    CreateTask(NewTask),
+    Info(String),
+    Error(String),
+    /// A deleted own event: offer to bring it back.
+    Deleted { message: String, event: OwnEvent },
+}
+
+/// The colour of a palette key.
+pub fn cal_color(t: &Tokens, key: &str) -> Hsla {
+    match key {
+        "info" => t.info,
+        "warning" => t.warning,
+        "danger" => t.danger,
+        "violet" => t.violet,
+        "success" => t.success,
+        "neutral" => t.text_faint,
+        _ => t.accent,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragKind {
+    Move,
+    Resize,
+}
+
+struct Drag {
+    item: CalItem,
+    kind: DragKind,
+    down: Point<Pixels>,
+    pos: Point<Pixels>,
+    moved: bool,
+    /// Minutes between the item's start and where it was grabbed (time grid).
+    grab_min: i64,
+}
+
+struct Connect {
+    url: Entity<TextField>,
+    name: Entity<TextField>,
+    error: Option<String>,
+    busy: bool,
+}
+
+pub struct CalendarScreen {
+    db: PathBuf,
+    writer: crate::writer::WriterHandle,
+    registry: Arc<folio_core::calendar::Registry>,
+    view: View,
+    anchor: i64,
+    data: Option<CalData>,
+    error: Option<String>,
+    loading: bool,
+    rev: u64,
+    task: Option<Task<()>>,
+    refreshing: HashSet<String>,
+    show_tasks: bool,
+    show_notes: bool,
+    side_open: bool,
+    locked: bool,
+    composer: Option<Entity<Composer>>,
+    composer_sub: Option<Subscription>,
+    composer_pos: Point<Pixels>,
+    composer_presence: Presence,
+    detail: Option<CalItem>,
+    detail_pos: Point<Pixels>,
+    detail_presence: Presence,
+    connect: Option<Connect>,
+    connect_presence: Presence,
+    connect_subs: Vec<Subscription>,
+    drag: Option<Drag>,
+    grid: Rc<Cell<Bounds<Pixels>>>,
+    scroll: ScrollHandle,
+    scrolled: bool,
+    focus: FocusHandle,
+    first_load: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<CalEvent> for CalendarScreen {}
+
+impl Focusable for CalendarScreen {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl CalendarScreen {
+    pub fn new(db: PathBuf, writer: crate::writer::WriterHandle, cx: &mut Context<Self>) -> Self {
+        let today = Clock::now().today();
+        let mut s = Self {
+            db,
+            writer,
+            registry: Arc::new(cal_data::registry()),
+            view: View::Month,
+            anchor: today,
+            data: None,
+            error: None,
+            loading: true,
+            rev: 0,
+            task: None,
+            refreshing: HashSet::new(),
+            show_tasks: true,
+            show_notes: true,
+            side_open: true,
+            locked: false,
+            composer: None,
+            composer_sub: None,
+            composer_pos: point(px(0.), px(0.)),
+            composer_presence: Presence::new(false),
+            detail: None,
+            detail_pos: point(px(0.), px(0.)),
+            detail_presence: Presence::new(false),
+            connect: None,
+            connect_presence: Presence::new(false),
+            connect_subs: Vec::new(),
+            drag: None,
+            grid: Rc::new(Cell::new(Bounds::default())),
+            scroll: ScrollHandle::new(),
+            scrolled: false,
+            focus: cx.focus_handle(),
+            first_load: true,
+            _subs: Vec::new(),
+        };
+        s.reload(cx);
+        s
+    }
+
+    /// The start view of the screen, for tests (`FOLIO_CAL_VIEW=week`).
+    pub fn with_view(mut self, v: View, cx: &mut Context<Self>) -> Self {
+        self.view = v;
+        self.reload(cx);
+        self
+    }
+
+    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        if self.locked != locked {
+            self.locked = locked;
+            cx.notify();
+        }
+    }
+
+    // ---------------------------------------------------------------- loading
+
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let (from, to) = range_of(self.view, self.anchor);
+        self.rev += 1;
+        let rev = self.rev;
+        self.loading = true;
+        let db = self.db.clone();
+        let writer = self.writer.clone();
+        let first = std::mem::replace(&mut self.first_load, false);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let clock = Clock::now();
+            let res = cx
+                .background_spawn(async move {
+                    if first {
+                        let _ = cal_data::ensure_defaults(&writer);
+                    }
+                    cal_data::load(&db, from, to, &clock, &cal_data::offset_at)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.rev != rev {
+                    return;
+                }
+                this.loading = false;
+                match res {
+                    Ok(d) => {
+                        this.data = Some(d);
+                        this.error = None;
+                    }
+                    Err(e) => this.error = Some(format!("{e:#}")),
+                }
+                if first {
+                    this.refresh_sources(None, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Fetch the sources that are due (or one, when asked) in the background, then reload.
+    pub fn refresh_sources(&mut self, only: Option<String>, cx: &mut Context<Self>) {
+        let Some(data) = &self.data else { return };
+        let now = Clock::now().now_ms;
+        let list: Vec<Source> = data
+            .sources
+            .iter()
+            .filter(|s| !self.refreshing.contains(&s.id))
+            .filter(|s| match &only {
+                Some(id) => &s.id == id,
+                None => s.visible && s.due(now),
+            })
+            .cloned()
+            .collect();
+        for src in list {
+            self.refreshing.insert(src.id.clone());
+            let (reg, writer) = (self.registry.clone(), self.writer.clone());
+            let id = src.id.clone();
+            let name = src.name.clone();
+            let manual = only.is_some();
+            cx.spawn(async move |this, cx| {
+                let res = cx.background_spawn(async move { cal_data::refresh_source(&reg, &writer, &src, Clock::now().now_ms) }).await;
+                this.update(cx, |this, cx| {
+                    this.refreshing.remove(&id);
+                    if manual {
+                        match &res {
+                            Ok(_) => cx.emit(CalEvent::Info(format!("«{name}» actualizado"))),
+                            Err(e) => cx.emit(CalEvent::Error(format!("«{name}»: {}", e.message))),
+                        }
+                    }
+                    this.reload(cx);
+                })
+                .ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Run a write on the writer thread, then reload. `done` is the message shown on failure.
+    fn write(&mut self, f: impl FnOnce(&crate::writer::WriterHandle) -> anyhow::Result<()> + Send + 'static, cx: &mut Context<Self>) {
+        let writer = self.writer.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { f(&writer) }).await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = res {
+                    cx.emit(CalEvent::Error(format!("No se pudo guardar: {e:#}")));
+                }
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ---------------------------------------------------------------- navigation
+
+    fn go(&mut self, dir: i64, cx: &mut Context<Self>) {
+        self.anchor = step_anchor(self.view, self.anchor, dir);
+        self.reload(cx);
+    }
+
+    fn today_clicked(&mut self, cx: &mut Context<Self>) {
+        self.anchor = Clock::now().today();
+        self.reload(cx);
+    }
+
+    pub fn set_view(&mut self, v: View, cx: &mut Context<Self>) {
+        if self.view != v {
+            self.view = v;
+            self.scrolled = false;
+            self.reload(cx);
+        }
+    }
+
+    fn open_day(&mut self, day: i64, cx: &mut Context<Self>) {
+        self.anchor = day;
+        self.set_view_force(View::Day, cx);
+    }
+
+    fn set_view_force(&mut self, v: View, cx: &mut Context<Self>) {
+        self.view = v;
+        self.scrolled = false;
+        self.reload(cx);
+    }
+
+    fn key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.composer_presence.is_open() || self.connect_presence.is_open() {
+            return;
+        }
+        let k = ev.keystroke.key.as_str();
+        match k {
+            "left" => self.go(-1, cx),
+            "right" => self.go(1, cx),
+            "t" => self.today_clicked(cx),
+            "m" => self.set_view(View::Month, cx),
+            "s" | "w" => self.set_view(View::Week, cx),
+            "d" => self.set_view(View::Day, cx),
+            "a" => self.set_view(View::Agenda, cx),
+            "n" => self.open_composer(self.anchor, None, point(px(520.), px(180.)), Mode::Event, cx),
+            "escape" => self.close_detail(cx),
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------- overlays
+
+    fn open_composer(&mut self, day: i64, slot: Option<u32>, at: Point<Pixels>, mode: Mode, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
+        let calendars: Vec<Calendar> = self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default();
+        self.close_detail(cx);
+        self.composer_pos = at;
+        let c = cx.new(|cx| Composer::new(day, slot, calendars, mode, cx));
+        self.attach_composer(c, cx);
+    }
+
+    fn attach_composer(&mut self, c: Entity<Composer>, cx: &mut Context<Self>) {
+        self.composer_sub = Some(cx.subscribe(&c, |this, _, ev: &ComposerEvent, cx| match ev {
+            ComposerEvent::Close => this.close_composer(cx),
+            ComposerEvent::Create(d) => {
+                this.create_event(d.clone(), cx);
+                this.close_composer(cx);
+            }
+            ComposerEvent::Update(id, d) => {
+                this.update_event(id.clone(), d.clone(), cx);
+                this.close_composer(cx);
+            }
+            ComposerEvent::CreateTask(t) => {
+                cx.emit(CalEvent::CreateTask(t.clone()));
+                this.close_composer(cx);
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(900)).await;
+                    this.update(cx, |this, cx| this.reload(cx)).ok();
+                })
+                .detach();
+            }
+        }));
+        let again = c.clone();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            again.update(cx, |c, cx| c.refocus(cx));
+        })
+        .detach();
+        self.composer = Some(c);
+        let hold = tokens(cx).motion_base;
+        self.composer_presence.set(true, hold, cx);
+    }
+
+    fn close_composer(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.composer_presence.set(false, hold, cx);
+    }
+
+    fn close_detail(&mut self, cx: &mut Context<Self>) {
+        if self.detail_presence.is_open() {
+            let hold = tokens(cx).motion_base;
+            self.detail_presence.set(false, hold, cx);
+        }
+    }
+
+    fn open_detail(&mut self, item: CalItem, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.detail = Some(item);
+        self.detail_pos = at;
+        let hold = tokens(cx).motion_base;
+        self.detail_presence.set(true, hold, cx);
+    }
+
+    fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = cx.new(|cx| TextField::plain("cal-url", "https://…/calendario.ics", cx).max_chars(600));
+        let name = cx.new(|cx| TextField::plain("cal-name", "Nombre (opcional)", cx).max_chars(60));
+        self.connect_subs = vec![
+            cx.subscribe(&url, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => this.connect_submit(cx),
+                FieldEvent::Escape => this.close_connect(cx),
+                FieldEvent::Changed => {
+                    if let Some(c) = &mut this.connect {
+                        c.error = None;
+                        cx.notify();
+                    }
+                }
+            }),
+            cx.subscribe(&name, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => this.connect_submit(cx),
+                FieldEvent::Escape => this.close_connect(cx),
+                FieldEvent::Changed => {}
+            }),
+        ];
+        url.update(cx, |f, cx| f.focus(window, cx));
+        self.connect = Some(Connect { url, name, error: None, busy: false });
+        let hold = tokens(cx).motion_base;
+        self.connect_presence.set(true, hold, cx);
+    }
+
+    /// Save the own events (`tasks == false`) or the dated tasks as an `.ics` file. Debug builds write to
+    /// `FOLIO_CAL_EXPORT_DIR` instead of asking where (automated runs).
+    fn export(&mut self, tasks: bool, cx: &mut Context<Self>) {
+        let name = if tasks { "folio-tareas.ics" } else { "folio-calendario.ics" };
+        let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_CAL_EXPORT_DIR").map(|d| PathBuf::from(d).join(name)) } else { None };
+        let dir = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents")).filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from("."));
+        let ask = forced.is_none().then(|| cx.prompt_for_new_path(&dir, Some(name)));
+        let db = self.db.clone();
+        cx.spawn(async move |this, cx| {
+            let path = match (forced, ask) {
+                (Some(p), _) => Some(p),
+                (None, Some(rx)) => rx.await.ok().and_then(|r| r.ok()).flatten(),
+                _ => None,
+            };
+            let Some(path) = path else { return };
+            let target = path.clone();
+            let res: Result<usize, String> = cx
+                .background_spawn(async move {
+                    let store = crate::opener::open_reader(&db).map_err(|e| format!("{e:#}"))?;
+                    let now = Clock::now();
+                    let (text, n) = if tasks {
+                        let all = store.tasks(folio_store::TaskFilter::All, &now.today_iso(), None).map_err(|e| format!("{e:#}"))?;
+                        let n = all.iter().filter(|t| t.raw.is_some()).count();
+                        (cal_data::export_tasks(&all, now.now_ms), n)
+                    } else {
+                        let ev = store.cal_all_events().map_err(|e| format!("{e:#}"))?;
+                        let cals = store.cal_calendars().map_err(|e| format!("{e:#}"))?;
+                        (cal_data::export_events(&ev, &cals, now.now_ms), ev.len())
+                    };
+                    std::fs::write(&target, text).map_err(|e| format!("{e}"))?;
+                    Ok(n)
+                })
+                .await;
+            this.update(cx, |_, cx| match res {
+                Ok(_) => cx.emit(CalEvent::Info(format!("Guardado en {}", path.display()))),
+                Err(e) => cx.emit(CalEvent::Error(format!("No se pudo exportar: {e}"))),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn close_connect(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.connect_presence.set(false, hold, cx);
+    }
+
+    fn connect_submit(&mut self, cx: &mut Context<Self>) {
+        let Some(c) = &mut self.connect else { return };
+        if c.busy {
+            return;
+        }
+        let raw = c.url.read(cx).value().to_string();
+        let name = c.name.read(cx).value().trim().to_string();
+        let Some(provider) = self.registry.get("ics") else { return };
+        let url = match folio_core::calendar::provider::normalize_url(&raw) {
+            Ok(u) => u,
+            Err(e) => {
+                c.error = Some(e.message);
+                cx.notify();
+                return;
+            }
+        };
+        let config = serde_json::json!({ "url": url });
+        if let Err(e) = provider.validate(&config) {
+            c.error = Some(e.message);
+            cx.notify();
+            return;
+        }
+        c.busy = true;
+        let sort = self.data.as_ref().map(|d| d.sources.len() as i64).unwrap_or(0);
+        let color = folio_core::calendar::model::PALETTE[(sort as usize) % folio_core::calendar::model::PALETTE.len()];
+        let named = !name.is_empty();
+        let label = if named { name } else { host_of(&url) };
+        let src = cal_data::new_source("ics", &label, config, color, 60, sort);
+        let (reg, writer) = (self.registry.clone(), self.writer.clone());
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    cal_data::put_source(&writer, src.clone()).map_err(|e| folio_core::calendar::FetchError::new(folio_core::calendar::FetchErrorKind::Other, format!("{e:#}")))?;
+                    let r = cal_data::refresh_source(&reg, &writer, &src, Clock::now().now_ms);
+                    if r.is_err() {
+                        // A subscription that cannot be read at all is not kept.
+                        let _ = cal_data::delete_source(&writer, src.id.clone());
+                    }
+                    r.map(|fetched| {
+                        // Without a name typed, the calendar's own name wins over the address.
+                        match fetched {
+                            Some(n) if !named => {
+                                let mut renamed = src.clone();
+                                renamed.name = n.clone();
+                                let _ = cal_data::put_source(&writer, renamed);
+                                n
+                            }
+                            _ => src.name.clone(),
+                        }
+                    })
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(name) => {
+                        cx.emit(CalEvent::Info(format!("«{name}» conectado")));
+                        if let Some(c) = &mut this.connect {
+                            c.url.update(cx, |f, cx| f.clear(cx));
+                            c.name.update(cx, |f, cx| f.clear(cx));
+                            c.busy = false;
+                        }
+                        this.reload(cx);
+                    }
+                    Err(e) => {
+                        if let Some(c) = &mut this.connect {
+                            c.busy = false;
+                            c.error = Some(e.message);
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // ---------------------------------------------------------------- own events
+
+    fn create_event(&mut self, d: EventDraft, cx: &mut Context<Self>) {
+        let ev = OwnEvent {
+            id: format!("ev_{}", crate::ids::uuid_v4()),
+            calendar_id: d.calendar_id,
+            data: folio_core::calendar::ItemData::new(d.title, d.start, d.end),
+        };
+        self.write(move |w| cal_data::put_event(w, ev), cx);
+    }
+
+    fn update_event(&mut self, id: String, d: EventDraft, cx: &mut Context<Self>) {
+        self.write(
+            move |w| {
+                w.run_job_now("calendar", move |s| {
+                    if let Some(mut e) = s.cal_get_event(&id)? {
+                        e.data.title = d.title;
+                        e.calendar_id = d.calendar_id;
+                        if let Some(nd) = cal_data::move_data(&e.data, day_of(d.start), min_of(d.start)) {
+                            e.data = nd;
+                        }
+                        s.cal_put_event(&e)?;
+                    }
+                    Ok(())
+                })
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .map_err(|_| anyhow::anyhow!("tiempo agotado"))?
+                .map_err(|e| anyhow::anyhow!(e))
+            },
+            cx,
+        );
+    }
+
+    fn delete_event(&mut self, id: String, cx: &mut Context<Self>) {
+        self.close_detail(cx);
+        let writer = self.writer.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    writer
+                        .run_job_now("calendar", move |s| {
+                            let e = s.cal_get_event(&id)?;
+                            s.cal_delete_event(&id)?;
+                            Ok(e)
+                        })
+                        .recv_timeout(std::time::Duration::from_secs(20))
+                        .map_err(|_| "tiempo agotado".to_string())?
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(Some(event)) => cx.emit(CalEvent::Deleted { message: format!("Evento «{}» eliminado", event.data.title), event }),
+                    Ok(None) => {}
+                    Err(e) => cx.emit(CalEvent::Error(format!("No se pudo eliminar: {e}"))),
+                }
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Bring a deleted event back (the toast's "Deshacer").
+    pub fn restore_event(&mut self, e: OwnEvent, cx: &mut Context<Self>) {
+        self.write(move |w| cal_data::put_event(w, e), cx);
+    }
+
+    fn toggle_calendar(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(d) = &mut self.data else { return };
+        if let Some(c) = d.calendars.iter_mut().find(|c| c.id == id) {
+            c.visible = !c.visible;
+            let c = c.clone();
+            self.write(move |w| cal_data::put_calendar(w, c), cx);
+        }
+    }
+
+    fn toggle_source(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(d) = &mut self.data else { return };
+        if let Some(s) = d.sources.iter_mut().find(|s| s.id == id) {
+            s.visible = !s.visible;
+            let s = s.clone();
+            self.write(move |w| cal_data::put_source(w, s), cx);
+        }
+    }
+
+    fn remove_source(&mut self, id: String, cx: &mut Context<Self>) {
+        self.write(move |w| cal_data::delete_source(w, id), cx);
+    }
+
+    // ---------------------------------------------------------------- dragging
+
+    fn press(&mut self, item: CalItem, kind: DragKind, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        let b = self.grid.get();
+        let grab_min = if matches!(self.view, View::Week | View::Day) && b.size.height > px(1.) {
+            let y = f32::from(ev.position.y - b.origin.y);
+            (y / HOUR_PX * 60.) as i64 - if kind == DragKind::Resize { i64::from(item.end.min) } else { i64::from(item.start.min) }
+        } else {
+            0
+        };
+        self.drag = Some(Drag { item, kind, down: ev.position, pos: ev.position, moved: false, grab_min });
+        cx.notify();
+    }
+
+    fn drag_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(d) = &mut self.drag else { return };
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            cx.notify();
+            return;
+        }
+        d.pos = ev.position;
+        let far = f32::from((ev.position.x - d.down.x).abs()).max(f32::from((ev.position.y - d.down.y).abs())) > DRAG_PX;
+        if far && (d.item.movable() || d.kind == DragKind::Resize) {
+            d.moved = true;
+        }
+        if d.moved {
+            cx.notify();
+        }
+    }
+
+    /// The day (and snapped minute, in a time grid) under `p`.
+    fn target(&self, p: Point<Pixels>, grab_min: i64) -> Option<(i64, Option<i64>)> {
+        let b = self.grid.get();
+        let (from, to) = range_of(self.view, self.anchor);
+        if b.size.width <= px(1.) {
+            return None;
+        }
+        let x = f32::from(p.x - b.origin.x).clamp(0., f32::from(b.size.width) - 1.);
+        let y = f32::from(p.y - b.origin.y);
+        match self.view {
+            View::Month => {
+                let rows = ((to - from) / 7).max(1) as f32;
+                let col = (x / (f32::from(b.size.width) / 7.)) as i64;
+                let row = (y.clamp(0., f32::from(b.size.height) - 1.) / (f32::from(b.size.height) / rows)) as i64;
+                Some((from + row * 7 + col.min(6), None))
+            }
+            View::Week | View::Day => {
+                let n = (to - from).max(1);
+                let col = ((x / (f32::from(b.size.width) / n as f32)) as i64).min(n - 1);
+                let min = snap((y / HOUR_PX * 60.) as i64 - grab_min, SNAP_MIN).clamp(0, 24 * 60 - SNAP_MIN);
+                Some((from + col, Some(min)))
+            }
+            View::Agenda => None,
+        }
+    }
+
+    fn drag_end(&mut self, ev: &MouseUpEvent, cx: &mut Context<Self>) {
+        let Some(d) = self.drag.take() else { return };
+        cx.notify();
+        if !d.moved {
+            if d.kind == DragKind::Move {
+                self.open_detail(d.item, ev.position, cx);
+            }
+            return;
+        }
+        let Some((day, min)) = self.target(ev.position, d.grab_min) else { return };
+        let it = d.item;
+        match (d.kind, it.origin) {
+            (DragKind::Move, Origin::Event) => {
+                let timed = !it.all_day;
+                let min = if timed { min.map(|v| v as u32) } else { None };
+                let id = it.id.clone();
+                self.write(
+                    move |w| {
+                        w.run_job_now("calendar", move |s| {
+                            if let Some(mut e) = s.cal_get_event(&id)? {
+                                if let Some(nd) = cal_data::move_data(&e.data, day, min) {
+                                    e.data = nd;
+                                    s.cal_put_event(&e)?;
+                                }
+                            }
+                            Ok(())
+                        })
+                        .recv_timeout(std::time::Duration::from_secs(20))
+                        .map_err(|_| anyhow::anyhow!("tiempo agotado"))?
+                        .map_err(|e| anyhow::anyhow!(e))
+                    },
+                    cx,
+                );
+            }
+            (DragKind::Resize, Origin::Event) => {
+                let Some(min) = min else { return };
+                let end = resize_end(it.start, day, min.max(1));
+                let id = it.id.clone();
+                self.write(
+                    move |w| {
+                        w.run_job_now("calendar", move |s| {
+                            if let Some(mut e) = s.cal_get_event(&id)? {
+                                if let Some(nd) = cal_data::resize_data(&e.data, end) {
+                                    e.data = nd;
+                                    s.cal_put_event(&e)?;
+                                }
+                            }
+                            Ok(())
+                        })
+                        .recv_timeout(std::time::Duration::from_secs(20))
+                        .map_err(|_| anyhow::anyhow!("tiempo agotado"))?
+                        .map_err(|e| anyhow::anyhow!(e))
+                    },
+                    cx,
+                );
+            }
+            (DragKind::Move, Origin::Task) => {
+                let Some(t) = &it.task else { return };
+                let Some(raw) = t.raw.as_deref() else { return };
+                let time = if it.all_day { None } else { min.map(|v| v as u32).or(Some(it.start.min)) };
+                if let Some(text) = cal_data::task_with_due(raw, day, time) {
+                    cx.emit(CalEvent::TaskText { page_id: t.page_id.clone(), block_id: t.block_id.clone(), text });
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
+                        this.update(cx, |this, cx| this.reload(cx)).ok();
+                    })
+                    .detach();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------- items to show
+
+    fn visible_items(&self) -> Vec<CalItem> {
+        let Some(d) = &self.data else { return Vec::new() };
+        let hidden: HashSet<&str> =
+            d.calendars.iter().filter(|c| !c.visible).map(|c| c.id.as_str()).chain(d.sources.iter().filter(|s| !s.visible).map(|s| s.id.as_str())).collect();
+        let items: Vec<CalItem> = d
+            .items
+            .iter()
+            .filter(|i| if i.is_task() { self.show_tasks } else { !hidden.contains(i.group.as_str()) })
+            .cloned()
+            .collect();
+        if self.locked { busy_view(&items) } else { items }
+    }
+
+    fn toggle_task(&mut self, it: &CalItem, cx: &mut Context<Self>) {
+        if let Some(t) = &it.task {
+            let mut t = t.clone();
+            t.done = !t.done;
+            cx.emit(CalEvent::ToggleTask(t));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
+                this.update(cx, |this, cx| this.reload(cx)).ok();
+            })
+            .detach();
+        }
+    }
+}
+
+fn day_of(w: When) -> i64 {
+    match w {
+        When::Date(d) => d,
+        When::Floating(w) => w.day,
+        When::Instant(ms) => ms.div_euclid(86_400_000),
+    }
+}
+
+fn min_of(w: When) -> Option<u32> {
+    match w {
+        When::Floating(w) => Some(w.min),
+        _ => None,
+    }
+}
+
+/// Second line of a subscription: what it holds and how fresh it is, or why it failed (and what stays).
+fn source_status(s: &Source, count: i64, now: i64) -> (String, bool) {
+    match (&s.last_error, s.last_ok_ms) {
+        (Some(e), ok) => {
+            let msg = m::unpack_error(e).1.to_string();
+            match ok {
+                Some(ok) => (format!("{msg} · se muestra la copia de {}", age_text(now - ok).trim_start_matches("hace ")), true),
+                None => (msg, true),
+            }
+        }
+        (None, Some(ok)) => (format!("{count} elementos · {}", age_text(now - ok)), false),
+        (None, None) => ("Sin sincronizar".to_string(), false),
+    }
+}
+
+fn host_of(url: &str) -> String {
+    url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).filter(|h| !h.is_empty()).unwrap_or("Calendario").to_string()
+}
+
+// ------------------------------------------------------------------------------------- rendering
+
+impl CalendarScreen {
+    fn item_color(&self, t: &Tokens, it: &CalItem) -> Hsla {
+        if it.overdue {
+            t.danger
+        } else if it.is_task() {
+            t.accent
+        } else {
+            cal_color(t, &it.color)
+        }
+    }
+
+    /// A one-line chip (month cell, all-day strip).
+    fn chip(&self, it: &CalItem, day: i64, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let col = self.item_color(t, it);
+        let dragging = self.drag.as_ref().is_some_and(|d| d.moved && d.item.key == it.key);
+        let item = it.clone();
+        let time = (!it.all_day).then(|| hm(it.start.min));
+        div()
+            .id(SharedString::from(format!("cc-{}-{day}", it.key)))
+            .flex()
+            .items_center()
+            .gap(t.space_1)
+            .h(t.control_snug)
+            .px(t.space_1_5)
+            .rounded(t.radius_xs)
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(t.text_xs)
+            .text_color(if it.done { t.text_faint } else { t.text_strong })
+            .bg(mix(col, t.surface, if it.is_task() { 0.08 } else { 0.18 }))
+            .when(!it.is_task(), |d| d.border_l_2().border_color(col))
+            .when(it.done, |d| d.line_through())
+            .when(dragging, |d| d.opacity(0.4))
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.85))
+            .when(it.is_task(), |d| {
+                d.child(if it.done {
+                    Icon::new(IconName::CircleCheck).size(t.icon_xs).color(col).into_any_element()
+                } else {
+                    div().flex_none().size(px(11.)).rounded(t.radius_full).border_1().border_color(col).into_any_element()
+                })
+            })
+            .when_some(time, |d, tm| d.child(div().flex_none().text_color(t.text_muted).child(tm)))
+            .child(div().min_w_0().overflow_hidden().child(it.title.clone()))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.press(item.clone(), DragKind::Move, ev, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// "50 citas · 22 tareas pendientes" for the loaded period.
+    fn counts_line(&self) -> Option<String> {
+        let d = self.data.as_ref()?;
+        let items = self.visible_items();
+        let _ = d;
+        let events = items.iter().filter(|i| !i.is_task()).count();
+        let tasks = items.iter().filter(|i| i.is_task() && !i.done).count();
+        Some(format!("{events} {} · {tasks} {}", if events == 1 { "cita" } else { "citas" }, if tasks == 1 { "tarea pendiente" } else { "tareas pendientes" }))
+    }
+
+    fn render_header(&self, t: &Tokens, compact: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (main, small) = title(self.view, self.anchor);
+        let sel = match self.view {
+            View::Month => 0,
+            View::Week => 1,
+            View::Day => 2,
+            View::Agenda => 3,
+        };
+        let seg = Segmented::new(
+            "cal-view",
+            vec![("Mes".into(), None), ("Semana".into(), None), ("Día".into(), None), ("Agenda".into(), None)],
+            sel,
+        )
+        .on_select({
+            let me = cx.entity();
+            move |i, _, cx| me.update(cx, |this, cx| this.set_view([View::Month, View::Week, View::Day, View::Agenda][i], cx))
+        });
+        div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(if compact { t.space_1_5 } else { t.space_2 })
+            .min_h(t.toolbar_height + t.space_2)
+            .py(t.space_2)
+            .px(if compact { t.space_3 } else { t.space_4 })
+            .flex_none()
+            .child(
+                IconButton::new("cal-side-toggle", IconName::PanelLeft)
+                    .tooltip("Lista de calendarios")
+                    .selected(self.side_open)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.side_open = !this.side_open;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .whitespace_nowrap()
+                            .gap(t.space_2)
+                            .child(div().font_family(t.serif.clone()).text_size(if compact { t.text_xl } else { t.text_h2 }).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(main))
+                            .child(div().font_family(t.serif.clone()).text_size(t.text_md).text_color(t.text_faint).child(small)),
+                    )
+                    .children(self.counts_line().filter(|_| !compact).map(|c| div().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(c))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(t.space_1)
+                    .child(IconButton::new("cal-prev", IconName::ChevronLeft).tooltip("Anterior").on_click(cx.listener(|this, _, _, cx| this.go(-1, cx))))
+                    .child(Button::new("cal-today", "Hoy").outline().sm().on_click(cx.listener(|this, _, _, cx| this.today_clicked(cx))))
+                    .child(IconButton::new("cal-next", IconName::ChevronRight).tooltip("Siguiente").on_click(cx.listener(|this, _, _, cx| this.go(1, cx)))),
+            )
+            .child(div().flex_1().min_w_0())
+            .child(seg)
+            .child(if compact {
+                IconButton::new("cal-new", IconName::Plus)
+                    .filled()
+                    .tooltip("Nuevo evento o tarea")
+                    .disabled(self.locked)
+                    .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        let at = ev.position() - point(px(300.), px(-30.));
+                        this.open_composer(this.anchor, None, at, Mode::Event, cx)
+                    }))
+                    .into_any_element()
+            } else {
+                Button::new("cal-new", "Nuevo")
+                    .primary()
+                    .icon(IconName::Plus)
+                    .disabled(self.locked)
+                    .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                        let at = ev.position() - point(px(300.), px(-30.));
+                        this.open_composer(this.anchor, None, at, Mode::Event, cx)
+                    }))
+                    .into_any_element()
+            })
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ side column
+
+    fn side_row(&self, id: impl Into<gpui::ElementId>, col: Hsla, label: String, on: bool, sub: Option<(String, bool)>, count: Option<usize>, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+        let hover = t.surface_hover;
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .min_h(t.control_sm + t.space_1)
+            .px(t.space_2)
+            .rounded(t.radius_sm)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(
+                div()
+                    .flex_none()
+                    .size(t.checkbox_size - px(4.))
+                    .rounded(t.radius_xs)
+                    .border_1()
+                    .border_color(col)
+                    .bg(if on { col } else { gpui::transparent_black() }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_sm).text_color(if on { t.text } else { t.text_faint }).child(label))
+                    .children(sub.map(|(s, bad)| {
+                        div().overflow_hidden().whitespace_nowrap().text_size(t.text_2xs).text_color(if bad { t.danger_text } else { t.text_faint }).child(s)
+                    })),
+            )
+            .children(count.map(|n| div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(n.to_string())))
+    }
+
+    /// The month of the anchor day, to jump around.
+    fn mini_calendar(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let (y, mo) = m::ym_of(self.anchor);
+        let today = Clock::now().today();
+        let (ty, tm) = m::ym_of(today);
+        let (_, _, ad) = folio_core::calendar::date::civil_from_days(self.anchor);
+        let first = folio_core::calendar::date::days_from_civil(y, i64::from(mo), 1);
+        let dim = i64::from(folio_core::calendar::date::days_in_month(y, mo));
+        let busy: Vec<u32> = self
+            .visible_items()
+            .iter()
+            .flat_map(|i| {
+                let (a, b) = i.days();
+                (a..=b).collect::<Vec<_>>()
+            })
+            .filter(|d| *d >= first && *d < first + dim)
+            .map(|d| (d - first + 1) as u32)
+            .collect::<HashSet<u32>>()
+            .into_iter()
+            .collect();
+        let me = cx.entity();
+        let (m1, m2, m3) = (me.clone(), me.clone(), me);
+        div()
+            .px(t.space_1)
+            .pt(t.space_1)
+            .child(
+                MiniCalendar::new("cal-mini", y as i32, mo)
+                    .selected(Some(ad))
+                    .today((ty == y && tm == mo).then(|| folio_core::calendar::date::civil_from_days(today).2))
+                    .event_days(busy)
+                    .on_prev(move |_, _, cx| m1.update(cx, |this, cx| {
+                        this.anchor = step_anchor(View::Month, this.anchor, -1);
+                        this.reload(cx)
+                    }))
+                    .on_next(move |_, _, cx| m2.update(cx, |this, cx| {
+                        this.anchor = step_anchor(View::Month, this.anchor, 1);
+                        this.reload(cx)
+                    }))
+                    .on_select(move |d, _, cx| m3.update(cx, |this, cx| {
+                        this.anchor = first + i64::from(d) - 1;
+                        this.reload(cx)
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// "Ahora": what is on at this minute and what comes next today.
+    fn now_card(&self, t: &Tokens) -> Option<AnyElement> {
+        let clock = Clock::now();
+        let today = clock.today();
+        let now = Wall::new(today, ((clock.now_ms + clock.offset_ms).rem_euclid(86_400_000) / 60_000) as u32);
+        let items: Vec<CalItem> = self.visible_items().into_iter().filter(|i| !i.all_day && i.days().0 <= today && i.days().1 >= today).collect();
+        let (cur, next) = now_next(&items, now);
+        if cur.is_none() && next.is_none() {
+            return None;
+        }
+        let mut c = div().flex().flex_col().gap(t.space_0_5).mx(t.space_1).my(t.space_2).p(t.space_3).rounded(t.radius_lg).border_1().border_color(t.border).bg(t.surface_raised);
+        if let Some(i) = cur {
+            let it = &items[i];
+            c = c
+                .child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_2xs).font_weight(FontWeight::SEMIBOLD).text_color(t.accent_text).child(StatusDot::new(Tone::Accent)).child("AHORA"))
+                .child(div().font_family(t.serif.clone()).text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(it.title.clone()))
+                .child(div().text_size(t.text_xs).text_color(t.text_muted).child(format!("hasta las {}", hm(it.end.min))));
+        }
+        if let Some(i) = next {
+            let it = &items[i];
+            c = c.child(
+                div().pt(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).child(format!("{}: {} · {}", if cur.is_some() { "Después" } else { "Siguiente" }, it.title, hm(it.start.min))),
+            );
+        }
+        Some(c.into_any_element())
+    }
+
+    fn render_side(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let head = |s: &'static str| div().px(t.space_2).pt(t.space_3).pb(t.space_1).text_size(t.text_2xs).font_weight(FontWeight::MEDIUM).text_color(t.text_faint).child(s.to_uppercase());
+        let count_of = |g: &str| self.data.as_ref().map(|d| d.items.iter().filter(|i| !i.is_task() && i.group == g).count()).unwrap_or(0);
+        let mut col = div().flex().flex_col().gap(t.space_0_5);
+        if self.locked {
+            col = col.child(
+                div().p(t.space_3).text_size(t.text_sm).text_color(t.text_muted).child("La libreta está bloqueada: solo se ven los huecos ocupados."),
+            );
+        } else if let Some(d) = &self.data {
+            col = col.child(self.mini_calendar(t, cx));
+            col = col.children(self.now_card(t));
+            col = col.child(head("En esta libreta"));
+            col = col.child(
+                self.side_row("sc-tasks", t.accent, "Tareas".into(), self.show_tasks, None, Some(d.items.iter().filter(|i| i.is_task()).count()), t).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.show_tasks = !this.show_tasks;
+                        cx.notify();
+                    }),
+                ),
+            );
+            col = col.child(
+                self.side_row("sc-notes", t.text_faint, "Notas diarias".into(), self.show_notes, None, Some(d.note_days.len()), t).on_click(cx.listener(|this, _, _, cx| {
+                    this.show_notes = !this.show_notes;
+                    cx.notify();
+                })),
+            );
+            col = col.child(head("Propios"));
+            for c in &d.calendars {
+                let id = c.id.clone();
+                col = col.child(
+                    self.side_row(SharedString::from(format!("sc-{}", c.id)), cal_color(t, &c.color), c.name.clone(), c.visible, None, Some(count_of(&c.id)), t)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_calendar(&id, cx))),
+                );
+            }
+            if !d.sources.is_empty() {
+                col = col.child(head("Suscritos (solo lectura)"));
+                let now = Clock::now().now_ms;
+                for s in &d.sources {
+                    let id = s.id.clone();
+                    let sub = source_status(s, d.source_counts.get(&s.id).copied().unwrap_or(0), now);
+                    let busy = self.refreshing.contains(&s.id);
+                    let sub = if busy { ("Actualizando…".to_string(), false) } else { sub };
+                    col = col.child(
+                        self.side_row(SharedString::from(format!("ss-{}", s.id)), cal_color(t, &s.color), s.name.clone(), s.visible, Some(sub), Some(count_of(&s.id)), t)
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&id, cx))),
+                    );
+                }
+            }
+        }
+        div()
+            .id("cal-side")
+            .flex_none()
+            .w(px(SIDE_W))
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(t.border_subtle)
+            .px(t.space_2)
+            .py(t.space_2)
+            .child(div().id("cal-side-scroll").flex_1().min_h_0().overflow_y_scroll().child(col))
+            .child(
+                div().pt(t.space_2).child(
+                    Button::new("cal-connect", "Conectar calendarios")
+                        .outline()
+                        .icon(IconName::Link)
+                        .disabled(self.locked)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_connect(window, cx))),
+                ),
+            )
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ month
+
+    fn render_month(&self, items: &[CalItem], t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let (from, to) = range_of(View::Month, self.anchor);
+        let rows = ((to - from) / 7).max(1);
+        let (ay, am) = m::ym_of(self.anchor);
+        let today = Clock::now().today();
+        let buckets = bucket_days(items, from, to);
+        let grid_h = f32::from(self.grid.get().size.height);
+        let cell_h = if grid_h > 10. { grid_h / rows as f32 } else { 120. };
+        // number row 24, 1 chip = control_snug (about 20) + 2 gap
+        let fit = (((cell_h - 30.) / 22.).floor() as i64).max(0) as usize;
+        let drop_day = self.drag.as_ref().filter(|d| d.moved).and_then(|d| self.target(d.pos, d.grab_min)).map(|(d, _)| d);
+
+        let heads = div().flex().flex_none().h(t.control_sm + t.space_1).children((0..7).map(|i| {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .px(t.space_2)
+                .text_size(t.text_xs)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_faint)
+                .child(WEEKDAYS_SHORT[i].to_uppercase())
+        }));
+
+        let mut body = div().relative().flex_1().min_h_0().flex().flex_col();
+        for r in 0..rows {
+            let mut row = div().flex().flex_1().min_h_0();
+            for c in 0..7 {
+                let day = from + r * 7 + c;
+                let (y, mo, dd) = folio_core::calendar::date::civil_from_days(day);
+                let _ = y;
+                let in_month = (y, mo) == (ay, am);
+                let list = buckets.get(&day).cloned().unwrap_or_default();
+                let (shown, more) = month_overflow(list.len(), fit);
+                let is_today = day == today;
+                let notes = self.show_notes && self.data.as_ref().is_some_and(|d| d.note_days.contains_key(&day));
+                let target = drop_day == Some(day);
+                let num = div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1)
+                    .h(px(22.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .min_w(px(22.))
+                            .h(px(22.))
+                            .rounded(t.radius_full)
+                            .text_size(t.text_xs)
+                            .font_weight(if is_today { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if is_today { t.on_accent } else if in_month { t.text } else { t.text_faint })
+                            .when(is_today, |d| d.bg(t.accent))
+                            .child(if dd == 1 { format!("{dd} {}", m::MONTHS_SHORT[mo as usize - 1]) } else { dd.to_string() }),
+                    )
+                    .when(notes, |d| d.child(div().size(px(5.)).rounded(t.radius_full).bg(t.text_faint)));
+                let mut cell = div()
+                    .id(("cal-cell", day as usize))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .p(t.space_1)
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(t.border_subtle)
+                    .overflow_hidden()
+                    .when(!in_month, |d| d.bg(mix(t.surface_sunken, t.surface, 0.5)))
+                    .when(target, |d| d.bg(t.accent_faint))
+                    .child(num);
+                for &i in list.iter().take(shown) {
+                    cell = cell.child(self.chip(&items[i], day, t, cx));
+                }
+                if more > 0 {
+                    cell = cell.child(
+                        div()
+                            .id(("cal-more", day as usize))
+                            .px(t.space_1_5)
+                            .h(t.control_snug)
+                            .flex()
+                            .items_center()
+                            .rounded(t.radius_xs)
+                            .text_size(t.text_xs)
+                            .text_color(t.text_muted)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.surface_hover))
+                            .child(format!("+{more} más"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx))),
+                    );
+                }
+                let cell = cell.on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    if this.drag.is_none() {
+                        this.open_composer(day, None, ev.position() - point(px(40.), px(0.)), Mode::Event, cx);
+                    }
+                }));
+                row = row.child(cell);
+            }
+            body = body.child(row);
+        }
+        let cellref = self.grid.clone();
+        body = body.child(
+            canvas(move |b, _, _| cellref.set(b), |_, _, _, _| {}).absolute().size_full(),
+        );
+        div().flex_1().min_h_0().flex().flex_col().px(t.space_5).child(heads).child(div().flex_1().min_h_0().flex().flex_col().border_t_1().border_l_1().border_color(t.border_subtle).child(body)).into_any_element()
+    }
+
+    // ------------------------------------------------------------ week / day
+
+    fn render_time_grid(&self, items: &[CalItem], t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let (from, to) = range_of(self.view, self.anchor);
+        let n = (to - from) as usize;
+        let clock = Clock::now();
+        let today = clock.today();
+        let now_min = ((clock.now_ms + clock.offset_ms).rem_euclid(86_400_000) / 60_000) as f32;
+        let buckets = bucket_days(items, from, to);
+        let gutter = px(52.);
+
+        // day heads
+        let mut heads = div().flex().flex_none().pl(gutter).border_b_1().border_color(t.border_subtle);
+        for i in 0..n {
+            let day = from + i as i64;
+            let is_today = day == today;
+            let (_, _, dd) = folio_core::calendar::date::civil_from_days(day);
+            heads = heads.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(t.space_2)
+                    .h(t.control_lg)
+                    .text_size(t.text_sm)
+                    .text_color(t.text_muted)
+                    .child(WEEKDAYS_SHORT[folio_core::calendar::date::weekday(day) as usize].to_uppercase())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .min_w(px(26.))
+                            .h(px(26.))
+                            .rounded(t.radius_full)
+                            .text_size(t.text_md)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if is_today { t.on_accent } else { t.text_strong })
+                            .when(is_today, |d| d.bg(t.accent))
+                            .child(dd.to_string()),
+                    ),
+            );
+        }
+
+        // all-day strip
+        let mut strip = div().flex().flex_none().pl(gutter).border_b_1().border_color(t.border_subtle);
+        let mut strip_h = 0usize;
+        let mut cols: Vec<AnyElement> = Vec::new();
+        for i in 0..n {
+            let day = from + i as i64;
+            let list: Vec<usize> = buckets.get(&day).map(|v| v.iter().copied().filter(|&k| items[k].all_day).collect()).unwrap_or_default();
+            strip_h = strip_h.max(list.len().min(3));
+            let mut c = div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).p(px(2.)).border_l_1().border_color(t.border_subtle);
+            let (shown, more) = month_overflow(list.len(), 3);
+            for &k in list.iter().take(shown) {
+                c = c.child(self.chip(&items[k], day, t, cx));
+            }
+            if more > 0 {
+                c = c.child(
+                    div().id(("cal-strip-more", day as usize)).px(t.space_1_5).text_size(t.text_xs).text_color(t.text_muted).cursor_pointer().child(format!("+{more} más")).on_click(
+                        cx.listener(move |this, _, _, cx| this.open_day(day, cx)),
+                    ),
+                );
+            }
+            cols.push(c.into_any_element());
+        }
+        let has_strip = strip_h > 0;
+        strip = strip.min_h(px(26.)).children(cols);
+
+        // hour gutter and columns
+        let mut gut = div().flex_none().w(gutter).relative().h(px(HOUR_PX * 24.));
+        for h in 1..24 {
+            gut = gut.child(
+                div()
+                    .absolute()
+                    .top(px(HOUR_PX * h as f32 - 7.))
+                    .right(t.space_2)
+                    .text_size(t.text_2xs)
+                    .text_color(t.text_faint)
+                    .child(format!("{h:02}:00")),
+            );
+        }
+        let drag = self.drag.as_ref().filter(|d| d.moved);
+        let drop = drag.and_then(|d| self.target(d.pos, d.grab_min).map(|x| (d, x)));
+        let mut colsrow = div().relative().flex().flex_1().h(px(HOUR_PX * 24.));
+        for h in 1..24 {
+            colsrow = colsrow.child(div().absolute().left_0().right_0().top(px(HOUR_PX * h as f32)).h_px().bg(t.border_subtle));
+        }
+        for i in 0..n {
+            let day = from + i as i64;
+            let list: Vec<usize> = buckets.get(&day).map(|v| v.iter().copied().filter(|&k| !items[k].all_day).collect()).unwrap_or_default();
+            let spans: Vec<(i64, i64)> = list
+                .iter()
+                .map(|&k| {
+                    let it = &items[k];
+                    let s = if it.start.day < day { 0 } else { i64::from(it.start.min) };
+                    let e = if it.end.day > day { 1440 } else { i64::from(it.end.min) };
+                    (s, e.max(s + MIN_EVENT_MIN).min(1440))
+                })
+                .collect();
+            let placed = place_columns(&spans);
+            let mut col = div()
+                .id(("cal-col", day as usize))
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h(px(HOUR_PX * 24.))
+                .border_l_1()
+                .border_color(t.border_subtle)
+                .when(day == today, |d| d.bg(mix(t.accent_faint, t.surface, 0.35)))
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    if this.drag.is_some() {
+                        return;
+                    }
+                    let b = this.grid.get();
+                    let y = f32::from(ev.position().y - b.origin.y);
+                    let min = snap((y / HOUR_PX * 60.) as i64, 30).clamp(0, 23 * 60 + 30) as u32;
+                    this.open_composer(day, Some(min), ev.position() - point(px(40.), px(0.)), Mode::Event, cx);
+                }));
+            for p in placed {
+                let it = &items[list[p.idx]];
+                let (s, e) = spans[p.idx];
+                let col_w = 1. / p.cols as f32;
+                let col_x = p.col as f32 * col_w;
+                col = col.child(self.block(it, day, s, e, col_x, col_w, t, cx));
+            }
+            if let Some((d, (dd, Some(min)))) = drop
+                && dd == day
+            {
+                let len = if d.kind == DragKind::Resize { 0 } else { d.item.grid_minutes() };
+                if d.kind == DragKind::Move && !d.item.all_day {
+                    col = col.child(
+                        div()
+                            .absolute()
+                            .left(px(2.))
+                            .right(px(2.))
+                            .top(px(min as f32 / 60. * HOUR_PX))
+                            .h(px((len as f32 / 60. * HOUR_PX).max(18.)))
+                            .rounded(t.radius_sm)
+                            .border_1()
+                            .border_color(t.accent)
+                            .bg(t.accent_soft)
+                            .px(t.space_1_5)
+                            .text_size(t.text_xs)
+                            .text_color(t.text_strong)
+                            .child(format!("{} · {}", hm(min as u32), d.item.title)),
+                    );
+                } else if d.kind == DragKind::Move {
+                    col = col.child(div().absolute().inset_0().bg(t.accent_faint));
+                }
+            }
+            if day == today {
+                col = col.child(
+                    div().absolute().left_0().right_0().top(px(now_min / 60. * HOUR_PX)).h(px(2.)).bg(t.danger).child(
+                        div().absolute().left(px(-4.)).top(px(-3.)).size(px(8.)).rounded(t.radius_full).bg(t.danger),
+                    ),
+                );
+            }
+            colsrow = colsrow.child(col);
+        }
+        let gridref = self.grid.clone();
+        let colsrow = colsrow.child(canvas(move |b, _, _| gridref.set(b), |_, _, _, _| {}).absolute().size_full());
+        let _ = has_strip;
+        if !self.scrolled {
+            // Open on the working day: 07:00 at the top.
+            self.scroll.set_offset(point(px(0.), px(-HOUR_PX * 7.)));
+        }
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .px(t.space_5)
+            .child(heads)
+            .child(strip)
+            .child(
+                div()
+                    .id("cal-grid-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(div().flex().child(gut).child(colsrow)),
+            )
+            .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn block(&self, it: &CalItem, day: i64, s: i64, e: i64, x: f32, w: f32, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let col = self.item_color(t, it);
+        let top = s as f32 / 60. * HOUR_PX;
+        let h = ((e - s) as f32 / 60. * HOUR_PX).max(18.);
+        let dragging = self.drag.as_ref().is_some_and(|d| d.moved && d.item.key == it.key);
+        let item = it.clone();
+        let resizable = it.origin == Origin::Event && !it.all_day;
+        let rid = it.clone();
+        let tall = h > 34.;
+        let mut b = div()
+            .id(SharedString::from(format!("cb-{}-{day}", it.key)))
+            .absolute()
+            .top(px(top))
+            .h(px(h - 1.))
+            .left(relative_pct(x))
+            .w(relative_pct(w))
+            .pr(px(2.))
+            .child(
+                div()
+                    .size_full()
+                    .overflow_hidden()
+                    .rounded(t.radius_sm)
+                    .border_l_2()
+                    .border_color(col)
+                    .bg(mix(col, t.surface, if it.is_task() { 0.10 } else { 0.20 }))
+                    .px(t.space_1_5)
+                    .py(px(2.))
+                    .text_size(t.text_xs)
+                    .text_color(if it.done { t.text_faint } else { t.text_strong })
+                    .when(it.done, |d| d.line_through())
+                    .child(div().overflow_hidden().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(it.title.clone()))
+                    .when(tall, |d| d.child(div().text_color(t.text_muted).child(format!("{} – {}", hm(it.start.min), hm(it.end.min))))),
+            )
+            .when(dragging, |d| d.opacity(0.35))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.press(item.clone(), DragKind::Move, ev, cx);
+            }));
+        if resizable {
+            b = b.child(
+                div()
+                    .id(SharedString::from(format!("cr-{}-{day}", it.key)))
+                    .absolute()
+                    .left_0()
+                    .right(px(2.))
+                    .bottom_0()
+                    .h(px(10.))
+                    .cursor_row_resize()
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.press(rid.clone(), DragKind::Resize, ev, cx);
+                    })),
+            );
+        }
+        b.into_any_element()
+    }
+
+    // ------------------------------------------------------------ agenda
+
+    fn render_agenda(&self, items: &[CalItem], t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let (from, to) = range_of(View::Agenda, self.anchor);
+        let clock = Clock::now();
+        let today = clock.today();
+        let buckets = bucket_days(items, from, to);
+        let rows = agenda_rows(&buckets, from, today);
+        let now = Wall::new(today, ((clock.now_ms + clock.offset_ms).rem_euclid(86_400_000) / 60_000) as u32);
+        let todays: Vec<CalItem> = buckets.get(&today).map(|v| v.iter().map(|&i| items[i].clone()).collect()).unwrap_or_default();
+        let (cur, next) = now_next(&todays, now);
+        let cur_key = cur.map(|i| todays[i].key.clone());
+        let next_key = next.map(|i| todays[i].key.clone());
+
+        let mut list = div().flex().flex_col().gap(t.space_1).w_full().max_w(px(760.)).pb(t.space_8);
+        let od = m::overdue(items);
+        if from <= today && today < to && !od.is_empty() {
+            let mut sec = div().flex().flex_col().gap(px(2.)).mb(t.space_3).child(
+                div().px(t.space_2).py(t.space_1).text_size(t.text_xs).font_weight(FontWeight::SEMIBOLD).text_color(t.danger_text).child(format!("Vencidas · {}", od.len())),
+            );
+            for &i in od.iter().take(8) {
+                sec = sec.child(self.agenda_row(&items[i], None, t, cx));
+            }
+            list = list.child(sec);
+        }
+        for r in rows {
+            match r {
+                AgendaRow::Gap(a, b) => {
+                    let label = if a == b { day_short(a) } else { format!("{} – {}", day_short(a), day_short(b)) };
+                    list = list.child(div().px(t.space_2).py(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).child(format!("Sin nada · {label}")));
+                }
+                AgendaRow::Day(d) => {
+                    let ids = buckets.get(&d).cloned().unwrap_or_default();
+                    let head = if d == today { format!("Hoy · {}", day_title(d)) } else if d == today + 1 { format!("Mañana · {}", day_title(d)) } else { day_title(d) };
+                    let mut sec = div().flex().flex_col().gap(px(2.)).mb(t.space_3).child(
+                        div().px(t.space_2).py(t.space_1).text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(if d == today { t.accent_text } else { t.text_strong }).child(head),
+                    );
+                    if ids.is_empty() {
+                        sec = sec.child(div().px(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child("Nada planeado"));
+                    }
+                    for &i in &ids {
+                        let it = &items[i];
+                        let tag = if d == today && Some(&it.key) == cur_key.as_ref() {
+                            Some("Ahora")
+                        } else if d == today && Some(&it.key) == next_key.as_ref() {
+                            Some("Siguiente")
+                        } else {
+                            None
+                        };
+                        sec = sec.child(self.agenda_row(it, tag, t, cx));
+                    }
+                    list = list.child(sec);
+                }
+            }
+        }
+        div()
+            .id("cal-agenda")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(t.space_5)
+            .pt(t.space_2)
+            .child(list)
+            .into_any_element()
+    }
+
+    fn agenda_row(&self, it: &CalItem, tag: Option<&'static str>, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let col = self.item_color(t, it);
+        let item = it.clone();
+        let when = if it.all_day { "Todo el día".to_string() } else { format!("{} – {}", hm(it.start.min), hm(it.end.min)) };
+        let hover = t.surface_hover;
+        div()
+            .id(SharedString::from(format!("ar-{}", it.key)))
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .min_h(t.control_lg)
+            .px(t.space_2)
+            .rounded(t.radius_md)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(div().flex_none().w(px(104.)).text_size(t.text_sm).text_color(t.text_muted).child(when))
+            .child(div().flex_none().w(px(3.)).h(px(22.)).rounded(t.radius_full).bg(col))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_md).text_color(if it.done { t.text_faint } else { t.text_strong }).when(it.done, |d| d.line_through()).child(it.title.clone()))
+                    .when(!it.sub.is_empty(), |d| d.child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(it.sub.clone()))),
+            )
+            .children(tag.map(|s| StatusChip::new(s).tone(if s == "Ahora" { Tone::Accent } else { Tone::Neutral })))
+            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_detail(item.clone(), ev.position(), cx)))
+            .into_any_element()
+    }
+
+    // ------------------------------------------------------------ cards
+
+    fn render_detail(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let it = self.detail.clone()?;
+        let col = self.item_color(t, &it);
+        let when = if it.all_day {
+            let (a, b) = it.days();
+            if a == b { day_title(a) } else { format!("{} – {}", day_short(a), day_short(b)) }
+        } else {
+            format!("{} · {} – {}", day_title(it.start.day), hm(it.start.min), hm(it.end.min))
+        };
+        let origin_label = match it.origin {
+            Origin::Task => "Tarea de una página".to_string(),
+            Origin::Event => self.data.as_ref().and_then(|d| d.calendars.iter().find(|c| c.id == it.group)).map(|c| c.name.clone()).unwrap_or_default(),
+            Origin::External => self.data.as_ref().and_then(|d| d.sources.iter().find(|s| s.id == it.group)).map(|s| format!("{} · solo lectura", s.name)).unwrap_or_default(),
+        };
+        let mut actions = div().flex().items_center().gap(t.space_2).pt(t.space_1);
+        let id = it.id.clone();
+        match it.origin {
+            Origin::Task => {
+                let (a, b) = (it.clone(), it.clone());
+                actions = actions
+                    .child(Button::new("cd-done", if it.done { "Reabrir" } else { "Completar" }).primary().sm().on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_task(&a, cx);
+                        this.close_detail(cx);
+                    })))
+                    .child(Button::new("cd-open", "Abrir página").outline().sm().on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(t) = &b.task {
+                            cx.emit(CalEvent::OpenPage { page_id: t.page_id.clone(), block_id: t.block_id.clone() });
+                        }
+                        this.close_detail(cx);
+                    })));
+            }
+            Origin::Event if !self.locked => {
+                let (a, b) = (it.clone(), id.clone());
+                actions = actions
+                    .child(Button::new("cd-edit", "Editar").outline().sm().on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_detail(cx);
+                        let calendars = this.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default();
+                        let day = a.start.day;
+                        let (title, cal, len, id) = (a.title.clone(), a.group.clone(), a.grid_minutes(), a.id.clone());
+                        let slot = (!a.all_day).then_some(a.start.min);
+                        this.composer_pos = this.detail_pos;
+                        let c = cx.new(|cx| Composer::new(day, slot, calendars, Mode::Event, cx).editing(&id, &title, &cal, len, cx));
+                        let _ = window;
+                        this.attach_composer(c, cx);
+                    })))
+                    .child(Button::new("cd-del", "Eliminar").danger().sm().on_click(cx.listener(move |this, _, _, cx| this.delete_event(b.clone(), cx))));
+            }
+            _ => {}
+        }
+        let card = div()
+            .id("cal-detail")
+            .occlude()
+            .w(px(300.))
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .p(t.space_3_5)
+            .rounded(t.radius_lg)
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border)
+            .shadow_md()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(t.space_2)
+                    .child(div().flex_none().mt(px(5.)).size(px(10.)).rounded(t.radius_full).bg(col))
+                    .child(div().flex_1().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(it.title.clone())),
+            )
+            .child(div().text_size(t.text_sm).text_color(t.text_muted).child(when))
+            .when(!it.location.is_empty(), |d| d.child(div().text_size(t.text_sm).text_color(t.text_muted).child(it.location.clone())))
+            .when(!it.sub.is_empty() && it.origin == Origin::Task, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(it.sub.clone())))
+            .when(!it.notes.is_empty(), |d| d.child(div().max_h(px(120.)).overflow_hidden().text_size(t.text_sm).text_color(t.text).child(it.notes.clone())))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(origin_label))
+            .child(actions);
+        floating_presence(
+            self.detail_pos,
+            card,
+            &self.detail_presence,
+            {
+                let me = cx.entity();
+                move |_, cx| me.update(cx, |this, cx| this.close_detail(cx))
+            },
+            cx,
+        )
+    }
+
+    fn render_composer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let c = self.composer.clone()?;
+        let card = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(c);
+        floating_presence(self.composer_pos, card, &self.composer_presence, { let me = cx.entity(); move |_, cx| me.update(cx, |this, cx| this.close_composer(cx)) }, cx)
+    }
+
+    fn render_connect(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.connect_presence.mounted() {
+            return None;
+        }
+        let c = self.connect.as_ref()?;
+        let label = |s: &'static str| div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(s);
+        let mut dlg = Dialog::new("Conectar calendarios")
+            .subtitle("Suscríbete a un calendario por su dirección .ics. Folio solo lo lee: nunca lo modifica.")
+            .icon(IconName::Link, false)
+            .layer(true)
+            .leaving(!self.connect_presence.is_open())
+            .epoch(self.connect_presence.epoch())
+            .width(t.dialog_width + px(80.))
+            .on_backdrop_click(cx.listener(|this, _, _, cx| this.close_connect(cx)))
+            .child(label("Dirección del calendario (ICS)"))
+            .child(c.url.clone())
+            .child(label("Nombre"))
+            .child(c.name.clone());
+        if let Some(e) = &c.error {
+            dlg = dlg.child(
+                div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.danger_text).child(Icon::new(IconName::Info).size(t.icon_xs).color(t.danger)).child(e.clone()),
+            );
+        }
+        if let Some(d) = &self.data {
+            if !d.sources.is_empty() {
+                dlg = dlg.child(label("Conectados"));
+                let now = Clock::now().now_ms;
+                for s in &d.sources {
+                    let (rid, did) = (s.id.clone(), s.id.clone());
+                    let status = source_status(s, d.source_counts.get(&s.id).copied().unwrap_or(0), now).0;
+                    let bad = s.last_error.is_some();
+                    dlg = dlg.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_2)
+                            .child(div().flex_none().size(px(10.)).rounded(t.radius_full).bg(cal_color(t, &s.color)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().text_size(t.text_sm).text_color(t.text_strong).child(s.name.clone()))
+                                    .child(div().text_size(t.text_xs).text_color(if bad { t.danger_text } else { t.text_faint }).child(status)),
+                            )
+                            .child(
+                                IconButton::new(SharedString::from(format!("cx-r-{}", s.id)), IconName::RefreshCw)
+                                    .sm()
+                                    .tooltip("Actualizar ahora")
+                                    .on_click(cx.listener(move |this, _, _, cx| this.refresh_sources(Some(rid.clone()), cx))),
+                            )
+                            .child(
+                                IconButton::new(SharedString::from(format!("cx-d-{}", s.id)), IconName::Trash2)
+                                    .sm()
+                                    .tooltip("Quitar")
+                                    .on_click(cx.listener(move |this, _, _, cx| this.remove_source(did.clone(), cx))),
+                            ),
+                    );
+                }
+            }
+        }
+        dlg = dlg
+            .child(label("Exportar"))
+            .child(
+                div()
+                    .flex()
+                    .gap(t.space_2)
+                    .child(Button::new("cx-exp-ev", "Mis eventos (.ics)").outline().sm().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.export(false, cx))))
+                    .child(Button::new("cx-exp-tk", "Tareas con fecha (.ics)").outline().sm().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.export(true, cx)))),
+            )
+            .action(Button::new("cx-close", "Cerrar").outline().on_click(cx.listener(|this, _, _, cx| this.close_connect(cx))))
+            .action(
+                Button::new("cx-go", if c.busy { "Conectando…" } else { "Conectar" })
+                    .primary()
+                    .disabled(c.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.connect_submit(cx))),
+            );
+        Some(div().absolute().top_0().left_0().size_full().child(dlg).into_any_element())
+    }
+
+    fn render_body(&self, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.data.is_none() {
+            return match &self.error {
+                Some(e) => div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        EmptyState::new(IconName::CircleX, "No se pudo leer el calendario")
+                            .description(e.clone())
+                            .action(Button::new("cal-retry", "Reintentar").outline().on_click(cx.listener(|this, _, _, cx| this.reload(cx)))),
+                    )
+                    .into_any_element(),
+                None => div().flex_1().flex().items_center().justify_center().text_size(t.text_sm).text_color(t.text_faint).child("Cargando el calendario…").into_any_element(),
+            };
+        }
+        let items = self.visible_items();
+        let narrow = f32::from(window.viewport_size().width) < NARROW;
+        let _ = narrow;
+        let body = match self.view {
+            View::Month => self.render_month(&items, t, cx),
+            View::Week | View::Day => self.render_time_grid(&items, t, cx),
+            View::Agenda => self.render_agenda(&items, t, cx),
+        };
+        let empty = items.is_empty() && !self.loading && self.data.as_ref().is_some_and(|d| d.sources.is_empty());
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(body)
+            .when(empty && !self.locked, |d| {
+                d.child(
+                    div().absolute().bottom(t.space_6).left_0().right_0().flex().justify_center().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_3)
+                            .px(t.space_4)
+                            .py(t.space_2_5)
+                            .rounded(t.radius_lg)
+                            .bg(t.surface_raised)
+                            .border_1()
+                            .border_color(t.border)
+                            .shadow_md()
+                            .text_size(t.text_sm)
+                            .text_color(t.text_muted)
+                            .child("Aún no hay nada en este periodo.")
+                            .child(Button::new("cal-empty-connect", "Conectar calendarios").outline().sm().on_click(cx.listener(|this, _, window, cx| this.open_connect(window, cx)))),
+                    ),
+                )
+            })
+            .when(self.loading && self.data.is_some(), |d| {
+                d.child(div().absolute().top(t.space_1).right(t.space_6).text_size(t.text_xs).text_color(t.text_faint).child("Actualizando…"))
+            })
+            .into_any_element()
+    }
+}
+
+fn relative_pct(f: f32) -> gpui::DefiniteLength {
+    gpui::relative(f)
+}
+
+impl Render for CalendarScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        if matches!(self.view, View::Week | View::Day) && !self.scrolled && self.grid.get().size.height > px(1.) {
+            self.scrolled = true;
+        }
+        let narrow = f32::from(window.viewport_size().width) < NARROW;
+        let side = (self.side_open && !narrow).then(|| self.render_side(&t, cx));
+        let compact = f32::from(window.viewport_size().width) < 1400.;
+        let header = self.render_header(&t, compact, cx);
+        let body = self.render_body(&t, window, cx);
+        let detail = self.render_detail(&t, cx);
+        let composer = self.render_composer(cx);
+        let connect = self.render_connect(&t, cx);
+        div()
+            .id("calendar-screen")
+            .relative()
+            .size_full()
+            .flex()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key_down(ev, cx)))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| this.drag_move(ev, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, _, cx| this.drag_end(ev, cx)))
+            .children(side)
+            .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(body))
+            .children(detail)
+            .children(composer)
+            .children(connect)
+    }
+}

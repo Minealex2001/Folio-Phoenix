@@ -63,6 +63,7 @@ impl FolioApp {
                 1 => Some(MainView::Page),
                 2 => Some(MainView::Tasks),
                 4 => Some(MainView::Meetings),
+                3 => Some(MainView::Calendar),
                 _ => None,
             };
             let Some(target) = target else { return item.disabled(true).tooltip("Próximamente") };
@@ -244,6 +245,15 @@ impl FolioApp {
             strip = strip.tab(
                 Tab::new("tab-meetings", "Reuniones")
                     .icon(IconName::Video)
+                    .active(true)
+                    .max_width(t.sidebar_width)
+                    .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
+            );
+        }
+        if self.screens.main == MainView::Calendar {
+            strip = strip.tab(
+                Tab::new("tab-calendar", "Calendario")
+                    .icon(IconName::Calendar)
                     .active(true)
                     .max_width(t.sidebar_width)
                     .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
