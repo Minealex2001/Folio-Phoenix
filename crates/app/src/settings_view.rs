@@ -310,8 +310,8 @@ impl SettingsView {
                 .scale(["1 min", "15", "30", "60 min"])
                 .disabled(minutes.is_none())
                 .on_change(Self::bind(cx, |this: &mut Self, v: u32, cx| this.change(|s| s.auto_lock_minutes = Some(v), cx)));
-            let never = Switch::new("set-lock-never", minutes.is_none()).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
-                this.change(|s| s.auto_lock_minutes = if v { None } else { Some(DEFAULT_AUTO_LOCK_MINUTES) }, cx)
+            let never = Switch::new("set-lock-never", minutes.is_some()).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
+                this.change(|s| s.auto_lock_minutes = if v { Some(DEFAULT_AUTO_LOCK_MINUTES) } else { None }, cx)
             }));
             let min_sw = Switch::new("set-lock-min-sw", s.lock_on_minimize)
                 .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.lock_on_minimize = v, cx)));

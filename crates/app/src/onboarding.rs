@@ -710,7 +710,7 @@ impl Render for Onboarding {
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .child(Icon::new(IconName::Info).size(t.icon_sm).color(t.text_faint))
-                    .child("Lo que elijas aquí se puede cambiar más tarde desde Ajustes."),
+                    .child(div().flex_1().min_w_0().child("Lo que elijas aquí se puede cambiar más tarde desde Ajustes.")),
             );
 
         // -- stage --------------------------------------------------------------------------

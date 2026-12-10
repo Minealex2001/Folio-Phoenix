@@ -116,7 +116,7 @@ impl RenderOnce for Stepper {
                 let fill = if done { accent } else { blend(surface, soft, v) };
                 d.bg(fill).border_color(blend(border, accent, v))
             });
-            let bubble = div().child(bubble.into_any_element()).child(div().absolute().size(bubble_size).flex().items_center().justify_center().child(inner));
+            let bubble = div().relative().size(bubble_size).child(bubble.into_any_element()).child(div().absolute().top_0().left_0().size(bubble_size).flex().items_center().justify_center().child(inner));
             let line_fill = if i + 1 < n && done {
                 Some(t.accent)
             } else {
@@ -532,7 +532,7 @@ impl RenderOnce for Segmented {
             let id = ElementId::from((self.id.clone(), SharedString::from(format!("opt-{i}"))));
             let b = div()
                 .id(id)
-                .flex_1()
+                .flex_none().w(px(86.)).whitespace_nowrap()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -545,14 +545,13 @@ impl RenderOnce for Segmented {
                 .children(icon.map(|ic| Icon::new(ic).size(t.icon_sm).color(if on { t.accent_text } else { t.text_faint })))
                 .child(label);
             let click = self.on_select.clone().map(|f| handler(move |_, w, cx| f(i, w, cx)));
-            let b = if on { b } else { b.hover(|s| s.text_color(t.text)) };
             buttons = buttons.child(interactive(b, &t, false, click, Feel::none()));
         }
         div()
             .relative()
             .flex()
             .flex_none()
-            .h(px(32.))
+            .h(px(32.)).w(px(86. * n as f32 + 8.))
             .p(inset)
             .rounded(t.radius_md)
             .bg(t.surface_sunken)

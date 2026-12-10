@@ -292,7 +292,7 @@ impl Render for TextField {
             }))
             .when(focused && !empty, |d| d.child(div().flex_none().w(px(1.)).h(t.text_md * 1.15).ml(px(1.)).bg(t.accent)));
         // Placeholder left-aligned, typed text right-aligned (so the end stays visible).
-        let text = if empty { text.justify_start() } else { text };
+        let text = text.justify_start();
         let input = canvas(|_, _, _| (), move |bounds, _, window, cx| {
             window.handle_input(&focus, ElementInputHandler::new(bounds, me.clone()), cx);
         })
