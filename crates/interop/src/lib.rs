@@ -1,0 +1,151 @@
+//! Folio import and export.
+//!
+//! * Markdown export ([`export`]): the reference format. Every block becomes readable Markdown;
+//!   what Markdown cannot say (a task's dates, a callout's icon, a block's colour…) rides along in
+//!   an HTML comment `<!-- folio {…} -->` right after the block, so an export imported again gives
+//!   the same blocks. The exporter checks each block by parsing its own output back.
+//! * Markdown import ([`import`]): files, folders (an Obsidian vault, a Folio export) and ZIPs,
+//!   including Notion's "Markdown & CSV" export. Everything lands in one transaction.
+//! * HTML and PDF export of the same page trees.
+//!
+//! No GPUI and nothing platform specific: paths through `std::path`, file names safe on Windows,
+//! macOS and Linux. Imported content is untrusted: see `zipx` and `import` for the limits.
+
+pub mod export;
+mod frontmatter;
+mod html;
+pub mod import;
+mod inline;
+mod mdin;
+mod mdout;
+pub mod names;
+mod pdf;
+mod table;
+mod zipx;
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+pub use export::{ExportFormat, ExportOptions, ExportReport, ExportScope, export};
+pub use import::{ImportOptions, ImportReport, Limits, import};
+
+/// Shared between the worker and the UI: how far the job is, and the cancel request.
+#[derive(Default)]
+pub struct Progress {
+    done: AtomicUsize,
+    total: AtomicUsize,
+    cancel: AtomicBool,
+    stage: Mutex<String>,
+}
+
+impl Progress {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+    /// (done, total, stage text).
+    pub fn snapshot(&self) -> (usize, usize, String) {
+        (self.done.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed), self.stage.lock().map(|s| s.clone()).unwrap_or_default())
+    }
+    pub(crate) fn stage(&self, s: &str, total: usize) {
+        if let Ok(mut g) = self.stage.lock() {
+            *g = s.to_string();
+        }
+        self.total.store(total, Ordering::Relaxed);
+        self.done.store(0, Ordering::Relaxed);
+    }
+    pub(crate) fn step(&self) {
+        self.done.fetch_add(1, Ordering::Relaxed);
+    }
+    pub(crate) fn check(&self) -> anyhow::Result<()> {
+        if self.is_cancelled() { Err(anyhow::anyhow!(Cancelled)) } else { Ok(()) }
+    }
+}
+
+/// The user cancelled the job (an `anyhow` error can be tested with `is::<Cancelled>()`).
+#[derive(Debug, Clone, Copy)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cancelado")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// A counted note for the summary: "3 × encabezados de nivel 4-6 pasados a nivel 3".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally(pub Vec<(String, usize, Vec<String>)>);
+
+impl Tally {
+    /// Count one occurrence of `what`, remembering up to five examples.
+    pub fn add(&mut self, what: &str, example: Option<&str>) {
+        let i = match self.0.iter().position(|(w, _, _)| w == what) {
+            Some(i) => i,
+            None => {
+                self.0.push((what.to_string(), 0, Vec::new()));
+                self.0.len() - 1
+            }
+        };
+        self.0[i].1 += 1;
+        if let Some(e) = example
+            && self.0[i].2.len() < 5
+            && !self.0[i].2.iter().any(|x| x == e)
+        {
+            self.0[i].2.push(e.to_string());
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn merge(&mut self, other: Tally) {
+        for (w, n, ex) in other.0 {
+            for _ in 0..n {
+                self.add(&w, None);
+            }
+            let i = self.0.iter().position(|(x, _, _)| *x == w).unwrap();
+            for e in ex {
+                if self.0[i].2.len() < 5 && !self.0[i].2.contains(&e) {
+                    self.0[i].2.push(e);
+                }
+            }
+        }
+    }
+    /// One line per entry: `what: n (e.g. a, b)`.
+    pub fn lines(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .map(|(w, n, ex)| if ex.is_empty() { format!("{w}: {n}") } else { format!("{w}: {n} (p. ej. {})", ex.join(", ")) })
+            .collect()
+    }
+}
+
+/// `2026-12-10T18:01:00Z` for a Unix time in milliseconds.
+pub(crate) fn iso_from_ms(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (y, m, d) = civil(days);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+#[cfg(test)]
+mod tests;

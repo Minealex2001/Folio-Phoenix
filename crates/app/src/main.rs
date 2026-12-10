@@ -18,6 +18,8 @@ mod lock;
 mod lock_app;
 mod nbmeta;
 mod onboarding;
+mod impex_glue;
+mod impex_ui;
 mod recovery_pdf;
 mod recovery_ui;
 mod sec_dialogs;

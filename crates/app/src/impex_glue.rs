@@ -1,0 +1,81 @@
+//! Opening the import/export dialog from the app (menus, onboarding) and what happens after an
+//! import (reload the tree, open the first imported page).
+
+use gpui::{AppContext, Context, Entity, Subscription};
+
+use crate::app::{Dest, FolioApp, OpenAfter};
+use crate::impex_ui::{ImpexEvent, ImpexView, Job};
+
+/// The dialog (kept after closing, so the last summary can be shown again).
+#[derive(Default)]
+pub(crate) struct Impex {
+    view: Option<(Entity<ImpexView>, Subscription)>,
+}
+
+impl FolioApp {
+    fn start_impex(&mut self, job: Job, cx: &mut Context<Self>) {
+        if let Some((v, _)) = &self.impex.view
+            && v.read(cx).is_running()
+        {
+            v.update(cx, |v, cx| v.reopen(cx));
+            return;
+        }
+        let db = self.db.clone().unwrap_or_default();
+        if db.as_os_str().is_empty() && !matches!(job, Job::ImportNew { .. }) {
+            return;
+        }
+        let view = cx.new(|cx| ImpexView::new(job, db, self.writer.clone(), self.notebook_name.to_string(), cx));
+        let sub = cx.subscribe(&view, |this, _, ev: &ImpexEvent, cx| match ev {
+            ImpexEvent::Imported(open) => {
+                let then = open.clone().map(|id| OpenAfter { id, dest: Dest::Current, block: None, edit_title: false });
+                this.reload_tree(then, cx);
+            }
+            ImpexEvent::NewNotebook(id) => {
+                let id = id.clone();
+                this.leave_create_flow(cx);
+                this.switch_notebook(&id, cx);
+            }
+            ImpexEvent::Restore(path) => this.start_restore(path.clone(), cx),
+        });
+        self.impex.view = Some((view, sub));
+        cx.notify();
+    }
+
+    /// «Exportar…» for a page of the tree (None: the whole notebook).
+    pub(crate) fn open_export(&mut self, page_id: Option<&str>, cx: &mut Context<Self>) {
+        let page = page_id.and_then(|id| {
+            let ix = self.rows.iter().position(|r| r.id == id)?;
+            let kids = self.rows.get(ix + 1).is_some_and(|n| n.depth > self.rows[ix].depth);
+            Some((id.to_string(), self.rows[ix].title.to_string(), kids))
+        });
+        self.start_impex(Job::Export { page }, cx);
+    }
+
+    /// «Importar…» into the open notebook; under a new page unless it only holds its welcome page.
+    pub(crate) fn open_import(&mut self, cx: &mut Context<Self>) {
+        let wrap = self.rows.len() > 1;
+        self.start_impex(Job::Import { wrap }, cx);
+    }
+
+    /// The create screen's «Importar…»: a new notebook made from what is imported.
+    pub(crate) fn open_import_new(&mut self, cx: &mut Context<Self>) {
+        let Some(data) = self.data_dir_for_menu() else { return };
+        self.start_impex(Job::ImportNew { data }, cx);
+    }
+
+    /// The last import or export summary, if there is one.
+    pub(crate) fn impex_summary_available(&self, cx: &gpui::App) -> bool {
+        self.impex.view.as_ref().is_some_and(|(v, _)| v.read(cx).has_summary() && !v.read(cx).is_open())
+    }
+
+    pub(crate) fn reopen_impex(&mut self, cx: &mut Context<Self>) {
+        if let Some((v, _)) = &self.impex.view {
+            v.update(cx, |v, cx| v.reopen(cx));
+        }
+    }
+
+    pub(crate) fn impex_overlay(&self) -> Option<gpui::AnyElement> {
+        use gpui::IntoElement;
+        self.impex.view.as_ref().map(|(v, _)| v.clone().into_any_element())
+    }
+}

@@ -5,6 +5,7 @@
 
 pub mod attachments;
 pub mod backup;
+mod bulk;
 mod calendar;
 pub mod crypto;
 pub mod history;
@@ -41,4 +42,5 @@ pub use links::{
 pub use trash::{PurgeReport, parse_iso8601_ms};
 pub use trashops::{TrashRestore, TrashedPage};
 pub use v1io::{ExportReport, ImportReport};
+pub use bulk::NewPage;
 pub use queries::{Activity, ActivityKind, RecentPage, TaskFilter, TaskItem, TaskKind, TaskPriority};

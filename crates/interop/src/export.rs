@@ -1,0 +1,437 @@
+//! Export a page, a page with its subpages, or the whole notebook as Markdown, HTML or PDF, into a
+//! folder or a ZIP. The folder tree mirrors the page tree: a page with subpages is `Name.md` plus a
+//! folder `Name/` holding the subpages; attachments go to `adjuntos/` at the top.
+//!
+//! Nothing is left half-written: a failed or cancelled export removes what it wrote (the ZIP is
+//! written under a temporary name and renamed at the end).
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow};
+use folio_core::Block;
+use folio_store::{AttachmentInfo, Store};
+use serde_json::{Map, Value};
+
+use crate::names::{Taken, relative, safe_file_name, safe_stem};
+use crate::{Progress, Tally, frontmatter, iso_from_ms};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Markdown,
+    Html,
+    Pdf,
+}
+
+impl ExportFormat {
+    pub fn ext(self) -> &'static str {
+        match self {
+            ExportFormat::Markdown => ".md",
+            ExportFormat::Html => ".html",
+            ExportFormat::Pdf => ".pdf",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportScope {
+    /// One page: `dest` is the file to write (`.md`, `.html`, `.pdf`, or `.zip`).
+    Page(String),
+    /// A page and its subpages: `dest` is a folder (a new subfolder is made in it) or a `.zip`.
+    PageTree(String),
+    /// Every page: `dest` is a folder (a new subfolder is made in it) or a `.zip`.
+    Notebook,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExportOptions {
+    pub format: ExportFormat,
+    pub scope: ExportScope,
+    pub dest: PathBuf,
+    /// Write a ZIP (`dest` is the `.zip` file) instead of plain files.
+    pub zip: bool,
+    /// Name of the top folder for a notebook export.
+    pub notebook_name: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ExportReport {
+    pub pages: usize,
+    pub blocks: usize,
+    pub attachments: usize,
+    pub bytes: u64,
+    /// What was written: the file, the folder made, or the ZIP.
+    pub output: PathBuf,
+    pub approximations: Tally,
+    pub skipped: Tally,
+    pub elapsed: Duration,
+}
+
+struct Entry {
+    id: String,
+    title: String,
+    emoji: Option<String>,
+    extra: Map<String, Value>,
+    /// Folder of the page's file (components relative to the export root).
+    dir: Vec<String>,
+    stem: String,
+    order: usize,
+}
+
+/// Where the bytes go.
+enum Sink {
+    Folder { root: PathBuf, created: Vec<PathBuf>, made_root: bool },
+    Zip { tmp: PathBuf, final_path: PathBuf, zip: Option<zip::ZipWriter<File>> },
+}
+
+impl Sink {
+    fn write(&mut self, rel: &[String], data: &mut dyn Read) -> Result<u64> {
+        match self {
+            Sink::Folder { root, created, .. } => {
+                let mut p = root.clone();
+                for c in rel {
+                    p.push(c);
+                }
+                if let Some(parent) = p.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                let mut f = File::create(&p).with_context(|| format!("no se pudo crear {}", p.display()))?;
+                created.push(p);
+                Ok(std::io::copy(data, &mut f)?)
+            }
+            Sink::Zip { zip, .. } => {
+                let z = zip.as_mut().unwrap();
+                let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(false);
+                z.start_file(rel.join("/"), opts)?;
+                Ok(std::io::copy(data, z)?)
+            }
+        }
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        if let Sink::Zip { tmp, final_path, zip } = self {
+            zip.take().unwrap().finish()?.sync_all()?;
+            fs::rename(&*tmp, &*final_path)?;
+        }
+        Ok(())
+    }
+
+    fn abort(&mut self) {
+        match self {
+            Sink::Folder { root, created, made_root } => {
+                if *made_root {
+                    let _ = fs::remove_dir_all(&*root);
+                } else {
+                    for p in created.iter().rev() {
+                        let _ = fs::remove_file(p);
+                    }
+                }
+            }
+            Sink::Zip { tmp, zip, .. } => {
+                zip.take();
+                let _ = fs::remove_file(&*tmp);
+            }
+        }
+    }
+}
+
+/// Attachments of the notebook by hash, original v1 name and canonical path.
+struct Assets {
+    by_hash: HashMap<String, AttachmentInfo>,
+    by_v1: HashMap<String, String>,
+    /// hash → path components of the exported copy.
+    chosen: HashMap<String, Vec<String>>,
+    taken: Taken,
+    dir: Vec<String>,
+}
+
+impl Assets {
+    fn hash_of(&self, address: &str) -> Option<String> {
+        if let Some(h) = folio_store::attachment_hash_from_path(address) {
+            return self.by_hash.contains_key(&h).then_some(h);
+        }
+        let name = address.strip_prefix("attachments/").unwrap_or(address);
+        self.by_v1.get(name).cloned()
+    }
+
+    fn path_of(&mut self, address: &str) -> Option<Vec<String>> {
+        let h = self.hash_of(address)?;
+        if let Some(p) = self.chosen.get(&h) {
+            return Some(p.clone());
+        }
+        let info = &self.by_hash[&h];
+        let name = info.original_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("{}{}", &h[..12], info.ext));
+        let file = safe_file_name(&name, "archivo");
+        let (stem, ext) = crate::names::split_ext(&file);
+        let unique = self.taken.unique(stem, ext);
+        let mut p = self.dir.clone();
+        p.push(unique);
+        self.chosen.insert(h, p.clone());
+        Some(p)
+    }
+}
+
+/// Links of one exported page (implements both the Markdown and the HTML/PDF needs).
+pub(crate) struct PageLinks<'a> {
+    dir: &'a [String],
+    pages: &'a HashMap<String, Vec<String>>,
+    assets: &'a mut Assets,
+    store: &'a Store,
+    pub(crate) notes: &'a mut Tally,
+}
+
+impl crate::mdout::Links for PageLinks<'_> {
+    fn page(&self, id: &str) -> Option<String> {
+        self.pages.get(id).map(|p| relative(self.dir, p))
+    }
+    fn asset(&mut self, address: &str) -> Option<String> {
+        match self.assets.path_of(address) {
+            Some(p) => Some(relative(self.dir, &p)),
+            None => {
+                self.notes.add("Adjuntos que faltan en la libreta (se deja la dirección)", Some(address));
+                None
+            }
+        }
+    }
+}
+
+impl PageLinks<'_> {
+    /// Bytes of a picture (at most 40 MiB), for HTML and PDF.
+    pub(crate) fn image_bytes(&mut self, address: &str) -> Option<Vec<u8>> {
+        let h = self.assets.hash_of(address)?;
+        if self.assets.by_hash[&h].size > 40 * 1024 * 1024 {
+            self.notes.add("Imágenes de más de 40 MiB no incrustadas", Some(address));
+            return None;
+        }
+        self.store.read_attachment(&h).ok()
+    }
+}
+
+fn collect(store: &Store, scope: &ExportScope) -> Result<Vec<(folio_core::PageTreeEntry, usize)>> {
+    let tree = store.page_tree()?;
+    let pick = |id: &str| -> Result<Vec<(folio_core::PageTreeEntry, usize)>> {
+        let start = tree.iter().position(|e| e.meta.id == id).ok_or_else(|| anyhow!("la página no existe o está en la papelera"))?;
+        let d0 = tree[start].depth;
+        let mut v = vec![(tree[start].clone(), 0)];
+        for e in &tree[start + 1..] {
+            if e.depth <= d0 {
+                break;
+            }
+            v.push((e.clone(), 0));
+        }
+        Ok(v)
+    };
+    let mut v = match scope {
+        ExportScope::Page(id) => pick(id)?.into_iter().take(1).collect(),
+        ExportScope::PageTree(id) => pick(id)?,
+        ExportScope::Notebook => tree.into_iter().map(|e| (e, 0)).collect(),
+    };
+    // Sibling position (for `order` in the front matter).
+    let mut count: HashMap<Option<String>, usize> = HashMap::new();
+    let ids: std::collections::HashSet<String> = v.iter().map(|(e, _)| e.meta.id.clone()).collect();
+    for (e, o) in &mut v {
+        let parent = e.meta.parent_id.clone().filter(|p| ids.contains(p));
+        let c = count.entry(parent).or_default();
+        *o = *c;
+        *c += 1;
+    }
+    Ok(v)
+}
+
+/// Run an export. Reads through `store` only (a read connection is enough).
+pub fn export(store: &Store, opts: &ExportOptions, progress: &Progress) -> Result<ExportReport> {
+    let t0 = Instant::now();
+    progress.stage("Preparando", 0);
+    let picked = collect(store, &opts.scope)?;
+    let ext = opts.format.ext();
+    let single = matches!(opts.scope, ExportScope::Page(_));
+
+    // Root folder name and where the files go.
+    let root_name = match &opts.scope {
+        ExportScope::Notebook => safe_stem(&opts.notebook_name, "Libreta"),
+        _ => safe_stem(&picked[0].0.meta.title, "Sin título"),
+    };
+    let (mut sink, prefix, output): (Sink, Vec<String>, PathBuf) = if opts.zip {
+        let tmp = opts.dest.with_extension("zip.part");
+        let f = File::create(&tmp).with_context(|| format!("no se pudo crear {}", tmp.display()))?;
+        let prefix = if single { Vec::new() } else { vec![root_name.clone()] };
+        (Sink::Zip { tmp, final_path: opts.dest.clone(), zip: Some(zip::ZipWriter::new(f)) }, prefix, opts.dest.clone())
+    } else if single {
+        let dir = opts.dest.parent().map(Path::to_path_buf).unwrap_or_default();
+        (Sink::Folder { root: dir, created: Vec::new(), made_root: false }, Vec::new(), opts.dest.clone())
+    } else {
+        fs::create_dir_all(&opts.dest)?;
+        let mut taken = Taken::new();
+        for e in fs::read_dir(&opts.dest)?.flatten() {
+            taken.reserve(&e.file_name().to_string_lossy());
+        }
+        let name = taken.unique(&root_name, "");
+        let root = opts.dest.join(&name);
+        fs::create_dir(&root)?;
+        (Sink::Folder { root: root.clone(), created: Vec::new(), made_root: true }, Vec::new(), root)
+    };
+
+    let result = (|| -> Result<ExportReport> {
+        // File paths of the pages.
+        let ids: std::collections::HashSet<&str> = picked.iter().map(|(e, _)| e.meta.id.as_str()).collect();
+        let mut taken_by_dir: HashMap<Vec<String>, Taken> = HashMap::new();
+        let mut root_taken = Taken::new();
+        root_taken.reserve("adjuntos");
+        if single && !opts.zip {
+            // Next to the chosen file: never overwrite what is already in `adjuntos/`.
+            if let Ok(rd) = fs::read_dir(opts.dest.parent().unwrap_or(Path::new(".")).join("adjuntos")) {
+                let mut t = Taken::new();
+                for e in rd.flatten() {
+                    t.reserve(&e.file_name().to_string_lossy());
+                }
+                taken_by_dir.insert(vec!["adjuntos".into()], t);
+            }
+        }
+        taken_by_dir.insert(Vec::new(), root_taken);
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        for (e, order) in &picked {
+            let m = &e.meta;
+            let parent = m.parent_id.as_deref().filter(|p| ids.contains(p)).and_then(|p| index.get(p)).copied();
+            let dir = match parent {
+                Some(pi) => {
+                    let mut d = entries[pi].dir.clone();
+                    d.push(entries[pi].stem.clone());
+                    d
+                }
+                None => Vec::new(),
+            };
+            let stem = if single && !opts.zip {
+                opts.dest.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| safe_stem(&m.title, "Sin título"))
+            } else {
+                taken_by_dir.entry(dir.clone()).or_default().unique(&safe_stem(&m.title, "Sin título"), "")
+            };
+            index.insert(m.id.clone(), entries.len());
+            entries.push(Entry { id: m.id.clone(), title: m.title.clone(), emoji: m.emoji.clone(), extra: m.extra.clone(), dir, stem, order: *order });
+        }
+        let pages: HashMap<String, Vec<String>> = entries
+            .iter()
+            .map(|e| {
+                let mut p = e.dir.clone();
+                p.push(format!("{}{ext}", e.stem));
+                (e.id.clone(), p)
+            })
+            .collect();
+        let atts = store.list_attachments()?;
+        let mut assets = Assets {
+            by_v1: atts.iter().filter_map(|a| a.original_name.clone().map(|n| (n, a.hash.clone()))).collect(),
+            by_hash: atts.into_iter().map(|a| (a.hash.clone(), a)).collect(),
+            chosen: HashMap::new(),
+            taken: taken_by_dir.remove(&vec!["adjuntos".to_string()]).unwrap_or_default(),
+            dir: vec!["adjuntos".into()],
+        };
+        let times = store.page_op_times().unwrap_or_default();
+        let mut rep = ExportReport { output: output.clone(), ..Default::default() };
+        let mut notes = Tally::default();
+        progress.stage("Exportando páginas", entries.len());
+        let mut pdf_fonts = None;
+        for e in &entries {
+            progress.check()?;
+            let blocks = store.load_blocks(&e.id)?;
+            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, notes: &mut notes };
+            let bytes: Vec<u8> = match opts.format {
+                ExportFormat::Markdown => {
+                    let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];
+                    if let Some(em) = &e.emoji {
+                        fm.push(("emoji".into(), Value::String(em.clone())));
+                    }
+                    let (c, u) = page_times(e, times.get(&e.id));
+                    if let Some(c) = c {
+                        fm.push(("created".into(), Value::String(c)));
+                    }
+                    if let Some(u) = u {
+                        fm.push(("updated".into(), Value::String(u)));
+                    }
+                    fm.push(("order".into(), Value::from(e.order)));
+                    let mut rest = e.extra.clone();
+                    rest.remove("createdAt");
+                    rest.remove("updatedAt");
+                    if let Some(Value::Object(fmx)) = rest.remove("frontMatter") {
+                        for (k, v) in fmx {
+                            if !matches!(k.as_str(), "title" | "id" | "emoji" | "created" | "updated" | "order" | "folio") {
+                                fm.push((k, v));
+                            }
+                        }
+                    }
+                    if !rest.is_empty() {
+                        fm.push(("folio".into(), Value::Object(rest)));
+                    }
+                    let mut s = frontmatter::write(&fm);
+                    s.push_str(&crate::mdout::render(&blocks, &mut links));
+                    s.into_bytes()
+                }
+                ExportFormat::Html => crate::html::page(&e.title, e.emoji.as_deref(), &blocks, &mut links).into_bytes(),
+                ExportFormat::Pdf => {
+                    if pdf_fonts.is_none() {
+                        pdf_fonts = Some(crate::pdf::Fonts::load()?);
+                    }
+                    crate::pdf::page(pdf_fonts.as_ref().unwrap(), &e.title, &blocks, &mut links)?
+                }
+            };
+            let mut rel = prefix.clone();
+            rel.extend(pages[&e.id].iter().cloned());
+            rep.bytes += sink.write(&rel, &mut bytes.as_slice())?;
+            rep.pages += 1;
+            rep.blocks += blocks.len();
+            note_kinds(&blocks, opts.format, &mut rep.approximations);
+            progress.step();
+        }
+        // Attachments, streamed (decrypted on the fly for encrypted notebooks).
+        let chosen: Vec<(String, Vec<String>)> = assets.chosen.iter().map(|(h, p)| (h.clone(), p.clone())).collect();
+        progress.stage("Copiando adjuntos", chosen.len());
+        for (h, p) in chosen {
+            progress.check()?;
+            let mut rel = prefix.clone();
+            rel.extend(p);
+            match store.open_attachment_reader(&h) {
+                Ok(mut r) => {
+                    rep.bytes += sink.write(&rel, &mut r)?;
+                    rep.attachments += 1;
+                }
+                Err(_) => notes.add("Adjuntos que no se pudieron leer", Some(&h[..12])),
+            }
+            progress.step();
+        }
+        sink.finish()?;
+        rep.skipped = notes;
+        rep.elapsed = t0.elapsed();
+        Ok(rep)
+    })();
+    if result.is_err() {
+        sink.abort();
+    }
+    result
+}
+
+fn page_times(e: &Entry, ops: Option<&(i64, i64)>) -> (Option<String>, Option<String>) {
+    let ex = |k: &str| e.extra.get(k).and_then(Value::as_str).map(str::to_string);
+    let created = ex("createdAt").or_else(|| ops.map(|o| iso_from_ms(o.0)));
+    let updated = ops.map(|o| iso_from_ms(o.1)).or_else(|| ex("updatedAt"));
+    (created, updated)
+}
+
+fn note_kinds(blocks: &[Block], f: ExportFormat, t: &mut Tally) {
+    for b in blocks {
+        let what = match (f, b.kind.as_str()) {
+            (ExportFormat::Markdown, "task") => "Tareas: fecha, prioridad y estado en texto y en un comentario folio",
+            (ExportFormat::Markdown, "kanban") => "Tableros Kanban: configuración en un comentario folio (las tarjetas son las tareas)",
+            (ExportFormat::Markdown, "meeting_note") => "Reuniones: transcripción legible + datos completos en un comentario folio",
+            (ExportFormat::Markdown, "toggle") => "Desplegables escritos como listas",
+            (ExportFormat::Markdown, "callout") => "Avisos escritos como «> [!NOTE]»",
+            (_, "kanban") => "Tableros Kanban mostrados como nota (las tarjetas aparecen como tareas)",
+            (_, "meeting_note") => "Reuniones: resumen y transcripción en texto (sin audio)",
+            (ExportFormat::Pdf, "audio" | "video") => "Audio y vídeo: solo el nombre del archivo (copiado en adjuntos/)",
+            (ExportFormat::Html | ExportFormat::Pdf, "toc" | "breadcrumb") => "Índices y rutas de página omitidos",
+            _ => continue,
+        };
+        t.add(what, None);
+    }
+}

@@ -37,6 +37,8 @@ pub enum OnboardingEvent {
     RestoreBackup,
     /// «Papelera de libretas».
     NotebookTrash,
+    /// «Importar…»: a new notebook from Markdown, a Notion export or a backup.
+    Import,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -735,6 +737,8 @@ impl Render for Onboarding {
                     // A way back to data that already exists: a backup file, or a notebook in the trash.
                     .children((self.step == Step::Name && self.created.is_none() && !self.busy).then(|| {
                         [
+                            Button::new("onb-import", "Importar…").ghost().sm().icon(IconName::Download)
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import))),
                             Button::new("onb-restore", "Restaurar una copia…").ghost().sm().icon(IconName::Upload)
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::RestoreBackup))),
                             Button::new("onb-trash", "Papelera de libretas").ghost().sm().icon(IconName::Trash2)

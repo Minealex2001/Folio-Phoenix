@@ -1,0 +1,164 @@
+//! Bulk insert of a whole page tree in ONE transaction (Markdown / Notion import), and the page
+//! times an export needs. A failed or cancelled insert rolls back completely: no page, block,
+//! reference or operation of it is left behind.
+
+use std::collections::HashMap;
+
+use anyhow::{Result, bail};
+use folio_core::Block;
+use rusqlite::{TransactionBehavior, params};
+use serde_json::{Map, Value};
+
+use crate::order;
+use crate::store::{Store, extra_to_sql, fresh_block_id, log_op, now_ms};
+
+/// A page to create. `id` is chosen by the caller (so links between new pages can be written
+/// before the insert); `parent` is another new page or an existing live page (or `None`: root).
+#[derive(Debug, Clone)]
+pub struct NewPage {
+    pub id: String,
+    pub parent: Option<String>,
+    pub title: String,
+    pub emoji: Option<String>,
+    pub extra: Map<String, Value>,
+    /// Block ids are replaced by fresh unique ones.
+    pub blocks: Vec<Block>,
+    /// Attachments used by block `n` of `blocks` (hash, block index). The blobs must already be in
+    /// the store (`add_attachment_file` / `add_attachment_bytes`).
+    pub attachment_refs: Vec<(String, usize)>,
+}
+
+impl Store {
+    /// Insert `pages` (parents before children; siblings in the given order, after any existing
+    /// children of an existing parent). `cancelled` is polled between pages: when it returns true
+    /// the transaction is rolled back and an error returned.
+    pub fn insert_pages(&mut self, pages: &[NewPage], cancelled: &dyn Fn() -> bool) -> Result<usize> {
+        let actor = self.actor.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Sort keys per sibling group.
+        let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
+        let mut gix: HashMap<Option<&str>, usize> = HashMap::new();
+        for (i, p) in pages.iter().enumerate() {
+            let k = p.parent.as_deref();
+            let g = *gix.entry(k).or_insert_with(|| {
+                groups.push((k, Vec::new()));
+                groups.len() - 1
+            });
+            groups[g].1.push(i);
+        }
+        let new_ids: std::collections::HashSet<&str> = pages.iter().map(|p| p.id.as_str()).collect();
+        let mut keys = vec![String::new(); pages.len()];
+        for (parent, members) in &groups {
+            let after: Option<String> = match parent {
+                Some(p) if new_ids.contains(p) => None,
+                Some(p) => {
+                    let live: i64 =
+                        tx.query_row("SELECT COUNT(*) FROM pages WHERE id = ?1 AND trashed_at IS NULL", [p], |r| r.get(0))?;
+                    if live == 0 {
+                        bail!("the parent page does not exist");
+                    }
+                    tx.query_row("SELECT MAX(sort_key) FROM pages WHERE parent_id = ?1", [p], |r| r.get(0))?
+                }
+                None => tx.query_row("SELECT MAX(sort_key) FROM pages WHERE parent_id IS NULL OR parent_id = ''", [], |r| r.get(0))?,
+            };
+            let ks = order::spread_between(after.as_deref(), None, members.len())?;
+            for (&i, k) in members.iter().zip(ks) {
+                keys[i] = k;
+            }
+        }
+        let mut blocks_total = 0usize;
+        {
+            let mut ins_page = tx.prepare(
+                "INSERT INTO pages(id, parent_id, sort_key, title, emoji, trashed_at, extra) VALUES (?1,?2,?3,?4,?5,NULL,?6)",
+            )?;
+            let mut ins_block = tx.prepare(
+                "INSERT INTO blocks(id, page_id, ord, kind, text, depth, checked, extra) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            )?;
+            let mut ins_ref = tx.prepare(
+                "INSERT OR IGNORE INTO attachment_refs(hash, page_id, block_id, created_at) VALUES (?1,?2,?3,?4)",
+            )?;
+            let ts = now_ms();
+            for (p, key) in pages.iter().zip(&keys) {
+                if cancelled() {
+                    bail!("cancelled");
+                }
+                ins_page.execute(params![p.id, p.parent, key, p.title, p.emoji, serde_json::to_string(&p.extra)?])?;
+                // A page always has at least one block (like `create_page`).
+                let empty = [Block { id: String::new(), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Map::new() }];
+                let blocks: &[Block] = if p.blocks.is_empty() { &empty } else { &p.blocks };
+                let mut ids = Vec::with_capacity(blocks.len());
+                for (b, k) in blocks.iter().zip(order::spread(blocks.len())) {
+                    let id = fresh_block_id(&p.id);
+                    ins_block.execute(params![
+                        id,
+                        p.id,
+                        k,
+                        b.kind,
+                        b.text,
+                        b.depth as i64,
+                        b.checked.map(i64::from),
+                        extra_to_sql(&b.extra)
+                    ])?;
+                    ids.push(id);
+                }
+                for (hash, ix) in &p.attachment_refs {
+                    if let Some(bid) = ids.get(*ix) {
+                        ins_ref.execute(params![hash, p.id, bid, ts])?;
+                    }
+                }
+                blocks_total += blocks.len();
+                log_op(&tx, &actor, Some(&p.id), None, "page.import", Some(&serde_json::json!({"title": p.title, "blocks": blocks.len()}).to_string()))?;
+            }
+        }
+        crate::links::process_dirty(&tx)?;
+        tx.commit()?;
+        Ok(blocks_total)
+    }
+
+    /// First and last operation time (ms) of every page with edits (an import is not an edit: an
+    /// imported page keeps the times it came with).
+    pub fn page_op_times(&self) -> Result<HashMap<String, (i64, i64)>> {
+        let mut st = self.conn.prepare("SELECT page_id, MIN(ts), MAX(ts) FROM ops WHERE page_id IS NOT NULL AND kind <> 'page.import' GROUP BY page_id")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::StoreOptions;
+
+    fn page(id: &str, parent: Option<&str>, texts: &[&str]) -> NewPage {
+        NewPage {
+            id: id.into(),
+            parent: parent.map(Into::into),
+            title: id.into(),
+            emoji: None,
+            extra: Map::new(),
+            blocks: texts
+                .iter()
+                .map(|t| Block { id: String::new(), kind: "paragraph".into(), text: (*t).into(), depth: 0, checked: None, extra: Map::new() })
+                .collect(),
+            attachment_refs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn inserts_a_tree_after_existing_pages_and_rolls_back_on_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::create(dir.path().join("n.folio"), StoreOptions::default()).unwrap();
+        let first = s.create_page(None, "Existing").unwrap();
+        let pages = vec![page("a", None, &["x", "[l](folio://open/b)"]), page("b", Some("a"), &[]), page("c", Some(&first.id), &["y"])];
+        assert_eq!(s.insert_pages(&pages, &|| false).unwrap(), 4);
+        let tree: Vec<(String, u32)> = s.page_tree().unwrap().into_iter().map(|e| (e.meta.title, e.depth)).collect();
+        assert_eq!(tree, vec![("Existing".into(), 0), ("c".into(), 1), ("a".into(), 0), ("b".into(), 1)]);
+        assert_eq!(s.backlink_page_count("b").unwrap(), 1);
+        let before = s.counts().unwrap();
+        let more = vec![page("d", None, &["z"]), page("e", None, &["w"])];
+        let n = std::cell::Cell::new(0);
+        assert!(s.insert_pages(&more, &|| { n.set(n.get() + 1); n.get() > 1 }).is_err());
+        assert_eq!(s.counts().unwrap(), before);
+        assert!(!s.page_op_times().unwrap().contains_key("a"), "an import is not an edit");
+    }
+}

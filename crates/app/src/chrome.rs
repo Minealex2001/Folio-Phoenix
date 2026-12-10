@@ -506,6 +506,23 @@ impl FolioApp {
                         this.close_menu(cx);
                         this.open_notebook_trash(cx);
                     })));
+                if self.db.is_some() && !self.in_memory {
+                    menu = menu
+                        .entry(MenuItem::new("Importar…").icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.open_import(cx);
+                        })))
+                        .entry(MenuItem::new("Exportar libreta…").icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.open_export(None, cx);
+                        })));
+                    if self.impex_summary_available(cx) {
+                        menu = menu.entry(MenuItem::new("Ver el último resumen").icon(IconName::ListChecks).on_click(cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.reopen_impex(cx);
+                        })));
+                    }
+                }
                 if self.notebook_id.is_some() && !self.in_memory {
                     menu = menu.entry(MenuSeparator).entry(
                         MenuItem::new("Eliminar esta libreta…").icon(IconName::Trash2).danger(true).on_click(cx.listener(|this, _, _, cx| {
@@ -517,7 +534,7 @@ impl FolioApp {
                 menu
             }
             MenuKind::Tree(page_id) => {
-                let (a, b, c, d) = (page_id.clone(), page_id.clone(), page_id.clone(), page_id);
+                let (a, b, c, d, e) = (page_id.clone(), page_id.clone(), page_id.clone(), page_id.clone(), page_id);
                 Menu::new()
                     .width(t.menu_width)
                     .entry(MenuItem::new("Abrir").icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
@@ -538,6 +555,10 @@ impl FolioApp {
                             this.new_page(Some(c.clone()), Dest::Current, cx);
                         },
                     )))
+                    .entry(MenuItem::new("Exportar…").icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.open_export(Some(&e), cx);
+                    })))
                     .entry(MenuSeparator)
                     .entry(MenuItem::new("Mover a la papelera").icon(IconName::Trash2).danger(true).on_click(
                         cx.listener(move |this, _, window, cx| {

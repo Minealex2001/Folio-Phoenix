@@ -1,0 +1,403 @@
+//! Folio blocks to Markdown.
+//!
+//! Each block is written as the closest Markdown, then read back with the importer: whatever did
+//! not come back the same (kind, text, checked state, extra fields, nesting) is added in a
+//! `<!-- folio {…} -->` comment after the block. A block whose Markdown does not read back as one
+//! block (an empty paragraph, a meeting) is written between `<!-- folio-block {…} -->` and
+//! `<!-- /folio-block -->`, with a readable version in between.
+
+use std::collections::HashMap;
+
+use folio_core::Block;
+use serde_json::{Map, Value};
+
+use crate::inline::rewrite_links;
+use crate::mdin::{self, MARK_ATTR, MARK_BLOCK, MARK_END, Resolver, Target};
+use crate::names::encode_path;
+
+/// Where links of the exported page go.
+pub trait Links {
+    /// Relative path (not yet encoded) of the exported file of page `id`, if it is in the export.
+    fn page(&self, id: &str) -> Option<String>;
+    /// Relative path (not yet encoded) of the exported copy of attachment `address`
+    /// (`attachments/…`), registering it for copying.
+    fn asset(&mut self, address: &str) -> Option<String>;
+}
+
+/// Rewrites made while writing one block: written destination → original address.
+struct Rewrites<'a> {
+    links: &'a mut dyn Links,
+    back: HashMap<String, String>,
+}
+
+impl Rewrites<'_> {
+    fn dest(&mut self, url: &str) -> Option<String> {
+        let u = url.trim();
+        let new = if let Some(id) = u.strip_prefix("folio://open/") {
+            self.links.page(&crate::names::decode_percent(id)).map(|p| encode_path(&p))
+        } else if u.starts_with("attachments/") {
+            self.links.asset(u).map(|p| encode_path(&p))
+        } else {
+            None
+        }?;
+        self.back.insert(new.clone(), url.to_string());
+        Some(new)
+    }
+
+    fn text(&mut self, text: &str) -> String {
+        rewrite_links(text, |u| self.dest(u))
+    }
+
+    fn address(&mut self, a: &str) -> String {
+        self.dest(a).unwrap_or_else(|| a.to_string())
+    }
+}
+
+impl Resolver for HashMap<String, String> {
+    fn resolve(&mut self, d: &str, _wiki: bool) -> Target {
+        match self.get(d) {
+            Some(orig) if orig.starts_with("attachments/") => Target::Asset { address: orig.clone(), hash: None },
+            Some(orig) => Target::Url(orig.clone()),
+            None => Target::Url(d.to_string()),
+        }
+    }
+}
+
+fn esc_entities(t: &str) -> String {
+    let mut o = String::with_capacity(t.len());
+    let b = t.as_bytes();
+    for (i, c) in t.char_indices() {
+        if c == '&' {
+            let rest = &b[i + 1..];
+            let n = rest.iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'#').count();
+            if n > 0 && rest.get(n) == Some(&b';') {
+                o.push('\\');
+            }
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// Escape what would turn the start of a line into block syntax.
+fn esc_line(l: &str) -> String {
+    let t = l.trim_start();
+    let lead = &l[..l.len() - t.len()];
+    let first = t.chars().next();
+    let second = t.chars().nth(1);
+    let all = |c: char| t.len() >= 3 && t.chars().all(|x| x == c || x == ' ');
+    let esc = match first {
+        Some('>') => true,
+        Some('#') => matches!(second, None | Some(' ') | Some('#')),
+        Some('-' | '+' | '*') => matches!(second, None | Some(' ')) || all(first.unwrap()),
+        Some('=' | '_') => all(first.unwrap()),
+        Some('`' | '~') => t.starts_with("```") || t.starts_with("~~~"),
+        Some('<') => matches!(second, Some(c) if c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?'),
+        Some('|') => true,
+        _ => false,
+    };
+    if esc {
+        return format!("{lead}\\{t}");
+    }
+    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+    if (1..=9).contains(&digits) && matches!(t.as_bytes().get(digits), Some(b'.' | b')')) && matches!(t.as_bytes().get(digits + 1), None | Some(b' ')) {
+        return format!("{lead}{}\\{}", &t[..digits], &t[digits..]);
+    }
+    l.to_string()
+}
+
+/// Folio inline text as Markdown lines joined by hard breaks; `cont` prefixes continuation lines.
+fn text_md(text: &str, cont: &str) -> String {
+    let lines: Vec<String> = text.split('\n').map(|l| esc_line(&esc_entities(l))).collect();
+    lines.join(&format!("\\\n{cont}"))
+}
+
+fn table_md(rows: &[Vec<String>], rw: &mut Rewrites) -> String {
+    let cell = |c: &str, rw: &mut Rewrites| rw.text(c).replace('|', "\\|").replace('\n', "<br>");
+    let cols = rows.first().map(Vec::len).unwrap_or(1).max(1);
+    let mut o = String::new();
+    for (i, r) in rows.iter().enumerate() {
+        o.push('|');
+        for c in r {
+            o.push(' ');
+            o.push_str(&cell(c, rw));
+            o.push_str(" |");
+        }
+        o.push('\n');
+        if i == 0 {
+            o.push('|');
+            o.push_str(&" --- |".repeat(cols));
+            o.push('\n');
+        }
+    }
+    o.trim_end().to_string()
+}
+
+fn fence(code: &str, info: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for c in code.chars() {
+        run = if c == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let f = "`".repeat((longest + 1).max(3));
+    format!("{f}{info}\n{code}\n{f}")
+}
+
+fn s<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
+    m.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn task_md(b: &Block) -> String {
+    let m = match serde_json::from_str::<Value>(&b.text) {
+        Ok(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let status = s(&m, "status");
+    let mut meta = Vec::new();
+    if !s(&m, "dueDate").is_empty() {
+        meta.push(format!("vence {}", &s(&m, "dueDate")[..s(&m, "dueDate").len().min(16)]));
+    }
+    match s(&m, "priority") {
+        "" => {}
+        "low" => meta.push("prioridad baja".into()),
+        "medium" => meta.push("prioridad media".into()),
+        "high" => meta.push("prioridad alta".into()),
+        "urgent" => meta.push("prioridad urgente".into()),
+        p => meta.push(format!("prioridad {p}")),
+    }
+    if status == "in_progress" {
+        meta.push("en curso".into());
+    }
+    let title = s(&m, "title");
+    let title = if title.trim().is_empty() { "Tarea sin título" } else { title };
+    let suffix = if meta.is_empty() { String::new() } else { format!(" — {}", meta.join(" · ")) };
+    format!("- [{}] {}{suffix}", if status == "done" { 'x' } else { ' ' }, text_md(&title.replace('\n', " "), "  "))
+}
+
+fn meeting_md(b: &Block) -> String {
+    let mut o = Vec::new();
+    let title = s(&b.extra, "meetingNoteTitle");
+    o.push(format!("**Reunión{}**", if title.is_empty() { String::new() } else { format!(": {}", text_md(title, "")) }));
+    if let Some(n) = b.extra.get("meetingNoteSummary").and_then(|v| v.get("narrative")).and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
+        o.push(text_md(n, ""));
+    }
+    for line in b.text.lines().filter(|l| !l.trim().is_empty()) {
+        let l = match line.split_once(": ") {
+            Some((who, said)) if who.len() <= 60 && !who.contains(['*', '[']) => format!("**{}:** {}", who, esc_entities(said)),
+            _ => esc_line(&esc_entities(line)),
+        };
+        o.push(l);
+    }
+    o.join("\n\n")
+}
+
+/// The readable Markdown of one block (no indentation) and the width of its list marker, if it
+/// is written as a list item. `num` is the running number of a numbered item.
+fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
+    let text = || b.text.clone();
+    match b.kind.as_str() {
+        "paragraph" | "text" => (text_md(&rw.text(&text()), ""), None),
+        "h1" | "h2" | "h3" => {
+            let n = b.kind[1..].parse::<usize>().unwrap_or(1);
+            (format!("{} {}", "#".repeat(n), rw.text(&b.text).replace('\n', " ")).trim_end().to_string(), None)
+        }
+        "bullet" | "bulleted" | "toggle" => (format!("- {}", text_md(&rw.text(&text()), "  ")), Some(2)),
+        "todo" | "checkbox" => {
+            let x = if b.checked == Some(true) { 'x' } else { ' ' };
+            (format!("- [{x}] {}", text_md(&rw.text(&text()), "  ")), Some(2))
+        }
+        "numbered" => {
+            let m = format!("{num}. ");
+            let w = m.len();
+            (format!("{m}{}", text_md(&rw.text(&text()), &" ".repeat(w))), Some(w))
+        }
+        "quote" => (format!("> {}", text_md(&rw.text(&text()), "> ")), None),
+        "callout" => (format!("> [!NOTE]\n> {}", text_md(&rw.text(&text()), "> ")), None),
+        "divider" => ("---".into(), None),
+        "code" => (fence(&b.text, s(&b.extra, "codeLanguage")), None),
+        "table" => (table_md(&crate::table::parse(&b.text), rw), None),
+        "image" => {
+            let url = s(&b.extra, "url").trim().to_string();
+            let (addr, cap) = if !url.is_empty() && !(b.text.starts_with("http") || b.text.starts_with("attachments/")) { (url, b.text.clone()) } else { (b.text.trim().to_string(), String::new()) };
+            let cap = cap.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]").replace('\n', " ");
+            (format!("![{cap}]({})", rw.address(&addr)), None)
+        }
+        "file" | "audio" | "video" => {
+            let url = s(&b.extra, "url").trim().to_string();
+            let name = if b.text.trim().is_empty() { url.rsplit('/').next().unwrap_or("archivo").to_string() } else { b.text.trim().to_string() };
+            let name = name.replace('[', "\\[").replace(']', "\\]");
+            if url.is_empty() { (format!("*{name}*"), None) } else { (format!("[{name}]({})", rw.address(&url)), None) }
+        }
+        "bookmark" | "embed" => {
+            let url = s(&b.extra, "url").trim().to_string();
+            let title = if b.text.trim().is_empty() { url.clone() } else { b.text.trim().replace('\n', " ") };
+            if url.is_empty() { (text_md(&title, ""), None) } else { (format!("[{}]({})", title.replace('[', "\\[").replace(']', "\\]"), url.replace(' ', "%20")), None) }
+        }
+        "task" => (task_md(b), Some(2)),
+        "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
+        "meeting_note" => (meeting_md(b), None),
+        "toc" => ("*Índice de la página*".into(), None),
+        "breadcrumb" => ("*Ruta de la página*".into(), None),
+        other => {
+            if b.text.trim().is_empty() {
+                (format!("*Bloque «{other}»*"), None)
+            } else {
+                (fence(&b.text, other), None)
+            }
+        }
+    }
+}
+
+fn same_table(a: &Block, b: &Block) -> bool {
+    a.kind == "table" && b.kind == "table" && crate::table::parse(&a.text) == crate::table::parse(&b.text)
+}
+
+/// JSON for a marker comment, with `>` escaped so `-->` cannot appear inside.
+fn marker_json(v: &Value) -> String {
+    v.to_string().replace('>', "\\u003e")
+}
+
+fn indent(s: &str, n: usize) -> String {
+    if n == 0 {
+        return s.to_string();
+    }
+    let pad = " ".repeat(n);
+    s.split('\n').map(|l| if l.is_empty() { String::new() } else { format!("{pad}{l}") }).collect::<Vec<_>>().join("\n")
+}
+
+/// The blocks of a page as Markdown (no front matter).
+pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
+    let mut out: Vec<String> = Vec::new();
+    // List items whose content later blocks can sit in: (depth, content column).
+    let mut stack: Vec<(u32, usize)> = Vec::new();
+    let mut counters: Vec<u32> = Vec::new();
+    for b in blocks {
+        let d = b.depth;
+        counters.resize(counters.len().max(d as usize + 1), 0);
+        counters.truncate(d as usize + 1);
+        let num = if b.kind == "numbered" {
+            counters[d as usize] += 1;
+            counters[d as usize]
+        } else {
+            counters[d as usize] = 0;
+            0
+        };
+        while stack.last().is_some_and(|(sd, _)| *sd >= d) {
+            stack.pop();
+        }
+        let col = stack.last().map(|s| s.1).unwrap_or(0);
+        let md_depth = stack.len() as u32;
+
+        let mut rw = Rewrites { links: &mut *links, back: HashMap::new() };
+        let (md, marker) = readable(b, num, &mut rw);
+        let mut back = std::mem::take(&mut rw.back);
+        let parsed = mdin::parse(&md, &mut back).blocks;
+        let piece = if parsed.len() == 1 {
+            let p = &parsed[0];
+            let mut attrs = Map::new();
+            if p.kind != b.kind {
+                attrs.insert("type".into(), Value::String(b.kind.clone()));
+            }
+            if p.text != b.text && !same_table(p, b) {
+                let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
+                let t = if media { rw.address(&b.text) } else { rw.text(&b.text) };
+                attrs.insert("text".into(), Value::String(t));
+            }
+            if p.checked != b.checked {
+                attrs.insert("checked".into(), b.checked.map(Value::Bool).unwrap_or(Value::Null));
+            }
+            if p.extra != b.extra {
+                let mut e = b.extra.clone();
+                if let Some(u) = e.get("url").and_then(Value::as_str).map(str::to_string) {
+                    e.insert("url".into(), Value::String(rw.address(&u)));
+                }
+                attrs.insert("extra".into(), Value::Object(e));
+            }
+            if md_depth != d {
+                attrs.insert("depth".into(), Value::from(d));
+            }
+            // Inside a list item the marker is indented with the item's content, so blocks nested
+            // under the item stay in it.
+            let pad = " ".repeat(marker.unwrap_or(0));
+            if attrs.is_empty() { md } else { format!("{md}\n\n{pad}{MARK_ATTR}{} -->", marker_json(&Value::Object(attrs))) }
+        } else {
+            let mut o = Map::new();
+            o.insert("type".into(), Value::String(b.kind.clone()));
+            let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
+            let t = if media { rw.address(&b.text) } else { rw.text(&b.text) };
+            if !t.is_empty() {
+                o.insert("text".into(), Value::String(t));
+            }
+            if b.checked.is_some() {
+                o.insert("checked".into(), Value::Bool(b.checked == Some(true)));
+            }
+            if d != md_depth {
+                o.insert("depth".into(), Value::from(d));
+            }
+            if !b.extra.is_empty() {
+                let mut e = b.extra.clone();
+                if let Some(u) = e.get("url").and_then(Value::as_str).map(str::to_string) {
+                    e.insert("url".into(), Value::String(rw.address(&u)));
+                }
+                o.insert("extra".into(), Value::Object(e));
+            }
+            let j = marker_json(&Value::Object(o));
+            if md.trim().is_empty() || parsed.is_empty() {
+                format!("{MARK_BLOCK}{j} /-->")
+            } else {
+                format!("{MARK_BLOCK}{j} -->\n\n{md}\n\n{MARK_END}")
+            }
+        };
+        out.push(indent(&piece, col));
+        if let (Some(w), true) = (marker, parsed.len() == 1) {
+            stack.push((d, col + w));
+        }
+    }
+    let mut s = out.join("\n\n");
+    s.push('\n');
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoLinks;
+    impl Links for NoLinks {
+        fn page(&self, id: &str) -> Option<String> {
+            Some(format!("{id}.md"))
+        }
+        fn asset(&mut self, a: &str) -> Option<String> {
+            Some(format!("adjuntos/{}", &a[12..]))
+        }
+    }
+
+    fn b(kind: &str, text: &str, depth: u32) -> Block {
+        Block { id: String::new(), kind: kind.into(), text: text.into(), depth, checked: None, extra: Map::new() }
+    }
+
+    #[test]
+    fn plain_blocks_need_no_markers() {
+        let blocks = vec![b("h1", "Título", 0), b("paragraph", "Hola **mundo** [p](folio://open/x)", 0), b("bullet", "a", 0), b("bullet", "b", 1), b("numbered", "n", 0), b("numbered", "m", 0)];
+        let md = render(&blocks, &mut NoLinks);
+        assert_eq!(md, "# Título\n\nHola **mundo** [p](x.md)\n\n- a\n\n  - b\n\n1. n\n\n2. m\n");
+    }
+
+    #[test]
+    fn what_markdown_cannot_say_goes_in_markers() {
+        let mut t = b("todo", "x", 0);
+        t.checked = Some(true);
+        let mut c = b("callout", "c", 0);
+        c.extra.insert("icon".into(), "💡".into());
+        let blocks = vec![b("paragraph", "", 0), b("paragraph", "1. not a list", 0), b("paragraph", " lead", 0), b("toggle", "t", 0), t, c, b("paragraph", "deep", 3)];
+        let md = render(&blocks, &mut NoLinks);
+        assert!(md.contains("<!-- folio-block {\"type\":\"paragraph\"} /-->"), "{md}");
+        assert!(md.contains("1\\. not a list"), "{md}");
+        assert!(md.contains("\"text\":\" lead\""), "{md}");
+        assert!(md.contains("{\"type\":\"toggle\"}"), "{md}");
+        assert!(md.contains("- [x] x"), "{md}");
+        assert!(md.contains("\"icon\":\"💡\""), "{md}");
+        assert!(md.contains("{\"depth\":3}"), "{md}");
+    }
+}

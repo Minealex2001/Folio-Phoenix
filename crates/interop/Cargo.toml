@@ -1,0 +1,25 @@
+[package]
+name = "folio-interop"
+version.workspace = true
+edition.workspace = true
+
+# Import and export: Markdown (CommonMark + GFM), Notion "Markdown & CSV" ZIPs, HTML and PDF.
+# No GPUI: the app calls it from a background thread (export: a read connection; import: the writer).
+
+[dependencies]
+folio-core.workspace = true
+folio-store = { path = "../store" }
+serde_json.workspace = true
+anyhow.workspace = true
+uuid = { version = "1", features = ["v4"] }
+# CommonMark + GFM parser (tables, task lists, strikethrough, alerts, wikilinks). MIT.
+pulldown-cmark = { version = "0.13", default-features = false }
+# ZIP read/write (already in the lockfile through sherpa-onnx). MIT. Deflate only, pure Rust backend.
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# PDF (already used by folio-app for the recovery sheet). MIT. png/jpeg/gif/webp/bmp decoding for pictures.
+printpdf = { version = "0.8", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# Pictures embedded in HTML as data: URIs. MIT OR Apache-2.0 (already in the lockfile).
+base64 = "0.22"
+
+[dev-dependencies]
+tempfile = "3"

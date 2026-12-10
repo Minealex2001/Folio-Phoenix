@@ -411,6 +411,7 @@ impl FolioApp {
             }
             OnboardingEvent::RestoreBackup => this.pick_backup_file(cx),
             OnboardingEvent::NotebookTrash => this.open_notebook_trash(cx),
+            OnboardingEvent::Import => this.open_import_new(cx),
         }));
         self.sec.onboarding = Some(view);
         cx.notify();
@@ -437,6 +438,7 @@ impl FolioApp {
             out.push(v.clone().into_any_element());
         }
         out.extend(self.backup_overlays(cx));
+        out.extend(self.impex_overlay());
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());
         }

@@ -13,6 +13,8 @@ folio-store = { path = "../store" }
 folio-ui = { path = "../ui" }
 # Meetings engine client: protocol, model downloads, playback (the recorder runs in folio-meeting-worker).
 folio-meeting = { path = "../meeting" }
+# Import and export (Markdown, HTML, PDF, Notion ZIP).
+folio-interop = { path = "../interop" }
 anyhow.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1"

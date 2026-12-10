@@ -224,6 +224,8 @@ pub struct FolioApp {
     pub(crate) sec: crate::lock_app::Security,
     /// Backups, restore and the notebook trash (`backups.rs`).
     pub(crate) bk: crate::backups::BackupState,
+    /// The import/export dialog (`impex_glue.rs`).
+    pub(crate) impex: crate::impex_glue::Impex,
     pub(crate) save_state: SaveState,
     pub(crate) perf: Rc<RefCell<Perf>>,
     /// Stress mode: nothing is stored.
@@ -407,6 +409,7 @@ impl FolioApp {
             settings_dir,
             sec: crate::lock_app::Security::new(),
             bk: Default::default(),
+            impex: Default::default(),
             save_state: SaveState::Saved,
             perf,
             in_memory: false,

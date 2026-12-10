@@ -240,6 +240,14 @@ Sin verificar o verde:
   ruta pasada a la instancia abierta. Pruebas con `FOLIO_BACKUP_DIR` y `FOLIO_TEST_ASSOC_EXT`. Sin
   verificar: cancelar una copia en curso en la app, una cifrada de verdad por la interfaz, la copia al
   bloquear, que la ventana suba al frente al recibir un fichero.
+- **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
+  `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
+  Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
+  importa Markdown/Obsidian y el ZIP de Notion. Entradas: menú de la página, menú de libretas y pantalla
+  de nueva libreta. Pruebas con variables de entorno en lugar de los selectores nativos. Sin verificar:
+  una exportación real de Notion (solo un ejemplo hecho a mano), cancelar una exportación, una libreta
+  cifrada de verdad, los selectores de fichero nativos. El PDF no lleva enlaces entre páginas, no parte
+  palabras y una fila larga de tabla no se divide.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de
