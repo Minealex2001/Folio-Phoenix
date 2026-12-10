@@ -88,7 +88,7 @@ pub fn level_bars(t: &Tokens, level: f32, n: usize, tone: Tone, height: gpui::Pi
         .h(height)
         .children((0..n).map(|i| {
             let wave = 0.55 + 0.45 * (((i * 5 + 3) % 7) as f32 / 7.);
-            let (c, h) = if i < lit { (on, height * wave) } else { (t.border, height * 0.4) };
+            let (c, h) = if i < lit { (on, height * wave) } else { (t.border_strong, height * 0.4) };
             div().w(px(2.5)).h(h).rounded(px(1.)).bg(c)
         }))
         .into_any_element()

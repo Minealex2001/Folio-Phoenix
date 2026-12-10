@@ -1545,6 +1545,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "printpdf",
+ "raw-window-handle",
  "serde_json",
  "tempfile",
  "unicode-segmentation",

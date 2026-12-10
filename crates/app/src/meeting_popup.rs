@@ -25,8 +25,8 @@ use crate::meeting_page::LiveCmd;
 use crate::meetings_ui::{level_bars, speaker_chip, speaker_colors};
 
 const W_OPEN: f32 = 320.;
-const H_OPEN: f32 = 214.;
-const W_PILL: f32 = 214.;
+const H_OPEN: f32 = 208.;
+const W_PILL: f32 = 236.;
 const H_PILL: f32 = 40.;
 
 pub struct PopupView {
@@ -43,7 +43,13 @@ impl PopupView {
     }
 
     fn cmd(&self, c: LiveCmd, cx: &mut Context<Self>) {
-        self.app.update(cx, |app, cx| app.meet_live_cmd(c, cx)).ok();
+        // After this window's own update: the app answers by pushing the new state back into this
+        // window, which cannot be done while it is still handling the click (the push failed, the
+        // app took the window for closed and it never changed again).
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |app, cx| app.meet_live_cmd(c, cx)).ok();
+        });
     }
 
     fn set_collapsed(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -54,118 +60,160 @@ impl PopupView {
 }
 
 impl Render for PopupView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let Some(l) = self.live.clone() else {
-            return div().size_full().into_any_element();
+            return div().size_full().bg(t.surface_raised).into_any_element();
         };
         let paused = l.phase == Phase::Paused;
         let processing = l.phase == Phase::Processing;
-        let shell = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .rounded(if self.collapsed { t.radius_full } else { t.radius_lg })
-            .border_1()
-            .border_color(t.border_strong)
-            .bg(t.surface_raised)
-            .text_color(t.text)
-            .font_family(t.sans.clone())
-            .overflow_hidden();
+        let tone = if paused { Tone::Warning } else { Tone::Danger };
+        let level = if paused || processing { 0. } else { l.mic.max(l.system) };
+        // The window itself is the card: Windows rounds its corners and draws its edge and shadow
+        // (`round_corners`), so the content fills it to the last pixel and nothing shows through.
+        let shell = div().size_full().flex().bg(t.surface_raised).text_color(t.text).font_family(t.sans.clone()).overflow_hidden();
+        let pause = |id: &'static str, cx: &mut Context<Self>| {
+            IconButton::new(id, if paused { IconName::Play } else { IconName::Pause })
+                .sm()
+                .tooltip(if paused { "Reanudar" } else { "Pausar" })
+                .disabled(processing)
+                .on_click(cx.listener(move |this, _, _, cx| this.cmd(if paused { LiveCmd::Resume } else { LiveCmd::Pause }, cx)))
+        };
         if self.collapsed {
             return shell
                 .id("popup-pill")
-                .flex_row()
                 .items_center()
-                .gap(t.space_2)
-                .px(t.space_3)
+                .gap(t.space_1)
+                .pl(t.space_3)
+                .pr(t.space_2)
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .h_full()
                         .flex()
                         .items_center()
-                        .gap(t.space_2)
+                        .gap(t.space_2_5)
                         .window_control_area(WindowControlArea::Drag)
-                        .child(StatusDot::new(Tone::Danger).pulsing(!paused && !processing))
-                        .child(div().font_family(t.mono.clone()).text_size(t.text_md).text_color(t.text_strong).child(SharedString::from(if processing { "Procesando".to_string() } else { clock(l.elapsed_ms) })))
-                        .child(level_bars(&t, l.mic.max(l.system), 10, Tone::Danger, px(14.))),
+                        .child(StatusDot::new(tone).pulsing(!paused && !processing))
+                        .child(div().font_family(t.mono.clone()).text_size(t.text_md).text_color(t.text_strong).child(SharedString::from(if processing { "Procesando…".to_string() } else { clock(l.elapsed_ms) })))
+                        .when(!processing, |d| d.child(level_bars(&t, level, 12, tone, px(16.)))),
                 )
+                .child(pause("pill-pause", cx))
                 .child(IconButton::new("pop-expand", IconName::Maximize2).sm().tooltip("Expandir").on_click(cx.listener(|this, _, window, cx| this.set_collapsed(false, window, cx))))
                 .into_any_element();
         }
         let colors = speaker_colors(&t, &l.segments.iter().map(|s| s.speaker.clone()).collect::<Vec<_>>());
-        let last = l.partial.clone().or_else(|| l.segments.last().map(|s| (s.speaker.clone(), s.text.clone())));
+        // the line being spoken, else the last one written; never an empty one
+        let last = l.partial.clone().filter(|(_, text)| !text.trim().is_empty()).or_else(|| l.segments.iter().rev().find(|s| !s.text.trim().is_empty()).map(|s| (s.speaker.clone(), s.text.clone())));
         let color = last.as_ref().and_then(|(w, _)| l.segments.iter().position(|s| s.speaker == *w).and_then(|i| colors.get(i).copied())).unwrap_or(t.info);
-        shell
-            .id("popup-open")
-            .p(t.space_3)
-            .gap(t.space_2_5)
+        let state = if processing {
+            "Procesando la grabación…"
+        } else if paused {
+            "En pausa"
+        } else {
+            "Grabando"
+        };
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(t.space_1)
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(t.control_md)
                     .flex()
                     .items_center()
                     .gap(t.space_2)
                     .window_control_area(WindowControlArea::Drag)
-                    .child(StatusDot::new(Tone::Danger).pulsing(!paused && !processing))
-                    .child(div().flex_1().min_w_0().truncate().text_size(t.text_sm).text_color(t.text_secondary).child(SharedString::from(l.title.clone())))
-                    .child(IconButton::new("pop-collapse", IconName::Minus).sm().tooltip("Plegar a una píldora").on_click(cx.listener(|this, _, window, cx| this.set_collapsed(true, window, cx)))),
+                    .child(StatusDot::new(tone).pulsing(!paused && !processing))
+                    .child(div().flex_1().min_w_0().truncate().text_size(t.text_sm).font_weight(gpui::FontWeight::MEDIUM).text_color(t.text_strong).child(SharedString::from(if l.title.trim().is_empty() { "Reunión sin título".to_string() } else { l.title.clone() }))),
             )
+            .child(IconButton::new("pop-open", IconName::ExternalLink).sm().tooltip("Abrir en Folio").on_click(cx.listener(|this, _, _, cx| {
+                let main = this.main;
+                this.app.update(cx, |app, cx| app.meet_focus_main(main, cx)).ok();
+            })))
+            .child(IconButton::new("pop-collapse", IconName::Minus).sm().tooltip("Plegar").on_click(cx.listener(|this, _, window, cx| this.set_collapsed(true, window, cx))));
+        let timer = div()
+            .flex()
+            .items_end()
+            .gap(t.space_3)
+            .window_control_area(WindowControlArea::Drag)
+            .child(div().font_family(t.mono.clone()).text_size(t.text_h2).line_height(t.text_h2).text_color(t.text_strong).child(SharedString::from(clock(l.elapsed_ms))))
+            .child(div().flex_1().min_w_0().truncate().pb(px(2.)).text_size(t.text_xs).text_color(if paused { t.warning } else { t.text_muted }).child(state))
+            .child(level_bars(&t, level, 20, tone, px(22.)));
+        let line = div()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .px(t.space_2_5)
+            .py(t.space_2)
+            .rounded(t.radius_md)
+            .bg(t.surface_sunken)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .gap(t.space_1)
+            .children(match last {
+                Some((who, text)) => vec![
+                    div().flex().child(speaker_chip(&t, &who, color)).into_any_element(),
+                    div().font_family(t.serif.clone()).text_size(t.text_sm).text_color(t.text).child(SharedString::from(text)).into_any_element(),
+                ],
+                None => vec![
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(t.text_xs)
+                        .text_color(t.text_faint)
+                        .child(if !l.live_transcript { "La transcripción se hará al terminar." } else if paused { "En pausa: no se está grabando." } else { "Escuchando… lo que se diga aparecerá aquí." })
+                        .into_any_element(),
+                ],
+            });
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(t.space_2)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space_3)
-                    .child(div().font_family(t.mono.clone()).text_size(t.text_h2).text_color(t.text_strong).child(SharedString::from(clock(l.elapsed_ms))))
-                    .child(div().flex_1().flex().justify_end().child(level_bars(&t, l.mic.max(l.system), 18, Tone::Danger, px(22.)))),
+                Button::new("pop-pause", if paused { "Reanudar" } else { "Pausar" })
+                    .outline()
+                    .sm()
+                    .icon(if paused { IconName::Play } else { IconName::Pause })
+                    .disabled(processing)
+                    .on_click(cx.listener(move |this, _, _, cx| this.cmd(if paused { LiveCmd::Resume } else { LiveCmd::Pause }, cx))),
             )
-            .child(
-                div()
-                    .flex()
-                    .gap(t.space_2)
-                    .child(
-                        Button::new("pop-pause", if paused { "Reanudar" } else { "Pausar" })
-                            .outline()
-                            .sm()
-                            .icon(if paused { IconName::Play } else { IconName::Pause })
-                            .disabled(processing)
-                            .on_click(cx.listener(move |this, _, _, cx| this.cmd(if paused { LiveCmd::Resume } else { LiveCmd::Pause }, cx))),
-                    )
-                    .child(Button::new("pop-mark", "Marcador").outline().sm().icon(IconName::Pin).disabled(processing).on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Bookmark(BookmarkType::Important), cx))))
-                    .child(IconButton::new("pop-stop", IconName::Square).tooltip("Detener").disabled(processing).on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Stop, cx)))),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .p(t.space_2)
-                    .rounded(t.radius_md)
-                    .bg(t.surface_sunken)
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .gap(t.space_1)
-                    .children(match last {
-                        Some((who, text)) => vec![
-                            div().flex().child(speaker_chip(&t, &who, color)).into_any_element(),
-                            div().font_family(t.serif.clone()).text_size(t.text_sm).text_color(t.text_secondary).child(SharedString::from(text)).into_any_element(),
-                        ],
-                        None => vec![div().text_size(t.text_xs).text_color(t.text_faint).child("Todavía no se ha transcrito nada.").into_any_element()],
-                    }),
-            )
-            .child(
-                div().flex().justify_center().child(
-                    Button::new("pop-open", "Abrir en Folio").ghost().sm().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, window, cx| {
-                        let main = this.main;
-                        this.app.update(cx, |app, cx| app.meet_focus_main(main, cx)).ok();
-                        let _ = window;
-                    })),
-                ),
-            )
-            .into_any_element()
+            .child(Button::new("pop-mark", "Marcador").outline().sm().icon(IconName::Pin).disabled(processing).on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Bookmark(BookmarkType::Important), cx))))
+            .child(div().flex_1())
+            .child(Button::new("pop-stop", "Detener").danger().sm().icon(IconName::Square).disabled(processing).on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Stop, cx))));
+        shell.id("popup-open").flex_col().px(t.space_3).pt(t.space_2).pb(t.space_3).gap(t.space_2_5).child(header).child(timer).child(line).child(actions).into_any_element()
     }
 }
+
+/// Ask Windows 11 to round the corners of the borderless window and give it its edge and shadow.
+/// Without it the window is a bare rectangle (older Windows ignores the request and keeps it square).
+#[cfg(windows)]
+fn round_corners(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const core::ffi::c_void, size: u32) -> i32;
+    }
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    if let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::Win32(h) = handle.as_raw()
+    {
+        // SAFETY: a live window handle of this process and a 4-byte value, as the attribute expects.
+        unsafe {
+            DwmSetWindowAttribute(h.hwnd.get(), DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const u32 as *const _, 4);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn round_corners(_: &Window) {}
 
 /// Open the floating window. `collapsed` and `on_top` come from the settings.
 pub fn open(app: gpui::WeakEntity<FolioApp>, main: AnyWindowHandle, live: Option<Live>, collapsed: bool, on_top: bool, cx: &mut App) -> gpui::Task<anyhow::Result<WindowHandle<PopupView>>> {
@@ -184,5 +232,8 @@ pub fn open(app: gpui::WeakEntity<FolioApp>, main: AnyWindowHandle, live: Option
         window_background: WindowBackgroundAppearance::Opaque,
         ..Default::default()
     };
-    cx.open_window(opts, move |_, cx| -> Entity<PopupView> { cx.new(|_| PopupView { app, live, collapsed, main }) })
+    cx.open_window(opts, move |window, cx| -> Entity<PopupView> {
+        round_corners(window);
+        cx.new(|_| PopupView { app, live, collapsed, main })
+    })
 }
