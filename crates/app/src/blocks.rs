@@ -122,7 +122,7 @@ fn rich_text_of(
 }
 
 /// Character index (in the displayed, marker-free text) under `position`.
-fn hit_display_index(layout: &Option<TextLayout>, position: Point<gpui::Pixels>) -> Option<usize> {
+pub(crate) fn hit_display_index(layout: &Option<TextLayout>, position: Point<gpui::Pixels>) -> Option<usize> {
     let layout = layout.as_ref()?;
     // `index_for_position` asserts the element was measured and painted.
     catch_unwind(AssertUnwindSafe(|| layout.index_for_position(position)))
@@ -149,6 +149,8 @@ pub struct RowCtx<'a> {
     pub copied: bool,
     /// The notebook's pages, for the mention chips.
     pub dir: Option<std::sync::Arc<Directory>>,
+    /// Data for the bookmark, file, media, breadcrumb and contents cards (see `kinds::row_ui`).
+    pub kinds: Option<crate::kinds::KindUi>,
 }
 
 /// What an image block needs to draw itself.
@@ -163,7 +165,12 @@ pub struct ImageUi {
 pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
     let theme = rc.theme;
     let ix = rc.block_ix;
-    let line_h = theme.body_line_height();
+    // Block appearance (colour role, background role, font scale): see `appearance.rs`.
+    let ap = crate::appearance::of(block);
+    let scale = ap.scale;
+    let text_col = ap.text.as_deref().and_then(|r| crate::appearance::text_color(theme, r));
+    let bg = ap.bg.as_deref().and_then(|r| crate::appearance::bg_colors(theme, r));
+    let line_h = theme.body_line_height() * scale;
     let editable = block.kind.is_editable();
 
     // The text part of the block (editor or rich text), clickable to edit.
@@ -216,11 +223,12 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
         Kind::Paragraph => text_el(false),
         Kind::H1 | Kind::H2 | Kind::H3 => {
             let (size, top) = heading_metrics(&block.kind, theme);
+            let size = size * scale;
             div()
                 .pt(top)
                 .font_family(theme.heading.clone())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_strong)
+                .text_color(text_col.unwrap_or(theme.text_strong))
                 .text_size(size)
                 .line_height(size * theme.heading_line_height)
                 .flex()
@@ -260,7 +268,7 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             .border_l_2()
             .border_color(theme.accent)
             .pl(px(16.))
-            .text_color(theme.text_muted)
+            .text_color(text_col.unwrap_or(theme.text_muted))
             .child(text_el(false))
             .into_any_element(),
         Kind::Callout { icon } => div()
@@ -316,32 +324,44 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
         }
         Kind::Table => table_body(block, &rc, theme, editor_slot.borrow_mut().take()),
         Kind::Image => image_body(block, &rc, theme),
-        Kind::Other(name) => div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .my(px(4.))
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(theme.radius)
-            .bg(theme.surface)
-            .border_1()
-            .border_dashed()
-            .border_color(theme.border)
-            .text_size(theme.small_size)
-            .line_height(theme.small_size * 1.5)
-            .text_color(theme.text_muted)
-            .child(Icon::new(IconName::Puzzle).size(theme.icon_size).color(theme.text_faint))
-            .child(SharedString::from(name.clone()))
-            .child(div().text_color(theme.text_faint).child("· aún no se muestra en esta versión"))
-            .into_any_element(),
+        Kind::Other(name) => crate::block_cards::render(name, block, &rc, theme, editor_slot.borrow_mut().take()),
     };
 
+    // The text of a block with an appearance: colour, size and background around the body.
+    let body = if text_col.is_some() || bg.is_some() || scale != 1.0 {
+        div()
+            .when_some(text_col, |d, c| d.text_color(c))
+            .when(scale != 1.0, |d| d.text_size(theme.body_size * scale).line_height(theme.body_line_height() * scale))
+            .when_some(bg, |d, (fill, border)| {
+                d.bg(fill)
+                    .border_1()
+                    .border_color(border)
+                    .rounded(theme.radius)
+                    .px(px(crate::appearance::BG_PAD_X))
+                    .py(px(crate::appearance::BG_PAD_Y))
+            })
+            .child(body)
+            .into_any_element()
+    } else {
+        body
+    };
+    // Blocks that share their content with others (`syncGroupId`) carry a small mark.
+    let synced = block.extra.get("syncGroupId").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty());
     div()
+        .relative()
         .w_full()
         .py(theme.block_gap)
         .pl(theme.indent_per_depth * block.depth as f32)
         .child(body)
+        .when(synced, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(theme.block_gap + px(2.))
+                    .right(px(-22.))
+                    .child(Icon::new(IconName::RefreshCw).size(theme.icon_size * 0.75).color(theme.text_faint)),
+            )
+        })
         .into_any_element()
 }
 

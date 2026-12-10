@@ -826,8 +826,10 @@ impl PageView {
                         Shape::Image { chrome: gap2 + 8. + cap, natural, factor: self.image_factor(b) }
                     }
                 }
-                Kind::Other(_) => Shape::Fixed(gap2 + 8. + 16. + 2. + m.small_size * 1.5),
+                Kind::Other(_) => crate::block_cards::shape(b, &m, gap2),
             };
+            // A block with an appearance: bigger text and a background take more room.
+            let shape = crate::appearance::adjust_shape(shape, &crate::appearance::of(b));
             rows.push(RowInfo {
                 uid: b.uid,
                 shape,
@@ -993,6 +995,12 @@ impl PageView {
             // A table is edited cell by cell: keep the current cell if it is this table.
             let (r, c) = self.ext.editing_cell.filter(|_| self.editing == Some(uid)).unwrap_or((0, 0));
             self.start_cell_editing(uid, r, c, None, drag, window, cx);
+            return;
+        }
+        if crate::task_view::is_task(&self.doc.blocks[ix].kind) {
+            // A task is edited through its title (see `task_view.rs`).
+            let _ = sel;
+            self.start_task_editing(uid, None, window, cx);
             return;
         }
         if !self.doc.blocks[ix].kind.is_editable() {
@@ -1369,7 +1377,7 @@ impl PageView {
         };
         let editable = |p: &usize| {
             let k = &self.doc.blocks[self.visible[*p]].kind;
-            k.is_editable() || matches!(k, Kind::Table)
+            k.is_editable() || matches!(k, Kind::Table) || crate::task_view::is_task(k)
         };
         let target = match nav {
             Nav::Up(_) | Nav::Left => (0..pos).rev().find(editable),
@@ -1662,6 +1670,7 @@ impl PageView {
                     image,
                     copied: self.ext.copied == Some(block.uid),
                     dir: self.ext.dir.clone(),
+                    kinds: crate::kinds::row_ui(self, block),
                 },
             );
             self.decorate_row(block.uid, el, weak, theme, tk)
@@ -1903,6 +1912,16 @@ impl Render for PageView {
                             w.update(cx, |p, cx| {
                                 let reqs = std::mem::take(&mut *p.ext.pending_images.borrow_mut());
                                 p.start_image_loads(reqs, cx);
+                            })
+                            .ok();
+                        });
+                    }
+                    if !view.read(cx).ext.k.pending.borrow().is_empty() {
+                        let w = weak.clone();
+                        cx.defer(move |cx| {
+                            w.update(cx, |p, cx| {
+                                let reqs = std::mem::take(&mut *p.ext.k.pending.borrow_mut());
+                                p.start_kind_loads(reqs, cx);
                             })
                             .ok();
                         });

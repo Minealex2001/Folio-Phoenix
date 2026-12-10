@@ -1,10 +1,10 @@
 //! Smart paste of URLs (`FEATURES.md` section 19). Pure logic, no GPUI types.
 //!
 //! The Flutter app offers, for a pasted URL, `[hostname](url)`, an embed block, a bookmark block
-//! (fetching the page title) and a vault mention (fetching the title, `▶` for YouTube). This
-//! editor has no embed or bookmark block kinds, and fetching titles would be a network request
-//! per paste, so it offers only what it can show: a link, a picture block when the address looks
-//! like a picture, and the URL as plain text.
+//! (fetching the page title) and a vault mention (fetching the title, `▶` for YouTube). Fetching
+//! titles would be a network request per paste, so the bookmark made here carries the address
+//! and the host (shown as its title) and nothing is downloaded. Offered: a link, a picture block
+//! when the address looks like a picture, a bookmark, and the URL as plain text.
 
 use std::ops::Range;
 
@@ -26,6 +26,8 @@ pub enum Choice {
     Link,
     /// The block becomes a picture block with the URL.
     Image,
+    /// The block becomes a bookmark card (address and host; no page is downloaded).
+    Bookmark,
     /// The URL as typed.
     Text,
 }
@@ -93,6 +95,7 @@ pub fn choices(url: &str) -> Vec<Choice> {
     if looks_like_image(url) {
         v.push(Choice::Image);
     }
+    v.push(Choice::Bookmark);
     v.push(Choice::Text);
     v
 }
@@ -102,7 +105,7 @@ pub fn text_for(choice: Choice, url: &str) -> Option<String> {
     match choice {
         Choice::Link => Some(link_markdown(host_of(url).unwrap_or(url), url)),
         Choice::Text => Some(url.to_string()),
-        Choice::Image => None,
+        Choice::Image | Choice::Bookmark => None,
     }
 }
 
@@ -164,8 +167,8 @@ mod tests {
 
     #[test]
     fn menu_offers_only_what_can_be_shown() {
-        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Text]);
-        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Image, Choice::Text]);
+        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Bookmark, Choice::Text]);
+        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Image, Choice::Bookmark, Choice::Text]);
         assert_eq!(text_for(Choice::Link, "https://www.e.com/page"), Some("[www.e.com](https://www.e.com/page)".into()));
         assert_eq!(text_for(Choice::Text, "https://e.com"), Some("https://e.com".into()));
         assert_eq!(text_for(Choice::Image, "https://e.com/a.png"), None);
