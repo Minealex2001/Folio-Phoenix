@@ -146,7 +146,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev cmake \
-            libasound2-dev libpipewire-0.3-dev libvulkan-dev glslc
+            libasound2-dev libpipewire-0.3-dev libvulkan-dev glslc mesa-vulkan-drivers
       - uses: dtolnay/rust-toolchain@stable
       - name: Build folio-meeting-worker (Vulkan)
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker
