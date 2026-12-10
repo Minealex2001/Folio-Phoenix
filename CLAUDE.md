@@ -33,7 +33,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   transcripción, con audios sintéticos generados por ti (TTS).
 - **Instalaciones y descargas:** fuentes oficiales, ámbito de usuario; parar si pide elevación de
   administrador. Sin cambios permanentes en el PATH. No enviar datos del dueño a ningún sitio.
-- **Git:** sin remoto, no hay push. El trabajo terminado se confirma directamente en `master`.
+- **Git:** el remoto `origin` es el repositorio privado `Minealex2001/Folio-Phoenix` en GitHub (creado el 2026-12-10 a petición del dueño). El trabajo terminado se confirma directamente en `master` y se sube con `git push`. Solo `master`: las ramas de agentes no se suben. Nunca `--force`. No cambiar la visibilidad del repositorio.
 
 ## Cómo quiere trabajar el dueño
 
