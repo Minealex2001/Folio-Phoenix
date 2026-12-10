@@ -48,8 +48,17 @@ impl Status {
 /// One entry of the `subtasks` array.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Subtask {
+    /// `id` as stored (empty for the v1 spelling that had none).
+    pub id: String,
     pub title: String,
     pub done: bool,
+    pub priority: Option<TaskPriority>,
+    pub description: String,
+    /// `startDate` / `dueDate` as stored.
+    pub start: Option<String>,
+    pub due: Option<String>,
+    /// `timeSpentMinutes`.
+    pub time_spent: Option<i64>,
 }
 
 /// What a task block holds, as far as drawing it goes.
@@ -69,9 +78,31 @@ pub struct TaskData {
     pub subtasks: Vec<Subtask>,
     /// `columnId`: the Kanban column the card sits in (see `kanban.rs`).
     pub column: Option<String>,
+    /// `description`: free text, may span lines.
+    pub description: String,
+    /// `startDate` as stored.
+    pub start: Option<String>,
+    /// `blockedReason`.
+    pub blocked_reason: String,
+    /// `timeSpentMinutes`, `estimatedMinutes`, `storyPoints`.
+    pub time_spent: Option<i64>,
+    pub estimate: Option<i64>,
+    pub story_points: Option<f64>,
+    /// `recurringRule` (an iCalendar RRULE) when one is stored.
+    pub recurring_rule: Option<String>,
 }
 
 impl TaskData {
+    /// The time part of `due` (`HH:MM`) when the task has one.
+    pub fn due_time(&self) -> Option<&str> {
+        let d = self.due.as_deref()?;
+        d.get(10..)?.strip_prefix('T')?.get(..5).filter(|t| t.as_bytes()[2] == b':')
+    }
+
+    pub fn has_description(&self) -> bool {
+        !self.description.trim().is_empty()
+    }
+
     pub fn done(&self) -> bool {
         self.status == Status::Done
     }
@@ -105,6 +136,11 @@ fn parse_object(raw: &str) -> Option<Map<String, Value>> {
     }
 }
 
+fn int_of(m: &Map<String, Value>, k: &str) -> Option<i64> {
+    let v = m.get(k)?;
+    v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))
+}
+
 fn str_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
     m.get(k).and_then(Value::as_str)
 }
@@ -130,7 +166,17 @@ pub fn parse(raw: &str) -> Option<TaskData> {
                         Some(st) => st == "done",
                         None => s.get("done").and_then(Value::as_bool) == Some(true),
                     };
-                    Some(Subtask { title, done })
+                    let text = |k: &str| str_of(s, k).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+                    Some(Subtask {
+                        id: id.to_string(),
+                        title,
+                        done,
+                        priority: str_of(s, "priority").and_then(TaskPriority::parse),
+                        description: str_of(s, "description").unwrap_or("").to_string(),
+                        start: text("startDate"),
+                        due: text("dueDate"),
+                        time_spent: int_of(s, "timeSpentMinutes"),
+                    })
                 })
                 .collect()
         })
@@ -157,6 +203,13 @@ pub fn parse(raw: &str) -> Option<TaskData> {
         blocked: m.get("blocked").and_then(Value::as_bool) == Some(true),
         subtasks,
         column: str_of(&m, "columnId").map(str::trim).filter(|c| !c.is_empty()).map(str::to_string),
+        description: str_of(&m, "description").unwrap_or("").to_string(),
+        start: str_of(&m, "startDate").map(str::trim).filter(|d| !d.is_empty()).map(str::to_string),
+        blocked_reason: str_of(&m, "blockedReason").unwrap_or("").to_string(),
+        time_spent: int_of(&m, "timeSpentMinutes"),
+        estimate: int_of(&m, "estimatedMinutes"),
+        story_points: m.get("storyPoints").and_then(Value::as_f64),
+        recurring_rule: str_of(&m, "recurringRule").map(str::trim).filter(|r| !r.is_empty()).map(str::to_string),
     })
 }
 
@@ -182,6 +235,46 @@ pub enum Edit {
     Reminder(bool),
     /// `daily`, `weekly`, `monthly`, `yearly`; `None` removes it (a stored `recurringRule` is kept).
     Recurrence(Option<&'static str>),
+    /// Free text; empty removes `description`, as the old app does.
+    Description(String),
+    /// `None` removes the start date (a `YYYY-MM-DD` date otherwise).
+    Start(Option<String>),
+    /// `HH:MM` for the due date (needs one; `None` drops the time and keeps the day).
+    DueTime(Option<String>),
+    BlockedReason(String),
+    /// Minutes; `None` removes the field.
+    TimeSpent(Option<i64>),
+    Estimate(Option<i64>),
+    StoryPoints(Option<f64>),
+    /// An iCalendar RRULE; `None` removes it.
+    RecurringRule(Option<String>),
+    /// A new subtask at the end (the caller makes the unique `id`).
+    SubAdd { id: String, title: String },
+    SubTitle(usize, String),
+    SubDelete(usize),
+    /// Move subtask `from` so that it ends at index `to`.
+    SubMove { from: usize, to: usize },
+    SubPriority(usize, Option<&'static str>),
+    SubDescription(usize, String),
+    SubStart(usize, Option<String>),
+    SubDue(usize, Option<String>),
+    SubTime(usize, Option<i64>),
+}
+
+/// Set `key` of `m` to `v`, or remove it when `v` is `None`.
+fn put(m: &mut Map<String, Value>, key: &str, v: Option<Value>) {
+    match v {
+        Some(v) => {
+            m.insert(key.into(), v);
+        }
+        None => {
+            m.shift_remove(key);
+        }
+    }
+}
+
+fn sub_mut(m: &mut Map<String, Value>, n: usize) -> Option<&mut Map<String, Value>> {
+    m.get_mut("subtasks")?.as_array_mut()?.get_mut(n)?.as_object_mut()
 }
 
 /// The default Kanban columns, in either spelling (`todo` as the old app writes them, `col_todo`
@@ -296,6 +389,58 @@ pub fn apply(raw: &str, edit: &Edit) -> Option<String> {
                 m.shift_remove("recurrence");
             }
         },
+        Edit::Description(d) => put(&mut m, "description", (!d.trim().is_empty()).then(|| Value::from(d.as_str()))),
+        Edit::Start(d) => put(&mut m, "startDate", d.as_deref().map(Value::from)),
+        Edit::DueTime(t) => {
+            // The time belongs to a day: without a due date there is nothing to change.
+            let day = str_of(&m, "dueDate").map(|d| d.get(..10).unwrap_or(d).to_string());
+            if let Some(day) = day {
+                let v = match t {
+                    Some(t) => format!("{day}T{t}"),
+                    None => day,
+                };
+                m.insert("dueDate".into(), Value::from(v));
+            }
+        }
+        Edit::BlockedReason(r) => put(&mut m, "blockedReason", (!r.trim().is_empty()).then(|| Value::from(r.as_str()))),
+        Edit::TimeSpent(n) => put(&mut m, "timeSpentMinutes", n.map(Value::from)),
+        Edit::Estimate(n) => put(&mut m, "estimatedMinutes", n.map(Value::from)),
+        Edit::StoryPoints(n) => put(&mut m, "storyPoints", n.and_then(serde_json::Number::from_f64).map(Value::Number)),
+        Edit::RecurringRule(r) => put(&mut m, "recurringRule", r.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(Value::from)),
+        Edit::SubAdd { id, title } => {
+            let subs = m.entry("subtasks").or_insert_with(|| Value::Array(Vec::new())).as_array_mut()?;
+            let mut s = Map::new();
+            s.insert("id".into(), Value::from(id.as_str()));
+            s.insert("title".into(), Value::from(title.as_str()));
+            s.insert("status".into(), Value::from("todo"));
+            subs.push(Value::Object(s));
+        }
+        Edit::SubTitle(n, t) => {
+            sub_mut(&mut m, *n)?.insert("title".into(), Value::from(t.as_str()));
+        }
+        Edit::SubDelete(n) => {
+            let subs = m.get_mut("subtasks")?.as_array_mut()?;
+            if *n >= subs.len() {
+                return None;
+            }
+            subs.remove(*n);
+            if subs.is_empty() {
+                m.shift_remove("subtasks");
+            }
+        }
+        Edit::SubMove { from, to } => {
+            let subs = m.get_mut("subtasks")?.as_array_mut()?;
+            if *from >= subs.len() || *to >= subs.len() {
+                return None;
+            }
+            let item = subs.remove(*from);
+            subs.insert(*to, item);
+        }
+        Edit::SubPriority(n, p) => put(sub_mut(&mut m, *n)?, "priority", p.map(Value::from)),
+        Edit::SubDescription(n, d) => put(sub_mut(&mut m, *n)?, "description", (!d.trim().is_empty()).then(|| Value::from(d.as_str()))),
+        Edit::SubStart(n, d) => put(sub_mut(&mut m, *n)?, "startDate", d.as_deref().map(Value::from)),
+        Edit::SubDue(n, d) => put(sub_mut(&mut m, *n)?, "dueDate", d.as_deref().map(Value::from)),
+        Edit::SubTime(n, t) => put(sub_mut(&mut m, *n)?, "timeSpentMinutes", t.map(Value::from)),
     }
     serde_json::to_string(&Value::Object(m)).ok()
 }
@@ -366,9 +511,59 @@ pub fn parse_date_input(input: &str, today: i64) -> Option<String> {
     parse_iso(&iso_date(day)).map(|_| iso_date(day))
 }
 
+/// Minutes typed by the user: `90`, `45m`, `1h`, `1h30`, `1h 30m`, `1:30`. `None` when not a duration.
+pub fn parse_minutes(input: &str) -> Option<i64> {
+    let s = input.trim().to_lowercase().replace(' ', "");
+    if s.is_empty() {
+        return None;
+    }
+    let num = |p: &str| (!p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && p.len() <= 6).then(|| p.parse::<i64>().ok()).flatten();
+    if let Some((h, m)) = s.split_once(':') {
+        return Some(num(h)? * 60 + num(m)?);
+    }
+    if let Some((h, rest)) = s.split_once('h') {
+        let m = rest.strip_suffix("min").or_else(|| rest.strip_suffix('m')).unwrap_or(rest);
+        return Some(num(h)? * 60 + if m.is_empty() { 0 } else { num(m)? });
+    }
+    num(s.strip_suffix("min").or_else(|| s.strip_suffix('m')).unwrap_or(&s))
+}
+
+/// Minutes as the sheet shows them: `45 min`, `2 h`, `1 h 30 min`.
+pub fn fmt_minutes(n: i64) -> String {
+    match (n / 60, n % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// A time of day typed by the user (`9:15`, `09.15`, `0915`, `9h`, `18`) as `HH:MM`.
+pub fn parse_time_input(input: &str) -> Option<String> {
+    let s = input.trim().to_lowercase();
+    let (h, m) = match s.split_once([':', '.', 'h']) {
+        Some((h, m)) => (h.trim().parse::<u32>().ok()?, if m.trim().is_empty() { 0 } else { m.trim().parse::<u32>().ok()? }),
+        None if s.len() == 4 && s.chars().all(|c| c.is_ascii_digit()) => (s[..2].parse().ok()?, s[2..].parse().ok()?),
+        None => (s.parse::<u32>().ok()?, 0),
+    };
+    (h < 24 && m < 60).then(|| format!("{h:02}:{m:02}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_minutes_and_times() {
+        let m = parse_minutes;
+        assert_eq!((m("90"), m("45m"), m("45 min"), m("1h"), m("1h30"), m("1h 30m"), m("1:30"), m("2,0h")), (Some(90), Some(45), Some(45), Some(60), Some(90), Some(90), Some(90), None));
+        assert_eq!((m(""), m("abc"), m("-5"), m("1h x")), (None, None, None, None));
+        assert_eq!((fmt_minutes(45), fmt_minutes(120), fmt_minutes(90)), ("45 min".into(), "2 h".into(), "1 h 30 min".into()));
+        assert_eq!(parse_minutes(&fmt_minutes(90)), Some(90));
+        assert_eq!(parse_minutes(&fmt_minutes(120)), Some(120));
+        let t = parse_time_input;
+        assert_eq!((t("9:15"), t("09.15"), t("0915"), t("9h"), t("18")), (Some("09:15".into()), Some("09:15".into()), Some("09:15".into()), Some("09:00".into()), Some("18:00".into())));
+        assert_eq!((t("24:00"), t("9:75"), t("x"), t("")), (None, None, None, None));
+    }
 
     const RAW: &str = r#"{"v":4,"title":"Hacer **algo**","status":"in_progress","columnId":"col_doing","priority":"high","dueDate":"2026-03-05T10:30","tags":["a","b"],"assignee":" ana ","recurrence":"weekly","reminderEnabled":true,"subtasks":[{"id":"s1","title":"uno","status":"done"},{"id":"s2","title":"dos"},{"title":"tres","done":true}],"futureField":{"x":[1,2]}}"#;
 
@@ -457,6 +652,105 @@ mod tests {
         let out = apply("", &Edit::Title("Comprar pan".into())).unwrap();
         assert_eq!(out, r#"{"v":4,"title":"Comprar pan","status":"todo"}"#);
         assert!(apply("not json", &Edit::Title("x".into())).is_none());
+    }
+
+    fn val(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn reads_the_extra_fields() {
+        let raw = r#"{"title":"x","status":"todo","description":"a\nb","startDate":"2026-01-02","blocked":true,"blockedReason":"espero a Ana","timeSpentMinutes":90,"estimatedMinutes":120,"storyPoints":3.5,"recurringRule":"FREQ=WEEKLY;BYDAY=MO","dueDate":"2026-03-05T10:30","subtasks":[{"id":"s1","title":"uno","status":"done","priority":"high","description":"d","startDate":"2026-01-03","dueDate":"2026-01-09","timeSpentMinutes":15}]}"#;
+        let t = parse(raw).unwrap();
+        assert_eq!((t.description.as_str(), t.start.as_deref(), t.blocked_reason.as_str()), ("a\nb", Some("2026-01-02"), "espero a Ana"));
+        assert_eq!((t.time_spent, t.estimate, t.story_points), (Some(90), Some(120), Some(3.5)));
+        assert_eq!(t.recurring_rule.as_deref(), Some("FREQ=WEEKLY;BYDAY=MO"));
+        assert_eq!(t.due_time(), Some("10:30"));
+        assert!(t.has_description());
+        let s = &t.subtasks[0];
+        assert_eq!((s.id.as_str(), s.done, s.priority), ("s1", true, Some(TaskPriority::High)));
+        assert_eq!((s.description.as_str(), s.start.as_deref(), s.due.as_deref(), s.time_spent), ("d", Some("2026-01-03"), Some("2026-01-09"), Some(15)));
+        assert_eq!(parse(r#"{"dueDate":"2026-03-05"}"#).unwrap().due_time(), None);
+    }
+
+    #[test]
+    fn scalar_edits_write_the_old_keys_and_remove_when_empty() {
+        let base = r#"{"v":4,"title":"x","status":"todo","dueDate":"2026-03-05"}"#;
+        let out = apply(base, &Edit::Description("uno\ndos".into())).unwrap();
+        assert_eq!(val(&out)["description"], "uno\ndos");
+        assert!(!apply(&out, &Edit::Description("  \n".into())).unwrap().contains("description"));
+        let out = apply(base, &Edit::DueTime(Some("09:15".into()))).unwrap();
+        assert_eq!(val(&out)["dueDate"], "2026-03-05T09:15");
+        // A day change keeps the time; dropping the time keeps the day.
+        let out = apply(&out, &Edit::Due(Some("2026-04-01".into()))).unwrap();
+        assert_eq!(val(&out)["dueDate"], "2026-04-01T09:15");
+        assert_eq!(val(&apply(&out, &Edit::DueTime(None)).unwrap())["dueDate"], "2026-04-01");
+        // No due date: a time has nothing to attach to.
+        let none = r#"{"v":4,"title":"x","status":"todo"}"#;
+        assert_eq!(apply(none, &Edit::DueTime(Some("09:15".into()))).unwrap(), none);
+        let out = apply(base, &Edit::Start(Some("2026-03-01".into()))).unwrap();
+        assert_eq!(val(&out)["startDate"], "2026-03-01");
+        assert!(!apply(&out, &Edit::Start(None)).unwrap().contains("startDate"));
+        let out = apply(base, &Edit::BlockedReason("falta algo".into())).unwrap();
+        assert_eq!(val(&out)["blockedReason"], "falta algo");
+        assert!(!apply(&out, &Edit::BlockedReason(String::new())).unwrap().contains("blockedReason"));
+        let out = apply(base, &Edit::TimeSpent(Some(45))).unwrap();
+        let out = apply(&out, &Edit::Estimate(Some(60))).unwrap();
+        let out = apply(&out, &Edit::StoryPoints(Some(2.5))).unwrap();
+        let v = val(&out);
+        assert_eq!((v["timeSpentMinutes"].as_i64(), v["estimatedMinutes"].as_i64(), v["storyPoints"].as_f64()), (Some(45), Some(60), Some(2.5)));
+        assert!(!apply(&out, &Edit::Estimate(None)).unwrap().contains("estimatedMinutes"));
+        let out = apply(base, &Edit::RecurringRule(Some(" FREQ=DAILY ".into()))).unwrap();
+        assert_eq!(val(&out)["recurringRule"], "FREQ=DAILY");
+        assert!(!apply(&out, &Edit::RecurringRule(Some("  ".into()))).unwrap().contains("recurringRule"));
+    }
+
+    #[test]
+    fn subtask_edits_keep_the_other_fields() {
+        let base = r#"{"v":4,"title":"x","status":"todo","futureField":1}"#;
+        let out = apply(base, &Edit::SubAdd { id: "st_1".into(), title: "uno".into() }).unwrap();
+        let out = apply(&out, &Edit::SubAdd { id: "st_2".into(), title: "dos".into() }).unwrap();
+        let out = apply(&out, &Edit::SubAdd { id: "st_3".into(), title: "tres".into() }).unwrap();
+        assert_eq!(val(&out)["subtasks"][0], val(r#"{"id":"st_1","title":"uno","status":"todo"}"#));
+        let titles = |s: &str| parse(s).unwrap().subtasks.iter().map(|x| x.title.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&out), ["uno", "dos", "tres"]);
+        let moved = apply(&out, &Edit::SubMove { from: 2, to: 0 }).unwrap();
+        assert_eq!(titles(&moved), ["tres", "uno", "dos"]);
+        assert_eq!(titles(&apply(&moved, &Edit::SubMove { from: 0, to: 1 }).unwrap()), ["uno", "tres", "dos"]);
+        assert!(apply(&out, &Edit::SubMove { from: 0, to: 3 }).is_none());
+        let out = apply(&out, &Edit::SubTitle(1, "DOS".into())).unwrap();
+        let out = apply(&out, &Edit::SubPriority(1, Some("high"))).unwrap();
+        let out = apply(&out, &Edit::SubDescription(1, "nota".into())).unwrap();
+        let out = apply(&out, &Edit::SubStart(1, Some("2026-01-01".into()))).unwrap();
+        let out = apply(&out, &Edit::SubDue(1, Some("2026-01-05".into()))).unwrap();
+        let out = apply(&out, &Edit::SubTime(1, Some(20))).unwrap();
+        let out = apply(&out, &Edit::Subtask(1)).unwrap();
+        let v = val(&out);
+        assert_eq!(
+            v["subtasks"][1],
+            val(r#"{"id":"st_2","title":"DOS","status":"done","priority":"high","description":"nota","startDate":"2026-01-01","dueDate":"2026-01-05","timeSpentMinutes":20}"#)
+        );
+        assert_eq!(v["futureField"], 1);
+        // Clearing a field removes its key.
+        let out = apply(&out, &Edit::SubPriority(1, None)).unwrap();
+        let out = apply(&out, &Edit::SubDescription(1, String::new())).unwrap();
+        assert!(val(&out)["subtasks"][1].get("priority").is_none() && val(&out)["subtasks"][1].get("description").is_none());
+        let out = apply(&out, &Edit::SubDelete(0)).unwrap();
+        assert_eq!(titles(&out), ["DOS", "tres"]);
+        let out = apply(&out, &Edit::SubDelete(0)).unwrap();
+        let out = apply(&out, &Edit::SubDelete(0)).unwrap();
+        assert!(!out.contains("subtasks"));
+        assert!(apply(&out, &Edit::SubDelete(0)).is_none());
+        assert!(apply(RAW, &Edit::SubTitle(9, "x".into())).is_none());
+    }
+
+    #[test]
+    fn untouched_tasks_stay_byte_identical_and_unknown_keys_survive() {
+        // The extra fields are read, not rewritten: nothing here writes unless an edit is applied.
+        let raw = r#"{"v":4,"title":"x","status":"todo","description":"d","subtasks":[{"id":"a","title":"t","status":"todo","x":{"k":[1]}}],"customProperties":{"a":1}}"#;
+        let _ = parse(raw).unwrap();
+        let out = apply(raw, &Edit::SubTitle(0, "u".into())).unwrap();
+        assert!(out.contains(r#""x":{"k":[1]}"#) && out.contains(r#""customProperties":{"a":1}"#));
     }
 
     #[test]

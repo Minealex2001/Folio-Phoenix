@@ -1033,6 +1033,11 @@ impl BoardView {
             );
             has_meta = true;
         }
+        // A description: a small mark, the text is in the sheet.
+        if d.has_description() {
+            meta = meta.child(Icon::new(IconName::FileText).size(t.icon_xs).color(t.text_faint));
+            has_meta = true;
+        }
         if d.recurrence.is_some() {
             meta = meta.child(Icon::new(IconName::RefreshCw).size(t.icon_xs).color(t.text_faint));
             has_meta = true;
@@ -1518,6 +1523,7 @@ impl BoardView {
 
 impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_sheet(window, cx);
         let started = std::time::Instant::now();
         self.ensure_lanes();
         let t = tokens(cx).clone();
