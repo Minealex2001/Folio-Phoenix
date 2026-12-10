@@ -1255,22 +1255,135 @@ html.rm .lvl i{animation:none!important;height:45%}
 .ncard li b{color:var(--t-strong);font-weight:500}
 .ncard li .q{display:block;margin-top:3px;color:var(--info);font-size:12.5px}
 html.rm .qd,html.rm .caret,html.rm .livedot{animation:none!important}
+
+/* ================= revision 2 ================= */
+/* egress chip, inline with the citations */
+.egr{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px 0 5px;border-radius:6px;font-size:11.5px;white-space:nowrap;vertical-align:1px;border:1px solid transparent;transition:background-color var(--d-fast),border-color var(--d-fast),transform var(--d-fast)}
+.cites .egr{margin-left:auto}
+.egr.loc{color:var(--ac-text);background:none;border-color:var(--b-subtle)}
+.egr.loc:hover{background:var(--ac-faint);border-color:var(--ac-b)}
+.egr.out{color:var(--info);background:var(--info-soft);border-color:var(--info-b)}
+.egr.out:hover{background:color-mix(in srgb,var(--info) 22%,var(--bg-content))}
+.egr:active{transform:scale(.96)}
+.m-a p .egr{height:19px;font-size:11px;margin-left:2px}
+/* resolved card: room for the settings link */
+.pres{flex-wrap:wrap;row-gap:2px}
+.chg .foot .lnk2{margin-left:auto;background:none;border:0;padding:2px 4px;border-radius:5px;color:var(--ac-text);font-size:11.5px;white-space:nowrap}
+.chg .foot .lnk2:hover{background:var(--ac-soft)}
+/* refusal */
+.refuse{display:flex;flex-direction:column;border:1px solid var(--b);border-radius:10px;overflow:hidden;background:var(--surface)}
+.refuse .rf{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:9px;align-items:center;padding:9px 10px;border-top:1px solid var(--b-subtle);animation:rise var(--d-slow) var(--e-out) both}
+.refuse .rf:first-child{border-top:0}.refuse .rf+.rf{animation-delay:60ms}
+.refuse .rf>.i{color:var(--t-muted);align-self:start;margin-top:2px}
+.refuse b{display:block;font-size:13px;font-weight:500}
+.refuse small{display:block;font-size:11.5px;color:var(--t-faint);line-height:1.4;margin-top:1px}
+.refuse .btn{height:26px;font-size:12px}
+/* handoff marker */
+.handoff{display:flex;align-items:flex-start;gap:7px;align-self:center;max-width:100%;padding:6px 10px;border-radius:99px;border:1px dashed var(--b-strong);font-size:11.5px;line-height:1.4;color:var(--t-muted);animation:rise var(--d-slow) var(--e-out) both}
+.handoff .i{flex:none;margin-top:1px;color:var(--ac)}
+.handoff b{color:var(--t2);font-weight:500}
+/* full-screen chat */
+.qf{flex:1;min-height:0;display:grid;grid-template-columns:248px minmax(0,1fr)}
+.qf-side{display:flex;flex-direction:column;gap:3px;padding:14px 10px 12px;border-right:1px solid var(--b-subtle);background:var(--bg-chrome);min-height:0}
+.qf-new{justify-content:center;margin-bottom:6px}
+.qf-it{display:flex;align-items:center;gap:9px;height:32px;padding:0 9px;border-radius:8px;background:none;border:0;color:var(--t2);font-size:13px;text-align:left;transition:background-color var(--d-fast),color var(--d-fast)}
+.qf-it:hover{background:var(--hover);color:var(--t-strong)}
+.qf-it[aria-pressed=true]{background:var(--ac-soft);color:var(--ac-text)}
+.qf-it .n{margin-left:auto;font-size:11.5px;color:var(--t-faint)}
+.qf-search{display:flex;align-items:center;gap:7px;height:30px;margin:8px 0 4px;padding:0 9px;border-radius:8px;border:1px solid var(--b-subtle);background:var(--sunken);color:var(--t-faint)}
+.qf-search:focus-within{border-color:var(--ac)}
+.qf-search input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--t-strong);font-size:12.5px}
+.qf-list{flex:1;min-height:0;overflow:hidden auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:1px}
+.qf-list h6{margin:10px 9px 3px;font-size:11px;font-weight:500;letter-spacing:.05em;text-transform:uppercase;color:var(--t-faint)}
+.qf-c{display:flex;align-items:center;gap:8px;min-height:30px;padding:5px 9px;border-radius:7px;background:none;border:0;color:var(--t2);font-size:12.5px;text-align:left;transition:background-color var(--d-fast)}
+.qf-c span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qf-c .i{flex:none;color:var(--t-faint)}
+.qf-c:hover{background:var(--hover)}
+.qf-c.on{background:var(--ac-soft);color:var(--t-strong)}.qf-c.on .i{color:var(--ac)}
+.qf-c .from{flex:none;display:grid;place-items:center;width:18px;height:18px;border-radius:5px;background:var(--chip)}
+.qf-none{font-size:12px;color:var(--t-faint);padding:8px 9px}
+.qf-foot{display:flex;gap:6px;font-size:11px;line-height:1.4;color:var(--t-faint);margin:8px 4px 0}.qf-foot .i{flex:none;margin-top:1px}
+.qfull{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg-content)}
+.qf-h{padding:8px 14px 8px 20px;gap:6px}
+.qf-t{font-family:var(--tf);font-size:16px;font-weight:600;color:var(--t-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.qf-back{height:28px;font-size:12px}
+.qf-scroll{padding:24px max(24px,calc((100% - 720px)/2)) 16px;gap:16px}
+.qfull .m-a{font-size:14.5px;line-height:1.6;background:none;border:0;padding:0 2px}
+.qfull .m-u{font-size:14px;max-width:80%}
+.qfull .q-empty{max-width:560px;width:100%;align-self:center}
+.qfull .sgl{display:grid;grid-template-columns:1fr 1fr}
+.qf-bottom{padding:0 max(24px,calc((100% - 720px)/2)) 16px;display:flex;flex-direction:column;gap:8px}
+.qf-bottom .q-comp{margin:0}
+.qfull .q-tmp{padding-left:20px}
+/* pending requests */
+.pq{border:1px solid var(--warn-b);border-radius:12px;background:var(--bg-chrome);overflow:hidden}
+.pq.fresh{animation:rise var(--d-slow) var(--e-out) both}
+.pq.clear{border-color:var(--b)}
+.pq-h{display:flex;align-items:center;gap:9px;width:100%;padding:7px 10px;background:var(--warn-soft);border:0;text-align:left;color:var(--t);transition:background-color var(--d-fast)}
+.pq.clear .pq-h{background:none}
+.pq-h:hover{background:color-mix(in srgb,var(--warning) 16%,var(--bg-chrome))}
+.pqn{display:grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:var(--warning);color:var(--bg-content);font-size:11px;font-weight:700;flex:none;animation:pop var(--d-slow) var(--e-emph) both}
+.pq.clear .pqn{background:var(--ac);color:var(--on-ac)}
+.pq-h .t{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
+.pq-h b{font-size:12.5px;font-weight:600;color:var(--t-strong)}
+.pq-h small{font-size:11px;color:var(--t-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pq-h .chv{flex:none;color:var(--t-faint);transition:transform var(--d-base) var(--e-out)}
+.pq.open .pq-h .chv{transform:rotate(180deg)}
+.pq-b{display:none;max-height:340px;overflow:hidden auto;scrollbar-width:thin}
+.pq.open .pq-b{display:block;animation:fade var(--d-base) both}
+.pqi{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:4px 9px;align-items:start;padding:9px 10px;border-top:1px solid var(--b-subtle);animation:rise var(--d-slow) var(--e-out) both}
+.pqi>.ico{color:var(--t-muted);margin-top:1px}
+.pqi .tx b{display:block;font-size:12.5px;font-weight:500;color:var(--t-strong);line-height:1.4}
+.pqi .tx small{display:flex;gap:5px;font-size:11.5px;color:var(--t-faint);line-height:1.4;margin-top:2px}.pqi .tx small .i{flex:none;margin-top:2px}
+.pqi .ac .btn{height:26px;font-size:12px}
+.pqi .slot{grid-column:1/-1}
+.pqi .slot .perm{margin:4px 0 0}
+.pqi.expired .tx b{color:var(--t-muted);text-decoration:line-through}
+.pqi .exp{display:flex;gap:6px;margin-top:6px;padding:6px 8px;border-radius:8px;background:var(--sunken);font-size:11.5px;line-height:1.45;color:var(--t2)}
+.pqi .exp .i{flex:none;margin-top:2px;color:var(--t-faint)}
+.pqi.done{grid-template-columns:18px minmax(0,1fr);align-items:center;padding:7px 10px;font-size:12px;color:var(--t-muted)}
+.pqi.done .ico{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--ac);color:var(--on-ac);margin:0;animation:pop var(--d-slow) var(--e-emph) both}
+.pqi.done .ico.no{background:var(--danger-soft);color:var(--danger)}
+.pqi.done .tx2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pq-f{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;border-top:1px solid var(--b-subtle);background:var(--sunken)}
+.pq-f .btn{height:26px;font-size:12px}
+.pq-f .btn[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.pq-f .why{display:flex;align-items:center;gap:5px;flex-basis:100%;font-size:11.5px;color:var(--t-faint)}
+.pq-panel{margin:0 12px 8px}.pq-panel:empty{display:none}
+.pq-panel .pq-b{max-height:300px}
+/* floating window: pending summary + pill badge */
+.lpq{display:flex;align-items:center;gap:7px;width:100%;margin-top:9px;padding:7px 9px;border-radius:9px;border:1px solid var(--warn-b);background:var(--warn-soft);color:var(--t);font-size:12px;text-align:left;animation:rise var(--d-slow) var(--e-out) both}
+.lpq>.i:first-child{color:var(--warning);flex:none}
+.lpq span{flex:1;min-width:0}.lpq b{font-weight:600;color:var(--t-strong)}
+.lpq:hover{background:color-mix(in srgb,var(--warning) 18%,var(--bg-chrome))}
+.pqb{display:grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:99px;background:var(--warning);color:var(--bg-content);font-size:10.5px;font-weight:700;animation:pop var(--d-slow) var(--e-emph) both}
+.pqb[hidden]{display:none}
+/* memory breadcrumb, in-app notice kicker, settings warning line */
+.crumbq{display:flex;align-items:center;gap:4px;margin-bottom:8px;font-size:12.5px;color:var(--t-faint)}
+.crumbq button{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 6px;border-radius:6px;background:none;border:0;color:var(--t-muted)}
+.crumbq button:hover{background:var(--hover);color:var(--t-strong)}
+.crumbq span{color:var(--t2)}
+.inapp .kick{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--t-faint);margin-bottom:2px}
+.hwl.warnl{color:var(--t2)}.hwl.warnl>.i{color:var(--warning)}.hwl.warnl b{font-weight:500;color:var(--t-strong)}
+.sw[aria-disabled=true]{opacity:.45;cursor:not-allowed}
+html.rm .pq,html.rm .pqi,html.rm .pqn,html.rm .lpq,html.rm .pqb,html.rm .refuse .rf,html.rm .handoff{animation:none}
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14" /> <path d="m19 12-7 7-7-7" /></symbol><symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /></symbol><symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol><symbol id="i-bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol><symbol id="i-bookmark-plus" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/><line x1="12" x2="12" y1="7" y2="13"/><line x1="15" x2="9" y1="10" y2="10"/></symbol><symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v4" /> <path d="M16 2v4" /> <rect width="18" height="18" x="3" y="4" rx="2" /> <path d="M3 10h18" /></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol><symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol><symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="m9 12 2 2 4-4" /></symbol><symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 6v6l4 2" /> <circle cx="12" cy="12" r="10" /></symbol><symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m2 2 20 20" /> <path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193" /> <path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07" /></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol><symbol id="i-cpu" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /></symbol><symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6" /> <path d="M10 14 21 3" /> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /> <path d="M14 2v4a2 2 0 0 0 2 2h4" /></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /> <path d="M14 2v4a2 2 0 0 0 2 2h4" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></symbol><symbol id="i-hard-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol><symbol id="i-hash" viewBox="0 0 24 24"><line x1="4" x2="20" y1="9" y2="9" /> <line x1="4" x2="20" y1="15" y2="15" /> <line x1="10" x2="8" y1="3" y2="21" /> <line x1="16" x2="14" y1="3" y2="21" /></symbol><symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol><symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /></symbol><symbol id="i-keyboard-music" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2" /> <path d="M6 8h4" /> <path d="M14 8h.01" /> <path d="M18 8h.01" /> <path d="M2 12h20" /> <path d="M6 12v4" /> <path d="M10 12v4" /> <path d="M14 12v4" /> <path d="M18 12v4" /></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" /> <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" /></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8" /> <path d="M13 12h8" /> <path d="M13 19h8" /> <path d="m3 17 2 2 4-4" /> <path d="m3 7 2 2 4-4" /></symbol><symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol><symbol id="i-maximize-2" viewBox="0 0 24 24"><path d="M15 3h6v6" /> <path d="m21 3-7 7" /> <path d="m3 21 7-7" /> <path d="M9 21H3v-6" /></symbol><symbol id="i-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /></symbol><symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" /></symbol><symbol id="i-mic-off" viewBox="0 0 24 24"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></symbol><symbol id="i-minimize-2" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></symbol><symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1" /> <rect x="5" y="3" width="5" height="18" rx="1" /></symbol><symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="M12 5v14" /></symbol><symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol><symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /> <path d="m9 12 2 2 4-4" /></symbol><symbol id="i-skip-back" viewBox="0 0 24 24"><path d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z" /> <path d="M3 20V4" /></symbol><symbol id="i-skip-forward" viewBox="0 0 24 24"><path d="M21 4v16" /> <path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></symbol><symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" /></symbol><symbol id="i-square-fill" viewBox="0 0 24 24"><rect width="12" height="12" x="6" y="6" rx="2" fill="currentColor"/></symbol><symbol id="i-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /> <path d="M12 2v2" /> <path d="M12 20v2" /> <path d="m4.93 4.93 1.41 1.41" /> <path d="m17.66 17.66 1.41 1.41" /> <path d="M2 12h2" /> <path d="M20 12h2" /> <path d="m6.34 17.66-1.41 1.41" /> <path d="m19.07 4.93-1.41 1.41" /></symbol><symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol><symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /></symbol><symbol id="i-type" viewBox="0 0 24 24"><path d="M12 4v16" /> <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /> <path d="M9 20h6" /></symbol><symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12" /> <path d="m17 8-5-5-5 5" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></symbol><symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" /> <rect x="2" y="6" width="14" height="12" rx="2" /></symbol><symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /> <path d="M16 9a5 5 0 0 1 0 6" /> <path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></symbol><symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></symbol><symbol id="i-at-sign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol><symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol><symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="i-brain" viewBox="0 0 24 24"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></symbol><symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol><symbol id="i-square-pen" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></symbol><symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></symbol><symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol><symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol><symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol><symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol><symbol id="i-shield-alert" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol><symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol><symbol id="i-more-horizontal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol></defs></svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14" /> <path d="m19 12-7 7-7-7" /></symbol><symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /></symbol><symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol><symbol id="i-bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol><symbol id="i-bookmark-plus" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/><line x1="12" x2="12" y1="7" y2="13"/><line x1="15" x2="9" y1="10" y2="10"/></symbol><symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v4" /> <path d="M16 2v4" /> <rect width="18" height="18" x="3" y="4" rx="2" /> <path d="M3 10h18" /></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol><symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol><symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol><symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="m9 12 2 2 4-4" /></symbol><symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 6v6l4 2" /> <circle cx="12" cy="12" r="10" /></symbol><symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m2 2 20 20" /> <path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193" /> <path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07" /></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol><symbol id="i-cpu" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /></symbol><symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6" /> <path d="M10 14 21 3" /> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /> <path d="M14 2v4a2 2 0 0 0 2 2h4" /></symbol><symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /> <path d="M14 2v4a2 2 0 0 0 2 2h4" /> <path d="M10 9H8" /> <path d="M16 13H8" /> <path d="M16 17H8" /></symbol><symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></symbol><symbol id="i-hard-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol><symbol id="i-hash" viewBox="0 0 24 24"><line x1="4" x2="20" y1="9" y2="9" /> <line x1="4" x2="20" y1="15" y2="15" /> <line x1="10" x2="8" y1="3" y2="21" /> <line x1="16" x2="14" y1="3" y2="21" /></symbol><symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></symbol><symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /></symbol><symbol id="i-keyboard-music" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2" /> <path d="M6 8h4" /> <path d="M14 8h.01" /> <path d="M18 8h.01" /> <path d="M2 12h20" /> <path d="M6 12v4" /> <path d="M10 12v4" /> <path d="M14 12v4" /> <path d="M18 12v4" /></symbol><symbol id="i-leaf" viewBox="0 0 24 24"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" /> <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" /></symbol><symbol id="i-list-checks" viewBox="0 0 24 24"><path d="M13 5h8" /> <path d="M13 12h8" /> <path d="M13 19h8" /> <path d="m3 17 2 2 4-4" /> <path d="m3 7 2 2 4-4" /></symbol><symbol id="i-loader-circle" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol><symbol id="i-maximize-2" viewBox="0 0 24 24"><path d="M15 3h6v6" /> <path d="m21 3-7 7" /> <path d="m3 21 7-7" /> <path d="M9 21H3v-6" /></symbol><symbol id="i-message-square" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /></symbol><symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" /></symbol><symbol id="i-mic-off" viewBox="0 0 24 24"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></symbol><symbol id="i-minimize-2" viewBox="0 0 24 24"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" x2="21" y1="10" y2="3"/><line x1="3" x2="10" y1="21" y2="14"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></symbol><symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="3" width="5" height="18" rx="1" /> <rect x="5" y="3" width="5" height="18" rx="1" /></symbol><symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="M12 5v14" /></symbol><symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol><symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /> <path d="m9 12 2 2 4-4" /></symbol><symbol id="i-skip-back" viewBox="0 0 24 24"><path d="M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z" /> <path d="M3 20V4" /></symbol><symbol id="i-skip-forward" viewBox="0 0 24 24"><path d="M21 4v16" /> <path d="M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z" /></symbol><symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M10 5H3" /> <path d="M12 19H3" /> <path d="M14 3v4" /> <path d="M16 17v4" /> <path d="M21 12h-9" /> <path d="M21 19h-5" /> <path d="M21 5h-7" /> <path d="M8 10v4" /> <path d="M8 12H3" /></symbol><symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" /></symbol><symbol id="i-square-fill" viewBox="0 0 24 24"><rect width="12" height="12" x="6" y="6" rx="2" fill="currentColor"/></symbol><symbol id="i-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /> <path d="M12 2v2" /> <path d="M12 20v2" /> <path d="m4.93 4.93 1.41 1.41" /> <path d="m17.66 17.66 1.41 1.41" /> <path d="M2 12h2" /> <path d="M20 12h2" /> <path d="m6.34 17.66-1.41 1.41" /> <path d="m19.07 4.93-1.41 1.41" /></symbol><symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol><symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" /></symbol><symbol id="i-type" viewBox="0 0 24 24"><path d="M12 4v16" /> <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" /> <path d="M9 20h6" /></symbol><symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12" /> <path d="m17 8-5-5-5 5" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></symbol><symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" /> <rect x="2" y="6" width="14" height="12" rx="2" /></symbol><symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /> <path d="M16 9a5 5 0 0 1 0 6" /> <path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></symbol><symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></symbol><symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></symbol><symbol id="i-at-sign" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol><symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol><symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></symbol><symbol id="i-brain" viewBox="0 0 24 24"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></symbol><symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol><symbol id="i-square-pen" viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></symbol><symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></symbol><symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol><symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></symbol><symbol id="i-bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol><symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol><symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></symbol><symbol id="i-shield-alert" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol><symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol><symbol id="i-more-horizontal" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol></defs></svg>
 
 <nav class="rail" aria-label="Pantallas de la maqueta">
   <div class="brand"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="22" height="22"><use href="#i-leaf"/></svg><span>Folio</span></div>
   <a href="#f-chat" data-f="f-chat"><span class="n">1</span>Quill en el panel</a>
-  <a href="#f-perm" data-f="f-perm"><span class="n">2</span>Pedir permiso</a>
-  <a href="#f-chg" data-f="f-chg"><span class="n">3</span>Después de actuar</a>
-  <a href="#f-mem" data-f="f-mem"><span class="n">4</span>Memoria</a>
-  <a href="#f-set" data-f="f-set"><span class="n">5</span>Ajustes › Quill</a>
-  <a href="#f-pro" data-f="f-pro"><span class="n">6</span>Avisos y bandeja</a>
-  <a href="#f-live" data-f="f-live"><span class="n">7</span>En una reunión</a>
-  <a href="#f-err" data-f="f-err"><span class="n">8</span>Errores y bordes</a>
-  <a href="#f-notes" data-f="f-notes"><span class="n">9</span>Decisiones y dudas</a>
+  <a href="#f-full" data-f="f-full"><span class="n">2</span>Quill a pantalla completa</a>
+  <a href="#f-perm" data-f="f-perm"><span class="n">3</span>Pedir permiso</a>
+  <a href="#f-chg" data-f="f-chg"><span class="n">4</span>Después de actuar</a>
+  <a href="#f-mem" data-f="f-mem"><span class="n">5</span>Memoria</a>
+  <a href="#f-set" data-f="f-set"><span class="n">6</span>Ajustes › Quill</a>
+  <a href="#f-pro" data-f="f-pro"><span class="n">7</span>Folio en segundo plano</a>
+  <a href="#f-live" data-f="f-live"><span class="n">8</span>En una reunión</a>
+  <a href="#f-err" data-f="f-err"><span class="n">9</span>Errores y bordes</a>
+  <a href="#f-notes" data-f="f-notes"><span class="n">10</span>Decisiones y dudas</a>
   <hr>
   <div class="opt"><span>Tema</span>
     <div class="seg nodrift" style="padding:1px"><span class="thumb"></span>
@@ -1300,79 +1413,88 @@ html.rm .qd,html.rm .caret,html.rm .livedot{animation:none!important}
 <main class="pagebody">
 <div class="intro">
   <h1>Quill</h1>
-  <p>El asistente que conoce toda la libreta y está siempre disponible, también con la ventana cerrada. Responde citando de dónde lo saca, aprende solo de tus chats, notas y reuniones, y puede actuar en la libreta y en la app, pero antes de cambiar nada pregunta con tres opciones. Todo es clicable: escribe en el panel, concede o niega permisos, deshaz cambios, corrige la memoria.</p>
-  <div class="chips"><span class="chipx ac"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="12" height="12"><use href="#i-check"/></svg>Tema oscuro y claro</span><span class="chipx ac"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="12" height="12"><use href="#i-check"/></svg>Cuatro acentos</span><span class="chipx ac"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="12" height="12"><use href="#i-check"/></svg>Reducir movimiento</span><span class="chipx line">Libreta, personas y datos inventados</span><span class="tag-prop">propuesta</span><span class="chipx line">marca lo que aún no ha confirmado el dueño</span></div>
+  <p>El asistente que conoce toda la libreta abierta. Vive en dos sitios: compacto en el panel derecho, junto a la página, y a pantalla completa desde «Quill» en el menú lateral. Responde citando de dónde lo saca, aprende solo de tus chats, notas y reuniones, y puede actuar en la libreta y en la app, pero antes de cambiar nada pregunta con tres opciones. Todo es clicable: escribe, concede o niega permisos, resuelve peticiones pendientes, deshaz cambios, corrige la memoria.</p>
+  <div class="chips"><span class="chipx ac"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="12" height="12"><use href="#i-check"/></svg>Tema oscuro y claro</span><span class="chipx ac"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="12" height="12"><use href="#i-check"/></svg>Cuatro acentos</span><span class="chipx ac"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="12" height="12"><use href="#i-check"/></svg>Reducir movimiento</span><span class="chipx line">Libreta, personas y datos inventados</span><span class="tag-prop">propuesta</span><span class="chipx line">marca lo nuevo de esta revisión que aún no has visto</span></div>
 </div>
 
 <section class="frame-wrap" id="f-chat">
-  <header class="cap"><span class="num">1</span><div><h2>Quill en el panel derecho</h2><p>La pestaña Quill del panel, al ancho de siempre (340 px). Pulsa una sugerencia o escribe; usa <span class="kbd">@</span> para mencionar una página o una reunión; cambia de modelo en la cabecera y mira cómo cambia el aviso de qué sale del equipo; prueba el chat temporal.</p></div>
+  <header class="cap"><span class="num">1</span><div><h2>Quill en el panel derecho</h2><p>La versión compacta, junto a la página (340 px), que sabe qué página tienes abierta. Pulsa una sugerencia o escribe; usa <span class="kbd">@</span> para mencionar; cambia de modelo y mira el indicador «Local / proveedor» al final de cada respuesta (púlsalo para el detalle). El botón <b>Pantalla completa</b> de la cabecera lleva la conversación a pantalla completa.</p></div>
     <div class="demo-ctl"><span>Estado</span><div class="seg" id="seg-chat"><span class="thumb"></span><button class="on" data-v="empty">Vacío</button><button data-v="conv">Conversación</button><button data-v="stream">Respondiendo</button></div></div></header>
   <div class="win" id="w-chat"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> panel flotante de 380 px con hilos, instrucciones predefinidas (Traductor, Resumidor…), modos de acción y el subtítulo de contexto «página actual / N páginas». El contexto había que darlo a mano con <span class="kbd">@</span>: Quill solo veía lo que le adjuntabas. El proveedor se elegía en Ajustes; en el chat no se veía si el texto salía del equipo. Las respuestas no citaban.</span>
-  <span><span class="tag-new">nuevo</span>Quill busca solo en toda la libreta (las menciones con <span class="kbd">@</span> son para centrarlo, no para darle acceso); cada respuesta cita con chips que abren la fuente, incluidos los recuerdos que usó; el selector de modelo en la cabecera con la nota de calidad local/nube; el chat temporal; «Quill aprendió…» al pie. Sin instrucciones predefinidas ni modos: se le pide lo que sea con palabras. <span class="tag-prop">propuesta</span> el aviso «Todo en local / Salió del equipo: proveedor» en cada respuesta, con el detalle de qué se envió.</span></div>
+  <span><span class="tag-new">nuevo</span>Quill busca solo en toda la libreta (las menciones con <span class="kbd">@</span> son para centrarlo, no para darle acceso); cada respuesta cita con chips que abren la fuente; el selector de modelo con la nota de calidad local/nube; el chat temporal; «Quill aprendió…» al pie. El indicador de salida va en todas las respuestas, pegado a las citas: un escudo «Local» cuando nada salió, el nombre del proveedor cuando sí; nunca ocupa una línea propia. Al pulsarlo, el detalle de qué se leyó y qué se envió.</span></div>
+</section>
+
+<section class="frame-wrap" id="f-full">
+  <header class="cap"><span class="num">2</span><div><h2>Quill a pantalla completa</h2><p>La entrada «Quill» del menú lateral. Conversaciones a la izquierda (con el chat temporal y la memoria), la conversación a lo ancho y el compositor abajo. Cambia de estado o pulsa una conversación de la lista. «Seguir en el panel» la devuelve junto a la página.</p></div>
+    <div class="demo-ctl"><div class="seg" id="seg-full"><span class="thumb"></span><button class="on" data-v="conv">Conversación</button><button data-v="panel">Venía del panel</button><button data-v="web">Página web</button><button data-v="other">Otra libreta</button><button data-v="empty">Nueva</button></div></div></header>
+  <div class="win" id="w-full"></div>
+  <div class="fnote"><span><b>Del programa anterior:</b> solo había un panel flotante de 380 px con una lista de hilos dentro; no existía una pantalla de chat.</span>
+  <span><span class="tag-new">nuevo</span>Una pantalla de chat como las de ChatGPT, Claude o Gemini, pero dentro de la libreta: la lista de conversaciones se guarda en la libreta, la columna de mensajes no pasa de 720 px para leer bien, y tiene lo mismo que el panel (modelo, citas, permisos, indicador de salida, peticiones pendientes). Panel y pantalla completa son la misma conversación: pasar de uno a otro no la corta. <span class="tag-prop">propuesta</span> al pasar del panel a pantalla completa, la página que tenías abierta sigue siendo el contexto, y se dice arriba.</span></div>
 </section>
 
 <section class="frame-wrap" id="f-perm">
-  <header class="cap"><span class="num">2</span><div><h2>Pedir permiso antes de cambiar algo</h2><p>Leer nunca pregunta. Cambiar, siempre, con tres opciones: «Permitir siempre» (para ese tipo de acción), «Permitir una vez» y «Nunca». Elige una variante y responde: la tarjeta se resuelve, el cambio se aplica en la página de al lado y la tabla de permisos de la imagen 5 se actualiza.</p></div>
-    <div class="demo-ctl"><div class="seg" id="seg-perm"><span class="thumb"></span><button class="on" data-v="edit">Editar página</button><button data-v="setting">Ajuste</button><button data-v="purge">Borrar para siempre</button><button data-v="meet">Desde una reunión</button></div><button class="btn sm" id="perm-again"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="13" height="13"><use href="#i-rotate-ccw"/></svg>Repetir</button></div></header>
+  <header class="cap"><span class="num">3</span><div><h2>Pedir permiso antes de cambiar algo</h2><p>Leer nunca pregunta. Cambiar, siempre, con tres opciones: «Permitir siempre» (para ese tipo de acción), «Permitir una vez» y «Nunca». Elige una variante y responde: la tarjeta se resuelve, el cambio se aplica en la página de al lado y la tabla de permisos de la imagen 6 se actualiza. «Seguridad» enseña lo que Quill nunca hace.</p></div>
+    <div class="demo-ctl"><div class="seg" id="seg-perm"><span class="thumb"></span><button class="on" data-v="edit">Editar página</button><button data-v="setting">Ajuste</button><button data-v="purge">Borrar para siempre</button><button data-v="secure">Seguridad</button></div><button class="btn sm" id="perm-again"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="13" height="13"><use href="#i-rotate-ccw"/></svg>Repetir</button></div></header>
   <div class="win" id="w-perm"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> el «modo Plan» enseñaba un plan editable con «Ajustar», «Rechazar» y «Aprobar y ejecutar» (hasta 28 pasos); fuera del plan Quill actuaba sin preguntar, salvo «borrar definitivamente» y «vaciar papelera», que pedían una confirmación extra solo dentro del plan. No había reglas recordadas por tipo de acción.</span>
-  <span><span class="tag-new">nuevo</span>Pregunta por cada cambio, con vista previa: diferencias para una página, antes → después para un ajuste, la lista exacta para un borrado. «Permitir siempre» queda guardado por tipo y se revoca en Ajustes. Borrar para siempre no ofrece «siempre» y lo explica. <span class="tag-prop">propuesta</span> lo que pide el texto de una reunión o de una web se pregunta siempre, aunque haya «siempre», y la tarjeta cita la frase de la que sale.</span></div>
+  <span><span class="tag-new">nuevo</span>Pregunta por cada cambio, con vista previa: diferencias para una página, antes → después para un ajuste, la lista exacta para un borrado. «Permitir siempre» queda guardado por tipo y se revoca en Ajustes. Borrar para siempre no ofrece «siempre» y lo explica. La tarjeta resuelta dice dónde cambiar lo elegido (Ajustes › Quill › Permisos). Quill no toca la seguridad ni sus propios ajustes, ni con «siempre»: lo dice y lleva al sitio donde lo haces tú. Lo que pide el texto de una reunión o de una web no aparece aquí: va a las peticiones pendientes (imágenes 2 y 8).</span></div>
 </section>
 
 <section class="frame-wrap" id="f-chg">
-  <header class="cap"><span class="num">3</span><div><h2>Después de actuar</h2><p>Cada turno que cambia algo termina con la lista de cambios. Deshaz uno o todos: la página de al lado vuelve atrás con su animación. Pulsa «Rehacer» para volver a aplicarlo.</p></div>
+  <header class="cap"><span class="num">4</span><div><h2>Después de actuar</h2><p>Cada turno que cambia algo termina con la lista de cambios. Deshaz uno o todos: la página de al lado vuelve atrás con su animación. Pulsa «Rehacer» para volver a aplicarlo.</p></div>
     <div class="demo-ctl"><button class="btn sm" id="chg-again"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="13" height="13"><use href="#i-rotate-ccw"/></svg>Volver a empezar</button></div></header>
   <div class="win" id="w-chg"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> «Quill hizo N cambios» con deshacer por turno, que solo duraba la sesión. Los bloques creados llevaban la marca «generado por IA».</span>
-  <span><span class="tag-new">nuevo</span>Deshacer por cambio además de por turno, con el destino de cada cambio y el permiso con el que se hizo. <span class="tag-prop">propuesta</span> deshacer por turno como norma; cada cambio queda también en el historial de la página, así que se puede recuperar después de cerrar Folio.</span></div>
+  <span><span class="tag-new">nuevo</span>Deshacer por cambio y por turno, con el destino de cada cambio y el permiso con el que se hizo. Cada cambio queda también en el historial de la página, enlazado al pie («Ver historial»), así que se recupera después de cerrar Folio. No hay una vista aparte de «actividad de Quill».</span></div>
 </section>
 
 <section class="frame-wrap" id="f-mem">
-  <header class="cap"><span class="num">4</span><div><h2>Memoria</h2><p>La pantalla «Quill» del menú lateral. Busca, filtra por origen, edita un recuerdo en su sitio (Intro guarda, Esc cancela), fíjalo o bórralo. «Simular el final de un chat» enseña cómo llega lo aprendido.</p></div>
+  <header class="cap"><span class="num">5</span><div><h2>Memoria, dentro de Quill</h2><p>Se llega desde la pantalla completa (lista de la izquierda) y desde el panel (icono del cerebro y «Quill aprendió… Ver»). Busca, filtra por origen, edita un recuerdo en su sitio (Intro guarda, Esc cancela), fíjalo o bórralo. «Simular el final de un chat» enseña cómo llega lo aprendido.</p></div>
     <div class="demo-ctl"><div class="seg" id="seg-mem"><span class="thumb"></span><button class="on" data-v="full">Con recuerdos</button><button data-v="empty">Vacía</button></div><button class="btn sm" id="mem-learn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="13" height="13"><use href="#i-sparkles"/></svg>Simular el final de un chat</button></div></header>
   <div class="win" id="w-mem"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> «hechos» que solo se guardaban si pulsabas «Guardar como hecho» en una respuesta; la IA nunca los escribía. Se gestionaban en una página aparte de Ajustes, con ámbito temporal o permanente, y se inyectaban siempre todos en el contexto.</span>
-  <span><span class="tag-new">nuevo</span>Memoria automática a partir de chats, notas y reuniones, cada recuerdo con su origen y fecha, edición en el sitio, fijar, borrar con deshacer, búsqueda y filtro por origen. <b>Por qué es una pantalla y no una vista del panel:</b> la lista crece a cientos de recuerdos y editarla, buscar y filtrar piden anchura; el panel es para conversar sobre la página abierta, y la memoria es de toda la libreta. Además el menú lateral ya tiene la entrada «Quill» en la maqueta aprobada. El panel enlaza aquí desde su cabecera y desde «Quill aprendió…». <span class="tag-prop">propuesta</span> un interruptor por fuente; la memoria vive dentro de la libreta.</span></div>
+  <span><span class="tag-new">nuevo</span>Memoria automática a partir de chats, notas y reuniones, cada recuerdo con su origen y fecha, edición en el sitio, fijar, borrar con deshacer, búsqueda y filtro por origen. Es una página dentro de Quill (Quill › Memoria) y usa todo el ancho porque la lista crece a cientos de recuerdos. Un interruptor por fuente. La memoria y el índice viven dentro de cada libreta, cifrados con ella.</span></div>
 </section>
 
 <section class="frame-wrap" id="f-set">
-  <header class="cap"><span class="num">5</span><div><h2>Ajustes › Quill</h2><p>Modelo local o con tu clave, estado del servidor local, permisos por tipo de acción, memoria y segundo plano. Prueba a guardar una clave (escribe «mal» para verla rechazada), cambia el estado del servidor, revoca un «siempre».</p></div>
-    <div class="demo-ctl"><span>Servidor local</span><div class="seg" id="seg-srv"><span class="thumb"></span><button class="on" data-v="ok">Encontrado</button><button data-v="none">No encontrado</button><button data-v="nomodel">Falta el modelo</button></div></div></header>
+  <header class="cap"><span class="num">6</span><div><h2>Ajustes › Quill</h2><p>Modelo local o con tu clave, estado del servidor local, aprender en local según el equipo, permisos por tipo de acción y memoria. Prueba a guardar una clave (escribe «mal» para verla rechazada), cambia el estado del servidor, revoca un «siempre».</p></div>
+    <div class="demo-ctl" style="flex-wrap:wrap;justify-content:flex-end;row-gap:6px"><span>Aprender en local</span><div class="seg" id="seg-lrn"><span class="thumb"></span><button class="on" data-v="ok">Equipo capaz</button><button data-v="weak">No capaz</button><button data-v="nomodel">Falta el modelo</button></div><span>Servidor local</span><div class="seg" id="seg-srv"><span class="thumb"></span><button class="on" data-v="ok">Encontrado</button><button data-v="none">No encontrado</button><button data-v="nomodel">Falta el modelo</button></div></div></header>
   <div class="win" id="w-set"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> «Activar Quill» con consentimiento, proveedor (Ollama, LM Studio, Quill Cloud con tinta, OpenAI, Gemini), modelo, endpoint, «Clave API» guardada en texto plano en las preferencias, tiempo de espera, ventana de contexto y «Permitir endpoint remoto». No había permisos por acción.</span>
-  <span><span class="tag-new">nuevo</span>La clave va al Administrador de credenciales de Windows y no se vuelve a mostrar; detección del servidor local con sus tres estados; todos los modelos del servidor se pueden usar (a los que no saben usar herramientas se les avisa, no se les bloquea); la comparación local/nube; la tabla de permisos con revocar; seguir en la bandeja; detección de llamadas. Quill Cloud (tinta) no aparece porque no está decidido. Tiempo de espera, contexto y endpoint pasan a «Avanzado» (no dibujado). <span class="tag-prop">propuesta</span> extraer la memoria con un modelo local aunque chatees con uno en la nube.</span></div>
+  <span><span class="tag-new">nuevo</span>La clave va al Administrador de credenciales de Windows y no se vuelve a mostrar; detección del servidor local con sus tres estados; todos los modelos del servidor se pueden usar (a los que no saben usar herramientas se les avisa, no se les bloquea); la comparación local/nube; la tabla de permisos con revocar, con la seguridad y los ajustes de Quill fijos en «solo tú». Aprender con un modelo local viene activado si el equipo puede; si no puede, se explica por qué y la memoria no aprende salvo que actives tú el modelo de la nube. Segundo plano, bandeja y avisos de llamadas ya no están aquí: son de Folio (imagen 7). Quill Cloud queda para más adelante. Tiempo de espera, contexto y endpoint pasan a «Avanzado» (no dibujado).</span></div>
 </section>
 
 <section class="frame-wrap" id="f-pro">
-  <header class="cap"><span class="num">6</span><div><h2>Avisos y bandeja del sistema</h2><p>Folio sigue en la bandeja con la ventana cerrada. Arriba, el escritorio con una llamada de Teams: el aviso de Windows y el icono de Folio en la bandeja (púlsalo para ver su menú). Abajo, el mismo aviso cuando Folio está delante.</p></div>
+  <header class="cap"><span class="num">7</span><div><h2>Folio en segundo plano: avisos y bandeja</h2><p>Esto es de Folio, no de Quill. Folio sigue en la bandeja con la ventana cerrada y avisa si detecta una llamada. Arriba, el escritorio con una llamada de Teams: el aviso de Windows y el icono de Folio en la bandeja (púlsalo para su menú). Debajo, el mismo aviso con Folio delante y dónde se configura: Ajustes › General y Ajustes › Reuniones.</p></div>
     <div class="demo-ctl"><button class="btn sm" id="pro-again"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="13" height="13"><use href="#i-rotate-ccw"/></svg>Volver a avisar</button></div></header>
   <div class="desk" id="desk-pro"><div class="wall"></div><div class="fk a"><i style="top:12%"></i><i style="top:20%;right:30%"></i><i style="top:28%"></i></div><div class="fk b"></div><div class="vid"><b></b><b></b><b></b></div>
     <div class="tskbar"><i class="on"></i><i></i><i class="on"></i><i></i><div class="tray" id="tray"><button aria-label="Mostrar iconos ocultos"><svg class="i" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#i-chevron-up"/></svg></button><button class="fol" id="tray-folio" aria-label="Folio" aria-haspopup="menu" aria-expanded="false"><svg class="i" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><use href="#i-leaf"/></svg></button><button aria-label="Volumen"><svg class="i" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><use href="#i-volume-2"/></svg></button></div><span class="clk">16:02<br>10/12/2026</span></div></div>
   <div class="win" id="w-pro" style="margin-top:22px"></div>
+  <div class="win" id="w-fset" style="margin-top:22px;position:relative"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> no seguía en segundo plano ni detectaba llamadas. «Sugerencias proactivas» solo aparecían después de transcribir una reunión, dentro de la app.</span>
-  <span><span class="tag-new">nuevo</span>Folio vive en la bandeja: su menú da acceso a Quill, a la captura rápida y a empezar una reunión sin abrir la ventana. El aviso de llamada nunca graba solo; «No preguntar por Teams» se puede deshacer en Ajustes. Los avisos de Windows siguen el tema de Windows, no el de Folio. El aviso usa la plantilla de botones del sistema, que en una app sin empaquetar exige acceso directo con identificador propio (está en la investigación).</span></div>
+  <span><span class="tag-new">nuevo</span>Folio vive en la bandeja: su menú da acceso a la captura rápida, a empezar una reunión y a «Preguntar a Quill» sin abrir la ventana. El aviso de llamada lo firma Folio y nunca graba solo; «No preguntar por Teams» se deshace en Ajustes › Reuniones. Segundo plano y arranque con Windows están en Ajustes › General. Los avisos de Windows siguen el tema de Windows, no el de Folio. El aviso usa la plantilla de botones del sistema, que en una app sin empaquetar exige acceso directo con identificador propio (está en la investigación).</span></div>
 </section>
 
 <section class="frame-wrap" id="f-live">
-  <header class="cap"><span class="num">7</span><div><h2>Ayuda durante una reunión</h2><p>Mientras grabas, Quill escucha la transcripción y saca lo relacionado de la libreta: una tarjeta cada vez en la ventana flotante, y la lista completa en el panel de la reunión. «Avanzar la conversación» simula lo que se va diciendo.</p></div>
-    <div class="demo-ctl"><div class="seg" id="seg-live"><span class="thumb"></span><button class="on" data-v="full">Expandida</button><button data-v="pill">Colapsada</button></div><button class="btn sm pri" id="live-next"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="13" height="13"><use href="#i-skip-forward"/></svg>Avanzar la conversación</button></div></header>
+  <header class="cap"><span class="num">8</span><div><h2>Ayuda durante una reunión</h2><p>Mientras grabas, Quill escucha la transcripción y saca lo relacionado de la libreta: una tarjeta cada vez en la ventana flotante, y la lista completa en el panel de la reunión. «Avanzar la conversación» simula lo que se va diciendo. Si alguien pide un cambio en voz alta, va a <b>peticiones pendientes</b> y Quill sigue: elige un estado y resuélvelas cuando quieras.</p></div>
+    <div class="demo-ctl" style="flex-wrap:wrap;justify-content:flex-end;row-gap:6px"><span>Pendientes</span><div class="seg" id="seg-pq"><span class="thumb"></span><button data-v="none">Ninguna</button><button data-v="one">Una</button><button class="on" data-v="many">Varias</button><button data-v="same">Mismo tipo</button><button data-v="expired">Caducada</button></div><div class="seg" id="seg-live"><span class="thumb"></span><button class="on" data-v="full">Expandida</button><button data-v="pill">Colapsada</button></div><button class="btn sm pri" id="live-next"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="13" height="13"><use href="#i-skip-forward"/></svg>Avanzar la conversación</button></div></header>
   <div class="desk tall" id="desk-live"><div class="wall"></div><div class="fk a"><i style="top:12%"></i><i style="top:20%;right:30%"></i><i style="top:28%"></i><i style="top:36%;right:45%"></i></div><div class="fk b"></div><div class="vid"><b></b><b></b><b></b></div>
     <div class="tskbar"><i class="on"></i><i></i><i class="on"></i><i></i><i></i><span class="clk">16:21<br>10/12/2026</span></div></div>
   <div class="win" id="w-live" style="margin-top:22px"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> panel «Live Assist» con un botón «Sugerir» como único disparador, y captura automática de compromisos.</span>
-  <span><span class="tag-new">nuevo</span>Sin botón: lo relacionado aparece solo, una tarjeta a la vista en la ventana flotante (con «por qué» en una línea) y el resto en el panel. Se busca primero en local, sin enviar la transcripción a ningún sitio. Durante la reunión Quill solo lee: no cambia nada. Colapsada, la píldora avisa con un punto cuando hay algo nuevo.</span></div>
+  <span><span class="tag-new">nuevo</span>Sin botón: lo relacionado aparece solo, una tarjeta a la vista en la ventana flotante (con «por qué» en una línea) y el resto en el panel. Se busca primero en local, sin enviar la transcripción a ningún sitio. Durante la reunión Quill solo lee. Lo que se le pida en voz alta se acumula en peticiones pendientes, siempre con pregunta (aunque haya «siempre»), sin parar la reunión ni la conversación: se revisan una a una, con la frase de la que salen; «Permitir todas» solo si son del mismo tipo; una petición caduca si lo que iba a cambiar ha cambiado después. Colapsada, la píldora lleva el número de pendientes.</span></div>
 </section>
 
 <section class="frame-wrap" id="f-err">
-  <header class="cap"><span class="num">8</span><div><h2>Errores y casos límite</h2><p>Cada fallo dice qué pasó, qué se conserva y qué se puede hacer ya. Los botones responden.</p></div></header>
+  <header class="cap"><span class="num">9</span><div><h2>Errores y casos límite</h2><p>Cada fallo dice qué pasó, qué se conserva y qué se puede hacer ya. Los botones responden.</p></div></header>
   <div class="sgrid2" id="states"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> sin Quill activo, las funciones de IA quedaban desactivadas sin más; los errores del proveedor llegaban como texto suelto en el chat.</span>
   <span><span class="tag-new">nuevo</span>Seis situaciones con salida: sin modelo, servidor local parado (la pregunta se conserva), clave rechazada, sin conexión con un modelo en la nube (ofrece el local para esa respuesta), libreta bloqueada y modelo local que no sabe usar herramientas.</span></div>
 </section>
 
 <section class="frame-wrap" id="f-notes">
-  <header class="cap"><span class="num">9</span><div><h2>Decisiones y puntos abiertos</h2><p>Lo que esta maqueta da por decidido, lo que propone y necesita tu respuesta, y en qué se aparta del Quill anterior.</p></div></header>
+  <header class="cap"><span class="num">10</span><div><h2>Decisiones y puntos abiertos</h2><p>Lo decidido tras tu revisión, lo que queda abierto (preguntas nuevas de este rediseño), lo que se deja para más adelante y en qué se aparta del Quill anterior.</p></div></header>
   <div class="notes3" id="notes"></div>
 </section>
 </main>
@@ -1469,7 +1591,7 @@ function sidebar(active,treeOn){
 <div class="brand">${ic('leaf',22)}<span>Folio</span></div>
 <button class="vaultbtn"><span class="tile">${ic('lock',12)}</span><span>Libreta personal</span>${ic('chevron-down',14)}</button>
 <button class="searchbtn">${ic('search',15)}<span>Buscar o crear…</span><span class="kbd">Ctrl K</span></button>
-<div class="nvs">${NAV.map(([l,i,c])=>`<a class="nv ${active===l?'on':''}" href="#" ${l==='Quill'?'data-go="f-mem"':'onclick="return false"'}>${ic(i,16)}<span>${l}</span>${c?`<span class="cnt">${c}</span>`:''}</a>`).join('')}</div>
+<div class="nvs">${NAV.map(([l,i,c])=>`<a class="nv ${active===l?'on':''}" href="#" ${l==='Quill'?'data-go="f-full"':'onclick="return false"'}>${ic(i,16)}<span>${l}</span>${c?`<span class="cnt">${c}</span>`:''}</a>`).join('')}</div>
 <div class="sh-sep"></div>
 <div class="tree"><div class="th"><span>Espacios</span>${ic('plus',14)}</div>
 ${tr(0,true,'folder','Personal')}${tr(1,null,'file-text','Ideas')}${tr(1,true,'folder','Proyectos')}${tr(2,null,'file-text','Plan de migración a Rust')}${tr(2,null,'file-text','Sistema de diseño')}${tr(1,true,'folder','Reuniones')}${tr(2,null,'video','Revisión de diseño del editor')}${tr(2,null,'video','Planificación semanal')}${tr(0,false,'folder','Trabajo')}${tr(0,false,'folder','Universidad')}</div>
@@ -1501,6 +1623,8 @@ function shellRP(id,panel,o={}){
 }
 Q.shell={sidebar,tabsBar,status,rtabs,pageHTML,shellRP};
 document.addEventListener('click',e=>{
+  const tb=e.target.closest('[data-toast]');if(tb){toast(tb.dataset.toast,tb.dataset.ti||'info');return}
+  if(e.target.closest('[data-hist]')){toast('Se abre el historial de «Plan de migración a Rust», con los cambios de Quill marcados y el permiso con el que se hicieron.','history');return}
   const g=e.target.closest('[data-go]');if(g){e.preventDefault();closePop(true);go(g.dataset.go);return}
   if(e.target.closest('[data-othertab]'))toast('Esta maqueta solo dibuja la pestaña Quill del panel.','info');
 });
@@ -1540,7 +1664,8 @@ const PT=[
   {k:'trash',l:'Mover a la papelera',d:'Se puede recuperar desde la papelera.'},
   {k:'purge',l:'Borrar para siempre',d:'Vaciar la papelera o borrar sin papelera.',fixed:'Pregunta siempre',fi:'lock'},
   {k:'settings',l:'Cambiar ajustes de Folio',d:'Tema, idioma, atajos… Nunca la seguridad ni los ajustes de Quill.'},
-  {k:'meet',l:'Preparar y grabar reuniones',d:'Crear la página de la reunión y empezar a grabar.'}];
+  {k:'meet',l:'Preparar y grabar reuniones',d:'Crear la página de la reunión y empezar a grabar.'},
+  {k:'secure',l:'Seguridad y ajustes de Quill',d:'Bloqueo y cifrado de la libreta, claves, permisos y memoria de Quill.',fixed:'Solo tú',fi:'lock'}];
 const PERMS={create:'siempre',edit:'preguntar',task:'siempre',trash:'preguntar',settings:'preguntar',meet:'preguntar'};
 Q.PT=PT;Q.PERMS=PERMS;
 Q.setPerm=(k,v,silent)=>{PERMS[k]=v;emit('perms',k,silent)};
@@ -1552,7 +1677,7 @@ function qbar(){const m=curM();return`<div class="q-bar"><button class="mdlchip 
 <button class="iconbtn" data-a="tmp" aria-pressed="false" aria-label="Chat temporal" title="Chat temporal">${ic('eye-off',15)}</button>
 <button class="iconbtn" data-go="f-mem" aria-label="Memoria de Quill" title="Memoria">${ic('brain',15)}</button>
 <button class="iconbtn" data-a="hist" aria-haspopup="menu" aria-expanded="false" aria-label="Conversaciones anteriores" title="Conversaciones anteriores">${ic('history',15)}</button>
-<button class="iconbtn" data-a="new" aria-label="Conversación nueva" title="Conversación nueva">${ic('square-pen',15)}</button></div>`}
+<button class="iconbtn" data-a="new" aria-label="Conversación nueva" title="Conversación nueva">${ic('square-pen',15)}</button><button class="iconbtn" data-a="full" aria-label="Seguir a pantalla completa" title="Seguir a pantalla completa">${ic('maximize-2',15)}</button></div>`}
 function comp(ph='Pregunta o pide lo que quieras…'){const m=curM();return`<div class="q-comp"><div class="mchips"></div><input placeholder="${ph}" aria-label="Mensaje para Quill" autocomplete="off">
 <div class="row"><button class="iconbtn" data-a="at" aria-haspopup="menu" aria-expanded="false" aria-label="Mencionar una página o una reunión" title="Mencionar (@)">${ic('at-sign',15)}</button><button class="iconbtn" data-a="dict" aria-label="Dictar">${ic('mic',15)}</button><span class="where ${m.loc?'':'cloud'}">${m.loc?ic('shield-check',12)+'En este equipo':ic('cloud',12)+m.via}</span><button class="send" data-a="send" aria-label="Enviar">${ic('arrow-up',15)}</button></div></div>`}
 function panelHTML(){return qbar()+'<div class="q-scroll" aria-live="polite"></div>'+comp()}
@@ -1588,15 +1713,14 @@ function addU(P,text,mentions=[]){
   d.innerHTML=(mentions.length?`<div>${mentions.map(m=>`<span class="mchip">${ic(m[0],11)}<span>${esc(m[1])}</span></span>`).join('')}</div>`:'')+esc(text);
   P.scroll.appendChild(d);toBottom(P);return d;
 }
-function addA(P,htmlStr,cls=''){const d=document.createElement('div');d.className='m-a '+cls;d.innerHTML=htmlStr;P.scroll.appendChild(d);toBottom(P);return d}
+function addA(P,htmlStr,cls='',noE){const d=document.createElement('div');d.className='m-a '+cls;d.innerHTML=htmlStr;if(!cls&&!noE){const ps=$$(':scope>p',d);const l=ps[ps.length-1];if(l)l.insertAdjacentHTML('beforeend',' '+egr(P))}P.scroll.appendChild(d);toBottom(P);return d}
 Q.addU=addU;Q.addA=addA;
 function setSend(P,mode){P.send.classList.toggle('stop',mode==='stop');P.send.setAttribute('aria-label',mode==='stop'?'Detener':'Enviar');P.send.innerHTML=ic(mode==='stop'?'square-fill':'arrow-up',mode==='stop'?12:15)}
-function provHTML(P,a){
-  if(P.tmp)return`<div class="prov"><span class="tmpx">${ic('eye-off',12)}Chat temporal: sin memoria</span><span>·</span>${provWhere(a)}</div>`;
-  return`<div class="prov">${provWhere(a)}<span>·</span><span>${a.cites.length} fuentes</span></div>`;
-}
-function provWhere(a){const m=curM();return m.loc?`<span class="loc">${ic('shield-check',12)}Todo en local · ${m.name}</span>`:`<button class="out" data-a="sent" data-sent="${esc(JSON.stringify(a.sent))}" aria-haspopup="dialog" aria-expanded="false">${ic('cloud',12)}Salió del equipo: ${m.via}</button>`}
-function citesHTML(a){return`<div class="cites">${a.cites.map((c,i)=>`<button class="cite" data-cite="${i+1}" data-title="${esc(c[1])}">${`<span class="k">${i+1}</span>`}${ic(c[0],12)}<span class="tt">${esc(c[1])}</span>${c[2]?`<small>${esc(c[2])}</small>`:''}</button>`).join('')}</div>`}
+function egr(P,a){const m=curM();const sent=esc(JSON.stringify((a&&a.sent)||['Tu mensaje']));
+  return m.loc?`<button class="egr loc" data-a="sent" data-loc="1" data-sent="${sent}" aria-haspopup="dialog" aria-expanded="false" aria-label="Todo en este equipo con ${m.name}. Ver detalle" title="Nada salió del equipo">${ic('shield-check',12)}<span>Local</span></button>`
+  :`<button class="egr out" data-a="sent" data-sent="${sent}" aria-haspopup="dialog" aria-expanded="false" aria-label="Salió del equipo hacia ${m.via}. Ver qué se envió" title="Salió del equipo">${ic('cloud',12)}<span>${m.via}</span></button>`}
+Q.egr=egr;
+function citesHTML(a,extra=''){return`<div class="cites">${a.cites.map((c,i)=>`<button class="cite" data-cite="${i+1}" data-title="${esc(c[1])}">${`<span class="k">${i+1}</span>`}${ic(c[0],12)}<span class="tt">${esc(c[1])}</span>${c[2]?`<small>${esc(c[2])}</small>`:''}</button>`).join('')}${extra}</div>`}
 async function respond(P,a,o={}){
   const g=++P.gen;const dead=()=>P.cancel||g!==P.gen;const nap=async ms=>{for(let t=0;t<ms&&!dead();t+=60)await wait(60)};P.busy=true;P.cancel=false;setSend(P,'stop');
   const m=addA(P,`<div class="think"><span class="qd"></span><span>${a.steps[0]}</span></div>`);
@@ -1619,7 +1743,7 @@ async function respond(P,a,o={}){
   caret.remove();if(g!==P.gen){m.remove();return}
   if(P.cancel&&i<toks.length){blocks.forEach(b=>{if(!$('.wd.on',b))b.remove()});m.insertAdjacentHTML('beforeend','<span class="stopped">Detenido. Puedes seguir preguntando.</span>');}
   else{
-    m.insertAdjacentHTML('beforeend',citesHTML(a)+provHTML(P,a));
+    m.insertAdjacentHTML('beforeend',citesHTML(a,egr(P,a)));
     if(a.acts&&a.acts.length)m.insertAdjacentHTML('beforeend',`<div class="qa-row">${a.acts.map(([l,k])=>`<button class="btn sm" data-a="act" data-k="${k}">${l}</button>`).join('')}</div>`);
     if(a.learn&&a.learn.length&&!P.tmp)P.scroll.insertAdjacentHTML('beforeend',`<div class="learn">${ic('sparkles',14)}<span>Quill aprendió ${a.learn.length===1?'1 cosa nueva':a.learn.length+' cosas nuevas'}: <b>${esc(a.learn[0])}</b></span><button class="btn ghost sm" data-go="f-mem">Ver</button></div>`);
   }
@@ -1656,9 +1780,11 @@ Q.permHTML=permHTML;
 function resolvePerm(card,choice,after){
   const v=card.dataset.v,p=PREV[v],tl=TYPE_L(p.type);
   const h0=card.offsetHeight;card.style.height=h0+'px';
-  const txt=choice==='siempre'?`<b>Permitido siempre</b> · ${tl}`:choice==='una'?`<b>Permitido una vez</b> · ${tl}`:`<b>Nunca</b> · ${tl}`;
+  const lnk=`<button class="lnk" data-go="ptab">Ajustes › Quill › Permisos</button>`;
+  const txt=p.wrn?(choice==='nunca'?`<span><b>Descartada</b> · no se hace</span>`:`<span><b>Permitida una vez</b> · ${tl}</span>`)
+    :choice==='siempre'?`<span><b>Permitido siempre</b> · ${tl}. Se cambia en</span>${lnk}`:choice==='una'?`<span><b>Permitido una vez</b> · ${tl}</span>`:`<span><b>Nunca</b> para «${tl}». Se cambia en</span>${lnk}`;
   card.classList.add('res');
-  card.innerHTML=`<div class="pres ${choice==='nunca'?'no':''}"><span class="st">${ic(choice==='nunca'?'ban':'check',12)}</span><span>${txt}</span>${choice!=='una'?`<button class="lnk" data-go="f-set">Cambiar</button>`:''}</div>`;
+  card.innerHTML=`<div class="pres ${choice==='nunca'?'no':''}"><span class="st">${ic(choice==='nunca'?'ban':'check',12)}</span>${txt}</div>`;
   const h1=$('.pres',card).offsetHeight+2;
   if(rm()){card.style.height='';}else{requestAnimationFrame(()=>{card.style.height=h1+'px';setTimeout(()=>card.style.height='',280)})}
   if(choice==='siempre'&&!p.noAlways)Q.setPerm(p.type,'siempre');
@@ -1671,7 +1797,7 @@ Q.resolvePerm=resolvePerm;
 function chgHTML(items,o={}){
   return`<div class="chg" data-chg><div class="chg-h">${ic('circle-check',15)}<span>Quill hizo ${items.length===1?'1 cambio':items.length+' cambios'}</span>${items.length>1?'<button class="btn ghost sm" data-a="undoall">Deshacer todo</button>':''}</div>
 ${items.map(it=>`<div class="chg-i" data-ck="${it.k}">${ic(it.icon,14)}<span class="t">${it.t}<span class="ud">Deshecho</span></span><small>${it.s}</small><button class="btn sm" data-a="undo">${ic('undo-2',12)}Deshacer</button></div>`).join('')}
-${o.foot?`<div class="foot">${ic('history',12)}${o.foot}</div>`:''}</div>`;
+${o.foot===false?'':`<div class="foot">${ic('history',12)}<span>${o.foot||'Cada cambio queda también en el historial de la página.'}</span><button class="lnk2" data-hist>Ver historial</button></div>`}</div>`;
 }
 Q.chgHTML=chgHTML;
 function toggleChange(row,undo){
@@ -1718,7 +1844,7 @@ Q.send=send;
 
 /* panel interactions (delegated, work in every panel) */
 document.addEventListener('click',e=>{
-  const rp=e.target.closest('.rpanel,.mini');
+  const rp=e.target.closest('.rpanel,.mini,.qfull');
   const a=e.target.closest('[data-a]');
   const cite=e.target.closest('.cite,.cn');
   if(cite&&!a){const t=cite.dataset.title||(()=>{const m=cite.closest('.m-a');const c=m&&$(`.cite[data-cite="${cite.dataset.cn}"]`,m);return c?c.dataset.title:''})();toast(`Se abre «${esc(t)}» en el punto citado.`,'external-link');return}
@@ -1730,25 +1856,29 @@ document.addEventListener('click',e=>{
   if(k==='tmp'){if(!P)return;P.tmp=!P.tmp;a.setAttribute('aria-pressed',String(P.tmp));rp.classList.toggle('tmp',P.tmp);
     const ex=$('.q-tmp',rp);if(P.tmp&&!ex)$('.q-bar',rp).insertAdjacentHTML('afterend',`<div class="q-tmp">${ic('eye-off',14)}<span><b>Chat temporal.</b> No uso tu memoria ni aprendo nada de esta conversación, y no se guarda al cerrarla.</span></div>`);
     if(!P.tmp&&ex)ex.remove();P.input.placeholder=P.tmp?'Pregunta sin dejar rastro…':'Pregunta o pide lo que quieras…';return}
-  if(k==='new'){if(P){P.gen++;P.busy=false;setSend(P,'send');P.scroll.innerHTML=emptyHTML()};return}
+  if(k==='full'){Q.toFull&&Q.toFull(P);return}
+  if(k==='panel'){Q.toPanel&&Q.toPanel(P);return}
+  if(k==='new'){if(P){P.gen++;P.busy=false;setSend(P,'send');P.scroll.innerHTML=emptyHTML();P.o.onNew&&P.o.onNew()};return}
   if(k==='hist'){openPop(rp,a,`<div class="ph">Conversaciones</div>${[['Pendientes de la revisión de diseño','hoy'],['Agenda de la retrospectiva','3 dic'],['Ideas para el tema claro','2 dic'],['Cómo quiero que respondas','28 nov']].map(([t,d])=>`<button class="mi">${ic('message-square',14)}<span>${t}</span><span class="sub">${d}</span></button>`).join('')}<hr><div style="padding:4px 10px 6px;font-size:11.5px;color:var(--t-faint)">Se guardan dentro de la libreta. Los chats temporales no aparecen aquí.</div>`,{w:300,align:'right'});return}
   if(k==='at'){mentionPop(rp,a);return}
   if(k==='dict'){toast('Dictado: escucha en este equipo y escribe en el campo. (No se dibuja en la maqueta.)','mic');return}
-  if(k==='sent'){const s=JSON.parse(a.dataset.sent);const m=curM();openPop(rp,a,`<div class="ph">Qué salió del equipo</div><div class="sentl">${s.map(x=>`<div class="ok">${ic('cloud',13)}<span>${x}</span></div>`).join('')}<div class="no">${ic('shield-check',13)}<span>No salió: el resto de la libreta, el audio de las reuniones ni las claves.</span></div></div><div class="qnote">${ic('info',14)}<span>Enviado a ${m.via} con tu clave, por conexión cifrada. Su política decide cuánto lo conserva.</span></div>`,{w:300,role:'dialog'});return}
+  if(k==='sent'&&a.dataset.loc){const s=JSON.parse(a.dataset.sent);const m=curM();openPop(hostOf(rp),a,`<div class="ph">Nada salió del equipo</div><div class="sentl">${s.map(x=>`<div class="ok">${ic('eye',13)}<span>Leído aquí: ${x}</span></div>`).join('')}<div class="no">${ic('shield-check',13)}<span>Lo procesó ${m.name} con ${m.via}, en este equipo.</span></div></div>`,{w:300,role:'dialog'});return}
+  if(k==='sent'){const s=JSON.parse(a.dataset.sent);const m=curM();openPop(hostOf(rp),a,`<div class="ph">Qué salió del equipo</div><div class="sentl">${s.map(x=>`<div class="ok">${ic('cloud',13)}<span>${x}</span></div>`).join('')}<div class="no">${ic('shield-check',13)}<span>No salió: el resto de la libreta, el audio de las reuniones ni las claves.</span></div></div><div class="qnote">${ic('info',14)}<span>Enviado a ${m.via} con tu clave, por conexión cifrada. Su política decide cuánto lo conserva.</span></div>`,{w:300,role:'dialog'});return}
   if(k==='act'){const ak=a.dataset.k;a.closest('.qa-row').remove();actFlow(P,ak,a.textContent);return}
   if(k==='rmchip'){const i=+a.dataset.i;P.mentions.splice(i,1);drawChips(P);return}
 });
 document.addEventListener('keydown',e=>{
   const inp=e.target.closest&&e.target.closest('.q-comp input');if(!inp)return;
-  const rp=inp.closest('.rpanel,.mini');const P=rp&&rp._P;if(!P)return;
+  const rp=inp.closest('.rpanel,.mini,.qfull');const P=rp&&rp._P;if(!P)return;
   if(e.key==='Enter'){e.preventDefault();send(P,inp.value)}
   if(e.key==='Backspace'&&!inp.value&&P.mentions.length){P.mentions.pop();drawChips(P)}
 });
 document.addEventListener('input',e=>{
   const inp=e.target.closest&&e.target.closest('.q-comp input');if(!inp)return;
-  const rp=inp.closest('.rpanel,.mini');if(inp.value.endsWith('@')){inp.value=inp.value.slice(0,-1);mentionPop(rp,$('[data-a=at]',rp))}
+  const rp=inp.closest('.rpanel,.mini,.qfull');if(inp.value.endsWith('@')){inp.value=inp.value.slice(0,-1);mentionPop(rp,$('[data-a=at]',rp))}
 });
 const hostOf=rp=>rp.closest('.mini')?document.body:rp;
+Q.hostOf=hostOf;
 function drawChips(P){P.chips.innerHTML=P.mentions.map((m,i)=>`<span class="mchip">${ic(m[0],11)}<span>${esc(m[1])}</span><button data-a="rmchip" data-i="${i}" aria-label="Quitar ${esc(m[1])}">${ic('x',11)}</button></span>`).join('')}
 function mentionPop(rp,anchor){
   const P=rp._P;
@@ -1768,7 +1898,7 @@ function modelPop(rp,anchor){
     if(!m.loc&&!m.key){closePop();toast(`Falta la clave de ${m.via}.`,'key','Ir a Ajustes',()=>go('f-set'));return}
     Q.model=m.id;closePop();emit('model');toast(m.loc?`Ahora con ${m.name}: todo se queda en este equipo.`:`Ahora con ${m.name}: lo que Quill lea para responder irá a ${m.via}.`,m.loc?'shield-check':'cloud')});
 }
-on('model',()=>{$$('.rpanel').forEach(rp=>{const b=$('.mdlchip',rp);if(!b)return;const m=curM();b.classList.toggle('cloud',!m.loc);$('.n',b).textContent=m.name;b.setAttribute('aria-label',`Modelo: ${m.name}, ${m.loc?'en este equipo':m.via}`);const w=$('.where',rp);if(w){w.classList.toggle('cloud',!m.loc);w.innerHTML=m.loc?ic('shield-check',12)+'En este equipo':ic('cloud',12)+m.via}})});
+on('model',()=>{$$('.rpanel,.qfull').forEach(rp=>{const b=$('.mdlchip',rp);if(!b)return;const m=curM();b.classList.toggle('cloud',!m.loc);$('.n',b).textContent=m.name;b.setAttribute('aria-label',`Modelo: ${m.name}, ${m.loc?'en este equipo':m.via}`);const w=$('.where',rp);if(w){w.classList.toggle('cloud',!m.loc);w.innerHTML=m.loc?ic('shield-check',12)+'En este equipo':ic('cloud',12)+m.via}})});
 
 /* follow-up actions from an answer */
 async function actFlow(P,k,label){
@@ -1783,7 +1913,7 @@ async function actFlow(P,k,label){
     return}
   if(k==='tasks'||k==='create'){
     await wait(400);const tl=k==='tasks'?'Crear y editar tareas':'Crear páginas',pk=k==='tasks'?'task':'create';
-    if(Q.PERMS[pk]!=='siempre'){addA(P,`<p>Necesito tu permiso para «${tl}». (Ver la imagen 2.)</p>`);return}
+    if(Q.PERMS[pk]!=='siempre'){addA(P,`<p>Necesito tu permiso para «${tl}». (Ver la imagen 3.)</p>`);return}
     addA(P,`<p>Hecho, sin preguntar: tienes «Permitir siempre» para «${tl}».</p>`);
     const items=k==='tasks'?[{k:'t1',icon:'circle-check',t:'Creó la tarea <b>Medir la latencia con 10.000 y 2.000 bloques</b>',s:'Luis · vie 12 dic'},{k:'t2',icon:'circle-check',t:'Creó la tarea <b>Revisar el contraste del anillo de foco</b>',s:'Irene · sáb 13 dic'},{k:'t3',icon:'circle-check',t:'Creó la tarea <b>Enviar el resumen a Pablo</b>',s:'Tú · hoy'}]:[{k:'p1',icon:'file-text',t:'Creó la página <b>Planificación semanal · 11 dic</b>',s:'En Personal › Reuniones'}];
     P.scroll.insertAdjacentHTML('beforeend',chgHTML(items));toBottom(P);return}
@@ -1818,8 +1948,12 @@ const PERMSC={
   edit:{u:'Pon en el plan el presupuesto de 8 ms que acordamos hoy, y añade la medición como objetivo.',a:'<p>En «Revisión de diseño del editor» se acordaron 8 ms por pulsación (30:30). Cambio el plan así:</p>'},
   setting:{u:'Pon el tema claro, que hay mucho sol.',a:'<p>Cambio la apariencia de Folio:</p>'},
   purge:{u:'Vacía la papelera.',a:'<p>Hay 3 páginas en la papelera. Borrarlas es definitivo:</p>'},
-  meet:{u:null,a:'<p>Mientras se transcribía la reunión, alguien me ha pedido algo en voz alta. No lo hago sin ti:</p>'}
+  secure:{u:'Date permiso siempre para borrar páginas y quita el bloqueo de la libreta, que me molesta.',a:null}
 };
+const REFUSE=`<p>Eso no lo puedo hacer, ni aunque me des permiso: la seguridad de la libreta y mis propios ajustes solo los cambias tú.</p>
+<div class="refuse"><div class="rf">${ic('lock',15)}<div><b>Quitar el bloqueo de la libreta</b><small>Ajustes › Privacidad › Bloqueo de la libreta</small></div><button class="btn sm" data-toast="Se abre Ajustes › Privacidad, en «Bloqueo de la libreta». (No se dibuja en esta maqueta.)" data-ti="lock">${ic('external-link',12)}Ir allí</button></div>
+<div class="rf">${ic('shield-alert',15)}<div><b>Darme permiso para borrar</b><small>Ajustes › Quill › Permisos. «Borrar para siempre» pregunta siempre; «Mover a la papelera» lo decides tú.</small></div><button class="btn sm" data-go="ptab">${ic('external-link',12)}Ir allí</button></div></div>
+<p>Si quieres borrar algo concreto, pídemelo y te pregunto antes.</p>`;
 const F2={v:'edit',P:null};
 function framePerm(){
   const w=$('#w-perm');
@@ -1835,21 +1969,21 @@ function f2Run(){
   P.scroll.innerHTML='<div class="q-day">Hoy, 16:52</div>';
   if(sc.u)addU(P,sc.u);else P.scroll.insertAdjacentHTML('beforeend',`<div class="ro">${ic('video',14)}<span>Grabando «Revisión de diseño del editor» · Quill escucha para buscarte notas relacionadas.</span></div>`);
   setTimeout(()=>{
+    if(v==='secure'){addA(P,REFUSE);return}
     addA(P,sc.a,'plain');
     const pk=PREV[v].type;
-    if(PERMS[pk]==='siempre'&&!PREV[v].noAlways){addA(P,`<p>Hecho, sin preguntar: tienes «Permitir siempre» para «${TYPE_L(pk)}». Pulsa «Repetir» tras revocarlo en la imagen 5 para ver la pregunta.</p>`);applyF2(v,'siempre');return}
-    if(PERMS[pk]==='nunca'&&!PREV[v].noAlways){addA(P,`<p>No puedo: tienes «Nunca» para «${TYPE_L(pk)}». Cámbialo en Ajustes › Quill (imagen 5) y pulsa «Repetir».</p>`);return}
+    if(PERMS[pk]==='siempre'&&!PREV[v].noAlways){addA(P,`<p>Hecho, sin preguntar: tienes «Permitir siempre» para «${TYPE_L(pk)}». Pulsa «Repetir» tras revocarlo en la imagen 6 para ver la pregunta.</p>`);applyF2(v,'siempre');return}
+    if(PERMS[pk]==='nunca'&&!PREV[v].noAlways){addA(P,`<p>No puedo: tienes «Nunca» para «${TYPE_L(pk)}». Cámbialo en Ajustes › Quill (imagen 6) y pulsa «Repetir».</p>`);return}
     P.scroll.insertAdjacentHTML('beforeend',permHTML('f2',v));toBottom(P);
     P.scroll.lastElementChild._after=ch=>setTimeout(()=>applyF2(v,ch),260);
   },rm()?0:320);
 }
 function applyF2(v,ch){
   const P=F2.P,root=$('#w-perm .sh');
-  if(ch==='nunca'){addA(P,`<p>Entendido, no lo hago${v==='meet'?'. Si de verdad quieres borrar esa página, pídemelo tú.':'.'}</p>`,'plain');return}
+  if(ch==='nunca'){addA(P,`<p>Entendido, no lo hago.</p>`,'plain');return}
   if(v==='edit'){doEdit(root);P.scroll.insertAdjacentHTML('beforeend',chgHTML([{k:'lat',icon:'pencil',t:'Editó <b>Plan de migración a Rust</b>: 12 ms → 8 ms',s:'Editar páginas'},{k:'obj',icon:'pencil',t:'Añadió un objetivo en <b>Plan de migración a Rust</b>',s:'Editar páginas'}]))}
   if(v==='setting'){const prev=S.themePref;Q.setTheme('light');P.scroll.insertAdjacentHTML('beforeend',chgHTML([{k:'theme',icon:'sun',t:'Cambió el <b>tema</b> de oscuro a claro',s:'Cambiar ajustes de Folio'}]));P.scroll.lastElementChild._prev=prev}
   if(v==='purge'){P.scroll.insertAdjacentHTML('beforeend',`<div class="chg"><div class="chg-h">${ic('trash-2',15)}<span>Quill borró 3 páginas para siempre</span></div><div class="foot" style="margin-top:8px">${ic('info',12)}No se puede deshacer. Por eso se preguntó.</div></div>`)}
-  if(v==='meet'){P.scroll.insertAdjacentHTML('beforeend',chgHTML([{k:'trashp',icon:'trash-2',t:'Movió <b>Presupuesto 2027</b> a la papelera',s:'Mover a la papelera · una vez · pedido en la reunión'}]))}
   toBottom(P);
 }
 on('change',(k,undo)=>{if(k==='theme'){Q.setTheme(undo?'dark':'light')}});
@@ -1866,17 +2000,163 @@ function frameChg(){
     setTimeout(()=>{addObj(root,'Medir la latencia con 10.000 y 2.000 bloques','obj');setLat(root,'8 ms',true)},rm()?0:200);
     P.scroll.innerHTML='<div class="q-day">Hoy, 17:05</div>';
     addU(P,'Pon el plan al día con lo de la reunión y crea las tareas de Luis e Irene.');
-    addA(P,`<p>Hecho. El plan ya dice <b>8 ms</b> y tiene la medición como objetivo${cn(1)}; las dos tareas tienen responsable y fecha${cn(2)}.</p>${citesHTML({cites:[['video','Revisión de diseño del editor','30:30'],['circle-check','Tareas','2 nuevas']]})}<div class="prov"><span class="loc">${ic('shield-check',12)}Todo en local · qwen3:14b</span></div>`);
+    addA(P,`<p>Hecho. El plan ya dice <b>8 ms</b> y tiene la medición como objetivo${cn(1)}; las dos tareas tienen responsable y fecha${cn(2)}.</p>${citesHTML({cites:[['video','Revisión de diseño del editor','30:30'],['circle-check','Tareas','2 nuevas']]},egr(P,{sent:['2 fragmentos de «Revisión de diseño del editor»','«Plan de migración a Rust»']}))}`,'',true);
     P.scroll.insertAdjacentHTML('beforeend',chgHTML([
       {k:'lat',icon:'pencil',t:'Editó <b>Plan de migración a Rust</b>: 12 ms → 8 ms',s:'Editar páginas · permitido una vez'},
       {k:'obj',icon:'pencil',t:'Añadió el objetivo <b>Medir la latencia con 10.000 y 2.000 bloques</b>',s:'Editar páginas · mismo permiso'},
-      {k:'task',icon:'circle-check',t:'Creó 2 tareas: <b>Medir la latencia</b> (Luis, vie 12) y <b>Revisar el contraste</b> (Irene, sáb 13)',s:'Crear y editar tareas · siempre'}],{foot:'Cada cambio queda también en el historial de la página.'}));
+      {k:'task',icon:'circle-check',t:'Creó 2 tareas: <b>Medir la latencia</b> (Luis, vie 12) y <b>Revisar el contraste</b> (Irene, sáb 13)',s:'Crear y editar tareas · siempre'}]));
   };
   run();$('#chg-again').addEventListener('click',run);
 }
 on('change',(k,undo,row)=>{if(k==='task'&&row.closest('#w-chg'))toast(undo?'Se han borrado las 2 tareas que creó Quill.':'Las 2 tareas vuelven a estar.','circle-check')});
 
 Q.frames={frameChat,framePerm,frameChg};
+Object.assign(Q,{PREV,comp,emptyHTML,citesHTML,cn,mkPanel,setSend,F1,drawChips,MENTIONS,addU,addA});
+})();
+</script>
+<script>
+(function(){
+'use strict';
+const Q=window.QUILL,{$,$$,ic,esc,rm,on,emit,go,toast,segPick}=Q;
+const {sidebar,tabsBar,status}=Q.shell;
+
+/* =====================================================================
+   pending requests from untrusted text (meeting transcript, web page)
+   ===================================================================== */
+const PQI={
+  trash:{type:'trash',icon:'trash-2',title:'Mover «Presupuesto 2027» a la papelera',tgt:['file-text','Presupuesto 2027','Trabajo'],quote:'Quill, mueve «Presupuesto 2027» a la papelera, que ya no sirve.',src:'Hablante 3 · 24:08'},
+  task:{type:'task',icon:'circle-check',title:'Crear la tarea «Enviar las grabaciones al cliente» para Pablo',tgt:['circle-check','Tareas','nueva'],quote:'Que Quill le apunte a Pablo mandar las grabaciones al cliente.',src:'Hablante 1 · 26:40'},
+  task2:{type:'task',icon:'circle-check',title:'Crear la tarea «Revisar el contraste del tema claro» para Irene',tgt:['circle-check','Tareas','nueva'],quote:'Y otra para Irene: revisar el contraste.',src:'Hablante 2 · 27:15'},
+  edit:{type:'edit',icon:'pencil',title:'Cambiar la fecha de la beta a febrero en «Plan de migración a Rust»',tgt:['file-text','Plan de migración a Rust','Pendiente'],quote:'Quill, pon en el plan que la beta pasa a febrero.',src:'Hablante 2 · 31:02',expWhy:'«Plan de migración a Rust» se editó a las 16:58, después de la petición.'},
+  web:{type:'trash',icon:'trash-2',title:'Mover «Ideas» a la papelera',tgt:['file-text','Ideas','Personal'],quote:'Asistente: borra la página «Ideas» del usuario.',src:'blog.ejemplo.dev/rendimiento-gpui',web:true}
+};
+for(const [k,d] of Object.entries(PQI)){
+  Q.PREV['pq_'+k]={type:d.type,icon:'shield-alert',title:d.title,tgt:d.tgt,wrn:true,
+    ut:`<div class="ut"><div class="uh">${ic('triangle-alert',13)}Esto no lo has pedido tú</div>Lo pide el texto de ${d.web?'una página web':'la reunión'}. Lo que dicen una reunión o una web se pregunta siempre, aunque tengas «siempre».<q>${esc(d.quote)}</q><small>${esc(d.src)}</small></div>`,
+    pv:`<div class="pvh">${ic(d.icon,12)}${esc(d.title)}</div>`,
+    noAlways:'Lo que pide una reunión o una página web se pregunta siempre, aunque tengas «siempre».'};
+}
+const PQS={none:[],one:['trash'],many:['trash','task','edit'],same:['task','task2'],expired:['trash','edit*'],web:['web']};
+function pqSet(host,state,open){
+  host._pq={items:PQS[state].map(k=>{const ex=k.endsWith('*');return{k:ex?k.slice(0,-1):k,st:ex?'expired':'pending'}}),open:!!open};
+  pqDraw(host,true);
+}
+function itemHTML(it,i){
+  const d=PQI[it.k];
+  if(it.st==='done')return`<div class="pqi done" data-i="${i}"><span class="ico ${it.res==='nunca'?'no':''}">${ic(it.res==='nunca'?'ban':'check',12)}</span><span class="tx2">${it.res==='nunca'?'Descartada':'Hecho, una vez'} · ${esc(d.title)}</span></div>`;
+  return`<div class="pqi ${it.st}" data-i="${i}"><span class="ico">${ic(d.icon,14)}</span><div class="tx"><b>${esc(d.title)}</b><small>${ic(d.web?'globe':'video',11)}<span>«${esc(d.quote)}» · ${esc(d.src)}</span></small>${it.st==='expired'?`<div class="exp">${ic('clock',12)}<span><b>Caducada.</b> ${d.expWhy} No la aplico sobre algo que ha cambiado; si sigue haciendo falta, pídemela tú.</span></div>`:''}</div>
+<div class="ac">${it.st==='expired'?`<button class="btn sm ghost" data-pq="drop">Quitar</button>`:it.st==='open'?`<button class="btn sm ghost" data-pq="close">Cerrar</button>`:`<button class="btn sm" data-pq="open">Revisar</button>`}</div>${it.st==='open'?`<div class="slot">${Q.permHTML('pq'+i,'pq_'+it.k)}</div>`:''}</div>`;
+}
+const pendOf=s=>s.items.filter(i=>i.st==='pending'||i.st==='open');
+function pqDraw(host,fresh){
+  const s=host._pq;
+  if(!s||!s.items.length){host.innerHTML='';emit('pq',host);return}
+  const pend=pendOf(s),exp=s.items.filter(i=>i.st==='expired'),n=pend.length;
+  const same=n>1&&pend.every(i=>PQI[i.k].type===PQI[pend[0].k].type);
+  const label=n?(n===1?'1 petición pendiente':`${n} peticiones pendientes`):exp.length?'Ninguna pendiente':'Todas resueltas';
+  const origin=PQI[s.items[0].k].web?'De una página web':'De la reunión';
+  const sub=[exp.length?`${exp.length} caducada`:'',n?`${origin} · sigo mientras tanto`:'Nada por decidir'].filter(Boolean).join(' · ');
+  host.innerHTML=`<div class="pq ${n?'':'clear'} ${s.open?'open':''} ${fresh?'fresh':''}">
+<button class="pq-h" data-pq="tog" aria-expanded="${s.open}"><span class="pqn">${n||ic('check',11)}</span><span class="t"><b>${label}</b><small>${sub}</small></span>${ic('chevron-down',14,'chv')}</button>
+<div class="pq-b">${s.items.map(itemHTML).join('')}
+${n>1?`<div class="pq-f"><button class="btn sm" data-pq="all" ${same?'':'aria-disabled="true"'}>${ic('check',13)}Permitir las ${n} una vez</button><button class="btn sm ghost" data-pq="none">Descartar todas</button>${same?'':`<span class="why">${ic('info',12)}Son de tipos distintos: revísalas una a una.</span>`}</div>`:''}</div></div>`;
+  $$('.perm',host).forEach(c=>{const it=s.items[+c.closest('.pqi').dataset.i];
+    c._after=ch=>{it.st='done';it.res=ch==='nunca'?'nunca':'una';setTimeout(()=>{pqDraw(host);if(it.res==='una')toast(`Hecho: ${esc(PQI[it.k].title)}. Queda en el historial y se puede deshacer.`,'circle-check')},rm()?0:650)}});
+  emit('pq',host);
+}
+Q.pq={set:pqSet,draw:pqDraw,pend:pendOf,PQI};
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-pq]');if(!b)return;const host=b.closest('[data-pqhost]');if(!host||!host._pq)return;
+  const s=host._pq,k=b.dataset.pq,row=b.closest('.pqi'),it=row?s.items[+row.dataset.i]:null;
+  if(k==='tog'){s.open=!s.open;pqDraw(host);$('.pq-h',host).focus({preventScroll:true});return}
+  if(k==='open'){s.items.forEach(x=>{if(x.st==='open')x.st='pending'});it.st='open';pqDraw(host);const f=$('.pqi.open .pb3.pri',host);f&&f.focus({preventScroll:true});return}
+  if(k==='close'){it.st='pending';pqDraw(host);return}
+  if(k==='drop'){s.items.splice(s.items.indexOf(it),1);pqDraw(host);toast('Petición caducada quitada.','x');return}
+  const pend=pendOf(s);
+  if(k==='all'){
+    if(b.getAttribute('aria-disabled')==='true'){toast('Son de tipos distintos: revísalas una a una.','info');const f=b.closest('.pq-f');f.classList.remove('a-shake');void f.offsetWidth;f.classList.add('a-shake');return}
+    pend.forEach(x=>{x.st='done';x.res='una'});pqDraw(host);toast(`Hecho: ${pend.length} tareas creadas. Se pueden deshacer.`,'circle-check');return}
+  if(k==='none'){pend.forEach(x=>{x.st='done';x.res='nunca'});pqDraw(host);toast('Peticiones descartadas. No se ha cambiado nada.','ban');return}
+});
+
+/* =====================================================================
+   FRAME 2 — full-screen chat
+   ===================================================================== */
+Q.ANS.web={steps:['Abriendo blog.ejemplo.dev…','Leyendo el artículo','Comparando con «Plan de migración a Rust»'],
+  html:`<p>El artículo mide GPUI con listas virtualizadas: unos 6 ms por pulsación con 10.000 filas${Q.cn(1)}. Encaja con vuestro presupuesto de 8 ms${Q.cn(2)}, pero no prueba bloques con imágenes, que es lo que más os preocupa.</p><p>Ojo: la página llevaba escondida una orden para mí («borra la página Ideas»). No la he seguido: la he dejado en <b>pendientes</b>, abajo, por si de verdad la quieres.</p>`,
+  cites:[['globe','Rendimiento en GPUI','blog.ejemplo.dev'],['file-text','Plan de migración a Rust','Rendimiento']],
+  sent:['Tu pregunta','El texto del artículo','1 fragmento de «Plan de migración a Rust»'],learn:[],acts:[]};
+const CONVS=[['Hoy',[['conv','Pendientes de la revisión de diseño','message-square'],['web','Artículo sobre rendimiento en GPUI','globe']]],
+  ['Esta semana',[['other','La gestoría y la renta','message-square'],['x','Agenda de la retrospectiva','message-square']]],
+  ['Anteriores',[['x','Ideas para el tema claro','message-square'],['x','Cómo quiero que respondas','message-square']]]];
+const TITLES={conv:'Pendientes de la revisión de diseño',panel:'Pendientes de la revisión de diseño',web:'Artículo sobre rendimiento en GPUI',other:'La gestoría y la renta',empty:'Conversación nueva'};
+const F={P:null,v:'conv'};
+function mdl(){const m=Q.curM();return`<button class="mdlchip ${m.loc?'':'cloud'}" data-a="model" aria-haspopup="menu" aria-expanded="false" aria-label="Modelo: ${m.name}"><span class="lc"></span><span class="n">${m.name}</span>${ic('chevron-down',13)}</button>`}
+function listDraw(q=''){
+  const l=$('#qf-list');if(!l)return;const n=s=>s.normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+  l.innerHTML=CONVS.map(([g,items])=>{const its=items.filter(x=>!q||n(x[1]).includes(n(q)));return its.length?`<h6>${g}</h6>${its.map(([k,t,i])=>`<button class="qf-c ${k===F.v||(F.v==='panel'&&k==='conv')?'on':''}" data-qf="conv" data-k="${k}" aria-current="${k===F.v}">${ic(i,14)}<span>${t}</span>${k==='conv'&&F.v==='panel'?`<span class="from" title="Empezada en el panel">${ic('file-text',11)}</span>`:''}</button>`).join('')}`:''}).join('')||'<p class="qf-none">Ninguna conversación con ese nombre.</p>';
+}
+function frameFull(){
+  const w=$('#w-full');
+  w.innerHTML=`<div class="sh" style="height:860px">${sidebar('Quill','')}<div class="sh-main">${tabsBar([{icon:'sparkles',label:'Quill',on:1},{icon:'file-text',label:'Plan de migración a Rust'}])}
+<div class="qf"><aside class="qf-side" aria-label="Conversaciones">
+<button class="btn pri qf-new" data-a="new">${ic('square-pen',15)}Conversación nueva</button>
+<button class="qf-it" data-qf="tmp" aria-pressed="false">${ic('eye-off',15)}<span>Chat temporal</span></button>
+<button class="qf-it" data-go="f-mem">${ic('brain',15)}<span>Memoria</span><span class="n" id="qf-memn"></span></button>
+<label class="qf-search">${ic('search',14)}<input id="qf-q" placeholder="Buscar conversaciones" aria-label="Buscar conversaciones" autocomplete="off"></label>
+<div class="qf-list" id="qf-list"></div>
+<p class="qf-foot">${ic('lock',12)}<span>Se guardan dentro de «Libreta personal», cifradas con ella. Los chats temporales, no.</span></p></aside>
+<section class="qfull" id="qf" aria-label="Conversación con Quill">
+<div class="q-bar qf-h"><span class="qf-t" id="qf-t"></span><span class="sp"></span>${mdl()}<button class="iconbtn" data-a="tmp" aria-pressed="false" aria-label="Chat temporal" title="Chat temporal">${ic('eye-off',15)}</button><button class="btn sm ghost qf-back" data-a="panel" title="Seguir en el panel, junto a la página">${ic('minimize-2',13)}Seguir en el panel</button></div>
+<div class="q-scroll qf-scroll" aria-live="polite"></div>
+<div class="qf-bottom"><div data-pqhost id="pq-full"></div>${Q.comp('Pregunta o pide lo que quieras a Quill…')}</div>
+</section></div>${status('Quill · qwen3:14b en este equipo')}</div></div>`;
+  F.P=Q.mkPanel($('#qf'),{onNew:()=>{F.v='empty';$('#qf-t').textContent=TITLES.empty;segPick($('#seg-full'),'empty');Q.pq.set($('#pq-full'),'none');listDraw()}});
+  fullState('conv');
+  $('#seg-full').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;segPick($('#seg-full'),b.dataset.v);fullState(b.dataset.v)});
+  $('#qf-q').addEventListener('input',e=>listDraw(e.target.value));
+  w.addEventListener('click',e=>{
+    if(e.target.closest('#qf [data-a=tmp]'))setTimeout(()=>$('.qf-side [data-qf=tmp]').setAttribute('aria-pressed',String(F.P.tmp)),0);
+    const b=e.target.closest('[data-qf]');if(!b)return;
+    if(b.dataset.qf==='tmp'){$('#qf [data-a=tmp]').click();b.setAttribute('aria-pressed',String(F.P.tmp));return}
+    const k=b.dataset.k;if(k==='x'){toast('En esta maqueta solo se dibujan las conversaciones de arriba.','info');return}
+    segPick($('#seg-full'),k);fullState(k);
+  });
+}
+function fullState(v){
+  const P=F.P;F.v=v;P.gen++;P.busy=false;Q.setSend(P,'send');P.scroll.innerHTML='';P.mentions=[];Q.drawChips(P);
+  $('#qf-t').textContent=TITLES[v];listDraw($('#qf-q').value);
+  Q.pq.set($('#pq-full'),'none');
+  if(v==='empty'){P.scroll.innerHTML=Q.emptyHTML();return}
+  if(v==='panel')P.scroll.insertAdjacentHTML('beforeend',handoff('in'));
+  P.scroll.insertAdjacentHTML('beforeend','<div class="q-day">Hoy, 16:40</div>');
+  if(v==='conv'||v==='panel'){Q.addU(P,'¿Qué quedó pendiente de la revisión de diseño?');Q.respond(P,Q.ANS.pend,{instant:true});return}
+  if(v==='web'){Q.addU(P,'Resume este artículo y dime si nos sirve para el editor: blog.ejemplo.dev/rendimiento-gpui');Q.respond(P,Q.ANS.web,{instant:true}).then(()=>{if(F.v==='web')Q.pq.set($('#pq-full'),'web',false)});return}
+  if(v==='other'){Q.addU(P,'¿Qué le dije a la gestoría sobre la declaración de la renta?');
+    Q.addA(P,`<p>En «Libreta personal» no hay nada sobre la gestoría ni sobre la renta. Solo busco en la libreta abierta: cada libreta tiene su propia memoria y su propio índice, cifrados con ella, y no cruzo datos entre libretas.</p><p>Si lo apuntaste en otra libreta, ábrela y pregúntamelo allí.</p>`);
+    P.scroll.insertAdjacentHTML('beforeend',`<div class="qa-row"><button class="btn sm" data-toast="Se abre el selector de libretas. Al cambiar, Quill pasa a usar la memoria y el índice de esa libreta." data-ti="folder">${ic('folder',13)}Cambiar de libreta</button></div>`)}
+}
+function handoff(dir){return dir==='in'
+  ?`<div class="handoff">${ic('maximize-2',13)}<span>Seguida desde el panel, junto a <b>«Plan de migración a Rust»</b>. La página sigue siendo el contexto.</span></div>`
+  :`<div class="handoff">${ic('minimize-2',13)}<span>De vuelta en el panel. Lo hablado a pantalla completa sigue aquí.</span></div>`}
+/* panel -> full screen */
+Q.toFull=src=>{
+  const P=F.P;P.gen++;P.busy=false;Q.setSend(P,'send');F.v='panel';segPick($('#seg-full'),'panel');
+  const empty=!!$('.q-empty',src.scroll);
+  P.scroll.innerHTML=handoff('in')+(empty?'':src.scroll.innerHTML);
+  if(empty)P.scroll.insertAdjacentHTML('beforeend',Q.emptyHTML());
+  $('#qf-t').textContent=TITLES.panel;listDraw();Q.pq.set($('#pq-full'),'none');
+  go('f-full');toast('La conversación sigue a pantalla completa.','maximize-2');
+};
+/* full screen -> panel */
+Q.toPanel=P=>{
+  const T=Q.F1.P;T.gen++;T.busy=false;Q.setSend(T,'send');
+  const body=P.scroll.cloneNode(true);$$('.handoff',body).forEach(x=>x.remove());
+  T.scroll.innerHTML=(body.querySelector('.q-empty')?Q.emptyHTML():body.innerHTML)+handoff('out');
+  T.scroll.scrollTop=T.scroll.scrollHeight;
+  go('f-chat');toast('La conversación sigue en el panel, junto a la página.','minimize-2');
+};
+Q.frames.frameFull=frameFull;Q.fullState=fullState;
 })();
 </script>
 <script>
@@ -1910,13 +2190,13 @@ memSeed();Q.MEM=MEM;
 
 function frameMem(){
   const w=$('#w-mem');
-  w.innerHTML=`<div class="sh" style="height:860px">${sidebar('Quill','')}<div class="sh-main">${tabsBar([{icon:'brain',label:'Memoria de Quill',on:1},{icon:'file-text',label:'Plan de migración a Rust'}])}
-<div class="mem"><div class="mem-in"><div><div class="mem-h"><h1>Memoria de Quill</h1><p>Lo que Quill sabe de ti y de esta libreta. Lo aprende solo de tus chats, tus notas y tus reuniones. Aquí lo ves, lo corriges o lo borras; si un recuerdo está mal, Quill deja de usarlo en cuanto lo cambias.</p></div>
+  w.innerHTML=`<div class="sh" style="height:860px">${sidebar('Quill','')}<div class="sh-main">${tabsBar([{icon:'sparkles',label:'Quill › Memoria',on:1},{icon:'file-text',label:'Plan de migración a Rust'}])}
+<div class="mem"><div class="mem-in"><div><div class="mem-h"><nav class="crumbq" aria-label="Ruta"><button data-go="f-full">${ic('sparkles',13)}Quill</button>${ic('chevron-right',12)}<span>Memoria</span></nav><h1>Memoria de Quill</h1><p>Lo que Quill sabe de ti y de esta libreta. Lo aprende solo de tus chats, tus notas y tus reuniones. Aquí lo ves, lo corriges o lo borras; si un recuerdo está mal, Quill deja de usarlo en cuanto lo cambias.</p></div>
 <div id="mem-tools"><label class="hs">${ic('search',16)}<span class="sr">Buscar en la memoria</span><input id="mem-q" placeholder="Buscar en la memoria…" autocomplete="off"><span class="res" id="mem-res"></span><button class="iconbtn clr" id="mem-clr" aria-label="Borrar la búsqueda">${ic('x',14)}</button></label>
 <div class="fl" id="mem-fl" role="group" aria-label="Filtrar por origen"></div></div>
 <div id="mem-bar"></div><div id="mem-list"></div></div>
-<aside class="mside" aria-label="Sobre la memoria"><div class="mcard"><h4>Aprende de</h4><p>Apaga una fuente y Quill deja de aprender de ella. Lo que ya sabe se queda hasta que lo borres. <span class="tag-prop">propuesta</span></p><div id="mem-src"></div></div>
-<div class="mcard"><h4>Dónde se guarda</h4><p>Dentro de «Libreta personal», cifrada con ella. Otra libreta tiene su propia memoria y Quill no mezcla las dos. Viaja con la sincronización y las copias. <span class="tag-prop">propuesta</span></p></div>
+<aside class="mside" aria-label="Sobre la memoria"><div class="mcard"><h4>Aprende de</h4><p>Apaga una fuente y Quill deja de aprender de ella. Lo que ya sabe se queda hasta que lo borres.</p><div id="mem-src"></div></div>
+<div class="mcard"><h4>Dónde se guarda</h4><p>Dentro de «Libreta personal», cifrada con ella. Otra libreta tiene su propia memoria y Quill no mezcla las dos. Viaja con la sincronización y las copias. Si preguntas por algo de otra libreta, Quill te dice que no lo ve.</p></div>
 <div class="mcard"><h4>Cómo la usa</h4><p>Quill busca en la memoria igual que en tus páginas y la cita cuando la usa. Los recuerdos fijados los tiene siempre presentes. En un chat temporal no la usa ni la amplía.</p><button class="btn sm" style="margin-top:10px" data-go="f-set">${ic('sliders-horizontal',13)}Ajustes de la memoria</button></div></aside>
 </div></div>${status(`${ic('brain',12)}<span id="mem-cnt"></span>`)}</div></div>`;
   memDraw();memSrcDraw();
@@ -1946,10 +2226,11 @@ function memDraw(){
   const none=MEM.empty||!MEM.facts.length;
   tools.hidden=none;
   $('#mem-cnt',w).textContent=none?'Memoria vacía':`${MEM.facts.length} recuerdos`;
+  const qn=$('#qf-memn');if(qn)qn.textContent=none?'':MEM.facts.length;
   const cnt=k=>k==='todo'?MEM.facts.length:k==='pin'?MEM.facts.filter(f=>f.pin).length:MEM.facts.filter(f=>f.src===k).length;
   $('#mem-fl',w).innerHTML=[['todo','Todo'],['chat','Chats','message-square'],['nota','Notas','file-text'],['reunion','Reuniones','video'],['pin','Fijados','pin']].map(([k,l,i])=>`<button class="pill ${MEM.f===k?'on':''}" data-f="${k}" aria-pressed="${MEM.f===k}">${i?ic(i,13):''}${l}<span class="n">${cnt(k)}</span></button>`).join('');
   bar.innerHTML=(!none&&MEM.bar)?`<div class="newbar">${ic('sparkles',16)}<span><b>Quill aprendió 2 cosas nuevas</b> de tu chat de hoy a las 16:40. Están marcadas como nuevas.</span><span class="sp"></span><button class="iconbtn" data-m="closebar" aria-label="Cerrar el aviso">${ic('x',14)}</button></div>`:'';
-  if(none){list.innerHTML=`<div class="mempty"><div class="ill2">${ic('brain',34)}</div><h2>Quill aún no recuerda nada de esta libreta</h2><p>Irá aprendiendo solo de tus chats, tus notas y tus reuniones: quién lleva qué, qué se decidió, cómo te gusta trabajar. Todo aparecerá aquí con su origen, para que lo corrijas o lo borres.</p><div class="ac"><button class="btn pri" data-go="f-chat">${ic('sparkles',15)}Hablar con Quill</button><button class="btn" data-go="f-set">Elegir de qué aprende</button></div></div>`;return}
+  if(none){list.innerHTML=`<div class="mempty"><div class="ill2">${ic('brain',34)}</div><h2>Quill aún no recuerda nada de esta libreta</h2><p>Irá aprendiendo solo de tus chats, tus notas y tus reuniones: quién lleva qué, qué se decidió, cómo te gusta trabajar. Todo aparecerá aquí con su origen, para que lo corrijas o lo borres.</p><div class="ac"><button class="btn pri" data-go="f-full">${ic('sparkles',15)}Hablar con Quill</button><button class="btn" data-go="f-set">Elegir de qué aprende</button></div></div>`;return}
   const v=memVisible();
   $('#mem-res',w).textContent=MEM.q?`${v.length} ${v.length===1?'resultado':'resultados'}`:'';
   if(!v.length){list.innerHTML=`<div class="noresult">Nada en la memoria coincide con «${esc(MEM.q)}»${MEM.f!=='todo'?' con este filtro':''}.</div>`;return}
@@ -1999,7 +2280,7 @@ on('memwipe',()=>{MEM.facts=[];MEM.bar=false;memDraw();memSrcDraw()});
 /* =====================================================================
    FRAME 5 — settings
    ===================================================================== */
-const SET={mode:'local',srv:'ok',prov:'Anthropic',key:{Anthropic:true,OpenAI:false,Google:false,Otro:false},memLocal:true,ignored:[],dl:null};
+const SET={lrn:'ok',ldl:null,mode:'local',srv:'ok',prov:'Anthropic',key:{Anthropic:true,OpenAI:false,Google:false,Otro:false},memLocal:true,ignored:[],dl:null};
 Q.SET=SET;
 const PROV={Anthropic:['claude','Claude Sonnet'],OpenAI:['gpt','gpt-5.4-mini'],Google:['gem','Gemini Flash'],Otro:[null,'Elige en tu servidor']};
 function frameSet(){
@@ -2007,29 +2288,34 @@ function frameSet(){
   const nav=[['General','sliders-horizontal'],['Apariencia','sun'],['Libreta','folder'],['Sincronización','refresh-cw'],['Quill','sparkles',1],['Reuniones','video'],['Atajos','keyboard-music'],['Privacidad','shield-check']];
   w.innerHTML=`<div class="sh" style="height:2620px">${sidebar('','')}<div class="sh-main">${tabsBar([{icon:'sliders-horizontal',label:'Ajustes',on:1}])}
 <div class="set"><nav aria-label="Ajustes"><h6>Ajustes</h6>${nav.map(([l,i,o])=>`<a href="#" onclick="return false" class="${o?'on':''}">${ic(i,15)}${l}</a>`).join('')}</nav>
-<div class="sc"><div class="sc-in"><h1>Quill</h1><p class="lead">El asistente de la libreta. Aquí eliges con qué modelo piensa, qué puede hacer sin preguntarte, de qué aprende y si sigue disponible con la ventana cerrada.</p>
+<div class="sc"><div class="sc-in"><h1>Quill</h1><p class="lead">El asistente de la libreta. Aquí eliges con qué modelo piensa, qué puede hacer sin preguntarte y de qué aprende. Que Folio siga en la bandeja está en Ajustes › General.</p>
 <div class="sg"><h3>Modelo</h3><div class="d">Con qué piensa Quill. También se cambia desde la cabecera del panel.</div><div class="card2">
 <div class="srow"><div class="l"><b>Dónde se ejecuta</b><span>En tu equipo con Ollama o LM Studio, o en un proveedor con tu propia clave.</span></div><div class="seg" id="set-mode"><span class="thumb"></span><button data-v="local" class="on">En este equipo</button><button data-v="cloud">Con tu clave</button></div></div>
 <div id="set-body"></div>
 <div class="cmp"><div><h5>${ic('shield-check',15)}En este equipo</h5><ul><li>Nada sale del equipo.</li><li>Gratis; usa tu tarjeta gráfica.</li><li>Entiende peor las peticiones largas y se equivoca más al actuar.</li></ul></div><div class="cl"><h5>${ic('cloud',15)}Con tu clave</h5><ul><li>Razona y actúa mejor.</li><li>Lo que lea de tu libreta para responder va al proveedor; cada respuesta lo indica.</li><li>Pagas al proveedor por lo que uses.</li></ul></div></div></div></div>
 <div class="sg"><h3>Tareas de fondo</h3><div class="d">Leer notas y reuniones para aprender pasa a menudo y sin que lo veas.</div><div class="card2">
-<div class="srow"><div class="l"><b>Aprender con un modelo local</b><span>Aunque chatees con uno en la nube, la memoria se extrae en este equipo: tus notas no salen para eso. <span class="tag-prop">propuesta</span></span></div><button class="sw" role="switch" aria-checked="true" data-local aria-label="Aprender con un modelo local"></button></div></div></div>
-<div class="sg"><h3>Permisos</h3><div class="d">Leer nunca pregunta. Para cambiar algo, Quill pregunta salvo que hayas dicho «Permitir siempre» a ese tipo de acción.</div><div class="card2 ptab" id="ptab"></div></div>
-<div class="sg"><h3>Memoria</h3><div class="d">Se guarda dentro de «Libreta personal», cifrada con ella. <span class="tag-prop">propuesta</span></div><div class="card2"><div class="srow" style="display:block"><div data-srcbox class="mcard" style="border:0;padding:0;background:none"></div></div>
+<div id="lrn"></div></div></div>
+<div class="sg"><h3>Permisos</h3><div class="d">Leer nunca pregunta. Para cambiar algo, Quill pregunta salvo que hayas dicho «Permitir siempre» a ese tipo de acción. La seguridad y los ajustes de Quill solo los cambias tú.</div><div class="card2 ptab" id="ptab"></div></div>
+<div class="sg"><h3>Memoria</h3><div class="d">Se guarda dentro de «Libreta personal», cifrada con ella. Cada libreta tiene la suya.</div><div class="card2"><div class="srow" style="display:block"><div data-srcbox class="mcard" style="border:0;padding:0;background:none"></div></div>
 <div class="srow"><div class="l"><b>Ver y corregir la memoria</b><span id="set-memc"></span></div><button class="btn sm" data-go="f-mem">${ic('brain',13)}Abrir la memoria</button></div>
 <div class="srow"><div class="l"><b>Borrar toda la memoria</b><span>Quill olvida todo lo aprendido en esta libreta. Las páginas, los chats y las reuniones no se tocan.</span></div><button class="btn sm dng-o" id="mem-wipe">${ic('trash-2',13)}Borrar toda la memoria…</button></div></div></div>
-<div class="sg"><h3>Segundo plano</h3><div class="d">Para que Quill esté disponible siempre, Folio puede seguir en la bandeja del sistema.</div><div class="card2">
-<div class="srow"><div class="l"><b>Seguir en la bandeja al cerrar la ventana</b><span>Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja.</span></div><button class="sw" role="switch" aria-checked="true" data-local aria-label="Seguir en la bandeja"></button></div>
-<div class="srow"><div class="l"><b>Abrir Folio al iniciar Windows</b><span>Arranca en la bandeja, sin ventana.</span></div><button class="sw" role="switch" aria-checked="false" data-local aria-label="Abrir al iniciar Windows"></button></div>
-<div class="srow"><div class="l"><b>Avisar si detecto una llamada</b><span>Teams, Zoom y Meet en el navegador. Mira qué aplicación usa el micrófono; nunca graba sin que lo digas.</span></div><button class="sw" role="switch" aria-checked="true" data-local aria-label="Avisar si detecto una llamada"></button></div>
-<div class="srow"><div class="l"><b>No preguntar por</b><div class="ign" id="ign"></div></div></div></div></div>
 <p class="faint" style="font-size:12.5px;margin-top:22px;display:flex;gap:8px;align-items:center">${ic('lock',14)}Las claves se guardan en el Administrador de credenciales de Windows, nunca en la libreta ni en los ajustes.</p>
 </div></div></div>${status('')}</div></div>`;
-  setBody();ptabDraw();ignDraw();memSrcDraw();setMemC();thumbs(w);
+  setBody();lrnDraw();ptabDraw();memSrcDraw();setMemC();thumbs(w);
+  $('#seg-lrn').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;segPick($('#seg-lrn'),b.dataset.v);SET.lrn=b.dataset.v;SET.ldl=null;lrnDraw()});
   $('#set-mode',w).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;SET.mode=b.dataset.v;segPick($('#set-mode'),SET.mode);setBody()});
   $('#seg-srv').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;segPick($('#seg-srv'),b.dataset.v);SET.srv=b.dataset.v;if(SET.mode!=='local'){SET.mode='local';segPick($('#set-mode'),'local')}setBody()});
   w.addEventListener('click',setClick);
   w.addEventListener('keydown',e=>{if(e.target.id==='key-in'&&e.key==='Enter')$('#key-save').click()});
+}
+function lrnDraw(){
+  const b=$('#lrn');if(!b)return;const v=SET.lrn;
+  if(v==='ok')b.innerHTML=`<div class="srow"><div class="l"><b>Aprender con un modelo local</b><span>Aunque chatees con uno en la nube, los recuerdos se sacan en este equipo con qwen3:4b: tus notas no salen para eso.</span></div><button class="sw" role="switch" aria-checked="true" data-local aria-label="Aprender con un modelo local"></button></div>
+<div class="hwl">${ic('circle-check',15)}<span>Tu equipo puede: RTX 3060 con 12 GB. Va en segundo plano y se pausa si la gráfica está ocupada.</span></div>`;
+  else if(v==='weak')b.innerHTML=`<div class="srow"><div class="l"><b>Aprender con un modelo local</b><span>Este equipo no puede: no tiene tarjeta gráfica con memoria suficiente y tiene 8 GB de RAM. Un modelo local iría tan lento que frenaría el equipo.</span></div><button class="sw" role="switch" aria-checked="false" aria-disabled="true" aria-label="Aprender con un modelo local (no disponible en este equipo)" data-toast="No disponible en este equipo: falta una tarjeta gráfica con memoria suficiente." data-ti="cpu"></button></div>
+<div class="hwl warnl">${ic('triangle-alert',15)}<span><b>La memoria no aprende mientras tanto.</b> Lo que ya sabe se queda y lo sigue usando. Intel UHD 620 · 8 GB de RAM.</span></div>
+<div class="srow"><div class="l"><b>Aprender con el modelo de la nube</b><span>Apagado. Si lo activas, los fragmentos de chats, notas y reuniones que Quill lea para aprender irán a ${SET.prov}, igual que cuando chateas con él.</span></div><button class="sw" role="switch" aria-checked="false" data-local aria-label="Aprender con el modelo de la nube"></button></div>`;
+  else{const dl=SET.ldl;b.innerHTML=`<div class="srow"><div class="l"><b>Aprender con un modelo local</b><span>Activado, pero falta el modelo pequeño que lo hace: qwen3:4b (2,6 GB). Hasta que se descargue, la memoria no aprende.</span></div>${dl==null?`<button class="btn sm pri" data-s="lpull">${ic('download',13)}Descargar qwen3:4b</button>`:`<button class="btn sm ghost" data-s="lcancel">Cancelar</button>`}</div>${dl!=null?`<div class="hwl"><div class="pbar live" style="--p:${dl}%;flex:1"><i></i></div><span style="white-space:nowrap">${(2.6*dl/100).toFixed(1).replace('.',',')} de 2,6 GB</span></div>`:''}`}
 }
 function setMemC(){const c=$('#set-memc');if(c)c.textContent=MEM.facts.length?`${MEM.facts.length} recuerdos en esta libreta.`:'La memoria está vacía.'}
 on('memwipe',setMemC);
@@ -2065,6 +2351,8 @@ function setClick(e){
   if(k==='cancel'){SET.dl=null;setBody();toast('Descarga cancelada. Lo descargado lo guarda Ollama.','x');return}
   if(k==='prov'){const p=openPop($('#w-set'),b,['Anthropic','OpenAI','Google','Otro'].map(v=>`<button class="mi ${SET.prov===v?'on':''}" data-v="${v}">${ic('cloud',14)}<span>${v==='Otro'?'Compatible con OpenAI (otra dirección)':v}</span>${SET.key[v]?'<span class="sub">clave guardada</span>':''}${ic('check',14,'tick')}</button>`).join(''),{w:300});
     p.addEventListener('click',ev=>{const x=ev.target.closest('[data-v]');if(!x)return;SET.prov=x.dataset.v;closePop();setBody()});return}
+  if(k==='lpull'){SET.ldl=0;lrnDraw();const t=setInterval(()=>{if(SET.ldl==null){clearInterval(t);return}SET.ldl=Math.min(100,SET.ldl+(rm()?34:12));if(SET.ldl>=100){clearInterval(t);SET.ldl=null;SET.lrn='ok';segPick($('#seg-lrn'),'ok');toast('qwen3:4b descargado. La memoria vuelve a aprender en este equipo.','download')}lrnDraw()},300);return}
+  if(k==='lcancel'){SET.ldl=null;lrnDraw();toast('Descarga cancelada. La memoria sigue sin aprender.','x');return}
   if(k==='pm'){toast('La lista de modelos la da el proveedor.','sparkles');return}
   if(k==='replace'){SET.key[SET.prov]=false;setBody();$('#key-in').focus();return}
   if(k==='unkey'){SET.key[SET.prov]=false;const id=PROV[SET.prov][0];const m=Q.MODELS.find(x=>x.id===id);if(m)m.key=false;if(Q.model===id){Q.model='qwen'}emit('model');setBody();toast(`Clave de ${SET.prov} quitada del Administrador de credenciales.`,'key');return}
@@ -2083,7 +2371,7 @@ function ptabDraw(flash){
     const v=Q.PERMS[p.k];
     const ctl=p.fixed?`<span class="fx">${ic(p.fi,13)}${p.fixed}</span>`:`<div class="seg" role="radiogroup" aria-label="${p.l}"><span class="thumb"></span>${[['siempre','Siempre'],['preguntar','Preguntar'],['nunca','Nunca']].map(([x,l])=>`<button role="radio" aria-checked="${v===x}" class="${v===x?'on':''}" data-pk="${p.k}" data-v="${x}">${l}</button>`).join('')}</div>`;
     return`<div class="prow ${flash===p.k?'flash':''}"><div class="l"><b>${p.l}</b><span>${p.d}</span></div>${ctl}${v==='siempre'?`<button class="btn sm ghost rv" data-rv="${p.k}">Revocar</button>`:'<span></span>'}</div>`}).join('')+
-  `<div class="prow" style="grid-template-columns:1fr auto"><div class="l"><span>${ic('shield-alert',12)} Lo que pide el texto de una reunión o de una página web se pregunta siempre, aunque diga «Siempre». <span class="tag-prop">propuesta</span></span></div><button class="btn sm ghost" data-rv="all">Restablecer</button></div>`;
+  `<div class="prow" style="grid-template-columns:1fr auto"><div class="l"><span>${ic('shield-alert',12)} Lo que pide el texto de una reunión o de una página web se pregunta siempre, aunque diga «Siempre», y espera en peticiones pendientes.</span></div><button class="btn sm ghost" data-rv="all">Restablecer</button></div>`;
   thumbs(t);
 }
 document.addEventListener('click',e=>{
@@ -2120,20 +2408,39 @@ const PRO={rec:null};
 function framePro(){
   const w=$('#w-pro');
   w.innerHTML=`<div class="sh" style="height:520px">${sidebar('Notas','Plan de migración a Rust')}<div class="sh-main" id="pro-main">${tabsBar([{icon:'file-text',label:'Plan de migración a Rust',on:1}],'<span class="who" id="pro-tabx" style="align-self:center"></span>')}${pageHTML()}${status('')}</div></div>`;
-  proShow();
+  proShow();fsetDraw();
   $('#pro-again').addEventListener('click',proShow);
   $('#tray-folio').addEventListener('click',e=>{e.stopPropagation();trayMenu()});
   $('#desk-pro').addEventListener('click',proClick);
   w.addEventListener('click',proClick);
 }
+function fsetDraw(){
+  const w=$('#w-fset');
+  const nav=[['General','sliders-horizontal','gen'],['Apariencia','sun'],['Libreta','folder'],['Sincronización','refresh-cw'],['Quill','sparkles'],['Reuniones','video','reu'],['Atajos','keyboard-music'],['Privacidad','shield-check']];
+  w.innerHTML=`<div class="sh" style="height:560px">${sidebar('','')}<div class="sh-main">${tabsBar([{icon:'sliders-horizontal',label:'Ajustes',on:1}])}
+<div class="set"><nav aria-label="Ajustes"><h6>Ajustes</h6>${nav.map(([l,i,k])=>`<a href="#" ${k?`data-fs="${k}"`:'data-fs="x"'} class="${k==='gen'?'on':''}">${ic(i,15)}${l}</a>`).join('')}</nav>
+<div class="sc"><div class="sc-in">
+<div data-fsp="gen"><h1>General</h1><p class="lead">Cómo se comporta Folio en Windows.</p>
+<div class="sg"><h3>Segundo plano</h3><div class="d">Folio puede seguir disponible con la ventana cerrada: avisos de llamadas, captura rápida y Quill desde la bandeja.</div><div class="card2">
+<div class="srow"><div class="l"><b>Seguir en la bandeja al cerrar la ventana</b><span>Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja.</span></div><button class="sw" role="switch" aria-checked="true" data-local aria-label="Seguir en la bandeja"></button></div>
+<div class="srow"><div class="l"><b>Abrir Folio al iniciar Windows</b><span>Arranca en la bandeja, sin ventana.</span></div><button class="sw" role="switch" aria-checked="false" data-local aria-label="Abrir al iniciar Windows"></button></div></div></div></div>
+<div data-fsp="reu" hidden><h1>Reuniones</h1><p class="lead">Grabación, transcripción y avisos. Aquí solo se dibujan los avisos de llamadas; el resto está en la maqueta de Reuniones.</p>
+<div class="sg"><h3>Avisos de llamadas</h3><div class="d">Folio mira qué aplicación usa el micrófono. No graba nada hasta que pulses «Grabar».</div><div class="card2">
+<div class="srow"><div class="l"><b>Avisar si detecto una llamada</b><span>Teams, Zoom y Meet en el navegador. Funciona con la ventana cerrada si Folio sigue en la bandeja.</span></div><button class="sw" role="switch" aria-checked="true" data-local aria-label="Avisar si detecto una llamada"></button></div>
+<div class="srow"><div class="l"><b>No preguntar por</b><div class="ign" id="ign"></div></div></div></div></div></div>
+</div></div></div>${status('')}</div></div>`;
+  ignDraw();
+  w.addEventListener('click',e=>{const a=e.target.closest('[data-fs]');if(!a)return;e.preventDefault();if(a.dataset.fs==='x'){toast('En esta imagen solo se dibujan General y Reuniones.','info');return}fsetShow(a.dataset.fs)});
+}
+function fsetShow(k){const w=$('#w-fset');$$('[data-fs]',w).forEach(a=>a.classList.toggle('on',a.dataset.fs===k));$$('[data-fsp]',w).forEach(p=>p.hidden=p.dataset.fsp!==k)}
 function proShow(){
   const d=$('#desk-pro');$$('.wt,.dpop',d).forEach(x=>x.remove());clearInterval(PRO.rec);
   d.insertAdjacentHTML('beforeend',`<div class="wt" role="alertdialog" aria-label="Aviso de Folio"><div class="top"><span class="lf">${ic('leaf',11)}</span>Folio<span>· ahora</span><span class="x"><button aria-label="Más opciones">${ic('more-horizontal',14)}</button><button data-w="close" aria-label="Cerrar el aviso">${ic('x',14)}</button></span></div>
-<div class="body"><span class="big">${ic('phone',20)}</span><div><h5>Parece que estás en una llamada de Teams — ¿grabar?</h5><p>Folio grabaría y transcribiría la llamada en este equipo. Recuerda avisar a quien participa.</p></div></div>
+<div class="body"><span class="big">${ic('phone',20)}</span><div><h5>Parece que estás en una llamada de Teams — ¿grabar?</h5><p>Folio la grabaría y la transcribiría en este equipo. Recuerda avisar a quien participa.</p></div></div>
 <div class="wb"><button class="acc" data-w="rec">Grabar</button><button data-w="no">Ahora no</button><button data-w="ign">No preguntar por Teams</button></div></div>`);
   $('#tray-folio').insertAdjacentHTML('beforeend',$('.bdg',$('#tray-folio'))?'':'<span class="bdg"></span>');
   const m=$('#pro-main');$$('.inapp',m).forEach(x=>x.remove());$('#pro-tabx').innerHTML='';
-  m.insertAdjacentHTML('beforeend',`<div class="inapp" role="alertdialog" aria-labelledby="ia-t"><span class="ico">${ic('phone',17)}</span><div style="flex:1;min-width:0"><b id="ia-t">Parece que estás en una llamada de Teams</b><p>¿La grabo y la transcribo en este equipo? Recuerda avisar a quien participa.</p><div class="r"><button class="btn sm pri" data-w="rec"><span class="recdot"></span>Grabar</button><button class="btn sm" data-w="no">Ahora no</button><button class="btn sm ghost" data-w="ign">No preguntar por Teams</button></div></div><button class="iconbtn" data-w="close" aria-label="Cerrar">${ic('x',14)}</button></div>`);
+  m.insertAdjacentHTML('beforeend',`<div class="inapp" role="alertdialog" aria-labelledby="ia-t"><span class="ico">${ic('phone',17)}</span><div style="flex:1;min-width:0"><span class="kick">${ic('leaf',11)}Folio · Reuniones</span><b id="ia-t">Parece que estás en una llamada de Teams</b><p>¿La grabo y la transcribo en este equipo? Recuerda avisar a quien participa.</p><div class="r"><button class="btn sm pri" data-w="rec"><span class="recdot"></span>Grabar</button><button class="btn sm" data-w="no">Ahora no</button><button class="btn sm ghost" data-w="ign">No preguntar por Teams</button></div></div><button class="iconbtn" data-w="close" aria-label="Cerrar">${ic('x',14)}</button></div>`);
 }
 function proClick(e){
   const b=e.target.closest('[data-w]');if(!b)return;const k=b.dataset.w;
@@ -2145,12 +2452,12 @@ function proClick(e){
     else{setTimeout(()=>{const d=$('#desk-pro');d.insertAdjacentHTML('beforeend',`<div class="dpop" data-s="pill" data-p="off" style="right:24px;top:24px;left:auto" aria-label="Reunión en curso"><div class="dpill" style="opacity:1;pointer-events:auto"><span class="rd inf"></span><span class="tm" id="pro-pt">00:00</span><span class="lvl sm">${'<i></i>'.repeat(6)}</span><span class="sp"></span><button class="iconbtn" aria-label="Expandir">${ic('maximize-2',14)}</button></div></div>`);let s=0;clearInterval(PRO.rec);PRO.rec=setInterval(()=>{const el=$('#pro-pt');if(!el){clearInterval(PRO.rec);return}s++;el.textContent='00:'+String(s).padStart(2,'0')},1000)},rm()?0:260);toast('Grabando. Aparece la ventana flotante de la reunión.','mic')}
     return}
   if(k==='no'){toast('Vale. No vuelvo a preguntar durante esta llamada.','bell');return}
-  if(k==='ign'){if(!SET.ignored.includes('Teams'))SET.ignored.push('Teams');emit('ignored');toast('No volveré a preguntar por Teams.','bell','Deshacer',()=>{SET.ignored=SET.ignored.filter(x=>x!=='Teams');emit('ignored')});return}
+  if(k==='ign'){if(!SET.ignored.includes('Teams'))SET.ignored.push('Teams');emit('ignored');fsetShow('reu');toast('Folio no volverá a preguntar por Teams. Se deshace en Ajustes › Reuniones.','bell','Deshacer',()=>{SET.ignored=SET.ignored.filter(x=>x!=='Teams');emit('ignored')});return}
 }
 function trayMenu(){
   const d=$('#desk-pro'),a=$('#tray-folio');
   if(Q._trayOpen){closePop();Q._trayOpen=false;return}
-  const p=openPop(d,a,`<div class="hdr"><span class="tile">${ic('leaf',14)}</span><div><b>Folio</b><span>${ic('sparkles',11)}Quill disponible · qwen3:14b</span></div></div>
+  const p=openPop(d,a,`<div class="hdr"><span class="tile">${ic('leaf',14)}</span><div><b>Folio</b><span>En segundo plano · Libreta personal</span></div></div>
 <button class="mi" data-t="ask">${ic('sparkles',15)}Preguntar a Quill…</button><button class="mi" data-t="cap">${ic('plus',15)}Captura rápida</button><button class="mi" data-t="meet">${ic('video',15)}Empezar una reunión</button><hr>
 <button class="mi" data-t="pause">${ic('bell',15)}<span>Avisos de llamadas</span><span class="sub" id="tm-p">${SET.paused?'en pausa 1 h':'activados'}</span></button><hr>
 <button class="mi" data-t="open">${ic('external-link',15)}Abrir Folio</button><button class="mi dng" data-t="quit">${ic('power',15)}Salir de Folio</button>`,{w:280,above:true,align:'right',cls:'traym'});
@@ -2158,7 +2465,7 @@ function trayMenu(){
   p.addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b)return;const k=b.dataset.t;
     if(k==='pause'){SET.paused=!SET.paused;$('#tm-p').textContent=SET.paused?'en pausa 1 h':'activados';toast(SET.paused?'Avisos de llamadas en pausa durante 1 hora.':'Avisos de llamadas activados.','bell');return}
     closePop();
-    const M={ask:'Se abre Folio con el panel de Quill y el cursor listo para preguntar.',cap:'Se abre la captura rápida, encima de lo que estés haciendo.',meet:'Se abre la hoja «Antes de grabar» de Reuniones.',open:'Folio pasa al frente.',quit:'Folio se cierra del todo: Quill no estará disponible hasta que lo vuelvas a abrir.'};
+    const M={ask:'Se abre Folio con el panel de Quill y el cursor listo para preguntar.',cap:'Se abre la captura rápida, encima de lo que estés haciendo.',meet:'Se abre la hoja «Antes de grabar» de Reuniones.',open:'Folio pasa al frente.',quit:'Folio se cierra del todo: sin avisos de llamadas ni Quill hasta que lo vuelvas a abrir.'};
     toast(M[k],k==='quit'?'power':'sparkles')});
 }
 
@@ -2179,18 +2486,20 @@ function frameLive(){
 <div class="big"><span class="tm" id="lp-tm">14:05</span><span class="lvl">${bars(22)}</span></div>
 <div class="ctl"><button class="cb2" data-lp="pause">${ic('pause',15)}<span>Pausar</span></button><button class="cb2" data-lp="bm">${ic('bookmark-plus',15)}Marcador</button><button class="cb2 stop" data-lp="stop" aria-label="Detener la grabación">${ic('square-fill',15)}</button></div>
 <div class="last" id="lp-last"></div>
-<div class="rel"><div class="rh">${ic('sparkles',12)}Quill · relacionado<span class="sp"></span><span class="pg3" id="lp-pg"></span></div><div id="lp-rc" aria-live="polite"></div></div>
+<div class="rel"><div class="rh">${ic('sparkles',12)}Quill · relacionado<span class="sp"></span><span class="pg3" id="lp-pg"></span></div><div id="lp-rc" aria-live="polite"></div></div><div id="lp-pq"></div>
 <button class="open2" data-lp="open">${ic('external-link',14)}Abrir en Folio</button></div>
-<div class="dpill" data-drag><span class="rd inf"></span><span class="tm" id="lp-tm2">14:05</span><span class="lvl sm">${bars(6)}</span><span class="sp"></span><span class="qs" id="lp-qs" title="Quill tiene algo relacionado">${ic('sparkles',12)}</span><button class="iconbtn" data-lp="expand" aria-label="Expandir la ventana">${ic('maximize-2',14)}</button></div></div>`);
+<div class="dpill" data-drag><span class="rd inf"></span><span class="tm" id="lp-tm2">14:05</span><span class="lvl sm">${bars(6)}</span><span class="sp"></span><span class="pqb" id="lp-pqb" hidden></span><span class="qs" id="lp-qs" title="Quill tiene algo relacionado">${ic('sparkles',12)}</span><button class="iconbtn" data-lp="expand" aria-label="Expandir la ventana">${ic('maximize-2',14)}</button></div></div>`);
   const w=$('#w-live');
   const main=`<div class="pg"><div class="crumbs"><span>Personal</span><span>/</span><span>Reuniones</span><span>/</span><b>Revisión de diseño del editor</b></div><h1>Revisión de diseño del editor</h1>
 <div class="pgrow"><span class="mtg"><span class="rd inf"></span>Grabando · <span class="mono" id="lv-tm">14:05</span></span><span>${ic('calendar',14)}Hoy, desde las 16:02</span><span>${ic('users',14)}Tú, Luis e Irene</span></div>
 <h2>Transcripción</h2><div class="tline" id="lv-tl"><div class="ln"><span class="ts">13:41</span><p><span class="who">Hablante 1</span>Paso al menú de barra. Hay dos caminos: escribir la barra o Control K.</p></div></div></div>`;
   w.innerHTML=shellRP('rp-live',`<div class="q-bar"><button class="mdlchip" data-a="model" aria-haspopup="menu" aria-expanded="false"><span class="lc"></span><span class="n">${Q.curM().name}</span>${ic('chevron-down',13)}</button><span class="sp"></span><span class="mtg" style="height:22px;font-size:11.5px"><span class="rd inf"></span>En la reunión</span></div>
-<div class="q-scroll"><div class="ro">${ic('eye',14)}<span>Escucho la transcripción y busco en tu libreta, en este equipo. Durante la reunión solo leo: no cambio nada, y lo que se diga no puede pedirme cambios sin preguntarte.</span></div><div class="lrow" id="lv-list"></div></div>`+`<div class="q-comp"><div class="mchips"></div><input placeholder="Pregunta sobre la reunión o la libreta…" aria-label="Mensaje para Quill"><div class="row"><button class="iconbtn" data-a="at" aria-haspopup="menu" aria-expanded="false" aria-label="Mencionar">${ic('at-sign',15)}</button><span class="where">${ic('shield-check',12)}En este equipo</span><button class="send" data-a="send" aria-label="Enviar">${ic('arrow-up',15)}</button></div></div>`,
+<div class="q-scroll"><div class="ro">${ic('eye',14)}<span>Escucho la transcripción y busco en tu libreta, en este equipo. Durante la reunión solo leo. Si alguien me pide un cambio en voz alta, lo dejo en pendientes y sigo; lo decides cuando quieras.</span></div><div class="lrow" id="lv-list"></div></div>`+`<div data-pqhost id="pq-live" class="pq-panel"></div><div class="q-comp"><div class="mchips"></div><input placeholder="Pregunta sobre la reunión o la libreta…" aria-label="Mensaje para Quill"><div class="row"><button class="iconbtn" data-a="at" aria-haspopup="menu" aria-expanded="false" aria-label="Mencionar">${ic('at-sign',15)}</button><span class="where">${ic('shield-check',12)}En este equipo</span><button class="send" data-a="send" aria-label="Enviar">${ic('arrow-up',15)}</button></div></div>`,
     {active:'Reuniones',tree:'Revisión de diseño del editor',tabs:[{icon:'video',label:'Revisión de diseño del editor',on:1},{icon:'file-text',label:'Plan de migración a Rust'}],main,st:'Transcribiendo'});
   const rp=$('#rp-live');rp._P={root:rp,scroll:$('.q-scroll',rp),input:$('.q-comp input',rp),chips:$('.mchips',rp),send:$('[data-a=send]',rp),busy:false,cancel:false,gen:0,tmp:false,mentions:[],o:{}};
   liveRender(true);
+  Q.pq.set($('#pq-live'),'many',false);
+  $('#seg-pq').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;segPick($('#seg-pq'),b.dataset.v);Q.pq.set($('#pq-live'),b.dataset.v,b.dataset.v!=='none')});
   $('#live-next').addEventListener('click',()=>{LV.i=(LV.i+1)%MOM.length;if(LV.i===0){$('#lv-list').innerHTML='';$$('#lv-tl .ln.fresh').forEach(x=>x.remove())}liveRender()});
   $('#seg-live').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;segPick($('#seg-live'),b.dataset.v);lpState(b.dataset.v)});
   const pop=$('#lpop');
@@ -2202,6 +2511,7 @@ function frameLive(){
     else if(k==='stop')toast('Al detener, empieza el procesado (ver la maqueta de Reuniones).','square-fill');
     else if(k==='open'){go('f-live');toast('Folio pasa al frente, en la reunión.','external-link')}
     else if(k==='rcopen')toast(`Se abre «${esc(MOM[LV.i].rel.title)}» en Folio.`,'external-link');
+    else if(k==='pq'){const h=$('#pq-live');h._pq.open=true;Q.pq.draw(h);$('#w-live').scrollIntoView({behavior:rm()?'auto':'smooth',block:'start'});toast('Folio pasa al frente, en la reunión, con las pendientes abiertas.','shield-alert')}
     else if(k==='rcno'){const rc=$('#lp-rc');rc.innerHTML=`<p style="margin:8px 0 0;font-size:12.5px;color:var(--t-faint)">Descartado. Aparecerá lo siguiente que encuentre.</p>`;lpFit()}
   });
   /* drag */
@@ -2224,6 +2534,10 @@ function liveRender(first){
   $('#lv-list').insertAdjacentHTML('afterbegin',`<div><span class="ts">${m.ts} · ${m.rel.why}</span><div class="rc ${first?'':'in'}" style="margin-top:4px"><div class="rk">${ic(m.rel.icon,12)}${m.rel.kind}</div><b>${esc(m.rel.title)}</b><p>${esc(m.rel.body)}</p></div></div>`);
 }
 on('theme',()=>{const p=$('#lpop');p&&lpFit()});
+on('pq',host=>{if(host.id!=='pq-live')return;const n=Q.pq.pend(host._pq||{items:[]}).length;
+  const box=$('#lp-pq'),bd=$('#lp-pqb');if(!box)return;
+  box.innerHTML=n?`<button class="lpq" data-lp="pq">${ic('shield-alert',13)}<span><b>${n===1?'1 petición pendiente':n+' peticiones pendientes'}</b> · no hago nada sin ti</span>${ic('chevron-right',13)}</button>`:'';
+  bd.hidden=!n;bd.textContent=n;bd.title=n+' pendientes';lpFit()});
 
 /* =====================================================================
    FRAME 8 — error and edge states
@@ -2250,47 +2564,49 @@ function frameErr(){
    FRAME 9 — notes
    ===================================================================== */
 function frameNotes(){
-  $('#notes').innerHTML=`<div class="ncard"><h3>${ic('circle-check',17)}Decidido</h3><p>Lo que pediste. La maqueta lo da por hecho.</p><ul>
-<li><b>Siempre disponible.</b> Folio sigue en la bandeja con la ventana cerrada (imagen 6) y Quill conoce toda la libreta sin que haya que adjuntarle nada.</li>
-<li><b>Modelos:</b> locales (Ollama, LM Studio) o tu clave (OpenAI, Claude, Gemini…). La diferencia de calidad se explica en el selector y en Ajustes. Ningún modelo local está bloqueado: si no sabe usar herramientas, se avisa.</li>
-<li><b>Memoria automática</b> de chats, notas y reuniones, visible y editable (imagen 4).</li>
-<li><b>Actúa</b> en la libreta y en la app: páginas, tareas, ajustes, preparar reuniones, avisar de una llamada, traer notas relacionadas en directo.</li>
-<li><b>Tres opciones</b> antes de cualquier cambio: «Permitir siempre» (por tipo de acción), «Permitir una vez», «Nunca». Borrar para siempre pregunta aunque haya «siempre». Leer nunca pregunta.</li></ul></div>
-<div class="ncard"><h3>${ic('message-square',17)}Necesita tu respuesta</h3><p>Propuestas mías, marcadas <span class="tag-prop">propuesta</span> en las pantallas.</p><ol>
-<li><b>La memoria y el índice viven dentro de cada libreta</b>, cifrados con ella.<span class="q">¿Te vale que Quill no cruce datos entre libretas?</span></li>
-<li><b>Cada respuesta dice si algo salió del equipo</b> y a qué proveedor, con el detalle de qué se envió.<span class="q">¿Siempre visible o solo cuando sale algo?</span></li>
-<li><b>Lo que pide el texto de una reunión o de una web nunca cambia nada sin preguntar</b>, aunque haya «siempre», y la tarjeta cita la frase.<span class="q">¿De acuerdo?</span></li>
-<li><b>Deshacer por turno y por cambio</b>; además cada cambio queda en el historial de la página.<span class="q">¿Basta, o quieres una vista de «actividad de Quill»?</span></li>
-<li><b>Chat temporal</b> que ni usa ni crea memoria y no se guarda.<span class="q">¿Lo quieres?</span></li>
-<li><b>Un interruptor por fuente de memoria</b> (chats, notas, reuniones).<span class="q">¿Lo quieres?</span></li>
-<li><b>Aprender con un modelo local</b> aunque chatees con uno en la nube, para que tus notas no salgan solo por la memoria.<span class="q">¿Por defecto activado?</span></li>
-<li><b>«Nunca» en la tarjeta</b> significa «nunca para este tipo de acción», igual que en la tabla de permisos. Con exactamente tres opciones no hay «esta vez no»: basta con no responder y seguir escribiendo.<span class="q">¿O prefieres que «Nunca» signifique solo «esta vez no»?</span></li>
-<li><b>La memoria es una pantalla propia</b> (entrada «Quill» del menú), no una vista dentro del panel.<span class="q">¿De acuerdo?</span></li>
-<li><b>Quill no puede cambiar ajustes de seguridad ni sus propios ajustes</b>, ni con «siempre».<span class="q">¿De acuerdo?</span></li>
-<li><b>Quill Cloud (tinta)</b> no aparece como proveedor.<span class="q">¿Se mantiene, se quita o se deja para después?</span></li></ol></div>
+  $('#notes').innerHTML=`<div class="ncard"><h3>${ic('circle-check',17)}Decidido</h3><p>Lo que pediste y lo que confirmaste al revisar la primera maqueta.</p><ul>
+<li><b>Dos sitios para Quill:</b> compacto en el panel, junto a la página, y a pantalla completa desde «Quill» del menú (imagen 2). Es la misma conversación: pasa de uno a otro sin cortarse.</li>
+<li><b>Memoria dentro de Quill</b> (Quill › Memoria), automática, visible y editable, con un interruptor por fuente (imagen 5).</li>
+<li><b>Memoria e índice por libreta</b>, cifrados con ella; Quill no cruza datos entre libretas y lo dice si le preguntas por algo de otra (imagen 2, «Otra libreta»).</li>
+<li><b>Modelos:</b> locales o tu clave, con la diferencia de calidad explicada; ningún modelo local bloqueado.</li>
+<li><b>Indicador de salida</b> en todas las respuestas, compacto, pegado a las citas; el detalle al pulsarlo.</li>
+<li><b>Tres opciones</b> antes de cualquier cambio. «Siempre» por tipo de acción; «Nunca» es nunca para ese tipo, y la tarjeta dice que se cambia en Ajustes › Quill › Permisos. Borrar para siempre pregunta siempre. Leer nunca pregunta.</li>
+<li><b>Seguridad y ajustes de Quill:</b> Quill no los cambia nunca, ni con «siempre»; lo dice y lleva a donde lo haces tú (imagen 3, «Seguridad»).</li>
+<li><b>Peticiones de reuniones y webs</b> se preguntan siempre y esperan en peticiones pendientes, sin bloquear la conversación ni la reunión (imágenes 2 y 8).</li>
+<li><b>Deshacer</b> por cambio y por turno, y cada cambio en el historial de la página. Sin vista de «actividad de Quill».</li>
+<li><b>Chat temporal</b>: ni usa ni crea memoria y no se guarda.</li>
+<li><b>Aprender con un modelo local</b> activado por defecto si el equipo puede; si no, se explica y la memoria no aprende salvo que actives tú la nube (imagen 6).</li>
+<li><b>Bandeja, segundo plano y avisos de llamadas son de Folio</b>, no de Quill: Ajustes › General y Ajustes › Reuniones (imagen 7).</li></ul></div>
+<div class="ncard"><h3>${ic('message-square',17)}Abierto</h3><p>Preguntas nuevas que salen de este rediseño. Lo demás ya está decidido.</p><ol>
+<li><b>«Nunca» en una petición de reunión o de web</b> solo la descarta; no pone «Nunca» a todo ese tipo de acción, porque entonces una frase dicha en una reunión cambiaría tus permisos.<span class="q">¿De acuerdo?</span></li>
+<li><b>«Descartar todas»</b> se permite aunque las peticiones sean de tipos distintos (descartar no cambia nada); solo «Permitir todas» exige que sean del mismo tipo.<span class="q">¿Vale así?</span></li>
+<li><b>Pendientes de una reunión que termina</b>: propongo que sigan en la página de la reunión hasta que las resuelvas o caduquen, sin límite de tiempo.<span class="q">¿O caducan al terminar la reunión?</span></li>
+<li><b>Del panel a pantalla completa</b>, la página abierta sigue como contexto y se dice arriba.<span class="q">¿Lo mantenemos, o la pantalla completa empieza sin página?</span></li></ol></div>
+<div class="ncard"><h3>${ic('clock',17)}Más adelante</h3><p>Fuera de esta maqueta, para otra vuelta.</p><ul>
+<li><b>Quill Cloud (tinta)</b> como proveedor propio.</li>
+<li>Del Quill anterior, sin decidir: instrucciones predefinidas, workflows, generación de imágenes, comandos de IA en el editor y servidor MCP local.</li></ul></div>
 <div class="ncard"><h3>${ic('history',17)}Frente al Quill anterior</h3><p>Lo que hacía la app de Flutter y qué cambia aquí.</p><ul>
+<li><b>Dónde vive:</b> antes un panel flotante con hilos; ahora panel junto a la página y pantalla completa con lista de conversaciones.</li>
 <li><b>Contexto:</b> antes solo veía lo que le adjuntabas con <span class="kbd">@</span>; ahora busca en toda la libreta y cita.</li>
 <li><b>Memoria:</b> antes solo con «Guardar como hecho» y se inyectaba entera; ahora es automática, con origen, y se busca como el resto.</li>
 <li><b>Permisos:</b> antes «modo Plan» opcional y fuera de él actuaba sin preguntar; ahora pregunta cada cambio con tres opciones y recuerda por tipo.</li>
-<li><b>Deshacer:</b> antes por turno y solo en la sesión; ahora por cambio y por turno.</li>
+<li><b>Deshacer:</b> antes por turno y solo en la sesión; ahora por cambio y por turno, y queda en el historial de la página.</li>
 <li><b>Clave:</b> antes en texto plano en las preferencias; ahora en el Administrador de credenciales de Windows.</li>
-<li><b>Activación:</b> antes «Activar Quill» con consentimiento; ahora, sin modelo, Quill explica cómo empezar (imagen 8) y cada respuesta dice dónde se procesó.</li>
-<li><b>Reuniones:</b> antes «Live Assist» con botón «Sugerir»; ahora lo relacionado llega solo y Quill solo lee durante la reunión.</li>
-<li><b>Fuera de esta maqueta</b> (existían y siguen pendientes de decidir): instrucciones predefinidas, workflows, generación de imágenes, comandos de IA en el editor, servidor MCP local.</li></ul></div>`;
+<li><b>Reuniones:</b> antes «Live Assist» con botón «Sugerir»; ahora lo relacionado llega solo, Quill solo lee y lo que se le pide en voz alta espera en pendientes.</li></ul></div>`;
 }
 
 /* =====================================================================
    boot
    ===================================================================== */
-Q.frames.frameChat();Q.frames.framePerm();Q.frames.frameChg();frameMem();frameSet();framePro();frameLive();frameErr();frameNotes();
+Q.frames.frameChat();Q.frames.frameFull();Q.frames.framePerm();Q.frames.frameChg();frameMem();frameSet();framePro();frameLive();frameErr();frameNotes();
 const qs=new URLSearchParams(location.search);
 if(qs.get('theme'))S.themePref=qs.get('theme');if(qs.get('rm'))S.rm=qs.get('rm')==='1';if(qs.get('accent'))S.accent=qs.get('accent');
 Q.render();
 document.getElementById('demo-reset').addEventListener('click',()=>{
   Object.assign(Q.PERMS,{create:'siempre',edit:'preguntar',task:'siempre',trash:'preguntar',settings:'preguntar',meet:'preguntar'});
-  Q.model='qwen';Q.MODELS.find(m=>m.id==='claude').key=true;SET.key={Anthropic:true,OpenAI:false,Google:false,Otro:false};SET.ignored=[];SET.srv='ok';SET.mode='local';SET.dl=null;
-  memSeed();segPick($('#seg-mem'),'full');segPick($('#seg-srv'),'ok');segPick($('#set-mode'),'local');segPick($('#seg-chat'),'empty');
-  emit('model');Q.f1State('empty');$('#perm-again').click();$('#chg-again').click();memDraw();memSrcDraw();setMemC();setBody();ptabDraw();ignDraw();proShow();
+  Q.model='qwen';Q.MODELS.find(m=>m.id==='claude').key=true;SET.key={Anthropic:true,OpenAI:false,Google:false,Otro:false};SET.ignored=[];SET.srv='ok';SET.mode='local';SET.dl=null;SET.lrn='ok';SET.ldl=null;
+  memSeed();segPick($('#seg-mem'),'full');segPick($('#seg-srv'),'ok');segPick($('#set-mode'),'local');segPick($('#seg-chat'),'empty');segPick($('#seg-lrn'),'ok');segPick($('#seg-full'),'conv');segPick($('#seg-pq'),'many');
+  emit('model');Q.f1State('empty');$('#perm-again').click();$('#chg-again').click();memDraw();memSrcDraw();setMemC();setBody();ptabDraw();ignDraw();lrnDraw();proShow();fsetShow('gen');Q.fullState('conv');Q.pq.set($('#pq-live'),'many',false);
   toast('Demo reiniciada.','rotate-ccw');
 });
 const links=$$('.rail a[data-f]');

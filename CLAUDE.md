@@ -80,11 +80,12 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 Visión del dueño: «un agente 24/7 que le puedes preguntar lo que sea y él lo sabe». Conoce toda la libreta
 (indexado y memoria **automática**, no el botón «Guardar como hecho» del código antiguo). Para Quill el
 código antiguo es un suelo, no la especificación. Investigación en `docs/INVESTIGACION_QUILL.md`; mockup en
-`crates/ui/mockup/quill/index.html` (en revisión con el dueño; nada de código de app todavía).
+`crates/ui/mockup/quill/index.html` (segunda versión, aprobada por el dueño el 2026-12-10 como base para empezar).
 
 Decidido por el dueño (2026-12-10):
 
-- Modelos: local (Ollama, LM Studio) o con la clave del usuario (OpenAI, Claude, Gemini…); él elige y sabe
+- Modelos: local, a ser posible con un motor embebido en Folio para que no haga falta instalar otra app
+  (y también Ollama o LM Studio si ya los tiene), o con la clave del usuario (OpenAI, Claude, Gemini…); él elige y sabe
   que la calidad no es la misma. Quill Cloud queda para más adelante.
 - Memoria automática (hechos de chats, notas y reuniones), visible y editable, con un interruptor por
   fuente y chat temporal. Memoria e índice viven dentro de cada libreta, cifrados con ella; Quill no cruza
@@ -94,7 +95,10 @@ Decidido por el dueño (2026-12-10):
   Ajustes. Los borrados permanentes preguntan siempre. Leer no pregunta. Nunca cambia ajustes de seguridad
   ni los suyos.
 - Lo que pide el texto de una reunión o de una web siempre pregunta, pero no bloquea: las peticiones se
-  acumulan.
+  acumulan y, si la reunión termina, se quedan en su página hasta resolverlas. En esas peticiones el
+  tercer botón es «No» (descarta solo esa), no «Nunca». «Descartar todas» vale con tipos mezclados;
+  «Permitir todas» solo si son del mismo tipo.
+- Al pasar una conversación del panel a pantalla completa, la página abierta sigue siendo el contexto.
 - Deshacer por turno y por cambio, más el historial de la página; sin vista de «actividad de Quill».
 - Cada respuesta indica, en pequeño, si algo salió del equipo y a qué proveedor.
 - La entrada «Quill» del menú es un chat a pantalla completa; la memoria es una pantalla dentro de Quill.
