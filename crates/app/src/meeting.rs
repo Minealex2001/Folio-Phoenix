@@ -627,9 +627,14 @@ pub fn length_label(ms: i64) -> String {
     }
 }
 
-/// Markdown export of a meeting (the sections of the old app's export plus the minutes).
-pub fn export_markdown(title: &str, m: &Meeting) -> String {
+/// Markdown export of a meeting (the sections of the old app's export plus the minutes). `when` is the
+/// meeting's date as the page shows it ("10 de diciembre a las 18:01"); the length comes from the meeting.
+pub fn export_markdown(title: &str, when: Option<&str>, m: &Meeting) -> String {
     let mut o = vec![format!("## {title}"), String::new()];
+    let sub: Vec<String> = when.map(str::to_string).into_iter().chain(m.duration_ms.map(length_label)).collect();
+    if !sub.is_empty() {
+        o.extend([sub.join(" · "), String::new()]);
+    }
     let at = |ms: Option<i64>| ms.map(|t| format!(" ({})", clock(t))).unwrap_or_default();
     if !m.summary.narrative.is_empty() {
         o.extend(["### Resumen".into(), String::new(), m.summary.narrative.clone(), String::new()]);
@@ -662,7 +667,7 @@ pub fn export_markdown(title: &str, m: &Meeting) -> String {
         o.push("### Marcadores".into());
         for b in &m.bookmarks {
             let label = if b.label.is_empty() { String::new() } else { format!(" — {}", b.label) };
-            o.push(format!("- {} [{}]{label}", clock(b.at_ms), b.kind.stored()));
+            o.push(format!("- {} · {}{label}", clock(b.at_ms), b.kind.label()));
         }
         o.push(String::new());
     }
@@ -867,11 +872,15 @@ mod tests {
         assert_eq!(clock(3_725_000), "1:02:05");
         assert_eq!(length_label(2_300_000), "38 min");
         let mut b = old_block();
-        store_recording(&mut b, &[Segment { start_ms: Some(62_000), speaker: "Marta".into(), text: "Hola".into() }], 0, 1, "");
-        let md = export_markdown("Revisión", &Meeting::from_block(&b).unwrap());
-        assert!(md.starts_with("## Revisión\n"));
+        store_recording(&mut b, &[Segment { start_ms: Some(62_000), speaker: "Marta".into(), text: "Hola".into() }], 0, 62_000, "");
+        let md = export_markdown("Revisión", Some("10 de diciembre a las 18:01"), &Meeting::from_block(&b).unwrap());
+        assert!(md.starts_with("## Revisión\n\n10 de diciembre a las 18:01 · 1 min\n"), "{md}");
         assert!(md.contains("### Resumen") && md.contains("- [ ] Medir la latencia") && md.contains("- [x] Revisar el foco"));
-        assert!(md.contains("- 01:05 [decision] — Margen"));
+        assert!(md.contains("- 01:05 · Decisión — Margen") && md.contains("- 00:05 · Importante\n"), "{md}");
+        assert!(!md.contains("[decision]") && !md.contains("[important]"));
+        // no date, no length, nothing to say: no sub-heading line and no empty sections
+        let empty = export_markdown("Vacía", None, &Meeting::from_block(&new_block("x".into(), "Vacía", None)).unwrap());
+        assert_eq!(empty, "## Vacía\n");
         assert!(md.contains("[01:02] **Marta:** Hola"));
     }
 

@@ -118,6 +118,9 @@ impl FolioApp {
         }
         self.screens.main = view;
         self.screens.epoch += 1;
+        // The page goes out of sight (or comes back): an edit left open keeps a text editor that never
+        // gets the focus again, and clicks on that block's text are then ignored.
+        self.page.update(cx, |p, cx| p.end_editing(None, cx));
         // One switch for the whole content area: leaving Trash or Preview drops their views.
         if view != MainView::Trash {
             self.trash_view = None;

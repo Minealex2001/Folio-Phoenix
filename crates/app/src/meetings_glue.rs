@@ -271,8 +271,32 @@ impl FolioApp {
 
     /// Read every meeting of the notebook off the UI thread.
     pub(crate) fn meet_load(&mut self, cx: &mut Context<Self>) {
-        let Some(db) = self.db.clone() else { return };
         let hub = self.meet.hub.clone();
+        let Some(db) = self.db.clone() else {
+            // No notebook yet (locked, or still opening after a switch): the screen stays up while the hub
+            // says "Buscando…", and nothing else calls us again once the notebook is there. Wait for it.
+            self.meet.load = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(150)).await;
+                    let done = this
+                        .update(cx, |this, cx| {
+                            if !matches!(this.screens.main, MainView::Meetings) {
+                                return true;
+                            }
+                            if this.db.is_some() {
+                                this.meet_load(cx);
+                                return true;
+                            }
+                            false
+                        })
+                        .unwrap_or(true);
+                    if done {
+                        break;
+                    }
+                }
+            }));
+            return;
+        };
         self.meet.load = Some(cx.spawn(async move |this, cx| {
             let db2 = db.clone();
             let rows = cx.background_spawn(async move { open_reader(&db2).and_then(|s| s.meeting_blocks()).map_err(|e| format!("{e:#}")) }).await;
@@ -329,11 +353,22 @@ impl FolioApp {
         // the page holds a transcript and, for an encrypted notebook, its decrypted audio
         self.meet.audio_load = None;
         self.meet.page.update(cx, |p, cx| p.clear(cx));
+        // The screens do not leave on their own when the notebook goes away (see `leave_screens`): the
+        // hub must be loaded again for the next notebook, and the page of a meeting has nothing to show.
+        match self.screens.main {
+            MainView::Meeting => self.show_main(MainView::Meetings, cx),
+            MainView::Meetings => self.meet_load(cx),
+            _ => {}
+        }
     }
 
     /// Open a meeting's page (its tab) and show it as a meeting.
     pub(crate) fn meet_open(&mut self, page_id: &str, segment: Option<usize>, query: Option<String>, cx: &mut Context<Self>) {
         let Some(db) = self.db.clone() else { return };
+        // The notes editor shown on the left of the live page is the page's own editor. If the page was being
+        // edited when we left it, it still thinks so: its row would show an editor that has lost the keyboard
+        // focus (a click on it moves a caret nobody types into). Stop the edit; the next click starts it again.
+        self.page.update(cx, |p, cx| p.end_editing(None, cx));
         self.go_to(page_id, Dest::Current, None, false, cx);
         self.show_main(MainView::Meeting, cx);
         self.meet.page.update(cx, |p, cx| if p.page_id() != page_id { p.clear(cx) });
@@ -775,8 +810,22 @@ impl FolioApp {
     /// The tree has a new page: reload it, then open the meeting.
     fn meet_after_tree_open(&mut self, page_id: String, cx: &mut Context<Self>) {
         let id = page_id.clone();
-        self.after_tree.push(Box::new(move |this, cx| this.meet_open(&id, None, None, cx)));
+        self.after_tree.push(Box::new(move |this, cx| {
+            // A page that was already open does not reload when it is "opened" again, and the editor has not
+            // seen the meeting block (and the notes paragraph) the writer just added to it.
+            this.page.update(cx, |p, cx| p.end_editing(None, cx));
+            this.meet_reopen_page(&id, cx);
+            this.meet_open(&id, None, None, cx)
+        }));
         self.reload_tree(Some(OpenAfter { id: page_id, dest: Dest::NewTab, block: None, edit_title: false }), cx);
+    }
+
+    /// Re-read the page in the editor when it is the one shown there (after the app wrote to its blocks behind
+    /// the editor's back: the editor keeps its own copy until the page is loaded again).
+    fn meet_reopen_page(&mut self, page_id: &str, cx: &mut Context<Self>) {
+        if self.current_page_id() == Some(page_id) {
+            self.reopen_current(cx);
+        }
     }
 
     // -- the recording session -----------------------------------------------------------------
@@ -889,6 +938,9 @@ impl FolioApp {
                     this.sidebar_message = Some(("No se pudo guardar el audio de la reunión en el cuaderno; se conserva aparte y se ofrecerá recuperarlo.".into(), true));
                 }
                 this.meet_write_block(&page_id, b.clone(), cx);
+                // the notes page's meeting card must show what was just written, not the empty block it loaded
+                this.page.update(cx, |p, cx| p.end_editing(None, cx));
+                this.meet_reopen_page(&page_id, cx);
                 if this.screens.main == MainView::Meeting && this.meet.page.read(cx).page_id() == page_id {
                     let t = this.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or(title);
                     let url = b.extra.get("url").and_then(|v| v.as_str()).map(str::to_string);

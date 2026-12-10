@@ -25,8 +25,15 @@ use crate::meeting::{
     self, Bookmark, BookmarkType, Hit, Meeting, Segment, clock as fmt_clock, export_markdown, fingerprint, length_label, search_transcript, speaker_shares,
 };
 use crate::meeting_live::{Live, Phase};
-use crate::meetings_ui::{highlighted, level_bars, minute_link, speaker_chip, speaker_colors};
+use crate::meetings_ui::{level_bars, minute_link, speaker_chip, speaker_colors};
 use crate::page::PageView;
+
+/// The turn's text with the search hits marked. One styled text, so it wraps like the plain one (the hub's
+/// `highlighted` is a row of separate pieces, and a piece never breaks inside).
+fn highlighted_text(t: &folio_ui::Tokens, text: &str, query: &str) -> AnyElement {
+    let hl = gpui::HighlightStyle { color: Some(t.text_strong), background_color: Some(t.accent_highlight), ..Default::default() };
+    gpui::StyledText::new(SharedString::from(text.to_string())).with_highlights(meeting::find_all(text, query).into_iter().map(|r| (r, hl))).into_any_element()
+}
 
 /// Controls of the recording in progress.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +100,10 @@ pub struct MeetingPage {
     /// Repaints while playing.
     tick: Option<gpui::Task<()>>,
     seek_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Width of the page as last laid out (0 before the first frame), and, when it is narrow, whether the
+    /// transcript is the column shown (else the summary / notes).
+    width: Rc<Cell<f32>>,
+    narrow_transcript: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -150,6 +161,8 @@ impl MeetingPage {
             player: None,
             tick: None,
             seek_bounds: Rc::new(Cell::new(gpui::Bounds::default())),
+            width: Rc::new(Cell::new(0.)),
+            narrow_transcript: false,
             _subs: vec![s1, s2],
         }
     }
@@ -458,6 +471,13 @@ impl MeetingPage {
         }
     }
 
+    /// A recording was started for this meeting and never finished: the block has its start but no length, no
+    /// turns, no audio and nothing from Quill, and nothing is recording it now.
+    fn interrupted(&self) -> bool {
+        self.live.is_none()
+            && self.meeting.as_ref().is_some_and(|m| m.started_at_ms.is_some() && m.duration_ms.is_none() && m.segments.is_empty() && m.audio.is_none() && m.summary.is_empty())
+    }
+
     fn title(&self) -> String {
         self.meeting
             .as_ref()
@@ -618,11 +638,15 @@ impl MeetingPage {
             out.push(self.section_title(t, "Marcadores", Some(m.bookmarks.len()), None));
             let mut c = div().flex().flex_col().gap(t.space_1);
             for (i, b) in m.bookmarks.iter().enumerate() {
+                let at = b.at_ms;
                 c = c.child(
                     div()
+                        .id(SharedString::from(format!("bm-row-{i}")))
                         .flex()
                         .items_center()
                         .gap(t.space_3)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.jump_to(at, cx)))
                         .child(self.minute(t, format!("bm-{i}"), b.at_ms, cx))
                         .child(Chip::new(b.kind.label()).icon(IconName::Pin))
                         .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(SharedString::from(b.label.clone()))),
@@ -631,6 +655,20 @@ impl MeetingPage {
             out.push(c.into_any_element());
         }
         out
+    }
+
+    /// The turn a minute points at: the first one at or after it, else the last (only when turns have minutes).
+    fn turn_at(&self, ms: i64) -> Option<usize> {
+        let segs = self.segments();
+        segs.iter().position(|s| s.start_ms.is_some_and(|x| x >= ms)).or_else(|| segs.iter().any(|s| s.start_ms.is_some()).then(|| segs.len() - 1))
+    }
+
+    /// Go to a minute: the player (when there is audio) and the turn, which is selected and scrolled to.
+    fn jump_to(&mut self, ms: i64, cx: &mut Context<Self>) {
+        self.seek(ms, cx);
+        if let Some(i) = self.turn_at(ms) {
+            self.focus_segment(i, cx);
+        }
     }
 
     /// A minute link: it selects the first turn at or after that minute, when the transcript has minutes.
@@ -716,14 +754,19 @@ impl MeetingPage {
             .into_any_element()
     }
 
-    fn header(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let m = self.meeting.as_ref();
-        let when = m.and_then(|m| m.started_at_ms).or(None).map(|ms| {
+    /// "10 de diciembre a las 18:01" for the meeting's start, when it is known.
+    fn when_label(&self) -> Option<String> {
+        self.meeting.as_ref().and_then(|m| m.started_at_ms).map(|ms| {
             let day = (ms + self.clock.offset_ms).div_euclid(crate::clock::DAY_MS);
             let (y, ..) = folio_store::queries::civil_from_days(self.clock.today());
             let mins = (ms + self.clock.offset_ms).rem_euclid(crate::clock::DAY_MS) / 60_000;
             format!("{} a las {:02}:{:02}", crate::clock::short_date(day, y), mins / 60, mins % 60)
-        });
+        })
+    }
+
+    fn header(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let m = self.meeting.as_ref();
+        let when = self.when_label();
         let mut sub = Vec::new();
         if let Some(w) = when {
             sub.push(w);
@@ -747,8 +790,9 @@ impl MeetingPage {
                 div().relative().child(
                     speaker_chip(t, s, colors[k]).id(SharedString::from(format!("spk-{k}"))).cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                         this.pop = if this.pop == Pop::Speaker(name.clone()) { Pop::None } else { Pop::Speaker(name.clone()) };
-                        let n = name.clone();
-                        this.rename.update(cx, |f, cx| f.set_value(&n, cx));
+                        // Empty: the field has no selection, so a prefilled name would be typed after, not over. The
+                        // old name is in the label above it.
+                        this.rename.update(cx, |f, cx| f.set_value("", cx));
                         if this.pop != Pop::None {
                             this.rename.update(cx, |f, cx| f.focus(window, cx));
                         }
@@ -756,7 +800,7 @@ impl MeetingPage {
                     })),
                 ).children((self.pop == Pop::Speaker(s.clone())).then(|| {
                     let mut p = self.popover(t, "pop-speaker", 250.).p(t.space_2).gap(t.space_2);
-                    p = p.child(div().text_size(t.text_xs).text_color(t.text_muted).child("Renombrar hablante"));
+                    p = p.child(div().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(format!("Renombrar «{s}»"))));
                     p = p.child(self.rename.clone());
                     p = p.child(
                         div().flex().justify_end().child(Button::new("rename-go", "Renombrar").primary().sm().on_click(cx.listener(|this, _, _, cx| this.apply_rename(cx)))),
@@ -773,7 +817,7 @@ impl MeetingPage {
                 })),
             );
         }
-        let md = self.meeting.as_ref().map(|m| export_markdown(&self.title(), m)).unwrap_or_default();
+        let md = self.meeting.as_ref().map(|m| export_markdown(&self.title(), self.when_label().as_deref(), m)).unwrap_or_default();
         let transcript = self.segments().iter().map(|s| {
             let t = s.start_ms.map(|t| format!("[{}] ", fmt_clock(t))).unwrap_or_default();
             if s.speaker.is_empty() { format!("{t}{}", s.text) } else { format!("{t}{}: {}", s.speaker, s.text) }
@@ -814,7 +858,7 @@ impl MeetingPage {
             .child(div().text_size(t.text_xl).text_color(t.text_muted).child(SharedString::from(if sub.is_empty() { "Reunión".to_string() } else { sub.join(" · ") })))
             .child(props)
             .child(
-                div().flex().items_center().gap(t.space_2).child(export).child(
+                div().flex().flex_wrap().items_center().gap(t.space_2).child(export).child(
                     Button::new("copy-tr", "Copiar transcripción").ghost().sm().icon(IconName::Copy).disabled(transcript.is_empty()).on_click(cx.listener(move |this, _, _, cx| {
                         cx.emit(MeetingEvent::CopyText(transcript.clone()));
                         this.notify_text("Transcripción copiada", cx);
@@ -883,7 +927,7 @@ impl MeetingPage {
                 div()
                     .id(("mark-row", *bi))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.seek(at, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.jump_to(at, cx)))
                     .w_full()
                     .px(t.space_4)
                     .py(t.space_1_5)
@@ -922,7 +966,7 @@ impl MeetingPage {
                 let body = if q.is_empty() {
                     div().child(SharedString::from(s.text.clone())).into_any_element()
                 } else {
-                    highlighted(t, &s.text, &q, 4000)
+                    highlighted_text(t, &s.text, &q)
                 };
                 div()
                     .id(SharedString::from(format!("seg-{i}")))
@@ -958,7 +1002,7 @@ impl MeetingPage {
         }
     }
 
-    fn transcript_panel(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn transcript_panel(&self, t: &folio_ui::Tokens, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let live = self.live.as_ref().filter(|l| l.is_active());
         let segs = self.segments();
         let n = segs.len();
@@ -1036,6 +1080,7 @@ impl MeetingPage {
         let body: AnyElement = if self.rows.is_empty() && live.is_none_or(|l| l.partial.is_none()) {
             let msg = match &self.meeting {
                 Some(m) if !m.transcription_enabled => "Esta reunión se grabó solo como audio: no tiene transcripción.",
+                _ if self.interrupted() => "La grabación se interrumpió: no hay transcripción guardada.",
                 _ if live.is_some() => "Esperando a que alguien hable…",
                 _ => "Esta reunión no tiene transcripción.",
             };
@@ -1072,14 +1117,12 @@ impl MeetingPage {
         });
         div()
             .id("transcript-panel")
-            .w(px(380.))
-            .flex_none()
+            .when(narrow, |d| d.flex_1().min_w_0())
+            .when(!narrow, |d| d.w(px(380.)).flex_none().border_l_1().border_color(t.border_subtle))
             .h_full()
             .flex()
             .flex_col()
             .gap(t.space_2)
-            .border_l_1()
-            .border_color(t.border_subtle)
             .child(head)
             .child(shares)
             .children(suggest)
@@ -1087,6 +1130,29 @@ impl MeetingPage {
             .child(div().px(t.space_4).child(self.map_bar(t, cx)))
             .child(body)
             .children(partial)
+            .into_any_element()
+    }
+
+    /// The left column and the transcript: side by side, or one at a time with a switch when narrow.
+    fn columns(&self, t: &folio_ui::Tokens, narrow: bool, left: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        if !narrow {
+            return div().size_full().flex().child(left).child(self.transcript_panel(t, false, cx)).into_any_element();
+        }
+        let notes = if self.live.as_ref().is_some_and(|l| l.is_active()) { "Notas" } else { "Resumen" };
+        let switch = folio_ui::forms::Segmented::new("meeting-columns", vec![(notes.into(), None), ("Transcripción".into(), None)], self.narrow_transcript as usize).on_select({
+            let me = cx.entity();
+            move |i, _, cx| me.update(cx, |this, cx| {
+                this.narrow_transcript = i == 1;
+                cx.notify();
+            })
+        });
+        let shown = if self.narrow_transcript { self.transcript_panel(t, true, cx) } else { left };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_none().w_full().flex().justify_center().px(t.space_4).pt(t.space_3).child(div().w_full().max_w(px(360.)).child(switch)))
+            .child(div().flex_1().min_h_0().w_full().flex().child(shown))
             .into_any_element()
     }
 
@@ -1146,7 +1212,7 @@ impl MeetingPage {
             .child(div().font_family(t.mono.clone()).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if dur > 0 { format!("{} / {}", fmt_clock(pos), fmt_clock(dur)) } else { "--:-- / --:--".into() })))
             .child(track)
             .child(Button::new("pb-speed", SharedString::from(speed_label)).ghost().sm().disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.cycle_speed(cx))))
-            .children(note.map(|n| div().max_w(px(320.)).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(n))))
+            .children(note.map(|n| div().max_w(px(320.)).min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(n))))
             .into_any_element()
     }
 
@@ -1178,6 +1244,7 @@ impl MeetingPage {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap(t.space_1)
@@ -1194,7 +1261,9 @@ impl MeetingPage {
             .justify_center()
             .child(
                 div()
-                    .w(px(520.))
+                    .w_full()
+                    .max_w(px(520.))
+                    .m(t.space_4)
                     .flex()
                     .flex_col()
                     .gap(t.space_5)
@@ -1262,6 +1331,8 @@ impl Render for MeetingPage {
         if self.page_id.is_empty() {
             return div().size_full().into_any_element();
         }
+        // Below this width the two columns cannot both be readable: one at a time, picked with a switch.
+        let narrow = self.width.get() > 0. && self.width.get() < 820.;
         let live = self.live.clone();
         let notice = self.notice.as_ref().filter(|(_, until)| *until > Instant::now()).map(|(s, _)| s.clone());
         let main: AnyElement = match &live {
@@ -1273,7 +1344,7 @@ impl Render for MeetingPage {
                     ).child(div().flex_1().min_h_0().flex().flex_col().child(e.clone())).into_any_element(),
                     None => div().flex_1().into_any_element(),
                 };
-                div().size_full().flex().child(left).child(self.transcript_panel(&t, cx)).into_any_element()
+                self.columns(&t, narrow, left, cx)
             }
             _ => {
                 let mut left = div()
@@ -1290,11 +1361,20 @@ impl Render for MeetingPage {
                             .mx_auto()
                             .flex()
                             .flex_col()
-                            .px(t.space_8)
+                            .px(if narrow { t.space_4 } else { t.space_8 })
                             .pt(t.space_6)
                             .pb(t.space_10)
                             .child(self.header(&t, cx))
-                            .children(self.summary_sections(&t, cx))
+                            .children(self.interrupted().then(|| {
+                                div().mt(t.space_6).w_full().flex().items_start().gap(t.space_3).p(t.space_3_5).rounded(t.radius_lg).border_1().border_color(t.warning_border).bg(t.warning_soft)
+                                    .child(Icon::new(IconName::TriangleAlert).size(t.icon_md).color(t.warning))
+                                    .child(
+                                        div().flex_1().min_w_0().flex().flex_col().gap(t.space_1).text_size(t.text_sm).text_color(t.text_secondary)
+                                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child("La grabación de esta reunión se interrumpió antes de terminar"))
+                                            .child("Folio se cerró (o el motor de audio falló) sin llegar a guardar la transcripción. Si se conservó el audio, lo ofrece recuperar en la pantalla Reuniones."),
+                                    )
+                            }))
+                            .children(if self.interrupted() { Vec::new() } else { self.summary_sections(&t, cx) })
                             .child(self.section_title(&t, "Preguntar a Quill", None, None))
                             .child(
                                 self.card(&t)
@@ -1305,11 +1385,27 @@ impl Render for MeetingPage {
                 if self.meeting.is_none() {
                     left = left.child(div().p(t.space_6).text_color(t.text_faint).child("Esta página no tiene una nota de reunión."));
                 }
-                div().size_full().flex().child(left).child(self.transcript_panel(&t, cx)).into_any_element()
+                self.columns(&t, narrow, left.into_any_element(), cx)
             }
         };
         let show_playback = !live.as_ref().is_some_and(|l| l.phase == Phase::Processing || l.is_active());
-        let root = div().size_full().relative().flex().flex_col().child(div().flex_1().min_h_0().child(main));
+        let probe = self.width.clone();
+        let root = div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(gpui::canvas(
+                move |b, window, _| {
+                    let w = f32::from(b.size.width);
+                    if (probe.get() - w).abs() > 0.5 {
+                        probe.set(w);
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            ).absolute().size_full())
+            .child(div().flex_1().min_h_0().child(main));
         let root = if show_playback { root.child(self.playback_bar(&t, cx)) } else { root };
         root.children(notice.map(|n| {
             div().absolute().bottom(px(64.)).left_0().right_0().flex().justify_center().child(

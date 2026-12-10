@@ -79,8 +79,27 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 
 Visión del dueño: «un agente 24/7 que le puedes preguntar lo que sea y él lo sabe». Conoce toda la libreta
 (indexado y memoria **automática**, no el botón «Guardar como hecho» del código antiguo). Para Quill el
-código antiguo es un suelo, no la especificación. Aún no está diseñado: requiere una conversación con el
-dueño antes de empezar.
+código antiguo es un suelo, no la especificación. Investigación en `docs/INVESTIGACION_QUILL.md`; mockup en
+`crates/ui/mockup/quill/index.html` (en revisión con el dueño; nada de código de app todavía).
+
+Decidido por el dueño (2026-12-10):
+
+- Modelos: local (Ollama, LM Studio) o con la clave del usuario (OpenAI, Claude, Gemini…); él elige y sabe
+  que la calidad no es la misma. Quill Cloud queda para más adelante.
+- Memoria automática (hechos de chats, notas y reuniones), visible y editable, con un interruptor por
+  fuente y chat temporal. Memoria e índice viven dentro de cada libreta, cifrados con ella; Quill no cruza
+  datos entre libretas. Aprender con un modelo local está activado por defecto si el PC puede.
+- Puede actuar sobre la libreta y la app. Antes de cualquier cambio pregunta con tres opciones: «Permitir
+  siempre», «Permitir una vez», «Nunca». «Siempre» y «Nunca» valen por tipo de acción y se cambian en
+  Ajustes. Los borrados permanentes preguntan siempre. Leer no pregunta. Nunca cambia ajustes de seguridad
+  ni los suyos.
+- Lo que pide el texto de una reunión o de una web siempre pregunta, pero no bloquea: las peticiones se
+  acumulan.
+- Deshacer por turno y por cambio, más el historial de la página; sin vista de «actividad de Quill».
+- Cada respuesta indica, en pequeño, si algo salió del equipo y a qué proveedor.
+- La entrada «Quill» del menú es un chat a pantalla completa; la memoria es una pantalla dentro de Quill.
+- **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
+  funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 
 ## Conectores
 
@@ -116,7 +135,9 @@ del evento externo y su proveedor.
 - Las teclas modificadoras no se pueden simular: los atajos con Ctrl/Alt/Shift los prueba el dueño a mano.
 - `PrintWindow` no recoge lo que dibuja Windows (esquinas redondeadas, sombra).
 - Variables de entorno de prueba: `FOLIO_AUTO_NOTEBOOK=1`, `FOLIO_START_VIEW=tasks|graph|calendar|meetings`,
-  `FOLIO_FAKE_MEETING=1` (motor simulado, solo debug), `FOLIO_MEETING_FILES`, `FOLIO_MODELS_DIR`,
+  `FOLIO_FAKE_MEETING=1` (motor simulado, solo debug; con `FOLIO_FAKE_MEETING_RECOVER=1` ofrece una
+  grabación recuperable y con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo), `FOLIO_MEETING_FILES`,
+  `FOLIO_MODELS_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`.
 
@@ -156,11 +177,18 @@ dispositivo e idioma, scroll de Ajustes, hoja que bloquea el fondo, ventana flot
 
 Sin verificar o verde:
 
-- **Reuniones** (pendiente una pasada de calidad completa, control por control): barras de nivel de la hoja
-  quietas antes de grabar; «Página vinculada» es texto fijo; grabar con un dispositivo no predeterminado
-  sin probar; esquinas de la ventana flotante sin confirmar en pantalla; precisión con voz real sin medir;
-  botón de descarga de modelo sin pulsar de principio a fin; sin atajo global; «conservar hasta el resumen»
-  nunca borra; la reproducción carga todo el audio en memoria; `E:\fmw` en la raíz del disco.
+- **Reuniones** (pasada de calidad hecha el 2026-12-10: niveles en vivo en la hoja, «Página vinculada» como
+  selector, reproducción por trozos, ventana mínima 960×600, descarga de modelo probada de principio a
+  fin). Queda: grabar y transcribir con el motor real y con un dispositivo no predeterminado (solo lo puede
+  probar el dueño); nivel del audio del sistema a cero en algunas pruebas con las dos fuentes; recuperar
+  una grabación interrumpida con el motor real sin ver en la app; esquinas de la ventana flotante en
+  pantalla; precisión con voz real; sin atajo global; en libretas cifradas el audio se descifra entero en
+  memoria (falta un lector cifrado con salto en `folio-store`); renombrar hablante abre el campo vacío
+  porque `TextField` no tiene selección; el botón «Ver» de la píldora de procesado no hace nada desde
+  Inicio; «Reducir movimiento» y tema claro sin repasar en lo nuevo; `E:\fmw` en la raíz del disco (las
+  rutas largas rompen la compilación de Vulkan). «Al resumir» en la retención se queda visible por decisión
+  del dueño aunque no borre hasta que exista Quill. «Sin página» del mockup no se hace: una reunión vive
+  en un bloque de una página.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de
