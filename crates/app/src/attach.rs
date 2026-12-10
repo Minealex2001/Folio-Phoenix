@@ -81,10 +81,10 @@ pub fn add_file(store: &mut Store, path: &Path) -> Result<Stored> {
     Ok(Stored { path: info.v1_relative_path(), hash: info.hash })
 }
 
-/// Bytes of the attachment `hash`, or of the one a v1 path (`attachments/<uuid>.png`) names.
-pub fn read_source(store: &Store, source: &Source) -> Result<Vec<u8>> {
-    let hash = match source {
-        Source::Attachment(h) => h.clone(),
+/// The blob a source names: the hash itself, or the one a v1 path (`attachments/<name>`) maps to.
+pub fn resolve_hash(store: &Store, source: &Source) -> Result<String> {
+    match source {
+        Source::Attachment(h) => Ok(h.clone()),
         Source::V1Path(p) => {
             let name = p.strip_prefix("attachments/").unwrap_or(p);
             store
@@ -92,19 +92,88 @@ pub fn read_source(store: &Store, source: &Source) -> Result<Vec<u8>> {
                 .into_iter()
                 .find(|a| a.original_name.as_deref() == Some(name) || a.v1_relative_path() == *p)
                 .map(|a| a.hash)
-                .ok_or_else(|| anyhow!("attachment {p} is not in the notebook"))?
+                .ok_or_else(|| anyhow!("attachment {p} is not in the notebook"))
         }
         _ => bail!("not an attachment"),
-    };
+    }
+}
+
+/// Bytes of the attachment `hash`, or of the one a v1 path (`attachments/<uuid>.png`) names.
+pub fn read_source(store: &Store, source: &Source) -> Result<Vec<u8>> {
+    let hash = resolve_hash(store, source)?;
     if store.attachment_info(&hash)?.is_some_and(|i| i.size > MAX_BYTES) {
         bail!("the picture is too large to show");
     }
     store.read_attachment(&hash)
 }
 
+/// Name, size and type of an attached file (for the file, audio and video cards).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileInfo {
+    pub name: String,
+    pub size: u64,
+    pub mime: String,
+}
+
+/// What the store knows about the attachment a source names.
+pub fn file_info(store: &Store, source: &Source) -> Result<FileInfo> {
+    let hash = resolve_hash(store, source)?;
+    let info = store.attachment_info(&hash)?.ok_or_else(|| anyhow!("attachment {hash} is not in the notebook"))?;
+    let fallback = match source {
+        Source::V1Path(p) => p.rsplit('/').next().unwrap_or("").to_string(),
+        _ => format!("{}{}", &hash[..8], info.ext),
+    };
+    Ok(FileInfo { name: info.original_name.clone().filter(|n| !n.is_empty()).unwrap_or(fallback), size: info.size, mime: info.mime })
+}
+
+/// Store any file (not only pictures) and return what the block keeps (`url` and a display name).
+pub fn add_any_file(store: &mut Store, path: &Path) -> Result<(Stored, FileInfo)> {
+    let info = store.add_attachment_file(path)?;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("archivo").to_string();
+    Ok((Stored { path: info.v1_relative_path(), hash: info.hash.clone() }, FileInfo { name, size: info.size, mime: info.mime }))
+}
+
+/// Copy the attachment `source` names to `dest` (streamed, decrypted for encrypted notebooks).
+/// The file is created new; an existing `dest` is replaced.
+pub fn export_to(store: &Store, source: &Source, dest: &Path) -> Result<u64> {
+    let hash = resolve_hash(store, source)?;
+    let mut reader = store.open_attachment_reader(&hash)?;
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut out = std::fs::File::create(dest)?;
+    Ok(std::io::copy(&mut reader, &mut out)?)
+}
+
+/// A file name that is safe on Windows (backslash, slash, `:*?"<>|` and controls become `_`, at most 100 chars).
+pub fn safe_name(name: &str) -> String {
+    let clean: String = name.chars().map(|c| if matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c }).collect();
+    let clean = clean.trim().trim_matches('.').to_string();
+    let clean: String = clean.chars().take(100).collect();
+    if clean.is_empty() { "archivo".into() } else { clean }
+}
+
+/// Delete the temporary copies in `dir` that are older than `max_age` (best effort: a copy that
+/// an application still holds open cannot be deleted and stays until a later cleanup).
+pub fn purge_temp(dir: &Path, max_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= max_age);
+        if old {
+            let p = e.path();
+            let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+        }
+    }
+}
+
 // ---------------------------------------------------------------- background callers
 
-fn on_writer<T: Send + 'static>(
+pub fn on_writer<T: Send + 'static>(
     writer: &WriterHandle,
     f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
 ) -> Result<T> {

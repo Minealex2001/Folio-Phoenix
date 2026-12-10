@@ -1,0 +1,541 @@
+//! Drawing and editing the rich `task` block in the page (data and edits: `task_block.rs`).
+//!
+//! The block is a to-do line plus a compact meta row (due date, priority, status, tags,
+//! assignee, recurrence, reminder) and the subtasks. The checkbox toggles done, a click on the
+//! title edits it in place (the editor sits where the text is, like table cells), and any chip of
+//! the meta row opens a small popover to change the date, priority and status.
+
+use folio_store::TaskPriority;
+use folio_ui::overlays::{Popover, floating_presence};
+use folio_ui::primitives::{Checkbox, SectionLabel};
+use folio_ui::{Icon, IconName, tokens};
+use gpui::{
+    AnyElement, App, Context, Entity, IntoElement, MouseButton, ParentElement, SharedString, Styled, Subscription, Window, div,
+    prelude::*, px,
+};
+
+use crate::blocks::{RowCtx, hit_display_index, inline_text};
+use crate::clock::{Clock, due_label};
+use crate::editor::{EditorEvent, Nav};
+use crate::field::{FieldEvent, TextField};
+use crate::model::{DocBlock, Kind};
+use crate::page::{PageEvent, PageView, RowTarget};
+use crate::page_ext::MenuKind;
+use crate::task_block::{self, Edit, Status, TaskData};
+use crate::theme::Theme;
+use crate::{markup, text};
+
+/// Height of the meta row (chips) and the gap above it, in px.
+const META_H: f32 = 22.;
+const META_GAP: f32 = 2.;
+
+/// Is this the rich task block?
+pub fn is_task(kind: &Kind) -> bool {
+    matches!(kind, Kind::Other(n) if &**n == "task")
+}
+
+/// Height model shape: title line, meta row and one line per subtask.
+pub fn shape(b: &DocBlock, m: &crate::heights::Metrics, gap2: f32) -> crate::heights::Shape {
+    let subs = task_block::parse(&b.source).map_or(0, |t| t.subtasks.len());
+    let lh = m.body_line_height;
+    crate::heights::Shape::Fixed(gap2 + lh + META_GAP + META_H + subs as f32 * (lh + 4.))
+}
+
+fn chip(id: (&'static str, usize), theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(META_H))
+        .px(px(6.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(4.))
+        .rounded(theme.radius_small)
+        .cursor_pointer()
+        .text_size(theme.small_size)
+        .text_color(theme.text_muted)
+        .whitespace_nowrap()
+        .hover(|s| s.bg(theme.divider).text_color(theme.text))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+fn priority_color(p: TaskPriority, theme: &Theme) -> gpui::Hsla {
+    match p {
+        TaskPriority::Highest | TaskPriority::High => theme.warning,
+        TaskPriority::Medium => theme.info,
+        TaskPriority::Low | TaskPriority::Lowest => theme.text_faint,
+    }
+}
+
+/// "Hoy" / "Hace 3 d" / "12 mar", with the time when one is stored.
+pub fn due_text(t: &TaskData, today: i64) -> Option<String> {
+    let date = t.due_date()?;
+    let mut s = due_label(&date, today);
+    if let Some(time) = t.due.as_deref().and_then(|d| d.get(10..)).and_then(|r| r.strip_prefix('T')).and_then(|r| r.get(..5)) {
+        s.push(' ');
+        s.push_str(time);
+    }
+    Some(s)
+}
+
+/// The block as a row of the page.
+pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<AnyElement>) -> AnyElement {
+    let (uid, ix) = (block.uid, rc.block_ix);
+    let line_h = theme.body_line_height();
+    let Some(t) = task_block::parse(&block.source) else {
+        return div()
+            .my(px(4.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(theme.radius)
+            .border_1()
+            .border_dashed()
+            .border_color(theme.border)
+            .text_size(theme.small_size)
+            .text_color(theme.text_faint)
+            .child("Tarea ilegible: su contenido se conserva tal cual")
+            .into_any_element();
+    };
+    let clock = Clock::now();
+    let today = clock.today();
+    let overdue = !t.done() && t.due_date().is_some_and(|d| d.as_str() < clock.today_iso().as_str());
+
+    let page = rc.page.clone();
+    let check = Checkbox::new(("task-check", uid as usize), t.done()).on_change(move |_, _, cx| {
+        page.update(cx, |p, cx| p.toggle_task(uid, cx)).ok();
+    });
+
+    // Title: the editor while editing, else the inline Markdown, clickable.
+    let title: AnyElement = match editor {
+        Some(e) => div().flex_1().min_w_0().child(e).into_any_element(),
+        None if t.title.trim().is_empty() => {
+            let page = rc.page.clone();
+            div()
+                .id(("task-title", ix))
+                .flex_1()
+                .min_w_0()
+                .cursor_text()
+                .text_color(theme.text_faint)
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    page.update(cx, |p, cx| p.start_task_editing(uid, None, window, cx)).ok();
+                })
+                .child("Tarea sin título")
+                .into_any_element()
+        }
+        None => {
+            let (el, layout) = inline_text(&t.title, theme);
+            let page = rc.page.clone();
+            let title_src = t.title.clone();
+            let styled = if t.done() {
+                div().text_color(theme.text_faint).line_through().child(el)
+            } else if t.blocked {
+                div().text_color(theme.danger_text).line_through().child(el)
+            } else {
+                div().child(el)
+            };
+            div()
+                .id(("task-title", ix))
+                .flex_1()
+                .min_w_0()
+                .cursor_text()
+                .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+                    cx.stop_propagation();
+                    let hit = hit_display_index(&layout, ev.position)
+                        .map(|d| text::snap_nearest(&title_src, markup::display_to_source(&markup::parse(&title_src), &title_src, d)));
+                    page.update(cx, |p, cx| p.start_task_editing(uid, hit, window, cx)).ok();
+                })
+                .child(styled)
+                .into_any_element()
+        }
+    };
+
+    // Meta row.
+    let open = |rc: &RowCtx<'_>| {
+        let page = rc.page.clone();
+        move |ev: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            let at = ev.position();
+            page.update(cx, |p, cx| p.open_task_popover(uid, at, window, cx)).ok();
+        }
+    };
+    let group = SharedString::from(format!("task{uid}"));
+    let mut meta = div().h(px(META_H)).mt(px(META_GAP)).flex().items_center().gap(px(2.)).min_w_0().overflow_hidden();
+    // Date: always there (a faint "Fecha" until hovered when none is set).
+    let due = due_text(&t, today);
+    let due_color = if overdue {
+        theme.danger_text
+    } else if t.due_date().is_some_and(|d| d == clock.today_iso()) && !t.done() {
+        theme.link
+    } else {
+        theme.text_muted
+    };
+    let mut due_chip = chip(("task-due", ix), theme)
+        .on_click(open(rc))
+        .child(Icon::new(IconName::Calendar).size(theme.icon_size * 0.8).color(if due.is_some() { due_color } else { theme.text_faint }));
+    due_chip = match due {
+        Some(d) => due_chip.text_color(due_color).child(SharedString::from(d)),
+        None => due_chip.invisible().group_hover(group.clone(), |s| s.visible()).child("Fecha"),
+    };
+    meta = meta.child(due_chip);
+    match t.priority {
+        Some(p) => {
+            meta = meta.child(
+                chip(("task-prio", ix), theme)
+                    .on_click(open(rc))
+                    .child(div().size(px(7.)).rounded_full().bg(priority_color(p, theme)))
+                    .child(task_block::priority_label(p)),
+            )
+        }
+        None => {
+            meta = meta.child(
+                chip(("task-prio", ix), theme)
+                    .on_click(open(rc))
+                    .invisible()
+                    .group_hover(group.clone(), |s| s.visible())
+                    .child(div().size(px(7.)).rounded_full().bg(theme.text_faint))
+                    .child("Prioridad"),
+            )
+        }
+    }
+    if t.status != Status::Todo || t.done() {
+        let c = if t.done() { theme.success } else { theme.info };
+        meta = meta.child(
+            chip(("task-status", ix), theme)
+                .on_click(open(rc))
+                .text_color(c)
+                .child(Icon::new(if t.done() { IconName::CircleCheck } else { IconName::Clock }).size(theme.icon_size * 0.8).color(c))
+                .child(t.status.label()),
+        );
+    }
+    if t.blocked {
+        meta = meta.child(
+            chip(("task-blocked", ix), theme)
+                .text_color(theme.danger_text)
+                .child(Icon::new(IconName::CircleAlert).size(theme.icon_size * 0.8).color(theme.danger_text))
+                .child("Bloqueada"),
+        );
+    }
+    for (n, tag) in t.tags.iter().enumerate().take(4) {
+        meta = meta.child(
+            div()
+                .id(("task-tag", ix * 8 + n))
+                .h(px(META_H - 4.))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .flex_none()
+                .rounded(theme.radius_small)
+                .bg(theme.chip)
+                .text_size(theme.small_size)
+                .text_color(theme.text_muted)
+                .child(SharedString::from(format!("#{tag}"))),
+        );
+    }
+    if let Some(a) = &t.assignee {
+        meta = meta.child(
+            div()
+                .h(px(META_H))
+                .px(px(6.))
+                .flex()
+                .items_center()
+                .flex_none()
+                .gap(px(4.))
+                .text_size(theme.small_size)
+                .text_color(theme.text_muted)
+                .child(Icon::new(IconName::User).size(theme.icon_size * 0.8).color(theme.text_faint))
+                .child(SharedString::from(a.clone())),
+        );
+    }
+    if let Some(r) = &t.recurrence {
+        meta = meta.child(
+            div()
+                .h(px(META_H))
+                .px(px(4.))
+                .flex()
+                .items_center()
+                .flex_none()
+                .gap(px(3.))
+                .text_size(theme.small_size)
+                .text_color(theme.text_muted)
+                .child(Icon::new(IconName::RefreshCw).size(theme.icon_size * 0.8).color(theme.text_faint))
+                .child(recurrence_label(r)),
+        );
+    }
+    if t.reminder {
+        meta = meta.child(
+            div()
+                .h(px(META_H))
+                .px(px(4.))
+                .flex()
+                .items_center()
+                .flex_none()
+                .child(Icon::new(IconName::Bell).size(theme.icon_size * 0.8).color(theme.link)),
+        );
+    }
+    if !t.subtasks.is_empty() {
+        let done = t.subtasks.iter().filter(|s| s.done).count();
+        meta = meta.child(div().flex_1()).child(
+            div()
+                .flex_none()
+                .px(px(6.))
+                .text_size(theme.small_size)
+                .text_color(theme.text_faint)
+                .child(SharedString::from(format!("{done}/{}", t.subtasks.len()))),
+        );
+    }
+
+    let mut col = div().flex_1().min_w_0().flex().flex_col().child(div().flex().child(title)).child(meta);
+    for (n, s) in t.subtasks.iter().enumerate() {
+        let page = rc.page.clone();
+        let cb = Checkbox::new(("task-sub", ix * 256 + n), s.done).on_change(move |_, _, cx| {
+            page.update(cx, |p, cx| p.toggle_subtask(uid, n, cx)).ok();
+        });
+        let (el, _) = inline_text(&s.title, theme);
+        let label = if s.done {
+            div().min_w_0().text_color(theme.text_faint).line_through().child(el)
+        } else {
+            div().min_w_0().text_color(theme.text).child(el)
+        };
+        col = col.child(
+            div()
+                .h(line_h + px(4.))
+                .pl(px(4.))
+                .flex()
+                .items_center()
+                .gap(theme.todo_gap)
+                .text_size(theme.small_size * 1.1)
+                .child(div().flex_shrink_0().child(cb))
+                .child(label),
+        );
+    }
+    div()
+        .id(("task", ix))
+        .group(group)
+        .flex()
+        .gap(theme.todo_gap)
+        .child(div().mt((line_h - theme.checkbox_size) / 2.).flex_shrink_0().child(check))
+        .child(col)
+        .into_any_element()
+}
+
+fn recurrence_label(r: &str) -> &'static str {
+    match r {
+        "daily" => "Diaria",
+        "weekly" => "Semanal",
+        "monthly" => "Mensual",
+        "yearly" => "Anual",
+        _ => "Repite",
+    }
+}
+
+// ------------------------------------------------------------------ the page side
+
+/// What the task popover keeps between frames.
+pub struct TaskPopover {
+    pub field: Entity<TextField>,
+    pub _sub: Subscription,
+}
+
+impl PageView {
+    /// Write `edit` into task block `uid` as one undo step.
+    pub(crate) fn edit_task(&mut self, uid: u64, edit: Edit, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.doc.index_of(uid) else { return false };
+        let Some(new) = task_block::apply(&self.doc.blocks[ix].source, &edit) else { return false };
+        let now = self.now_ms();
+        self.doc.history.seal();
+        if !self.doc.edit_text(ix, &new, 0..0, 0..0, false, now) {
+            return false;
+        }
+        self.doc.history.seal();
+        self.doc.blocks[ix].refresh();
+        self.rows_dirty = true;
+        self.remeasure_block(ix);
+        self.content_changed(cx);
+        true
+    }
+
+    /// The checkbox of a task block.
+    pub fn toggle_task(&mut self, uid: u64, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let Some(done) = task_block::parse(&self.doc.blocks[ix].source).map(|t| t.done()) else { return };
+        self.edit_task(uid, Edit::Status(if done { Status::Todo } else { Status::Done }), cx);
+    }
+
+    /// A subtask's checkbox.
+    pub fn toggle_subtask(&mut self, uid: u64, n: usize, cx: &mut Context<Self>) {
+        self.edit_task(uid, Edit::Subtask(n), cx);
+    }
+
+    /// Edit the title of task block `uid` in place; `at`: byte offset in the title.
+    pub(crate) fn start_task_editing(&mut self, uid: u64, at: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut ix) = self.doc.index_of(uid) else { return };
+        let Some(t) = task_block::parse(&self.doc.blocks[ix].source) else { return };
+        self.close_block_menu(cx);
+        self.editing_title = false;
+        self.close_slash(cx);
+        self.expand_to(ix);
+        if self.editing != Some(uid) {
+            if let Some(prev) = self.editing {
+                self.finish_block(prev);
+            }
+            ix = self.doc.index_of(uid).unwrap_or(ix);
+        }
+        self.doc.history.seal();
+        let title = t.title;
+        let off = text::clamp_char(&title, at.unwrap_or(title.len()).min(title.len()));
+        let editor = self.ensure_editor(window, cx);
+        editor.update(cx, |e, cx| {
+            e.set_code(None);
+            e.set_smart_paste(false);
+            e.load(title, off..off, window, cx);
+            e.focus(window, cx);
+            e.request_reveal();
+        });
+        self.editing = Some(uid);
+        // Shares the table cell's routing of editor events and its cleanup (see `on_cell_event`).
+        self.ext.editing_cell = Some((0, 0));
+        let handle = gpui::Focusable::focus_handle(editor.read(cx), cx);
+        self.mark_focus_row(RowTarget::Block(uid), handle);
+        self.remeasure_block(ix);
+        cx.emit(PageEvent::Changed);
+        cx.notify();
+    }
+
+    /// Events of the editor while it holds a task's title.
+    pub(crate) fn on_task_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(uid) = self.editing else { return };
+        match ev {
+            EditorEvent::Edited { before, command, .. } => {
+                let (Some(ix), Some((text, sel))) = (self.editing_ix(), self.editor_state(cx)) else { return };
+                let Some(new) = task_block::apply(&self.doc.blocks[ix].source, &Edit::Title(text)) else { return };
+                let now = self.now_ms();
+                if self.doc.edit_text(ix, &new, before.clone(), sel, !*command, now) {
+                    self.remeasure_block(ix);
+                    self.sb.cause.set(self.sb.cause.get() | crate::page::CAUSE_REVEAL);
+                    self.content_changed(cx);
+                }
+            }
+            EditorEvent::Enter | EditorEvent::Escape => self.end_editing(Some(window), cx),
+            // Tab opens the details popover (date, priority, status) of the task being edited.
+            EditorEvent::Indent { outdent: false } => {
+                let at = self
+                    .editor
+                    .as_ref()
+                    .and_then(|(e, _)| e.read(cx).caret_bounds())
+                    .map(|b| gpui::point(b.left(), b.bottom() + px(6.)))
+                    .unwrap_or(self.ext.slash_anchor);
+                self.open_task_popover(uid, at, window, cx);
+            }
+            EditorEvent::Nav(nav @ (Nav::Up(_) | Nav::Down(_))) => self.navigate(*nav, window, cx),
+            EditorEvent::Moved => self.doc.history.seal(),
+            EditorEvent::Blurred => {
+                if self.editing.is_some() && !self.ext.menu.as_ref().is_some_and(|m| m.kind == MenuKind::Task) {
+                    self.end_editing(None, cx);
+                }
+            }
+            EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
+            _ => {}
+        }
+    }
+
+    /// Open the details popover of task `uid` at `at` (window coordinates).
+    pub(crate) fn open_task_popover(&mut self, uid: u64, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let Some(t) = task_block::parse(&self.doc.blocks[ix].source) else { return };
+        // The popover takes the keyboard: the title editor lets go without ending the edit.
+        let field = cx.new(|cx| TextField::plain("task-date", "Fecha: 24/12, 2026-12-24, mañana, +3", cx));
+        let sub = cx.subscribe(&field, move |this, f, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit => {
+                let today = Clock::now().today();
+                let typed = f.read(cx).value().to_string();
+                if typed.trim().is_empty() {
+                    this.edit_task(uid, Edit::Due(None), cx);
+                    this.close_block_menu(cx);
+                } else if let Some(d) = task_block::parse_date_input(&typed, today) {
+                    this.edit_task(uid, Edit::Due(Some(d)), cx);
+                    this.close_block_menu(cx);
+                } else {
+                    f.update(cx, |f, cx| f.fail(cx));
+                }
+            }
+            FieldEvent::Escape => this.close_block_menu(cx),
+            FieldEvent::Changed => {}
+        });
+        self.ext.k.task_pop = Some(TaskPopover { field: field.clone(), _sub: sub });
+        self.open_block_menu(uid, MenuKind::Task, at, cx);
+        // The popover layer takes the focus when it first renders; the field takes it after that.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            this.update_in(cx, |_, window, cx| {
+                let handle = gpui::Focusable::focus_handle(field.read(cx), cx);
+                window.focus(&handle, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The popover element (called by the block menu renderer).
+    pub(crate) fn render_task_popover(&self, uid: u64, pos: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ix = self.doc.index_of(uid)?;
+        let t = task_block::parse(&self.doc.blocks[ix].source)?;
+        let field = self.ext.k.task_pop.as_ref()?.field.clone();
+        let tk = tokens(cx).clone();
+        let clock = Clock::now();
+        let today = clock.today();
+        let cur_due = t.due_date();
+        let option = |id: (&'static str, usize), label: SharedString, selected: bool, edit: Edit, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .h(tk.control_sm)
+                .px(tk.space_2)
+                .flex()
+                .items_center()
+                .rounded(tk.radius_sm)
+                .cursor_pointer()
+                .text_size(tk.text_sm)
+                .when(selected, |d| d.bg(tk.accent_soft).text_color(tk.text_strong))
+                .when(!selected, |d| d.bg(tk.chip).text_color(tk.text_secondary).hover(|s| s.bg(tk.surface_raised_hover)))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.edit_task(uid, edit.clone(), cx);
+                    this.close_block_menu(cx);
+                }))
+        };
+        let quick: [(&str, Option<String>); 4] = [
+            ("Hoy", Some(task_block::iso_in(today, 0))),
+            ("Mañana", Some(task_block::iso_in(today, 1))),
+            ("Próxima semana", Some(task_block::next_week(today))),
+            ("Quitar", None),
+        ];
+        let mut dates = div().flex().flex_wrap().gap(tk.space_1);
+        for (n, (label, date)) in quick.into_iter().enumerate() {
+            let selected = date.is_some() && date == cur_due || date.is_none() && cur_due.is_none();
+            dates = dates.child(option(("task-q", n), label.into(), selected && label != "Quitar", Edit::Due(date), cx));
+        }
+        let mut prios = div().flex().flex_wrap().gap(tk.space_1);
+        prios = prios.child(option(("task-p", 9), "Ninguna".into(), t.priority.is_none(), Edit::Priority(None), cx));
+        for (n, (stored, label)) in task_block::PRIORITY_CHOICES.into_iter().enumerate() {
+            let selected = t.priority == TaskPriority::parse(stored);
+            prios = prios.child(option(("task-p", n), label.into(), selected, Edit::Priority(Some(stored)), cx));
+        }
+        let mut states = div().flex().flex_wrap().gap(tk.space_1);
+        for (n, s) in [Status::Todo, Status::InProgress, Status::Done].into_iter().enumerate() {
+            states = states.child(option(("task-s", n), s.label().into(), t.status == s, Edit::Status(s), cx));
+        }
+        let pop = Popover::new()
+            .width(tk.menu_width + tk.space_8)
+            .child(SectionLabel::new("Fecha"))
+            .child(dates)
+            .child(div().w_full().child(field))
+            .child(SectionLabel::new("Prioridad"))
+            .child(prios)
+            .child(SectionLabel::new("Estado"))
+            .child(states);
+        let weak = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+        };
+        floating_presence(pos, pop, &self.ext.menu_presence, dismiss, cx)
+    }
+}

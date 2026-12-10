@@ -27,6 +27,13 @@ pub enum SlashAction {
     Image,
     Code,
     Table,
+    /// Rich task block (title, date, priority, status).
+    Task,
+    Bookmark,
+    File,
+    Audio,
+    Video,
+    Embed,
     /// Inline command: insert today's date as text.
     InsertDate,
     /// Inline command: duplicate the previous block.
@@ -58,6 +65,12 @@ pub const ITEMS: &[SlashItem] = &[
     SlashItem { action: SlashAction::Image, label: "Imagen", hint: "Imagen local o de una URL", keywords: "image picture foto imagen", icon: IconName::Image },
     SlashItem { action: SlashAction::Code, label: "Código", hint: "Bloque de código", keywords: "code codigo snippet", icon: IconName::Code },
     SlashItem { action: SlashAction::Table, label: "Tabla", hint: "Tabla editable", keywords: "table tabla grid", icon: IconName::Table },
+    SlashItem { action: SlashAction::Task, label: "Tarea con fecha", hint: "Tarea con fecha, prioridad y estado", keywords: "task tarea fecha date priority prioridad estado due vence", icon: IconName::ListChecks },
+    SlashItem { action: SlashAction::Bookmark, label: "Marcador", hint: "Tarjeta con un enlace", keywords: "bookmark marcador enlace link url web", icon: IconName::Link },
+    SlashItem { action: SlashAction::File, label: "Archivo", hint: "Adjunta un archivo (PDF, documento...)", keywords: "file archivo adjunto attachment pdf documento", icon: IconName::Paperclip },
+    SlashItem { action: SlashAction::Audio, label: "Audio", hint: "Adjunta un archivo de audio", keywords: "audio sonido musica mp3 wav", icon: IconName::Music },
+    SlashItem { action: SlashAction::Video, label: "Vídeo", hint: "Adjunta un archivo de vídeo", keywords: "video vídeo pelicula mp4", icon: IconName::Video },
+    SlashItem { action: SlashAction::Embed, label: "Incrustado", hint: "Tarjeta de una página o vídeo web", keywords: "embed incrustar youtube web iframe", icon: IconName::ExternalLink },
     SlashItem { action: SlashAction::InsertDate, label: "Fecha de hoy", hint: "Inserta la fecha actual", keywords: "date fecha hoy today", icon: IconName::Calendar },
     SlashItem { action: SlashAction::DuplicatePrev, label: "Duplicar bloque anterior", hint: "Copia el bloque de arriba", keywords: "duplicate duplicar copiar", icon: IconName::Copy },
 ];

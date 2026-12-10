@@ -53,6 +53,14 @@ pub enum MenuKind {
     CodeLanguage,
     /// Right click on a block's grip.
     Block,
+    /// The date / priority / status popover of a task block.
+    Task,
+    /// The "Apariencia" popover of a text block.
+    Appearance,
+    /// Right click on a bookmark, file, media or embed card.
+    Card,
+    /// The address field of a bookmark or embed card.
+    Address,
 }
 
 pub struct BlockMenu {
@@ -163,6 +171,8 @@ pub struct PageExt {
     pub settle_epoch: usize,
     /// Code block whose copy button shows "copied" (see `copy_code`).
     pub copied: Option<u64>,
+    /// State of the task, file, bookmark and appearance features (see `kinds.rs`).
+    pub k: crate::kinds::KindsState,
 }
 
 impl PageExt {
@@ -188,6 +198,7 @@ impl PageExt {
             settled: None,
             settle_epoch: 0,
             copied: None,
+            k: crate::kinds::KindsState::new(),
         }
     }
 }
@@ -289,6 +300,9 @@ impl PageView {
     /// Events of the editor while it sits in a table cell.
     pub(crate) fn on_cell_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(ix), Some((r, c))) = (self.editing_ix(), self.ext.editing_cell) else { return };
+        if crate::task_view::is_task(&self.doc.blocks[ix].kind) {
+            return self.on_task_event(ev, window, cx);
+        }
         let t = self.doc.blocks[ix].table().clone();
         let (rows, cols) = (t.row_count(), t.cols);
         match ev {
@@ -449,6 +463,10 @@ impl PageView {
         let ix = self.doc.index_of(uid)?;
         let mut menu = Menu::new().width(t.menu_width);
         match kind {
+            MenuKind::Task => return self.render_task_popover(uid, pos, cx),
+            MenuKind::Appearance => return self.render_appearance_menu(uid, pos, cx),
+            MenuKind::Card => return self.render_card_menu(uid, pos, cx),
+            MenuKind::Address => return self.render_address_popover(uid, pos, cx),
             MenuKind::Table { row, col } => {
                 let tb = self.doc.blocks[ix].table();
                 let item = |label: &'static str, icon: IconName, op: TableOp, enabled: bool, danger: bool, cx: &mut Context<Self>| {
@@ -494,6 +512,13 @@ impl PageView {
                         },
                     )),
                 );
+                if self.doc.blocks[ix].kind.is_text() {
+                    menu = menu.entry(
+                        folio_ui::overlays::MenuItem::new("Apariencia").icon(IconName::Type).on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_appearance_menu(uid, pos, cx);
+                        })),
+                    );
+                }
                 // "Convertir en": every text block (of the selection, or this one).
                 let cur = &self.doc.blocks[ix].kind;
                 if group || cur.is_text() {
@@ -587,6 +612,8 @@ impl PageView {
     pub fn set_remote(&mut self, auto: bool, cache: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         if cache.is_some() {
             self.ext.cache_dir = cache;
+            // Decrypted copies made for the default application belong to the previous session.
+            self.purge_open_copies();
         }
         if self.ext.remote_auto != auto {
             self.ext.remote_auto = auto;
@@ -713,6 +740,7 @@ impl PageView {
                 self.insert_image(Incoming::File(p.clone()), window, cx);
             }
         }
+        self.drop_non_images(paths, window, cx);
     }
 
     /// Set an image block's width share (menu, resize drop). One undo step.
@@ -929,6 +957,7 @@ impl PageView {
                 .map(|c| match c {
                     paste::Choice::Link => PopItem { label: "Enlace".into(), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Image => PopItem { label: "Imagen".into(), icon: IconName::Image, act: PopAct::Url(c) },
+                    paste::Choice::Bookmark => PopItem { label: "Marcador".into(), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Text => PopItem { label: "Solo la dirección".into(), icon: IconName::Type, act: PopAct::Url(c) },
                 })
                 .collect(),
@@ -969,6 +998,7 @@ impl PageView {
                 let Some(PopMode::Url(url)) = self.ext.slash.as_ref().map(|s| s.mode.clone()) else { return };
                 match paste::text_for(choice, &url) {
                     Some(md) => self.replace_trigger_text(md, window, cx),
+                    None if choice == paste::Choice::Bookmark => self.url_to_bookmark(url, window, cx),
                     None => self.url_to_image(url, window, cx),
                 }
             }
@@ -1041,6 +1071,9 @@ impl PageView {
 
     /// Carry out a chosen entry: the `/query` text is removed and the block converted or a block inserted.
     pub(crate) fn apply_slash(&mut self, action: SlashAction, window: &mut Window, cx: &mut Context<Self>) {
+        if self.apply_kind_slash(action, window, cx) {
+            return;
+        }
         let (Some(ix), Some((text, sel)), Some(s)) = (self.editing_ix(), self.editor_state(cx), self.ext.slash.as_ref()) else {
             self.close_slash(cx);
             return;

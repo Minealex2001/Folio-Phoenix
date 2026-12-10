@@ -1,0 +1,880 @@
+//! The page side of the block kinds beyond plain text: state, loading, opening files and links,
+//! inserting new blocks (slash menu, paste menu, drops) and the appearance menu.
+//!
+//! What a kind looks like is in `block_cards.rs` (cards) and `task_view.rs` (tasks); what it
+//! stores is in `task_block.rs`, `bookmark.rs`, `file_block.rs` and `appearance.rs`.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{AnyElement, App, Context, ExternalPaths, MouseButton, Pixels, PathPromptOptions, Point, Window, div, prelude::*, px};
+use serde_json::{Map, Value};
+
+use folio_ui::overlays::{MenuItem, MenuLabel, MenuSeparator, Popover, floating_presence};
+use folio_ui::prelude::Menu;
+use folio_ui::{IconName, tokens};
+
+use crate::appearance::{self, Appearance};
+use crate::attach::{self, FileInfo};
+use crate::doc::{Doc, Edited};
+use crate::history::{Caret, Class};
+use crate::image::{self, Source};
+use crate::model::{DocBlock, Kind};
+use crate::page::PageView;
+use crate::page_ext::{ImgState, MenuKind};
+use crate::slash::SlashAction;
+use crate::task_view::TaskPopover;
+use crate::text;
+
+/// How an attached file looks to the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileState {
+    Loading,
+    Ready(FileInfo),
+    /// The store has no such attachment (or the local file is gone).
+    Missing,
+}
+
+/// State of the kinds, one field of `PageExt`.
+pub struct KindsState {
+    pub task_pop: Option<TaskPopover>,
+    /// Attached file information by the block's `url`.
+    pub files: RefCell<HashMap<String, FileState>>,
+    pub pending: RefCell<Vec<(String, Source)>>,
+}
+
+impl KindsState {
+    pub fn new() -> Self {
+        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()) }
+    }
+}
+
+/// Per-row data the cards need besides the block itself (built by [`row_ui`]).
+#[derive(Default)]
+pub struct KindUi {
+    pub file: Option<FileState>,
+    pub image: Option<ImgState>,
+    /// Breadcrumb blocks: the page's ancestors (page id, title).
+    pub crumbs: Vec<(String, gpui::SharedString)>,
+    /// Table of contents blocks: level 1-3, block id and text of every heading.
+    pub toc: Vec<(u8, String, String)>,
+}
+
+/// Does this block use [`KindUi`]?
+fn needs_ui(name: &str) -> bool {
+    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc")
+}
+
+/// The data row `block` needs, asking for what is missing to be loaded (see `start_kind_loads`).
+pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
+    let Kind::Other(name) = &block.kind else { return None };
+    if !needs_ui(name) {
+        return None;
+    }
+    let mut ui = KindUi::default();
+    match &**name {
+        "breadcrumb" => {
+            ui.crumbs = page.crumbs.clone();
+            return Some(ui);
+        }
+        "toc" => {
+            ui.toc = page
+                .doc
+                .blocks
+                .iter()
+                .filter_map(|b| {
+                    let level = match b.kind {
+                        Kind::H1 => 1,
+                        Kind::H2 => 2,
+                        Kind::H3 => 3,
+                        _ => return None,
+                    };
+                    let t = crate::tasks::plain_text(&b.source);
+                    (!t.trim().is_empty()).then(|| (level, b.id.clone(), t))
+                })
+                .collect();
+            return Some(ui);
+        }
+        _ => {}
+    }
+    if &**name == "bookmark" {
+        if let Some(img) = crate::bookmark::read(block).image.filter(|u| crate::attach::is_http_url(u)) {
+            // Only when the setting allows remote pictures (or the user asked for this one).
+            if page.remote_ok(&img) {
+                let mut map = page.ext.images.borrow_mut();
+                let st = map.entry(img.clone()).or_insert_with(|| {
+                    page.ext.pending_images.borrow_mut().push((img.clone(), Source::Remote(img.clone())));
+                    ImgState::Loading
+                });
+                ui.image = Some(st.clone());
+            }
+        }
+        return Some(ui);
+    }
+    let url = block.extra.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let src = image::classify(&url);
+    if src == Source::Empty {
+        return Some(ui);
+    }
+    let st = match &src {
+        Source::Remote(u) => FileState::Ready(FileInfo { name: crate::file_block::name_of(u), size: 0, mime: String::new() }),
+        _ => {
+            let mut map = page.ext.k.files.borrow_mut();
+            map.entry(url.clone())
+                .or_insert_with(|| {
+                    page.ext.k.pending.borrow_mut().push((url.clone(), src.clone()));
+                    FileState::Loading
+                })
+                .clone()
+        }
+    };
+    ui.file = Some(st);
+    Some(ui)
+}
+
+// ------------------------------------------------------------------ external launches
+
+/// With `FOLIO_DEBUG_EXTERNAL` set, nothing is launched: the request is logged instead.
+fn debug_external() -> bool {
+    std::env::var_os("FOLIO_DEBUG_EXTERNAL").is_some()
+}
+
+/// Open an http(s) address in the default browser.
+pub fn open_url(cx: &App, url: &str) {
+    let url = url.trim();
+    if !attach::is_http_url(url) {
+        eprintln!("[folio] not opening {url:?}: only http and https addresses are opened");
+        return;
+    }
+    if debug_external() {
+        eprintln!("[folio] external open_url: {url}");
+        return;
+    }
+    cx.open_url(url);
+}
+
+/// Open a file with the OS default application.
+pub fn open_path(cx: &App, path: &Path) {
+    if debug_external() {
+        eprintln!("[folio] external open_with_system: {}", path.display());
+        return;
+    }
+    cx.open_with_system(path);
+}
+
+/// Where decrypted copies for the default application are written: outside the notebook,
+/// one folder per file so equal names do not collide.
+fn open_dir(cache: Option<&Path>) -> PathBuf {
+    cache.map(|c| c.join("open")).unwrap_or_else(|| std::env::temp_dir().join("folio-open"))
+}
+
+/// Copies older than this are deleted whenever a new one is made (and all of them when a
+/// notebook is opened).
+const TEMP_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+
+impl PageView {
+    // -- loading ---------------------------------------------------------------------
+
+    /// Look up (off the UI thread) the files the rendering found no information for.
+    pub(crate) fn start_kind_loads(&mut self, reqs: Vec<(String, Source)>, cx: &mut Context<Self>) {
+        for (url, src) in reqs {
+            let writer = self.writer.clone();
+            cx.spawn(async move |this, cx| {
+                let u = url.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        match &src {
+                            Source::File(p) => {
+                                let path = Path::new(p);
+                                std::fs::metadata(path)
+                                    .map(|m| FileInfo { name: crate::file_block::name_of(p), size: m.len(), mime: String::new() })
+                                    .map_err(|e| e.to_string())
+                            }
+                            _ => {
+                                let writer = writer.ok_or_else(|| "no notebook".to_string())?;
+                                let src = src.clone();
+                                attach::on_writer(&writer, move |s| attach::file_info(s, &src)).map_err(|e| format!("{e:#}"))
+                            }
+                        }
+                    })
+                    .await;
+                this.update(cx, |p, cx| {
+                    let st = match result {
+                        Ok(info) => FileState::Ready(info),
+                        Err(e) => {
+                            crate::trace!("file {u}: {e}");
+                            FileState::Missing
+                        }
+                    };
+                    p.ext.k.files.borrow_mut().insert(u.clone(), st);
+                    p.rows_dirty = true;
+                    for i in 0..p.doc.blocks.len() {
+                        if p.doc.blocks[i].extra.get("url").and_then(Value::as_str).map(str::trim) == Some(u.as_str()) {
+                            p.remeasure_block(i);
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    // -- opening and saving ------------------------------------------------------------
+
+    fn file_source(&self, uid: u64) -> Option<(Source, String)> {
+        let b = &self.doc.blocks[self.doc.index_of(uid)?];
+        let url = b.extra.get("url").and_then(Value::as_str)?.trim().to_string();
+        let name = match self.ext.k.files.borrow().get(&url) {
+            Some(FileState::Ready(i)) => i.name.clone(),
+            _ => crate::file_block::name_of(&url),
+        };
+        Some((image::classify(&url), name))
+    }
+
+    /// "Abrir": the stored file with the OS default application. Attachments are written to a
+    /// temporary copy first (decrypted when the notebook is encrypted); copies are deleted by
+    /// age (see [`TEMP_MAX_AGE`]) on the next open and when a notebook is opened.
+    pub fn open_file_block(&mut self, uid: u64, cx: &mut Context<Self>) {
+        let Some((src, name)) = self.file_source(uid) else { return };
+        match src {
+            Source::Remote(u) => open_url(cx, &u),
+            Source::File(p) => open_path(cx, Path::new(&p)),
+            Source::Empty => {}
+            src => {
+                let Some(writer) = self.writer.clone() else { return };
+                let dir = open_dir(self.ext.cache_dir.as_deref());
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_spawn(async move {
+                            attach::purge_temp(&dir, TEMP_MAX_AGE);
+                            let hash = attach::on_writer(&writer, {
+                                let src = src.clone();
+                                move |s| attach::resolve_hash(s, &src)
+                            })
+                            .map_err(|e| format!("{e:#}"))?;
+                            let dest = dir.join(&hash[..16.min(hash.len())]).join(attach::safe_name(&name));
+                            attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| dest))
+                                .map_err(|e| format!("{e:#}"))
+                        })
+                        .await;
+                    this.update(cx, |_, cx| match result {
+                        Ok(path) => open_path(cx, &path),
+                        Err(e) => eprintln!("[folio] could not open the file: {e}"),
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// "Guardar como…": ask where (native dialog) and copy the stored file there. With
+    /// `FOLIO_DEBUG_SAVE_DIR` set the dialog is skipped and the file goes to that folder.
+    pub fn save_file_block(&mut self, uid: u64, cx: &mut Context<Self>) {
+        let Some((src, name)) = self.file_source(uid) else { return };
+        let Some(writer) = self.writer.clone() else { return };
+        let suggested = attach::safe_name(&name);
+        let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(PathBuf::from);
+        let ask = forced.is_none().then(|| {
+            let dir = dirs_home();
+            cx.prompt_for_new_path(&dir, Some(&suggested))
+        });
+        cx.spawn(async move |this, cx| {
+            let dest = match (forced, ask) {
+                (Some(dir), _) => Some(dir.join(&suggested)),
+                (None, Some(rx)) => rx.await.ok().and_then(|r| r.ok()).flatten(),
+                _ => None,
+            };
+            let Some(dest) = dest else { return };
+            let result = cx
+                .background_spawn(async move {
+                    match src {
+                        Source::File(p) => std::fs::copy(&p, &dest).map(|_| dest).map_err(|e| e.to_string()),
+                        Source::Attachment(_) | Source::V1Path(_) => {
+                            attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| dest)).map_err(|e| format!("{e:#}"))
+                        }
+                        _ => Err("nothing to save".to_string()),
+                    }
+                })
+                .await;
+            this.update(cx, |_, _| match result {
+                Ok(p) => eprintln!("[folio] file saved to {}", p.display()),
+                Err(e) => eprintln!("[folio] could not save the file: {e}"),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // -- inserting ----------------------------------------------------------------------
+
+    /// Store `path` as an attachment and show it in block `uid` (an empty file/audio/video block)
+    /// or, when `uid` is `None`, in a new block of kind `name` after the caret.
+    pub fn attach_file(&mut self, name: &'static str, uid: Option<u64>, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(writer), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let w = writer.clone();
+            let result = cx
+                .background_spawn(async move { attach::on_writer(&w, move |s| attach::add_any_file(s, &path)).map_err(|e| format!("{e:#}")) })
+                .await;
+            this.update_in(cx, |p, window, cx| {
+                if p.page_id.as_deref() != Some(page.as_str()) {
+                    return;
+                }
+                let (stored, info) = match result {
+                    Ok(v) => v,
+                    Err(e) => return eprintln!("[folio] could not add the file: {e}"),
+                };
+                p.ext.k.files.borrow_mut().insert(stored.path.clone(), FileState::Ready(info.clone()));
+                let new_id = Rc::new(RefCell::new(String::new()));
+                let sink = new_id.clone();
+                let (url, label) = (stored.path.clone(), info.name.clone());
+                let target = uid.and_then(|u| p.doc.index_of(u));
+                let spec = move |extra: &mut Map<String, Value>| {
+                    extra.insert("url".into(), Value::from(url.clone()));
+                };
+                let at = target.or(p.editing_ix()).or(p.doc.blocks.len().checked_sub(1));
+                p.structural(window, cx, |doc, now| {
+                    let j = match target {
+                        Some(ix) => replace_with(doc, ix, name, label.clone(), &spec, now)?,
+                        None => insert_kind(doc, at, name, label.clone(), &spec, now)?,
+                    };
+                    *sink.borrow_mut() = doc.blocks[j].id.clone();
+                    Some(trailing_paragraph(doc, j, now))
+                });
+                attach::record_ref(&writer, stored.hash, page, new_id.borrow().clone());
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Ask for a file (native dialog; `FOLIO_DEBUG_PICK_FILE` names one without a dialog) for the
+    /// file/audio/video block `uid`.
+    pub fn pick_file_for(&mut self, name: &'static str, uid: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = std::env::var_os("FOLIO_DEBUG_PICK_FILE") {
+            self.attach_file(name, uid, PathBuf::from(p), window, cx);
+            return;
+        }
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Elegir archivo".into()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()) else { return };
+            this.update_in(cx, |p, window, cx| p.attach_file(name, uid, path, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Files dropped on the page: pictures become image blocks, everything else file blocks.
+    pub(crate) fn drop_non_images(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        for p in paths.paths() {
+            let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if n.is_empty() || image::is_image_name(n) || !p.is_file() {
+                continue;
+            }
+            self.attach_file(crate::file_block::kind_for_name(n), None, p.clone(), window, cx);
+        }
+    }
+
+    /// Choosing an entry of the slash menu for one of the new kinds: `ix` is the block the
+    /// `/query` was typed in, `rest` its text without the query.
+    pub(crate) fn slash_kind_spec(action: SlashAction) -> Option<KindSpec> {
+        Some(match action {
+            SlashAction::Task => KindSpec { name: "task", text: String::new(), extra: Vec::new(), pick: false, edit_title: true },
+            SlashAction::Bookmark => KindSpec { name: "bookmark", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::File => KindSpec { name: "file", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
+            SlashAction::Audio => KindSpec { name: "audio", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
+            SlashAction::Video => KindSpec { name: "video", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
+            SlashAction::Embed => KindSpec { name: "embed", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            _ => return None,
+        })
+    }
+
+    /// Apply a slash entry that makes one of the new kinds. Returns false when `action` is not one.
+    pub(crate) fn apply_kind_slash(&mut self, action: SlashAction, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(spec) = Self::slash_kind_spec(action) else { return false };
+        let (Some(ix), Some((text, sel)), Some(s)) = (self.editing_ix(), self.editor_state(cx), self.ext.slash.as_ref()) else {
+            self.close_slash(cx);
+            return true;
+        };
+        let start = s.start.min(text.len());
+        self.close_slash(cx);
+        *self.ext.slash_recent.entry(action).or_insert(0) += 1;
+        let end = sel.end.clamp(start, text.len());
+        let rest = format!("{}{}", &text[..start], &text[end..]);
+        let new_uid = Rc::new(Cell::new(None::<u64>));
+        let sink = new_uid.clone();
+        let name = spec.name;
+        let payload = spec.text.clone();
+        self.structural(window, cx, move |doc, now| {
+            let j = if text::is_blank(&rest) {
+                replace_with(doc, ix, name, payload, &|_| {}, now)?
+            } else {
+                doc.edit_text(ix, &rest, sel, start..start, false, now);
+                insert_kind(doc, Some(ix), name, payload, &|_| {}, now)?
+            };
+            sink.set(Some(doc.blocks[j].uid));
+            // A task is typed into straight away; the others leave the caret below.
+            if spec.edit_title {
+                Some(Edited { caret: Caret { uid: doc.blocks[j].uid, sel: 0..0 } })
+            } else {
+                Some(trailing_paragraph(doc, j, now))
+            }
+        });
+        if let Some(uid) = new_uid.get() {
+            if matches!(name, "bookmark" | "embed") {
+                let at = self.ext.slash_anchor;
+                self.open_address_popover(uid, at, window, cx);
+            } else if spec.pick {
+                self.pick_file_for(name, Some(uid), window, cx);
+            } else if spec.edit_title {
+                self.start_task_editing(uid, None, window, cx);
+            }
+        }
+        true
+    }
+
+    /// The pasted URL becomes a bookmark (this empty block is converted).
+    pub(crate) fn url_to_bookmark(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.editing_ix() else { return };
+        self.close_slash(cx);
+        let host = crate::paste::host_of(&url).unwrap_or(&url).to_string();
+        self.structural(window, cx, move |doc, now| {
+            let u = url.clone();
+            let j = replace_with(
+                doc,
+                ix,
+                "bookmark",
+                host,
+                &move |extra: &mut Map<String, Value>| {
+                    extra.insert("url".into(), Value::from(u.clone()));
+                },
+                now,
+            )?;
+            Some(trailing_paragraph(doc, j, now))
+        });
+    }
+
+    /// Ask for the address of bookmark / embed block `uid`.
+    pub(crate) fn open_address_popover(&mut self, uid: u64, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let field = cx.new(|cx| crate::field::TextField::plain("card-url", "Dirección: https://…", cx));
+        if let Some(u) = self.doc.blocks[ix].extra.get("url").and_then(|v| v.as_str()).filter(|u| !u.is_empty()) {
+            field.update(cx, |f, cx| f.set_value(u, cx));
+        }
+        let sub = cx.subscribe(&field, move |this, f, ev: &crate::field::FieldEvent, cx| match ev {
+            crate::field::FieldEvent::Submit => {
+                let typed = f.read(cx).value().trim().to_string();
+                match normalize_address(&typed) {
+                    Some(u) => {
+                        this.set_card_address(uid, u, cx);
+                        this.close_block_menu(cx);
+                    }
+                    None => f.update(cx, |f, cx| f.fail(cx)),
+                }
+            }
+            crate::field::FieldEvent::Escape => this.close_block_menu(cx),
+            crate::field::FieldEvent::Changed => {}
+        });
+        self.ext.k.task_pop = Some(crate::task_view::TaskPopover { field: field.clone(), _sub: sub });
+        self.open_block_menu(uid, MenuKind::Address, at, cx);
+        // The popover layer takes the focus when it first renders; the field takes it after that.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            this.update_in(cx, |_, window, cx| {
+                let handle = gpui::Focusable::focus_handle(field.read(cx), cx);
+                window.focus(&handle, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Store `url` in bookmark / embed block `uid` (one undo step); a bookmark with no title gets the host.
+    pub(crate) fn set_card_address(&mut self, uid: u64, url: String, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let now = self.now_ms();
+        let mut nb = self.doc.blocks[ix].clone();
+        let is_bookmark = matches!(&nb.kind, Kind::Other(n) if &**n == "bookmark");
+        let old_host = nb.extra.get("url").and_then(|v| v.as_str()).and_then(|u| crate::paste::host_of(u)).map(str::to_string);
+        nb.extra.insert("url".into(), Value::from(url.clone()));
+        if is_bookmark && (nb.source.trim().is_empty() || Some(nb.source.as_str()) == old_host.as_deref()) {
+            nb.source = crate::paste::host_of(&url).unwrap_or(&url).to_string();
+        }
+        nb.refresh();
+        let caret = Caret { uid: nb.uid, sel: 0..0 };
+        self.doc.history.seal();
+        self.doc.splice(ix, 1, vec![nb], caret.clone(), caret, Class::Discrete, now);
+        self.doc.history.seal();
+        self.rows_dirty = true;
+        self.remeasure_block(ix);
+        self.content_changed(cx);
+    }
+
+    pub(crate) fn render_address_popover(&self, uid: u64, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.doc.index_of(uid)?;
+        let field = self.ext.k.task_pop.as_ref()?.field.clone();
+        let tk = tokens(cx).clone();
+        let pop = Popover::new()
+            .width(tk.menu_width + tk.space_8)
+            .child(folio_ui::primitives::SectionLabel::new("Dirección"))
+            .child(div().w_full().child(field));
+        let weak = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+        };
+        floating_presence(pos, pop, &self.ext.menu_presence, dismiss, cx)
+    }
+
+    // -- appearance -----------------------------------------------------------------------
+
+    /// Store `ap` as block `uid`'s appearance (one undo step; all default removes the key).
+    pub(crate) fn set_appearance(&mut self, uid: u64, ap: &Appearance, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let now = self.now_ms();
+        if self.doc.set_extra(ix, "appearance", ap.to_value(), now) {
+            self.doc.history.seal();
+            self.rows_dirty = true;
+            self.remeasure_block(ix);
+            self.content_changed(cx);
+        }
+    }
+
+    /// The "Apariencia" popover: colour swatches, background swatches, size steps and reset.
+    pub(crate) fn render_appearance_menu(&self, uid: u64, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ix = self.doc.index_of(uid)?;
+        let cur = appearance::of(&self.doc.blocks[ix]);
+        let tk = tokens(cx).clone();
+        let theme = cx.global::<crate::theme::Theme>();
+        let swatch = |id: (&'static str, usize), fill: gpui::Hsla, ring: gpui::Hsla, selected: bool, label: &str, glyph: Option<&'static str>| {
+            let _ = label;
+            div()
+                .id(id)
+                .size(tk.control_sm)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(fill)
+                .border_2()
+                .border_color(if selected { tk.accent } else { ring })
+                .cursor_pointer()
+                .text_size(tk.text_xs)
+                .when_some(glyph, |d, g| d.text_color(tk.text_secondary).child(g))
+        };
+        let mut texts = div().flex().gap(tk.space_1_5);
+        let no_color = swatch(("ap-t", 99), tk.chip, tk.border, cur.text.is_none(), "Por defecto", Some("A")).on_click(cx.listener({
+            let cur = cur.clone();
+            move |this, _, _, cx| {
+                this.set_appearance(uid, &cur.clone().with_text(None), cx);
+                this.close_block_menu(cx);
+            }
+        }));
+        texts = texts.child(no_color);
+        for (n, (role, label)) in appearance::TEXT_ROLES.into_iter().enumerate() {
+            let c = appearance::text_color(theme, role).unwrap_or(tk.text);
+            let selected = cur.text.as_deref() == Some(role);
+            let cur = cur.clone();
+            texts = texts.child(
+                swatch(("ap-t", n), tk.surface_raised, tk.border, selected, label, Some("A"))
+                    .text_color(c)
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_appearance(uid, &cur.clone().with_text(Some(role)), cx);
+                        this.close_block_menu(cx);
+                    })),
+            );
+        }
+        let mut bgs = div().flex().gap(tk.space_1_5);
+        let none = swatch(("ap-b", 99), tk.bg_content, tk.border, cur.bg.is_none(), "Sin fondo", None).on_click(cx.listener({
+            let cur = cur.clone();
+            move |this, _, _, cx| {
+                this.set_appearance(uid, &cur.clone().with_bg(None), cx);
+                this.close_block_menu(cx);
+            }
+        }));
+        bgs = bgs.child(none);
+        for (n, (role, label)) in appearance::BG_ROLES.into_iter().enumerate() {
+            let (fill, border) = appearance::bg_colors(theme, role).unwrap_or((tk.chip, tk.border));
+            let selected = cur.bg.as_deref() == Some(role);
+            let cur = cur.clone();
+            bgs = bgs.child(swatch(("ap-b", n), fill, border, selected, label, None).on_click(cx.listener(move |this, _, _, cx| {
+                this.set_appearance(uid, &cur.clone().with_bg(Some(role)), cx);
+                this.close_block_menu(cx);
+            })));
+        }
+        let mut sizes = div().flex().gap(tk.space_1);
+        for (n, (label, f)) in appearance::SCALES.into_iter().enumerate() {
+            let selected = (cur.scale - f).abs() < 0.005;
+            let cur = cur.clone();
+            sizes = sizes.child(
+                div()
+                    .id(("ap-s", n))
+                    .h(tk.control_sm)
+                    .min_w(tk.control_md)
+                    .px(tk.space_2)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(tk.radius_sm)
+                    .cursor_pointer()
+                    .text_size(tk.text_sm)
+                    .when(selected, |d| d.bg(tk.accent_soft).text_color(tk.text_strong))
+                    .when(!selected, |d| d.bg(tk.chip).text_color(tk.text_secondary).hover(|s| s.bg(tk.surface_raised_hover)))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_appearance(uid, &cur.clone().with_scale(f), cx);
+                        this.close_block_menu(cx);
+                    })),
+            );
+        }
+        let reset = MenuItem::new("Restablecer").id(("ap-reset", 0usize)).icon(IconName::Undo2).disabled(cur.is_default()).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.set_appearance(uid, &Appearance::default(), cx);
+                this.close_block_menu(cx);
+            },
+        ));
+        let pop = Popover::new()
+            .width(tk.menu_width + tk.space_6)
+            .child(folio_ui::primitives::SectionLabel::new("Color del texto"))
+            .child(div().px(tk.space_2).child(texts))
+            .child(folio_ui::primitives::SectionLabel::new("Fondo"))
+            .child(div().px(tk.space_2).child(bgs))
+            .child(folio_ui::primitives::SectionLabel::new("Tamaño"))
+            .child(div().px(tk.space_2).child(sizes))
+            .child(Menu::new().width(tk.menu_width + tk.space_2).entry(MenuSeparator).entry(reset));
+        let weak = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+        };
+        // A press on an entry must not move the focus: the editor would blur and close this.
+        let pop = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(pop);
+        floating_presence(pos, pop, &self.ext.menu_presence, dismiss, cx)
+    }
+
+    /// Open the appearance popover of block `uid` where the grip menu was.
+    pub(crate) fn open_appearance_menu(&mut self, uid: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open_block_menu(uid, MenuKind::Appearance, at, cx);
+    }
+
+    /// The menu of the new cards (right click): what to do with the file or link.
+    pub(crate) fn render_card_menu(&self, uid: u64, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let ix = self.doc.index_of(uid)?;
+        let b = &self.doc.blocks[ix];
+        let Kind::Other(name) = &b.kind else { return None };
+        let tk = tokens(cx).clone();
+        let mut menu = Menu::new().width(tk.menu_width);
+        let item = |label: &'static str, icon: IconName, f: fn(&mut PageView, u64, &mut Context<PageView>), cx: &mut Context<Self>| {
+            MenuItem::new(label).icon(icon).on_click(cx.listener(move |this, _, _, cx| {
+                this.close_block_menu(cx);
+                f(this, uid, cx);
+            }))
+        };
+        match &**name {
+            "bookmark" | "embed" | "spotify" => {
+                menu = menu
+                    .entry(MenuLabel::new("Enlace"))
+                    .entry(item("Abrir en el navegador", IconName::ExternalLink, |p, u, cx| p.open_card_url(u, cx), cx))
+                    .entry(item("Copiar dirección", IconName::Copy, |p, u, cx| p.copy_card_url(u, cx), cx))
+                    .entry(
+                        MenuItem::new("Cambiar dirección…").icon(IconName::Link).on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                            let at = ev.position();
+                            this.close_block_menu(cx);
+                            this.open_address_popover(uid, at, window, cx);
+                        })),
+                    );
+            }
+            "file" | "audio" | "video" => {
+                menu = menu
+                    .entry(MenuLabel::new("Archivo"))
+                    .entry(item("Abrir", IconName::ExternalLink, |p, u, cx| p.open_file_block(u, cx), cx))
+                    .entry(item("Guardar como…", IconName::Download, |p, u, cx| p.save_file_block(u, cx), cx));
+            }
+            _ => return None,
+        }
+        let weak = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+        };
+        let menu = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(menu);
+        floating_presence(pos, menu, &self.ext.menu_presence, dismiss, cx)
+    }
+
+    fn card_url(&self, uid: u64) -> Option<String> {
+        let b = &self.doc.blocks[self.doc.index_of(uid)?];
+        let u = b.extra.get("url").and_then(Value::as_str)?.trim();
+        (!u.is_empty()).then(|| u.to_string())
+    }
+
+    /// Open the address of a bookmark / embed card in the browser.
+    pub fn open_card_url(&mut self, uid: u64, cx: &mut Context<Self>) {
+        if let Some(u) = self.card_url(uid) {
+            open_url(cx, &u);
+        }
+    }
+
+    fn copy_card_url(&mut self, uid: u64, cx: &mut Context<Self>) {
+        if let Some(u) = self.card_url(uid) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(u));
+        }
+    }
+
+    /// Forget the copies of attachments made for the default application (a notebook was opened).
+    pub(crate) fn purge_open_copies(&self) {
+        attach::purge_temp(&open_dir(self.ext.cache_dir.as_deref()), Duration::ZERO);
+    }
+}
+
+fn dirs_home() -> PathBuf {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// What a slash entry makes.
+pub struct KindSpec {
+    pub name: &'static str,
+    pub text: String,
+    pub extra: Vec<(String, Value)>,
+    /// Ask for a file right after inserting it.
+    pub pick: bool,
+    /// Type into the new block at once.
+    pub edit_title: bool,
+}
+
+/// An address typed by the user: `http(s)` as is, a bare `host.tld/path` gets `https://`.
+pub fn normalize_address(s: &str) -> Option<String> {
+    let s = s.trim();
+    if crate::attach::is_http_url(s) {
+        return Some(s.to_string());
+    }
+    let bare = !s.is_empty() && !s.contains("://") && !s.chars().any(char::is_whitespace) && s.split('/').next().is_some_and(|h| h.contains('.') && !h.starts_with('.') && !h.ends_with('.'));
+    bare.then(|| format!("https://{s}"))
+}
+
+/// Replace block `ix` (kept id) by a block of kind `name` with `text` and the extras `spec` sets.
+/// Returns the index of the block.
+pub fn replace_with(doc: &mut Doc, ix: usize, name: &str, text: String, spec: &dyn Fn(&mut Map<String, Value>), now: u64) -> Option<usize> {
+    let b = doc.blocks.get(ix)?;
+    let mut nb = b.clone();
+    nb.set_kind(Kind::Other(name.into()));
+    nb.source = text;
+    spec(&mut nb.extra);
+    nb.refresh();
+    let caret = Caret { uid: nb.uid, sel: 0..0 };
+    doc.splice(ix, 1, vec![nb], caret.clone(), caret, Class::Discrete, now);
+    Some(ix)
+}
+
+/// Insert a new block of kind `name` after `at` (at the top when `None`) at that block's depth.
+pub fn insert_kind(doc: &mut Doc, at: Option<usize>, name: &str, text: String, spec: &dyn Fn(&mut Map<String, Value>), now: u64) -> Option<usize> {
+    let depth = at.and_then(|i| doc.blocks.get(i)).map_or(0, |b| b.depth);
+    let mut b = doc.new_block(Kind::Other(name.into()), depth, text);
+    spec(&mut b.extra);
+    b.refresh();
+    let j = at.map_or(0, |i| i + 1);
+    doc.insert_after(at, b, now)?;
+    Some(j)
+}
+
+/// After inserting a non-text block at `j`: the caret goes to the block below (or to a new empty
+/// paragraph when it is the last one).
+fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
+    if let Some(next) = doc.blocks.get(j + 1)
+        && next.kind.is_text()
+    {
+        return Edited { caret: Caret { uid: next.uid, sel: 0..0 } };
+    }
+    let depth = doc.blocks[j].depth;
+    let p = doc.new_block(Kind::Paragraph, depth, String::new());
+    let uid = p.uid;
+    doc.insert_after(Some(j), p, now);
+    Edited { caret: Caret { uid, sel: 0..0 } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With `FOLIO_SEED_DIR=<dir>` and `FOLIO_SEED_FILE=<file>` set, makes an ENCRYPTED test notebook
+    /// (password `Prueba-Alfa-2026`) with a page holding a file, an audio and a video block that
+    /// share that attachment; for driving the app by hand. Does nothing otherwise.
+    #[test]
+    fn seed_encrypted_file_notebook() {
+        let (Ok(dir), Ok(file)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_FILE")) else { return };
+        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+        let made = crate::opener::create_notebook_with(
+            Path::new(&dir),
+            "Cifrada",
+            "leaf",
+            Some(("Prueba-Alfa-2026", folio_store::KdfParams::insecure_fast_for_tests())),
+            false,
+        )
+        .unwrap();
+        let mut st = crate::keys::open_store(&made.info.db, opts()).unwrap();
+        let pid = st.page_tree().unwrap()[0].meta.id.clone();
+        let (stored, info) = attach::add_any_file(&mut st, Path::new(&file)).unwrap();
+        for kind in ["file", "audio", "video"] {
+            let mut extra = Map::new();
+            extra.insert("url".into(), Value::from(stored.path.clone()));
+            let b = folio_core::Block { id: String::new(), kind: kind.into(), text: info.name.clone(), depth: 0, checked: None, extra };
+            st.insert_block(&pid, None, None, &b).unwrap();
+        }
+        st.checkpoint().unwrap();
+        drop(st);
+        crate::keys::forget(&made.info.db);
+    }
+
+    fn doc_of(texts: &[&str]) -> Doc {
+        let blocks = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| DocBlock::new_text(i as u64, format!("b{i}"), Kind::Paragraph, 0, t.to_string()))
+            .collect();
+        Doc::new(blocks, Some("p"))
+    }
+
+    #[test]
+    fn replacing_a_blank_block_keeps_its_id_and_sets_extras_in_one_undo_step() {
+        let mut doc = doc_of(&["", "after"]);
+        let j = replace_with(&mut doc, 0, "bookmark", "host".into(), &|e| {
+            e.insert("url".into(), Value::from("https://a.org/x"));
+        }, 1).unwrap();
+        assert_eq!(j, 0);
+        let b = &doc.blocks[0];
+        assert_eq!((b.id.as_str(), b.type_name.as_str(), b.source.as_str()), ("b0", "bookmark", "host"));
+        assert_eq!(b.extra.get("url").and_then(Value::as_str), Some("https://a.org/x"));
+        doc.undo().unwrap();
+        assert_eq!(doc.blocks[0].type_name, "paragraph");
+        assert!(doc.blocks[0].extra.get("url").is_none());
+        doc.redo().unwrap();
+        assert_eq!(doc.blocks[0].extra.get("url").and_then(Value::as_str), Some("https://a.org/x"));
+    }
+
+    #[test]
+    fn inserting_goes_after_the_block_at_its_depth() {
+        let mut doc = doc_of(&["a", "b"]);
+        doc.blocks[0].depth = 2;
+        let j = insert_kind(&mut doc, Some(0), "file", "x.pdf".into(), &|e| {
+            e.insert("url".into(), Value::from("attachments/h.pdf"));
+        }, 1)
+        .unwrap();
+        assert_eq!(j, 1);
+        assert_eq!((doc.blocks[1].depth, doc.blocks[1].type_name.as_str()), (2, "file"));
+        assert_eq!(doc.blocks.len(), 3);
+        let e = trailing_paragraph(&mut doc, 1, 2);
+        assert_eq!(e.caret.uid, doc.blocks[2].uid);
+    }
+
+    #[test]
+    fn slash_specs_cover_the_new_entries() {
+        for a in [SlashAction::Task, SlashAction::Bookmark, SlashAction::File, SlashAction::Audio, SlashAction::Video, SlashAction::Embed] {
+            assert!(PageView::slash_kind_spec(a).is_some(), "{a:?}");
+        }
+        assert!(PageView::slash_kind_spec(SlashAction::Table).is_none());
+        assert!(PageView::slash_kind_spec(SlashAction::File).unwrap().pick);
+    }
+}
