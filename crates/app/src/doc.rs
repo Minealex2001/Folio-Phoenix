@@ -497,7 +497,8 @@ impl Doc {
         Some(Edited { caret })
     }
 
-    /// Tab / Shift+Tab.
+    /// Tab / Shift+Tab: move the block one level, together with the deeper blocks that
+    /// follow it, so the outline under it keeps its shape. One undo step.
     pub fn indent(&mut self, ix: usize, delta: i32, sel: Range<usize>, now_ms: u64) -> Option<Edited> {
         let b = self.blocks.get(ix)?;
         let mut depth = ops::indent(&b.kind, b.depth, delta)?;
@@ -509,10 +510,22 @@ impl Doc {
                 return None;
             }
         }
-        let mut nb = b.clone();
-        nb.depth = depth;
+        let shift = depth as i64 - b.depth as i64;
+        let end = self.subtree_end(ix);
+        // Refuse rather than flatten the outline when a child is already at the limit.
+        if self.blocks[ix..end].iter().any(|c| c.depth as i64 + shift > ops::MAX_DEPTH as i64) {
+            return None;
+        }
+        let moved: Vec<DocBlock> = self.blocks[ix..end]
+            .iter()
+            .map(|c| {
+                let mut c = c.clone();
+                c.depth = (c.depth as i64 + shift) as u32;
+                c
+            })
+            .collect();
         let caret = Caret { uid: b.uid, sel };
-        self.splice(ix, 1, vec![nb], caret.clone(), caret.clone(), Class::Discrete, now_ms);
+        self.splice(ix, end - ix, moved, caret.clone(), caret.clone(), Class::Discrete, now_ms);
         Some(Edited { caret })
     }
 
@@ -693,6 +706,22 @@ mod tests {
         assert_eq!(d.blocks[2].depth, 1);
         d.indent(2, -1, 0..0, 5).unwrap();
         assert_eq!(d.blocks[2].depth, 0);
+    }
+
+    #[test]
+    fn indent_carries_the_children() {
+        let mut d = doc(&[("paragraph", "top"), ("bullet", "a"), ("bullet", "b"), ("bullet", "c"), ("paragraph", "end")]);
+        d.indent(2, 1, 0..0, 0).unwrap();
+        d.indent(3, 1, 0..0, 1).unwrap();
+        d.indent(3, 1, 0..0, 2).unwrap();
+        let depths = |d: &Doc| d.blocks.iter().map(|b| b.depth).collect::<Vec<_>>();
+        assert_eq!(depths(&d), [0, 0, 1, 2, 0]);
+        d.indent(1, 1, 0..0, 3).unwrap();
+        assert_eq!(depths(&d), [0, 1, 2, 3, 0]);
+        d.undo().unwrap();
+        assert_eq!(depths(&d), [0, 0, 1, 2, 0]);
+        d.indent(2, -1, 0..0, 4).unwrap();
+        assert_eq!(depths(&d), [0, 0, 0, 1, 0]);
     }
 
     #[test]
