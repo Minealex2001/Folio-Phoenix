@@ -135,6 +135,23 @@ Decidido por el dueño (2026-12-10):
 - Instaladores: Windows, macOS y, en Linux, **AppImage**. Las versiones se publican en GitHub Releases de
   este repositorio (es público).
 - Durante el acceso anticipado el canal de la gente es Beta; Estable se estrena con la beta abierta.
+## Primer uso y acceso anticipado (decidido por el dueño el 2026-12-10)
+
+- Mockup aprobado como base: `crates/ui/mockup/onboarding/` (leer `NOTAS.md`). Hay dos momentos: el
+  **primer uso** de la instalación (8 pantallas) y **nueva libreta** (la pantalla corta de siempre más el
+  selector «Nueva | Importar»). Se distinguen por una marca de «primer uso hecho» por instalación, no por
+  que haya o no libretas.
+- «Cifrada» viene preseleccionada. La clave de recuperación se puede saltar solo tras un aviso serio.
+  «Hazlo tuyo», «En tu equipo» y «Extras» se pueden saltar.
+- Sin estadísticas de uso; informes de fallo apagados por defecto. «Abrir al iniciar» apagado por defecto.
+- Quill aparece como «Próximamente» hasta que exista. Folio Cloud, fuera por ahora.
+- Importar el Folio anterior tiene que abrir también las libretas cifradas (en Flutter era lo normal).
+- El acceso anticipado es gratuito, quizá con lista de espera al principio, con migración guiada desde el
+  Folio anterior, y con macOS y Linux desde el primer día.
+- Licencia: el repositorio es público pero **propietario con el código visible**; el dueño conserva todos
+  los derechos. Los textos legales (licencia de uso, privacidad, marca) los pone él. Los certificados de
+  firma los comprará más adelante.
+- El PDF exportado vale como está para el acceso anticipado.
 ## Conectores
 
 Calendario y reuniones tendrán conexiones a Outlook, Jira y similares. Las fuentes externas van detrás de la
