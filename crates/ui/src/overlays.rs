@@ -37,7 +37,7 @@ use gpui::{
 
 use crate::interact::{Feel, Handler, handler, interactive};
 use crate::motion::{Edge, Presence, anim, blend, fade_in, leave, pop_in, replay_id, slide_in, tween_bool};
-use crate::primitives::{Button, ButtonVariant, ControlSize, IconButton, Kbd};
+use crate::primitives::{Button, ButtonVariant, ControlSize, Counter, IconButton, Kbd};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
 type ClickHandler = Handler;
@@ -274,12 +274,18 @@ impl RenderOnce for SidePanel {
 pub struct PanelTab {
     label: SharedString,
     icon: Option<IconName>,
+    badge: Option<usize>,
 }
 
 impl PanelTab {
     /// A tab with this label.
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), icon: None }
+        Self { label: label.into(), icon: None, badge: None }
+    }
+    /// Count badge after the label (not drawn for 0 or `None`).
+    pub fn badge(mut self, count: usize) -> Self {
+        self.badge = Some(count);
+        self
     }
     /// Leading icon (drawn in the accent when the tab is active).
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -340,6 +346,7 @@ impl RenderOnce for PanelTabs {
                     .text_color(blend(tt.text_muted, tt.text_strong, v))
                     .children(tab.icon.map(|i| Icon::new(i).size(tt.icon_sm).color(blend(tt.text_muted, tt.accent, v))))
                     .child(tab.label)
+                    .children(tab.badge.filter(|n| *n > 0).map(|n| Counter::new(if n > 99 { "99+".to_string() } else { n.to_string() }).accent(active)))
             });
             let accent = t.accent;
             let underline = tween_bool(
