@@ -581,3 +581,10 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - **Grafo general**: muestra todo por defecto, carpetas y páginas (jerarquía encendida). El grafo local de una página empieza sin jerarquía.
 - **Clic en un nodo**: abre la página en vista previa, con opción de pasarla a pantalla completa.
 - Enlaces en el editor: mientras se escribe se ven como enlace; su Markdown solo se abre con el cursor dentro. Igual para las menciones de página.
+
+## Decisiones del 2026-12-10 (noche): calendario y reuniones
+
+- Mockups aprobados: `crates/ui/mockup/calendario/` y `crates/ui/mockup/reuniones/`, con las recomendaciones propuestas (lista de calendarios dentro de la pantalla; eventos propios en un almacén dedicado exportable a .ics; arrastrar una reunión mueve la fecha de su página; libreta bloqueada muestra "Ocupado" sin títulos; semana en lunes; la reunión es una página propia con bloque para incrustarla; aviso de consentimiento como línea; sin aprender voces; audio conservado siempre por defecto; ventana flotante automática y plegada, con ajuste).
+- Primera versión del calendario: suscripciones ICS por URL, solo lectura.
+- **Requisito de futuro del dueño**: calendario y reuniones tendrán conexiones a Outlook, Jira y similares. Por eso las fuentes externas se construyen detrás de una interfaz de proveedor (ICS es el primero): cada proveedor aporta eventos o tareas con su identificador externo, si son editables y su estado de sincronización, y nada en la pantalla ni en el almacén puede dar por hecho que la fuente es ICS. Las reuniones guardan el identificador del evento externo del que nacen.
+- Entregado hoy en master: tipos de bloque nuevos, vista de grafo, enlaces plegados al editar, captura rápida con fechas en lenguaje natural y Ctrl+Shift+T.
