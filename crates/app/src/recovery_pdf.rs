@@ -171,7 +171,7 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     let top = h - 28.0;
     pg.leaf(l, top - 1.0, 6.5, green.clone());
     pg.text(&serif, 15., l + 9.5, top, ink.clone(), "Folio");
-    pg.text(&inter, 7.5, r - 42.0, top, muted.clone(), "CLAVE DE RECUPERACIÓN");
+    pg.text(&inter, 7.5, r - 34.0, top, muted.clone(), "CLAVE DE RECUPERACIÓN");
     pg.line(l, top - 6.0, r, top - 6.0, rule.clone(), 0.6);
 
     // Notebook.
@@ -197,7 +197,7 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     let by = top - 74.0 - bh;
     pg.frame(bx, by, bw, bh, white.clone(), rule.clone(), 0.8);
     pg.text(&inter, 7., bx + 6.0, by + bh - 9.0, muted.clone(), "TU CLAVE");
-    pg.text(&inter, 7., bx + bw - 53.0, by + bh - 9.0, muted.clone(), "8 GRUPOS DE 4 CARACTERES");
+    pg.text(&inter, 7., bx + bw - 42.0, by + bh - 9.0, muted.clone(), "8 GRUPOS DE 4 CARACTERES");
     let groups = key_groups(key_text);
     let col_w = (bw - 12.0) / 4.0;
     for (i, g) in groups.iter().take(8).enumerate() {
@@ -231,7 +231,7 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
 
     // Warning.
     let wy = hy - 36.0;
-    pg.frame(l, wy - 14.0, bw, 22.0, note_bg, rule.clone(), 0.3);
+    pg.frame(l, wy - 11.5, bw, 19.5, note_bg, rule.clone(), 0.3);
     let warn = [
         "Quien tenga esta hoja puede abrir tu libreta sin contraseña. Guárdala como guardarías la llave",
         "de casa: lejos de este equipo y de miradas ajenas. El alfabeto no incluye I, L, O ni U, para que",
@@ -244,15 +244,15 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     // Note lines.
     let ny = wy - 28.0;
     pg.text(&inter, 7.5, l, ny, muted.clone(), "DÓNDE LA GUARDO");
-    pg.text(&inter, 8., r - 30.0, ny, faint.clone(), "Para anotar a mano");
-    for i in 0..5 {
+    pg.text(&inter, 8., r - 26.0, ny, faint.clone(), "Para anotar a mano");
+    for i in 0..3 {
         let ly = ny - 12.0 - i as f32 * 12.0;
         pg.line(l, ly, r, ly, rule.clone(), 0.4);
     }
 
     // Footer.
     pg.text(&inter, 7., l, 20.0, faint.clone(), "Generada por Folio. Esta hoja no contiene tus notas.");
-    pg.text(&inter, 7., r - 58.0, 20.0, faint, "Si generas otra clave, esta deja de valer.");
+    pg.text(&inter, 7., r - 47.0, 20.0, faint, "Si generas otra clave, esta deja de valer.");
 
     let page = PdfPage::new(Mm(w), Mm(h), pg.ops);
     let bytes = doc.with_pages(vec![page]).save(&PdfSaveOptions::default(), &mut warnings);
