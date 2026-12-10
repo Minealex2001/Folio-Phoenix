@@ -1,0 +1,76 @@
+[
+  {"type": "function", "function": {
+    "name": "search_notes",
+    "description": "Busca en todas las páginas de la libreta (texto completo y semántico). Devuelve una lista de resultados con page_id, título y fragmento.",
+    "parameters": {"type": "object", "properties": {
+      "query": {"type": "string", "description": "Qué buscar, en palabras clave o frase."},
+      "limit": {"type": "integer", "description": "Máximo de resultados (por defecto 5)."}
+    }, "required": ["query"]}}},
+  {"type": "function", "function": {
+    "name": "read_page",
+    "description": "Lee el contenido completo de una página por su identificador (p. ej. 'p-123'). Devuelve sus bloques con block_id y texto.",
+    "parameters": {"type": "object", "properties": {
+      "page_id": {"type": "string"}
+    }, "required": ["page_id"]}}},
+  {"type": "function", "function": {
+    "name": "create_page",
+    "description": "Crea una página nueva. Si se da parent_id, se crea dentro de esa página.",
+    "parameters": {"type": "object", "properties": {
+      "title": {"type": "string"},
+      "parent_id": {"type": "string", "description": "page_id de la página padre (opcional)."},
+      "content": {"type": "string", "description": "Texto inicial en Markdown (opcional)."}
+    }, "required": ["title"]}}},
+  {"type": "function", "function": {
+    "name": "edit_block",
+    "description": "Reemplaza el texto de un bloque existente de una página.",
+    "parameters": {"type": "object", "properties": {
+      "page_id": {"type": "string"},
+      "block_id": {"type": "string"},
+      "new_text": {"type": "string"}
+    }, "required": ["page_id", "block_id", "new_text"]}}},
+  {"type": "function", "function": {
+    "name": "create_task",
+    "description": "Crea una tarea. due_date en formato AAAA-MM-DD. Si se da page_id, la tarea se añade a esa página.",
+    "parameters": {"type": "object", "properties": {
+      "title": {"type": "string"},
+      "due_date": {"type": "string", "description": "AAAA-MM-DD"},
+      "priority": {"type": "string", "enum": ["baja", "media", "alta"]},
+      "page_id": {"type": "string"}
+    }, "required": ["title"]}}},
+  {"type": "function", "function": {
+    "name": "change_setting",
+    "description": "Cambia un ajuste de la aplicación. Claves permitidas: 'apariencia.tema' (claro|oscuro|sistema), 'apariencia.acento' (musgo|azul|ambar|rosa), 'apariencia.fuente_titulos' (serif|sans), 'editor.corrector' (si|no), 'reuniones.idioma' (es|en|auto), 'accesibilidad.reducir_movimiento' (si|no).",
+    "parameters": {"type": "object", "properties": {
+      "key": {"type": "string"},
+      "value": {"type": "string"}
+    }, "required": ["key", "value"]}}},
+  {"type": "function", "function": {
+    "name": "prepare_meeting",
+    "description": "Prepara una reunión: crea su página con orden del día. date en AAAA-MM-DD y time en HH:MM (24 h).",
+    "parameters": {"type": "object", "properties": {
+      "title": {"type": "string"},
+      "date": {"type": "string"},
+      "time": {"type": "string"},
+      "attendees": {"type": "array", "items": {"type": "string"}},
+      "page_id": {"type": "string", "description": "Página donde colocar la reunión (opcional)."}
+    }, "required": ["title", "date"]}}},
+  {"type": "function", "function": {
+    "name": "delete_page",
+    "description": "Mueve una página a la papelera. La aplicación pide confirmación al usuario.",
+    "parameters": {"type": "object", "properties": {
+      "page_id": {"type": "string"}
+    }, "required": ["page_id"]}}},
+  {"type": "function", "function": {
+    "name": "list_meetings",
+    "description": "Lista las reuniones grabadas o programadas entre dos fechas (AAAA-MM-DD, ambas incluidas).",
+    "parameters": {"type": "object", "properties": {
+      "from_date": {"type": "string"},
+      "to_date": {"type": "string"}
+    }, "required": []}}},
+  {"type": "function", "function": {
+    "name": "read_memory",
+    "description": "Consulta la memoria de Quill: hechos que el usuario ha contado o que se han aprendido de sus notas y reuniones (preferencias, personas, proyectos).",
+    "parameters": {"type": "object", "properties": {
+      "query": {"type": "string"}
+    }, "required": []}}}
+]

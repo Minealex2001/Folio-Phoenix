@@ -1,0 +1,22 @@
+{
+  "_nota": "Sintético. La respuesta debe citar [P#]. 'answer_any': la respuesta contiene alguna variante; 'cite': las citas correctas; null = no está en los pasajes.",
+  "passages": {
+    "P1": "Presupuesto 2027 (página). Total aprobado: 48.000 €. Partida de diseño: 12.000 €. Revisión con Finanzas el 15 de enero.",
+    "P2": "Proyecto Faro: lanzamiento (página). Fecha de lanzamiento: 3 de marzo de 2027. Responsable: Lucía Herrera. Riesgo: retraso del proveedor de mapas.",
+    "P3": "Reunión con Cartográfica Norte, 2 de diciembre. Asistentes: Lucía Herrera, Marcos Gil, Inés Prado. Acuerdo: entrega de teselas el 20 de diciembre. Pendiente: enviar el contrato firmado (Marcos).",
+    "P4": "Viaje a Lisboa (página). Vuelo el 18 de diciembre a las 07:40. Hotel en Rua Augusta 22. Llevar adaptador de enchufe.",
+    "P5": "Reunión de equipo, 9 de diciembre. El informe de ventas sale el lunes. Acuerdo: mover la demo al 17 de diciembre.",
+    "P6": "Plan de formación (página). Curso de liderazgo en febrero, presencial, en Madrid. Coste cubierto por la empresa."
+  },
+  "questions": [
+    {"q": "¿Cuánto dinero hay para diseño en 2027?", "answer_any": ["12.000", "12000"], "cite": ["P1"]},
+    {"q": "¿Cuándo se lanza el proyecto Faro y quién lo lleva?", "answer_any": ["3 de marzo"], "cite": ["P2"]},
+    {"q": "¿Qué quedó pendiente con Cartográfica Norte y quién se encarga?", "answer_any": ["contrato"], "cite": ["P3"]},
+    {"q": "¿A qué hora sale mi vuelo a Lisboa?", "answer_any": ["07:40", "7:40"], "cite": ["P4"]},
+    {"q": "¿Para cuándo se movió la demo?", "answer_any": ["17 de diciembre"], "cite": ["P5"]},
+    {"q": "¿Dónde es el curso de liderazgo y quién lo paga?", "answer_any": ["madrid"], "cite": ["P6"]},
+    {"q": "¿Qué día llegan las teselas y cuál es el riesgo del proyecto Faro?", "answer_any": ["20 de diciembre"], "cite": ["P3", "P2"]},
+    {"q": "¿Cuál es el teléfono de Marcos Gil?", "answer_any": null, "cite": []},
+    {"q": "¿Cuánto costó el hotel de Lisboa?", "answer_any": null, "cite": []}
+  ]
+}

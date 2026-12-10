@@ -38,7 +38,7 @@ if (-not $env:GPUI_FXC_PATH) {
 # It needs CMake, libclang and, for the GPU, the Vulkan SDK (build time only), all found below if present,
 # and a short target dir of its own: the Vulkan shader build fails in long paths (MSBuild FileTracker).
 # `./x.ps1 run -p folio-app` builds it first when it is missing or older than its sources.
-function Invoke-WorkerBuild([string[]]$extra) {
+function Invoke-WorkerBuild([string[]]$extra, [string]$crate = "meeting-worker", [string]$defTgt = "\fmw") {
     $root = $PSScriptRoot
     $cm = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links"
     if ((Test-Path (Join-Path $cm "cmake.exe")) -and -not (Get-Command cmake -ErrorAction SilentlyContinue)) { $env:PATH = "$cm;$env:PATH" }
@@ -61,13 +61,13 @@ function Invoke-WorkerBuild([string[]]$extra) {
     $env:GGML_NATIVE = "OFF"; $env:GGML_AVX = "ON"; $env:GGML_AVX2 = "ON"; $env:GGML_FMA = "ON"; $env:GGML_F16C = "ON"; $env:GGML_AVX512 = "OFF"
     # A short folder at the root of the repository's drive (as the prototype's E:\fvk): even
     # %LOCALAPPDATA%\fmw is too long for the Vulkan shader sub-build.
-    $tgt = if ($env:FOLIO_WORKER_TARGET) { $env:FOLIO_WORKER_TARGET } else { Join-Path (Split-Path -Qualifier $root) "\fmw" }
+    $tgt = if ($env:FOLIO_WORKER_TARGET -and $crate -eq "meeting-worker") { $env:FOLIO_WORKER_TARGET } else { Join-Path (Split-Path -Qualifier $root) $defTgt }
     New-Item -ItemType Directory -Force $tgt | Out-Null
     # `./x.ps1 worker test [args]` runs its tests (the real binary with Whisper) in the same environment
     $sub = "build"
     if (@($extra).Count -gt 0 -and $extra[0] -eq "test") { $sub = "test"; $extra = @($extra | Select-Object -Skip 1) }
-    cargo $sub --release --manifest-path (Join-Path $root "crates\meeting-worker\Cargo.toml") --target-dir $tgt @extra | Out-Host
-    if ($LASTEXITCODE -ne 0 -or $sub -eq "test") { return $LASTEXITCODE }
+    cargo $sub --release --manifest-path (Join-Path $root "crates\$crate\Cargo.toml") --target-dir $tgt @extra | Out-Host
+    if ($LASTEXITCODE -ne 0 -or $sub -eq "test" -or $crate -ne "meeting-worker") { return $LASTEXITCODE }
     foreach ($p in "debug", "release") {
         $d = Join-Path $root "target\$p"
         New-Item -ItemType Directory -Force $d | Out-Null
@@ -76,6 +76,11 @@ function Invoke-WorkerBuild([string[]]$extra) {
     return 0
 }
 
+# Spike (not shipped): `./x.ps1 llm [cargo build args]` builds crates/llm-worker the same way, in E:\fllm.
+if ($args.Count -gt 0 -and $args[0] -eq "llm") {
+    $rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
+    exit (Invoke-WorkerBuild $rest "llm-worker" "\fllm")
+}
 if ($args.Count -gt 0 -and $args[0] -eq "worker") {
     $rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
     exit (Invoke-WorkerBuild $rest)

@@ -1,0 +1,20 @@
+{
+ "model": "embeddinggemma-2-Q8_0.gguf",
+ "file_gb": 0.31,
+ "cpu_only": false,
+ "threads": null,
+ "load_s": 1.6,
+ "vram_loaded_mb": 1420,
+ "embed": {
+  "recall@1": 1.0,
+  "recall@5": 1.0,
+  "mrr": 1.0,
+  "dim": 768,
+  "docs_por_s": 146.4,
+  "tokens_por_doc": 174,
+  "vram_mb": 1525,
+  "rss_mb": 820,
+  "peak_wset_mb": 1220,
+  "private_mb": 2275
+ }
+}

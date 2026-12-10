@@ -1,0 +1,29 @@
+[package]
+name = "folio-llm-worker"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+description = "Spike: Quill's local model engine (bundled llama-server) behind a stdio NDJSON worker"
+
+# Not part of the main workspace (spike). The worker itself is plain Rust: it drives the upstream
+# llama-server binary. Only the comparison example links llama.cpp in-process (C++ toolchain, Vulkan SDK,
+# short target dir): `./x.ps1 llm --example bench_binding --features binding`.
+[workspace]
+
+[features]
+default = []
+binding = ["dep:llama-cpp-2"]
+
+[dependencies]
+serde_json = "1"
+anyhow = "1"
+ureq = { version = "3", default-features = false }
+llama-cpp-2 = { version = "=0.1.161", optional = true, features = ["vulkan"] }
+
+[[example]]
+name = "bench_binding"
+required-features = ["binding"]
+
+[profile.release]
+debug = false
+lto = "thin"

@@ -1,0 +1,32 @@
+{
+ "model": "Qwen3.5-4B-Q4_K_M.gguf",
+ "file_gb": 3.03,
+ "cpu_only": true,
+ "threads": "8",
+ "load_s": 3.08,
+ "vram_loaded_mb": 3,
+ "perf": {
+  "runs": [
+   {
+    "run": "cold",
+    "ttft_s": 45.584,
+    "prompt_tokens": 5790,
+    "prefill_tps": 127,
+    "gen_tokens": 77,
+    "gen_tps": 14.3
+   },
+   {
+    "run": "warm",
+    "ttft_s": 41.916,
+    "prompt_tokens": 5790,
+    "prefill_tps": 138,
+    "gen_tokens": 77,
+    "gen_tps": 14.5
+   }
+  ],
+  "vram_after_mb": 41,
+  "rss_mb": 5095,
+  "peak_wset_mb": 5095,
+  "private_mb": 2518
+ }
+}

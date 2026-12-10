@@ -1,0 +1,26 @@
+{
+  "_nota": "Sintético. Un hecho predicho acierta si contiene todos los grupos de 'kw' (cada grupo: alguna de sus variantes; sin tildes ni mayúsculas).",
+  "items": [
+    {"id": "chat", "kind": "chat",
+     "text": "Usuario: Por cierto, a partir de enero dejo de llevar el proyecto Faro; lo coge Lucía Herrera.\nQuill: Entendido.\nUsuario: Hoy está lloviendo muchísimo, qué día.\nUsuario: Mi hija se llama Alba y tiene natación los martes y los jueves.\nUsuario: ¿Cuánto es 3 por 7?\nQuill: 21.\nUsuario: Odio las reuniones después de las 17:00, intenta no ponerme ninguna.\nUsuario: Ah, y prefiero que me contestes en tono informal.\nUsuario: Soy alérgico a los frutos secos, tenlo en cuenta para la cena de empresa.\nUsuario: Mi jefe nuevo, desde noviembre, es Andrés Soler.\nUsuario: Qué sueño tengo hoy.",
+     "facts": [
+       {"kw": [["lucia"], ["faro"]]},
+       {"kw": [["alba"]]},
+       {"kw": [["natacion"]]},
+       {"kw": [["17"]]},
+       {"kw": [["informal"]]},
+       {"kw": [["frutos secos"]]},
+       {"kw": [["andres"]]}
+     ]},
+    {"id": "reunion", "kind": "transcripción de reunión",
+     "text": "[00:00] Lucía: Buenos días. Qué frío hace hoy, ¿eh?\n[00:12] Marcos: Muchísimo. ¿Alguien quiere café?\n[00:40] Lucía: Vamos al lío. Lo primero: el lanzamiento de Faro se retrasa al 17 de marzo, el proveedor no llega.\n[01:30] Marcos: Vale. Yo me encargo de la migración de la base de datos; la tendré antes del 15 de enero.\n[02:10] Inés: Del presupuesto de diseño: Finanzas aprobó subirlo a 15.000 euros.\n[02:45] Lucía: Perfecto. Inés, tú te vas de vacaciones, ¿no?\n[02:50] Inés: Sí, vuelvo el 7 de enero.\n[03:20] Marcos: Otra cosa: en Cartográfica Norte cambian de interlocutor, ahora hablamos con Pablo Ruiz.\n[04:00] Lucía: Y a partir de ahora las reuniones de seguimiento pasan a los miércoles.\n[04:15] Marcos: Me parece bien. Por cierto, ¿visteis el partido de ayer?\n[04:30] Lucía: No, me dormí. Bueno, cerramos aquí.",
+     "facts": [
+       {"kw": [["faro", "lanzamiento"], ["17 de marzo", "17/03", "marzo"]]},
+       {"kw": [["marcos"], ["migracion", "base de datos"]]},
+       {"kw": [["15.000", "15000", "15 000"]]},
+       {"kw": [["ines"], ["7 de enero", "vacaciones"]]},
+       {"kw": [["pablo"]]},
+       {"kw": [["miercoles"]]}
+     ]}
+  ]
+}

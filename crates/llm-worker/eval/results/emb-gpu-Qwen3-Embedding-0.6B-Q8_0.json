@@ -1,0 +1,20 @@
+{
+ "model": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+ "file_gb": 0.64,
+ "cpu_only": false,
+ "threads": null,
+ "load_s": 2.46,
+ "vram_loaded_mb": 1997,
+ "embed": {
+  "recall@1": 0.95,
+  "recall@5": 1.0,
+  "mrr": 0.975,
+  "dim": 1024,
+  "docs_por_s": 111.7,
+  "tokens_por_doc": 200,
+  "vram_mb": 2016,
+  "rss_mb": 1165,
+  "peak_wset_mb": 1625,
+  "private_mb": 2589
+ }
+}

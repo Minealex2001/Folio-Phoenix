@@ -350,6 +350,20 @@ mod tests {
     }
 
     /// Wait until the window covers the position (the reader thread is asynchronous).
+    /// `fill` never blocks: when the reader holds the window lock it plays silence and holds the
+    /// position. Tests want the samples, so retry until the position moves.
+    fn fill_now(p: &Player, out: &mut [f32]) {
+        for _ in 0..1000 {
+            let before = p.sh.pos_milli.load(Ordering::Relaxed);
+            fill(&p.sh, out, 1, 16_000);
+            if p.sh.pos_milli.load(Ordering::Relaxed) != before {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        panic!("fill never got the window");
+    }
+
     fn wait_loaded(p: &Player, frame: u64) {
         for _ in 0..400 {
             {
@@ -420,7 +434,7 @@ mod tests {
             // 60 s
             let pos = p.sh.pos_milli.load(Ordering::Relaxed) / 1000;
             wait_loaded(&p, pos + 1600);
-            fill(&p.sh, &mut out, 1, 16_000);
+            fill_now(&p, &mut out);
             heard.extend(out.iter().map(|v| (v * 32768.0).round() as i32));
             let w = p.sh.win.lock().unwrap();
             assert!(w.data.len() as u64 <= AHEAD + BEHIND + 2 * CHUNK, "window of {} frames", w.data.len());
@@ -440,7 +454,7 @@ mod tests {
             p.seek_ms(ms);
             let f = ms as u64 * 16;
             wait_loaded(&p, f + 160);
-            fill(&p.sh, &mut out, 1, 16_000);
+            fill_now(&p, &mut out);
             for (k, v) in out.iter().enumerate() {
                 assert_eq!((v * 32768.0).round() as i32, ((f as usize + k) % 30_000) as i32, "at {ms} ms + {k}");
             }
