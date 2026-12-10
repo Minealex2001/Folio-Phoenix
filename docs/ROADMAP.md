@@ -99,8 +99,8 @@ Estado a 2026-12-10. «Hecho» significa en `master`; lo que aún no ha probado 
 | Folio en la bandeja, instancia única | Hecho | Icono provisional |
 | **Instalador y actualizador** | Sin empezar | Decidir Inno Setup o MSIX; firma de código para que Windows no avise |
 | **Icono y nombre definitivos de la app** | Sin empezar | Hoy el icono de la bandeja se dibuja por código |
-| **Copias de seguridad y restaurar** | Sin empezar | Hoy los datos viven en una sola carpeta |
-| **Papelera de libretas** | Sin empezar | La de páginas existe |
+| **Copias de seguridad y restaurar** | Hecho (rama `backups`, sin fusionar) | `.foliobackup` (ZIP + índice con SHA-256), automáticas por libreta, restaurar siempre como libreta nueva, asociación del archivo en Windows |
+| **Papelera de libretas** | Hecho (rama `backups`, sin fusionar) | 30 días; en el selector de libretas y en Ajustes › Copias de seguridad |
 | Historial de página | Hecho | Lista de versiones y restaurar; repasarlo en el uso diario |
 | **Importar** (Markdown, Notion, Folio anterior) | Parcial | El Folio anterior ya se importa a una libreta nueva sin tocar el original; faltan Markdown y Notion, y ofrecerlo en el primer arranque |
 | **Exportar** (Markdown, PDF) | Sin empezar | Reuniones ya exporta; el almacén sabe escribir el formato del Folio anterior, sin pantalla |

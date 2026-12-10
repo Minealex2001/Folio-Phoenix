@@ -389,6 +389,9 @@ impl FolioApp {
         if let Some(words) = page.words() {
             bar = bar.right(StatusItem::new(if words == 1 { "1 palabra".to_string() } else { format!("{words} palabras") }));
         }
+        for item in self.backup_status_items(t, cx) {
+            bar = bar.right(item);
+        }
         if !self.notebook_name.is_empty() {
             bar = bar.right(StatusItem::new(self.notebook_name.clone()).icon(IconName::BookOpen));
         }
@@ -494,6 +497,23 @@ impl FolioApp {
                         this.show_onboarding(false, cx);
                     },
                 )));
+                menu = menu
+                    .entry(MenuItem::new("Restaurar desde un archivo…").icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.pick_backup_file(cx);
+                    })))
+                    .entry(MenuItem::new("Papelera de libretas").icon(IconName::Trash2).on_click(cx.listener(|this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.open_notebook_trash(cx);
+                    })));
+                if self.notebook_id.is_some() && !self.in_memory {
+                    menu = menu.entry(MenuSeparator).entry(
+                        MenuItem::new("Eliminar esta libreta…").icon(IconName::Trash2).danger(true).on_click(cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.ask_delete_notebook(cx);
+                        })),
+                    );
+                }
                 menu
             }
             MenuKind::Tree(page_id) => {
@@ -641,7 +661,11 @@ impl Render for FolioApp {
             .child(self.render_tabs(cx, &t));
         main = match self.render_screen(cx) {
             Some(screen) => main.child(screen),
-            None => main.child(self.render_toolbar(cx)).child(self.page.clone()),
+            None => match self.render_open_error(cx) {
+                // The notebook could not be opened: say why and offer a way out (a backup, another notebook).
+                Some(e) => main.child(e),
+                None => main.child(self.render_toolbar(cx)).child(self.page.clone()),
+            },
         };
         let main = main.child(self.render_status(&t, cx));
         let panel = self.render_panel(&t, cx);
@@ -698,7 +722,7 @@ impl Render for FolioApp {
         for overlay in self.meet_overlays(cx) {
             root = root.child(overlay);
         }
-        for overlay in self.security_overlays() {
+        for overlay in self.security_overlays(cx) {
             root = root.child(overlay);
         }
         // Painted last: marks the end of the frame's CPU work.

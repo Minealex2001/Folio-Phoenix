@@ -46,6 +46,8 @@ pub enum SettingsEvent {
     PanelOpen(bool),
     /// «Abrir Folio al iniciar Windows» (the app writes the registry and answers with `set_autostart`).
     Autostart(bool),
+    /// Something of «Copias de seguridad» (see `backups.rs`).
+    Backup(crate::backups::BackupAction),
     /// Ajustes is gone.
     Closed,
 }
@@ -68,7 +70,7 @@ const CATS: [(Cat, IconName, &str, &str); 9] = [
     (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
     (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
     (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
-    (Cat::Backups, IconName::Cloud, "Copias y sincronización", "copia respaldo nube"),
+    (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
     (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
     (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
     (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
@@ -103,6 +105,12 @@ pub struct SettingsView {
     focus_request: bool,
     task: Option<Task<()>>,
     _subs: Vec<Subscription>,
+    /// «Copias de seguridad»: what the app says, the interval field and its unit (see `backup_ui.rs`).
+    pub(crate) bk: Option<crate::backups::BackupPane>,
+    pub(crate) bk_every: Entity<TextField>,
+    pub(crate) bk_unit: usize,
+    pub(crate) bk_err: Option<&'static str>,
+    pub(crate) bk_shown_every: u32,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -125,6 +133,12 @@ impl SettingsView {
             }
             FieldEvent::Submit => {}
         });
+        let bk_every = cx.new(|cx| TextField::plain("set-bk-every", "1", cx).max_chars(5));
+        let sub2 = cx.subscribe(&bk_every, |this, _, ev: &FieldEvent, cx| {
+            if matches!(ev, FieldEvent::Changed | FieldEvent::Submit) {
+                this.backup_interval_edited(cx);
+            }
+        });
         let mut me = Self {
             settings,
             nb,
@@ -136,7 +150,12 @@ impl SettingsView {
             presence: Presence::new(false),
             focus_request: true,
             task: None,
-            _subs: vec![sub],
+            _subs: vec![sub, sub2],
+            bk: None,
+            bk_every,
+            bk_unit: 2,
+            bk_err: None,
+            bk_shown_every: 0,
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -163,6 +182,11 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Show «Copias de seguridad» (from the status bar after a failed backup).
+    pub fn open_backups(&mut self, cx: &mut Context<Self>) {
+        self.select(Cat::Backups, cx);
+    }
+
     fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
         if self.cat != c {
             self.cat = c;
@@ -187,7 +211,7 @@ impl SettingsView {
     }
 
     /// A callback for the stateless builders that edits this view.
-    fn bind<T: 'static>(
+    pub(crate) fn bind<T: 'static>(
         cx: &Context<Self>,
         f: impl Fn(&mut Self, T, &mut Context<Self>) + 'static,
     ) -> impl Fn(T, &mut Window, &mut App) + 'static {
@@ -432,6 +456,7 @@ impl SettingsView {
             Cat::Editor => self.editor_pane(cx),
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t),
+            Cat::Backups => self.backups_pane(t, cx),
             Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
             other => {
                 let (_, icon, label, _) = CATS.iter().find(|c| c.0 == other).copied().unwrap();

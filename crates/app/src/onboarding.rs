@@ -33,6 +33,10 @@ pub enum OnboardingEvent {
     Closed,
     /// Open this notebook (by id): the user pressed "Abrir libreta".
     Open(String),
+    /// «Restaurar una copia…»: pick a backup file (the restore dialog shows over this flow).
+    RestoreBackup,
+    /// «Papelera de libretas».
+    NotebookTrash,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -723,7 +727,22 @@ impl Render for Onboarding {
             .h(px(48.))
             .px(t.space_6)
             .child(div().text_size(t.text_sm).text_color(t.text_faint).child(counter))
-            .children(can_cancel.then(|| Button::new("onb-cancel", "Cancelar").ghost().sm().on_click(cx.listener(|this, _, _, cx| this.close(cx)))));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    // A way back to data that already exists: a backup file, or a notebook in the trash.
+                    .children((self.step == Step::Name && self.created.is_none() && !self.busy).then(|| {
+                        [
+                            Button::new("onb-restore", "Restaurar una copia…").ghost().sm().icon(IconName::Upload)
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::RestoreBackup))),
+                            Button::new("onb-trash", "Papelera de libretas").ghost().sm().icon(IconName::Trash2)
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::NotebookTrash))),
+                        ]
+                    }).into_iter().flatten())
+                    .children(can_cancel.then(|| Button::new("onb-cancel", "Cancelar").ghost().sm().on_click(cx.listener(|this, _, _, cx| this.close(cx))))),
+            );
 
         let dir_forward = self.forward;
         let (out_edge, in_edge) = if dir_forward { (Edge::Left, Edge::Right) } else { (Edge::Right, Edge::Left) };

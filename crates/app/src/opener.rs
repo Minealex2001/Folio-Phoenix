@@ -249,6 +249,10 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     };
     paths::guard_not_old_app_data(&data).map_err(|e| anyhow!(e))?;
     std::fs::create_dir_all(&data).with_context(|| format!("creating {}", data.display()))?;
+    // Deleted notebooks older than 30 days go for good (the app starts, or switches notebook).
+    for id in notebooks::purge_expired(&data, notebooks::now_ms()) {
+        eprintln!("[folio] removed the notebook {id} from the trash (more than {} days)", notebooks::TRASH_DAYS);
+    }
 
     let existing = notebooks::list(&data);
     let info = match &startup.source {

@@ -96,6 +96,8 @@ impl FolioApp {
 
     /// Handle the outcome of opening a notebook (startup, switcher, `--notebook` flags).
     pub(crate) fn notebook_open_result(&mut self, opened: Result<OpenedNotebook, OpenOutcome>, cx: &mut Context<Self>) {
+        // From now on a backup file given at start may show its restore flow (never over the unlock screen).
+        self.bk.settled = true;
         match opened {
             Ok(n) => {
                 self.drop_lock_view(cx);
@@ -106,6 +108,7 @@ impl FolioApp {
             }
             Err(OpenOutcome::NeedsPassword(info)) => self.show_lock(info, cx),
             Err(OpenOutcome::NoNotebooks) => {
+                self.notebook_name = "".into();
                 self.sidebar_message = None;
                 self.show_onboarding(true, cx);
             }
@@ -167,8 +170,11 @@ impl FolioApp {
         let Some(db) = self.db.clone() else { return };
         let Some(info) = self.info_for_db(&db) else { return };
         self.sec.saved = Some(SavedSession::of(&self.tabs));
+        // The key is copied for a backup that is due: it runs after the notebook is closed.
+        let leaving = self.backup_target();
         // Pending edits are on disk before the connection closes.
         self.release_connections(cx);
+        self.bk.prefs = None;
         self.close_settings_and_dialogs(cx);
         self.leave_screens(cx);
         self.trash_count = 0;
@@ -188,6 +194,7 @@ impl FolioApp {
         self.rows_changed();
         keys::forget(&db);
         self.show_lock(info, cx);
+        self.backup_on_leave(leaving, cx);
     }
 
     /// Write everything queued, then close the writer and the read connection (the key stays).
@@ -320,6 +327,7 @@ impl FolioApp {
             SettingsEvent::LockNow => this.lock_now(cx),
             SettingsEvent::Dialog(kind) => this.open_dialog(*kind, cx),
             SettingsEvent::PanelOpen(open) => this.set_panel(*open, cx),
+            SettingsEvent::Backup(a) => this.backup_action(a.clone(), cx),
             SettingsEvent::Closed => {
                 this.sec.settings = None;
                 this.sec.settings_sub = None;
@@ -327,6 +335,7 @@ impl FolioApp {
             }
         }));
         self.sec.settings = Some(view);
+        self.push_backup_pane(cx);
         cx.notify();
     }
 
@@ -400,13 +409,23 @@ impl FolioApp {
                 this.drop_lock_view(cx);
                 this.switch_notebook(&id, cx);
             }
+            OnboardingEvent::RestoreBackup => this.pick_backup_file(cx),
+            OnboardingEvent::NotebookTrash => this.open_notebook_trash(cx),
         }));
         self.sec.onboarding = Some(view);
         cx.notify();
     }
 
-    /// The security overlays, bottom to top (each draws itself over the whole window).
-    pub(crate) fn security_overlays(&self) -> Vec<AnyElement> {
+    /// Close the create-notebook flow (a restored or recovered notebook opens instead).
+    pub(crate) fn leave_create_flow(&mut self, cx: &mut Context<Self>) {
+        self.sec.onboarding = None;
+        self.sec.onboarding_sub = None;
+        cx.notify();
+    }
+
+    /// The security overlays, bottom to top (each draws itself over the whole window). The backup and
+    /// notebook-trash dialogs sit above Ajustes and the create flow, but under the unlock screen.
+    pub(crate) fn security_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
         if let Some(v) = &self.sec.settings {
             out.push(v.clone().into_any_element());
@@ -417,6 +436,7 @@ impl FolioApp {
         if let Some(v) = &self.sec.onboarding {
             out.push(v.clone().into_any_element());
         }
+        out.extend(self.backup_overlays(cx));
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());
         }

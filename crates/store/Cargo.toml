@@ -24,6 +24,8 @@ hmac = "0.13"                 # header authentication
 zeroize = "1"                 # wipe keys and passwords from memory
 getrandom = "0.4"             # OS random numbers
 unicode-normalization = "0.1" # NFKC normalisation of passwords
+# Backups are one ZIP file (entries stored, not compressed: attachments are mostly compressed or encrypted already). MIT.
+zip = { version = "9", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

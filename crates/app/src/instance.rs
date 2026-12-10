@@ -50,9 +50,10 @@ pub enum Claim {
 pub struct Guard(#[allow(dead_code)] isize);
 
 /// Become the instance for `key`, or hand over to the one that runs. `show`: ask the running one to
-/// show its window (false for `--background`).
+/// show its window (false for `--background`). `open`: a backup file to hand to the running one (it
+/// opens the restore flow there).
 #[cfg(windows)]
-pub fn claim(key: &str, show: bool) -> Claim {
+pub fn claim(key: &str, show: bool, open: Option<&Path>) -> Claim {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
     let name = wide(&mutex_name(key));
@@ -63,21 +64,30 @@ pub fn claim(key: &str, show: bool) -> Claim {
     if h.is_null() || !existed {
         return Claim::First(Guard(h as isize));
     }
-    if show {
-        signal_running(key);
+    if show || open.is_some() {
+        signal_running(key, open);
     }
     Claim::Second
 }
 
+// ponytail: macOS and Linux have no single-instance yet; a second launch is a second Folio (the OS
+// delivers a double-clicked file to the running app on macOS through `on_open_urls` anyway).
 #[cfg(not(windows))]
-pub fn claim(_key: &str, _show: bool) -> Claim {
+pub fn claim(_key: &str, _show: bool, _open: Option<&Path>) -> Claim {
     Claim::First(Guard(0))
 }
 
-/// Find the running instance's tray window (it may still be starting) and ask it to show itself.
+/// `dwData` of the WM_COPYDATA that carries a backup path (UTF-16, no terminator) to the running Folio.
+pub const COPYDATA_OPEN_BACKUP: usize = 0xF011_0B4C;
+
+/// Find the running instance's tray window (it may still be starting) and ask it to show itself,
+/// handing it `open` first.
 #[cfg(windows)]
-fn signal_running(key: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW};
+fn signal_running(key: &str, open: Option<&Path>) {
+    use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_COPYDATA,
+    };
     let class = wide(&tray_class(key));
     for _ in 0..50 {
         // SAFETY: a null-terminated class name, no title.
@@ -90,6 +100,13 @@ fn signal_running(key: &str) {
                 // This launch was started by the user, so it may hand the foreground over.
                 if !crate::tray::no_foreground() {
                     AllowSetForegroundWindow(pid);
+                }
+                if let Some(p) = open {
+                    let text: Vec<u16> = p.as_os_str().to_string_lossy().encode_utf16().collect();
+                    let cds = COPYDATASTRUCT { dwData: COPYDATA_OPEN_BACKUP, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
+                    let mut res = 0usize;
+                    // WM_COPYDATA must be sent (the data lives only during the call); bounded if Folio hangs.
+                    SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, &cds as *const _ as isize, SMTO_ABORTIFHUNG, 5000, &mut res);
                 }
                 PostMessageW(hwnd, crate::tray::WM_FOLIO_SHOW, 0, 0);
             }

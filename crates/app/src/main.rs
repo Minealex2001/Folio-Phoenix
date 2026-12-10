@@ -5,6 +5,9 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod backups;
+mod backup_ui;
+mod file_assoc;
 mod autostart;
 mod instance;
 mod shell;
@@ -128,10 +131,11 @@ const USAGE: &str = "usage: folio [--notebook ID_OR_NAME] [--open-largest] [--da
   folio --huge-page N                    (with or without --new-synthetic) one page of N blocks
   folio --stress N                       in-memory synthetic page, nothing is stored
   folio --open-largest                   also open the page with the most blocks
+  folio BACKUP.foliobackup               open Folio on the restore flow for that backup
   folio --bench-open [N]                 in-memory synthetic page of N blocks (default 10000): print load and
                                          first-frame times (`bench-open:` line on stderr) and quit";
 
-fn parse_args() -> Result<Startup, String> {
+fn parse_args() -> Result<(Startup, Option<PathBuf>), String> {
     let mut args = std::env::args().skip(1).peekable();
     let mut stress = None;
     let mut notebook = None;
@@ -142,6 +146,7 @@ fn parse_args() -> Result<Startup, String> {
     let mut open_largest = false;
     let mut data_dir = None;
     let mut bench = false;
+    let mut open_backup = None;
     let num = |args: &mut dyn Iterator<Item = String>, what: &str| -> Result<usize, String> {
         let v = args.next().ok_or(format!("{what} needs a number"))?;
         v.parse::<usize>().map_err(|_| format!("invalid number: {v}"))
@@ -172,6 +177,8 @@ fn parse_args() -> Result<Startup, String> {
             "--background" => {}
             "--data-dir" => data_dir = Some(PathBuf::from(args.next().ok_or("--data-dir needs a directory")?)),
             "-h" | "--help" => return Err(USAGE.into()),
+            // A backup file (double-clicked in the file manager, or given by hand): the restore flow opens.
+            s if file_assoc::backup_arg(s).is_some() => open_backup = file_assoc::backup_arg(s),
             s => return Err(format!("unknown argument: {s}
 {USAGE}")),
         }
@@ -191,7 +198,7 @@ fn parse_args() -> Result<Startup, String> {
     } else {
         Source::MostRecent
     };
-    Ok(Startup { source, open_largest, data_dir })
+    Ok((Startup { source, open_largest, data_dir }, open_backup))
 }
 
 /// Without a console of its own, text output would be lost when Folio is started from a
@@ -214,7 +221,7 @@ fn attach_parent_console() {}
 
 fn main() {
     attach_parent_console();
-    let startup = match parse_args() {
+    let (startup, open_backup) = match parse_args() {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{e}");
@@ -227,7 +234,7 @@ fn main() {
     // One Folio per data folder: a second start shows the running one and exits. Its other arguments
     // are not forwarded (see `instance.rs`). In-memory runs (--stress, --bench-open) are not instances.
     let instance_key = settings_dir.as_deref().filter(|_| !matches!(startup.source, Source::Stress(_))).map(instance::key_for);
-    let _instance_guard = match instance_key.as_deref().map(|k| instance::claim(k, !background)) {
+    let _instance_guard = match instance_key.as_deref().map(|k| instance::claim(k, !background, open_backup.as_deref())) {
         Some(instance::Claim::Second) => {
             eprintln!("[folio] Folio is already running with this data folder; showing it");
             return;
@@ -235,7 +242,23 @@ fn main() {
         Some(instance::Claim::First(g)) => Some(g),
         None => None,
     };
-    gpui_platform::application().with_assets(folio_ui::Assets).run(move |cx: &mut App| {
+    if let Some(p) = open_backup {
+        file_assoc::queue_open(p);
+    }
+    // Double-clicking a backup in Explorer opens Folio on it (Windows; see file_assoc.rs for the others).
+    // Never during cargo test: this is the real program only.
+    std::thread::spawn(file_assoc::ensure_registered);
+    let application = gpui_platform::application().with_assets(folio_ui::Assets);
+    // macOS hands a double-clicked file to the running app as an "open URLs" event.
+    application.on_open_urls(|urls| {
+        for u in urls {
+            let path = u.strip_prefix("file://").unwrap_or(&u).to_string();
+            if let Some(p) = file_assoc::backup_arg(&path) {
+                file_assoc::queue_open(p);
+            }
+        }
+    });
+    application.run(move |cx: &mut App| {
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.
         let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
         folio_ui::init(cx, folio_ui::Appearance::Dark);

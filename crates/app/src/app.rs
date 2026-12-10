@@ -222,6 +222,8 @@ pub struct FolioApp {
     pub(crate) settings_dir: Option<PathBuf>,
     /// Locking, the unlock screen, Ajustes, the password dialogs and the create flow.
     pub(crate) sec: crate::lock_app::Security,
+    /// Backups, restore and the notebook trash (`backups.rs`).
+    pub(crate) bk: crate::backups::BackupState,
     pub(crate) save_state: SaveState,
     pub(crate) perf: Rc<RefCell<Perf>>,
     /// Stress mode: nothing is stored.
@@ -404,6 +406,7 @@ impl FolioApp {
             settings,
             settings_dir,
             sec: crate::lock_app::Security::new(),
+            bk: Default::default(),
             save_state: SaveState::Saved,
             perf,
             in_memory: false,
@@ -439,6 +442,7 @@ impl FolioApp {
         self.security_tick(cx);
         self.links_tick(cx);
         self.graph_panel_tick(cx);
+        self.backup_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }
@@ -519,6 +523,7 @@ impl FolioApp {
             Err(e) => {
                 eprintln!("[folio] could not open notebook: {e}");
                 self.sidebar_message = Some((e.clone().into(), true));
+                self.bk.open_error = Some(e.clone());
                 self.page.update(cx, |p, cx| p.set_error(e, cx));
             }
             Ok(n) => {
@@ -544,6 +549,7 @@ impl FolioApp {
                 self.sidebar_message =
                     if self.rows.is_empty() { Some(("Aún no hay páginas. Pulsa Ctrl+N".into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
+                self.backup_notebook_opened(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
                 self.links.update(cx, |l, cx| l.set_context(Some(n.info.db.clone()), Some(n.writer.clone()), cx));
                 self.screens.graph_panel.update(cx, |g, cx| g.set_db(Some(n.info.db.clone()), cx));
@@ -575,11 +581,25 @@ impl FolioApp {
         cx.notify();
     }
 
-    /// Open another notebook of the data folder: the current one is written out first.
+    /// Open another notebook of the data folder: the current one is written out first (and backed up
+    /// afterwards, in the background, if a backup is due).
     pub(crate) fn switch_notebook(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.in_memory || self.notebook_id.as_deref() == Some(id) {
             return;
         }
+        let leaving = self.backup_target();
+        self.close_notebook(cx);
+        self.backup_on_leave(leaving, cx);
+        let startup = Startup { source: Source::Notebook(id.to_string()), open_largest: false, data_dir: self.data_dir.clone() };
+        self.start_notebook(startup, cx);
+        cx.notify();
+    }
+
+    /// Write everything out and close the open notebook (the window is left empty).
+    pub(crate) fn close_notebook(&mut self, cx: &mut Context<Self>) {
+        self.bk.prefs = None;
+        self.bk.list.clear();
+        self.bk.open_error = None;
         // Everything queued for the old notebook is durable before the new one opens.
         if let Some(w) = self.writer_global.borrow_mut().take() {
             w.shutdown(Duration::from_secs(15));
@@ -611,9 +631,6 @@ impl FolioApp {
             p.set_writer(None);
             p.set_loading("".into(), None, None, cx);
         });
-        let startup = Startup { source: Source::Notebook(id.to_string()), open_largest: false, data_dir: self.data_dir.clone() };
-        self.start_notebook(startup, cx);
-        cx.notify();
     }
 
     /// The data folder in use (notebook list for the switcher menu).

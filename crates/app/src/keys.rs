@@ -39,6 +39,11 @@ pub fn forget(db: &Path) {
     });
 }
 
+/// A copy of the key of `db` (a backup that must still run after the notebook locks).
+pub fn key_of(db: &Path) -> Option<Dek> {
+    with_keys(|m| m.get(db).cloned())
+}
+
 /// Whether the registry holds a key for `db`.
 pub fn is_unlocked(db: &Path) -> bool {
     with_keys(|m| m.contains_key(db))

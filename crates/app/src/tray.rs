@@ -295,6 +295,25 @@ mod win {
                 send(Cmd::Show);
                 0
             }
+            // A second launch hands over a backup file to open (see `instance::signal_running`).
+            WM_COPYDATA => {
+                use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+                // SAFETY: for WM_COPYDATA, lParam points at a COPYDATASTRUCT valid during this call.
+                let cds = unsafe { (lparam as *const COPYDATASTRUCT).as_ref() };
+                match cds {
+                    Some(c) if c.dwData == crate::instance::COPYDATA_OPEN_BACKUP && !c.lpData.is_null() && c.cbData < 65_536 => {
+                        // SAFETY: cbData bytes at lpData, copied before returning.
+                        let w = unsafe { std::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2) };
+                        let path = std::path::PathBuf::from(String::from_utf16_lossy(w));
+                        if crate::file_assoc::backup_arg(&path.to_string_lossy()).is_some() {
+                            crate::file_assoc::queue_open(path);
+                            send(Cmd::Show);
+                        }
+                        1
+                    }
+                    _ => 0,
+                }
+            }
             WM_COMMAND => {
                 if let Some(c) = command_for(wparam & 0xffff) {
                     send(c);

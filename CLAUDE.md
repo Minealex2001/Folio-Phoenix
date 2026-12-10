@@ -220,6 +220,13 @@ Sin verificar o verde:
   ahora» desde la bandeja y el arranque real con Windows. El icono de la bandeja es provisional.
   Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
   tarjetas corta la última; la vista de semana del calendario se abre a la 01:00.
+- **Copias de seguridad** (entregadas el 2026-12-10): `crates/store/src/backup.rs` (un `.foliobackup`, ZIP
+  con manifiesto y SHA-256, instantánea coherente, la cifrada sigue cifrada), `backups.rs`, `backup_ui.rs`,
+  `file_assoc.rs`. Automáticas por libreta (activadas, intervalo que elige el usuario, guarda 10), restaurar
+  siempre como libreta nueva, papelera de libretas de 30 días, extensión asociada a Folio en Windows y
+  ruta pasada a la instancia abierta. Pruebas con `FOLIO_BACKUP_DIR` y `FOLIO_TEST_ASSOC_EXT`. Sin
+  verificar: cancelar una copia en curso en la app, una cifrada de verdad por la interfaz, la copia al
+  bloquear, que la ventana suba al frente al recibir un fichero.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de

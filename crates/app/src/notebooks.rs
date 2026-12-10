@@ -77,6 +77,11 @@ pub fn create(data: &Path, name: &str) -> std::io::Result<NotebookInfo> {
     Ok(NotebookInfo { db: dir.join("notebook.db"), dir, id, name: name.to_string(), last_opened_ms: now })
 }
 
+/// A notebook made but not opened yet (a restored backup): it must not become the one Folio opens at start.
+pub fn mark_unopened(info: &NotebookInfo) -> std::io::Result<()> {
+    write_meta(&info.dir, &info.name, now_ms(), 0)
+}
+
 /// Record "opened just now".
 pub fn touch(info: &NotebookInfo) {
     let created = fs::read(meta_path(&info.dir))
@@ -85,6 +90,113 @@ pub fn touch(info: &NotebookInfo) {
         .and_then(|m| m.get("createdMs").and_then(Value::as_u64))
         .unwrap_or_else(now_ms);
     let _ = write_meta(&info.dir, &info.name, created, now_ms());
+}
+
+// -- the notebook trash -------------------------------------------------------------------------
+//
+// Deleting a notebook moves its whole folder to `<data>/notebooks-trash/<id>` (files kept, out of the
+// switcher) with a `trashed.json` saying when. It can be restored for 30 days; after that it is removed
+// at startup. Nothing here needs the notebook's password: an encrypted one is moved or removed as files.
+
+/// Days a deleted notebook is kept.
+pub const TRASH_DAYS: u64 = 30;
+const DAY_MS: u64 = 86_400_000;
+
+pub fn trash_dir(data: &Path) -> PathBuf {
+    data.join("notebooks-trash")
+}
+
+#[derive(Debug, Clone)]
+pub struct TrashedNotebook {
+    pub id: String,
+    pub dir: PathBuf,
+    pub name: String,
+    pub trashed_ms: u64,
+    pub encrypted: bool,
+}
+
+impl TrashedNotebook {
+    /// When it will be removed for good.
+    pub fn purge_at_ms(&self) -> u64 {
+        self.trashed_ms + TRASH_DAYS * DAY_MS
+    }
+}
+
+/// Move a notebook (its folder must not be open) to the trash.
+pub fn move_to_trash(data: &Path, id: &str, now_ms: u64) -> std::io::Result<()> {
+    let from = notebooks_dir(data).join(id);
+    if id.is_empty() || id.contains(['/', '\\', '.']) || !from.is_dir() {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such notebook"));
+    }
+    let to = trash_dir(data).join(id);
+    fs::create_dir_all(trash_dir(data))?;
+    if to.exists() {
+        fs::remove_dir_all(&to)?;
+    }
+    fs::write(from.join("trashed.json"), json!({"trashedMs": now_ms}).to_string())?;
+    fs::rename(&from, &to).inspect_err(|_| {
+        let _ = fs::remove_file(from.join("trashed.json"));
+    })
+}
+
+/// The notebooks in the trash, most recently deleted first.
+pub fn list_trash(data: &Path) -> Vec<TrashedNotebook> {
+    let Ok(rd) = fs::read_dir(trash_dir(data)) else { return Vec::new() };
+    let mut v: Vec<TrashedNotebook> = rd
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| {
+            let dir = e.path();
+            let id = e.file_name().to_string_lossy().into_owned();
+            let read = |f: &str| fs::read(dir.join(f)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+            let name = read("notebook.json").and_then(|m| m.get("name").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| id.clone());
+            let trashed_ms = read("trashed.json").and_then(|m| m.get("trashedMs").and_then(Value::as_u64)).unwrap_or(0);
+            let encrypted = folio_store::crypto::detect(&dir.join("notebook.db")) != folio_store::NotebookKind::Plain;
+            TrashedNotebook { id, dir, name, trashed_ms, encrypted }
+        })
+        .collect();
+    v.sort_by(|a, b| b.trashed_ms.cmp(&a.trashed_ms).then_with(|| a.id.cmp(&b.id)));
+    v
+}
+
+/// Put a deleted notebook back among the others.
+pub fn restore_from_trash(data: &Path, id: &str) -> std::io::Result<()> {
+    let from = trash_dir(data).join(id);
+    let to = notebooks_dir(data).join(id);
+    if id.is_empty() || id.contains(['/', '\\', '.']) || !from.is_dir() {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such notebook in the trash"));
+    }
+    if to.exists() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a notebook with that id exists"));
+    }
+    fs::create_dir_all(notebooks_dir(data))?;
+    fs::rename(&from, &to)?;
+    let _ = fs::remove_file(to.join("trashed.json"));
+    Ok(())
+}
+
+/// Remove a deleted notebook for good.
+pub fn purge(data: &Path, id: &str) -> std::io::Result<()> {
+    if id.is_empty() || id.contains(['/', '\\', '.']) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad id"));
+    }
+    let dir = trash_dir(data).join(id);
+    if dir.is_dir() { fs::remove_dir_all(dir) } else { Ok(()) }
+}
+
+/// Remove what has been in the trash for more than [`TRASH_DAYS`]. Returns the ids removed.
+pub fn purge_expired(data: &Path, now_ms: u64) -> Vec<String> {
+    list_trash(data)
+        .into_iter()
+        .filter(|t| t.purge_at_ms() <= now_ms)
+        .filter_map(|t| match purge(data, &t.id) {
+            Ok(()) => Some(t.id),
+            Err(e) => {
+                eprintln!("[folio] could not remove the expired notebook {}: {e}", t.dir.display());
+                None
+            }
+        })
+        .collect()
 }
 
 /// Find by id, or by display name (case-insensitive).
@@ -117,5 +229,35 @@ mod tests {
         assert_eq!(find(&l, "b").unwrap().id, b.id);
         assert_eq!(find(&l, &a.id).unwrap().name, "A");
         assert!(find(&l, "zzz").is_none());
+    }
+
+    #[test]
+    fn trash_moves_restores_and_purges_after_30_days() {
+        let d = TempDir::new().unwrap();
+        let a = create(d.path(), "A").unwrap();
+        let b = create(d.path(), "B").unwrap();
+        fs::write(&a.db, b"x").unwrap();
+        fs::write(&b.db, b"y").unwrap();
+        let t0 = 1_000_000_000_000u64;
+        move_to_trash(d.path(), &a.id, t0).unwrap();
+        assert_eq!(list(d.path()).iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["B"], "out of the switcher");
+        let tr = list_trash(d.path());
+        assert_eq!((tr.len(), tr[0].name.as_str(), tr[0].trashed_ms), (1, "A", t0));
+        assert_eq!(fs::read(tr[0].dir.join("notebook.db")).unwrap(), b"x", "files kept");
+        // restore
+        restore_from_trash(d.path(), &a.id).unwrap();
+        assert_eq!(list(d.path()).len(), 2);
+        assert!(list_trash(d.path()).is_empty());
+        assert!(!a.dir.join("trashed.json").exists());
+        // expiry with an injected clock: kept on day 29, removed on day 30
+        move_to_trash(d.path(), &a.id, t0).unwrap();
+        move_to_trash(d.path(), &b.id, t0 + 5 * DAY_MS).unwrap();
+        assert!(purge_expired(d.path(), t0 + 29 * DAY_MS).is_empty());
+        assert_eq!(purge_expired(d.path(), t0 + 30 * DAY_MS), vec![a.id.clone()]);
+        assert_eq!(list_trash(d.path()).len(), 1);
+        // delete for good
+        purge(d.path(), &b.id).unwrap();
+        assert!(list_trash(d.path()).is_empty() && list(d.path()).is_empty());
+        assert!(move_to_trash(d.path(), "../x", t0).is_err());
     }
 }

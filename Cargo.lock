@@ -1593,6 +1593,7 @@ name = "folio-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dirs",
  "folio-core",
  "folio-meeting",
  "folio-store",
@@ -1654,6 +1655,7 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
