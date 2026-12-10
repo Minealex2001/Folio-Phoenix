@@ -4,7 +4,11 @@
 //! transcript on the right) and the processing view. It only shows data; `meetings_glue.rs` carries out the
 //! events. Everything Quill would write shows an honest "not available yet" state.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+use folio_meeting::player::Player;
 
 use folio_core::Block;
 use folio_ui::motion::{Edge, slide_in};
@@ -83,7 +87,22 @@ pub struct MeetingPage {
     pop: Pop,
     notice: Option<(SharedString, Instant)>,
     scroll: gpui::ScrollHandle,
+    /// The meeting's audio for playback.
+    audio: AudioState,
+    player: Option<Player>,
+    /// Repaints while playing.
+    tick: Option<gpui::Task<()>>,
+    seek_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
     _subs: Vec<Subscription>,
+}
+
+/// Where the playback audio is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AudioState {
+    None,
+    Loading,
+    Ready,
+    Error(String),
 }
 
 impl EventEmitter<MeetingEvent> for MeetingPage {}
@@ -127,6 +146,10 @@ impl MeetingPage {
             pop: Pop::None,
             notice: None,
             scroll: gpui::ScrollHandle::new(),
+            audio: AudioState::None,
+            player: None,
+            tick: None,
+            seek_bounds: Rc::new(Cell::new(gpui::Bounds::default())),
             _subs: vec![s1, s2],
         }
     }
@@ -139,6 +162,11 @@ impl MeetingPage {
         self.block.as_ref()
     }
 
+    /// The player has (or is getting) this page's audio.
+    pub fn has_audio(&self) -> bool {
+        matches!(self.audio, AudioState::Ready | AudioState::Loading)
+    }
+
     pub fn has_live(&self) -> bool {
         self.live.is_some()
     }
@@ -146,6 +174,9 @@ impl MeetingPage {
     /// Show this meeting (the stored block) of `page_id`.
     pub fn set_meeting(&mut self, page_id: &str, page_title: &str, block: Block, clock: Clock, cx: &mut Context<Self>) {
         if self.page_id != page_id {
+            self.player = None;
+            self.audio = AudioState::None;
+            self.tick = None;
             self.query.clear();
             self.search.update(cx, |f, cx| f.clear(cx));
             self.selected = None;
@@ -170,6 +201,9 @@ impl MeetingPage {
     /// Forget the shown meeting (another one is loading).
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.page_id.clear();
+        self.player = None;
+        self.audio = AudioState::None;
+        self.tick = None;
         self.block = None;
         self.meeting = None;
         self.live = None;
@@ -179,6 +213,101 @@ impl MeetingPage {
 
     pub fn set_editor(&mut self, e: Entity<PageView>) {
         self.editor = Some(e);
+    }
+
+    // ------------------------------------------------------------------ playback
+
+    /// The audio of `page_id` is being read.
+    pub fn set_audio_loading(&mut self, page_id: &str, cx: &mut Context<Self>) {
+        if self.page_id == page_id {
+            self.player = None;
+            self.audio = AudioState::Loading;
+            cx.notify();
+        }
+    }
+
+    /// The audio of `page_id`: 16-bit mono samples and their rate, or why it cannot be played.
+    pub fn set_audio(&mut self, page_id: &str, r: Result<(Vec<i16>, u32), String>, cx: &mut Context<Self>) {
+        if self.page_id != page_id {
+            return;
+        }
+        match r {
+            Ok((pcm, rate)) => {
+                self.player = Some(Player::new(pcm, rate));
+                self.audio = AudioState::Ready;
+            }
+            Err(e) => {
+                self.player = None;
+                self.audio = AudioState::Error(e);
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        let Some(p) = self.player.as_mut() else { return };
+        if p.is_playing() {
+            p.pause();
+        } else {
+            p.play();
+            self.tick = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    let go = this
+                        .update(cx, |this, cx| {
+                            cx.notify();
+                            if let Some(e) = this.player.as_ref().and_then(|p| p.error()) {
+                                this.audio = AudioState::Error(e);
+                                return false;
+                            }
+                            this.player.as_ref().is_some_and(|p| p.is_playing())
+                        })
+                        .unwrap_or(false);
+                    if !go {
+                        break;
+                    }
+                }
+            }));
+        }
+        cx.notify();
+    }
+
+    fn seek(&mut self, ms: i64, cx: &mut Context<Self>) {
+        if let Some(p) = self.player.as_ref() {
+            p.seek_ms(ms);
+            cx.notify();
+        }
+    }
+
+    fn skip(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
+        if let Some(p) = self.player.as_ref() {
+            let to = p.position_ms() + delta_ms;
+            p.seek_ms(to);
+            cx.notify();
+        }
+    }
+
+    fn cycle_speed(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.player.as_ref() {
+            let next = match (p.speed() * 100.).round() as i32 {
+                100 => 1.25,
+                125 => 1.5,
+                150 => 2.0,
+                _ => 1.0,
+            };
+            p.set_speed(next);
+            cx.notify();
+        }
+    }
+
+    /// The turn being played (the last one that started at or before the playback position).
+    fn playing_segment(&self) -> Option<usize> {
+        let p = self.player.as_ref()?;
+        let pos = p.position_ms();
+        if pos == 0 && !p.is_playing() {
+            return None;
+        }
+        self.segments().iter().rposition(|s| s.start_ms.is_some_and(|t| t <= pos))
     }
 
     pub fn set_live(&mut self, live: Option<Live>, cx: &mut Context<Self>) {
@@ -775,7 +904,9 @@ impl MeetingPage {
                 let colors = speaker_colors(t, &speakers);
                 let color = speakers.iter().position(|x| *x == s.speaker).and_then(|k| colors.get(k).copied()).unwrap_or(t.text_faint);
                 let sel = self.selected == Some(*si);
+                let playing = self.playing_segment() == Some(*si);
                 let i = *si;
+                let at = s.start_ms;
                 let q = self.query.trim().to_string();
                 let body = if q.is_empty() {
                     div().child(SharedString::from(s.text.clone())).into_any_element()
@@ -790,10 +921,16 @@ impl MeetingPage {
                     .px(t.space_4)
                     .py(t.space_2)
                     .border_l_2()
-                    .border_color(if sel { t.accent } else { gpui::transparent_black() })
-                    .bg(if sel { t.accent_faint } else { gpui::transparent_black() })
+                    .border_color(if sel || playing { t.accent } else { gpui::transparent_black() })
+                    .bg(if playing { t.accent_soft } else if sel { t.accent_faint } else { gpui::transparent_black() })
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.focus_segment(i, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // with audio, a line plays from where it was said
+                        if let Some(ms) = at {
+                            this.seek(ms, cx);
+                        }
+                        this.focus_segment(i, cx)
+                    }))
                     .child(div().w(px(46.)).flex_none().pt(px(3.)).font_family(t.mono.clone()).text_size(t.text_caption).text_color(t.text_faint).child(SharedString::from(s.start_ms.map(fmt_clock).unwrap_or_default())))
                     .child(
                         div()
@@ -942,8 +1079,45 @@ impl MeetingPage {
             .into_any_element()
     }
 
-    fn playback_bar(&self, t: &folio_ui::Tokens) -> AnyElement {
+    fn playback_bar(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let has_audio = self.meeting.as_ref().is_some_and(|m| m.audio.is_some());
+        let p = self.player.as_ref();
+        let ready = p.is_some();
+        let playing = p.is_some_and(|p| p.is_playing());
+        let (pos, dur) = p.map(|p| (p.position_ms(), p.duration_ms())).unwrap_or((0, self.meeting.as_ref().and_then(|m| m.duration_ms).unwrap_or(0)));
+        let frac = if dur > 0 { (pos as f32 / dur as f32).clamp(0., 1.) } else { 0. };
+        let note: Option<String> = match &self.audio {
+            _ if !has_audio => Some(if self.meeting.as_ref().is_some_and(|m| m.audio_removed_at_ms.is_some()) { "El audio de esta reunión se borró; la transcripción se conserva.".into() } else { "Esta reunión no conserva el audio.".into() }),
+            AudioState::Loading => Some("Cargando el audio…".into()),
+            AudioState::Error(e) => Some(format!("No se puede reproducir: {e}")),
+            AudioState::None => Some("El audio no está disponible.".into()),
+            AudioState::Ready => None,
+        };
+        let bounds = self.seek_bounds.clone();
+        let b2 = bounds.clone();
+        let track = div()
+            .id("pb-track")
+            .relative()
+            .flex_1()
+            .h(px(18.))
+            .flex()
+            .items_center()
+            .when(ready, |d| d.cursor_pointer())
+            .child(gpui::canvas(move |b, _, _| b2.set(b), |_, _, _, _| {}).absolute().size_full())
+            .child(
+                div().w_full().h(px(6.)).rounded_full().bg(t.border).child(div().h_full().rounded_full().bg(if ready { t.accent } else { t.border }).w(gpui::relative(frac))),
+            )
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                let b = bounds.get();
+                let w = f32::from(b.size.width);
+                if w > 0. {
+                    let f = (f32::from(ev.position.x - b.origin.x) / w).clamp(0., 1.);
+                    let d = this.player.as_ref().map(|p| p.duration_ms()).unwrap_or(0);
+                    this.seek((f as f64 * d as f64) as i64, cx);
+                }
+            }));
+        let speed = p.map(|p| p.speed()).unwrap_or(1.);
+        let speed_label = format!("{}×", format!("{speed:.2}").trim_end_matches('0').trim_end_matches('.').replace('.', ","));
         div()
             .w_full()
             .flex_none()
@@ -955,17 +1129,13 @@ impl MeetingPage {
             .border_t_1()
             .border_color(t.border_subtle)
             .bg(t.bg_content)
-            .child(IconButton::new("pb-prev", IconName::SkipBack).disabled(true))
-            .child(IconButton::new("pb-play", IconName::Play).filled().disabled(true))
-            .child(IconButton::new("pb-next", IconName::SkipForward).disabled(true))
-            .child(div().font_family(t.mono.clone()).text_size(t.text_xs).text_color(t.text_faint).child("--:-- / --:--"))
-            .child(div().flex_1().h(px(6.)).rounded_full().bg(t.border))
-            .child(
-                div()
-                    .text_size(t.text_xs)
-                    .text_color(t.text_faint)
-                    .child(if has_audio { "Reproducción no disponible: Folio todavía no tiene salida de audio." } else { "Esta reunión no conserva el audio." }),
-            )
+            .child(IconButton::new("pb-prev", IconName::SkipBack).tooltip("15 s atrás").disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.skip(-15_000, cx))))
+            .child(IconButton::new("pb-play", if playing { IconName::Pause } else { IconName::Play }).filled().tooltip(if playing { "Pausar" } else { "Reproducir" }).disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))))
+            .child(IconButton::new("pb-next", IconName::SkipForward).tooltip("15 s adelante").disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.skip(15_000, cx))))
+            .child(div().font_family(t.mono.clone()).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if dur > 0 { format!("{} / {}", fmt_clock(pos), fmt_clock(dur)) } else { "--:-- / --:--".into() })))
+            .child(track)
+            .child(Button::new("pb-speed", SharedString::from(speed_label)).ghost().sm().disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.cycle_speed(cx))))
+            .children(note.map(|n| div().max_w(px(320.)).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(n))))
             .into_any_element()
     }
 
@@ -1129,7 +1299,7 @@ impl Render for MeetingPage {
         };
         let show_playback = !live.as_ref().is_some_and(|l| l.phase == Phase::Processing || l.is_active());
         let root = div().size_full().relative().flex().flex_col().child(div().flex_1().min_h_0().child(main));
-        let root = if show_playback { root.child(self.playback_bar(&t)) } else { root };
+        let root = if show_playback { root.child(self.playback_bar(&t, cx)) } else { root };
         root.children(notice.map(|n| {
             div().absolute().bottom(px(64.)).left_0().right_0().flex().justify_center().child(
                 slide_in(

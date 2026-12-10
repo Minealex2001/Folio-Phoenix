@@ -1,0 +1,399 @@
+//! Whisper models: the catalogue (official files of the `ggerganov/whisper.cpp` repository on Hugging
+//! Face, sizes and SHA-256 from the repository's file list), what is on disk, the automatic choice for
+//! this computer, and the download (resumable `.part` file, free-space check, checksum, atomic rename).
+//!
+//! Models live outside every notebook (they are public, large, and shared by all notebooks).
+
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+
+use crate::proto::Gpu;
+
+pub const BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelSpec {
+    pub id: &'static str,
+    pub file: &'static str,
+    pub name: &'static str,
+    pub label: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+}
+
+impl ModelSpec {
+    pub fn size_mb(&self) -> u32 {
+        (self.bytes / 1_000_000) as u32
+    }
+    pub fn url(&self, base: &str) -> String {
+        format!("{base}{}", self.file)
+    }
+}
+
+pub const CATALOG: [ModelSpec; 5] = [
+    ModelSpec { id: "tiny", file: "ggml-tiny.bin", name: "Whisper Tiny", label: "Muy rápido, poco preciso", bytes: 77_691_713, sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21" },
+    ModelSpec { id: "base-q8_0", file: "ggml-base-q8_0.bin", name: "Whisper Base", label: "Rápido", bytes: 81_768_585, sha256: "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9" },
+    ModelSpec { id: "small-q5_1", file: "ggml-small-q5_1.bin", name: "Whisper Small", label: "Preciso; el mejor sin tarjeta gráfica", bytes: 190_085_487, sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb" },
+    ModelSpec { id: "medium-q8_0", file: "ggml-medium-q8_0.bin", name: "Whisper Medium", label: "Avanzado; necesita tarjeta gráfica", bytes: 823_369_779, sha256: "42a1ffcbe4167d224232443396968db4d02d4e8e87e213d3ee2e03095dea6502" },
+    ModelSpec { id: "large-v3-turbo-q8_0", file: "ggml-large-v3-turbo-q8_0.bin", name: "Whisper Large v3 Turbo", label: "Máxima calidad; necesita tarjeta gráfica", bytes: 874_188_075, sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1" },
+];
+
+pub fn by_id(id: &str) -> Option<&'static ModelSpec> {
+    CATALOG.iter().find(|m| m.id == id)
+}
+
+/// The model for this computer: a GPU with 3 GB or more runs the large model in real time (measured
+/// on an RTX 5080 with Vulkan); the processor alone keeps up with Small (measured on a Ryzen 7 9700X).
+pub fn auto_choice(gpus: &[Gpu]) -> &'static ModelSpec {
+    if gpus.iter().any(|g| g.vram_mb >= 3_000) { by_id("large-v3-turbo-q8_0").unwrap() } else { by_id("small-q5_1").unwrap() }
+}
+
+/// Is the model a GPU model (too slow for live use on the processor)?
+pub fn needs_gpu(m: &ModelSpec) -> bool {
+    matches!(m.id, "medium-q8_0" | "large-v3-turbo-q8_0")
+}
+
+pub fn path(dir: &Path, m: &ModelSpec) -> PathBuf {
+    dir.join(m.file)
+}
+
+fn part_path(dir: &Path, m: &ModelSpec) -> PathBuf {
+    dir.join(format!("{}.part", m.file))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnDisk {
+    /// Complete (its size is right; the checksum was checked when it was downloaded).
+    Ready,
+    /// A paused or broken download: bytes so far.
+    Partial(u64),
+    Missing,
+}
+
+pub fn on_disk(dir: &Path, m: &ModelSpec) -> OnDisk {
+    if std::fs::metadata(path(dir, m)).is_ok_and(|x| x.len() == m.bytes) {
+        return OnDisk::Ready;
+    }
+    match std::fs::metadata(part_path(dir, m)) {
+        Ok(x) if x.len() > 0 => OnDisk::Partial(x.len()),
+        _ => OnDisk::Missing,
+    }
+}
+
+/// Delete a model (and any partial download of it).
+pub fn delete(dir: &Path, m: &ModelSpec) -> std::io::Result<()> {
+    for p in [path(dir, m), part_path(dir, m)] {
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub fn sha256_file(p: &Path) -> std::io::Result<String> {
+    let mut f = File::open(p)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DlState {
+    Running,
+    Verifying,
+    Done,
+    Paused,
+    /// Not enough free space: bytes needed and free.
+    DiskLow { need: u64, free: u64 },
+    Failed(String),
+}
+
+struct Shared {
+    done: AtomicU64,
+    cancel: AtomicBool,
+    state: Mutex<DlState>,
+}
+
+/// A download running on its own thread. Dropping it pauses it (the `.part` file stays).
+pub struct Download {
+    pub model: &'static ModelSpec,
+    sh: Arc<Shared>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Download {
+    pub fn start(dir: &Path, model: &'static ModelSpec, base_url: &str) -> Self {
+        let sh = Arc::new(Shared { done: AtomicU64::new(0), cancel: AtomicBool::new(false), state: Mutex::new(DlState::Running) });
+        let (s2, dir, url) = (sh.clone(), dir.to_path_buf(), model.url(base_url));
+        let thread = std::thread::Builder::new()
+            .name("folio-model-download".into())
+            .spawn(move || {
+                let r = fetch(&dir, model, &url, &s2);
+                *s2.state.lock().unwrap() = r;
+            })
+            .expect("spawn download");
+        Self { model, sh, thread: Some(thread) }
+    }
+
+    pub fn progress(&self) -> (u64, u64) {
+        (self.sh.done.load(Ordering::Relaxed), self.model.bytes)
+    }
+
+    pub fn state(&self) -> DlState {
+        self.sh.state.lock().unwrap().clone()
+    }
+
+    /// Stop; what was downloaded stays for a later [`Download::start`].
+    pub fn pause(&mut self) {
+        self.sh.cancel.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        self.pause();
+    }
+}
+
+fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return DlState::Failed(format!("No se puede crear {}: {e}", dir.display()));
+    }
+    let part = part_path(dir, m);
+    let mut tries = 0;
+    loop {
+        let have = std::fs::metadata(&part).map(|x| x.len()).unwrap_or(0).min(m.bytes);
+        sh.done.store(have, Ordering::Relaxed);
+        if have < m.bytes {
+            let need = m.bytes - have;
+            if let Some(free) = crate::sys::disk_free(dir)
+                && free < need + need / 10 + 100_000_000
+            {
+                return DlState::DiskLow { need, free };
+            }
+            match get_range(url, &part, have, m.bytes, sh) {
+                Ok(true) => {}
+                Ok(false) => return DlState::Paused,
+                Err(e) => {
+                    tries += 1;
+                    if tries > 3 {
+                        return DlState::Failed(e);
+                    }
+                    for _ in 0..(10 * (1 << (tries - 1))) {
+                        if sh.cancel.load(Ordering::Relaxed) {
+                            return DlState::Paused;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    continue;
+                }
+            }
+        }
+        *sh.state.lock().unwrap() = DlState::Verifying;
+        let got = match sha256_file(&part) {
+            Ok(h) => h,
+            Err(e) => return DlState::Failed(e.to_string()),
+        };
+        if got != m.sha256 {
+            let _ = std::fs::remove_file(&part);
+            return DlState::Failed("El fichero descargado no coincide con su suma de control; se ha borrado.".into());
+        }
+        return match std::fs::rename(&part, path(dir, m)) {
+            Ok(()) => DlState::Done,
+            Err(e) => DlState::Failed(e.to_string()),
+        };
+    }
+}
+
+/// Download bytes `from..total` into `part`. `Ok(false)` = cancelled.
+fn get_range(url: &str, part: &Path, from: u64, total: u64, sh: &Shared) -> Result<bool, String> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .max_redirects(8)
+            .user_agent("Folio")
+            .http_status_as_error(false)
+            .build(),
+    );
+    let mut req = agent.get(url);
+    if from > 0 {
+        req = req.header("Range", &format!("bytes={from}-"));
+    }
+    let resp = req.call().map_err(|e| format!("Sin conexión con el servidor de modelos: {e}"))?;
+    let status = resp.status().as_u16();
+    let (mut f, mut at) = match status {
+        206 => (OpenOptions::new().append(true).open(part).map_err(|e| e.to_string())?, from),
+        200 => (File::create(part).map_err(|e| e.to_string())?, 0),
+        416 if from >= total => return Ok(true),
+        s => return Err(format!("El servidor respondió {s}")),
+    };
+    sh.done.store(at, Ordering::Relaxed);
+    let mut body = resp.into_body().into_reader();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut since_flush = 0usize;
+    loop {
+        if sh.cancel.load(Ordering::Relaxed) {
+            let _ = f.flush();
+            return Ok(false);
+        }
+        let n = body.read(&mut buf).map_err(|e| format!("La descarga se cortó: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        let n = n.min((total.saturating_sub(at)) as usize);
+        f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        at += n as u64;
+        since_flush += n;
+        if since_flush > 8 << 20 {
+            let _ = f.flush();
+            since_flush = 0;
+        }
+        sh.done.store(at, Ordering::Relaxed);
+        if at >= total {
+            break;
+        }
+    }
+    f.sync_all().map_err(|e| e.to_string())?;
+    if at < total { Err(format!("La descarga se cortó en {at} de {total} bytes")) } else { Ok(true) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+
+    #[test]
+    fn the_catalogue_is_sane_and_the_choice_follows_the_hardware() {
+        for m in &CATALOG {
+            assert_eq!(m.sha256.len(), 64, "{}", m.id);
+            assert!(m.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+            assert!(m.url(BASE_URL).starts_with("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-"));
+        }
+        assert_eq!(auto_choice(&[]).id, "small-q5_1");
+        assert_eq!(auto_choice(&[Gpu { name: "iGPU".into(), vram_mb: 512 }]).id, "small-q5_1");
+        assert_eq!(auto_choice(&[Gpu { name: "RTX".into(), vram_mb: 16_000 }]).id, "large-v3-turbo-q8_0");
+        assert!(needs_gpu(by_id("large-v3-turbo-q8_0").unwrap()) && !needs_gpu(by_id("base-q8_0").unwrap()));
+    }
+
+    /// A local HTTP server for `body` that honours `Range` and can drop the connection half way.
+    fn serve(body: Vec<u8>, cut_first_at: Option<usize>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            let mut ranges = Vec::new();
+            for (i, s) in l.incoming().take(if cut_first_at.is_some() { 2 } else { 1 }).enumerate() {
+                let mut s = s.unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut from = 0usize;
+                loop {
+                    let mut line = String::new();
+                    r.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        from = v.trim().trim_end_matches('-').parse().unwrap();
+                        ranges.push(line.trim().to_string());
+                    }
+                }
+                let slice = &body[from..];
+                let head = if from > 0 {
+                    format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nConnection: close\r\n\r\n", slice.len(), body.len() - 1, body.len())
+                } else {
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", slice.len())
+                };
+                s.write_all(head.as_bytes()).unwrap();
+                match cut_first_at {
+                    Some(c) if i == 0 => {
+                        let _ = s.write_all(&slice[..c]);
+                    }
+                    _ => {
+                        let _ = s.write_all(slice);
+                    }
+                }
+            }
+            ranges
+        });
+        (base, h)
+    }
+
+    fn fake_spec(body: &[u8]) -> &'static ModelSpec {
+        let sha: String = Sha256::digest(body).iter().map(|b| format!("{b:02x}")).collect();
+        Box::leak(Box::new(ModelSpec { id: "t", file: "ggml-test.bin", name: "T", label: "", bytes: body.len() as u64, sha256: Box::leak(sha.into_boxed_str()) }))
+    }
+
+    fn wait(d: &Download) -> DlState {
+        for _ in 0..500 {
+            let s = d.state();
+            if !matches!(s, DlState::Running | DlState::Verifying) {
+                return s;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        d.state()
+    }
+
+    #[test]
+    fn a_cut_download_resumes_with_range_and_is_checked() {
+        let body: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let spec = fake_spec(&body);
+        let dir = tempfile::tempdir().unwrap();
+        let (base, h) = serve(body.clone(), Some(100_000));
+        let d = Download::start(dir.path(), spec, &base);
+        assert_eq!(wait(&d), DlState::Done);
+        let ranges = h.join().unwrap();
+        assert_eq!(ranges.iter().map(|r| r.to_ascii_lowercase()).collect::<Vec<_>>(), vec!["range: bytes=100000-".to_string()], "the second request continued where the first stopped");
+        assert_eq!(std::fs::read(path(dir.path(), spec)).unwrap(), body);
+        assert_eq!(on_disk(dir.path(), spec), OnDisk::Ready);
+        delete(dir.path(), spec).unwrap();
+        assert_eq!(on_disk(dir.path(), spec), OnDisk::Missing);
+    }
+
+    #[test]
+    fn a_wrong_checksum_is_refused_and_nothing_stays() {
+        let body = vec![1u8; 50_000];
+        let mut spec = *fake_spec(&body);
+        spec.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+        let spec: &'static ModelSpec = Box::leak(Box::new(spec));
+        let dir = tempfile::tempdir().unwrap();
+        let (base, h) = serve(body, None);
+        let d = Download::start(dir.path(), spec, &base);
+        assert!(matches!(wait(&d), DlState::Failed(m) if m.contains("suma de control")));
+        h.join().unwrap();
+        assert_eq!(on_disk(dir.path(), spec), OnDisk::Missing);
+    }
+
+    #[test]
+    fn an_unreachable_server_fails_after_retries_and_keeps_the_part() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}/", l.local_addr().unwrap().port());
+        drop(l);
+        let spec = fake_spec(&[9u8; 1000]);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(part_path(dir.path(), spec), [9u8; 10]).unwrap();
+        let mut d = Download::start(dir.path(), spec, &base);
+        std::thread::sleep(Duration::from_millis(300));
+        d.pause();
+        assert!(matches!(d.state(), DlState::Paused | DlState::Failed(_)), "{:?}", d.state());
+        assert_eq!(on_disk(dir.path(), spec), OnDisk::Partial(10));
+    }
+}

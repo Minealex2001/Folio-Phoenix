@@ -32,5 +32,63 @@ if (-not $env:GPUI_FXC_PATH) {
     }
     if ($fxc) { $env:GPUI_FXC_PATH = $fxc }
 }
+
+# The meeting worker (whisper.cpp): `./x.ps1 worker [cargo build args]` builds it in release and copies
+# folio-meeting-worker.exe next to folio.exe (target\debug and target\release), where Folio looks for it.
+# It needs CMake, libclang and, for the GPU, the Vulkan SDK (build time only), all found below if present,
+# and a short target dir of its own: the Vulkan shader build fails in long paths (MSBuild FileTracker).
+# `./x.ps1 run -p folio-app` builds it first when it is missing or older than its sources.
+function Invoke-WorkerBuild([string[]]$extra) {
+    $root = $PSScriptRoot
+    $cm = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links"
+    if ((Test-Path (Join-Path $cm "cmake.exe")) -and -not (Get-Command cmake -ErrorAction SilentlyContinue)) { $env:PATH = "$cm;$env:PATH" }
+    if (-not $env:LIBCLANG_PATH) {
+        $lc = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Packages\PythonSoftwareFoundation.Python.*\LocalCache\local-packages\Python*\site-packages\clang\native\libclang.dll") -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $lc) { $lc = Get-ChildItem "${env:ProgramFiles}\LLVM\bin\libclang.dll" -ErrorAction SilentlyContinue | Select-Object -First 1 }
+        if ($lc) { $env:LIBCLANG_PATH = $lc.DirectoryName } else { $env:WHISPER_DONT_GENERATE_BINDINGS = "1" }
+    }
+    if (-not $env:VULKAN_SDK) {
+        $vk = Get-ChildItem "C:\VulkanSDK" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+        if ($vk) { $env:VULKAN_SDK = $vk.FullName; $env:PATH = "$($vk.FullName)\Bin;$env:PATH" }
+    }
+    if (-not $env:VULKAN_SDK -and -not ($extra -contains "--no-default-features")) {
+        Write-Host "Vulkan SDK not found: building the worker for the processor only."
+        $extra = @($extra) + "--no-default-features"
+    }
+    # The cmake crate drops /O2 for MSVC (whisper.cpp then runs ~10x slower); x86-64-v3 (AVX2/FMA/F16C).
+    $env:CMAKE_C_FLAGS_RELEASE = "/O2 /Ob2 /DNDEBUG -MD"
+    $env:CMAKE_CXX_FLAGS_RELEASE = "/O2 /Ob2 /DNDEBUG -MD /EHsc"
+    $env:GGML_NATIVE = "OFF"; $env:GGML_AVX = "ON"; $env:GGML_AVX2 = "ON"; $env:GGML_FMA = "ON"; $env:GGML_F16C = "ON"; $env:GGML_AVX512 = "OFF"
+    # A short folder at the root of the repository's drive (as the prototype's E:\fvk): even
+    # %LOCALAPPDATA%\fmw is too long for the Vulkan shader sub-build.
+    $tgt = if ($env:FOLIO_WORKER_TARGET) { $env:FOLIO_WORKER_TARGET } else { Join-Path (Split-Path -Qualifier $root) "\fmw" }
+    New-Item -ItemType Directory -Force $tgt | Out-Null
+    # `./x.ps1 worker test [args]` runs its tests (the real binary with Whisper) in the same environment
+    $sub = "build"
+    if (@($extra).Count -gt 0 -and $extra[0] -eq "test") { $sub = "test"; $extra = @($extra | Select-Object -Skip 1) }
+    cargo $sub --release --manifest-path (Join-Path $root "crates\meeting-worker\Cargo.toml") --target-dir $tgt @extra | Out-Host
+    if ($LASTEXITCODE -ne 0 -or $sub -eq "test") { return $LASTEXITCODE }
+    foreach ($p in "debug", "release") {
+        $d = Join-Path $root "target\$p"
+        New-Item -ItemType Directory -Force $d | Out-Null
+        Copy-Item (Join-Path $tgt "release\folio-meeting-worker.exe") $d -Force
+    }
+    return 0
+}
+
+if ($args.Count -gt 0 -and $args[0] -eq "worker") {
+    $rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
+    exit (Invoke-WorkerBuild $rest)
+}
+if ($args.Count -gt 0 -and $args[0] -eq "run" -and ($args -join " ") -match "folio-app") {
+    $exe = Join-Path $PSScriptRoot "target\debug\folio-meeting-worker.exe"
+    $newest = Get-ChildItem (Join-Path $PSScriptRoot "crates\meeting\src"), (Join-Path $PSScriptRoot "crates\meeting-worker\src") -Recurse -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not (Test-Path $exe) -or ($newest -and $newest.LastWriteTime -gt (Get-Item $exe).LastWriteTime)) {
+        Write-Host "Building the meeting worker first (./x.ps1 worker)..."
+        # in a child process, so the whisper.cpp build variables do not reach the app's build
+        pwsh -NoProfile -File (Join-Path $PSScriptRoot "x.ps1") worker
+        if ($LASTEXITCODE -ne 0) { Write-Warning "The meeting worker did not build: Folio runs without recording." }
+    }
+}
 cargo @args
 exit $LASTEXITCODE

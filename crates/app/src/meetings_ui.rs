@@ -218,6 +218,45 @@ pub fn problem_text(e: &EngineError) -> ProblemText {
             tone: Tone::Info,
             icon: IconName::Monitor,
         },
+        EngineError::NoMic => ProblemText {
+            title: "Micrófono",
+            badge: "No hay ninguno",
+            body: "Windows no encuentra ningún micrófono. Conecta uno, o graba solo el audio del sistema.".into(),
+            tone: Tone::Danger,
+            icon: IconName::Mic,
+        },
+        EngineError::DeviceLost { mic, detail } => ProblemText {
+            title: if *mic { "Micrófono desconectado" } else { "Salida de audio desconectada" },
+            badge: "Sin señal",
+            body: format!("{detail}. La reunión sigue grabándose; esa pista queda en silencio y Folio la recupera en cuanto el dispositivo vuelva."),
+            tone: Tone::Warning,
+            icon: if *mic { IconName::Mic } else { IconName::Volume2 },
+        },
+        EngineError::DeviceBack { mic } => ProblemText {
+            title: if *mic { "Micrófono" } else { "Audio del sistema" },
+            badge: "Grabando otra vez",
+            body: "El dispositivo ha vuelto y se graba de nuevo.".into(),
+            tone: Tone::Info,
+            icon: if *mic { IconName::Mic } else { IconName::Volume2 },
+        },
+        EngineError::ModelMissing { name, size_mb } => ProblemText {
+            title: "Modelo de transcripción",
+            badge: "Sin descargar",
+            body: if *size_mb > 0 {
+                format!("{name} todavía no está en este equipo. Se descarga una vez ({size_mb} MB) y funciona sin conexión.")
+            } else {
+                format!("El modelo no está en este equipo: {name}")
+            },
+            tone: Tone::Warning,
+            icon: IconName::Download,
+        },
+        EngineError::Restarted => ProblemText {
+            title: "Motor de audio",
+            badge: "Reiniciado",
+            body: "El motor de audio se cerró y se ha vuelto a abrir. La grabación sigue; el audio y lo transcrito hasta ahora se conservan.".into(),
+            tone: Tone::Info,
+            icon: IconName::RefreshCw,
+        },
         EngineError::Other(m) => ProblemText {
             title: "Algo ha fallado",
             badge: "Error",

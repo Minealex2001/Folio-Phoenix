@@ -1,0 +1,26 @@
+//! Folio's meeting engine, everything but Whisper itself (that lives in the `folio-meeting-worker`
+//! binary, which wraps [`worker::serve`] around whisper.cpp):
+//!
+//! - [`proto`]: the NDJSON protocol between Folio and the worker;
+//! - [`capture`] and [`source`]: devices (microphone, loopback of the system output) or WAV files;
+//! - [`vad`], [`transcribe`], [`session`]: cutting speech, the transcription queue, the recording;
+//! - [`journal`] and [`wav`]: the session folder that survives a crash;
+//! - [`models`]: the Whisper models, their download and the choice for this computer;
+//! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object.
+
+pub mod capture;
+pub mod dsp;
+pub mod journal;
+pub mod models;
+pub mod player;
+pub mod proto;
+pub mod session;
+pub mod source;
+pub mod sys;
+pub mod transcribe;
+pub mod vad;
+pub mod wav;
+pub mod worker;
+
+#[cfg(test)]
+mod tests_session;

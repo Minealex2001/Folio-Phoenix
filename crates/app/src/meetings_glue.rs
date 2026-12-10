@@ -53,6 +53,10 @@ pub struct Meet {
     status: EngineStatus,
     poll: Option<Task<()>>,
     load: Option<Task<()>>,
+    /// Refreshes the sheet (devices, model download) while it is open.
+    sheet_tick: Option<Task<()>>,
+    /// The playback audio being read for the meeting page.
+    audio_load: Option<Task<()>>,
     popup: Option<WindowHandle<PopupView>>,
     popup_auto: bool,
     popup_opening: bool,
@@ -84,8 +88,12 @@ impl Meet {
                 }
             }),
         ];
-        let mut engine = engine_for_run();
-        let status = engine.status();
+        // The data folder (where meetings.json is) holds the models and the recordings in progress.
+        let data_dir = crate::meeting_prefs::dir(cx).or_else(|| crate::paths::data_dir().ok());
+        let mut engine = engine_for_run(data_dir.as_deref());
+        engine.set_choice(crate::meeting_prefs::choice(cx));
+        // The worker process starts on first use (the sheet, Settings), not with Folio.
+        let status = if engine.name() == "worker" { EngineStatus { installed: true, problems: Vec::new(), ..EngineStatus::not_installed() } } else { engine.status() };
         let recoverable = engine.recoverable();
         hub.update(cx, |h, cx| h.set_engine_ready(status.installed, cx));
         Self {
@@ -98,6 +106,8 @@ impl Meet {
             status,
             poll: None,
             load: None,
+            sheet_tick: None,
+            audio_load: None,
             popup: None,
             popup_auto: false,
             popup_opening: false,
@@ -117,6 +127,29 @@ impl Meet {
     pub fn busy(&self) -> bool {
         self.live.as_ref().is_some_and(|l| matches!(l.phase, Phase::Recording | Phase::Paused | Phase::Processing))
     }
+}
+
+/// A new page in the "Reuniones" folder (made when missing) with an empty `meeting_note` block and a
+/// paragraph for notes: (page id, block id). Blocking: run it off the UI thread.
+fn make_meeting_page(writer: &crate::writer::WriterHandle, db: &std::path::Path, title: &str, started: i64) -> Result<(String, String), String> {
+    let folder = match open_reader(db).and_then(|s| s.find_root_page_by_title(MEETINGS_FOLDER)).map_err(|e| format!("{e:#}"))? {
+        Some(f) => f,
+        None => writer.create_page(None, MEETINGS_FOLDER).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??.id,
+    };
+    let meta = writer.create_page(Some(&folder), title).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??;
+    let b0 = format!("{}_b0", meta.id);
+    let mut blk = meeting::new_block(b0.clone(), title, None);
+    blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    let notes = Block { id: format!("{}_{}", meta.id, crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
+    writer.send_ops(
+        &meta.id,
+        vec![
+            BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("meeting_note".into()), extra: Some(blk.extra.clone()), ..Default::default() } },
+            BlockOp::Insert { prev: Some(b0.clone()), next: None, block: notes },
+        ],
+    );
+    writer.flush(Duration::from_secs(10));
+    Ok((meta.id, b0))
 }
 
 fn now_ms() -> i64 {
@@ -146,8 +179,39 @@ impl FolioApp {
                 }
                 match rows {
                     Ok(rows) => {
+                        // Retention: the audio of meetings older than the rule is deleted (the transcript stays).
+                        let keep = crate::meeting_prefs::get(cx).retention.keep_days();
+                        let now = now_ms();
+                        let mut doomed = Vec::new();
+                        for r in &rows {
+                            if let Some(m) = Meeting::from_block(&r.block)
+                                && m.audio.is_some()
+                                && meeting::audio_expired(m.started_at_ms.or(r.page_created_ms), keep, now)
+                            {
+                                doomed.push((r.page_id.clone(), r.block.clone()));
+                            }
+                        }
                         let entries: Vec<Entry> = rows.into_iter().filter_map(Entry::from_row).collect();
                         hub.update(cx, |h, cx| h.set_entries(entries, Clock::now(), cx));
+                        for (page_id, mut b) in doomed {
+                            let Some(url) = meeting::remove_audio(&mut b, now) else { continue };
+                            this.meet_write_block(&page_id, b.clone(), cx);
+                            if let Some(w) = this.writer.clone() {
+                                let block_id = b.id.clone();
+                                cx.background_spawn(async move {
+                                    let src = crate::image::classify(&url);
+                                    // the blob itself goes with the notebook's attachment cleanup once nothing refers to it
+                                    let r = crate::attach::on_writer(&w, move |s| {
+                                        let h = crate::attach::resolve_hash(s, &src)?;
+                                        s.remove_attachment_ref(&h, &page_id, &block_id)
+                                    });
+                                    if let Err(e) = r {
+                                        eprintln!("[folio] could not release old meeting audio: {e:#}");
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
                     }
                     Err(e) => eprintln!("[folio] could not load the meetings: {e}"),
                 }
@@ -182,6 +246,8 @@ impl FolioApp {
                 let live = this.meet.live.clone().filter(|l| l.page_id == id);
                 match block {
                     Some(b) => {
+                        let audio = Meeting::from_block(&b).and_then(|m| m.audio);
+                        let reload = page.read(cx).page_id() != id || !page.read(cx).has_audio();
                         page.update(cx, |p, cx| {
                             p.set_meeting(&id, &title, b, Clock::now(), cx);
                             p.set_live(live, cx);
@@ -192,6 +258,9 @@ impl FolioApp {
                                 p.focus_segment(s, cx);
                             }
                         });
+                        if let Some(url) = audio.filter(|_| reload) {
+                            this.meet_load_audio(id.clone(), url, cx);
+                        }
                     }
                     None => {
                         // The page has no meeting block: it is just a page.
@@ -200,6 +269,32 @@ impl FolioApp {
                 }
             })
             .ok();
+        }));
+    }
+
+    /// Read a meeting's audio (decrypted when the notebook is encrypted) for the page's player.
+    fn meet_load_audio(&mut self, page_id: String, url: String, cx: &mut Context<Self>) {
+        let Some(writer) = self.writer.clone() else { return };
+        self.meet.page.update(cx, |p, cx| p.set_audio_loading(&page_id, cx));
+        let page = self.meet.page.clone();
+        self.meet.audio_load = Some(cx.spawn(async move |_, cx| {
+            let r = cx
+                .background_spawn(async move {
+                    let src = crate::image::classify(&url);
+                    let bytes = crate::attach::on_writer(&writer, move |s| {
+                        let h = crate::attach::resolve_hash(s, &src)?;
+                        let mut r = s.open_attachment_reader(&h)?;
+                        let mut v = Vec::new();
+                        std::io::Read::read_to_end(&mut r, &mut v)?;
+                        Ok(v)
+                    })
+                    .map_err(|e| format!("{e:#}"))?;
+                    let w = folio_meeting::wav::decode(&bytes).map_err(|e| format!("el audio no es un WAV legible ({e})"))?;
+                    let pcm: Vec<i16> = w.mono().iter().map(|x| folio_meeting::dsp::to_i16(*x)).collect();
+                    Ok((pcm, w.rate))
+                })
+                .await;
+            page.update(cx, |p, cx| p.set_audio(&page_id, r, cx));
         }));
     }
 
@@ -317,6 +412,7 @@ impl FolioApp {
     // -- pre-flight sheet ----------------------------------------------------------------------
 
     pub(crate) fn meet_open_sheet(&mut self, cx: &mut Context<Self>) {
+        self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
         let status = self.meet.engine.status();
         self.meet.status = status.clone();
         self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None });
@@ -328,18 +424,47 @@ impl FolioApp {
             })
             .detach();
         }
+        // Devices, the model and its download change while the sheet is open: look again now and then.
+        self.meet.sheet_tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let open = this
+                    .update(cx, |this, cx| {
+                        if this.meet.sheet.is_none() {
+                            return false;
+                        }
+                        this.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
+                        let st = this.meet.engine.status();
+                        if let Some(s) = this.meet.sheet.as_mut()
+                            && s.status != st
+                        {
+                            s.status = st.clone();
+                            this.meet.status = st;
+                            cx.notify();
+                        } else if crate::meeting_models::downloading() {
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !open {
+                    break;
+                }
+            }
+        }));
         cx.notify();
     }
 
     fn meet_close_sheet(&mut self, cx: &mut Context<Self>) {
         self.meet.sheet = None;
+        self.meet.sheet_tick = None;
         cx.notify();
     }
 
     /// "Empezar a grabar": make the page and the block, start the engine.
     pub(crate) fn meet_start(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = self.meet.sheet.as_ref() else { return };
-        if !sheet.status.installed || self.meet.busy() {
+        if !sheet.status.installed || self.meet.busy() || sheet.status.model.as_ref().is_some_and(|m| !m.ready) {
             return;
         }
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
@@ -365,30 +490,12 @@ impl FolioApp {
         self.meet.sheet = None;
         cx.spawn(async move |this, cx| {
             let t2 = title.clone();
-            let made: Result<(String, String), String> = cx
-                .background_spawn(async move {
-                    let folder = match open_reader(&db).and_then(|s| s.find_root_page_by_title(MEETINGS_FOLDER)).map_err(|e| format!("{e:#}"))? {
-                        Some(f) => f,
-                        None => writer.create_page(None, MEETINGS_FOLDER).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??.id,
-                    };
-                    let meta = writer.create_page(Some(&folder), &t2).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??;
-                    let b0 = format!("{}_b0", meta.id);
-                    let mut blk = meeting::new_block(b0.clone(), &t2, None);
-                    blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
-                    let notes = Block { id: format!("{}_{}", meta.id, crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
-                    writer.send_ops(
-                        &meta.id,
-                        vec![
-                            BlockOp::Fields { id: b0.clone(), patch: BlockPatch { kind: Some("meeting_note".into()), extra: Some(blk.extra.clone()), ..Default::default() } },
-                            BlockOp::Insert { prev: Some(b0.clone()), next: None, block: notes },
-                        ],
-                    );
-                    writer.flush(Duration::from_secs(10));
-                    Ok((meta.id, b0))
-                })
-                .await;
+            let made: Result<(String, String), String> = cx.background_spawn(async move { make_meeting_page(&writer, &db, &t2, started) }).await;
             this.update(cx, |this, cx| match made {
                 Ok((page_id, block_id)) => {
+                    // kept in the recording's journal: a crash is recovered into this page
+                    let notebook = this.notebook_id.clone().unwrap_or_default();
+                    this.meet.engine.set_meta(serde_json::json!({ "pageId": page_id, "blockId": block_id, "notebook": notebook, "startedMs": started }));
                     let mut live = Live::new(page_id.clone(), block_id, title, started, cfg.live_transcript);
                     live.elapsed_ms = 0;
                     this.meet.live = Some(live);
@@ -482,28 +589,56 @@ impl FolioApp {
         let Some(l) = self.meet.live.clone() else { return };
         let Some((segs, audio, dur)) = l.result.clone() else { return };
         let (page_id, block_id) = (l.page_id.clone(), l.block_id.clone());
-        let (Some(db), Some(_)) = (self.db.clone(), self.writer.clone()) else { return };
+        let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
         let started = l.started_ms;
         let bookmarks = l.bookmarks.clone();
         let title = l.title.clone();
+        let model = self.meet.engine.model_name().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let (p2, b2) = (page_id.clone(), block_id.clone());
             let block = cx
                 .background_spawn(async move { open_reader(&db).and_then(|s| s.load_blocks(&p2)).ok().and_then(|bs| bs.into_iter().find(|b| b.id == b2)) })
                 .await;
             let Some(mut b) = block else { return };
-            meeting::store_recording(&mut b, &segs, started, dur, "");
+            meeting::store_recording(&mut b, &segs, started, dur, &model);
             for bm in &bookmarks {
                 meeting::add_bookmark(&mut b, bm);
             }
+            // The audio goes into the notebook as an attachment (encrypted when the notebook is); the
+            // engine's plaintext copy is deleted only once it is stored.
+            let mut stored_ok = audio.is_none();
             if let Some(a) = audio {
-                b.extra.insert("url".into(), a.into());
+                let (w2, p3, b3) = (writer.clone(), page_id.clone(), block_id.clone());
+                let r = cx
+                    .background_spawn(async move {
+                        let path = std::path::PathBuf::from(a);
+                        let (st, _) = crate::attach::on_writer(&w2, move |s| crate::attach::add_any_file(s, &path))?;
+                        crate::attach::record_ref(&w2, st.hash.clone(), p3, b3);
+                        anyhow::Ok(st.path)
+                    })
+                    .await;
+                match r {
+                    Ok(url) => {
+                        b.extra.insert("url".into(), url.into());
+                        stored_ok = true;
+                    }
+                    Err(e) => eprintln!("[folio] could not store the meeting audio: {e:#}"),
+                }
             }
             this.update(cx, |this, cx| {
+                if stored_ok {
+                    this.meet.engine.release();
+                } else {
+                    this.sidebar_message = Some(("No se pudo guardar el audio de la reunión en el cuaderno; se conserva aparte y se ofrecerá recuperarlo.".into(), true));
+                }
                 this.meet_write_block(&page_id, b.clone(), cx);
                 if this.screens.main == MainView::Meeting && this.meet.page.read(cx).page_id() == page_id {
                     let t = this.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or(title);
+                    let url = b.extra.get("url").and_then(|v| v.as_str()).map(str::to_string);
                     this.meet.page.update(cx, |p, cx| p.set_meeting(&page_id, &t, b, Clock::now(), cx));
+                    if let Some(u) = url {
+                        this.meet_load_audio(page_id.clone(), u, cx);
+                    }
                 }
                 this.meet.hub.update(cx, |h, cx| h.set_live(None, cx));
                 this.meet_load(cx);
@@ -701,8 +836,11 @@ impl FolioApp {
         let t = tokens(cx).clone();
         let st = &sheet.status;
         let installed = st.installed;
+        let prefs = crate::meeting_prefs::get(cx);
         let card = |id: &'static str, icon: IconName, title: &'static str, on: bool, devices: &Vec<String>, sub: &'static str, set: fn(&mut Sheet, bool), cx: &mut Context<Self>| {
-            let device = devices.first().cloned();
+            // the device chosen in Settings when it is plugged in, else the system default (listed first)
+            let want = if id == "sheet-mic" { &prefs.mic } else { &prefs.system };
+            let device = devices.iter().find(|d| !want.is_empty() && *d == want).or(devices.first()).cloned();
             div()
                 .id(id)
                 .w_full()
@@ -776,7 +914,8 @@ impl FolioApp {
                         .gap(t.space_1)
                         .child(div().flex().items_center().gap(t.space_2).child(Chip::new(tag)).child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(title))))
                         .child(div().w_full().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(st.hardware.clone().unwrap_or_default())))
-                        .child(div().w_full().text_size(t.text_sm).text_color(if tone_ok { t.accent_text } else { t.text_muted }).child(SharedString::from(line))),
+                        .child(div().w_full().text_size(t.text_sm).text_color(if tone_ok { t.accent_text } else { t.text_muted }).child(SharedString::from(line)))
+                        .children(st.model.as_ref().filter(|m| !m.ready).and_then(|m| folio_meeting::models::CATALOG.iter().find(|s| s.name == m.name)).map(|spec| model_download_row(&t, spec, cx))),
                 )
                 .into_any_element()
         };
@@ -801,7 +940,8 @@ impl FolioApp {
                 ),
             );
         let mut problems: Vec<AnyElement> = Vec::new();
-        for p in st.problems.iter().filter(|p| **p != EngineError::NotInstalled) {
+        // the missing model has its own download row in the model card
+        for p in st.problems.iter().filter(|p| **p != EngineError::NotInstalled && !matches!(p, EngineError::ModelMissing { .. })) {
             problems.push(problem_card(&t, "sheet-problem", p, vec![]));
         }
         if let Some(e) = &sheet.error {
@@ -862,7 +1002,7 @@ impl FolioApp {
                             .flex()
                             .gap(t.space_2)
                             .child(Button::new("sheet-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.meet_close_sheet(cx))))
-                            .child(Button::new("sheet-go", "Empezar a grabar").primary().icon(IconName::Circle).disabled(!installed).on_click(cx.listener(|this, _, _, cx| this.meet_start(cx)))),
+                            .child(Button::new("sheet-go", "Empezar a grabar").primary().icon(IconName::Circle).disabled(!installed || st.model.as_ref().is_some_and(|m| !m.ready)).on_click(cx.listener(|this, _, _, cx| this.meet_start(cx)))),
                     );
         let body = div()
             .id("meet-sheet")
@@ -914,7 +1054,7 @@ impl FolioApp {
                             .text_size(t.text_sm)
                             .text_color(t.text_secondary)
                             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(SharedString::from(format!("Se ha conservado el audio hasta las {}.", meeting::clock(r.kept_ms)))))
-                            .child(SharedString::from(format!("La grabación de «{}» se interrumpió, pero corre en un proceso aparte y Folio no se ha cerrado. Puedo transcribir lo que hay.", r.title))),
+                            .child(SharedString::from(format!("La grabación de «{}» se interrumpió antes de terminar (Folio o el motor de audio se cerraron). Lo grabado hasta ahí está en este equipo: se puede transcribir y guardar en su página.", r.title))),
                     )
                     .child(
                         div()
@@ -923,8 +1063,12 @@ impl FolioApp {
                             .gap(t.space_2)
                             .child(Button::new("recover-go", "Recuperar y transcribir").primary().sm().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.meet_recover(&id1, cx))))
                             .child(text_action("recover-later", "Decidir luego", cx.listener(move |this, _, _, cx| {
-                                let _ = &id2;
                                 this.meet.recoverable.clear();
+                                cx.notify();
+                            })))
+                            .child(text_action("recover-drop", "Descartar el audio", cx.listener(move |this, _, _, cx| {
+                                this.meet.engine.discard(&id2);
+                                this.meet.recoverable.retain(|x| x.session_id != id2);
                                 cx.notify();
                             }))),
                     )
@@ -942,17 +1086,102 @@ impl FolioApp {
         out
     }
 
-    /// Crash recovery: the engine resumes a recording it kept; the UI follows it like a normal one.
+    /// Crash recovery: the engine finishes a recording it kept (transcribes what is missing, writes the
+    /// audio) and the UI follows it like a normal one, into the meeting's own page (a new one in
+    /// "Reuniones" when that page is gone).
     fn meet_recover(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.meet.engine.recover(id).is_err() {
+        let Some(r) = self.meet.recoverable.iter().find(|r| r.session_id == id).cloned() else { return };
+        let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
+        if self.meet.busy() {
             return;
         }
-        self.meet.recoverable.clear();
-        let mut l = Live::new(String::new(), String::new(), "Reunión recuperada".into(), now_ms(), true);
-        l.phase = Phase::Processing;
-        self.meet.live = Some(l);
-        self.meet_start_poll(cx);
-        cx.notify();
+        self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
+        if let Err(e) = self.meet.engine.recover(id) {
+            self.meet.problems.push(e);
+            cx.notify();
+            return;
+        }
+        self.meet.recoverable.retain(|x| x.session_id != id);
+        let known = r.page_id.clone().filter(|p| self.rows.iter().any(|x| x.id == *p)).zip(r.block_id.clone());
+        let started = r.started_ms.unwrap_or_else(|| now_ms() - r.kept_ms);
+        let title = r.title.clone();
+        cx.spawn(async move |this, cx| {
+            let fresh = known.is_none();
+            let t2 = title.clone();
+            let ids = match known {
+                Some(k) => Ok(k),
+                None => cx.background_spawn(async move { make_meeting_page(&writer, &db, &t2, started) }).await,
+            };
+            this.update(cx, |this, cx| match ids {
+                Ok((page_id, block_id)) => {
+                    let mut l = Live::new(page_id.clone(), block_id, title, started, true);
+                    l.phase = Phase::Processing;
+                    l.elapsed_ms = r.kept_ms;
+                    this.meet.live = Some(l);
+                    if fresh {
+                        this.meet_after_tree_open(page_id, cx);
+                    } else {
+                        this.meet_open(&page_id, None, None, cx);
+                    }
+                    this.meet_start_poll(cx);
+                    this.meet_sync_views(cx);
+                }
+                Err(e) => {
+                    this.sidebar_message = Some((format!("No se pudo crear la página de la reunión recuperada: {e}").into(), true));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// Download controls for a model that is not on disk: the button, then progress with pause, then
+/// resume / retry. Settings uses the same row.
+pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio_meeting::models::ModelSpec, cx: &mut Context<V>) -> AnyElement {
+    use crate::meeting_models::{self as mm, ModelState};
+    let id = |s: &str| SharedString::from(format!("dl-{}-{s}", spec.id));
+    let row = div().w_full().flex().items_center().gap(t.space_2).pt(t.space_1);
+    let weak = cx.entity().downgrade();
+    let poke = move |app: &mut gpui::App| {
+        weak.update(app, |_, cx| cx.notify()).ok();
+    };
+    let p2 = poke.clone();
+    match mm::state(spec) {
+        ModelState::Ready => row.child(div().text_size(t.text_sm).text_color(t.accent_text).child("Descargado")).into_any_element(),
+        ModelState::Downloading(done, total) => row
+            .child(div().flex_1().child(ProgressBar::new(done as f32 / total.max(1) as f32).tone(Tone::Accent)))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(format!("{} de {}", mm::size_label(done), mm::size_label(total)))))
+            .child(Button::new(id("pause"), "Pausar").outline().sm().icon(IconName::Pause).on_click(move |_, _, app| {
+                mm::pause();
+                poke(app);
+            }))
+            .into_any_element(),
+        ModelState::Verifying => row
+            .child(div().flex_1().child(ProgressBar::new(1.).tone(Tone::Accent)))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Comprobando el archivo…"))
+            .into_any_element(),
+        other => {
+            let (label, note) = match &other {
+                ModelState::Paused(done, total) => (format!("Reanudar ({} de {})", mm::size_label(*done), mm::size_label(*total)), None),
+                ModelState::DiskLow(need, free) => ("Reintentar".to_string(), Some(format!("No hay espacio: hacen falta {need} MB y quedan {free} MB."))),
+                ModelState::Failed(e) => ("Reintentar".to_string(), Some(format!("La descarga falló: {e}. Lo descargado se conserva."))),
+                _ => (format!("Descargar ({})", mm::size_label(spec.bytes)), None),
+            };
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(t.space_1)
+                .children(note.map(|n| div().text_size(t.text_xs).text_color(t.danger_text).child(SharedString::from(n))))
+                .child(row.child(Button::new(id("go"), SharedString::from(label)).primary().sm().icon(IconName::Download).on_click(move |_, _, app| {
+                    mm::download(spec);
+                    p2(app);
+                })))
+                .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Se descarga una vez del repositorio oficial de whisper.cpp en Hugging Face y se comprueba su huella SHA-256."))
+                .into_any_element()
+        }
     }
 }
 

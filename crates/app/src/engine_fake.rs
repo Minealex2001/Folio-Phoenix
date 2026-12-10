@@ -238,7 +238,7 @@ impl MeetingEngine for FakeEngine {
 
     fn recoverable(&mut self) -> Vec<Recoverable> {
         if self.recover_demo {
-            vec![Recoverable { session_id: "fake-1".into(), title: "Retrospectiva del sprint 13".into(), kept_ms: 22 * 60_000 + 14_000 }]
+            vec![Recoverable { session_id: "fake-1".into(), title: "Retrospectiva del sprint 13".into(), kept_ms: 22 * 60_000 + 14_000, page_id: None, block_id: None, started_ms: None }]
         } else {
             Vec::new()
         }
@@ -309,7 +309,9 @@ mod tests {
     fn the_real_run_never_gets_the_fake_without_the_variable() {
         // Not set in the test environment unless someone exports it: the default engine is the honest one.
         if std::env::var("FOLIO_FAKE_MEETING").is_err() {
-            assert_eq!(crate::engine::engine_for_run().name(), "none");
+            assert_eq!(crate::engine::engine_for_run(None).name(), "none");
+            let dir = tempfile::tempdir().unwrap();
+            assert_ne!(crate::engine::engine_for_run(Some(dir.path())).name(), "fake");
             assert!(!crate::engine::NoEngine.status().installed);
             assert_eq!(crate::engine::NoEngine.start(&cfg()), Err(EngineError::NotInstalled));
         }

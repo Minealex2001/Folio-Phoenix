@@ -1,0 +1,30 @@
+[package]
+name = "folio-meeting-worker"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+description = "Folio's meeting recorder and transcriber, run as a separate process (stdio NDJSON)"
+
+# Built on its own (`./x.ps1 worker`): whisper.cpp needs CMake, libclang and, for the GPU, the Vulkan SDK,
+# and its Vulkan shader build fails in long paths, so it gets a short target dir of its own.
+# Keeping it out of the main workspace keeps `./x.ps1 test --workspace` free of the C++ toolchain.
+[workspace]
+
+[features]
+default = ["vulkan"]
+# Vendor-neutral GPU (NVIDIA, AMD, Intel). Build needs the Vulkan SDK; the user's PC only the driver's vulkan-1.dll.
+vulkan = ["whisper-rs/vulkan"]
+
+[dependencies]
+folio-meeting = { path = "../meeting" }
+whisper-rs = { version = "=0.16.0", features = ["log_backend"] }
+log = "0.4"
+serde_json = "1"
+
+[profile.release]
+debug = false
+lto = "thin"
+
+[dev-dependencies]
+tempfile = "3"
+

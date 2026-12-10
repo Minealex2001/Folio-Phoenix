@@ -388,7 +388,7 @@ impl SettingsView {
             Cat::Editor => self.editor_pane(cx),
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t),
-            Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(), cx)).into_any_element(),
+            Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
             other => {
                 let (_, icon, label, _) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
                 EmptyState::new(icon, label).description("Próximamente. Todavía no hay nada que ajustar aquí.").into_any_element()

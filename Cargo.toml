@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/app", "crates/store", "crates/ui"]
+members = ["crates/core", "crates/app", "crates/store", "crates/ui", "crates/meeting"]
+# The meeting worker (Whisper, C++ toolchain) is built on its own: `./x.ps1 worker`.
+exclude = ["crates/meeting-worker", "crates/audio"]
 
 [workspace.package]
 version = "0.1.0"

@@ -109,6 +109,10 @@ impl Live {
                 }
             }
             EngineEvent::Problem(p) => {
+                // a device that came back clears its "disconnected" card
+                if let EngineError::DeviceBack { mic } = &p {
+                    self.problems.retain(|x| !matches!(x, EngineError::DeviceLost { mic: m, .. } if m == mic));
+                }
                 if !self.problems.contains(&p) {
                     self.problems.push(p);
                 }

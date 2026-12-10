@@ -1,0 +1,33 @@
+[package]
+name = "folio-meeting"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+description = "Meetings engine without Whisper: worker protocol, capture, session files and journal, models, playback"
+
+# No `workspace = true` inheritance here: the standalone worker crate (crates/meeting-worker, its own
+# workspace) uses this crate by path too.
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+# WASAPI capture (microphone + loopback of an output device) and playback. Apache-2.0.
+cpal = "0.18"
+# Model checksums. MIT OR Apache-2.0.
+sha2 = "0.11"
+# Model download (rustls, no system TLS). MIT OR Apache-2.0. Already used by folio-app.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(windows)'.dependencies]
+# Free disk space, the microphone consent key, and the Job Object that ties the worker to Folio. MIT OR Apache-2.0.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"

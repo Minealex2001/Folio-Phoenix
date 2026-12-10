@@ -30,6 +30,29 @@ fn edit<T: 'static>(cx: &Context<SettingsView>, f: impl Fn(&mut meeting_prefs::M
     }
 }
 
+/// A click that edits the saved preferences and repaints.
+fn edit_click(cx: &Context<SettingsView>, f: impl Fn(&mut meeting_prefs::MeetingPrefs) + 'static) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let me = cx.entity();
+    move |_, _, app| {
+        meeting_prefs::update(app, |p| f(p));
+        me.update(app, |_, cx| cx.notify());
+    }
+}
+
+/// "Cambiar": the next device of `list` (after the last one, back to the system default).
+fn cycle_button(id: &'static str, cur: &str, list: &[String], cx: &Context<SettingsView>, set: fn(&mut meeting_prefs::MeetingPrefs, String)) -> AnyElement {
+    let names: Vec<String> = list.to_vec();
+    let next = if cur.is_empty() {
+        names.get(1).cloned().unwrap_or_default()
+    } else {
+        match names.iter().position(|n| n == cur) {
+            Some(i) if i + 1 < names.len() => names[i + 1].clone(),
+            _ => String::new(),
+        }
+    };
+    Button::new(id, "Cambiar").ghost().sm().disabled(names.len() < 2).on_click(edit_click(cx, move |p| set(p, next.clone()))).into_any_element()
+}
+
 pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<SettingsView>) -> AnyElement {
     let p = meeting_prefs::get(cx);
     let installed = status.installed;
@@ -45,15 +68,55 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
             .control(Switch::new("mt-auto", p.auto_model).on_change(edit(cx, |p, v: bool| p.auto_model = v))),
     );
     models = models.row(
-        SettingsRow::new(if installed { "Motor de audio" } else { "Motor de audio no instalado todavía" })
-            .description(status.hardware.clone().unwrap_or_else(|| "Esta versión de Folio aún no incluye el motor que graba y transcribe, así que los modelos no se pueden descargar todavía.".into())),
+        SettingsRow::new(if installed { "Motor de audio" } else { "Motor de audio no instalado" })
+            .description(status.hardware.clone().unwrap_or_else(|| "No se encuentra folio-meeting-worker.exe junto a Folio, así que no se puede grabar ni descargar modelos.".into())),
     );
-    let list = MODELS.iter().map(|(n, mb, l)| format!("{} ({l}, {mb} MB)", n.trim_start_matches("Whisper "))).collect::<Vec<_>>().join(" · ");
-    models = models.row(
-        SettingsRow::new("Modelos")
-            .description(list)
-            .control(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { "Disponibles" } else { "No disponibles todavía" })),
-    );
+    if installed && !crate::engine::fake_enabled() {
+        // the real models: size, state, download / pause / delete, and the one in use
+        let in_use = status.model.as_ref().map(|m| m.name.clone()).unwrap_or_default();
+        for spec in folio_meeting::models::CATALOG.iter() {
+            let st = crate::meeting_models::state(spec);
+            let used = spec.name == in_use;
+            let mut ctl = div().flex().items_center().gap(t.space_2);
+            if st == crate::meeting_models::ModelState::Ready {
+                if used {
+                    ctl = ctl.child(Chip::new("En uso"));
+                } else if !p.auto_model {
+                    let id = spec.id;
+                    ctl = ctl.child(Button::new(SharedString::from(format!("mt-use-{id}")), "Usar").outline().sm().on_click(edit_click(cx, move |p| p.model = id.to_string())));
+                }
+                let me = cx.entity();
+                ctl = ctl.child(Button::new(SharedString::from(format!("mt-del-{}", spec.id)), "Borrar").ghost().sm().icon(IconName::Trash2).on_click(move |_, _, app| {
+                    if let Err(e) = crate::meeting_models::delete(spec) {
+                        eprintln!("[folio] could not delete the model: {e}");
+                    }
+                    me.update(app, |_, cx| cx.notify());
+                }));
+            } else {
+                if !p.auto_model && !used {
+                    let id = spec.id;
+                    ctl = ctl.child(Button::new(SharedString::from(format!("mt-use-{id}")), "Elegir").ghost().sm().on_click(edit_click(cx, move |p| p.model = id.to_string())));
+                }
+                ctl = ctl.child(div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, spec, cx)));
+            }
+            let title = format!("{}{}", spec.name, if used { " · en uso" } else { "" });
+            models = models.row(SettingsRow::new(SharedString::from(title)).description(SharedString::from(format!("{} · {}", spec.label, crate::meeting_models::size_label(spec.bytes)))).control(ctl));
+        }
+        if crate::meeting_models::downloading() {
+            // repaint the progress while a download runs
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        if let Some(d) = crate::meeting_models::dir() {
+            models = models.row(SettingsRow::new("Dónde se guardan").description(SharedString::from(format!("{} (fuera de los cuadernos: son públicos y los comparten todos)", d.display()))));
+        }
+    } else {
+        let list = MODELS.iter().map(|(n, mb, l)| format!("{} ({l}, {mb} MB)", n.trim_start_matches("Whisper "))).collect::<Vec<_>>().join(" · ");
+        models = models.row(SettingsRow::new("Modelos").description(list).control(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { "Disponibles" } else { "No disponibles" })));
+    }
     col = col.child(SettingsSection::new("Modelo de transcripción").child(models));
 
     // Devices and language
@@ -73,8 +136,12 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     col = col.child(
         SettingsSection::new("Dispositivos e idioma").child(
             SettingsGroup::new()
-                .row(SettingsRow::new("Micrófono").description("Se elegirá entre los que Windows encuentre cuando el motor esté instalado.").control(device(&dev_text(&p.mic, &status.mic_devices))))
-                .row(SettingsRow::new("Salida del sistema").description("Lo que suena en el equipo: las voces de una videollamada.").control(device(&dev_text(&p.system, &status.system_devices))))
+                .row(SettingsRow::new("Micrófono").description("Tu voz («Tú»). «Cambiar» pasa por los que Windows encuentra; el primero es el predeterminado del sistema.").control(
+                    div().flex().items_center().gap(t.space_2).child(device(&dev_text(&p.mic, &status.mic_devices))).child(cycle_button("mt-mic", &p.mic, &status.mic_devices, cx, |p, v| p.mic = v)),
+                ))
+                .row(SettingsRow::new("Salida del sistema").description("Lo que suena en el equipo («Otros»): las voces de una videollamada.").control(
+                    div().flex().items_center().gap(t.space_2).child(device(&dev_text(&p.system, &status.system_devices))).child(cycle_button("mt-sys", &p.system, &status.system_devices, cx, |p, v| p.system = v)),
+                ))
                 .row(SettingsRow::new("Idioma por defecto").description("Idioma de la transcripción; se puede cambiar en cada reunión.").control(langs)),
         ),
     );
@@ -89,11 +156,9 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         SettingsSection::new("Almacenamiento").child(
             SettingsGroup::new()
                 .row(SettingsRow::new("Conservar el audio").description(p.retention.explain()).control(retention))
-                .row(
-                    SettingsRow::new("Liberar espacio ahora")
-                        .description("Todavía no hay audio grabado por Folio que liberar.")
-                        .control(Button::new("mt-free", "Liberar audio antiguo").outline().sm().disabled(true)),
-                ),
+                .row(SettingsRow::new("Cuándo se borra").description(
+                    "Cada vez que abres Reuniones se borra el audio que la regla ya no conserva. El audio se guarda dentro del cuaderno (cifrado si el cuaderno lo está) y ocupa unos 115 MB por hora.",
+                )),
         ),
     );
 
@@ -134,9 +199,19 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     col.into_any_element()
 }
 
-/// The status the pane shows: the engine of this run (none, or the debug fake).
-pub fn current_status() -> EngineStatus {
-    let mut e: Box<dyn MeetingEngine> = crate::engine::engine_for_run();
-    let _ = NoEngine;
-    e.status()
+/// The status the pane shows, without starting a recording engine: the debug fake's; else what the worker
+/// said last (asked once in the background when nothing is known yet); else "not installed".
+pub fn current_status(cx: &gpui::App) -> EngineStatus {
+    if crate::engine::fake_enabled() {
+        let mut e: Box<dyn MeetingEngine> = crate::engine::engine_for_run(None);
+        return e.status();
+    }
+    let Some(exe) = crate::engine_worker::worker_exe() else { return NoEngine.status() };
+    if let Some(d) = meeting_prefs::dir(cx).or_else(|| crate::paths::data_dir().ok()) {
+        if crate::meeting_models::dir().is_none() {
+            crate::meeting_models::init(&d);
+        }
+    }
+    crate::engine_worker::probe_status(exe);
+    crate::engine_worker::build_status(&meeting_prefs::choice(cx))
 }

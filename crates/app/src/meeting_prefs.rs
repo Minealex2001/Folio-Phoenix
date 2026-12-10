@@ -44,6 +44,16 @@ impl Retention {
         Self::ALL.into_iter().find(|r| r.key() == k)
     }
 
+    /// Days the audio is kept; `None` = not deleted by age (Always, and AfterSummary until Quill exists).
+    pub fn keep_days(self) -> Option<i64> {
+        match self {
+            Self::Year => Some(365),
+            Self::Days90 => Some(90),
+            Self::Days30 => Some(30),
+            Self::Always | Self::AfterSummary => None,
+        }
+    }
+
     /// What the rule does, in the sentence under the control.
     pub fn explain(self) -> &'static str {
         match self {
@@ -61,6 +71,8 @@ pub struct MeetingPrefs {
     pub retention: Retention,
     /// Let the engine choose the transcription model for this computer.
     pub auto_model: bool,
+    /// The model picked by hand (`folio_meeting::models` id), used when `auto_model` is off.
+    pub model: String,
     /// Empty = the system default.
     pub mic: String,
     pub system: String,
@@ -77,6 +89,7 @@ impl Default for MeetingPrefs {
         Self {
             retention: Retention::Always,
             auto_model: true,
+            model: String::new(),
             mic: String::new(),
             system: String::new(),
             language: "auto".into(),
@@ -92,6 +105,7 @@ impl MeetingPrefs {
         json!({
             "retention": self.retention.key(),
             "autoModel": self.auto_model,
+            "model": self.model,
             "mic": self.mic,
             "system": self.system,
             "language": self.language,
@@ -109,6 +123,7 @@ impl MeetingPrefs {
         Self {
             retention: v.get("retention").and_then(Value::as_str).and_then(Retention::from_key).unwrap_or(d.retention),
             auto_model: b("autoModel", d.auto_model),
+            model: s("model", ""),
             mic: s("mic", ""),
             system: s("system", ""),
             language: s("language", "auto"),
@@ -153,6 +168,17 @@ pub fn get(cx: &App) -> MeetingPrefs {
     cx.try_global::<MeetingPrefsGlobal>().map(|g| g.prefs.clone()).unwrap_or_default()
 }
 
+/// The engine's part of the preferences.
+pub fn choice(cx: &App) -> crate::engine::EngineChoice {
+    let p = get(cx);
+    crate::engine::EngineChoice { auto_model: p.auto_model, model: p.model, mic: p.mic, system: p.system }
+}
+
+/// Where the preferences are kept: the app's data folder.
+pub fn dir(cx: &App) -> Option<PathBuf> {
+    cx.try_global::<MeetingPrefsGlobal>().and_then(|g| g.dir.clone())
+}
+
 /// Change the preferences and save them.
 pub fn update(cx: &mut App, f: impl FnOnce(&mut MeetingPrefs)) {
     let (prefs, dir) = match cx.try_global::<MeetingPrefsGlobal>() {
@@ -183,7 +209,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_ignores_junk() {
-        let p = MeetingPrefs { retention: Retention::Days30, mic: "USB".into(), popup_on_top: false, ..Default::default() };
+        let p = MeetingPrefs { retention: Retention::Days30, model: "base-q8_0".into(), mic: "USB".into(), popup_on_top: false, ..Default::default() };
         assert_eq!(MeetingPrefs::from_json(&p.to_json()), p);
         let odd = MeetingPrefs::from_json(&json!({"retention": "forever", "popupOnBlur": "yes"}));
         assert_eq!(odd, MeetingPrefs::default());

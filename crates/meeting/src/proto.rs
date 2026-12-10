@@ -1,0 +1,230 @@
+//! The worker protocol: one JSON object per line on the worker's stdin (commands, `cmd`) and stdout
+//! (events, `ev`). Times are milliseconds of recording, pauses excluded.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Bumped when a command or event changes shape.
+pub const PROTOCOL: u32 = 1;
+
+/// Which track a line or a level comes from. The microphone is "Tú", the system output "Otros".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lane {
+    Mic,
+    System,
+}
+
+impl Lane {
+    pub fn speaker(self) -> &'static str {
+        match self {
+            Lane::Mic => "Tú",
+            Lane::System => "Otros",
+        }
+    }
+    pub fn index(self) -> usize {
+        match self {
+            Lane::Mic => 0,
+            Lane::System => 1,
+        }
+    }
+}
+
+/// Where the audio comes from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Source {
+    /// `None`: that track is not recorded. `Some("")`: the system default device. Otherwise a device id or
+    /// a case-insensitive part of its name.
+    Devices { mic: Option<String>, system: Option<String> },
+    /// WAV files instead of devices (tests, benchmarks). `speed` multiplies real time; `0` = as fast as possible.
+    Files { mic: Option<PathBuf>, system: Option<PathBuf>, speed: f32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StartArgs {
+    /// The session folder (segments, journal). Created if missing.
+    pub dir: PathBuf,
+    /// Continue a session the previous worker lost (it crashed): keep its segments and lines.
+    #[serde(default)]
+    pub resume: bool,
+    pub source: Source,
+    pub model: PathBuf,
+    #[serde(default)]
+    pub model_name: String,
+    #[serde(default)]
+    pub gpu: bool,
+    /// ISO code; `None` = detect.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Send partial lines while recording.
+    #[serde(default = "yes")]
+    pub live: bool,
+    /// Kept in the journal for recovery (notebook, page, title...).
+    #[serde(default)]
+    pub meta: Value,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecoverArgs {
+    pub dir: PathBuf,
+    pub model: PathBuf,
+    #[serde(default)]
+    pub model_name: String,
+    #[serde(default)]
+    pub gpu: bool,
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Command {
+    Hello,
+    /// Devices, GPUs, microphone consent.
+    Status,
+    Start(StartArgs),
+    Pause,
+    Resume,
+    Bookmark { kind: String },
+    /// Extra data for the journal (the page made for the meeting).
+    Meta { meta: Value },
+    /// Stop recording, finish transcribing, write the audio, then `finished`.
+    Stop,
+    /// Finish a session from its journal (after a crash): transcribe what is missing, then `finished`.
+    Recover(RecoverArgs),
+    Ping,
+    Shutdown,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Gpu {
+    pub name: String,
+    pub vram_mb: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkerStatus {
+    pub mics: Vec<Device>,
+    pub outputs: Vec<Device>,
+    pub gpus: Vec<Gpu>,
+    /// The GPU backend compiled into the worker (`vulkan`), if any.
+    pub gpu_backend: Option<String>,
+    /// Windows' microphone switch for desktop apps: `Some(false)` = denied.
+    pub mic_consent: Option<bool>,
+    pub threads: u32,
+}
+
+/// A settled line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub lane: Lane,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProblemKind {
+    /// No input device at all.
+    NoMic,
+    /// The microphone gives exact silence: Windows' privacy switch blocks it.
+    MicPermission,
+    /// The microphone stopped (unplugged); the track goes on as silence until it comes back.
+    MicLost,
+    /// The output device cannot be captured (missing, exclusive mode).
+    SystemUnavailable,
+    SystemLost,
+    DiskLow,
+    ModelMissing,
+    ModelLoad,
+    /// GPU asked for but not usable: the processor transcribes.
+    NoGpu,
+    /// A lost device works again (informative).
+    Recovered,
+    Unexpected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    Transcribe,
+    Speakers,
+    Audio,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "ev", rename_all = "snake_case")]
+pub enum Event {
+    Hello { version: String, protocol: u32, gpu_backend: Option<String>, pid: u32 },
+    Status(WorkerStatus),
+    /// Capture is running. Device names actually opened (`None`: track off or unavailable).
+    Started { mic: Option<String>, system: Option<String>, resumed_ms: i64 },
+    /// The model is loaded.
+    Ready { backend: String, device: Option<String>, model: String, load_ms: u64 },
+    /// ~10 per second while recording. Levels 0..=1 (display scale), `t_ms` = recording time.
+    Level { t_ms: i64, mic: f32, system: f32 },
+    Partial { lane: Lane, start_ms: i64, text: String },
+    Final(Line),
+    Bookmark { at_ms: i64, kind: String },
+    Progress { step: Step, done: u32, total: u32 },
+    Problem { kind: ProblemKind, message: String, #[serde(default)] free_mb: Option<u64> },
+    Finished { lines: Vec<Line>, audio: Option<PathBuf>, duration_ms: i64, model: String },
+    Failed { kind: ProblemKind, message: String },
+    Pong,
+    Log { message: String },
+}
+
+impl Event {
+    pub fn to_line(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| r#"{"ev":"log","message":"unserialisable event"}"#.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_and_events_round_trip_as_one_line() {
+        let c = Command::Start(StartArgs {
+            dir: "C:\\x".into(),
+            resume: false,
+            source: Source::Files { mic: Some("a.wav".into()), system: None, speed: 0. },
+            model: "m.bin".into(),
+            model_name: "base".into(),
+            gpu: true,
+            language: Some("es".into()),
+            live: true,
+            meta: serde_json::json!({"page": "p1"}),
+        });
+        let s = serde_json::to_string(&c).unwrap();
+        assert!(!s.contains('\n') && s.contains(r#""cmd":"start""#), "{s}");
+        assert_eq!(serde_json::from_str::<Command>(&s).unwrap(), c);
+        let e = Event::Final(Line { lane: Lane::Mic, start_ms: 1, end_ms: 2, text: "hola".into() });
+        let l = e.to_line();
+        assert!(l.contains(r#""ev":"final""#) && l.contains(r#""lane":"mic""#), "{l}");
+        assert_eq!(serde_json::from_str::<Event>(&l).unwrap(), e);
+        assert_eq!(serde_json::from_str::<Command>(r#"{"cmd":"ping"}"#).unwrap(), Command::Ping);
+        // defaults keep old callers working
+        let min = r#"{"cmd":"start","dir":"d","source":{"kind":"devices","mic":"","system":null},"model":"m"}"#;
+        match serde_json::from_str::<Command>(min).unwrap() {
+            Command::Start(a) => assert!(a.live && !a.resume && a.language.is_none()),
+            other => panic!("{other:?}"),
+        }
+    }
+}

@@ -1,0 +1,479 @@
+//! A recording session: takes audio from a source, writes it to the session folder as it comes
+//! (segments + journal, see [`crate::journal`]), cuts each track into utterances, has them
+//! transcribed, and at the end writes the meeting's audio and the final lines.
+//!
+//! "Tú" is whatever the microphone track says, "Otros" whatever the system output says. With
+//! loudspeakers the microphone also hears the others: a microphone frame quieter than half the system
+//! frame is not voice, and at the end a microphone line that repeats an overlapping system line is
+//! dropped.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::dsp;
+use crate::journal::{self, FINAL_AUDIO, Journal, Rec, SEG_CHANNELS, SEG_RATE, SEG_SAMPLES};
+use crate::proto::{Event, Lane, Line, ProblemKind, Step};
+use crate::source::AudioSource;
+use crate::transcribe::{self, Loader, Out, Queue, Request};
+use crate::vad::{FRAME, Segmenter, Track, Utterance, Vad};
+
+pub type Emit = Arc<dyn Fn(Event) + Send + Sync>;
+
+/// Commands to a running session.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ctl {
+    Pause,
+    Resume,
+    Bookmark(String),
+    Meta(Value),
+    Stop,
+}
+
+pub struct Config {
+    pub dir: PathBuf,
+    pub resume: bool,
+    pub language: Option<String>,
+    pub live: bool,
+    pub model_name: String,
+    pub meta: Value,
+    pub mic: bool,
+    pub system: bool,
+}
+
+/// Below this much free disk the warning is shown; below [`DISK_STOP`] recording stops.
+pub const DISK_WARN: u64 = 2 * 1024 * 1024 * 1024;
+pub const DISK_STOP: u64 = 300 * 1024 * 1024;
+/// Disk used per minute of meeting: stereo segments plus the mono copy at the end.
+pub const BYTES_PER_MINUTE: u64 = 16_000 * 2 * 3 * 60;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+struct Core {
+    dir: PathBuf,
+    journal: Journal,
+    emit: Emit,
+    language: Option<String>,
+    model_name: String,
+    queue: Queue,
+    results: Receiver<Out>,
+    lines: Vec<Line>,
+    last_text: [String; 2],
+    finals_sent: u64,
+    finals_done: u64,
+}
+
+impl Core {
+    fn submit(&mut self, lane: Lane, u: Utterance) {
+        let prompt = Some(self.last_text[lane.index()].clone()).filter(|p| !p.is_empty());
+        self.queue.submit(Request { lane, start_ms: u.start_ms, end_ms: u.end_ms, audio: u.audio, partial: false, prompt, language: self.language.clone() });
+        self.finals_sent += 1;
+    }
+
+    /// Handle what the transcription thread sent. `live`: forward partial lines.
+    fn drain(&mut self, live: bool, wait: Option<Duration>) {
+        let mut first = true;
+        loop {
+            let msg = match (first, wait) {
+                (true, Some(w)) => match self.results.recv_timeout(w) {
+                    Ok(m) => m,
+                    Err(RecvTimeoutError::Timeout) => return,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                },
+                _ => match self.results.try_recv() {
+                    Ok(m) => m,
+                    Err(_) => return,
+                },
+            };
+            first = false;
+            match msg {
+                Out::Ready(Ok(r)) => {
+                    (self.emit)(Event::Ready { backend: r.backend.clone(), device: r.device.clone(), model: if self.model_name.is_empty() { r.model.clone() } else { self.model_name.clone() }, load_ms: r.load_ms });
+                    if let Some(why) = r.gpu_fallback {
+                        (self.emit)(Event::Problem { kind: ProblemKind::NoGpu, message: why, free_mb: None });
+                    }
+                }
+                Out::Ready(Err(e)) => (self.emit)(Event::Problem { kind: ProblemKind::ModelLoad, message: e, free_mb: None }),
+                Out::Done(r) if r.partial => {
+                    if live && !r.aborted && r.error.is_none() && !transcribe::is_hallucination(&r.text) {
+                        (self.emit)(Event::Partial { lane: r.lane, start_ms: r.start_ms, text: r.text.trim().to_string() });
+                    }
+                }
+                Out::Done(r) => {
+                    self.finals_done += 1;
+                    let text = r.text.trim().to_string();
+                    let keep = r.error.is_none() && !transcribe::is_hallucination(&text);
+                    let stored = if keep { text.clone() } else { String::new() };
+                    let _ = self.journal.add(&Rec::Text { lane: r.lane, start_ms: r.start_ms, end_ms: r.end_ms, text: stored }, false);
+                    if keep {
+                        let tail: String = text.chars().rev().take(200).collect::<Vec<_>>().into_iter().rev().collect();
+                        self.last_text[r.lane.index()] = tail;
+                        let line = Line { lane: r.lane, start_ms: r.start_ms, end_ms: r.end_ms, text };
+                        self.lines.push(line.clone());
+                        (self.emit)(Event::Final(line));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Wait for every queued utterance, reporting progress.
+    fn wait_all(&mut self) {
+        let base = self.finals_done;
+        let total = (self.finals_sent - base).max(1) as u32;
+        (self.emit)(Event::Progress { step: Step::Transcribe, done: 0, total });
+        let mut last = u64::MAX;
+        while self.queue.pending_finals() > 0 || self.finals_done < self.finals_sent {
+            self.drain(false, Some(Duration::from_millis(200)));
+            if self.finals_done != last {
+                last = self.finals_done;
+                (self.emit)(Event::Progress { step: Step::Transcribe, done: (self.finals_done - base) as u32, total });
+            }
+        }
+        (self.emit)(Event::Progress { step: Step::Transcribe, done: total, total });
+    }
+
+    /// Speakers, the meeting's audio, the journal's last word, and `finished`.
+    fn finish(mut self, duration_ms: i64, segs: &[(u32, i64, u32)]) {
+        self.wait_all();
+        (self.emit)(Event::Progress { step: Step::Speakers, done: 0, total: 1 });
+        let lines = dedupe_echo(std::mem::take(&mut self.lines));
+        (self.emit)(Event::Progress { step: Step::Speakers, done: 1, total: 1 });
+        let audio = match write_final_audio(&self.dir, segs, &self.emit) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                (self.emit)(Event::Problem { kind: ProblemKind::Unexpected, message: format!("No se pudo escribir el audio: {e}"), free_mb: None });
+                None
+            }
+        };
+        let _ = self.journal.add(&Rec::Finished { duration_ms, audio: audio.as_ref().map(|_| FINAL_AUDIO.to_string()), model: self.model_name.clone() }, true);
+        (self.emit)(Event::Finished { lines, audio, duration_ms, model: self.model_name.clone() });
+    }
+}
+
+/// Words of a line, lower-case, without punctuation.
+fn words(t: &str) -> Vec<String> {
+    t.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()).filter(|w| !w.is_empty()).collect()
+}
+
+/// Drop microphone lines that repeat a system line spoken at the same time (loudspeaker echo).
+/// The result is in time order.
+pub fn dedupe_echo(mut lines: Vec<Line>) -> Vec<Line> {
+    let sys: Vec<Line> = lines.iter().filter(|l| l.lane == Lane::System).cloned().collect();
+    lines.retain(|m| {
+        if m.lane != Lane::Mic {
+            return true;
+        }
+        let mw = words(&m.text);
+        !sys.iter().any(|s| {
+            let overlap = (m.end_ms.min(s.end_ms) - m.start_ms.max(s.start_ms)).max(0);
+            if overlap * 2 < (m.end_ms - m.start_ms).max(1) {
+                return false;
+            }
+            let sw = words(&s.text);
+            let common = mw.iter().filter(|w| sw.contains(w)).count();
+            !mw.is_empty() && common * 2 >= mw.len()
+        })
+    });
+    lines.sort_by_key(|l| (l.start_ms, l.lane.index()));
+    lines
+}
+
+/// Concatenate the segments into the meeting's audio: 16 kHz mono, both tracks mixed.
+fn write_final_audio(dir: &Path, segs: &[(u32, i64, u32)], emit: &Emit) -> std::io::Result<PathBuf> {
+    let path = dir.join(FINAL_AUDIO);
+    let tmp = dir.join("audio.wav.part");
+    let mut w = crate::wav::WavWriter::create(&tmp, 1, SEG_RATE)?;
+    let total = segs.len().max(1) as u32;
+    for (i, (n, _, _)) in segs.iter().enumerate() {
+        let (ch, _, s) = crate::wav::read_i16(&journal::seg_path(dir, *n))?;
+        let mono: Vec<i16> = if ch == 2 { s.chunks_exact(2).map(|p| (p[0] as i32 + p[1] as i32).clamp(-32767, 32767) as i16).collect() } else { s };
+        w.write(&mono)?;
+        if i % 20 == 0 {
+            emit(Event::Progress { step: Step::Audio, done: i as u32, total });
+        }
+    }
+    w.finish()?;
+    std::fs::rename(&tmp, &path)?;
+    emit(Event::Progress { step: Step::Audio, done: total, total });
+    Ok(path)
+}
+
+/// Feed the parts of the stored segments not yet transcribed (per track, from where its last line ended)
+/// through fresh detectors and queue what they find. Used by recovery and by a resumed session.
+fn catch_up(core: &mut Core, dir: &Path, st: &journal::State) {
+    let from = [st.transcribed_until(Lane::Mic), st.transcribed_until(Lane::System)];
+    let mut tracks = [Track::new(from[0]), Track::new(from[1])];
+    let on = [st.mic, st.system];
+    for (n, t0, frames) in &st.segs {
+        let end = t0 + *frames as i64 * 1000 / SEG_RATE as i64;
+        if end <= from[0].min(from[1]) {
+            continue;
+        }
+        let Ok((ch, _, s)) = crate::wav::read_i16(&journal::seg_path(dir, *n)) else { continue };
+        for lane in [Lane::Mic, Lane::System] {
+            let k = lane.index();
+            if !on[k] || end <= from[k] {
+                continue;
+            }
+            let skip = ((from[k] - t0).max(0) * SEG_RATE as i64 / 1000) as usize;
+            let x: Vec<f32> = s.chunks_exact(ch.max(1) as usize).skip(skip).map(|f| dsp::from_i16(*f.get(k).unwrap_or(&0))).collect();
+            for u in tracks[k].feed(&x, |_| true) {
+                core.submit(lane, u);
+            }
+        }
+    }
+    for lane in [Lane::Mic, Lane::System] {
+        if let Some(u) = tracks[lane.index()].flush() {
+            core.submit(lane, u);
+        }
+    }
+}
+
+/// Run a recording until `Stop` (or the end of a file source, or the control channel closing), then
+/// finish. Blocking: the worker runs it on its own thread.
+pub fn record(cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader, ctl: Receiver<Ctl>, emit: Emit) {
+    let journal = match Journal::open(&cfg.dir) {
+        Ok(j) => j,
+        Err(e) => {
+            emit(Event::Failed { kind: ProblemKind::Unexpected, message: format!("No se puede escribir en {}: {e}", cfg.dir.display()) });
+            return;
+        }
+    };
+    let (tx, rx) = channel();
+    let queue = Queue::start(loader, tx);
+    let mut core = Core { dir: cfg.dir.clone(), journal, emit: emit.clone(), language: cfg.language.clone(), model_name: cfg.model_name.clone(), queue, results: rx, lines: Vec::new(), last_text: Default::default(), finals_sent: 0, finals_done: 0 };
+
+    let mut segs: Vec<(u32, i64, u32)> = Vec::new();
+    let mut t_samples: u64 = 0;
+    let prev = if cfg.resume { journal::read(&cfg.dir).ok() } else { None };
+    match &prev {
+        Some(st) => {
+            segs = st.segs.clone();
+            t_samples = (st.recorded_ms() * SEG_RATE as i64 / 1000) as u64;
+            core.lines = st.texts.iter().filter(|l| !l.text.is_empty()).cloned().collect();
+            let _ = core.journal.add(&Rec::Resumed { at_ms: st.recorded_ms() }, true);
+            catch_up(&mut core, &cfg.dir, st);
+        }
+        None => {
+            let _ = core.journal.add(&Rec::Start { v: 1, created_ms: now_ms(), mic: cfg.mic, system: cfg.system, language: cfg.language.clone(), model: cfg.model_name.clone(), meta: cfg.meta.clone() }, true);
+        }
+    }
+    let (mic_name, sys_name) = source.names();
+    emit(Event::Started { mic: mic_name, system: sys_name, resumed_ms: (t_samples * 1000 / SEG_RATE as u64) as i64 });
+
+    let origin = (t_samples * 1000 / SEG_RATE as u64) as i64;
+    let (mut vad_m, mut vad_s) = (Vad::default(), Vad::default());
+    let (mut seg_m, mut seg_s) = (Segmenter::new(origin), Segmenter::new(origin));
+    let (mut pend_m, mut pend_s): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
+    let (mut buf_m, mut buf_s): (Vec<i16>, Vec<i16>) = (Vec::new(), Vec::new());
+    let mut seg_t0 = origin;
+    let mut seg_n = segs.iter().map(|s| s.0).max().unwrap_or(0);
+    let mut paused = false;
+    let mut stop = false;
+    let mut last_level = Instant::now();
+    let (mut lvl_m, mut lvl_s): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
+    let mut last_partial = Instant::now();
+    let mut partial_len = [0usize; 2];
+    let mut next_disk = Instant::now();
+    let mut warned_disk: Option<Instant> = None;
+    let mut told: Vec<ProblemKind> = Vec::new();
+
+    let write_seg = |n: u32, t0: i64, m: &mut Vec<i16>, s: &mut Vec<i16>, core: &mut Core, segs: &mut Vec<(u32, i64, u32)>| {
+        let frames = m.len();
+        let inter: Vec<i16> = m.iter().zip(s.iter()).flat_map(|(a, b)| [*a, *b]).collect();
+        match crate::wav::write_atomic(&journal::seg_path(&core.dir, n), SEG_CHANNELS, SEG_RATE, &inter) {
+            Ok(()) => {
+                let _ = core.journal.add(&Rec::Seg { n, t0_ms: t0, frames: frames as u32 }, true);
+                segs.push((n, t0, frames as u32));
+            }
+            Err(e) => (core.emit)(Event::Problem { kind: ProblemKind::Unexpected, message: format!("No se pudo guardar el audio: {e}"), free_mb: None }),
+        }
+        m.clear();
+        s.clear();
+    };
+
+    loop {
+        loop {
+            match ctl.try_recv() {
+                Ok(Ctl::Pause) => paused = true,
+                Ok(Ctl::Resume) => paused = false,
+                Ok(Ctl::Bookmark(kind)) => {
+                    let at = (t_samples * 1000 / SEG_RATE as u64) as i64;
+                    let _ = core.journal.add(&Rec::Bookmark { at_ms: at, kind }, false);
+                }
+                Ok(Ctl::Meta(m)) => {
+                    let _ = core.journal.add(&Rec::Meta { meta: m }, true);
+                }
+                Ok(Ctl::Stop) => stop = true,
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                // Folio (or the worker's command loop) is gone: finish cleanly so the audio is complete.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    stop = true;
+                    break;
+                }
+            }
+        }
+        let pulled = source.pull();
+        for (kind, message) in pulled.problems {
+            if kind == ProblemKind::Recovered {
+                told.retain(|k| !matches!(k, ProblemKind::MicLost | ProblemKind::SystemLost));
+                emit(Event::Log { message });
+                continue;
+            }
+            if !told.contains(&kind) {
+                told.push(kind);
+                emit(Event::Problem { kind, message, free_mb: None });
+            }
+        }
+        if !paused && !pulled.mic.is_empty() {
+            lvl_m.extend_from_slice(&pulled.mic);
+            lvl_s.extend_from_slice(&pulled.system);
+            pend_m.extend_from_slice(&pulled.mic);
+            pend_s.extend_from_slice(&pulled.system);
+            let n = pulled.mic.len();
+            for i in 0..n {
+                buf_m.push(dsp::to_i16(pulled.mic[i]));
+                buf_s.push(dsp::to_i16(pulled.system[i]));
+                if buf_m.len() >= SEG_SAMPLES {
+                    seg_n += 1;
+                    write_seg(seg_n, seg_t0, &mut buf_m, &mut buf_s, &mut core, &mut segs);
+                    seg_t0 = ((t_samples + i as u64 + 1) * 1000 / SEG_RATE as u64) as i64;
+                }
+            }
+            t_samples += n as u64;
+            let mut at = 0;
+            while pend_m.len() - at >= FRAME {
+                let (fm, fs) = (&pend_m[at..at + FRAME], &pend_s[at..at + FRAME]);
+                let (rm, rs) = (dsp::rms(fm), dsp::rms(fs));
+                let vm = vad_m.frame(rm) && cfg.mic && !(rs > 0.006 && rm < rs * 0.5);
+                let vs = vad_s.frame(rs) && cfg.system;
+                if let Some(u) = seg_m.push(fm, vm) {
+                    core.submit(Lane::Mic, u);
+                }
+                if let Some(u) = seg_s.push(fs, vs) {
+                    core.submit(Lane::System, u);
+                }
+                at += FRAME;
+            }
+            pend_m.drain(..at);
+            pend_s.drain(..at);
+        }
+        core.drain(cfg.live, None);
+        // a partial line for the turn being spoken, when the model has nothing else to do
+        if cfg.live && last_partial.elapsed() >= Duration::from_millis(900) && core.queue.idle() {
+            for (k, seg) in [(0usize, &seg_m), (1, &seg_s)] {
+                if let Some((start, audio)) = seg.current()
+                    && audio.len() >= 16_000
+                    && audio.len() >= partial_len[k] + 8_000
+                {
+                    partial_len[k] = audio.len();
+                    let lane = if k == 0 { Lane::Mic } else { Lane::System };
+                    core.queue.submit(Request { lane, start_ms: start, end_ms: start + audio.len() as i64 / 16, audio, partial: true, prompt: None, language: cfg.language.clone() });
+                    last_partial = Instant::now();
+                    break;
+                }
+                if !seg.is_open() {
+                    partial_len[k] = 0;
+                }
+            }
+        }
+        if last_level.elapsed() >= Duration::from_millis(100) {
+            let t_ms = (t_samples * 1000 / SEG_RATE as u64) as i64;
+            emit(Event::Level { t_ms, mic: dsp::meter(dsp::rms(&lvl_m)), system: dsp::meter(dsp::rms(&lvl_s)) });
+            lvl_m.clear();
+            lvl_s.clear();
+            last_level = Instant::now();
+        }
+        if Instant::now() >= next_disk {
+            next_disk = Instant::now() + Duration::from_secs(15);
+            if let Some(free) = crate::sys::disk_free(&cfg.dir) {
+                if free < DISK_STOP {
+                    emit(Event::Problem { kind: ProblemKind::DiskLow, message: "El disco está casi lleno: la grabación se ha detenido para no perder lo grabado.".into(), free_mb: Some(free / 1_048_576) });
+                    stop = true;
+                } else if free < DISK_WARN && warned_disk.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
+                    warned_disk = Some(Instant::now());
+                    emit(Event::Problem { kind: ProblemKind::DiskLow, message: format!("Quedan unos {} minutos de grabación en el disco.", free / BYTES_PER_MINUTE), free_mb: Some(free / 1_048_576) });
+                }
+            }
+        }
+        if stop || pulled.ended {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    drop(source);
+
+    // close what is open
+    if !pend_m.is_empty() {
+        let k = pend_m.len();
+        pend_m.resize(FRAME, 0.0);
+        pend_s.resize(FRAME, 0.0);
+        let _ = k;
+        let (rm, rs) = (dsp::rms(&pend_m), dsp::rms(&pend_s));
+        if let Some(u) = seg_m.push(&pend_m, vad_m.frame(rm) && cfg.mic) {
+            core.submit(Lane::Mic, u);
+        }
+        if let Some(u) = seg_s.push(&pend_s, vad_s.frame(rs) && cfg.system) {
+            core.submit(Lane::System, u);
+        }
+    }
+    if let Some(u) = seg_m.flush() {
+        core.submit(Lane::Mic, u);
+    }
+    if let Some(u) = seg_s.flush() {
+        core.submit(Lane::System, u);
+    }
+    if !buf_m.is_empty() {
+        seg_n += 1;
+        write_seg(seg_n, seg_t0, &mut buf_m, &mut buf_s, &mut core, &mut segs);
+    }
+    let duration_ms = (t_samples * 1000 / SEG_RATE as u64) as i64;
+    let _ = core.journal.add(&Rec::Stopped { duration_ms }, true);
+    core.finish(duration_ms, &segs);
+}
+
+/// Finish a session from its folder alone (the worker or Folio died while it recorded or processed).
+pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name: String, emit: Emit) {
+    let st = match journal::read(dir) {
+        Ok(s) if s.started => s,
+        Ok(_) => {
+            emit(Event::Failed { kind: ProblemKind::Unexpected, message: "La grabación no llegó a empezar.".into() });
+            return;
+        }
+        Err(e) => {
+            emit(Event::Failed { kind: ProblemKind::Unexpected, message: format!("No se puede leer la grabación: {e}") });
+            return;
+        }
+    };
+    // segments on disk may have a header that was never fixed; whole files are renamed in place, so
+    // only the journal decides what counts
+    let journal = match Journal::open(dir) {
+        Ok(j) => j,
+        Err(e) => {
+            emit(Event::Failed { kind: ProblemKind::Unexpected, message: e.to_string() });
+            return;
+        }
+    };
+    let (tx, rx) = channel();
+    let language = language.or(st.language.clone());
+    let model_name = if model_name.is_empty() { st.model.clone() } else { model_name };
+    let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::start(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0 };
+    for (at, kind) in &st.bookmarks {
+        emit(Event::Bookmark { at_ms: *at, kind: kind.clone() });
+    }
+    let duration_ms = st.stopped.unwrap_or_else(|| st.recorded_ms());
+    if st.finished.is_none() {
+        catch_up(&mut core, dir, &st);
+        if st.stopped.is_none() {
+            let _ = core.journal.add(&Rec::Stopped { duration_ms }, true);
+        }
+    }
+    core.drain(false, None);
+    core.finish(duration_ms, &st.segs);
+}

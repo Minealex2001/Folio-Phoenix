@@ -2,8 +2,9 @@
 //!
 //! The UI only talks to a [`MeetingEngine`]. The real engine (a separate worker process, see
 //! `docs/referencia/reuniones-motor.md`) will implement this trait and nothing else in the app changes.
-//! Today the only implementations are [`NoEngine`] (honest "not installed") and [`FakeEngine`], a
-//! scripted engine reachable ONLY with the debug variable `FOLIO_FAKE_MEETING=1`; it records nothing.
+//! Implementations: [`crate::engine_worker::WorkerEngine`] (the real one: `folio-meeting-worker.exe`
+//! next to Folio), [`NoEngine`] (honest "not installed", when the worker is missing) and [`FakeEngine`],
+//! a scripted engine reachable ONLY with the debug variable `FOLIO_FAKE_MEETING=1`; it records nothing.
 //!
 //! The trait is poll-based: the UI calls [`MeetingEngine::poll`] on a timer and gets the events that
 //! happened since. Times are milliseconds from the start of the recording, pauses excluded.
@@ -34,6 +35,17 @@ pub enum EngineError {
     DiskLow { free_mb: u32, minutes_left: u32 },
     /// No compatible GPU: the processor transcribes.
     NoGpu,
+    /// No microphone at all.
+    NoMic,
+    /// A device stopped answering while recording (unplugged, disabled). `mic`: which one. The rest goes
+    /// on and the engine tries to open it again.
+    DeviceLost { mic: bool, detail: String },
+    /// A lost device records again.
+    DeviceBack { mic: bool },
+    /// The transcription model is not on this computer yet.
+    ModelMissing { name: String, size_mb: u32 },
+    /// The engine process stopped and was started again; the recording goes on from the audio kept.
+    Restarted,
     Other(String),
 }
 
@@ -111,6 +123,23 @@ pub struct Recoverable {
     pub title: String,
     /// Audio kept until here.
     pub kept_ms: i64,
+    /// The page and `meeting_note` block the recording was for, when the engine was told.
+    pub page_id: Option<String>,
+    pub block_id: Option<String>,
+    /// When the recording began (Unix ms), if known.
+    pub started_ms: Option<i64>,
+}
+
+/// What the user chose in Settings for the engine (model and devices).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct EngineChoice {
+    /// Let the engine pick the model for this computer.
+    pub auto_model: bool,
+    /// Model id when not automatic (`folio_meeting::models::CATALOG`).
+    pub model: String,
+    /// Device names; empty = the system default.
+    pub mic: String,
+    pub system: String,
 }
 
 /// Records, transcribes and separates speakers. Implemented by the worker client.
@@ -136,6 +165,16 @@ pub trait MeetingEngine {
     fn recover(&mut self, session_id: &str) -> Result<(), EngineError>;
     /// Forget a recovered recording the user does not want.
     fn discard(&mut self, session_id: &str);
+    /// The model and devices chosen in Settings (before `status` and `start`).
+    fn set_choice(&mut self, _choice: EngineChoice) {}
+    /// Facts kept with the recording so a crash can be recovered into the right page.
+    fn set_meta(&mut self, _meta: serde_json::Value) {}
+    /// Name of the model that transcribed the last finished recording.
+    fn model_name(&self) -> Option<String> {
+        None
+    }
+    /// The finished recording's audio is stored in the notebook: drop the engine's own copy.
+    fn release(&mut self) {}
 }
 
 /// The engine of every normal run: nothing is installed.
@@ -170,9 +209,16 @@ impl MeetingEngine for NoEngine {
     fn discard(&mut self, _: &str) {}
 }
 
-/// The engine for this run: the fake one only when `FOLIO_FAKE_MEETING=1` is set, else [`NoEngine`].
-pub fn engine_for_run() -> Box<dyn MeetingEngine> {
-    if fake_enabled() { Box::new(crate::engine_fake::FakeEngine::new(1.0)) } else { Box::new(NoEngine) }
+/// The engine for this run: the fake one only when `FOLIO_FAKE_MEETING=1` is set; else the worker when
+/// `folio-meeting-worker.exe` is next to Folio (`data_dir` holds its models and recordings); else [`NoEngine`].
+pub fn engine_for_run(data_dir: Option<&std::path::Path>) -> Box<dyn MeetingEngine> {
+    if fake_enabled() {
+        return Box::new(crate::engine_fake::FakeEngine::new(1.0));
+    }
+    match (crate::engine_worker::worker_exe(), data_dir) {
+        (Some(exe), Some(dir)) => Box::new(crate::engine_worker::WorkerEngine::new(exe, dir)),
+        _ => Box::new(NoEngine),
+    }
 }
 
 /// The debug switch. The only place it is read.

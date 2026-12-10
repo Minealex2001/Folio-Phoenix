@@ -11,6 +11,8 @@ path = "src/main.rs"
 folio-core.workspace = true
 folio-store = { path = "../store" }
 folio-ui = { path = "../ui" }
+# Meetings engine client: protocol, model downloads, playback (the recorder runs in folio-meeting-worker).
+folio-meeting = { path = "../meeting" }
 anyhow.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1"

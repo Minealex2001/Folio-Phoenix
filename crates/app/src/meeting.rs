@@ -17,7 +17,8 @@
 //! - `meetingNoteSummary.decisions`: `[{text, atMs?}]`; action items may also carry `assignee`, `dueDate`, `atMs`;
 //! - `meetingNoteExternal`: `{provider, id}`: the calendar/outlook/jira event the meeting came from. Nothing
 //!   in the app assumes where a meeting came from; this is only stored;
-//! - `meetingNoteStartedAtMs`, `meetingNoteDurationMs`, `meetingNoteModel`, `meetingNoteTags`.
+//! - `meetingNoteStartedAtMs`, `meetingNoteDurationMs`, `meetingNoteModel`, `meetingNoteTags`;
+//! - `meetingNoteAudioRemovedAtMs`: when the audio was deleted by the retention rule (`url` is then gone).
 //!
 //! Reading never changes the block; every edit touches only the keys it names, so an untouched block
 //! serialises byte-identically.
@@ -365,6 +366,8 @@ pub struct Meeting {
     pub duration_ms: Option<i64>,
     pub model: Option<String>,
     pub tags: Vec<String>,
+    /// The audio was deleted (retention) at this time.
+    pub audio_removed_at_ms: Option<i64>,
 }
 
 fn s_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -450,6 +453,7 @@ impl Meeting {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
+            audio_removed_at_ms: opt_ms(x, "meetingNoteAudioRemovedAtMs"),
         })
     }
 
@@ -581,6 +585,21 @@ pub fn store_recording(block: &mut Block, segs: &[Segment], started_at_ms: i64, 
 }
 
 /// A new, empty `meeting_note` block (what "Nueva reunión" inserts).
+/// The audio was deleted: drop `url` and note when. Returns the old `url`.
+pub fn remove_audio(block: &mut Block, now_ms: i64) -> Option<String> {
+    let old = block.extra.remove("url").and_then(|v| v.as_str().map(str::to_string));
+    block.extra.insert("meetingNoteAudioRemovedAtMs".into(), now_ms.into());
+    old
+}
+
+/// Is the audio of a meeting that began at `started_ms` older than `keep_days` at `now_ms`?
+pub fn audio_expired(started_ms: Option<i64>, keep_days: Option<i64>, now_ms: i64) -> bool {
+    match (started_ms, keep_days) {
+        (Some(s), Some(d)) => now_ms - s > d * 86_400_000,
+        _ => false,
+    }
+}
+
 pub fn new_block(id: String, title: &str, external: Option<&External>) -> Block {
     let mut extra = Map::new();
     extra.insert("meetingNoteTitle".into(), title.into());
