@@ -29,6 +29,7 @@ fn key_for_text(path: &str) -> String {
 }
 
 /// The mutex that marks the running instance.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn mutex_name(key: &str) -> String {
     format!("Local\\Folio.Instance.{key}")
 }
@@ -70,18 +71,28 @@ pub fn claim(key: &str, show: bool) -> Claim {
 }
 
 /// macOS and Linux: a Unix socket named after the key. A second launch that can connect writes `show`
-/// (or nothing with `--background`) and exits; the first one listens on a thread and queues
+/// (or nothing with `--background`), or `open <path>` with [`claim_opening`], and exits; the first one
+/// listens on a thread, keeps the path for [`take_open_requests`] and queues
 /// [`crate::tray::Cmd::Show`]. A socket left by a crashed run refuses connections and is replaced.
 /// (A bundled Folio on macOS is also kept single by the system, which sends `reopen` instead.)
 #[cfg(unix)]
 pub fn claim(key: &str, show: bool) -> Claim {
+    claim_opening(key, show, None)
+}
+
+/// [`claim`], handing `open` (a file the second launch was asked to open) to the running Folio.
+#[cfg(unix)]
+pub fn claim_opening(key: &str, show: bool, open: Option<&Path>) -> Claim {
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     let path = socket_path(key);
     if let Ok(mut s) = UnixStream::connect(&path) {
-        if show {
-            let _ = s.write_all(b"show");
-        }
+        let msg = match open {
+            Some(p) => format!("open {}", p.display()),
+            None if show => "show".into(),
+            None => String::new(),
+        };
+        let _ = s.write_all(msg.as_bytes());
         return Claim::Second;
     }
     // ponytail: two launches in the same instant can both get here; the later bind wins.
@@ -93,10 +104,8 @@ pub fn claim(key: &str, show: bool) -> Claim {
                 .spawn(move || {
                     for c in l.incoming().flatten() {
                         let mut msg = String::new();
-                        let _ = (&c).take(16).read_to_string(&mut msg);
-                        if msg == "show" {
-                            crate::tray::post(crate::tray::Cmd::Show);
-                        }
+                        let _ = (&c).take(64 * 1024).read_to_string(&mut msg);
+                        handle(&msg);
                     }
                 })
                 .ok();
@@ -104,6 +113,33 @@ pub fn claim(key: &str, show: bool) -> Claim {
         Err(e) => eprintln!("[folio] single instance off ({}): {e}", path.display()),
     }
     Claim::First(Guard(0))
+}
+
+/// One message from a second launch (see [`claim_opening`]).
+#[cfg(unix)]
+fn handle(msg: &str) {
+    if let Some(p) = msg.strip_prefix("open ") {
+        push_open_request(std::path::PathBuf::from(p));
+    } else if msg == "show" {
+        crate::tray::post(crate::tray::Cmd::Show);
+    }
+}
+
+static OPEN_REQUESTS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// A file the system or a second launch asked this Folio to open (macOS's open-file event arrives
+/// through `shell::hooks`); the window is asked to show. Read them with [`take_open_requests`].
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn push_open_request(p: std::path::PathBuf) {
+    OPEN_REQUESTS.lock().unwrap().push(p);
+    #[cfg(not(windows))]
+    crate::tray::post(crate::tray::Cmd::Show);
+}
+
+/// The files asked to be opened since the last call, oldest first.
+#[allow(dead_code)]
+pub fn take_open_requests() -> Vec<std::path::PathBuf> {
+    std::mem::take(&mut *OPEN_REQUESTS.lock().unwrap())
 }
 
 /// The socket: in `$XDG_RUNTIME_DIR` (Linux, private to the user) or the user's temporary folder
@@ -177,6 +213,15 @@ mod tests {
         let first = claim(&key, true);
         assert!(matches!(first, Claim::First(_)));
         assert!(matches!(claim(&key, false), Claim::Second), "the socket answers while the first runs");
+        let file = Path::new("/tmp/copia de prueba.foliobackup");
+        assert!(matches!(claim_opening(&key, true, Some(file)), Claim::Second));
+        let t0 = std::time::Instant::now();
+        let mut got = Vec::new();
+        while got.is_empty() && t0.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            got = take_open_requests();
+        }
+        assert_eq!(got, [file.to_path_buf()], "the path reaches the running instance");
         let _ = std::fs::remove_file(socket_path(&key));
     }
 

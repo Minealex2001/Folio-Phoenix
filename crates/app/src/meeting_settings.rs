@@ -250,7 +250,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
                 .row(
                     SettingsRow::new("Añadir un marcador")
                         .description("Funciona mientras Folio está en primer plano. Los atajos de todo el sistema no están disponibles todavía: GPUI no ofrece atajos globales.")
-                        .control(div().flex().gap(t.space_1).child(Kbd::new("Ctrl")).child(Kbd::new("Mayús")).child(Kbd::new("B"))),
+                        .control(div().flex().gap(t.space_1).child(Kbd::new(crate::keys::CMD)).child(Kbd::new("Mayús")).child(Kbd::new("B"))),
                 ),
         ),
     );

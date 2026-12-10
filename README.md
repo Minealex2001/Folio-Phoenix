@@ -40,6 +40,14 @@ en [`docs/PLAN_MIGRACION.md`](docs/PLAN_MIGRACION.md).
 
 ## Compilar y ejecutar
 
+[![CI](https://github.com/Minealex2001/Folio-Phoenix/actions/workflows/ci.yml/badge.svg)](https://github.com/Minealex2001/Folio-Phoenix/actions/workflows/ci.yml)
+
+Folio es para Windows, macOS y Linux. Se desarrolla y se prueba a mano en Windows 11; en macOS y Linux
+lo compila y lo arranca la integración continua (`.github/workflows/ci.yml`) en cada envío, pero nadie
+lo ha usado todavía en esos sistemas.
+
+### Windows
+
 Hace falta Windows 11, Rust (edición 2024) y las herramientas de compilación de MSVC. El proceso de
 transcripción necesita además CMake, libclang y, para usar la gráfica, el SDK de Vulkan.
 
@@ -68,6 +76,38 @@ Para probar sin tocar los datos de uso diario, usa una carpeta aparte:
 ```
 
 Los datos de la versión de desarrollo se guardan en `%LOCALAPPDATA%\FolioDev`.
+
+### macOS
+
+Hace falta Xcode (o sus herramientas de línea de órdenes: `xcode-select --install`), Rust (`rustup`) y,
+para el proceso de transcripción, CMake (`brew install cmake`). `cargo` funciona tal cual.
+
+```sh
+cargo run -p folio-app -- --data-dir /tmp/folio-prueba
+tools/macos/bundle.sh                 # Folio.app en target/release, con el motor de reuniones (Metal)
+PROFILE=debug tools/macos/bundle.sh   # lo mismo en depuración, en target/debug
+```
+
+Para grabar reuniones, Folio tiene que ir como `Folio.app` (el sistema pide permiso de micrófono y de
+«grabación de audio del sistema» con los textos de `tools/macos/Info.plist`; el audio del sistema
+necesita macOS 14.6 o posterior). Los datos van en `~/Library/Application Support/FolioDev` (depuración)
+o `Folio2`.
+
+### Linux
+
+Además de Rust hacen falta, en Debian/Ubuntu:
+
+```sh
+sudo apt install pkg-config clang libclang-dev libasound2-dev libpipewire-0.3-dev libfontconfig-dev \
+  libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
+  libvulkan-dev libdbus-1-dev
+cargo run -p folio-app -- --data-dir /tmp/folio-prueba
+cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker   # motor de reuniones (Vulkan; necesita además cmake y glslc)
+tools/linux/install.sh target/release/folio   # en ~/.local: lanzador, tipo de fichero .foliobackup
+```
+
+El audio del sistema se graba a través de PipeWire. Los datos van en `$XDG_DATA_HOME/FolioDev`
+(por defecto `~/.local/share/FolioDev`) o `Folio2`.
 
 ## Documentación
 

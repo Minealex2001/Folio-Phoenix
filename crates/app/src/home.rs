@@ -105,7 +105,7 @@ impl HomeView {
     }
 
     fn open(&mut self, page_id: &str, ev: &ClickEvent, cx: &mut Context<Self>) {
-        let new_tab = ev.modifiers().control || ev.is_middle_click();
+        let new_tab = ev.modifiers().control || ev.modifiers().platform || ev.is_middle_click();
         cx.emit(HomeEvent::OpenPage { page_id: page_id.to_string(), new_tab, block: None });
     }
 
@@ -386,7 +386,7 @@ impl HomeView {
                     .flex_col()
                     .gap(t.space_1)
                     .child(editor.clone())
-                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Enter la añade a «Bandeja de entrada» · Esc cierra · Ctrl+Mayús+T abre Tareas")),
+                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Enter la añade a «Bandeja de entrada» · Esc cierra · {}+Mayús+T abre Tareas", crate::keys::CMD))),
             );
         }
         div()

@@ -188,7 +188,7 @@ impl TextField {
     fn on_key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let m = ev.keystroke.modifiers;
         match ev.keystroke.key.as_str() {
-            "backspace" if m.control => {
+            "backspace" if m.control || m.platform => {
                 self.value.clear();
                 self.invalid = false;
                 cx.emit(FieldEvent::Changed);
@@ -197,7 +197,7 @@ impl TextField {
             "backspace" => self.backspace(cx),
             "enter" => cx.emit(FieldEvent::Submit),
             "escape" => cx.emit(FieldEvent::Escape),
-            "v" if m.control => {
+            "v" if m.control || m.platform => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                     self.insert(&text, cx);
                 }

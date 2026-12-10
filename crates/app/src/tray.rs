@@ -23,8 +23,10 @@ pub enum Cmd {
 }
 
 /// The icon's callback message (`lParam` low word: `NIN_SELECT`, `NIN_KEYSELECT`, `WM_CONTEXTMENU`...).
+#[cfg(windows)]
 pub const WM_TRAY: u32 = 0x8000 + 1; // WM_APP + 1
 /// A second launch asks the running Folio to show its window.
+#[cfg(windows)]
 pub const WM_FOLIO_SHOW: u32 = 0x8000 + 2;
 
 // Menu ids (tests post them as WM_COMMAND).
@@ -83,10 +85,12 @@ pub fn tooltip(s: State) -> &'static str {
 
 /// Tests set `FOLIO_TEST_NO_FOREGROUND=1` so a test window never takes the foreground from the person
 /// at the computer.
+#[cfg(windows)]
 pub fn no_foreground() -> bool {
     std::env::var_os("FOLIO_TEST_NO_FOREGROUND").is_some()
 }
 
+#[cfg(windows)]
 thread_local! {
     static TX: RefCell<Option<UnboundedSender<Cmd>>> = const { RefCell::new(None) };
     static STATE: Cell<State> = Cell::new(State::default());
@@ -95,6 +99,7 @@ thread_local! {
     static ICONS: Cell<[isize; 2]> = const { Cell::new([0, 0]) };
 }
 
+#[cfg(windows)]
 fn send(c: Cmd) {
     TX.with(|t| {
         if let Some(t) = t.borrow().as_ref() {

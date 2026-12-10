@@ -1,0 +1,16 @@
+#!/bin/sh
+# Installs Folio for this user on Linux: the binary in ~/.local/bin, its launcher (.desktop) and the
+# .foliobackup file type, so the desktop lists Folio and opens backups with it. No root needed.
+#   tools/linux/install.sh [path/to/folio]     (default: target/release/folio)
+set -eu
+cd "$(dirname "$0")/../.."
+BIN="${1:-target/release/folio}"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/mime/packages"
+install -m 755 "$BIN" "$HOME/.local/bin/folio"
+[ -f "$(dirname "$BIN")/folio-meeting-worker" ] && install -m 755 "$(dirname "$BIN")/folio-meeting-worker" "$HOME/.local/bin/"
+sed "s|^Exec=folio|Exec=$HOME/.local/bin/folio|" tools/linux/folio.desktop > "$DATA/applications/folio.desktop"
+cp tools/linux/folio-mime.xml "$DATA/mime/packages/folio.xml"
+command -v update-mime-database >/dev/null && update-mime-database "$DATA/mime"
+command -v update-desktop-database >/dev/null && update-desktop-database "$DATA/applications"
+echo "Folio installed in $HOME/.local/bin/folio"

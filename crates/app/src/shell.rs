@@ -34,10 +34,38 @@ pub fn hwnd_of(window: &Window) -> isize {
 }
 
 /// Application-level events: on macOS, clicking the Dock icon or opening Folio again while it runs
-/// (`reopen`) shows the window that «close to tray» hid.
+/// (`reopen`) shows the window that «close to tray» hid; a file opened with Folio from Finder arrives as
+/// a `file://` URL and is queued for `instance::take_open_requests`.
 pub fn hooks(app: gpui::Application) -> gpui::Application {
     app.on_reopen(show_main);
+    app.on_open_urls(|urls| {
+        for u in urls {
+            if let Some(p) = file_url_path(&u) {
+                crate::instance::push_open_request(p);
+            }
+        }
+    });
     app
+}
+
+/// `file:///Users/x/copia%20de%20prueba.foliobackup` → its path (percent-decoded).
+pub fn file_url_path(url: &str) -> Option<std::path::PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let (mut out, b) = (Vec::new(), rest.as_bytes());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(v) = b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    Some(std::path::PathBuf::from(String::from_utf8(out).ok()?))
 }
 
 /// Start serving the tray for the main window.
@@ -211,4 +239,14 @@ fn quit_now(cx: &mut App) {
     }
     tray::remove();
     cx.quit();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_file_url_gives_its_path() {
+        assert_eq!(super::file_url_path("file:///Users/x/copia%20de%20prueba.foliobackup").unwrap(), std::path::PathBuf::from("/Users/x/copia de prueba.foliobackup"));
+        assert_eq!(super::file_url_path("file://localhost/tmp/a%C3%B1o.foliobackup").unwrap(), std::path::PathBuf::from("/tmp/año.foliobackup"));
+        assert!(super::file_url_path("https://folio.app").is_none());
+    }
 }
