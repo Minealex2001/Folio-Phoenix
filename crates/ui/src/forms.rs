@@ -10,7 +10,7 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::*, px, relative,
+    Styled, Window, canvas, div, prelude::*, px, relative,
 };
 
 use crate::interact::{Feel, Handler, handler, interactive};

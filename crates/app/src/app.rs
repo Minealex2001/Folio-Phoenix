@@ -28,7 +28,7 @@ use gpui::{
 use crate::history_view::{HistoryEvent, HistoryPanel, PreviewView};
 use crate::links_view::{LinksEvent, LinksPanel};
 use crate::model::{DocBlock, prepare_blocks};
-use crate::opener::{OpenedNotebook, Source, Startup, open_notebook, open_reader};
+use crate::opener::{OpenedNotebook, Source, Startup, open_reader};
 use crate::page::{PageEvent, PageView};
 use crate::perf::Perf;
 use crate::prefs::{self, PrefsGlobal, Settings};

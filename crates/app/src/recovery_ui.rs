@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 use folio_ui::forms::KeyGrid;
 use folio_ui::prelude::*;
-use folio_ui::tokens;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, ClipboardItem, Context, IntoElement, SharedString, Window, div};
 use zeroize::Zeroizing;

@@ -14,25 +14,25 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use folio_store::CryptoError;
-use folio_ui::motion::{Edge, Presence, fade_in, replay_id, slide_in};
+use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};
 use folio_ui::overlays::{Menu, MenuItem};
 use folio_ui::prelude::*;
-use folio_ui::primitives::{Button, ButtonVariant, ControlSize};
+use folio_ui::primitives::{Button, ControlSize};
 use folio_ui::forms::StrengthMeter;
 use folio_ui::tokens;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task,
     Window, actions, div, px,
 };
 use zeroize::Zeroizing;
 
-use crate::app::{FolioApp, ROOT_CONTEXT};
+use crate::app::ROOT_CONTEXT;
 use crate::field::{FieldEvent, TextField};
 use crate::keys;
-use crate::notebooks::{self, NotebookInfo};
+use crate::notebooks::NotebookInfo;
 use crate::opener::{self, NeedsPassword, NoNotebooks, OpenedNotebook, Startup};
-use crate::strength::{self, requirements, strength};
+use crate::strength::{requirements, strength};
 
 actions!(folio_security, [OpenSettings, LockNow]);
 
