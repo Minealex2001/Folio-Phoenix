@@ -470,6 +470,16 @@ impl PageView {
                         },
                     )),
                 );
+                menu = menu.entry(MenuSeparator).entry(
+                    folio_ui::overlays::MenuItem::new("Eliminar").icon(IconName::Trash2).danger(true).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.close_block_menu(cx);
+                            if let Some(ix) = this.doc.index_of(uid) {
+                                this.structural(window, cx, |doc, now| doc.delete_subtree(ix, now));
+                            }
+                        },
+                    )),
+                );
             }
             MenuKind::CodeLanguage => {
                 let cur = self.doc.blocks[ix].code_language().to_string();

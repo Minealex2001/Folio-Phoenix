@@ -462,6 +462,32 @@ impl Doc {
         Some((Edited { caret }, at..at + n))
     }
 
+    /// Delete the block at `ix` together with the deeper blocks that follow it. One undo
+    /// step. A page never ends up empty: the last block is replaced by an empty paragraph.
+    /// The caret goes to the end of the block above, or to the start of the one below.
+    pub fn delete_subtree(&mut self, ix: usize, now_ms: u64) -> Option<Edited> {
+        if ix >= self.blocks.len() {
+            return None;
+        }
+        let end = self.subtree_end(ix);
+        let before = Caret { uid: self.blocks[ix].uid, sel: 0..0 };
+        if ix == 0 && end == self.blocks.len() {
+            let empty = self.new_block(Kind::Paragraph, 0, String::new());
+            let caret = Caret { uid: empty.uid, sel: 0..0 };
+            self.splice(0, end, vec![empty], before, caret.clone(), Class::Discrete, now_ms);
+            return Some(Edited { caret });
+        }
+        let caret = match ix.checked_sub(1) {
+            Some(p) => {
+                let len = if matches!(self.blocks[p].kind, Kind::Table) { 0 } else { self.blocks[p].source.len() };
+                Caret { uid: self.blocks[p].uid, sel: len..len }
+            }
+            None => Caret { uid: self.blocks[end].uid, sel: 0..0 },
+        };
+        self.splice(ix, end - ix, Vec::new(), before, caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
     /// Insert `block` right after index `ix` (`None`: at the start).
     pub fn insert_after(&mut self, ix: Option<usize>, block: DocBlock, now_ms: u64) -> Option<Edited> {
         let at = ix.map_or(0, |i| i + 1).min(self.blocks.len());
@@ -474,7 +500,15 @@ impl Doc {
     /// Tab / Shift+Tab.
     pub fn indent(&mut self, ix: usize, delta: i32, sel: Range<usize>, now_ms: u64) -> Option<Edited> {
         let b = self.blocks.get(ix)?;
-        let depth = ops::indent(&b.kind, b.depth, delta)?;
+        let mut depth = ops::indent(&b.kind, b.depth, delta)?;
+        if delta > 0 {
+            // A block can sit at most one level under the block above it.
+            let max = ix.checked_sub(1).map_or(0, |p| self.blocks[p].depth + 1);
+            depth = depth.min(max);
+            if depth <= b.depth {
+                return None;
+            }
+        }
         let mut nb = b.clone();
         nb.depth = depth;
         let caret = Caret { uid: b.uid, sel };
@@ -642,17 +676,46 @@ mod tests {
 
     #[test]
     fn indent_clamps_and_undoes() {
-        let mut d = doc(&[("bullet", "a"), ("paragraph", "p")]);
-        assert!(d.indent(0, -1, 0..0, 0).is_none());
-        d.indent(0, 1, 1..1, 0).unwrap();
-        assert_eq!(d.blocks[0].depth, 1);
+        let mut d = doc(&[("paragraph", "top"), ("bullet", "a"), ("paragraph", "p")]);
+        // The first block has nothing above it to hang from.
+        assert!(d.indent(0, 1, 0..0, 0).is_none());
+        assert!(d.indent(1, -1, 0..0, 0).is_none());
+        d.indent(1, 1, 1..1, 0).unwrap();
+        assert_eq!(d.blocks[1].depth, 1);
+        // At most one level under the block above.
         assert!(d.indent(1, 1, 0..0, 1).is_none());
-        for _ in 0..10 {
-            d.indent(0, 1, 0..0, 2);
-        }
-        assert_eq!(d.blocks[0].depth, ops::MAX_DEPTH);
+        // Any kind of block can be indented, not only lists.
+        d.indent(2, 1, 0..0, 2).unwrap();
+        d.indent(2, 1, 0..0, 3).unwrap();
+        assert_eq!(d.blocks[2].depth, 2);
+        assert!(d.indent(2, 1, 0..0, 4).is_none());
         d.undo().unwrap();
-        assert_eq!(d.blocks[0].depth, ops::MAX_DEPTH - 1);
+        assert_eq!(d.blocks[2].depth, 1);
+        d.indent(2, -1, 0..0, 5).unwrap();
+        assert_eq!(d.blocks[2].depth, 0);
+    }
+
+    #[test]
+    fn delete_subtree_removes_children_and_undoes() {
+        let mut d = doc(&[("paragraph", "a"), ("bullet", "b"), ("bullet", "c"), ("paragraph", "d")]);
+        d.indent(2, 1, 0..0, 0).unwrap();
+        let e = d.delete_subtree(1, 1).unwrap();
+        assert_eq!(d.blocks.iter().map(|b| b.source.as_str()).collect::<Vec<_>>(), ["a", "d"]);
+        assert_eq!(e.caret.uid, d.blocks[0].uid);
+        assert_eq!(e.caret.sel, 1..1);
+        d.undo().unwrap();
+        assert_eq!(d.blocks.len(), 4);
+        // Deleting the first block puts the caret on the next one.
+        let e = d.delete_subtree(0, 2).unwrap();
+        assert_eq!(e.caret.uid, d.blocks[0].uid);
+        // Deleting everything leaves one empty paragraph.
+        while d.blocks.len() > 1 {
+            d.delete_subtree(0, 3).unwrap();
+        }
+        d.delete_subtree(0, 4).unwrap();
+        assert_eq!(d.blocks.len(), 1);
+        assert!(d.blocks[0].source.is_empty());
+        assert!(d.delete_subtree(5, 5).is_none());
     }
 
     #[test]

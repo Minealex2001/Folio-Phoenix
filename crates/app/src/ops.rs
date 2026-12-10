@@ -79,10 +79,7 @@ pub fn merge_text(first: &str, second: &str) -> (String, usize) {
 
 /// New depth after Tab (`delta = 1`) / Shift+Tab (`delta = -1`), or `None`
 /// when the block cannot move that way.
-pub fn indent(kind: &Kind, depth: u32, delta: i32) -> Option<u32> {
-    if !kind.is_list_like() {
-        return None;
-    }
+pub fn indent(_kind: &Kind, depth: u32, delta: i32) -> Option<u32> {
     let new = (depth as i64 + delta as i64).clamp(0, MAX_DEPTH as i64) as u32;
     (new != depth).then_some(new)
 }
@@ -180,7 +177,8 @@ mod tests {
         assert_eq!(indent(&Kind::Bullet, 0, -1), None);
         assert_eq!(indent(&Kind::Todo, MAX_DEPTH, 1), None);
         assert_eq!(indent(&Kind::Numbered(1), 6, -1), Some(5));
-        assert_eq!(indent(&Kind::Paragraph, 0, 1), None);
-        assert_eq!(indent(&Kind::H1, 2, -1), None);
+        assert_eq!(indent(&Kind::Paragraph, 0, 1), Some(1));
+        assert_eq!(indent(&Kind::H1, 2, -1), Some(1));
+        assert_eq!(indent(&Kind::Paragraph, 0, -1), None);
     }
 }
