@@ -1542,6 +1542,7 @@ dependencies = [
  "folio-meeting",
  "folio-store",
  "folio-ui",
+ "futures",
  "gpui",
  "gpui_platform",
  "printpdf",
@@ -1550,6 +1551,7 @@ dependencies = [
  "tempfile",
  "unicode-segmentation",
  "ureq",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

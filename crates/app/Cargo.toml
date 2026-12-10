@@ -26,6 +26,20 @@ gpui_platform = "0.3.0"
 raw-window-handle = "0.6"
 # Remote pictures: a small blocking HTTP client (run on the background executor). rustls, so no system TLS dependency.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Tray commands from the tray window's procedure to the app (already in the tree through gpui).
+futures = "0.3"
+
+# Tray icon, single instance, autostart entry (the same windows-sys gpui already pulls in).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,0 +1,139 @@
+//! One Folio per data folder. The first process owns a named mutex; a second launch with the same
+//! data folder finds the first one's tray window, asks it to show its main window and exits.
+//! Different `--data-dir` values give different names, so they run side by side (tests rely on it;
+//! debug and release builds also use different default folders).
+//!
+//! The arguments of the second launch are not forwarded: it only brings the running Folio forward
+//! (or, with `--background`, does nothing at all). Opening another notebook from the command line
+//! while Folio runs is done from the running window.
+
+use std::path::Path;
+
+/// A short, stable key for a data folder (FNV-1a over the lower-cased absolute path, so `C:\X` and
+/// `c:\x\` match; Windows paths are case-insensitive). Stable across builds, unlike `DefaultHasher`.
+pub fn key_for(data_dir: &Path) -> String {
+    let abs = std::fs::canonicalize(data_dir).unwrap_or_else(|_| {
+        if data_dir.is_absolute() { data_dir.to_path_buf() } else { std::env::current_dir().map(|c| c.join(data_dir)).unwrap_or_else(|_| data_dir.to_path_buf()) }
+    });
+    key_for_text(&abs.to_string_lossy())
+}
+
+fn key_for_text(path: &str) -> String {
+    let norm = path.trim_start_matches(r"\\?\").trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in norm.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// The mutex that marks the running instance.
+pub fn mutex_name(key: &str) -> String {
+    format!("Local\\Folio.Instance.{key}")
+}
+
+/// The window class of the tray window (how a second launch finds the first).
+pub fn tray_class(key: &str) -> String {
+    format!("Folio.Tray.{key}")
+}
+
+/// What `claim` found.
+pub enum Claim {
+    /// This process is the instance for the folder (keep the guard alive for the whole run).
+    First(#[allow(dead_code)] Guard),
+    /// Another process owns the folder; it was asked to show itself (unless `quiet`).
+    Second,
+}
+
+/// Holds the mutex handle (closed by Windows when the process ends).
+pub struct Guard(#[allow(dead_code)] isize);
+
+/// Become the instance for `key`, or hand over to the one that runs. `show`: ask the running one to
+/// show its window (false for `--background`).
+#[cfg(windows)]
+pub fn claim(key: &str, show: bool) -> Claim {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name = wide(&mutex_name(key));
+    // SAFETY: a null-terminated name; no security attributes.
+    let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    // SAFETY: plain call right after CreateMutexW.
+    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    if h.is_null() || !existed {
+        return Claim::First(Guard(h as isize));
+    }
+    if show {
+        signal_running(key);
+    }
+    Claim::Second
+}
+
+#[cfg(not(windows))]
+pub fn claim(_key: &str, _show: bool) -> Claim {
+    Claim::First(Guard(0))
+}
+
+/// Find the running instance's tray window (it may still be starting) and ask it to show itself.
+#[cfg(windows)]
+fn signal_running(key: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW};
+    let class = wide(&tray_class(key));
+    for _ in 0..50 {
+        // SAFETY: a null-terminated class name, no title.
+        let hwnd = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+        if !hwnd.is_null() {
+            let mut pid = 0u32;
+            // SAFETY: a window handle just found and a valid out pointer.
+            unsafe {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                // This launch was started by the user, so it may hand the foreground over.
+                if !crate::tray::no_foreground() {
+                    AllowSetForegroundWindow(pid);
+                }
+                PostMessageW(hwnd, crate::tray::WM_FOLIO_SHOW, 0, 0);
+            }
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    eprintln!("[folio] another Folio is starting with this data folder; it did not answer");
+}
+
+#[cfg(windows)]
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_ignores_case_slashes_and_the_trailing_separator() {
+        let a = key_for_text(r"C:\Users\X\AppData\Local\FolioDev");
+        assert_eq!(a, key_for_text(r"c:\users\x\appdata\local\foliodev\"));
+        assert_eq!(a, key_for_text("C:/Users/X/AppData/Local/FolioDev"));
+        assert_eq!(a, key_for_text(r"\\?\C:\Users\X\AppData\Local\FolioDev"));
+        assert_eq!(a.len(), 16);
+    }
+
+    #[test]
+    fn different_folders_are_different_instances() {
+        let dev = key_for_text(r"C:\Users\X\AppData\Local\FolioDev");
+        let rel = key_for_text(r"C:\Users\X\AppData\Local\Folio2");
+        let tmp = key_for_text(r"C:\Temp\folio-test-1");
+        assert_ne!(dev, rel);
+        assert_ne!(dev, tmp);
+        assert_ne!(mutex_name(&dev), mutex_name(&rel));
+        assert!(mutex_name(&dev).starts_with("Local\\Folio.Instance."));
+        assert!(tray_class(&dev).starts_with("Folio.Tray."));
+    }
+
+    #[test]
+    fn a_relative_folder_is_made_absolute_first() {
+        let rel = Path::new("some-folder-that-does-not-exist");
+        let abs = std::env::current_dir().unwrap().join(rel);
+        assert_eq!(key_for(rel), key_for(&abs));
+    }
+}

@@ -1,0 +1,204 @@
+//! The main window's life with the tray: closing hides it to the tray (a setting, on by default),
+//! minimising can too, the tray's commands are carried out here, and quitting for real goes through
+//! [`request_quit`], which asks first while a meeting records or is being processed.
+
+use std::time::Duration;
+
+use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
+use gpui::{App, Global, Window, WindowHandle, WindowVisibility};
+
+use crate::app::FolioApp;
+use crate::meeting_page::LiveCmd;
+use crate::prefs::PrefsGlobal;
+use crate::tray::{self, Cmd, State};
+
+pub struct Shell {
+    main: WindowHandle<FolioApp>,
+    hwnd: isize,
+    /// `request_quit` decided to quit: closing no longer hides.
+    quitting: bool,
+    /// The «grabación en curso» question is on screen.
+    asking: bool,
+}
+
+impl Global for Shell {}
+
+/// The native handle of a window (0 when there is none).
+pub fn hwnd_of(window: &Window) -> isize {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        _ => 0,
+    }
+}
+
+/// Start serving the tray for the main window.
+pub fn install(main: WindowHandle<FolioApp>, hwnd: isize, rx: Option<UnboundedReceiver<Cmd>>, cx: &mut App) {
+    cx.set_global(Shell { main, hwnd, quitting: false, asking: false });
+    if let Some(mut rx) = rx {
+        cx.spawn(async move |cx| {
+            while let Some(c) = rx.next().await {
+                cx.update(|cx| run(c, cx));
+            }
+        })
+        .detach();
+    }
+    // The menu and the icon follow the app (recording, lock state).
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            let s = cx.update(|cx| state(cx));
+            match s {
+                Some(s) => tray::set_state(s),
+                None => break,
+            }
+        }
+    })
+    .detach();
+}
+
+fn state(cx: &App) -> Option<State> {
+    let main = cx.try_global::<Shell>()?.main;
+    let app = main.read(cx).ok()?;
+    let unlocked = app.db.is_some() && !app.is_locked();
+    Some(State {
+        notebook: unlocked && !app.in_memory,
+        recording: app.meet.is_recording(),
+        // Locking closes the notebook a recording is about to be stored in: not while one runs.
+        can_lock: unlocked && app.current_is_encrypted() && !app.meet.busy() && !app.sec.busy,
+    })
+}
+
+/// Show the main window (restoring it if minimised or hidden).
+pub fn show_main(cx: &mut App) {
+    if let Some(s) = cx.try_global::<Shell>() {
+        tray::show_window(s.hwnd);
+    }
+}
+
+/// The main window became active while hidden in the tray: show it.
+pub fn show_if_hidden(cx: &mut App) {
+    if let Some(s) = cx.try_global::<Shell>()
+        && !tray::is_visible(s.hwnd)
+    {
+        tray::show_window(s.hwnd);
+    }
+}
+
+fn run(c: Cmd, cx: &mut App) {
+    let Some(main) = cx.try_global::<Shell>().map(|s| s.main) else { return };
+    match c {
+        Cmd::Show => show_main(cx),
+        Cmd::Search => {
+            show_main(cx);
+            main.update(cx, |app, window, cx| app.open_search(window, cx)).ok();
+        }
+        Cmd::NewMeeting => {
+            show_main(cx);
+            main.update(cx, |app, _, cx| app.meet_open_sheet(cx)).ok();
+        }
+        Cmd::Lock => {
+            main.update(cx, |app, _, cx| app.lock_now(cx)).ok();
+        }
+        Cmd::StopRecording => {
+            main.update(cx, |app, _, cx| app.meet_live_cmd(LiveCmd::Stop, cx)).ok();
+        }
+        Cmd::Quit => request_quit(cx),
+    }
+}
+
+/// The main window's close button (or Alt+F4, or `WM_CLOSE`). Returns whether gpui may close it.
+pub fn should_close(cx: &mut App) -> bool {
+    let Some(s) = cx.try_global::<Shell>() else { return true };
+    if s.quitting {
+        return true;
+    }
+    let (hwnd, prefs) = (s.hwnd, cx.global::<PrefsGlobal>().0.clone());
+    if prefs.close_to_tray {
+        tray::hide_window(hwnd);
+        if !prefs.tray_notice_shown {
+            tray::notify("Folio sigue en la bandeja", "Cerrar la ventana no cierra Folio. Para salir del todo, usa «Salir de Folio» en el menú de este icono.");
+            // Not from inside the window's own close handling (see CLAUDE.md, «Actualizar una ventana desde su propio clic»).
+            cx.defer(|cx| {
+                let Some(main) = cx.try_global::<Shell>().map(|s| s.main) else { return };
+                main.update(cx, |app, window, cx| {
+                    let mut s = app.settings.clone();
+                    s.tray_notice_shown = true;
+                    let sys = crate::prefs::system_appearance(window.appearance());
+                    app.apply_settings(s, sys, cx);
+                })
+                .ok();
+            });
+        }
+        return false;
+    }
+    cx.defer(request_quit);
+    false
+}
+
+/// The main window became hidden or shown: minimising hides it to the tray when the setting says so.
+pub fn visibility_changed(vis: WindowVisibility, cx: &mut App) {
+    let Some(hwnd) = cx.try_global::<Shell>().map(|s| s.hwnd) else { return };
+    if vis == WindowVisibility::Hidden && tray::is_minimized(hwnd) && cx.global::<PrefsGlobal>().0.minimize_to_tray {
+        tray::hide_window(hwnd);
+    }
+}
+
+/// «Salir de Folio» and closing with the tray setting off. While a meeting records or is processed,
+/// ask first; «Sí» stops it, waits until it is stored, then quits.
+pub fn request_quit(cx: &mut App) {
+    let Some(s) = cx.try_global::<Shell>() else {
+        cx.quit();
+        return;
+    };
+    if s.asking || s.quitting {
+        return;
+    }
+    let main = s.main;
+    let (busy, recording) = main.read(cx).map(|a| (a.meet.busy(), a.meet.is_recording())).unwrap_or((false, false));
+    if !busy {
+        quit_now(cx);
+        return;
+    }
+    cx.global_mut::<Shell>().asking = true;
+    let text = if recording {
+        "Hay una grabación de reunión en curso.\n\n¿Detenerla, guardar la reunión y salir de Folio?"
+    } else {
+        "Folio está terminando de procesar una reunión.\n\n¿Salir cuando termine de guardarla?"
+    };
+    let answer = tray::ask(text.into());
+    cx.spawn(async move |cx| {
+        let yes = answer.await.unwrap_or(false);
+        cx.update(|cx| cx.global_mut::<Shell>().asking = false);
+        if !yes {
+            return;
+        }
+        cx.update(|cx| {
+            cx.global_mut::<Shell>().quitting = true;
+            main.update(cx, |app, _, cx| app.meet_live_cmd(LiveCmd::Stop, cx)).ok();
+        });
+        // Wait for the engine to finish (transcript and audio handed to the app)...
+        loop {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let busy = cx.update(|cx| main.read(cx).map(|a| a.meet.busy()).unwrap_or(false));
+            if !busy {
+                break;
+            }
+        }
+        // ...and for the app to queue them into the notebook (`meet_finish` runs off the UI thread);
+        // the writer is flushed on quit. ponytail: fixed grace; if it is ever too short, the engine
+        // keeps its copy and the recording is offered for recovery on the next start.
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        cx.update(quit_now);
+    })
+    .detach();
+}
+
+fn quit_now(cx: &mut App) {
+    if cx.has_global::<Shell>() {
+        cx.global_mut::<Shell>().quitting = true;
+    }
+    tray::remove();
+    cx.quit();
+}

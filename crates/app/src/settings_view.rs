@@ -1,5 +1,5 @@
 //! Ajustes: a full-window overlay with a searchable category list on the left and the pane of the
-//! chosen category on the right. Apariencia, Editor, Libreta y seguridad and Acerca de are real;
+//! chosen category on the right. General, Apariencia, Editor, Libreta y seguridad and Acerca de are real;
 //! the other categories of the design exist in the list and say honestly that they are coming
 //! ("Próximamente") instead of showing controls that do nothing.
 //!
@@ -44,6 +44,8 @@ pub enum SettingsEvent {
     Dialog(DialogKind),
     /// The "Panel lateral" switch.
     PanelOpen(bool),
+    /// «Abrir Folio al iniciar Windows» (the app writes the registry and answers with `set_autostart`).
+    Autostart(bool),
     /// Ajustes is gone.
     Closed,
 }
@@ -62,7 +64,7 @@ enum Cat {
 }
 
 const CATS: [(Cat, IconName, &str, &str); 9] = [
-    (Cat::General, IconName::SlidersHorizontal, "General", "idioma inicio"),
+    (Cat::General, IconName::SlidersHorizontal, "General", "bandeja segundo plano cerrar minimizar iniciar windows arranque"),
     (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
     (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
     (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
@@ -91,6 +93,8 @@ fn fold(s: &str) -> String {
 pub struct SettingsView {
     settings: Settings,
     nb: NotebookSecurity,
+    /// What the registry says about «Abrir Folio al iniciar Windows».
+    autostart: bool,
     system: Appearance,
     cat: Cat,
     cat_epoch: usize,
@@ -124,6 +128,7 @@ impl SettingsView {
         let mut me = Self {
             settings,
             nb,
+            autostart: false,
             system: Appearance::Light,
             cat: Cat::Appearance,
             cat_epoch: 0,
@@ -149,6 +154,12 @@ impl SettingsView {
     /// The open notebook changed (recovery key made, notebook encrypted...).
     pub fn set_notebook(&mut self, nb: NotebookSecurity, cx: &mut Context<Self>) {
         self.nb = nb;
+        cx.notify();
+    }
+
+    /// The autostart entry as the registry has it now.
+    pub fn set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.autostart = on;
         cx.notify();
     }
 
@@ -241,6 +252,38 @@ impl SettingsView {
                             .description("Quita los deslizamientos y las animaciones; los cambios son inmediatos.")
                             .control(motion),
                     ),
+            )
+            .into_any_element()
+    }
+
+    fn general_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.settings;
+        let close = Switch::new("set-close-tray", s.close_to_tray)
+            .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.close_to_tray = v, cx)));
+        let min = Switch::new("set-min-tray", s.minimize_to_tray)
+            .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.minimize_to_tray = v, cx)));
+        let auto = Switch::new("set-autostart", self.autostart).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
+            this.autostart = v;
+            cx.emit(SettingsEvent::Autostart(v));
+            cx.notify();
+        }));
+        SettingsSection::new("Segundo plano")
+            .child(
+                div()
+                    .text_size(t.text_sm)
+                    .text_color(t.text_muted)
+                    .pb(t.space_2)
+                    .child("Folio puede seguir disponible con la ventana cerrada: el icono de la bandeja abre la búsqueda, empieza una reunión o la detiene."),
+            )
+            .child(
+                SettingsGroup::new()
+                    .row(
+                        SettingsRow::new("Seguir en la bandeja al cerrar la ventana")
+                            .description("Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja.")
+                            .control(close),
+                    )
+                    .row(SettingsRow::new("Minimizar a la bandeja").description("Al minimizar, la ventana se oculta y Folio queda en la bandeja.").control(min))
+                    .row(SettingsRow::new("Abrir Folio al iniciar Windows").description("Arranca en la bandeja, sin ventana.").control(auto)),
             )
             .into_any_element()
     }
@@ -384,6 +427,7 @@ impl SettingsView {
 
     fn pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         match self.cat {
+            Cat::General => self.general_pane(t, cx),
             Cat::Appearance => self.appearance_pane(t, cx),
             Cat::Editor => self.editor_pane(cx),
             Cat::Security => self.security_pane(t, cx),

@@ -81,6 +81,12 @@ pub struct Settings {
     pub auto_lock_minutes: Option<u32>,
     /// Lock an encrypted notebook when the window is minimised.
     pub lock_on_minimize: bool,
+    /// Closing the main window hides it; Folio stays in the notification area (old app: on).
+    pub close_to_tray: bool,
+    /// Minimising the main window hides it to the notification area (old app: off).
+    pub minimize_to_tray: bool,
+    /// The one-time notice «Folio sigue en la bandeja» was shown.
+    pub tray_notice_shown: bool,
 }
 
 /// Default minutes before auto-lock.
@@ -96,6 +102,9 @@ impl Default for Settings {
             remote_images: false,
             auto_lock_minutes: Some(DEFAULT_AUTO_LOCK_MINUTES),
             lock_on_minimize: false,
+            close_to_tray: true,
+            minimize_to_tray: false,
+            tray_notice_shown: false,
         }
     }
 }
@@ -115,6 +124,9 @@ impl Settings {
             // 0 means "Nunca".
             "autoLockMinutes": self.auto_lock_minutes.unwrap_or(0),
             "lockOnMinimize": self.lock_on_minimize,
+            "closeToTray": self.close_to_tray,
+            "minimizeToTray": self.minimize_to_tray,
+            "trayNoticeShown": self.tray_notice_shown,
         })
     }
 
@@ -139,6 +151,11 @@ impl Settings {
         }
         if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
             s.lock_on_minimize = b;
+        }
+        for (key, field) in [("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown)] {
+            if let Some(b) = v.get(key).and_then(Value::as_bool) {
+                *field = b;
+            }
         }
         s
     }
@@ -256,6 +273,15 @@ mod tests {
         let l = Settings::from_json(&v);
         assert_eq!(l.auto_lock_minutes, Some(60));
         assert!(!l.remote_images);
+    }
+
+    #[test]
+    fn tray_preferences_default_like_the_old_app_and_round_trip() {
+        let def = Settings::default();
+        assert!(def.close_to_tray && !def.minimize_to_tray && !def.tray_notice_shown);
+        let s = Settings { close_to_tray: false, minimize_to_tray: true, tray_notice_shown: true, ..def };
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+        assert!(Settings::from_json(&json!({})).close_to_tray, "a file from before the setting keeps it on");
     }
 
     #[test]

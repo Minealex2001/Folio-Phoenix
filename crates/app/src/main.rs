@@ -5,6 +5,10 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod autostart;
+mod instance;
+mod shell;
+mod tray;
 mod field;
 mod keys;
 mod lock;
@@ -114,7 +118,9 @@ use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*
 use app::FolioApp;
 use opener::{Source, Startup};
 
-const USAGE: &str = "usage: folio [--notebook ID_OR_NAME] [--open-largest] [--data-dir DIR]
+const USAGE: &str = "usage: folio [--notebook ID_OR_NAME] [--open-largest] [--data-dir DIR] [--background]
+  folio --background                     start in the notification area, without showing the window
+                                         (one Folio runs per data folder: a second start shows the first one)
   folio                                  open the most recently used notebook
   folio --import V1_REPO_DIR             import a v1 vault into a NEW notebook and open it
   folio --import-name DISPLAY_NAME       same, for an old-app vault found by display name
@@ -162,6 +168,8 @@ fn parse_args() -> Result<Startup, String> {
                         .unwrap_or(10_000),
                 );
             }
+            // Read by `main` (`background`): starts without showing the window.
+            "--background" => {}
             "--data-dir" => data_dir = Some(PathBuf::from(args.next().ok_or("--data-dir needs a directory")?)),
             "-h" | "--help" => return Err(USAGE.into()),
             s => return Err(format!("unknown argument: {s}
@@ -215,6 +223,18 @@ fn main() {
     };
 
     let settings_dir = startup.data_dir.clone().or_else(|| paths::data_dir().ok());
+    let background = std::env::args().any(|a| a == "--background");
+    // One Folio per data folder: a second start shows the running one and exits. Its other arguments
+    // are not forwarded (see `instance.rs`). In-memory runs (--stress, --bench-open) are not instances.
+    let instance_key = settings_dir.as_deref().filter(|_| !matches!(startup.source, Source::Stress(_))).map(instance::key_for);
+    let _instance_guard = match instance_key.as_deref().map(|k| instance::claim(k, !background)) {
+        Some(instance::Claim::Second) => {
+            eprintln!("[folio] Folio is already running with this data folder; showing it");
+            return;
+        }
+        Some(instance::Claim::First(g)) => Some(g),
+        None => None,
+    };
     gpui_platform::application().with_assets(folio_ui::Assets).run(move |cx: &mut App| {
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.
         let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
@@ -242,7 +262,9 @@ fn main() {
                     title: Some(theme::WINDOW_TITLE.into()),
                     ..Default::default()
                 }),
-                focus: true,
+                focus: !background,
+                // `--background` (autostart): only the tray icon until the user opens the window.
+                show: !background,
                 // Below this the chrome (sidebar, tabs, right panel) leaves the screens too little
                 // room; the old Flutter app's minimum was 1280x720, this one tolerates a little less.
                 window_min_size: Some(size(px(960.), px(600.))),
@@ -260,18 +282,37 @@ fn main() {
                         s.apply(prefs::system_appearance(window.appearance()), cx);
                     })
                     .detach();
-                let app = cx.new(|cx| FolioApp::new(startup, perf, settings_dir, cx));
+                window.on_window_should_close(cx, |_, cx| shell::should_close(cx));
+                window.observe_window_visibility(|vis, _, cx| shell::visibility_changed(vis, cx)).detach();
+                let app = cx.new(|cx| {
+                    // Something activated the hidden window (the floating meeting window's «Abrir en
+                    // Folio»): show it too.
+                    cx.observe_window_activation(window, |_, window, cx| {
+                        if window.is_window_active() {
+                            shell::show_if_hidden(cx);
+                        }
+                    })
+                    .detach();
+                    FolioApp::new(startup, perf, settings_dir, cx)
+                });
                 let t0 = std::time::Instant::now();
                 cx.global::<theme::Theme>().warm_text(window);
                 trace!("warm_text: {:.1} ms", t0.elapsed().as_secs_f64() * 1000.);
                 app
             },
         );
-        cx.spawn(async move |cx| {
-            if let Err(e) = opened.await {
+        let tray_class = instance_key.as_deref().map(instance::tray_class);
+        cx.spawn(async move |cx| match opened.await {
+            Err(e) => {
                 eprintln!("[folio] could not open window: {e:#}");
                 cx.update(|cx| cx.quit());
             }
+            Ok(main) => cx.update(|cx| {
+                let hwnd = main.update(cx, |_, window, _| shell::hwnd_of(window)).unwrap_or(0);
+                // The tray window carries the instance's class name, so a second start can find it.
+                let rx = tray::create(tray_class.as_deref().unwrap_or("Folio.Tray"));
+                shell::install(main, hwnd, rx, cx);
+            }),
         })
         .detach();
         cx.on_window_closed(|cx, _| {
@@ -285,6 +326,7 @@ fn main() {
         })
         .detach();
         cx.on_app_quit(|cx| {
+            tray::remove();
             if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                 g.shutdown();
             }

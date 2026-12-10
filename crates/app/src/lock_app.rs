@@ -235,7 +235,8 @@ impl FolioApp {
 
     /// Every 120 ms: lock when the idle time ran out.
     pub(crate) fn security_tick(&mut self, cx: &mut Context<Self>) {
-        if self.current_is_encrypted() && !self.is_locked() && self.sec.idle.is_due(Instant::now()) {
+        // A meeting being recorded or processed is stored in this notebook when it ends: locking under it would lose it.
+        if self.current_is_encrypted() && !self.is_locked() && !self.meet.busy() && self.sec.idle.is_due(Instant::now()) {
             lock::trace_lock("idle");
             self.lock_now(cx);
         }
@@ -243,7 +244,8 @@ impl FolioApp {
 
     /// The window was minimised, hidden or moved off-screen.
     pub(crate) fn window_hidden(&mut self, cx: &mut Context<Self>) {
-        if self.settings.lock_on_minimize {
+        // Hidden to the tray counts too (the window is hidden either way); not under a meeting (see above).
+        if self.settings.lock_on_minimize && !self.meet.busy() {
             self.lock_now(cx);
         }
     }
@@ -297,14 +299,24 @@ impl FolioApp {
         if self.is_locked() || self.sec.onboarding.is_some() {
             return;
         }
+        // The registry is the truth for autostart (it may have been changed outside Folio).
+        let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
         if let Some(v) = self.sec.settings.clone() {
-            v.update(cx, |v, cx| v.reopen(cx));
+            v.update(cx, |v, cx| {
+                v.set_autostart(autostart, cx);
+                v.reopen(cx)
+            });
             return;
         }
         let (settings, nb) = (self.settings.clone(), self.notebook_security());
         let view = cx.new(|cx| SettingsView::new(settings, nb, cx));
-        self.sec.settings_sub = Some(cx.subscribe(&view, |this, _, ev: &SettingsEvent, cx| match ev {
+        view.update(cx, |v, cx| v.set_autostart(autostart, cx));
+        self.sec.settings_sub = Some(cx.subscribe(&view, |this, view, ev: &SettingsEvent, cx| match ev {
             SettingsEvent::Changed(s, sys) => this.settings_changed(s.clone(), *sys, cx),
+            SettingsEvent::Autostart(on) => {
+                let now = crate::autostart::set_enabled(*on, this.data_dir.as_deref());
+                view.update(cx, |v, cx| v.set_autostart(now, cx));
+            }
             SettingsEvent::LockNow => this.lock_now(cx),
             SettingsEvent::Dialog(kind) => this.open_dialog(*kind, cx),
             SettingsEvent::PanelOpen(open) => this.set_panel(*open, cx),
@@ -318,7 +330,9 @@ impl FolioApp {
         cx.notify();
     }
 
-    fn settings_changed(&mut self, s: crate::prefs::Settings, system: folio_ui::Appearance, cx: &mut Context<Self>) {
+    fn settings_changed(&mut self, mut s: crate::prefs::Settings, system: folio_ui::Appearance, cx: &mut Context<Self>) {
+        // Ajustes holds a copy from when it opened; the tray notice may have been shown since.
+        s.tray_notice_shown |= self.settings.tray_notice_shown;
         self.apply_settings(s, system, cx);
         self.apply_lock_prefs(cx);
     }
