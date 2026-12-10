@@ -57,6 +57,7 @@ mod page;
 mod paths;
 mod perf;
 mod search;
+mod selection;
 mod shortcuts;
 mod stress;
 mod text;

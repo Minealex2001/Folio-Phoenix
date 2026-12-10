@@ -71,6 +71,9 @@ pub fn diff_splice(blocks: &[DocBlock], at: usize, removed: &[DocBlock], inserte
     if let Some(ops) = rotation_ops(blocks, at, removed, ins) {
         return ops;
     }
+    if let Some(ops) = permutation_ops(blocks, at, removed, ins) {
+        return ops;
+    }
 
     let mut rem_pos: HashMap<&str, usize> = HashMap::new();
     for (i, b) in removed.iter().enumerate() {
@@ -164,6 +167,73 @@ fn rotation_ops(blocks: &[DocBlock], at: usize, removed: &[DocBlock], ins: &[Doc
         field_ops(&old[b.id.as_str()].to_core(), &b.to_core(), &mut ops);
     }
     Some(ops)
+}
+
+/// The blocks of `removed` reappear in `ins` in another order that is not a rotation (several
+/// blocks dragged together). Returns a `Move` for every block that is not part of the longest
+/// run that kept its relative order, in the new order so every `prev` is already in place,
+/// plus the field changes of every block.
+fn permutation_ops(blocks: &[DocBlock], at: usize, removed: &[DocBlock], ins: &[DocBlock]) -> Option<Vec<BlockOp>> {
+    let n = removed.len();
+    if n < 2 || ins.len() != n {
+        return None;
+    }
+    let mut old: HashMap<&str, usize> = HashMap::new();
+    for (i, b) in removed.iter().enumerate() {
+        if old.insert(b.id.as_str(), i).is_some() {
+            return None;
+        }
+    }
+    let mut pos = Vec::with_capacity(n);
+    let mut seen = HashSet::new();
+    for b in ins {
+        let p = *old.get(b.id.as_str())?;
+        if !seen.insert(p) {
+            return None;
+        }
+        pos.push(p);
+    }
+    let keep = longest_increasing(&pos);
+    let mut ops = Vec::new();
+    for i in 0..n {
+        if keep[i] {
+            continue;
+        }
+        let idx = at + i;
+        let (prev, next) = if idx > 0 {
+            (Some(blocks[idx - 1].id.clone()), None)
+        } else {
+            let next = (i + 1..n).find(|&j| keep[j]).map(|j| ins[j].id.clone()).or_else(|| blocks.get(at + n).map(|b| b.id.clone()));
+            (None, next)
+        };
+        ops.push(BlockOp::Move { id: ins[i].id.clone(), prev, next });
+    }
+    for (i, b) in ins.iter().enumerate() {
+        field_ops(&removed[pos[i]].to_core(), &b.to_core(), &mut ops);
+    }
+    Some(ops)
+}
+
+/// Which elements of `v` (distinct numbers) belong to one longest strictly increasing subsequence.
+fn longest_increasing(v: &[usize]) -> Vec<bool> {
+    let mut tails: Vec<usize> = Vec::new(); // indices into v
+    let mut prev: Vec<Option<usize>> = vec![None; v.len()];
+    for i in 0..v.len() {
+        let p = tails.partition_point(|&t| v[t] < v[i]);
+        prev[i] = p.checked_sub(1).map(|q| tails[q]);
+        if p == tails.len() {
+            tails.push(i);
+        } else {
+            tails[p] = i;
+        }
+    }
+    let mut keep = vec![false; v.len()];
+    let mut cur = tails.last().copied();
+    while let Some(i) = cur {
+        keep[i] = true;
+        cur = prev[i];
+    }
+    keep
 }
 
 /// Run one op against the store. `Ok(false)`: the block it addresses is gone.

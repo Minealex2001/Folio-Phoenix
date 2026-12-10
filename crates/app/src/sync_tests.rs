@@ -84,7 +84,9 @@ fn random_run(seed: u64, steps: usize, empty_start: bool) {
         while !doc.blocks.get(ix).is_none_or(|b| b.source.is_char_boundary(at)) {
             at -= 1;
         }
-        match rng.below(12) {
+        // Block selection operations act on a few random roots.
+        let roots: Vec<usize> = (0..1 + rng.below(3)).map(|_| rng.below(n.max(1))).collect();
+        match rng.below(20) {
             0 | 1 => {
                 doc.enter(ix, at..at, now);
             }
@@ -122,8 +124,37 @@ fn random_run(seed: u64, steps: usize, empty_start: bool) {
             10 => {
                 doc.undo();
             }
-            _ => {
+            11 => {
                 doc.redo();
+            }
+            12 => {
+                doc.delete_roots(&roots, now);
+            }
+            13 => {
+                doc.indent_roots(&roots, if rng.below(2) == 0 { 1 } else { -1 }, now);
+            }
+            14 => {
+                let kinds = [Kind::H1, Kind::Bullet, Kind::Todo, Kind::Paragraph];
+                doc.convert_roots(&roots, &kinds[rng.below(4)], now);
+            }
+            15 => {
+                let to = rng.below(n + 1);
+                doc.move_roots(&roots, to, rng.below(3) as u32, now);
+            }
+            16 => {
+                doc.move_run(&roots, rng.below(2) == 0, 0..0, now);
+            }
+            17 => {
+                doc.duplicate_blocks(&roots, 0..0, now);
+            }
+            18 => {
+                if let Some(b) = doc.blocks.get(ix) {
+                    let items = vec![b.to_core()];
+                    doc.insert_copies(rng.below(n + 1), rng.below(2), &items, rng.below(3) as u32, now);
+                }
+            }
+            _ => {
+                doc.move_subtree(ix, rng.below(n + 1), rng.below(3) as u32, now);
             }
         }
         w.send_ops(&page, doc.take_ops());

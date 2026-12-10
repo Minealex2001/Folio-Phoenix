@@ -141,6 +141,13 @@ pub enum EditorEvent {
     DuplicateBlock,
     /// Ctrl+V of a bare URL in an empty block: the page offers what to make of it.
     PasteUrl { url: String },
+    /// Ctrl+A with the whole text of the block already selected: select every block.
+    SelectAllBlocks,
+    /// Shift+Up / Shift+Down at the first / last line with the text selected up to the edge:
+    /// leave the text and select blocks.
+    SelectBlocks { up: bool },
+    /// Ctrl+V with the blocks copied inside Folio on the clipboard.
+    PasteBlocks,
 }
 
 /// Keys the editor hands to the page while a menu is open instead of acting on them.
@@ -529,6 +536,10 @@ impl TextEditor {
 
     fn select_up(&mut self, _: &SelectUp, window: &mut Window, cx: &mut Context<Self>) {
         let (edge, _) = self.at_vertical_edge(true);
+        if edge && self.cursor_offset() == 0 && !self.menu_open && self.marked_range.is_none() {
+            cx.emit(EditorEvent::SelectBlocks { up: true });
+            return;
+        }
         let to = if edge { 0 } else { self.vertical_index(-1.) };
         self.select_to(to, window, cx);
         self.moved(cx);
@@ -536,6 +547,10 @@ impl TextEditor {
 
     fn select_down(&mut self, _: &SelectDown, window: &mut Window, cx: &mut Context<Self>) {
         let (edge, _) = self.at_vertical_edge(false);
+        if edge && self.cursor_offset() == self.content.len() && !self.menu_open && self.marked_range.is_none() {
+            cx.emit(EditorEvent::SelectBlocks { up: false });
+            return;
+        }
         let to = if edge { self.content.len() } else { self.vertical_index(1.) };
         self.select_to(to, window, cx);
         self.moved(cx);
@@ -567,6 +582,11 @@ impl TextEditor {
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        // Ctrl+A twice: the first selects the text of the block, the second every block.
+        if self.selected_range == (0..self.content.len()) && !self.menu_open && self.marked_range.is_none() {
+            cx.emit(EditorEvent::SelectAllBlocks);
+            return;
+        }
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx);
         self.moved(cx);
@@ -730,25 +750,33 @@ impl TextEditor {
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
-            ));
+            let item = ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string());
+            crate::selection::port(cx).write(item, cx);
         }
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected_range.clone()].to_string(),
-            ));
+            let item = ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string());
+            crate::selection::port(cx).write(item, cx);
             self.replace(None, "", false, true, window, cx);
         }
     }
 
+    /// Insert `text` at the caret (replacing the selection) as if it had been typed.
+    pub fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace(None, text, true, false, window, cx);
+    }
+
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = cx.read_from_clipboard() else { return };
+        let Some(item) = crate::selection::port(cx).read(cx) else { return };
         if let Some(text) = item.text() {
             let text = text.replace("\r\n", "\n");
+            // Blocks copied inside Folio come back as blocks, not as their Markdown text.
+            if self.smart_paste && self.code.is_none() && crate::selection::is_block_clip(cx, &text) {
+                cx.emit(EditorEvent::PasteBlocks);
+                return;
+            }
             match crate::paste::plan(&text, &self.content, self.selected_range.clone(), self.code.is_some() || !self.smart_paste) {
                 crate::paste::Plan::WrapSelection(md) => self.replace(None, &md, false, true, window, cx),
                 crate::paste::Plan::Offer(url) => cx.emit(EditorEvent::PasteUrl { url }),
