@@ -1104,7 +1104,13 @@ impl PageView {
             .map(|b| point(b.left(), b.bottom() + t.space_1))
             .unwrap_or(self.ext.slash_anchor);
         let epoch = self.ext.slash_presence.epoch();
-        let wrapper = div().occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu);
+        // A press on an entry must not take the focus: the editor would see itself blurred,
+        // end the edit and close this menu before the button is released.
+        let wrapper = div()
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(menu);
         let body = if self.ext.slash_presence.is_open() {
             pop_in(wrapper, replay_id("slash-in", epoch), &t).into_any_element()
         } else {
