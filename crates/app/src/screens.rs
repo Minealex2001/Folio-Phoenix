@@ -1,236 +1,340 @@
-//! Glue between the window (`FolioApp`) and the history panel, the version preview, the
-//! trash screen and the toasts: opening and closing them, restoring versions, undoing a trash.
+//! Glue between the app and the two screens built on top of the notebook:
+//! which one the main area shows, loading their data on the background
+//! executor (debounced, dropped when stale), and carrying out the writes they
+//! ask for (toggle a task, quick-capture a task) through the normal writer path.
 
 use std::time::Duration;
 
-use folio_ui::overlays::ToastTone;
+use folio_core::Block;
+use folio_store::{BlockPatch, TaskItem, TaskKind};
+use folio_ui::motion::{Edge, slide_in};
+use folio_ui::tokens;
 use gpui::prelude::*;
-use gpui::{Context, Window};
+use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Subscription, Task, div};
+use serde_json::Value;
 
 use crate::app::{Dest, FolioApp};
-use crate::history_view::{HistoryEvent, PreviewEvent, PreviewView, REFRESH_EVERY};
-use crate::toasts::ToastFn;
-use crate::trash_view::{TrashEvent, TrashView, restore_message};
+use crate::clock::Clock;
+use crate::edit::BlockOp;
+use crate::home::{HomeEvent, HomeView};
+use crate::opener::open_reader;
+use crate::overview::{self, Overview, Request};
+use crate::tasks::{TasksEvent, TasksView};
 
-/// The right panel's tabs.
-pub const TAB_OUTLINE: usize = 0;
-pub const TAB_HISTORY: usize = 1;
+/// Title of the page that collects tasks captured from Home.
+pub const INBOX_TITLE: &str = "Bandeja de entrada";
+
+/// What the main area shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainView {
+    /// The page editor with the tab strip's pages.
+    Page,
+    Home,
+    Tasks,
+    /// The trash screen (`side_screens.rs`).
+    Trash,
+    /// Read-only preview of a page version, with the page's tab and the right panel kept.
+    Preview,
+}
+
+pub struct Screens {
+    pub main: MainView,
+    /// Screen to show once the notebook has opened (test hook, see `FOLIO_START_VIEW`).
+    start: Option<MainView>,
+    pub home: Entity<HomeView>,
+    pub tasks: Entity<TasksView>,
+    /// Open tasks for the sidebar counter (None until first loaded).
+    pub open_tasks: Option<i64>,
+    refresh: Option<Task<()>>,
+    /// Bumped by local writes: a load that started before one is stale.
+    local_gen: u64,
+    /// Bumped on every screen change (restarts the entrance animation).
+    epoch: usize,
+    _subs: Vec<Subscription>,
+}
+
+impl Screens {
+    pub fn new(cx: &mut Context<FolioApp>) -> Self {
+        let home = cx.new(HomeView::new);
+        let tasks = cx.new(TasksView::new);
+        // `FOLIO_START_VIEW=home|tasks` opens that screen first (handy for tests).
+        let start = match std::env::var("FOLIO_START_VIEW").as_deref() {
+            Ok("home") => Some(MainView::Home),
+            Ok("tasks") => Some(MainView::Tasks),
+            _ => None,
+        };
+        let subs = vec![
+            cx.subscribe(&home, |this, _, ev: &HomeEvent, cx| this.on_home_event(ev, cx)),
+            cx.subscribe(&tasks, |this, _, ev: &TasksEvent, cx| this.on_tasks_event(ev, cx)),
+        ];
+        Self { main: MainView::Page, start, home, tasks, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
+    }
+}
+
+/// New status text of a `task` block's JSON, keeping every other field.
+pub fn task_json_with_status(raw: &str, done: bool) -> Option<String> {
+    let mut v: Value = serde_json::from_str(raw).ok()?;
+    let obj = v.as_object_mut()?;
+    obj.insert("status".into(), Value::String(if done { "done" } else { "todo" }.into()));
+    // Kanban columns follow the status when they are the default ones.
+    if let Some(Value::String(col)) = obj.get("columnId")
+        && matches!(col.as_str(), "col_todo" | "col_doing" | "col_done")
+    {
+        obj.insert("columnId".into(), Value::String(if done { "col_done" } else { "col_todo" }.into()));
+    }
+    serde_json::to_string(&v).ok()
+}
 
 impl FolioApp {
-    // -- right panel tabs ------------------------------------------------------------------
+    // -- which screen ----------------------------------------------------------------------
 
-    pub(crate) fn set_panel_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
-        if self.panel_tab != tab {
-            self.panel_tab = tab;
-            self.panel_tab_epoch += 1;
-            self.sync_history_active(cx);
-            cx.notify();
-        }
-    }
-
-    /// The history list is only read while its tab is visible.
-    pub(crate) fn sync_history_active(&mut self, cx: &mut Context<Self>) {
-        let want = self.panel.is_open() && self.panel_tab == TAB_HISTORY;
-        self.history.update(cx, |h, cx| h.set_active(want, cx));
-    }
-
-    /// Called from the 120 ms tick: keeps the visible history list fresh.
-    pub(crate) fn history_tick(&mut self, cx: &mut Context<Self>) {
-        self.sync_history_active(cx);
-        let due = self.history.read(cx).is_active() && self.history.read(cx).last_refresh.elapsed() >= REFRESH_EVERY;
-        if due {
-            self.history.update(cx, |h, cx| h.refresh(cx));
-        }
-    }
-
-    pub(crate) fn on_history_event(&mut self, ev: &HistoryEvent, cx: &mut Context<Self>) {
-        match ev {
-            HistoryEvent::Open(id) => self.open_preview(*id, cx),
-            HistoryEvent::Notice(m) => self.toast_info(m.clone(), cx),
-            HistoryEvent::Failed(m) => self.toast_error(m.clone(), cx),
-            HistoryEvent::Deleted(id) => {
-                if self.preview.as_ref().is_some_and(|p| p.read(cx).snapshot_id() == *id) {
-                    self.close_preview(cx);
-                }
-            }
-        }
-    }
-
-    // -- the version preview ---------------------------------------------------------------
-
-    pub(crate) fn open_preview(&mut self, snapshot: i64, cx: &mut Context<Self>) {
-        let Some(db) = self.db.clone() else { return };
-        self.trash_view = None;
-        // The page is not shown while previewing: leave block editing so it can be re-entered afterwards.
-        self.page.update(cx, |p, cx| p.end_editing(None, cx));
-        let writer = self.writer.clone();
-        let view = cx.new(|cx| PreviewView::new(db, writer, snapshot, cx));
-        self.preview_sub = Some(cx.subscribe(&view, |this, _, ev: &PreviewEvent, cx| match ev {
-            PreviewEvent::Restore(id) => this.restore_version(*id, cx),
-            PreviewEvent::Close => this.close_preview(cx),
-        }));
-        self.preview = Some(view);
-        self.history.update(cx, |h, cx| h.set_selected(Some(snapshot), cx));
-        cx.notify();
-    }
-
-    pub(crate) fn close_preview(&mut self, cx: &mut Context<Self>) {
-        if self.preview.take().is_some() {
-            self.preview_sub = None;
-            self.history.update(cx, |h, cx| h.set_selected(None, cx));
-            cx.notify();
-        }
-    }
-
-    /// Restore a version: pending edits are written first (the restore is queued behind them on
-    /// the writer thread), the current state is kept as a "before restore" snapshot, the page reloads.
-    pub(crate) fn restore_version(&mut self, snapshot: i64, cx: &mut Context<Self>) {
-        let Some(w) = self.writer.clone() else { return };
-        self.page.update(cx, |p, cx| p.end_editing(None, cx));
-        let rx = w.run_job("restore-snapshot", move |s| s.restore_snapshot(snapshot));
-        self.screen_task = Some(cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(60)) }).await;
-            this.update(cx, |this, cx| match r {
-                Ok(Ok(rep)) => {
-                    this.close_preview(cx);
-                    this.after_restore(cx);
-                    let before = rep.before.id;
-                    let undo: ToastFn = std::rc::Rc::new(move |this, cx| this.restore_version_silent(before, cx));
-                    this.toast(
-                        "Versión restaurada. Lo que había antes quedó guardado en el historial.",
-                        ToastTone::Success,
-                        Some(("Deshacer", undo)),
-                        cx,
-                    );
-                }
-                Ok(Err(e)) => {
-                    this.toast_error(format!("No se pudo restaurar la versión: {e}"), cx);
-                    if let Some(p) = &this.preview {
-                        p.update(cx, |p, cx| p.set_busy(false, cx));
-                    }
-                }
-                Err(_) => this.toast_error("No se pudo restaurar la versión: tiempo agotado", cx),
-            })
-            .ok();
-        }));
-    }
-
-    /// The "Deshacer" of a restore: restores the before-restore snapshot.
-    fn restore_version_silent(&mut self, snapshot: i64, cx: &mut Context<Self>) {
-        let Some(w) = self.writer.clone() else { return };
-        self.page.update(cx, |p, cx| p.end_editing(None, cx));
-        let rx = w.run_job("undo-restore", move |s| s.restore_snapshot(snapshot));
-        self.screen_task = Some(cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(60)) }).await;
-            this.update(cx, |this, cx| match r {
-                Ok(Ok(_)) => {
-                    this.after_restore(cx);
-                    this.toast_info("Restauración deshecha", cx);
-                }
-                Ok(Err(e)) => this.toast_error(format!("No se pudo deshacer: {e}"), cx),
-                Err(_) => this.toast_error("No se pudo deshacer: tiempo agotado", cx),
-            })
-            .ok();
-        }));
-    }
-
-    /// Reload the page (and the tree, the title may have changed) and the history list.
-    fn after_restore(&mut self, cx: &mut Context<Self>) {
-        self.after_tree.push(Box::new(|this, cx| this.reopen_current(cx)));
-        self.reload_tree(None, cx);
-        self.history.update(cx, |h, cx| h.refresh(cx));
-    }
-
-    pub(crate) fn reopen_current(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.current_page_id().map(str::to_string) else { return };
-        if let Some(ix) = self.rows.iter().position(|r| r.id == id) {
-            self.open_row(ix, None, false, None, cx);
-        }
-    }
-
-    // -- trash ---------------------------------------------------------------------------------
-
-    pub(crate) fn open_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
-        if self.trash_view.is_some() {
+    pub(crate) fn show_main(&mut self, view: MainView, cx: &mut Context<Self>) {
+        if self.screens.main == view {
             return;
         }
-        self.preview = None;
-        self.preview_sub = None;
-        let view = cx.new(|cx| TrashView::new(db, writer, window, cx));
-        self.trash_sub = Some(cx.subscribe(&view, |this, _, ev: &TrashEvent, cx| match ev {
-            TrashEvent::Restored { title, restore } => {
-                this.toast_info(restore_message(title, restore), cx);
-                this.reload_tree(None, cx);
-            }
-            TrashEvent::Count(n) => {
-                this.trash_count = *n;
-                cx.notify();
-            }
-            TrashEvent::Notice(m) => this.toast_info(m.clone(), cx),
-            TrashEvent::Failed(m) => this.toast_error(m.clone(), cx),
-        }));
-        self.trash_view = Some(view);
+        self.screens.main = view;
+        self.screens.epoch += 1;
+        // One switch for the whole content area: leaving Trash or Preview drops their views.
+        if view != MainView::Trash {
+            self.trash_view = None;
+            self.trash_sub = None;
+        }
+        if view != MainView::Preview && self.preview.take().is_some() {
+            self.preview_sub = None;
+            self.history.update(cx, |h, cx| h.set_selected(None, cx));
+        }
+        match view {
+            MainView::Home => self.screens.home.update(cx, |h, cx| h.show_again(cx)),
+            _ => {}
+        }
+        if matches!(view, MainView::Home | MainView::Tasks) {
+            self.refresh_screens(Duration::ZERO, cx);
+        }
         cx.notify();
     }
 
-    pub(crate) fn close_trash(&mut self, cx: &mut Context<Self>) {
-        if self.trash_view.take().is_some() {
-            self.trash_sub = None;
+    /// Called once the notebook is open: show the screen asked for by `FOLIO_START_VIEW`.
+    pub(crate) fn apply_start_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(v) = self.screens.start.take() {
+            self.show_main(v, cx);
+        }
+    }
+
+    /// A page was opened (or a tab picked): the editor takes the main area back.
+    pub(crate) fn show_page_view(&mut self, cx: &mut Context<Self>) {
+        self.show_main(MainView::Page, cx);
+    }
+
+    /// The Home or Tasks element for the main area (None while pages are shown).
+    pub(crate) fn render_screen(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = tokens(cx).clone();
+        let (child, name): (AnyElement, &str) = match self.screens.main {
+            MainView::Page => return None,
+            MainView::Home => (self.screens.home.clone().into_any_element(), "home"),
+            MainView::Tasks => (self.screens.tasks.clone().into_any_element(), "tasks"),
+            MainView::Trash => (self.trash_view.clone()?.into_any_element(), "trash"),
+            MainView::Preview => (self.preview.clone()?.into_any_element(), "preview"),
+        };
+        // Screen switch: a short fade and rise; it replays on every change of screen.
+        Some(
+            slide_in(
+                div().flex_1().min_h_0().w_full().child(child),
+                SharedString::from(format!("screen-{name}-{}", self.screens.epoch)),
+                &t,
+                Edge::Bottom,
+                t.space_2,
+                t.motion_slow,
+            )
+            .into_any_element(),
+        )
+    }
+
+    // -- loading ---------------------------------------------------------------------------
+
+    /// Something may have changed in the notebook: reload soon (debounced).
+    pub(crate) fn screens_dirty(&mut self, cx: &mut Context<Self>) {
+        self.refresh_screens(Duration::from_millis(350), cx);
+    }
+
+    /// Forget everything (another notebook is opening).
+    pub(crate) fn screens_reset(&mut self, cx: &mut Context<Self>) {
+        self.screens.refresh = None;
+        self.screens.open_tasks = None;
+        self.screens.home.update(cx, |h, cx| h.reset(cx));
+        self.screens.tasks.update(cx, |t, cx| t.reset(cx));
+    }
+
+    /// Load what is on screen (always the counter) after `delay`. A newer request
+    /// replaces a pending one; results for another notebook or older than a local
+    /// write are dropped.
+    pub(crate) fn refresh_screens(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        let main = self.screens.main;
+        let req = Request {
+            clock: Clock::now(),
+            home: (main == MainView::Home).then(|| self.screens.home.read(cx).request()),
+            tasks: main == MainView::Tasks,
+        };
+        let gen_at_start = self.screens.local_gen;
+        let clock = req.clock;
+        self.screens.refresh = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let db_bg = db.clone();
+            let result: Result<Overview, String> = cx
+                .background_spawn(async move { overview::load(&db_bg, &req).map_err(|e| format!("{e:#}")) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.db.as_ref() != Some(&db) || this.screens.local_gen != gen_at_start {
+                    return;
+                }
+                match result {
+                    Ok(o) => this.apply_overview(o, clock, cx),
+                    Err(e) => eprintln!("[folio] could not load Home/Tasks data: {e}"),
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn apply_overview(&mut self, o: Overview, clock: Clock, cx: &mut Context<Self>) {
+        let changed = self.screens.open_tasks != Some(o.open_tasks);
+        self.screens.open_tasks = Some(o.open_tasks);
+        if let Some(h) = o.home {
+            self.screens.home.update(cx, |v, cx| v.set_data(h, o.open_tasks, clock, cx));
+        }
+        if let Some(t) = o.tasks {
+            self.screens.tasks.update(cx, |v, cx| v.set_items(t, clock, cx));
+        }
+        if changed {
             cx.notify();
         }
     }
 
-    /// Leave the preview and the trash screen (a page is about to be shown).
-    pub(crate) fn leave_screens(&mut self, cx: &mut Context<Self>) {
-        self.close_preview(cx);
-        self.close_trash(cx);
+    // -- what the screens ask for ----------------------------------------------------------
+
+    fn on_home_event(&mut self, ev: &HomeEvent, cx: &mut Context<Self>) {
+        match ev {
+            HomeEvent::OpenPage { page_id, new_tab, block } => {
+                self.go_to(page_id, if *new_tab { Dest::NewTab } else { Dest::Current }, block.clone(), false, cx)
+            }
+            HomeEvent::NewNote => self.new_page(None, Dest::NewTab, cx),
+            HomeEvent::ToggleTask(item) => self.toggle_task(item, cx),
+            HomeEvent::AddTask(text) => self.quick_add_task(text.clone(), cx),
+            HomeEvent::Refresh => self.refresh_screens(Duration::ZERO, cx),
+            HomeEvent::ShowTasks => self.show_main(MainView::Tasks, cx),
+        }
     }
 
-    /// Count of trashed pages for the sidebar entry, read off the UI thread.
-    pub(crate) fn refresh_trash_count(&mut self, cx: &mut Context<Self>) {
-        let Some(db) = self.db.clone() else { return };
-        self.count_task = Some(cx.spawn(async move |this, cx| {
-            let n = cx
-                .background_spawn(async move { crate::opener::open_reader(&db).and_then(|s| s.count_trashed_roots()).ok() })
+    fn on_tasks_event(&mut self, ev: &TasksEvent, cx: &mut Context<Self>) {
+        match ev {
+            TasksEvent::Toggle(item) => self.toggle_task(item, cx),
+            TasksEvent::Open { page_id, block_id } => self.go_to(page_id, Dest::Current, Some(block_id.clone()), false, cx),
+        }
+    }
+
+    /// Write the new state of a task (`item.done` is the state to store) through the
+    /// writer, then reload once it is durable.
+    fn toggle_task(&mut self, item: &TaskItem, cx: &mut Context<Self>) {
+        let Some(writer) = self.writer.clone() else { return };
+        let op = match item.kind {
+            TaskKind::Todo => {
+                BlockOp::Fields { id: item.block_id.clone(), patch: BlockPatch { checked: Some(Some(item.done)), ..Default::default() } }
+            }
+            TaskKind::Task => {
+                let Some(text) = item.raw.as_deref().and_then(|r| task_json_with_status(r, item.done)) else { return };
+                BlockOp::Text { id: item.block_id.clone(), text }
+            }
+        };
+        writer.send_ops(&item.page_id, vec![op]);
+        self.screens.local_gen += 1;
+        let rx = writer.flush_async();
+        self.screens.refresh = Some(cx.spawn(async move |this, cx| {
+            cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(10)).ok() }).await;
+            this.update(cx, |this, cx| this.refresh_screens(Duration::from_millis(60), cx)).ok();
+        }));
+    }
+
+    /// Append a to-do to the "Bandeja de entrada" page, creating it on first use.
+    fn quick_add_task(&mut self, text: String, cx: &mut Context<Self>) {
+        let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
+        self.screens.local_gen += 1;
+        self.screens.refresh = Some(cx.spawn(async move |this, cx| {
+            let result: Result<bool, String> = cx
+                .background_spawn(async move {
+                    let found = open_reader(&db).and_then(|s| s.find_root_page_by_title(INBOX_TITLE)).map_err(|e| format!("{e:#}"))?;
+                    let (page, first_block) = match found {
+                        Some(p) => (p, None),
+                        None => {
+                            let meta = writer
+                                .create_page(None, INBOX_TITLE)
+                                .recv_timeout(Duration::from_secs(20))
+                                .map_err(|e| e.to_string())??;
+                            let b0 = format!("{}_b0", meta.id);
+                            (meta.id, Some(b0))
+                        }
+                    };
+                    let ops = match &first_block {
+                        // A new page starts with one empty paragraph: it becomes the to-do.
+                        Some(b0) => vec![
+                            BlockOp::Text { id: b0.clone(), text },
+                            BlockOp::Fields {
+                                id: b0.clone(),
+                                patch: BlockPatch { kind: Some("todo".into()), checked: Some(Some(false)), ..Default::default() },
+                            },
+                        ],
+                        None => vec![BlockOp::Insert {
+                            prev: None,
+                            next: None,
+                            block: Block {
+                                id: format!("{page}_{}", crate::ids::uuid_v4()),
+                                kind: "todo".into(),
+                                text,
+                                depth: 0,
+                                checked: Some(false),
+                                extra: Default::default(),
+                            },
+                        }],
+                    };
+                    writer.send_ops(&page, ops);
+                    writer.flush(Duration::from_secs(10));
+                    Ok(first_block.is_some())
+                })
                 .await;
-            this.update(cx, |this, cx| {
-                if let Some(n) = n.filter(|n| *n != this.trash_count) {
-                    this.trash_count = n;
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
-    }
-
-    /// A page went to the trash: say so, with a way back.
-    pub(crate) fn after_trash(&mut self, ids: Vec<String>, title: gpui::SharedString, cx: &mut Context<Self>) {
-        self.refresh_trash_count(cx);
-        let Some(root) = ids.first().cloned() else { return };
-        let undo: ToastFn = std::rc::Rc::new(move |this, cx| this.undo_trash(root.clone(), cx));
-        self.toast(format!("«{title}» movida a la papelera"), ToastTone::Neutral, Some(("Deshacer", undo)), cx);
-    }
-
-    fn undo_trash(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(w) = self.writer.clone() else { return };
-        let pid = id.clone();
-        let rx = w.run_job("undo-trash", move |s| s.restore_trashed_page(&pid));
-        self.screen_task = Some(cx.spawn(async move |this, cx| {
-            let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(30)) }).await;
-            this.update(cx, |this, cx| match r {
-                Ok(Ok(res)) => {
-                    this.refresh_trash_count(cx);
-                    this.go_to(&id, Dest::Current, None, false, cx);
-                    this.toast_info(if res.to_root { "Página restaurada en el nivel raíz" } else { "Página restaurada" }, cx);
-                    if let Some(t) = &this.trash_view {
-                        t.update(cx, |t, cx| t.reload(cx));
+            this.update(cx, |this, cx| match result {
+                Ok(created) => {
+                    if created {
+                        this.reload_tree(None, cx);
                     }
+                    this.refresh_screens(Duration::ZERO, cx);
                 }
-                Ok(Err(e)) => this.toast_error(format!("No se pudo restaurar: {e}"), cx),
-                Err(_) => this.toast_error("No se pudo restaurar: tiempo agotado", cx),
+                Err(e) => this.sidebar_message = Some((format!("No se pudo añadir la tarea: {e}").into(), true)),
             })
             .ok();
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_status_rewrite_keeps_other_fields() {
+        let raw = r#"{"columnId":"col_doing","dueDate":"2026-12-10","status":"in_progress","tags":["a"],"title":"Hacer"}"#;
+        let done = task_json_with_status(raw, true).unwrap();
+        let v: Value = serde_json::from_str(&done).unwrap();
+        assert_eq!(v["status"], "done");
+        assert_eq!(v["columnId"], "col_done");
+        assert_eq!(v["dueDate"], "2026-12-10");
+        assert_eq!(v["tags"][0], "a");
+        let back = task_json_with_status(&done, false).unwrap();
+        let v: Value = serde_json::from_str(&back).unwrap();
+        assert_eq!((v["status"].as_str(), v["columnId"].as_str()), (Some("todo"), Some("col_todo")));
+        // a custom Kanban column is left alone
+        let custom = task_json_with_status(r#"{"columnId":"mine","status":"todo","title":"x"}"#, true).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&custom).unwrap()["columnId"], "mine");
+        assert!(task_json_with_status("not json", true).is_none());
     }
 }

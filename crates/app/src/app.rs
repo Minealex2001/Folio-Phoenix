@@ -31,6 +31,7 @@ use crate::opener::{OpenedNotebook, Source, Startup, open_notebook, open_reader}
 use crate::page::{PageEvent, PageView};
 use crate::perf::Perf;
 use crate::prefs::{self, PrefsGlobal, Settings};
+use crate::screens::Screens;
 use crate::search::{SearchEvent, SearchView};
 use crate::stress::stress_blocks;
 use crate::tabs::{Closed, Tabs};
@@ -66,6 +67,7 @@ pub const CONFIRM_CONTEXT: &str = "FolioConfirm";
 const PANEL_KEY: &str = "ui.side_panel_open";
 
 pub fn bind_keys(cx: &mut App) {
+    crate::tasks::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("ctrl-n", NewPage, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-k", OpenSearch, Some(ROOT_CONTEXT)),
@@ -148,14 +150,16 @@ pub enum MenuKind {
 
 /// A tree reload that ends by opening a page.
 pub(crate) struct OpenAfter {
-    id: String,
-    dest: Dest,
-    block: Option<String>,
-    edit_title: bool,
+    pub(crate) id: String,
+    pub(crate) dest: Dest,
+    pub(crate) block: Option<String>,
+    pub(crate) edit_title: bool,
 }
 
 pub struct FolioApp {
     pub(crate) page: Entity<PageView>,
+    /// Home and Tasks screens and what the main area shows (see `screens.rs`).
+    pub(crate) screens: Screens,
     pub(crate) db: Option<PathBuf>,
     pub(crate) history: Entity<HistoryPanel>,
     pub(crate) preview: Option<Entity<PreviewView>>,
@@ -333,7 +337,9 @@ impl FolioApp {
                 rc
             });
         let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
+        let screens = Screens::new(cx);
         let mut this = Self {
+            screens,
             page,
             history,
             preview: None,
@@ -427,6 +433,9 @@ impl FolioApp {
         let Some(w) = &self.writer else { return };
         let st = w.state();
         if st != self.save_state {
+            if st == SaveState::Saved {
+                self.screens_dirty(cx);
+            }
             self.save_state = st;
             cx.notify();
         }
@@ -506,6 +515,7 @@ impl FolioApp {
                 self.db = Some(n.info.db.clone());
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
                 self.refresh_trash_count(cx);
+                self.refresh_screens(Duration::ZERO, cx);
                 self.reader = Some(n.reader);
                 *self.writer_global.borrow_mut() = Some(n.writer.clone());
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
@@ -528,6 +538,7 @@ impl FolioApp {
                 }
             }
         }
+        self.apply_start_view(cx);
         cx.notify();
     }
 
@@ -557,6 +568,7 @@ impl FolioApp {
         self.selected = None;
         self.tabs.clear();
         self.notebook_id = None;
+        self.screens_reset(cx);
         self.page.update(cx, |p, cx| {
             p.set_writer(None);
             p.set_loading("".into(), None, None, cx);
@@ -626,6 +638,7 @@ impl FolioApp {
     /// Open a page in the shown tab or in a new one (a page that is already open
     /// just gets its tab shown). `block`: scroll to it once loaded.
     pub fn go_to(&mut self, id: &str, dest: Dest, block: Option<String>, edit_title: bool, cx: &mut Context<Self>) {
+        self.show_page_view(cx);
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else {
             self.reload_tree(Some(OpenAfter { id: id.to_string(), dest, block, edit_title }), cx);
             return;
@@ -658,6 +671,7 @@ impl FolioApp {
     }
 
     pub(crate) fn switch_tab(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.show_page_view(cx);
         if self.tabs.active_index() == Some(i) || i >= self.tabs.len() {
             return;
         }
@@ -783,6 +797,7 @@ impl FolioApp {
                                 this.tabs.rename(&id, &title);
                             }
                         }
+                        this.screens_dirty(cx);
                         this.sidebar_message = if this.rows.is_empty() {
                             Some(("Aún no hay páginas. Pulsa Ctrl+N".into(), false))
                         } else {
