@@ -576,11 +576,11 @@ mod other {
     pub fn create(_: &str) -> Option<UnboundedReceiver<Cmd>> {
         let (tx, rx) = unbounded();
         *TX.lock().unwrap() = Some(tx);
-        MenuEvent::set_event_handler(Some(|e: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(|e: MenuEvent| {
             if let Some(c) = e.id.0.parse().ok().and_then(command_for) {
                 post(c);
             }
-        }));
+        })));
         TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| {
             if matches!(e, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) {
                 post(Cmd::Show);
