@@ -44,7 +44,7 @@ pub enum Kind {
 impl Kind {
     /// Kinds that turn into a text field when clicked.
     pub fn is_editable(&self) -> bool {
-        self.is_text()
+        self.is_text() || matches!(self, Kind::Code { .. })
     }
 
     /// Kinds whose `text` is Markdown-inline and can be edited as text.
@@ -133,6 +133,8 @@ pub struct DocBlock {
     inline: OnceCell<Inline>,
     /// Table blocks: `source` parsed, on first use (see `table`).
     table: OnceCell<Arc<Table>>,
+    /// Code blocks: highlighted runs of `source`, on first use (see `code_tokens`).
+    hl: OnceCell<Arc<Vec<crate::code::Token>>>,
     /// Toggle blocks: children (deeper blocks that follow) are hidden.
     pub collapsed: bool,
     /// Unknown fields, preserved for a lossless round trip.
@@ -152,6 +154,7 @@ impl DocBlock {
             source: text,
             inline: OnceCell::new(),
             table: OnceCell::new(),
+            hl: OnceCell::new(),
             collapsed: false,
             extra: Map::new(),
         };
@@ -177,6 +180,21 @@ impl DocBlock {
         self.table.get_or_init(|| Arc::new(Table::parse(&self.source)))
     }
 
+    /// Highlighted runs of a code block's source (cached until the block changes).
+    pub fn code_tokens(&self) -> &Arc<Vec<crate::code::Token>> {
+        self.hl.get_or_init(|| Arc::new(crate::code::highlight(self.code_language(), &self.source)))
+    }
+
+    /// Language id of a code block (the old app's default when none is stored).
+    pub fn code_language(&self) -> &str {
+        crate::code::effective_language(self.extra.get("codeLanguage").and_then(Value::as_str))
+    }
+
+    /// Whether a code block wraps long lines (`codeWrap`; off by default, like the old app).
+    pub fn code_wrap(&self) -> bool {
+        self.extra.get("codeWrap").and_then(Value::as_bool).unwrap_or(false)
+    }
+
     pub fn display(&self) -> &Arc<str> {
         &self.inline().display
     }
@@ -195,6 +213,7 @@ impl DocBlock {
     pub fn refresh(&mut self) {
         self.inline = OnceCell::new();
         self.table = OnceCell::new();
+        self.hl = OnceCell::new();
     }
 
     /// Change the kind (canonical type name from now on).
@@ -203,6 +222,7 @@ impl DocBlock {
         self.kind = kind;
         self.inline = OnceCell::new();
         self.table = OnceCell::new();
+        self.hl = OnceCell::new();
     }
 
     /// Back to a core block, for saving.
@@ -289,6 +309,7 @@ pub fn prepare_blocks(blocks: Vec<Block>) -> Vec<DocBlock> {
             source: block.text,
             inline: OnceCell::new(),
             table: OnceCell::new(),
+            hl: OnceCell::new(),
             collapsed: false,
             extra: block.extra,
         });
@@ -410,6 +431,8 @@ mod tests {
         assert!(Kind::Quote.is_editable());
         assert!(Kind::Toggle.is_editable());
         assert!(!Kind::Divider.is_editable());
-        assert!(!Kind::Code { language: None }.is_editable());
+        assert!(Kind::Code { language: None }.is_editable());
+        assert!(!Kind::Code { language: None }.is_text());
+        assert!(!Kind::Image.is_editable());
     }
 }

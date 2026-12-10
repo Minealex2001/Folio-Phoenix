@@ -17,11 +17,12 @@ use gpui::{
     App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     FontStyle, FontWeight, GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, Size,
     StrikethroughStyle, Style, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine,
     actions, div, fill, point, prelude::*, px, relative, size,
 };
 
+use crate::code::{self, Tok, Token};
 use crate::markup::{self, Parsed, Seg};
 use crate::text;
 use crate::theme::Theme;
@@ -58,6 +59,7 @@ actions!(
         Copy,
         Cut,
         Paste,
+        DuplicateBlock,
     ]
 );
 
@@ -94,6 +96,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-c", Copy, Some(CONTEXT)),
         KeyBinding::new("ctrl-x", Cut, Some(CONTEXT)),
         KeyBinding::new("ctrl-v", Paste, Some(CONTEXT)),
+        KeyBinding::new("ctrl-d", DuplicateBlock, Some(CONTEXT)),
     ]);
 }
 
@@ -134,6 +137,8 @@ pub enum EditorEvent {
     MenuKey(MenuKey),
     /// Ctrl+V with a picture (and no text) on the clipboard.
     PasteImage { bytes: Vec<u8> },
+    /// Ctrl+D: duplicate the block being edited.
+    DuplicateBlock,
 }
 
 /// Keys the editor hands to the page while a menu is open instead of acting on them.
@@ -144,6 +149,16 @@ pub enum MenuKey {
     /// Enter or Tab.
     Accept,
     Close,
+}
+
+/// The editor is showing a code block: monospace, no Markdown, Enter keeps the
+/// indentation, Tab indents, optional soft wrap, highlighted runs.
+struct CodeMode {
+    language: String,
+    wrap: bool,
+    tokens: Vec<Token>,
+    /// Horizontal scroll of the container the editor sits in (no wrap only).
+    scroll: Option<ScrollHandle>,
 }
 
 /// Cursor placement deferred until the new block has been laid out.
@@ -232,6 +247,8 @@ pub struct TextEditor {
     reveal: bool,
     /// A menu is open: Up/Down/Enter/Tab/Escape go to the page as `EditorEvent::MenuKey`.
     menu_open: bool,
+    /// Code block mode (see `set_code`); `None` for ordinary text.
+    code: Option<CodeMode>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -255,12 +272,43 @@ impl TextEditor {
             pending: None,
             reveal: false,
             menu_open: false,
+            code: None,
             _subs: vec![blur],
         }
     }
 
     pub fn text(&self) -> &str {
         &self.content
+    }
+
+    /// Switch between ordinary text (`None`) and a code block of `language` (a picker id),
+    /// wrapping long lines or not. `scroll` is the horizontal scroll state of the
+    /// container (used to keep the caret in view when lines do not wrap).
+    /// Call before `load` (which highlights); for a change while editing call `restyle` after it.
+    pub fn set_code(&mut self, mode: Option<(String, bool, Option<ScrollHandle>)>) {
+        self.code = mode.map(|(language, wrap, scroll)| CodeMode { language, wrap, tokens: Vec::new(), scroll });
+    }
+
+    /// Re-highlight and repaint after `set_code` changed the language or the wrapping of the block being edited.
+    pub fn restyle(&mut self, cx: &mut Context<Self>) {
+        self.reparse();
+        cx.notify();
+    }
+
+    /// Whether a code block is being edited.
+    pub fn is_code(&self) -> bool {
+        self.code.is_some()
+    }
+
+    /// Refresh what depends on the text: Markdown segments, or the highlighted runs of code.
+    fn reparse(&mut self) {
+        match self.code.as_mut() {
+            Some(c) => {
+                self.parsed = Parsed::default();
+                c.tokens = code::highlight(&c.language, &self.content);
+            }
+            None => self.parsed = markup::parse(&self.content),
+        }
     }
 
     /// While open, navigation keys are reported as `MenuKey` events.
@@ -292,7 +340,7 @@ impl TextEditor {
         cx: &mut Context<Self>,
     ) {
         self.content = text;
-        self.parsed = markup::parse(&self.content);
+        self.reparse();
         let a = text::snap_down(&self.content, sel.start.min(sel.end));
         let b = text::snap_down(&self.content, sel.start.max(sel.end));
         self.selected_range = a..b;
@@ -549,8 +597,12 @@ impl TextEditor {
         self.replace_text_in_range(None, "", window, cx);
     }
 
-    fn enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
+    fn enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.is_some() {
+            return;
+        }
+        if self.code.is_some() {
+            self.code_newline(window, cx);
             return;
         }
         if self.menu_open {
@@ -561,7 +613,29 @@ impl TextEditor {
     }
 
     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.code.is_some() {
+            self.code_newline(window, cx);
+            return;
+        }
         self.replace_text_in_range(None, "\n", window, cx);
+    }
+
+    /// Enter in a code block: a new line that keeps the indentation of this one.
+    fn code_newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.selected_range.start;
+        let ins = code::newline_with_indent(&self.content, at);
+        self.replace(None, &ins, true, false, window, cx);
+    }
+
+    /// Tab / Shift+Tab in a code block.
+    fn code_indent(&mut self, outdent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.selected_range.clone();
+        let Some((new_text, sel)) = code::indent_selection(&self.content, before.clone(), outdent) else { return };
+        self.content = new_text;
+        self.selected_range = sel;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.changed(before, false, true, window, cx);
     }
 
     fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
@@ -572,7 +646,11 @@ impl TextEditor {
         cx.emit(EditorEvent::Escape);
     }
 
-    fn indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
+    fn indent(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.code.is_some() {
+            self.code_indent(false, window, cx);
+            return;
+        }
         if self.menu_open {
             cx.emit(EditorEvent::MenuKey(MenuKey::Accept));
             return;
@@ -580,12 +658,19 @@ impl TextEditor {
         cx.emit(EditorEvent::Indent { outdent: false });
     }
 
-    fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
+    fn outdent(&mut self, _: &Outdent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.code.is_some() {
+            self.code_indent(true, window, cx);
+            return;
+        }
         cx.emit(EditorEvent::Indent { outdent: true });
     }
 
     /// Toggle an inline marker (**, *, `  `, ~~) around the selection (the toolbar and the shortcuts).
     pub fn toggle(&mut self, marker: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.code.is_some() {
+            return;
+        }
         let before = self.selected_range.clone();
         let (new_text, sel) = markup::toggle_marker(&self.content, before.clone(), marker);
         self.content = new_text;
@@ -598,6 +683,9 @@ impl TextEditor {
     /// Turn the selection into a Markdown link [text](https://) and select the address
     /// (an empty selection inserts a placeholder text).
     pub fn insert_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.code.is_some() {
+            return;
+        }
         let before = self.selected_range.clone();
         let label = if before.is_empty() { "texto".to_string() } else { self.content[before.clone()].to_string() };
         let url = "https://";
@@ -625,6 +713,10 @@ impl TextEditor {
 
     fn toggle_strike(&mut self, _: &ToggleStrike, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle("~~", window, cx);
+    }
+
+    fn duplicate_block(&mut self, _: &DuplicateBlock, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(EditorEvent::DuplicateBlock);
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
@@ -711,7 +803,7 @@ impl TextEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.parsed = markup::parse(&self.content);
+        self.reparse();
         self.reveal = true;
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(EditorEvent::Edited {
@@ -933,15 +1025,22 @@ impl Render for TextEditor {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::duplicate_block))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            // 8px wider than its container on each side, with 8px padding, so the
-            // text wraps exactly like the read-only text it replaces.
-            .mx(px(-8.))
-            .px(px(8.))
-            .rounded(theme.radius_small)
-            .bg(theme.editor_bg)
+            .map(|d| match &self.code {
+                // Code: the block draws the frame; the text is monospace and may be wider than the block.
+                Some(c) => d
+                    .font_family(theme.mono.clone())
+                    .text_size(theme.code_size)
+                    .line_height(theme.code_size * 1.5)
+                    .when(!c.wrap, |d| d.flex().flex_none().min_w_full())
+                    .when(c.wrap, |d| d.w_full()),
+                // 8px wider than its container on each side, with 8px padding, so the
+                // text wraps exactly like the read-only text it replaces.
+                None => d.mx(px(-8.)).px(px(8.)).rounded(theme.radius_small).bg(theme.editor_bg),
+            })
             .child(EditorElement {
                 editor: cx.entity(),
             })
@@ -957,6 +1056,8 @@ struct RunStyle {
     link: Hsla,
     code_bg: Hsla,
     mono: SharedString,
+    /// Colour of each highlighted code run, indexed by `Tok as usize`.
+    tok_colors: [Hsla; 7],
 }
 
 impl RunStyle {
@@ -969,7 +1070,26 @@ impl RunStyle {
             link: theme.link,
             code_bg: theme.inline_code_bg,
             mono: theme.mono.clone(),
+            tok_colors: [
+                Tok::Keyword,
+                Tok::String,
+                Tok::Number,
+                Tok::Comment,
+                Tok::Literal,
+                Tok::Type,
+                Tok::Removed,
+            ]
+            .map(|t| theme.syntax_color(t)),
         }
+    }
+
+    /// A run of code text: the base font, coloured by its token.
+    fn code_run(&self, len: usize, tok: Option<Tok>, composing: bool) -> TextRun {
+        let mut run = self.run(len, None, composing);
+        if let Some(t) = tok {
+            run.color = self.tok_colors[t as usize];
+        }
+        run
     }
 
     fn run(&self, len: usize, seg: Option<&Seg>, composing: bool) -> TextRun {
@@ -1081,6 +1201,46 @@ fn line_runs(
     out
 }
 
+/// Runs for the hard line `line` of a code block: the highlighted tokens coloured, the rest plain.
+fn code_line_runs(tokens: &[Token], line: Range<usize>, marked: Option<&Range<usize>>, style: &RunStyle) -> Vec<TextRun> {
+    let mut pieces: Vec<(usize, usize, Option<Tok>)> = Vec::new();
+    let mut pos = line.start;
+    // First token that can reach the line (tokens are sorted and disjoint).
+    let first = tokens.partition_point(|t| t.range.end <= line.start);
+    for t in &tokens[first..] {
+        if t.range.start >= line.end {
+            break;
+        }
+        let (a, b) = (t.range.start.max(line.start), t.range.end.min(line.end));
+        if a > pos {
+            pieces.push((pos, a, None));
+        }
+        pieces.push((a, b, Some(t.tok)));
+        pos = b;
+    }
+    if pos < line.end {
+        pieces.push((pos, line.end, None));
+    }
+    let mut out = Vec::with_capacity(pieces.len());
+    for (a, b, tok) in pieces {
+        if a >= b {
+            continue;
+        }
+        match marked {
+            Some(m) if m.start < b && m.end > a && m.start < m.end => {
+                let (ms, me) = (m.start.clamp(a, b), m.end.clamp(a, b));
+                for (x, y, composing) in [(a, ms, false), (ms, me, true), (me, b, false)] {
+                    if x < y {
+                        out.push(style.code_run(y - x, tok, composing));
+                    }
+                }
+            }
+            _ => out.push(style.code_run(b - a, tok, false)),
+        }
+    }
+    out
+}
+
 struct EditorElement {
     editor: Entity<TextEditor>,
 }
@@ -1144,12 +1304,19 @@ impl Element for EditorElement {
         let editor = self.editor.read(cx);
         let text = editor.content.clone();
         let segs = editor.parsed.segs.clone();
+        let code = editor.code.as_ref().map(|c| (c.wrap, c.tokens.clone()));
+        let no_wrap = code.as_ref().is_some_and(|c| !c.0);
         let marked = editor.marked_range.clone();
         let style = RunStyle::new(window, cx.global::<Theme>());
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let mut layout_style = Style::default();
-        layout_style.size.width = relative(1.).into();
+        if no_wrap {
+            // As wide as the longest line, but never narrower than the block.
+            layout_style.min_size.width = relative(1.).into();
+        } else {
+            layout_style.size.width = relative(1.).into();
+        }
         let layout_id = window.request_measured_layout(
             layout_style,
             move |known: Size<Option<Pixels>>, available: Size<AvailableSpace>, window, _cx| {
@@ -1157,13 +1324,18 @@ impl Element for EditorElement {
                     AvailableSpace::Definite(w) => Some(w),
                     _ => None,
                 });
-                let runs_for = |r: Range<usize>| line_runs(&segs, r, marked.as_ref(), &style);
-                let (lines, _) = shape_lines(&text, window, font_size, &runs_for, width);
+                let runs_for = |r: Range<usize>| match &code {
+                    Some((_, tokens)) => code_line_runs(tokens, r, marked.as_ref(), &style),
+                    None => line_runs(&segs, r, marked.as_ref(), &style),
+                };
+                let (lines, _) = shape_lines(&text, window, font_size, &runs_for, if no_wrap { None } else { width });
                 let height = lines
                     .iter()
                     .map(|l| l.size(line_height).height)
                     .fold(Pixels::ZERO, |a, b| a + b);
-                size(width.unwrap_or(Pixels::ZERO), height.max(line_height))
+                let widest = lines.iter().map(|l| l.width()).fold(Pixels::ZERO, |a, b| a.max(b));
+                let w = if no_wrap { widest + px(2.) } else { width.unwrap_or(Pixels::ZERO) };
+                size(w, height.max(line_height))
             },
         );
         (layout_id, ())
@@ -1182,15 +1354,26 @@ impl Element for EditorElement {
         let theme = cx.global::<Theme>();
         let text = editor.content.clone();
         let segs = editor.parsed.segs.clone();
+        let code = editor.code.as_ref().map(|c| (c.wrap, c.tokens.clone()));
+        let h_scroll = editor.code.as_ref().filter(|c| !c.wrap).and_then(|c| c.scroll.clone());
+        let no_wrap = code.as_ref().is_some_and(|c| !c.0);
         let marked = editor.marked_range.clone();
         let pending = editor.pending;
         let style = RunStyle::new(window, theme);
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
 
-        let runs_for = |r: Range<usize>| line_runs(&segs, r, marked.as_ref(), &style);
-        let (lines, starts) =
-            shape_lines(&text, window, font_size, &runs_for, Some(bounds.size.width));
+        let runs_for = |r: Range<usize>| match &code {
+            Some((_, tokens)) => code_line_runs(tokens, r, marked.as_ref(), &style),
+            None => line_runs(&segs, r, marked.as_ref(), &style),
+        };
+        let (lines, starts) = shape_lines(
+            &text,
+            window,
+            font_size,
+            &runs_for,
+            if no_wrap { None } else { Some(bounds.size.width) },
+        );
         let mut tops = Vec::with_capacity(lines.len());
         let mut y = Pixels::ZERO;
         for l in &lines {
@@ -1239,6 +1422,24 @@ impl Element for EditorElement {
                 point(caret.left(), caret.top() - air),
                 point(caret.right(), caret.bottom() + air),
             ));
+            // Unwrapped code scrolls sideways: keep the caret inside the visible columns.
+            if let Some(scroll) = &h_scroll {
+                let view = scroll.bounds();
+                if view.size.width > px(0.) {
+                    let margin = px(28.);
+                    let mut off = scroll.offset();
+                    if caret.left() + margin > view.right() {
+                        off.x -= caret.left() + margin - view.right();
+                    } else if caret.left() - margin < view.left() {
+                        off.x += view.left() - (caret.left() - margin);
+                    }
+                    off.x = off.x.min(px(0.));
+                    if off != scroll.offset() {
+                        scroll.set_offset(off);
+                        window.on_next_frame(|w, _| w.refresh());
+                    }
+                }
+            }
             self.editor.update(cx, |e, _| e.reveal = false);
         }
         let theme = cx.global::<Theme>();
@@ -1372,6 +1573,7 @@ mod tests {
             link: gpui::red(),
             code_bg: gpui::blue(),
             mono: "Mono".into(),
+            tok_colors: [gpui::red(); 7],
         }
     }
 
@@ -1411,6 +1613,29 @@ mod tests {
         assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), text.len());
         let underlined: usize = runs.iter().filter(|r| r.underline.is_some()).map(|r| r.len).sum();
         assert_eq!(underlined, 4);
+    }
+
+    #[test]
+    fn code_runs_cover_each_line_and_colour_tokens() {
+        let text = "let x = 1; // c\nfoo";
+        let tokens = code::highlight("rust", text);
+        let mut start = 0;
+        for line in text.split('\n') {
+            let range = start..start + line.len();
+            let runs = code_line_runs(&tokens, range, None, &style());
+            assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), line.len());
+            assert!(runs.iter().all(|r| r.len > 0));
+            start += line.len() + 1;
+        }
+        // "let" is a keyword, " x = " plain: the first run is coloured, the second is not.
+        let runs = code_line_runs(&tokens, 0..15, None, &style());
+        assert_eq!(runs[0].color, gpui::red());
+        assert_eq!(runs[1].color, gpui::black());
+        // An IME composition inside a token splits it.
+        let marked = 1..2;
+        let runs = code_line_runs(&tokens, 0..15, Some(&marked), &style());
+        assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), 15);
+        assert_eq!(runs.iter().filter(|r| r.underline.is_some()).map(|r| r.len).sum::<usize>(), 1);
     }
 
     #[test]

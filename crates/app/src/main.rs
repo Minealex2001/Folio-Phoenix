@@ -8,6 +8,8 @@ mod overview;
 mod screens;
 mod tasks;
 mod attach;
+mod code;
+mod page_code;
 mod image;
 mod page_ext;
 mod slash;
