@@ -76,6 +76,10 @@ pub enum PageEvent {
     BenchFrame,
     /// A breadcrumb ancestor was clicked.
     OpenPage { page_id: String },
+    /// A mention was opened with Ctrl+click or middle click.
+    OpenPageInNewTab { page_id: String },
+    /// A page was created from the `@` menu: the tree has to be read again.
+    PageCreated,
 }
 
 /// Inline formatting the toolbar can apply.
@@ -808,7 +812,13 @@ impl PageView {
                         Some(ImgState::Ready { size, .. }) => *size,
                         _ => None,
                     });
-                    let broken = matches!(r.source, crate::image::Source::Empty | crate::image::Source::Remote(_));
+                    let off = match &r.source {
+                        crate::image::Source::Remote(u) => {
+                            !self.remote_ok(u) && !matches!(self.ext.images.borrow().get(u), Some(ImgState::Ready { .. }))
+                        }
+                        _ => false,
+                    };
+                    let broken = matches!(r.source, crate::image::Source::Empty) || off;
                     if broken {
                         Shape::Fixed(gap2 + 8. + 56.)
                     } else {
@@ -1005,6 +1015,7 @@ impl PageView {
         let code = self.code_mode_of(ix);
         editor.update(cx, |e, cx| {
             e.set_code(code);
+            e.set_smart_paste(true);
             e.load(source, sel, window, cx);
             if drag {
                 e.begin_drag();
@@ -1111,6 +1122,7 @@ impl PageView {
         let end = text.len();
         editor.update(cx, |e, cx| {
             e.set_code(None);
+            e.set_smart_paste(false);
             e.load(text, end..end, window, cx);
             e.focus(window, cx);
         });
@@ -1210,12 +1222,15 @@ impl PageView {
             } => {
                 self.on_edited(before.clone(), *typed_space, *command, window, cx);
                 self.refresh_slash(cx);
+                #[cfg(debug_assertions)]
+                self.debug_paste_hook(cx);
             }
             EditorEvent::MenuKey(key) => self.on_menu_key(*key, window, cx),
             EditorEvent::PasteImage { bytes } => {
                 self.insert_image(crate::attach::Incoming::Bytes { bytes: bytes.clone(), name: None }, window, cx)
             }
             EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
+            EditorEvent::PasteUrl { url } => self.offer_url(url.clone(), cx),
             EditorEvent::Enter => self.on_enter(window, cx),
             EditorEvent::BackspaceAtStart => self.on_backspace_at_start(window, cx),
             EditorEvent::DeleteAtEnd => self.on_delete_at_end(window, cx),
@@ -1611,9 +1626,13 @@ impl PageView {
             let image = if matches!(block.kind, Kind::Image) {
                 let r = crate::image::resolve(&block.source, &block.extra);
                 let state = match crate::page_ext::image_key(&r.source) {
-                    Some(k) if !matches!(r.source, crate::image::Source::Remote(_)) => {
+                    Some(k) => {
                         let mut map = self.ext.images.borrow_mut();
+                        let wait = matches!(&r.source, crate::image::Source::Remote(u) if !self.remote_ok(u));
                         let st = map.entry(k.clone()).or_insert_with(|| {
+                            if wait {
+                                return ImgState::RemoteOff;
+                            }
                             self.ext.pending_images.borrow_mut().push((k.clone(), r.source.clone()));
                             ImgState::Loading
                         });
@@ -1642,6 +1661,7 @@ impl PageView {
                     scroll,
                     image,
                     copied: self.ext.copied == Some(block.uid),
+                    dir: self.ext.dir.clone(),
                 },
             );
             self.decorate_row(block.uid, el, weak, theme, tk)

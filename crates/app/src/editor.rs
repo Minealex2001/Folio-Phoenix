@@ -139,6 +139,8 @@ pub enum EditorEvent {
     PasteImage { bytes: Vec<u8> },
     /// Ctrl+D: duplicate the block being edited.
     DuplicateBlock,
+    /// Ctrl+V of a bare URL in an empty block: the page offers what to make of it.
+    PasteUrl { url: String },
 }
 
 /// Keys the editor hands to the page while a menu is open instead of acting on them.
@@ -249,6 +251,8 @@ pub struct TextEditor {
     menu_open: bool,
     /// Code block mode (see `set_code`); `None` for ordinary text.
     code: Option<CodeMode>,
+    /// Ctrl+V rewrites URLs (links, the paste menu): off for the page title.
+    smart_paste: bool,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -273,6 +277,7 @@ impl TextEditor {
             reveal: false,
             menu_open: false,
             code: None,
+            smart_paste: true,
             _subs: vec![blur],
         }
     }
@@ -285,6 +290,10 @@ impl TextEditor {
     /// wrapping long lines or not. `scroll` is the horizontal scroll state of the
     /// container (used to keep the caret in view when lines do not wrap).
     /// Call before `load` (which highlights); for a change while editing call `restyle` after it.
+    pub fn set_smart_paste(&mut self, on: bool) {
+        self.smart_paste = on;
+    }
+
     pub fn set_code(&mut self, mode: Option<(String, bool, Option<ScrollHandle>)>) {
         self.code = mode.map(|(language, wrap, scroll)| CodeMode { language, wrap, tokens: Vec::new(), scroll });
     }
@@ -739,7 +748,12 @@ impl TextEditor {
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         if let Some(text) = item.text() {
-            self.replace(None, &text.replace("\r\n", "\n"), false, true, window, cx);
+            let text = text.replace("\r\n", "\n");
+            match crate::paste::plan(&text, &self.content, self.selected_range.clone(), self.code.is_some() || !self.smart_paste) {
+                crate::paste::Plan::WrapSelection(md) => self.replace(None, &md, false, true, window, cx),
+                crate::paste::Plan::Offer(url) => cx.emit(EditorEvent::PasteUrl { url }),
+                crate::paste::Plan::Plain => self.replace(None, &text, false, true, window, cx),
+            }
             return;
         }
         for entry in item.entries() {

@@ -484,7 +484,7 @@ impl FolioApp {
             }
             MenuKind::Settings => {
                 let s = &self.settings;
-                let mut menu = Menu::new().width(t.menu_width).entry(MenuLabel::new("Apariencia"));
+                let mut menu = Menu::new().width(t.menu_width + t.space_8 * 3.).entry(MenuLabel::new("Apariencia"));
                 for (pref, label, icon) in [
                     (AppearancePref::System, "Según el sistema", IconName::Monitor),
                     (AppearancePref::Dark, "Oscuro", IconName::Moon),
@@ -515,6 +515,15 @@ impl FolioApp {
                         }),
                     ));
                 }
+                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Privacidad")).entry(
+                    MenuItem::new("Cargar imágenes remotas automáticamente").icon(IconName::Image).checked(s.remote_images).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.close_menu(cx);
+                            let on = !this.settings.remote_images;
+                            this.update_settings(window, move |s| s.remote_images = on, cx);
+                        }),
+                    ),
+                );
                 menu
             }
         };

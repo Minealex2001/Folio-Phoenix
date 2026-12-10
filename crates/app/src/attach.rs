@@ -136,6 +136,87 @@ pub fn fetch(source: &Source, writer: Option<&WriterHandle>) -> Result<Loaded> {
     }
 }
 
+// ---------------------------------------------------------------- remote pictures
+
+/// Never download more than this for one remote picture.
+pub const REMOTE_MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// The whole request (connect, redirects, body) must finish in this time.
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(20);
+const REMOTE_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// `http://` or `https://` and nothing else (no `file:`, `ftp:`, ...).
+pub fn is_http_url(url: &str) -> bool {
+    let u = url.trim();
+    let l = u.get(..8).unwrap_or(u).to_ascii_lowercase();
+    (l.starts_with("http://") || l.starts_with("https://")) && !u.chars().any(char::is_whitespace)
+}
+
+/// File name of `url` in the cache: two independent 64-bit FNV-1a style hashes of the address.
+pub fn cache_name(url: &str) -> String {
+    let mut a: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut b: u64 = 0x8422_2325_cbf2_9ce4 ^ url.len() as u64;
+    for &x in url.as_bytes() {
+        a = (a ^ x as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        b = (b.rotate_left(5) ^ x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    format!("{a:016x}{b:016x}")
+}
+
+/// Get a remote picture: from `cache_dir` if it was downloaded before, else from the network
+/// (http/https only, at most [`REMOTE_MAX_BYTES`], [`REMOTE_TIMEOUT`]) and then stored there.
+/// What comes back must be a picture by its first bytes, whatever the server claims.
+/// Blocking: run it off the UI thread.
+pub fn fetch_remote(url: &str, cache_dir: Option<&Path>) -> Result<Loaded> {
+    fetch_remote_with(url, cache_dir, REMOTE_MAX_BYTES, REMOTE_TIMEOUT)
+}
+
+fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Duration) -> Result<Loaded> {
+    let url = url.trim();
+    if !is_http_url(url) {
+        bail!("only http and https pictures can be loaded");
+    }
+    let cached = cache_dir.map(|d| d.join(cache_name(url)));
+    if let Some(p) = &cached
+        && let Ok(meta) = std::fs::metadata(p)
+        && meta.len() <= max
+        && let Ok(bytes) = std::fs::read(p)
+        && let Ok(l) = loaded_from_bytes(bytes)
+    {
+        return Ok(l);
+    }
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .timeout_connect(Some(REMOTE_CONNECT_TIMEOUT))
+            .max_redirects(4)
+            .user_agent("Folio")
+            .build(),
+    );
+    let resp = agent.get(url).header("Accept", "image/*").call().map_err(|e| anyhow!("download failed: {e}"))?;
+    if resp.body().content_length().is_some_and(|n| n > max) {
+        bail!("the picture is larger than {} MiB", max / (1024 * 1024));
+    }
+    let bytes = resp
+        .into_body()
+        .with_config()
+        .limit(max)
+        .read_to_vec()
+        .map_err(|e| anyhow!("download failed or the picture is too large: {e}"))?;
+    let loaded = loaded_from_bytes(bytes.clone())?;
+    if let Some(p) = cached {
+        // Best effort: a cache that cannot be written only costs a download next time.
+        if let Some(dir) = p.parent()
+            && std::fs::create_dir_all(dir).is_ok()
+        {
+            let tmp = p.with_extension("part");
+            if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &p).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+    Ok(loaded)
+}
+
 /// Where a new picture comes from.
 pub enum Incoming {
     Bytes { bytes: Vec<u8>, name: Option<String> },
@@ -189,6 +270,85 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::create(&dir.path().join("n.db"), StoreOptions::default()).unwrap();
         (dir, s)
+    }
+
+    #[test]
+    fn only_http_addresses_are_remote() {
+        assert!(is_http_url("http://127.0.0.1:1/a.png"));
+        assert!(is_http_url(" HTTPS://x.org/a "));
+        assert!(!is_http_url("file:///c:/a.png"));
+        assert!(!is_http_url("ftp://x/a.png"));
+        assert!(!is_http_url("c:\\a.png"));
+        assert!(!is_http_url("https://x.org/a b"));
+        assert!(fetch_remote("file:///c:/a.png", None).is_err());
+    }
+
+    #[test]
+    fn cache_names_differ_per_address_and_are_stable() {
+        assert_eq!(cache_name("http://a/x.png"), cache_name("http://a/x.png"));
+        assert_ne!(cache_name("http://a/x.png"), cache_name("http://a/y.png"));
+        assert_eq!(cache_name("http://a/x.png").len(), 32);
+    }
+
+    /// One-shot HTTP server on 127.0.0.1 (no third-party host is ever contacted by tests).
+    fn serve(body: Vec<u8>, content_type: &'static str) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/pic", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            if let Ok((mut s, _)) = l.accept() {
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(head.as_bytes());
+                let _ = s.write_all(&body);
+            }
+        });
+        (url, h)
+    }
+
+    #[test]
+    fn a_remote_picture_is_downloaded_once_and_then_served_from_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, h) = serve(png(30, 20), "image/png");
+        let l = fetch_remote_with(&url, Some(dir.path()), 1 << 20, Duration::from_secs(5)).unwrap();
+        assert_eq!(l.size, Some((30, 20)));
+        h.join().unwrap();
+        // The server is gone: the second call can only succeed from the cache.
+        let again = fetch_remote_with(&url, Some(dir.path()), 1 << 20, Duration::from_secs(2)).unwrap();
+        assert_eq!(again.size, Some((30, 20)));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_remote_answer_that_is_not_a_picture_is_refused_whatever_it_claims() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, h) = serve(b"<html>not a picture</html>".to_vec(), "image/png");
+        assert!(fetch_remote_with(&url, Some(dir.path()), 1 << 20, Duration::from_secs(5)).is_err());
+        h.join().unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing cached");
+    }
+
+    #[test]
+    fn a_remote_picture_over_the_cap_is_refused() {
+        let mut big = png(30, 20);
+        big.resize(5000, 0);
+        let (url, h) = serve(big, "image/png");
+        assert!(fetch_remote_with(&url, None, 1000, Duration::from_secs(5)).is_err());
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn an_unreachable_server_fails_without_hanging() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/x.png", l.local_addr().unwrap().port());
+        drop(l);
+        let t = std::time::Instant::now();
+        assert!(fetch_remote_with(&url, None, 1000, Duration::from_secs(3)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

@@ -25,7 +25,9 @@ use crate::editor::{EditorEvent, MenuKey, Nav};
 use crate::heights::Metrics;
 use crate::history::Caret;
 use crate::image::{self, Source};
+use crate::mention::{self, Directory, Hit};
 use crate::model::Kind;
+use crate::paste;
 use crate::page::{CAUSE_DRAG, CAUSE_OURS, PageEvent, PageState, PageView, RowTarget};
 use crate::slash::{self, SlashAction};
 use crate::table::{self, Table};
@@ -39,6 +41,8 @@ pub enum ImgState {
     Loading,
     Ready { image: Arc<gpui::Image>, size: Option<(u32, u32)> },
     Broken(SharedString),
+    /// A remote picture that is not downloaded (the setting is off and nobody asked for it).
+    RemoteOff,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,12 +61,41 @@ pub struct BlockMenu {
     pub kind: MenuKind,
 }
 
+/// What the menu under the caret is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PopMode {
+    /// `/`: block types.
+    Slash,
+    /// `@`: pages of the notebook.
+    Mention,
+    /// A bare URL was pasted into an empty block.
+    Url(String),
+}
+
 pub struct SlashState {
     pub uid: u64,
-    /// Byte offset of the `/` in the block text.
+    /// Byte offset of the `/` (or `@`) in the block text.
     pub start: usize,
     pub query: String,
     pub selected: usize,
+    pub mode: PopMode,
+    /// `@` menu: the last answer of the background search.
+    pub hits: Vec<Hit>,
+}
+
+/// What choosing a menu entry does.
+#[derive(Clone, Debug)]
+pub enum PopAct {
+    Slash(SlashAction),
+    Mention { id: String, title: String },
+    CreatePage(String),
+    Url(paste::Choice),
+}
+
+pub struct PopItem {
+    pub label: String,
+    pub icon: IconName,
+    pub act: PopAct,
 }
 
 /// A block being dragged by its grip.
@@ -110,6 +143,16 @@ pub struct PageExt {
     pub slash_presence: Presence,
     pub slash_anchor: Point<Pixels>,
     pub slash_recent: HashMap<SlashAction, u32>,
+    /// Pages of the notebook (for `@` and the chips); `None` until the app has sent them.
+    pub dir: Option<Arc<Directory>>,
+    /// "Cargar imágenes remotas automáticamente".
+    pub remote_auto: bool,
+    /// Remote pictures the user asked for one by one (this session).
+    pub remote_allowed: std::collections::HashSet<String>,
+    /// Where downloaded pictures are kept (outside the notebooks).
+    pub cache_dir: Option<std::path::PathBuf>,
+    /// Numbers the `@` searches so a late answer to an older query is dropped.
+    pub mention_seq: u64,
     pub drag: Option<DragState>,
     pub resize: Option<Resize>,
     /// The block that was just dropped (settle animation) and the replay epoch.
@@ -132,6 +175,11 @@ impl PageExt {
             slash_presence: Presence::new(false),
             slash_anchor: point(px(0.), px(0.)),
             slash_recent: HashMap::new(),
+            dir: None,
+            remote_auto: false,
+            remote_allowed: std::collections::HashSet::new(),
+            cache_dir: None,
+            mention_seq: 0,
             drag: None,
             resize: None,
             settled: None,
@@ -206,6 +254,7 @@ impl PageView {
         let editor = self.ensure_editor(window, cx);
         editor.update(cx, |e, cx| {
             e.set_code(None);
+            e.set_smart_paste(false);
             e.load(cell, off..off, window, cx);
             if drag {
                 e.begin_drag();
@@ -286,7 +335,7 @@ impl PageView {
                 }
             }
             EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
-            EditorEvent::BackspaceAtStart | EditorEvent::DeleteAtEnd | EditorEvent::MenuKey(_) | EditorEvent::PasteImage { .. } => {}
+            EditorEvent::BackspaceAtStart | EditorEvent::DeleteAtEnd | EditorEvent::MenuKey(_) | EditorEvent::PasteImage { .. } | EditorEvent::PasteUrl { .. } => {}
         }
     }
 
@@ -471,13 +520,50 @@ impl PageView {
 
     // -- pictures -------------------------------------------------------------------
 
+    /// Does the picture at `url` load without asking?
+    pub(crate) fn remote_ok(&self, url: &str) -> bool {
+        self.ext.remote_auto || self.ext.remote_allowed.contains(url)
+    }
+
+    /// The setting changed or the notebook opened: `auto` loads remote pictures by itself;
+    /// `cache` (when given) is where they are kept.
+    pub fn set_remote(&mut self, auto: bool, cache: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        if cache.is_some() {
+            self.ext.cache_dir = cache;
+        }
+        if self.ext.remote_auto != auto {
+            self.ext.remote_auto = auto;
+            // Placeholders are redrawn; pictures that were waiting for permission now load.
+            self.ext.images.borrow_mut().retain(|_, s| !matches!(s, ImgState::RemoteOff));
+            self.rows_dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// "Cargar imagen": download just this picture (this session).
+    pub(crate) fn allow_remote(&mut self, url: String, cx: &mut Context<Self>) {
+        self.ext.remote_allowed.insert(url.clone());
+        self.ext.images.borrow_mut().insert(url.clone(), ImgState::Loading);
+        self.start_image_loads(vec![(url.clone(), Source::Remote(url.clone()))], cx);
+        self.image_state_changed(&url, cx);
+    }
+
     /// Ask for the pictures that rendering found missing to be loaded (off the UI thread).
     pub(crate) fn start_image_loads(&mut self, reqs: Vec<(String, Source)>, cx: &mut Context<Self>) {
         for (key, src) in reqs {
             let writer = self.writer.clone();
+            let cache = self.ext.cache_dir.clone();
             cx.spawn(async move |this, cx| {
                 let k = key.clone();
-                let result = cx.background_spawn(async move { attach::fetch(&src, writer.as_ref()).map_err(|e| format!("{e:#}")) }).await;
+                let result = cx
+                    .background_spawn(async move {
+                        match &src {
+                            Source::Remote(url) => attach::fetch_remote(url, cache.as_deref()),
+                            _ => attach::fetch(&src, writer.as_ref()),
+                        }
+                        .map_err(|e| format!("{e:#}"))
+                    })
+                    .await;
                 this.update(cx, |p, cx| p.image_loaded(k, result, cx)).ok();
             })
             .detach();
@@ -497,7 +583,7 @@ impl PageView {
     }
 
     /// Rows showing picture `key` need new heights.
-    fn image_state_changed(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(crate) fn image_state_changed(&mut self, key: &str, cx: &mut Context<Self>) {
         self.rows_dirty = true;
         for &i in &self.visible {
             let b = &self.doc.blocks[i];
@@ -621,12 +707,27 @@ impl PageView {
         }
     }
 
+    // -- mentions of pages --------------------------------------------------------
+
+    /// The notebook's pages changed (opened, renamed, created, trashed): chips and the `@`
+    /// menu use the new list from the next frame.
+    pub fn set_directory(&mut self, dir: Directory, cx: &mut Context<Self>) {
+        self.ext.dir = Some(Arc::new(dir));
+        cx.notify();
+    }
+
+    /// A chip was clicked.
+    pub(crate) fn open_mention(&mut self, page_id: String, new_tab: bool, cx: &mut Context<Self>) {
+        cx.emit(if new_tab { PageEvent::OpenPageInNewTab { page_id } } else { PageEvent::OpenPage { page_id } });
+    }
+
     // -- the slash menu ------------------------------------------------------------
 
     pub(crate) fn close_slash(&mut self, cx: &mut Context<Self>) {
         if self.ext.slash.take().is_none() {
             return;
         }
+        self.ext.mention_seq += 1;
         if let Some((e, _)) = &self.editor {
             e.update(cx, |e, _| e.set_menu_open(false));
         }
@@ -640,35 +741,143 @@ impl PageView {
             self.close_slash(cx);
             return;
         };
+        // A paste offer lives until the next edit or caret move.
+        if matches!(self.ext.slash.as_ref().map(|s| &s.mode), Some(PopMode::Url(_))) {
+            self.close_slash(cx);
+        }
         let ok_kind = self.doc.index_of(uid).is_some_and(|i| self.doc.blocks[i].kind.is_text());
-        let trig = if ok_kind && !self.editing_title && sel.is_empty() { slash::trigger(&text, sel.end) } else { None };
+        let can = ok_kind && !self.editing_title && sel.is_empty();
+        let trig = if can { slash::trigger(&text, sel.end).map(|(s, q)| (s, q, PopMode::Slash)) } else { None };
+        let trig = trig.or_else(|| {
+            if can && self.ext.dir.is_some() { mention::trigger(&text, sel.end).map(|(s, q)| (s, q, PopMode::Mention)) } else { None }
+        });
         match (trig, self.ext.slash.as_mut()) {
-            (Some((start, query)), Some(s)) if s.uid == uid && s.start == start => {
+            (Some((start, query, mode)), Some(s)) if s.uid == uid && s.start == start && s.mode == mode => {
                 if s.query != query {
-                    s.query = query;
+                    s.query = query.clone();
                     s.selected = 0;
                     cx.notify();
+                    if mode == PopMode::Mention {
+                        self.search_pages(query, cx);
+                    }
                 }
             }
-            (Some((start, query)), _) => {
-                self.ext.slash = Some(SlashState { uid, start, query, selected: 0 });
-                if let Some((e, _)) = &self.editor {
-                    e.update(cx, |e, _| e.set_menu_open(true));
+            (Some((start, query, mode)), _) => {
+                let hits = Vec::new();
+                self.ext.slash = Some(SlashState { uid, start, query: query.clone(), selected: 0, mode: mode.clone(), hits });
+                if mode == PopMode::Mention {
+                    self.search_pages(query, cx);
                 }
-                let hold = tokens(cx).motion_fast;
-                if self.ext.slash_presence.is_open() {
-                    self.ext.slash_presence.set(false, Duration::ZERO, cx);
-                }
-                self.ext.slash_presence.set(true, hold, cx);
-                cx.notify();
+                self.show_popup(cx);
             }
             (None, _) => self.close_slash(cx),
         }
     }
 
+    /// Mount the menu (animated) and let the editor route Up/Down/Enter/Esc to it.
+    fn show_popup(&mut self, cx: &mut Context<Self>) {
+        if let Some((e, _)) = &self.editor {
+            e.update(cx, |e, _| e.set_menu_open(true));
+        }
+        let hold = tokens(cx).motion_fast;
+        if self.ext.slash_presence.is_open() {
+            self.ext.slash_presence.set(false, Duration::ZERO, cx);
+        }
+        self.ext.slash_presence.set(true, hold, cx);
+        cx.notify();
+    }
+
+    /// Search the notebook's titles off the UI thread; the answer fills the `@` menu.
+    fn search_pages(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(dir) = self.ext.dir.clone() else { return };
+        self.ext.mention_seq += 1;
+        let seq = self.ext.mention_seq;
+        cx.spawn(async move |this, cx| {
+            let q = query.clone();
+            let hits = cx.background_spawn(async move { dir.search(&q, mention::MAX_HITS) }).await;
+            this.update(cx, |p, cx| {
+                if p.ext.mention_seq != seq {
+                    return;
+                }
+                if let Some(s) = p.ext.slash.as_mut().filter(|s| s.mode == PopMode::Mention && s.query == query) {
+                    // Three words that match nothing were most likely ordinary text after an `@`.
+                    let none = hits.is_empty() && query.chars().filter(|c| c.is_whitespace()).count() >= 3;
+                    s.hits = hits;
+                    s.selected = s.selected.min(s.hits.len());
+                    if none {
+                        p.close_slash(cx);
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Debug builds only: with `FOLIO_TEST_PASTE_URL=<url>` set, typing `<<paste>>` in a block acts as
+    /// if that URL had been pasted there (the system clipboard is never touched, so this is how the
+    /// paste menu is exercised by input). The marker text is what the choice replaces.
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_paste_hook(&mut self, cx: &mut Context<Self>) {
+        let Ok(url) = std::env::var("FOLIO_TEST_PASTE_URL") else { return };
+        if self.editor_state(cx).is_some_and(|(t, _)| t == "<<paste>>") {
+            self.offer_url(url, cx);
+            if let Some(s) = self.ext.slash.as_mut() {
+                s.start = 0;
+            }
+        }
+    }
+
+    /// A bare URL was pasted into an empty block: offer what can be made of it.
+    pub(crate) fn offer_url(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(uid) = self.editing else { return };
+        let Some((_, sel)) = self.editor_state(cx) else { return };
+        self.ext.slash = Some(SlashState { uid, start: sel.start, query: String::new(), selected: 0, mode: PopMode::Url(url), hits: Vec::new() });
+        self.show_popup(cx);
+    }
+
+    /// The entries of the open menu.
+    pub(crate) fn popup_items(&self) -> Vec<PopItem> {
+        let Some(s) = self.ext.slash.as_ref() else { return Vec::new() };
+        match &s.mode {
+            PopMode::Slash => slash::filter(&s.query, &self.ext.slash_recent)
+                .into_iter()
+                .map(|it| PopItem { label: it.label.to_string(), icon: it.icon, act: PopAct::Slash(it.action) })
+                .collect(),
+            PopMode::Mention => {
+                let mut v: Vec<PopItem> = s
+                    .hits
+                    .iter()
+                    .map(|h| {
+                        let t = if h.title.trim().is_empty() { "Sin título" } else { h.title.trim() };
+                        let label = match &h.emoji {
+                            Some(e) => format!("{e} {t}"),
+                            None => t.to_string(),
+                        };
+                        PopItem { label, icon: IconName::FileText, act: PopAct::Mention { id: h.id.clone(), title: h.title.clone() } }
+                    })
+                    .collect();
+                let q = s.query.trim();
+                if !q.is_empty() && self.writer.is_some() {
+                    v.push(PopItem { label: format!("Crear página «{q}»"), icon: IconName::Plus, act: PopAct::CreatePage(q.to_string()) });
+                }
+                v
+            }
+            PopMode::Url(url) => paste::choices(url)
+                .into_iter()
+                .map(|c| match c {
+                    paste::Choice::Link => PopItem { label: "Enlace".into(), icon: IconName::Link, act: PopAct::Url(c) },
+                    paste::Choice::Image => PopItem { label: "Imagen".into(), icon: IconName::Image, act: PopAct::Url(c) },
+                    paste::Choice::Text => PopItem { label: "Solo la dirección".into(), icon: IconName::Type, act: PopAct::Url(c) },
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn on_menu_key(&mut self, key: MenuKey, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self.popup_items();
         let Some(s) = self.ext.slash.as_mut() else { return };
-        let items = slash::filter(&s.query, &self.ext.slash_recent);
         match key {
             MenuKey::Up if !items.is_empty() => {
                 s.selected = (s.selected + items.len() - 1) % items.len();
@@ -678,16 +887,96 @@ impl PageView {
                 s.selected = (s.selected + 1) % items.len();
                 cx.notify();
             }
-            MenuKey::Accept => match items.get(s.selected) {
-                Some(it) => {
-                    let action = it.action;
-                    self.apply_slash(action, window, cx);
-                }
+            MenuKey::Accept => match items.into_iter().nth(s.selected) {
+                Some(it) => self.apply_popup(it.act, window, cx),
                 None => self.close_slash(cx),
             },
             MenuKey::Close => self.close_slash(cx),
             _ => {}
         }
+    }
+
+    /// Carry out a chosen entry of whichever menu is open.
+    pub(crate) fn apply_popup(&mut self, act: PopAct, window: &mut Window, cx: &mut Context<Self>) {
+        match act {
+            PopAct::Slash(a) => self.apply_slash(a, window, cx),
+            PopAct::Mention { id, title } => {
+                let md = mention::markdown(&title, &id);
+                self.replace_trigger_text(md, window, cx);
+            }
+            PopAct::CreatePage(title) => self.create_mention_page(title, window, cx),
+            PopAct::Url(choice) => {
+                let Some(PopMode::Url(url)) = self.ext.slash.as_ref().map(|s| s.mode.clone()) else { return };
+                match paste::text_for(choice, &url) {
+                    Some(md) => self.replace_trigger_text(md, window, cx),
+                    None => self.url_to_image(url, window, cx),
+                }
+            }
+        }
+    }
+
+    /// Replace the text from the menu's trigger to the caret with `md` (one undo step).
+    pub(crate) fn replace_trigger_text(&mut self, md: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(ix), Some((text, sel)), Some(s)) = (self.editing_ix(), self.editor_state(cx), self.ext.slash.as_ref()) else {
+            self.close_slash(cx);
+            return;
+        };
+        let start = text::clamp_char(&text, s.start.min(text.len()));
+        let end = text::clamp_char(&text, sel.end.clamp(start, text.len()));
+        self.close_slash(cx);
+        let uid = self.doc.blocks[ix].uid;
+        let new = format!("{}{md}{}", &text[..start], &text[end..]);
+        let pos = start + md.len();
+        self.structural(window, cx, move |doc, now| {
+            doc.edit_text(ix, &new, sel, pos..pos, false, now);
+            Some(Edited { caret: Caret { uid, sel: pos..pos } })
+        });
+    }
+
+    /// The pasted URL becomes a picture block (this empty block is converted).
+    fn url_to_image(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.editing_ix() else { return };
+        self.close_slash(cx);
+        self.structural(window, cx, move |doc, now| {
+            doc.convert_to(ix, Kind::Image, url, now)?;
+            Some(trailing_paragraph(doc, ix, now))
+        });
+    }
+
+    /// "Crear página «x»": make the page (top level), then write the mention where the `@x` was.
+    fn create_mention_page(&mut self, title: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(writer), Some(s)) = (self.writer.clone(), self.ext.slash.as_ref()) else {
+            self.close_slash(cx);
+            return;
+        };
+        let (uid, start, typed) = (s.uid, s.start, s.query.clone());
+        self.close_slash(cx);
+        let rx = writer.create_page(None, &title);
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
+            this.update_in(cx, |p, window, cx| {
+                let Ok(Ok(meta)) = reply else { return };
+                cx.emit(PageEvent::PageCreated);
+                // Still where it was left? Then the typed `@query` becomes the mention.
+                let md = mention::markdown(&meta.title, &meta.id);
+                let Some(ix) = p.doc.index_of(uid) else { return };
+                let cur = p.doc.blocks[ix].source.clone();
+                let tail = format!("@{typed}");
+                if !cur.get(start..).is_some_and(|t| t.starts_with(&tail)) {
+                    return;
+                }
+                let end = start + tail.len();
+                let new = format!("{}{md}{}", &cur[..start], &cur[end..]);
+                let pos = start + md.len();
+                p.structural(window, cx, move |doc, now| {
+                    let ix = doc.index_of(uid)?;
+                    doc.edit_text(ix, &new, start..end, pos..pos, false, now);
+                    Some(Edited { caret: Caret { uid, sel: pos..pos } })
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Carry out a chosen entry: the `/query` text is removed and the block converted or a block inserted.
@@ -774,21 +1063,24 @@ impl PageView {
             return None;
         }
         let t = tokens(cx).clone();
-        let items = slash::filter(&s.query, &self.ext.slash_recent);
+        let items = self.popup_items();
         let mut menu = Menu::new().width(t.menu_width + t.space_8);
         if items.is_empty() {
-            menu = menu.entry(MenuLabel::new("Sin resultados"));
+            menu = menu.entry(MenuLabel::new(match s.mode {
+                PopMode::Mention => "Escribe el nombre de una página",
+                _ => "Sin resultados",
+            }));
         } else {
             let range = slash::window(items.len(), s.selected, 9);
             for i in range {
-                let it = items[i];
-                let action = it.action;
+                let it = &items[i];
+                let act = it.act.clone();
                 menu = menu.entry(
-                    folio_ui::overlays::MenuItem::new(it.label)
+                    folio_ui::overlays::MenuItem::new(it.label.clone())
                         .id(("slash", i))
                         .icon(it.icon)
                         .selected(i == s.selected)
-                        .on_click(cx.listener(move |this, _, window, cx| this.apply_slash(action, window, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| this.apply_popup(act.clone(), window, cx))),
                 );
             }
         }

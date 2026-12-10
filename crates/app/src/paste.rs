@@ -1,0 +1,173 @@
+//! Smart paste of URLs (`FEATURES.md` section 19). Pure logic, no GPUI types.
+//!
+//! The Flutter app offers, for a pasted URL, `[hostname](url)`, an embed block, a bookmark block
+//! (fetching the page title) and a vault mention (fetching the title, `▶` for YouTube). This
+//! editor has no embed or bookmark block kinds, and fetching titles would be a network request
+//! per paste, so it offers only what it can show: a link, a picture block when the address looks
+//! like a picture, and the URL as plain text.
+
+use std::ops::Range;
+
+/// What a paste of `clip` means in the block being edited.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// Insert the text as it is.
+    Plain,
+    /// A URL over selected text: replace the selection with this Markdown link.
+    WrapSelection(String),
+    /// A bare URL in an empty block: ask what to make of it.
+    Offer(String),
+}
+
+/// One thing the paste menu can do with a URL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// `[host](url)`.
+    Link,
+    /// The block becomes a picture block with the URL.
+    Image,
+    /// The URL as typed.
+    Text,
+}
+
+/// `Some(url)` when the clipboard text is a single http(s) URL (surrounding whitespace ignored).
+pub fn as_url(clip: &str) -> Option<&str> {
+    let u = clip.trim();
+    if u.is_empty() || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let rest = u.strip_prefix("https://").or_else(|| u.strip_prefix("http://"))?;
+    let host = host_of(u)?;
+    (!host.is_empty() && !rest.starts_with('/') && host.contains(|c: char| c.is_alphanumeric())).then_some(u)
+}
+
+/// Host name of an http(s) URL, without port or credentials.
+pub fn host_of(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().map(|h| &authority[..h.len() + 1])?
+    } else {
+        authority.split(':').next()?
+    };
+    Some(host)
+}
+
+/// The address ends in a picture extension (query and fragment ignored).
+pub fn looks_like_image(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].iter().any(|e| path.ends_with(e))
+}
+
+/// `[label](url)`; a label with brackets would break the link, so they are dropped.
+pub fn link_markdown(label: &str, url: &str) -> String {
+    let label: String = label.chars().filter(|c| !matches!(c, '[' | ']')).collect();
+    format!("[{label}]({url})")
+}
+
+/// How `Ctrl+V` of `clip` behaves: `content` is the edited text, `sel` the selection in it.
+/// `code`: a code block never rewrites what is pasted.
+pub fn plan(clip: &str, content: &str, sel: Range<usize>, code: bool) -> Plan {
+    let Some(url) = as_url(clip) else { return Plan::Plain };
+    if code {
+        return Plan::Plain;
+    }
+    if !sel.is_empty() {
+        let selected = &content[sel.start.min(content.len())..sel.end.min(content.len())];
+        // Selected text that already is a URL (or spans lines) is simply replaced.
+        if selected.contains('\n') || as_url(selected).is_some() {
+            return Plan::Plain;
+        }
+        return Plan::WrapSelection(link_markdown(selected, url));
+    }
+    if content.trim().is_empty() {
+        return Plan::Offer(url.to_string());
+    }
+    Plan::Plain
+}
+
+/// The entries of the paste menu for `url`, in order.
+pub fn choices(url: &str) -> Vec<Choice> {
+    let mut v = vec![Choice::Link];
+    if looks_like_image(url) {
+        v.push(Choice::Image);
+    }
+    v.push(Choice::Text);
+    v
+}
+
+/// The text a choice inserts (`Image` converts the block instead and has none).
+pub fn text_for(choice: Choice, url: &str) -> Option<String> {
+    match choice {
+        Choice::Link => Some(link_markdown(host_of(url).unwrap_or(url), url)),
+        Choice::Text => Some(url.to_string()),
+        Choice::Image => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_single_http_url_counts() {
+        assert_eq!(as_url("https://example.com/a?b=1"), Some("https://example.com/a?b=1"));
+        assert_eq!(as_url("  http://x.org\n"), Some("http://x.org"));
+        assert_eq!(as_url("example.com"), None);
+        assert_eq!(as_url("ftp://example.com"), None);
+        assert_eq!(as_url("https://"), None);
+        assert_eq!(as_url("https:///x"), None);
+        assert_eq!(as_url("https://a.com y"), None);
+        assert_eq!(as_url("https://a.com\nhttps://b.com"), None);
+        assert_eq!(as_url(""), None);
+    }
+
+    #[test]
+    fn hosts() {
+        assert_eq!(host_of("https://www.example.com/a/b"), Some("www.example.com"));
+        assert_eq!(host_of("http://user:pw@host.org:8080/x"), Some("host.org"));
+        assert_eq!(host_of("http://127.0.0.1:9/i.png"), Some("127.0.0.1"));
+        assert_eq!(host_of("https://a.com?x=1"), Some("a.com"));
+        assert_eq!(host_of("file:///x"), None);
+    }
+
+    #[test]
+    fn pictures_are_told_by_extension() {
+        assert!(looks_like_image("https://a.com/x/FOTO.JPG?w=3"));
+        assert!(looks_like_image("http://a.com/x.webp#f"));
+        assert!(!looks_like_image("https://a.com/page"));
+        assert!(!looks_like_image("https://a.com/x.png/more"));
+    }
+
+    #[test]
+    fn a_url_over_selected_text_makes_a_link() {
+        let p = plan("https://e.com/x", "mira esto ahora", 5..9, false);
+        assert_eq!(p, Plan::WrapSelection("[esto](https://e.com/x)".into()));
+        // Brackets in the selection are dropped from the label.
+        assert_eq!(plan("https://e.com", "a [b] c", 0..7, false), Plan::WrapSelection("[a b c](https://e.com)".into()));
+        // Selected URL, multi-line selection, code, non-URL clipboard: plain paste.
+        assert_eq!(plan("https://e.com", "https://old.com", 0..15, false), Plan::Plain);
+        assert_eq!(plan("https://e.com", "a\nb", 0..3, false), Plan::Plain);
+        assert_eq!(plan("https://e.com", "x y", 0..1, true), Plan::Plain);
+        assert_eq!(plan("hola", "x y", 0..1, false), Plan::Plain);
+    }
+
+    #[test]
+    fn a_bare_url_in_an_empty_block_is_offered() {
+        assert_eq!(plan("https://e.com/x", "", 0..0, false), Plan::Offer("https://e.com/x".into()));
+        assert_eq!(plan("  https://e.com/x\n", "  ", 2..2, false), Plan::Offer("https://e.com/x".into()));
+        // Not empty: pasted as text, like any other text.
+        assert_eq!(plan("https://e.com/x", "algo", 4..4, false), Plan::Plain);
+        assert_eq!(plan("https://e.com/x", "", 0..0, true), Plan::Plain);
+    }
+
+    #[test]
+    fn menu_offers_only_what_can_be_shown() {
+        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Text]);
+        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Image, Choice::Text]);
+        assert_eq!(text_for(Choice::Link, "https://www.e.com/page"), Some("[www.e.com](https://www.e.com/page)".into()));
+        assert_eq!(text_for(Choice::Text, "https://e.com"), Some("https://e.com".into()));
+        assert_eq!(text_for(Choice::Image, "https://e.com/a.png"), None);
+    }
+}
