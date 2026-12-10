@@ -798,13 +798,19 @@ pub struct QuickCaptureTile {
     icon: IconName,
     label: SharedString,
     fill: bool,
+    disabled: bool,
     on_click: Option<ClickHandler>,
 }
 
 impl QuickCaptureTile {
     /// A tile with `icon` and `label`.
     pub fn new(id: impl Into<ElementId>, icon: IconName, label: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), icon, label: label.into(), fill: false, on_click: None }
+        Self { id: id.into(), icon, label: label.into(), fill: false, disabled: false, on_click: None }
+    }
+    /// Dim the tile and ignore input (a capture kind that has no data behind it yet).
+    pub fn disabled(mut self, v: bool) -> Self {
+        self.disabled = v;
+        self
     }
     /// Grow to share the row equally instead of using the fixed square size.
     pub fn fill(mut self, v: bool) -> Self {
@@ -838,7 +844,7 @@ impl RenderOnce for QuickCaptureTile {
             .rounded(t.radius_md)
             .child(Icon::new(self.icon).size(t.icon_xl).color(t.text_secondary))
             .child(div().text_size(t.text_xs).text_color(t.text_secondary).child(self.label.clone()));
-        interactive(el, &t, false, self.on_click, Feel::neutral(&t))
+        interactive(el, &t, self.disabled, self.on_click, Feel::neutral(&t))
     }
 }
 
@@ -849,12 +855,18 @@ pub struct QuickCapture {
     on_note: Option<ClickHandler>,
     on_task: Option<ClickHandler>,
     on_event: Option<ClickHandler>,
+    event_disabled: bool,
 }
 
 impl QuickCapture {
     /// The standard row.
     pub fn new(id: impl Into<ElementId>) -> Self {
-        Self { id: id.into(), on_note: None, on_task: None, on_event: None }
+        Self { id: id.into(), on_note: None, on_task: None, on_event: None, event_disabled: false }
+    }
+    /// Dim the "Evento" tile and ignore input.
+    pub fn event_disabled(mut self, v: bool) -> Self {
+        self.event_disabled = v;
+        self
     }
     /// Called for the "Nota" tile.
     pub fn on_note(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -876,8 +888,8 @@ impl QuickCapture {
 impl RenderOnce for QuickCapture {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
-        let tile = |name: &str, icon, label, h: Option<ClickHandler>| {
-            let mut tile = QuickCaptureTile::new(sub(&self.id, name), icon, label).fill(true);
+        let tile = |name: &str, icon, label, h: Option<ClickHandler>, disabled: bool| {
+            let mut tile = QuickCaptureTile::new(sub(&self.id, name), icon, label).fill(true).disabled(disabled);
             tile.on_click = h;
             tile
         };
@@ -885,9 +897,9 @@ impl RenderOnce for QuickCapture {
             .w_full()
             .flex()
             .gap(t.space_2)
-            .child(tile("note", IconName::FileText, "Nota", self.on_note.clone()))
-            .child(tile("task", IconName::CircleCheck, "Tarea", self.on_task.clone()))
-            .child(tile("event", IconName::Calendar, "Evento", self.on_event.clone()))
+            .child(tile("note", IconName::FileText, "Nota", self.on_note.clone(), false))
+            .child(tile("task", IconName::CircleCheck, "Tarea", self.on_task.clone(), false))
+            .child(tile("event", IconName::Calendar, "Evento", self.on_event.clone(), self.event_disabled))
     }
 }
 
