@@ -27,6 +27,7 @@ use folio_ui::{IconName, Tokens};
 use crate::blocks::{RowCtx, render_block};
 use crate::doc::{Doc, Edited};
 use crate::editor::{EditorEvent, Nav, TextEditor};
+use crate::page_ext::{ImgState, MenuKind};
 use crate::heights::{FOOTER_UID, HEADER_UID, HeightModel, RowInfo, Shape, thumb};
 use crate::history::{Applied, Caret, Class};
 use crate::markup;
@@ -164,7 +165,7 @@ pub fn word_count(blocks: &[DocBlock]) -> usize {
 
 /// What the list row that holds the editor is (see `PageView::mark_focus_row`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum RowTarget {
+pub(crate) enum RowTarget {
     Title,
     Block(u64),
 }
@@ -175,68 +176,72 @@ pub struct PageView {
     pub title: SharedString,
     pub emoji: Option<SharedString>,
     pub state: PageState,
-    doc: Doc,
-    page_id: Option<String>,
+    pub(crate) doc: Doc,
+    pub(crate) page_id: Option<String>,
     /// Indices into `doc.blocks` currently shown (children of collapsed
     /// toggles hidden); ascending.
-    visible: Vec<usize>,
+    pub(crate) visible: Vec<usize>,
     pub list_state: ListState,
     pub timings: Option<Timings>,
-    pending_first_frame: Option<Instant>,
+    pub(crate) pending_first_frame: Option<Instant>,
     /// `uid` of the block being edited.
-    editing: Option<u64>,
-    editor: Option<(Entity<TextEditor>, Subscription)>,
-    focus_handle: FocusHandle,
+    pub(crate) editing: Option<u64>,
+    pub(crate) editor: Option<(Entity<TextEditor>, Subscription)>,
+    pub(crate) focus_handle: FocusHandle,
     /// Row heights (estimated / measured) behind the scrollbar thumb.
-    heights: Rc<RefCell<HeightModel>>,
-    sb: Rc<Sb>,
+    pub(crate) heights: Rc<RefCell<HeightModel>>,
+    pub(crate) sb: Rc<Sb>,
     /// The row list of `heights` is out of date (rebuilt at the next render).
-    rows_dirty: bool,
-    clock: Instant,
+    pub(crate) rows_dirty: bool,
+    pub(crate) clock: Instant,
     /// Where edits are sent (None: in-memory page, e.g. `--stress`).
-    writer: Option<WriterHandle>,
+    pub(crate) writer: Option<WriterHandle>,
     /// The editor is pointed at the page title instead of a block.
-    editing_title: bool,
+    pub(crate) editing_title: bool,
     /// The list row that carries the editor's focus handle, so GPUI keeps
     /// rendering it (and therefore keeps routing keys and text input to the
     /// editor) even when it is scrolled out of view.
-    focus_row: Option<RowTarget>,
+    pub(crate) focus_row: Option<RowTarget>,
     /// A splice may have dropped the handle of `focus_row`; set it again.
-    focus_row_stale: bool,
+    pub(crate) focus_row_stale: bool,
     /// Block to scroll to once the page has loaded (search results).
-    scroll_to_block: Option<String>,
-    pending_title_edit: bool,
+    pub(crate) scroll_to_block: Option<String>,
+    pub(crate) pending_title_edit: bool,
     /// While the scrollbar thumb is dragged: grab offset inside the thumb.
-    scroll_drag: Option<Pixels>,
+    pub(crate) scroll_drag: Option<Pixels>,
     /// The glyph warm-up has been painted (see `glyph_warmup`).
-    warmed: bool,
+    pub(crate) warmed: bool,
     /// Word count and outline: computed lazily once the content has been still (never per frame).
-    words: usize,
-    outline: Vec<OutlineEntry>,
-    stats_ready: bool,
-    stats_dirty: bool,
-    last_change: Instant,
+    pub(crate) words: usize,
+    pub(crate) outline: Vec<OutlineEntry>,
+    pub(crate) stats_ready: bool,
+    pub(crate) stats_dirty: bool,
+    pub(crate) last_change: Instant,
     /// Ancestors of the page for the breadcrumb, root first.
-    crumbs: Vec<(String, SharedString)>,
+    pub(crate) crumbs: Vec<(String, SharedString)>,
     /// Scroll position to restore once the blocks are in (tab switch).
-    restore_scroll: Option<(usize, f32)>,
+    pub(crate) restore_scroll: Option<(usize, f32)>,
+    /// Tables, pictures, slash menu, block drag (see `page_ext.rs`).
+    pub(crate) ext: crate::page_ext::PageExt,
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
 const HEADER_ROWS: usize = 1;
 const FOOTER_ROWS: usize = 1;
+/// Height of the strip under a table that holds the add row / column buttons.
+pub(crate) const TABLE_STRIP: f32 = 22.;
 /// Height hint for the list's unmeasured rows before the model knows better.
 const ROW_HEIGHT_HINT: f32 = 34.;
 
 /// Why the list's scroll offset may legitimately change (see `scrollbar_probe`).
-const CAUSE_WHEEL: u8 = 1;
-const CAUSE_DRAG: u8 = 2;
+pub(crate) const CAUSE_WHEEL: u8 = 1;
+pub(crate) const CAUSE_DRAG: u8 = 2;
 /// Typing / caret moves ask the editor to keep the caret in view.
-const CAUSE_REVEAL: u8 = 4;
+pub(crate) const CAUSE_REVEAL: u8 = 4;
 /// The page itself scrolled the list (`scroll_to`, ...).
-const CAUSE_OURS: u8 = 8;
+pub(crate) const CAUSE_OURS: u8 = 8;
 /// Rows were spliced into / out of the list.
-const CAUSE_STRUCT: u8 = 16;
+pub(crate) const CAUSE_STRUCT: u8 = 16;
 
 /// Thumb geometry of the last frame, in window pixels / track pixels.
 #[derive(Clone, Copy, Debug)]
@@ -249,16 +254,16 @@ struct Geo {
 
 /// Scrollbar state shared with the canvases that paint it.
 #[derive(Default)]
-struct Sb {
-    geo: std::cell::Cell<Option<Geo>>,
+pub(crate) struct Sb {
+    pub(crate) geo: std::cell::Cell<Option<Geo>>,
     /// While dragging: where the thumb is drawn (follows the mouse exactly).
-    drag_top: std::cell::Cell<Option<f32>>,
+    pub(crate) drag_top: std::cell::Cell<Option<f32>>,
     /// List width the unmeasured rows were last given a height hint for.
-    hinted: std::cell::Cell<f32>,
-    last_top: std::cell::Cell<Option<(usize, f32)>>,
-    last_width: std::cell::Cell<f32>,
+    pub(crate) hinted: std::cell::Cell<f32>,
+    pub(crate) last_top: std::cell::Cell<Option<(usize, f32)>>,
+    pub(crate) last_width: std::cell::Cell<f32>,
     /// `CAUSE_*` bits since the last frame.
-    cause: std::cell::Cell<u8>,
+    pub(crate) cause: std::cell::Cell<u8>,
 }
 
 /// Runs right after the list has been laid out in a frame: feeds the heights
@@ -380,6 +385,7 @@ impl PageView {
             last_change: Instant::now(),
             crumbs: Vec::new(),
             restore_scroll: None,
+            ext: crate::page_ext::PageExt::new(),
         }
     }
 
@@ -414,14 +420,14 @@ impl PageView {
     /// Hand the store changes of the last edit to the writer. Runs after
     /// every change of the page content: typing, structure changes, todo
     /// toggles, undo/redo.
-    fn send_changes(&mut self) {
+    pub(crate) fn send_changes(&mut self) {
         let ops = self.doc.take_ops();
         if let (Some(w), Some(page)) = (&self.writer, &self.page_id) {
             w.send_ops(page, ops);
         }
     }
 
-    fn content_changed(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn content_changed(&mut self, cx: &mut Context<Self>) {
         self.stats_dirty = true;
         self.last_change = Instant::now();
         self.send_changes();
@@ -429,7 +435,7 @@ impl PageView {
         cx.notify();
     }
 
-    fn now_ms(&self) -> u64 {
+    pub(crate) fn now_ms(&self) -> u64 {
         self.clock.elapsed().as_millis() as u64
     }
 
@@ -460,8 +466,19 @@ impl PageView {
         self.stats_ready = false;
         self.stats_dirty = false;
         self.crumbs.clear();
+        self.reset_ext(cx);
         cx.emit(PageEvent::Changed);
         cx.notify();
+    }
+
+    /// Forget transient block UI (menus, drags, the cell being edited) of the previous page.
+    pub(crate) fn reset_ext(&mut self, cx: &mut Context<Self>) {
+        self.ext.editing_cell = None;
+        self.ext.drag = None;
+        self.ext.resize = None;
+        self.ext.menu = None;
+        self.ext.table_scroll.borrow_mut().clear();
+        self.close_slash(cx);
     }
 
     pub fn set_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -474,6 +491,7 @@ impl PageView {
         self.editing_title = false;
         self.focus_row = None;
         self.list_state.reset(0);
+        self.reset_ext(cx);
         cx.notify();
     }
 
@@ -482,7 +500,7 @@ impl PageView {
         cx.notify();
     }
 
-    fn first_frame_painted(&mut self, t0: Instant, cx: &mut Context<Self>) {
+    pub(crate) fn first_frame_painted(&mut self, t0: Instant, cx: &mut Context<Self>) {
         let elapsed = t0.elapsed();
         let (rows, row_time) = ROW_STATS.with(|s| s.replace((0, Duration::ZERO)));
         crate::trace!(
@@ -508,6 +526,7 @@ impl PageView {
     pub fn set_blocks(&mut self, blocks: Vec<DocBlock>, load: Duration, cx: &mut Context<Self>) {
         let t0 = Instant::now();
         self.doc = Doc::new(blocks, self.page_id.as_deref());
+        self.reset_ext(cx);
         self.editing = None;
         self.editing_title = false;
         self.focus_row = None;
@@ -687,7 +706,7 @@ impl PageView {
 
     // -- visibility / list sync -------------------------------------------------
 
-    fn recompute_visible(&mut self) {
+    pub(crate) fn recompute_visible(&mut self) {
         self.visible.clear();
         let mut hide_deeper_than: Option<u32> = None;
         for (i, b) in self.doc.blocks.iter().enumerate() {
@@ -704,13 +723,13 @@ impl PageView {
         }
     }
 
-    fn visible_uids(&self) -> Vec<u64> {
+    pub(crate) fn visible_uids(&self) -> Vec<u64> {
         self.visible.iter().map(|&i| self.doc.blocks[i].uid).collect()
     }
 
     /// Recompute the visible rows after the document changed and mirror the
     /// difference to the list with one `splice`, so scrolling is undisturbed.
-    fn sync_rows(&mut self, old: &[u64]) {
+    pub(crate) fn sync_rows(&mut self, old: &[u64]) {
         self.recompute_visible();
         self.rows_dirty = true;
         let new = self.visible_uids();
@@ -734,7 +753,7 @@ impl PageView {
     }
 
     /// Row descriptions for the height model: header, visible blocks, footer.
-    fn rebuild_rows(&mut self, m: crate::heights::Metrics) {
+    pub(crate) fn rebuild_rows(&mut self, m: crate::heights::Metrics) {
         let body = m.body_size;
         let lh = m.body_line_height;
         let gap2 = m.block_gap * 2.;
@@ -771,14 +790,36 @@ impl PageView {
                 Kind::Toggle => text(24., 0., body, lh),
                 Kind::Divider => Shape::Fixed(24. + 1. + gap2),
                 Kind::Code { .. } => Shape::Code { chrome: gap2 + 8. + 2. + 8. + m.small_size * 1.4 + 4. + 12., line: m.code_size * 1.5 },
+                Kind::Table => {
+                    let c = crate::table::CellMetrics::for_body(m.body_size, lh);
+                    Shape::Table { chrome: gap2 + 4. + TABLE_STRIP + 1., row_h: c.line_h + c.pad_y * 2. + 1. }
+                }
+                Kind::Image => {
+                    let r = crate::image::resolve(&b.source, &b.extra);
+                    let natural = crate::page_ext::image_key(&r.source).and_then(|k| match self.ext.images.borrow().get(&k) {
+                        Some(ImgState::Ready { size, .. }) => *size,
+                        _ => None,
+                    });
+                    let broken = matches!(r.source, crate::image::Source::Empty | crate::image::Source::Remote(_));
+                    if broken {
+                        Shape::Fixed(gap2 + 8. + 56.)
+                    } else {
+                        let cap = if r.caption.is_empty() { 0. } else { lh + 4. };
+                        Shape::Image { chrome: gap2 + 8. + cap, natural, factor: self.image_factor(b) }
+                    }
+                }
                 Kind::Other(_) => Shape::Fixed(gap2 + 8. + 16. + 2. + m.small_size * 1.5),
             };
             rows.push(RowInfo {
                 uid: b.uid,
                 shape,
                 depth: b.depth,
-                chars: b.source.len() as u32,
-                newlines: b.source.bytes().filter(|&c| c == b'\n').count() as u32,
+                chars: if matches!(b.kind, Kind::Table) {
+                    crate::table::quick_row_count(&b.source) as u32
+                } else {
+                    b.source.len() as u32
+                },
+                newlines: if matches!(b.kind, Kind::Table) { 0 } else { b.source.bytes().filter(|&c| c == b'\n').count() as u32 },
             });
         }
         rows.push(RowInfo { uid: FOOTER_UID, shape: Shape::Footer, depth: 0, chars: 0, newlines: 0 });
@@ -787,7 +828,7 @@ impl PageView {
     }
 
     /// Tell the height model a block's text changed (typing).
-    fn note_text_changed(&self, block_ix: usize) {
+    pub(crate) fn note_text_changed(&self, block_ix: usize) {
         if let Some(row) = self.row_for_block(block_ix) {
             let b = &self.doc.blocks[block_ix];
             let nl = b.source.bytes().filter(|&c| c == b'\n').count() as u32;
@@ -795,27 +836,27 @@ impl PageView {
         }
     }
 
-    fn row_for_block(&self, block_ix: usize) -> Option<usize> {
+    pub(crate) fn row_for_block(&self, block_ix: usize) -> Option<usize> {
         self.visible
             .binary_search(&block_ix)
             .ok()
             .map(|r| r + HEADER_ROWS)
     }
 
-    fn remeasure_block(&self, block_ix: usize) {
+    pub(crate) fn remeasure_block(&self, block_ix: usize) {
         if let Some(row) = self.row_for_block(block_ix) {
             self.list_state.remeasure_items(row..row + 1);
         }
     }
 
-    fn remeasure_uid(&self, uid: u64) {
+    pub(crate) fn remeasure_uid(&self, uid: u64) {
         if let Some(ix) = self.doc.index_of(uid) {
             self.remeasure_block(ix);
         }
     }
 
     /// The collapsed toggle hiding block `ix`, if any.
-    fn hidden_by(&self, ix: usize) -> Option<usize> {
+    pub(crate) fn hidden_by(&self, ix: usize) -> Option<usize> {
         let blocks = &self.doc.blocks;
         let mut min_depth = blocks.get(ix)?.depth;
         for j in (0..ix).rev() {
@@ -832,7 +873,7 @@ impl PageView {
     }
 
     /// Make sure block `ix` is shown (expands toggles hiding it).
-    fn expand_to(&mut self, ix: usize) {
+    pub(crate) fn expand_to(&mut self, ix: usize) {
         let old = self.visible_uids();
         let mut changed = false;
         while let Some(j) = self.hidden_by(ix) {
@@ -868,7 +909,7 @@ impl PageView {
 
     // -- editing ----------------------------------------------------------------
 
-    fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextEditor> {
+    pub(crate) fn ensure_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextEditor> {
         if let Some((editor, _)) = &self.editor {
             return editor.clone();
         }
@@ -880,11 +921,11 @@ impl PageView {
         editor
     }
 
-    fn editing_ix(&self) -> Option<usize> {
+    pub(crate) fn editing_ix(&self) -> Option<usize> {
         self.editing.and_then(|uid| self.doc.index_of(uid))
     }
 
-    fn editor_state(&self, cx: &App) -> Option<(String, Range<usize>)> {
+    pub(crate) fn editor_state(&self, cx: &App) -> Option<(String, Range<usize>)> {
         let (editor, _) = self.editor.as_ref()?;
         let e = editor.read(cx);
         Some((e.text().to_string(), e.selection()))
@@ -928,10 +969,17 @@ impl PageView {
             self.end_editing(Some(window), cx);
             return;
         };
+        if matches!(self.doc.blocks[ix].kind, Kind::Table) {
+            // A table is edited cell by cell: keep the current cell if it is this table.
+            let (r, c) = self.ext.editing_cell.filter(|_| self.editing == Some(uid)).unwrap_or((0, 0));
+            self.start_cell_editing(uid, r, c, None, drag, window, cx);
+            return;
+        }
         if !self.doc.blocks[ix].kind.is_editable() {
             self.end_editing(Some(window), cx);
             return;
         }
+        self.ext.editing_cell = None;
         self.editing_title = false;
         self.expand_to(ix);
         if self.editing != Some(uid) {
@@ -982,7 +1030,7 @@ impl PageView {
         cx.notify();
     }
 
-    fn row_of(&self, target: RowTarget) -> Option<usize> {
+    pub(crate) fn row_of(&self, target: RowTarget) -> Option<usize> {
         match target {
             RowTarget::Title => Some(0),
             RowTarget::Block(uid) => self.doc.index_of(uid).and_then(|ix| self.row_for_block(ix)),
@@ -992,7 +1040,7 @@ impl PageView {
     /// Replace one list row (same content) so that it carries `handle`
     /// (`None`: no handle), keeping the scroll position even if the row is the
     /// one at the top of the viewport.
-    fn set_row_handle(&mut self, row: usize, handle: Option<FocusHandle>) {
+    pub(crate) fn set_row_handle(&mut self, row: usize, handle: Option<FocusHandle>) {
         let top = self.list_state.logical_scroll_top();
         self.list_state.splice_focusable(row..row + 1, [handle]);
         if top.item_ix == row {
@@ -1002,7 +1050,7 @@ impl PageView {
     }
 
     /// Make `target`'s row the only one that holds the editor's focus handle.
-    fn mark_focus_row(&mut self, target: RowTarget, handle: FocusHandle) {
+    pub(crate) fn mark_focus_row(&mut self, target: RowTarget, handle: FocusHandle) {
         if self.focus_row == Some(target) && !self.focus_row_stale {
             return;
         }
@@ -1019,7 +1067,7 @@ impl PageView {
         self.focus_row_stale = false;
     }
 
-    fn clear_focus_row(&mut self) {
+    pub(crate) fn clear_focus_row(&mut self) {
         if let Some(prev) = self.focus_row.take()
             && let Some(row) = self.row_of(prev)
         {
@@ -1043,6 +1091,8 @@ impl PageView {
             self.finish_block(prev);
         }
         self.doc.history.seal();
+        self.ext.editing_cell = None;
+        self.close_slash(cx);
         self.editing_title = true;
         let editor = self.ensure_editor(window, cx);
         let text = self.title.to_string();
@@ -1057,7 +1107,7 @@ impl PageView {
         cx.notify();
     }
 
-    fn end_title_editing(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(crate) fn end_title_editing(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if !self.editing_title {
             return;
         }
@@ -1070,7 +1120,7 @@ impl PageView {
         cx.notify();
     }
 
-    fn on_title_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_title_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             EditorEvent::Edited { .. } => {
                 let Some((text, _)) = self.editor_state(cx) else { return };
@@ -1108,7 +1158,7 @@ impl PageView {
     }
 
     /// Bring a block's read-only rendering up to date after editing it.
-    fn finish_block(&mut self, uid: u64) {
+    pub(crate) fn finish_block(&mut self, uid: u64) {
         if let Some(ix) = self.doc.index_of(uid) {
             self.doc.blocks[ix].refresh();
             self.remeasure_block(ix);
@@ -1116,6 +1166,8 @@ impl PageView {
     }
 
     pub fn end_editing(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        self.ext.editing_cell = None;
+        self.close_slash(cx);
         if let Some(uid) = self.editing.take() {
             self.finish_block(uid);
         }
@@ -1128,9 +1180,13 @@ impl PageView {
         cx.notify();
     }
 
-    fn on_editor_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_editor_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing_title {
             self.on_title_event(ev, window, cx);
+            return;
+        }
+        if self.ext.editing_cell.is_some() {
+            self.on_cell_event(ev, window, cx);
             return;
         }
         match ev {
@@ -1138,13 +1194,23 @@ impl PageView {
                 before,
                 typed_space,
                 command,
-            } => self.on_edited(before.clone(), *typed_space, *command, window, cx),
+            } => {
+                self.on_edited(before.clone(), *typed_space, *command, window, cx);
+                self.refresh_slash(cx);
+            }
+            EditorEvent::MenuKey(key) => self.on_menu_key(*key, window, cx),
+            EditorEvent::PasteImage { bytes } => {
+                self.insert_image(crate::attach::Incoming::Bytes { bytes: bytes.clone(), name: None }, window, cx)
+            }
             EditorEvent::Enter => self.on_enter(window, cx),
             EditorEvent::BackspaceAtStart => self.on_backspace_at_start(window, cx),
             EditorEvent::DeleteAtEnd => self.on_delete_at_end(window, cx),
             EditorEvent::Nav(nav) => self.navigate(*nav, window, cx),
             EditorEvent::Indent { outdent } => self.on_indent(*outdent, window, cx),
-            EditorEvent::Moved => self.doc.history.seal(),
+            EditorEvent::Moved => {
+                self.doc.history.seal();
+                self.refresh_slash(cx);
+            }
             EditorEvent::Escape => self.end_editing(Some(window), cx),
             EditorEvent::Blurred => {
                 if self.editing.is_some() {
@@ -1154,7 +1220,7 @@ impl PageView {
         }
     }
 
-    fn on_edited(
+    pub(crate) fn on_edited(
         &mut self,
         before: Range<usize>,
         typed_space: bool,
@@ -1180,7 +1246,7 @@ impl PageView {
     }
 
     /// A space was just typed at `cursor`: `# `, `- `, `1. `, `[] `, `> `.
-    fn try_shortcut(
+    pub(crate) fn try_shortcut(
         &mut self,
         ix: usize,
         text: &str,
@@ -1205,7 +1271,7 @@ impl PageView {
 
     /// Run a structural document edit, mirror it into the list and put the
     /// caret where the edit says.
-    fn structural(
+    pub(crate) fn structural(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1227,22 +1293,22 @@ impl PageView {
         true
     }
 
-    fn focus_caret(&mut self, caret: Caret, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn focus_caret(&mut self, caret: Caret, window: &mut Window, cx: &mut Context<Self>) {
         self.start_editing(caret.uid, caret.sel, false, true, window, cx);
     }
 
-    fn on_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(ix), Some((_, sel))) = (self.editing_ix(), self.editor_state(cx)) else {
             return;
         };
         self.structural(window, cx, |doc, now| doc.enter(ix, sel, now));
     }
 
-    fn visible_pos(&self, ix: usize) -> Option<usize> {
+    pub(crate) fn visible_pos(&self, ix: usize) -> Option<usize> {
         self.visible.binary_search(&ix).ok()
     }
 
-    fn on_backspace_at_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_backspace_at_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.editing_ix() else { return };
         let prev = self
             .visible_pos(ix)
@@ -1251,7 +1317,7 @@ impl PageView {
         self.structural(window, cx, |doc, now| doc.backspace_at_start(ix, prev, now));
     }
 
-    fn on_delete_at_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_delete_at_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.editing_ix() else { return };
         let next = self
             .visible_pos(ix)
@@ -1259,7 +1325,7 @@ impl PageView {
         self.structural(window, cx, |doc, now| doc.delete_at_end(ix, next, now));
     }
 
-    fn on_indent(&mut self, outdent: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_indent(&mut self, outdent: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(ix), Some((_, sel))) = (self.editing_ix(), self.editor_state(cx)) else {
             return;
         };
@@ -1268,11 +1334,14 @@ impl PageView {
     }
 
     /// Move the caret to the previous/next editable block.
-    fn navigate(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn navigate(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pos) = self.editing_ix().and_then(|ix| self.visible_pos(ix)) else {
             return;
         };
-        let editable = |p: &usize| self.doc.blocks[self.visible[*p]].kind.is_editable();
+        let editable = |p: &usize| {
+            let k = &self.doc.blocks[self.visible[*p]].kind;
+            k.is_editable() || matches!(k, Kind::Table)
+        };
         let target = match nav {
             Nav::Up(_) | Nav::Left => (0..pos).rev().find(editable),
             Nav::Down(_) | Nav::Right => (pos + 1..self.visible.len()).find(editable),
@@ -1297,7 +1366,7 @@ impl PageView {
 
     // -- undo / redo ----------------------------------------------------------------
 
-    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_edit_blocks() {
             return;
         }
@@ -1307,7 +1376,7 @@ impl PageView {
         }
     }
 
-    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_edit_blocks() {
             return;
         }
@@ -1317,11 +1386,11 @@ impl PageView {
         }
     }
 
-    fn can_edit_blocks(&self) -> bool {
+    pub(crate) fn can_edit_blocks(&self) -> bool {
         matches!(self.state, PageState::Ready) && !self.editing_title
     }
 
-    fn after_history(
+    pub(crate) fn after_history(
         &mut self,
         old: Vec<u64>,
         applied: Applied<DocBlock>,
@@ -1340,7 +1409,7 @@ impl PageView {
     // -- mouse -------------------------------------------------------------------------
 
     /// A press on the page that no block handled: the empty area.
-    fn on_background_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_background_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing_title {
             self.end_title_editing(Some(window), cx);
         } else if self.editing.is_some() {
@@ -1355,7 +1424,7 @@ impl PageView {
     }
 
     /// A page with no blocks gets its first (empty paragraph) block.
-    fn create_first_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn create_first_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.doc.blocks.is_empty() {
             return;
         }
@@ -1367,7 +1436,7 @@ impl PageView {
         });
     }
 
-    fn end_text_drag(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn end_text_drag(&mut self, cx: &mut Context<Self>) {
         if let Some((editor, _)) = &self.editor {
             editor.update(cx, |e, _| e.end_drag());
         }
@@ -1380,7 +1449,7 @@ impl PageView {
     // after every width change. `sb.geo` is refreshed each frame by
     // `scrollbar_probe`, right after the list has been laid out.
 
-    fn begin_scroll_drag(&mut self, y: Pixels, cx: &mut Context<Self>) {
+    pub(crate) fn begin_scroll_drag(&mut self, y: Pixels, cx: &mut Context<Self>) {
         let Some(geo) = self.sb.geo.get() else { return };
         let rel = f32::from(y) - geo.vp_top;
         // On the thumb: keep the grab point; on the track: centre the thumb there.
@@ -1393,7 +1462,7 @@ impl PageView {
         self.drag_scrollbar(y, cx);
     }
 
-    fn drag_scrollbar(&mut self, y: Pixels, cx: &mut Context<Self>) {
+    pub(crate) fn drag_scrollbar(&mut self, y: Pixels, cx: &mut Context<Self>) {
         let Some(grab) = self.scroll_drag else { return };
         let Some(geo) = self.sb.geo.get() else { return };
         let track = geo.vp - geo.thumb_h;
@@ -1415,14 +1484,14 @@ impl PageView {
         cx.notify();
     }
 
-    fn end_scroll_drag(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn end_scroll_drag(&mut self, cx: &mut Context<Self>) {
         if self.scroll_drag.take().is_some() {
             self.sb.drag_top.set(None);
             cx.notify();
         }
     }
 
-    fn render_scrollbar(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn render_scrollbar(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
         let dragging = self.scroll_drag.is_some();
         let weak = cx.entity().downgrade();
         let sb = self.sb.clone();
@@ -1500,7 +1569,15 @@ impl PageView {
 
     // -- rendering -------------------------------------------------------------------------
 
-    fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme) -> AnyElement {
+    /// Share of the content width a picture takes (live while its handle is dragged).
+    pub(crate) fn image_factor(&self, b: &crate::model::DocBlock) -> f32 {
+        match &self.ext.resize {
+            Some(r) if r.uid == b.uid => r.current,
+            _ => crate::image::width_factor(&b.extra),
+        }
+    }
+
+    pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
             self.render_header(theme, weak)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
@@ -1510,7 +1587,34 @@ impl PageView {
                 .filter(|&uid| uid == block.uid)
                 .and_then(|_| self.editor.as_ref())
                 .map(|(e, _)| e.clone().into_any_element());
-            render_block(
+            let (cell, scroll) = if matches!(block.kind, Kind::Table) {
+                (self.ext.editing_cell.filter(|_| self.editing == Some(block.uid)), Some(self.table_scroll_handle(block.uid)))
+            } else {
+                (None, None)
+            };
+            let image = if matches!(block.kind, Kind::Image) {
+                let r = crate::image::resolve(&block.source, &block.extra);
+                let state = match crate::page_ext::image_key(&r.source) {
+                    Some(k) if !matches!(r.source, crate::image::Source::Remote(_)) => {
+                        let mut map = self.ext.images.borrow_mut();
+                        let st = map.entry(k.clone()).or_insert_with(|| {
+                            self.ext.pending_images.borrow_mut().push((k.clone(), r.source.clone()));
+                            ImgState::Loading
+                        });
+                        st.clone()
+                    }
+                    _ => ImgState::Loading,
+                };
+                Some(crate::blocks::ImageUi {
+                    source: r.source,
+                    state,
+                    factor: self.image_factor(block),
+                    caption: r.caption.into(),
+                })
+            } else {
+                None
+            };
+            let el = render_block(
                 block,
                 RowCtx {
                     theme,
@@ -1518,8 +1622,12 @@ impl PageView {
                     block_ix,
                     collapsed: block.collapsed,
                     editor,
+                    cell,
+                    scroll,
+                    image,
                 },
-            )
+            );
+            self.decorate_row(block.uid, el, weak, theme, tk)
         } else {
             let mut footer = div().h(px(160.));
             if self.doc.blocks.is_empty() {
@@ -1545,10 +1653,51 @@ impl PageView {
             .into_any_element()
     }
 
+    /// The grip, the dimming of a dragged block and the settle animation.
+    fn decorate_row(&self, uid: u64, el: AnyElement, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens) -> AnyElement {
+        let group = SharedString::from(format!("row{uid}"));
+        let w = weak.clone();
+        let grip = div()
+            .id(("grip", uid as usize))
+            .absolute()
+            .left(px(-26.))
+            .top(px(4.))
+            .w(px(20.))
+            .h(px(22.))
+            .rounded(theme.radius_small)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(gpui::CursorStyle::OpenHand)
+            .invisible()
+            .group_hover(group.clone(), |s| s.visible())
+            .hover(|s| s.bg(theme.divider))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                cx.stop_propagation();
+                w.update(cx, |p, cx| p.begin_block_drag(uid, cx)).ok();
+            })
+            .child(folio_ui::Icon::new(IconName::GripVertical).size(theme.icon_size).color(theme.text_faint));
+        let dragging = self.ext.drag.as_ref().is_some_and(|d| d.uid == uid);
+        let base = div().relative().w_full().group(group).child(grip).child(el).when(dragging, |d| d.opacity(0.4));
+        match self.ext.settled {
+            // The block that was just dropped eases into place from a little above.
+            Some((u, epoch)) if u == uid => folio_ui::motion::slide_in(
+                base,
+                folio_ui::motion::replay_id("settle", epoch),
+                tk,
+                folio_ui::motion::Edge::Top,
+                px(10.),
+                tk.motion_slow,
+            )
+            .into_any_element(),
+            _ => base.into_any_element(),
+        }
+    }
+
     /// Invisible text in every font the first screen of a page uses. Painted
     /// once while the notebook opens, it puts the glyphs in the GPU atlas, so
     /// the page's first frame does not pay for rasterizing them.
-    fn glyph_warmup(theme: &Theme) -> AnyElement {
+    pub(crate) fn glyph_warmup(theme: &Theme) -> AnyElement {
         let sample: String = (0x20u8..0x7f).map(char::from).chain("\u{2022}\u{25e6}\u{25aa}\u{2713}".chars()).collect();
         let line = |family: &SharedString, weight, italic: bool, size: Pixels| {
             div()
@@ -1578,7 +1727,7 @@ impl PageView {
             .into_any_element()
     }
 
-    fn render_header(&self, theme: &Theme, weak: &WeakEntity<Self>) -> AnyElement {
+    pub(crate) fn render_header(&self, theme: &Theme, weak: &WeakEntity<Self>) -> AnyElement {
         let title_box = div()
             .id("page-title")
             .font_family(theme.heading.clone())
@@ -1693,8 +1842,19 @@ impl Render for PageView {
                         return div().into_any_element();
                     };
                     let theme = cx.global::<Theme>();
+                    let tk = folio_ui::tokens(cx);
                     let t = Instant::now();
-                    let el = view.read(cx).render_row(row, &weak, theme);
+                    let el = view.read(cx).render_row(row, &weak, theme, tk);
+                    if !view.read(cx).ext.pending_images.borrow().is_empty() {
+                        let w = weak.clone();
+                        cx.defer(move |cx| {
+                            w.update(cx, |p, cx| {
+                                let reqs = std::mem::take(&mut *p.ext.pending_images.borrow_mut());
+                                p.start_image_loads(reqs, cx);
+                            })
+                            .ok();
+                        });
+                    }
                     ROW_STATS.with(|s| {
                         let (n, d) = s.get();
                         s.set((n + 1, d + t.elapsed()));
@@ -1748,6 +1908,9 @@ impl Render for PageView {
                     )
                     .child(rows)
                     .child(self.render_scrollbar(theme, cx))
+                    .children(self.render_drag_layer(cx))
+                    .children(self.render_overlays(cx))
+                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(
                             canvas(

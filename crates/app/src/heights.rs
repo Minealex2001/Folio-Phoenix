@@ -56,6 +56,13 @@ pub enum Shape {
     Code { chrome: f32, line: f32 },
     /// Fixed height.
     Fixed(f32),
+    /// Table: `chrome` fixed height around the grid, `row_h` per row; the row count
+    /// travels in `RowInfo::chars` (see `table::quick_row_count`). Wrapped cells make
+    /// rows taller than this, which the measured height then corrects.
+    Table { chrome: f32, row_h: f32 },
+    /// Picture: `chrome` around it, natural size once known (else 16:9), `factor`
+    /// the stored width share (see `image::display_size`).
+    Image { chrome: f32, natural: Option<(u32, u32)>, factor: f32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -242,6 +249,15 @@ impl HeightModel {
             }
             Shape::Text { lead, chrome, font, line } => chrome + self.lines(info, lead, font) * line,
             Shape::Code { chrome, line } => chrome + (info.newlines as f32 + 1.) * line,
+            Shape::Table { chrome, row_h } => chrome + info.chars.max(1) as f32 * row_h,
+            Shape::Image { chrome, natural, factor } => {
+                let col = self.text_width(info, 0.);
+                chrome
+                    + match natural {
+                        Some(n) => crate::image::display_size(col, n, factor).1,
+                        None => crate::image::placeholder_height(col, factor),
+                    }
+            }
         }
     }
 
@@ -429,6 +445,33 @@ mod tests {
         }
         let (r, _) = m.row_at(m.total() + 1000.);
         assert_eq!(r, 51);
+    }
+
+    #[test]
+    fn tables_and_images_contribute_their_own_heights() {
+        let mut m = HeightModel::new(metrics());
+        m.set_width(900.);
+        let table = |uid, rows| RowInfo { uid, shape: Shape::Table { chrome: 26., row_h: 30. }, depth: 0, chars: rows, newlines: 0 };
+        let image = |uid, natural| RowInfo {
+            uid,
+            shape: Shape::Image { chrome: 6., natural, factor: 0.5 },
+            depth: 0,
+            chars: 0,
+            newlines: 0,
+        };
+        m.set_rows(vec![table(1, 1), table(2, 5), image(3, None), image(4, Some((1000, 500)))]);
+        assert_eq!(m.height(0), 26. + 30.);
+        assert_eq!(m.height(1), 26. + 150.);
+        // column = min(900, 760 + 96) - 96 = 760; half of it is 380 wide
+        assert!((m.height(2) - (6. + 380. * 9. / 16.)).abs() < 0.01);
+        assert!((m.height(3) - (6. + 190.)).abs() < 0.01);
+        // typing in a table (row count changes) re-guesses just that row
+        let total = m.total();
+        m.update_text(0, 3, 0);
+        assert!((m.total() - (total + 60.)).abs() < 0.01);
+        // a measured height wins over the guess and the total follows
+        m.record(1, 400.);
+        assert_eq!(m.height(1), 400.);
     }
 
     #[test]

@@ -2,6 +2,11 @@
 //! The user-visible product name lives in `theme::APP_NAME`.
 //!
 mod app;
+mod attach;
+mod image;
+mod page_ext;
+mod slash;
+mod table;
 mod chrome;
 mod prefs;
 mod tabs;

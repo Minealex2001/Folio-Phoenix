@@ -23,12 +23,15 @@ pub enum BlockOp {
     /// `next`; with neither, at the end.
     Insert { prev: Option<String>, next: Option<String>, block: Block },
     Delete { id: String },
+    /// An existing block moved (drag, undo of a drag): between `prev` and `next`,
+    /// same conventions as `Insert`. The store only rewrites that block's sort key.
+    Move { id: String, prev: Option<String>, next: Option<String> },
 }
 
 impl BlockOp {
     pub fn block_id(&self) -> &str {
         match self {
-            BlockOp::Text { id, .. } | BlockOp::Fields { id, .. } | BlockOp::Delete { id } => id,
+            BlockOp::Text { id, .. } | BlockOp::Fields { id, .. } | BlockOp::Delete { id } | BlockOp::Move { id, .. } => id,
             BlockOp::Insert { block, .. } => &block.id,
         }
     }
@@ -64,6 +67,10 @@ pub fn diff_splice(blocks: &[DocBlock], at: usize, removed: &[DocBlock], inserte
     let at = at.min(blocks.len());
     let end = (at + inserted_len).min(blocks.len());
     let ins = &blocks[at..end];
+
+    if let Some(ops) = rotation_ops(blocks, at, removed, ins) {
+        return ops;
+    }
 
     let mut rem_pos: HashMap<&str, usize> = HashMap::new();
     for (i, b) in removed.iter().enumerate() {
@@ -113,6 +120,52 @@ pub fn diff_splice(blocks: &[DocBlock], at: usize, removed: &[DocBlock], inserte
     ops
 }
 
+/// The blocks of `removed` reappear in `ins` as a rotation of the same run
+/// (`A B` became `B A`: a block, with its children, was dragged elsewhere).
+/// Returns the cheapest store calls: a `Move` for each block of the shorter
+/// part, plus the field changes (depth) of every block.
+fn rotation_ops(blocks: &[DocBlock], at: usize, removed: &[DocBlock], ins: &[DocBlock]) -> Option<Vec<BlockOp>> {
+    let n = removed.len();
+    if n < 2 || ins.len() != n {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    if !removed.iter().all(|b| seen.insert(b.id.as_str())) {
+        return None;
+    }
+    if ins.iter().any(|b| !seen.contains(b.id.as_str())) {
+        return None;
+    }
+    let mut seen2 = HashSet::new();
+    if !ins.iter().all(|b| seen2.insert(b.id.as_str())) {
+        return None;
+    }
+    // ins == removed[k..] + removed[..k] for some 0 < k < n
+    let k = removed.iter().position(|b| b.id == ins[0].id)?;
+    if k == 0 || !(0..n).all(|i| ins[i].id == removed[(i + k) % n].id) {
+        return None;
+    }
+    // Part A = removed[..k] went to the end; part B = removed[k..] went to the front.
+    // Move the shorter one (in the new order, so every `prev` is already in place).
+    let (moved_lo, moved_hi) = if k <= n - k { (n - k, n) } else { (0, n - k) };
+    let mut ops = Vec::new();
+    for i in moved_lo..moved_hi {
+        let idx = at + i;
+        let (prev, next) = if i > 0 || at > 0 {
+            (Some(blocks[idx - 1].id.clone()), None)
+        } else {
+            // first of the page: before the first block of `ins` that stays put
+            (None, ins.iter().enumerate().find(|(j, _)| !(moved_lo..moved_hi).contains(j)).map(|(_, b)| b.id.clone()))
+        };
+        ops.push(BlockOp::Move { id: ins[i].id.clone(), prev, next });
+    }
+    let old: HashMap<&str, &DocBlock> = removed.iter().map(|b| (b.id.as_str(), b)).collect();
+    for b in ins {
+        field_ops(&old[b.id.as_str()].to_core(), &b.to_core(), &mut ops);
+    }
+    Some(ops)
+}
+
 /// Run one op against the store. `Ok(false)`: the block it addresses is gone.
 pub fn apply(store: &mut Store, page: &str, op: &BlockOp) -> Result<bool> {
     Ok(match op {
@@ -123,6 +176,10 @@ pub fn apply(store: &mut Store, page: &str, op: &BlockOp) -> Result<bool> {
             true
         }
         BlockOp::Delete { id } => store.delete_block(page, id)?,
+        BlockOp::Move { id, prev, next } => {
+            store.move_block(page, id, prev.as_deref(), next.as_deref())?;
+            true
+        }
     })
 }
 
@@ -216,13 +273,12 @@ mod tests {
     }
 
     #[test]
-    fn reordered_kept_blocks_fall_back_to_replace() {
+    fn swapped_blocks_become_one_move() {
         let before = doc(&[("a", "1"), ("b", "2")]);
         let after = doc(&[("b", "2"), ("a", "1")]);
         let ops = diff_splice(&after, 0, &before, 2);
-        let dels = ops.iter().filter(|o| matches!(o, BlockOp::Delete { .. })).count();
-        let ins = ops.iter().filter(|o| matches!(o, BlockOp::Insert { .. })).count();
-        assert_eq!((dels, ins), (2, 2));
+        assert_eq!(ops.len(), 1, "{ops:?}");
+        assert!(matches!(&ops[0], BlockOp::Move { .. }));
     }
 
     #[test]

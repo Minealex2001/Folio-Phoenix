@@ -130,6 +130,20 @@ pub enum EditorEvent {
     Moved,
     Escape,
     Blurred,
+    /// A key the page asked for with `set_menu_open` (slash menu navigation).
+    MenuKey(MenuKey),
+    /// Ctrl+V with a picture (and no text) on the clipboard.
+    PasteImage { bytes: Vec<u8> },
+}
+
+/// Keys the editor hands to the page while a menu is open instead of acting on them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKey {
+    Up,
+    Down,
+    /// Enter or Tab.
+    Accept,
+    Close,
 }
 
 /// Cursor placement deferred until the new block has been laid out.
@@ -216,6 +230,8 @@ pub struct TextEditor {
     pending: Option<PendingCursor>,
     /// Scroll the caret line into view at the next paint (keyboard moves, typing).
     reveal: bool,
+    /// A menu is open: Up/Down/Enter/Tab/Escape go to the page as `EditorEvent::MenuKey`.
+    menu_open: bool,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -238,12 +254,25 @@ impl TextEditor {
             is_selecting: false,
             pending: None,
             reveal: false,
+            menu_open: false,
             _subs: vec![blur],
         }
     }
 
     pub fn text(&self) -> &str {
         &self.content
+    }
+
+    /// While open, navigation keys are reported as `MenuKey` events.
+    pub fn set_menu_open(&mut self, open: bool) {
+        self.menu_open = open;
+    }
+
+    /// Window bounds of the caret line as of the last paint (menus anchor here).
+    pub fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
+        let layout = self.layout.as_ref()?;
+        let at = layout.position_for_index(self.cursor_offset());
+        Some(Bounds::new(layout.bounds.origin + at, size(px(1.), layout.line_height)))
     }
 
     pub fn selection(&self) -> Range<usize> {
@@ -404,6 +433,10 @@ impl TextEditor {
     }
 
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            cx.emit(EditorEvent::MenuKey(MenuKey::Up));
+            return;
+        }
         let (edge, x) = self.at_vertical_edge(true);
         if edge {
             cx.emit(EditorEvent::Nav(Nav::Up(x)));
@@ -414,6 +447,10 @@ impl TextEditor {
     }
 
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            cx.emit(EditorEvent::MenuKey(MenuKey::Down));
+            return;
+        }
         let (edge, x) = self.at_vertical_edge(false);
         if edge {
             cx.emit(EditorEvent::Nav(Nav::Down(x)));
@@ -516,6 +553,10 @@ impl TextEditor {
         if self.marked_range.is_some() {
             return;
         }
+        if self.menu_open {
+            cx.emit(EditorEvent::MenuKey(MenuKey::Accept));
+            return;
+        }
         cx.emit(EditorEvent::Enter);
     }
 
@@ -524,10 +565,18 @@ impl TextEditor {
     }
 
     fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            cx.emit(EditorEvent::MenuKey(MenuKey::Close));
+            return;
+        }
         cx.emit(EditorEvent::Escape);
     }
 
     fn indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu_open {
+            cx.emit(EditorEvent::MenuKey(MenuKey::Accept));
+            return;
+        }
         cx.emit(EditorEvent::Indent { outdent: false });
     }
 
@@ -596,8 +645,16 @@ impl TextEditor {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let Some(item) = cx.read_from_clipboard() else { return };
+        if let Some(text) = item.text() {
             self.replace(None, &text.replace("\r\n", "\n"), false, true, window, cx);
+            return;
+        }
+        for entry in item.entries() {
+            if let gpui::ClipboardEntry::Image(img) = entry {
+                cx.emit(EditorEvent::PasteImage { bytes: img.bytes().to_vec() });
+                return;
+            }
         }
     }
 
