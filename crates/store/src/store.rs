@@ -119,9 +119,13 @@ pub(crate) fn now_ms() -> i64 {
 
 /// `DateTime.toUtc().toIso8601String()` as Dart prints it (ms precision).
 pub(crate) fn iso8601_now() -> String {
-    let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    let secs = d.as_secs() as i64;
-    let ms = d.subsec_millis();
+    iso8601_from_ms(now_ms())
+}
+
+/// [`iso8601_now`] for a given time (ms since the epoch).
+pub(crate) fn iso8601_from_ms(t: i64) -> String {
+    let secs = t.div_euclid(1000);
+    let ms = t.rem_euclid(1000);
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let z = days + 719_468;

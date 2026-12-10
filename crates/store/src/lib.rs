@@ -21,6 +21,7 @@ mod meetings;
 mod store;
 mod trash;
 mod trashops;
+pub mod oldvault;
 mod v1io;
 
 pub use attachments::{AttachmentInfo, AttachmentRef, GcReport, V1AttachmentReport, VerifyReport, attachment_hash_from_path, attachments_dir_for};
@@ -41,6 +42,6 @@ pub use links::{
 };
 pub use trash::{PurgeReport, parse_iso8601_ms};
 pub use trashops::{TrashRestore, TrashedPage};
-pub use v1io::{ExportReport, ImportReport};
+pub use v1io::{Cancelled, ExportReport, ImportReport, PageProgress};
 pub use bulk::NewPage;
 pub use queries::{Activity, ActivityKind, RecentPage, TaskFilter, TaskItem, TaskKind, TaskPriority};

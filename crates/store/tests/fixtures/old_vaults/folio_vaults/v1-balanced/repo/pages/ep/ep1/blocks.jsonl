@@ -1,0 +1,6 @@
+{"id":"eb1","text":"Día 1: llegada","type":"h1"}
+{"id":"eb2","text":"Comimos **espetos** y _boquerones_ junto al mar. Café ☕ y churros.","type":"paragraph"}
+{"checked":true,"id":"eb3","text":"Comprar crema solar","type":"todo"}
+{"checked":false,"id":"eb4","text":"Visitar la Alcazaba","type":"todo"}
+{"depth":1,"id":"eb5","text":"Nivel anidado","type":"bullet"}
+{"id":"eb6","text":"fn main() { println!(\"¡hola!\"); }","type":"code"}

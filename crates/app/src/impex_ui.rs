@@ -7,9 +7,15 @@
 //! `FOLIO_IMPORT_PATHS` (separated like `PATH`) instead of asking, for automated runs.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use folio_store::oldvault::{OldStage, OldVault, OldVaultError};
+use zeroize::Zeroizing;
+
+use crate::field::{FieldEvent, TextField};
 
 use folio_interop::{ExportFormat, ExportOptions, ExportScope, ImportOptions, Progress, Tally};
 use folio_ui::forms::{CheckRow, RadioCard, Segmented};
@@ -20,7 +26,7 @@ use folio_ui::primitives::ProgressBar;
 use folio_ui::surfaces::{Callout, CalloutTone};
 use folio_ui::tokens;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, EventEmitter, FontWeight, PathPromptOptions, Render, SharedString, Task, Window, div, px};
+use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, PathPromptOptions, Render, SharedString, Subscription, Task, Window, div, px};
 
 use crate::writer::WriterHandle;
 
@@ -48,6 +54,33 @@ enum Phase {
     Choose,
     Running,
     Done,
+    /// «Folio anterior»: the old app's notebooks found on this machine.
+    OldList,
+    /// «Folio anterior»: the password of the chosen one, and the options.
+    OldUnlock,
+}
+
+/// A running old-notebook migration, shared with its worker thread.
+#[derive(Default)]
+struct OldRun {
+    /// The password was accepted (the worker goes on with the import).
+    unlocked: AtomicBool,
+    cancel: AtomicBool,
+    /// (stage text, done, total)
+    state: Mutex<(String, usize, usize)>,
+}
+
+impl OldRun {
+    fn set(&self, stage: &str, done: usize, total: usize) {
+        if let Ok(mut g) = self.state.lock() {
+            *g = (stage.to_string(), done, total);
+        }
+    }
+}
+
+enum OldOutcome {
+    Wrong,
+    Done(Result<(folio_store::ImportReport, String, String, bool), String>),
 }
 
 pub struct ImpexView {
@@ -68,6 +101,18 @@ pub struct ImpexView {
     open_after: Option<String>,
     open_notebook: Option<String>,
     task: Option<Task<()>>,
+    /// The data folder new notebooks go to (the old-notebook migration always makes one).
+    data: Option<PathBuf>,
+    /// Where the old app's notebooks were looked for, and what was found.
+    old_dirs: Vec<PathBuf>,
+    old: Vec<OldVault>,
+    old_sel: usize,
+    old_pw: Entity<TextField>,
+    /// Encrypt the new notebook with the old password (on by default).
+    old_encrypt: bool,
+    old_error: Option<String>,
+    old_run: Option<Arc<OldRun>>,
+    _subs: Vec<Subscription>,
 }
 
 impl EventEmitter<ImpexEvent> for ImpexView {}
@@ -85,7 +130,7 @@ fn size(b: u64) -> String {
 }
 
 fn secs(d: Duration) -> String {
-    format!("{:.1} s", d.as_secs_f64())
+    if d.as_millis() < 100 { "menos de 0,1 s".into() } else { format!("{:.1} s", d.as_secs_f64()).replace('.', ",") }
 }
 
 fn env_path(var: &str) -> Option<std::ffi::OsString> {
@@ -102,7 +147,29 @@ impl ImpexView {
         };
         let mut presence = Presence::new(false);
         presence.set(true, tokens(cx).motion_base, cx);
+        let old_pw = cx.new(|cx| TextField::secret("old-pw", "Contraseña del Folio anterior", cx));
+        let subs = vec![cx.subscribe(&old_pw, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit => this.start_old_import(cx),
+            FieldEvent::Changed => {
+                this.old_error = None;
+                cx.notify();
+            }
+            FieldEvent::Escape => {}
+        })];
+        let data = match &job {
+            Job::ImportNew { data } => Some(data.clone()),
+            _ => None,
+        };
         Self {
+            data,
+            old_dirs: Vec::new(),
+            old: Vec::new(),
+            old_sel: 0,
+            old_pw,
+            old_encrypt: true,
+            old_error: None,
+            old_run: None,
+            _subs: subs,
             job,
             phase: Phase::Choose,
             presence,
@@ -119,6 +186,14 @@ impl ImpexView {
             open_notebook: None,
             task: None,
         }
+    }
+
+    /// Where new notebooks go (for the «Folio anterior» migration from an open notebook).
+    pub fn with_data(mut self, data: Option<PathBuf>) -> Self {
+        if self.data.is_none() {
+            self.data = data;
+        }
+        self
     }
 
     /// Show again (the last summary, or a new job).
@@ -140,9 +215,10 @@ impl ImpexView {
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
-        if self.phase == Phase::Running {
+        if self.phase == Phase::Running || self.old_run.is_some() {
             return;
         }
+        self.old_pw.update(cx, |f, cx| f.clear(cx));
         self.presence.set(false, tokens(cx).motion_base, cx);
         if let Some(id) = self.open_after.take() {
             cx.emit(ImpexEvent::Imported(Some(id)));
@@ -415,6 +491,314 @@ impl ImpexView {
         })
     }
 
+    // -- «Folio anterior» ---------------------------------------------------------------------
+
+    /// List the old app's notebooks in `dirs` (its standard folders, or one the user picked).
+    fn show_old(&mut self, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let mut found: Vec<OldVault> = Vec::new();
+        for d in &dirs {
+            for v in folio_store::oldvault::find_old_vaults(d) {
+                if !found.iter().any(|f| f.dir == v.dir) {
+                    found.push(v);
+                }
+            }
+        }
+        self.old_dirs = dirs;
+        self.old = found;
+        self.old_sel = 0;
+        self.old_error = None;
+        self.phase = Phase::OldList;
+        cx.notify();
+    }
+
+    fn open_old(&mut self, cx: &mut Context<Self>) {
+        // Debug builds can point at a fixture folder instead of the real one.
+        let dirs = match env_path("FOLIO_OLD_APP_DIR") {
+            Some(d) => vec![PathBuf::from(d)],
+            None => folio_store::oldvault::old_app_dirs(),
+        };
+        self.show_old(dirs, cx);
+    }
+
+    fn pick_old_folder(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Buscar aquí".into()) });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let Some(dir) = rx.await.ok().and_then(|r| r.ok()).flatten().and_then(|v| v.into_iter().next()) else { return };
+            this.update(cx, |this, cx| this.show_old(vec![dir], cx)).ok();
+        }));
+    }
+
+    fn to_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.old.get(self.old_sel).is_none() {
+            return;
+        }
+        self.phase = Phase::OldUnlock;
+        self.old_error = None;
+        self.old_encrypt = true;
+        self.old_pw.update(cx, |f, cx| f.clear(cx));
+        self.old_pw.update(cx, |f, cx| f.focus(window, cx));
+        cx.notify();
+    }
+
+    fn back_to_list(&mut self, cx: &mut Context<Self>) {
+        if self.old_run.is_some() {
+            return;
+        }
+        self.old_pw.update(cx, |f, cx| f.clear(cx));
+        self.phase = Phase::OldList;
+        self.old_error = None;
+        cx.notify();
+    }
+
+    /// Check the password (one Argon2id derivation), then make the new notebook and import.
+    fn start_old_import(&mut self, cx: &mut Context<Self>) {
+        if self.phase != Phase::OldUnlock || self.old_run.is_some() {
+            return;
+        }
+        let (Some(old), Some(data)) = (self.old.get(self.old_sel).cloned(), self.data.clone()) else { return };
+        if old.encrypted && self.old_pw.read(cx).is_empty() {
+            self.old_pw.update(cx, |f, cx| f.fail(cx));
+            return;
+        }
+        let pw = Zeroizing::new(self.old_pw.read(cx).value().to_string());
+        self.old_pw.update(cx, |f, cx| {
+            f.clear(cx);
+            f.set_disabled(true, cx);
+        });
+        let encrypt = old.encrypted && self.old_encrypt;
+        let run = Arc::new(OldRun::default());
+        run.set(if old.encrypted { "Comprobando la contraseña" } else { "Preparando" }, 0, 0);
+        self.old_run = Some(run.clone());
+        self.old_error = None;
+        cx.notify();
+        let (tx, rx) = std::sync::mpsc::channel::<OldOutcome>();
+        std::thread::spawn(move || {
+            let key = if old.encrypted {
+                match folio_store::oldvault::unlock_old_vault(&old, &pw) {
+                    Ok(k) => Some(k),
+                    Err(OldVaultError::WrongPassword) => {
+                        let _ = tx.send(OldOutcome::Wrong);
+                        return;
+                    }
+                    Err(e) => {
+                        let _ = tx.send(OldOutcome::Done(Err(e.to_string())));
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            run.unlocked.store(true, Ordering::Relaxed);
+            if encrypt {
+                run.set("Preparando el cifrado de la libreta nueva", 0, 0);
+            }
+            let r2 = run.clone();
+            let res = crate::opener::import_old_notebook(&data, &old, key.as_ref(), encrypt.then_some(pw.as_str()), &mut |st, done, total| {
+                let text = match st {
+                    OldStage::Reading => "Descifrando y leyendo la libreta",
+                    OldStage::Pages => "Copiando páginas",
+                    OldStage::Attachments => "Copiando adjuntos",
+                };
+                r2.set(text, done, total);
+                !r2.cancel.load(Ordering::Relaxed)
+            });
+            drop(key);
+            let out = res.map(|(info, rep)| (rep, info.id, info.name, encrypt)).map_err(|e| {
+                if e.is::<folio_store::Cancelled>() { String::new() } else { format!("{e:#}") }
+            });
+            let _ = tx.send(OldOutcome::Done(out));
+        });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let poll = Self::poll(this.clone(), cx);
+            let res = loop {
+                if let Ok(r) = rx.try_recv() {
+                    break r;
+                }
+                let gone = this
+                    .update(cx, |this, cx| {
+                        if this.phase == Phase::OldUnlock && this.old_run.as_ref().is_some_and(|r| r.unlocked.load(Ordering::Relaxed)) {
+                            this.phase = Phase::Running;
+                            cx.notify();
+                        }
+                    })
+                    .is_err();
+                if gone {
+                    return;
+                }
+                cx.background_executor().timer(Duration::from_millis(80)).await;
+            };
+            drop(poll);
+            this.update(cx, |this, cx| this.old_finished(res, cx)).ok();
+        }));
+    }
+
+    fn old_finished(&mut self, res: OldOutcome, cx: &mut Context<Self>) {
+        self.old_run = None;
+        self.old_pw.update(cx, |f, cx| f.set_disabled(false, cx));
+        let res = match res {
+            OldOutcome::Wrong => {
+                self.phase = Phase::OldUnlock;
+                self.old_error = Some("La contraseña no es correcta. Es la que usabas para abrir esta libreta en el Folio anterior.".into());
+                self.old_pw.update(cx, |f, cx| f.fail(cx));
+                cx.notify();
+                return;
+            }
+            OldOutcome::Done(r) => r,
+        };
+        let kept = "La libreta del Folio anterior sigue donde estaba, sin cambios.".to_string();
+        self.summary = Some(match res {
+            Ok((r, id, name, encrypted)) => {
+                let att = r.attachments.clone().unwrap_or_default();
+                let mut lines = vec![
+                    format!(
+                        "{} página{} · {} bloques · {} adjunto{} · {}",
+                        r.pages,
+                        if r.pages == 1 { "" } else { "s" },
+                        r.blocks,
+                        att.files,
+                        if att.files == 1 { "" } else { "s" },
+                        secs(r.elapsed)
+                    ),
+                    if encrypted {
+                        format!("En la libreta nueva «{name}», cifrada con la misma contraseña.")
+                    } else {
+                        format!("En la libreta nueva «{name}», sin cifrar: puedes cifrarla en Ajustes.")
+                    },
+                    kept,
+                    "Se ha traído: páginas y subpáginas con su orden, bloques, tareas, la papelera y los adjuntos.".into(),
+                ];
+                let mut approx = Vec::new();
+                if r.duplicate_or_empty_block_ids > 0 {
+                    approx.push(format!("  · {} bloques con identificador vacío o repetido recibieron uno nuevo", r.duplicate_or_empty_block_ids));
+                }
+                if r.tree_json_unreadable {
+                    approx.push("  · el orden de las páginas no se pudo leer: van por orden de creación".into());
+                }
+                if !approx.is_empty() {
+                    lines.push("Lo que se importó de forma aproximada:".into());
+                    lines.extend(approx);
+                }
+                let mut left: Vec<String> = r.left_behind.iter().map(|(what, n)| format!("  · {n} × {what}")).collect();
+                if r.pages_load_failed > 0 {
+                    left.push(format!("  · {} páginas dañadas llegaron vacías", r.pages_load_failed));
+                }
+                if att.missing_files > 0 {
+                    left.push(format!("  · {} adjuntos citados en bloques que no estaban en la carpeta", att.missing_files));
+                }
+                if att.failed > 0 {
+                    left.push(format!("  · {} adjuntos que no se pudieron leer", att.failed));
+                }
+                if !left.is_empty() {
+                    lines.push("Lo que no se ha traído (aún no existe en esta versión, o faltaba):".into());
+                    lines.extend(left);
+                }
+                self.open_notebook = Some(id);
+                ("Libreta importada".into(), lines, false)
+            }
+            Err(e) if e.is_empty() => ("Importación cancelada".into(), vec!["No se ha creado ninguna libreta.".into(), kept], true),
+            Err(e) => ("No se pudo importar".into(), vec![e, "No se ha creado ninguna libreta.".into(), kept], true),
+        });
+        self.phase = Phase::Done;
+        cx.notify();
+    }
+
+    fn old_list(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![Callout::new().tone(CalloutTone::Info).icon(IconName::ShieldCheck).text("Folio solo lee estas libretas: se quedan donde están, sin cambios. Lo que elijas se copia a una libreta nueva.").into_any_element()];
+        if self.old.is_empty() {
+            out.push(
+                div()
+                    .text_color(t.text_secondary)
+                    .child(if self.old_dirs.is_empty() {
+                        "No se ha encontrado la carpeta del Folio anterior en este equipo. Si la tienes en otro sitio, elígela con «Otra carpeta…».".to_string()
+                    } else {
+                        "No hay libretas del Folio anterior en esta carpeta.".to_string()
+                    })
+                    .into_any_element(),
+            );
+        } else {
+            let mut list = div().id("old-list").flex().flex_col().gap(t.space_2).max_h(px(300.)).overflow_y_scroll();
+            for (i, v) in self.old.iter().enumerate() {
+                let mut desc = vec![if v.encrypted { "Cifrada".to_string() } else { "Sin cifrar".to_string() }];
+                desc.push(size(v.bytes));
+                if let Some(ms) = v.modified_ms {
+                    let iso = folio_core::calendar::date::iso(ms.div_euclid(86_400_000));
+                    let p: Vec<&str> = iso.split('-').collect();
+                    if p.len() == 3 {
+                        desc.push(format!("cambiada el {}/{}/{}", p[2], p[1], p[0]));
+                    }
+                }
+                let mut card = RadioCard::new(SharedString::from(format!("old-{i}")), if v.encrypted { IconName::Lock } else { IconName::BookOpen }, v.label(), desc.join(" · "), self.old_sel == i)
+                    .on_select(cx.listener(move |this, _, _, cx| {
+                        this.old_sel = i;
+                        cx.notify();
+                    }));
+                if v.format == folio_store::oldvault::OldFormat::Monolithic {
+                    card = card.chip("formato antiguo");
+                }
+                list = list.child(div().flex_none().child(card));
+            }
+            out.push(list.into_any_element());
+        }
+        if let Some(d) = self.old_dirs.first() {
+            out.push(div().text_size(t.text_sm).text_color(t.text_muted).child(format!("Buscado en {}", d.display())).into_any_element());
+        }
+        out
+    }
+
+    fn old_unlock(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(v) = self.old.get(self.old_sel) else { return Vec::new() };
+        let busy = self.old_run.is_some();
+        let mut out = Vec::new();
+        if v.encrypted {
+            out.push(div().text_color(t.text_secondary).child("Escribe la contraseña con la que abrías esta libreta en el Folio anterior.").into_any_element());
+            out.push(self.old_pw.clone().into_any_element());
+            if let Some(e) = &self.old_error {
+                out.push(div().text_size(t.text_sm).text_color(t.danger_text).child(e.clone()).into_any_element());
+            }
+            if busy {
+                out.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space_1)
+                        .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Comprobando la contraseña… (puede tardar unos segundos)"))
+                        .child(ProgressBar::new(0.0).animated("old-kdf"))
+                        .into_any_element(),
+                );
+            }
+            out.push(
+                CheckRow::new("old-encrypt", self.old_encrypt, "Cifrar la libreta nueva con esta misma contraseña")
+                    .detail("Recomendado. Si lo quitas, la libreta nueva quedará sin cifrar en este equipo.")
+                    .on_change({
+                        let me = cx.entity().downgrade();
+                        move |on, _, cx| {
+                            me.update(cx, |this, cx| {
+                                this.old_encrypt = on;
+                                cx.notify();
+                            })
+                            .ok();
+                        }
+                    })
+                    .into_any_element(),
+            );
+        } else {
+            out.push(div().text_color(t.text_secondary).child("Esta libreta no estaba cifrada: no hace falta contraseña. La libreta nueva quedará sin cifrar (puedes cifrarla después en Ajustes).").into_any_element());
+        }
+        out.push(
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.space_1)
+                .text_size(t.text_sm)
+                .text_color(t.text_muted)
+                .child("Se trae: páginas y subpáginas con su orden, bloques, tareas, la papelera y los adjuntos.")
+                .child("Todavía no se trae: comentarios, plantillas, conversaciones con Quill, conexiones de integraciones ni el historial de versiones.")
+                .child("La libreta del Folio anterior no se modifica: sigue donde está.")
+                .into_any_element(),
+        );
+        out
+    }
+
     // -- rendering ----------------------------------------------------------------------------
 
     fn choose_export(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -494,7 +878,21 @@ impl ImpexView {
         out
     }
 
-    fn choose_import(&self, t: &folio_ui::Tokens, _cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn choose_import(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut v = Vec::new();
+        if self.data.is_some() {
+            v.push(
+                RadioCard::new("imp-old", IconName::History, "Folio anterior", "Tus libretas de la versión anterior de Folio, también las cifradas. Se copian a una libreta nueva; las originales no se tocan.", false)
+                    .chip("Migración guiada")
+                    .on_select(cx.listener(|this, _, _, cx| this.open_old(cx)))
+                    .into_any_element(),
+            );
+        }
+        v.extend(self.choose_import_files(t));
+        v
+    }
+
+    fn choose_import_files(&self, t: &folio_ui::Tokens) -> Vec<AnyElement> {
         let row = |icon: IconName, title: &str, detail: &str| {
             div()
                 .flex()
@@ -534,7 +932,18 @@ impl ImpexView {
     }
 
     fn running(&self, t: &folio_ui::Tokens) -> Vec<AnyElement> {
-        let (done, total, stage) = self.progress.snapshot();
+        let (done, total, stage) = match &self.old_run {
+            Some(r) => r.state.lock().map(|g| (g.1, g.2, g.0.clone())).unwrap_or_default(),
+            None => self.progress.snapshot(),
+        };
+        let cancelled = self.progress.is_cancelled() || self.old_run.as_ref().is_some_and(|r| r.cancel.load(Ordering::Relaxed));
+        let note = if cancelled {
+            "Cancelando…"
+        } else if self.old_run.is_some() {
+            "Puedes cancelar: no quedará nada a medias. La libreta del Folio anterior no se modifica."
+        } else {
+            "Puedes cancelar: no quedará nada a medias."
+        };
         let frac = if total > 0 { (done as f32 / total as f32).min(1.0) } else { 0.0 };
         vec![
             div()
@@ -548,7 +957,7 @@ impl ImpexView {
             div()
                 .text_size(t.text_sm)
                 .text_color(t.text_muted)
-                .child(if self.progress.is_cancelled() { "Cancelando…" } else { "Puedes cancelar: no quedará nada a medias." })
+                .child(note)
                 .into_any_element(),
         ]
     }
@@ -577,6 +986,12 @@ impl Render for ImpexView {
         let (title, sub, icon, danger) = match (self.phase, &self.summary) {
             (Phase::Done, Some((title, _, bad))) => (title.clone(), None, if *bad { IconName::CircleAlert } else { IconName::CircleCheck }, *bad),
             (Phase::Running, _) => (if export { "Exportando…" } else { "Importando…" }.to_string(), None, if export { IconName::Upload } else { IconName::Download }, false),
+            (Phase::OldList, _) => ("Folio anterior".to_string(), Some("Elige la libreta que quieres traer.".to_string()), IconName::History, false),
+            (Phase::OldUnlock, _) => {
+                let name = self.old.get(self.old_sel).map(|v| v.label()).unwrap_or_default();
+                let enc = self.old.get(self.old_sel).is_some_and(|v| v.encrypted);
+                (format!("{} «{name}»", if enc { "Desbloquear" } else { "Importar" }), Some("Del Folio anterior a una libreta nueva.".to_string()), if enc { IconName::Lock } else { IconName::History }, false)
+            }
             _ if export => ("Exportar".to_string(), Some("Markdown, HTML o PDF, en tu equipo.".to_string()), IconName::Upload, false),
             _ => ("Importar".to_string(), Some("Trae tus notas a Folio.".to_string()), IconName::Download, false),
         };
@@ -585,12 +1000,14 @@ impl Render for ImpexView {
             Phase::Choose => self.choose_import(&t, cx),
             Phase::Running => self.running(&t),
             Phase::Done => self.done(&t),
+            Phase::OldList => self.old_list(&t, cx),
+            Phase::OldUnlock => self.old_unlock(&t, cx),
         };
         let mut d = Dialog::new(title)
             .icon(icon, danger)
             .width(px(520.))
             .leaving(!self.presence.is_open())
-            .epoch(self.presence.epoch() * 4 + self.phase as usize)
+            .epoch(self.presence.epoch() * 8 + self.phase as usize)
             .children(body);
         if let Some(s) = sub {
             d = d.subtitle(s);
@@ -605,11 +1022,30 @@ impl Render for ImpexView {
                 .action(DialogButton::new("Elegir archivos…").kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.pick_sources(false, cx)))),
             Phase::Running => d.action(DialogButton::new("Cancelar").kind(DialogButtonKind::Danger).on_click(cx.listener(|this, _, _, cx| {
                 this.progress.cancel();
+                if let Some(r) = &this.old_run {
+                    r.cancel.store(true, Ordering::Relaxed);
+                }
                 cx.notify();
             }))),
+            Phase::OldList => {
+                let d = d
+                    .action(DialogButton::new("Atrás").on_click(cx.listener(|this, _, _, cx| {
+                        this.phase = Phase::Choose;
+                        cx.notify();
+                    })))
+                    .action(DialogButton::new("Otra carpeta…").on_click(cx.listener(|this, _, _, cx| this.pick_old_folder(cx))));
+                if self.old.is_empty() { d } else { d.action(DialogButton::new("Continuar").kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, window, cx| this.to_unlock(window, cx)))) }
+            }
+            Phase::OldUnlock => d
+                .action(DialogButton::new("Atrás").on_click(cx.listener(|this, _, _, cx| this.back_to_list(cx))))
+                .action(
+                    DialogButton::new(if self.old_run.is_some() { "Comprobando…" } else { "Importar" })
+                        .kind(DialogButtonKind::Primary)
+                        .on_click(cx.listener(|this, _, _, cx| this.start_old_import(cx))),
+                ),
             Phase::Done => d.action(DialogButton::new(if self.open_notebook.is_some() { "Abrir libreta" } else { "Cerrar" }).kind(DialogButtonKind::Primary).on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
         };
-        if self.phase != Phase::Running {
+        if self.phase != Phase::Running && self.old_run.is_none() {
             d = d.on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)));
         }
         div().absolute().top_0().left_0().size_full().child(d).into_any_element()

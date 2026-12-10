@@ -24,7 +24,9 @@ impl FolioApp {
         if db.as_os_str().is_empty() && !matches!(job, Job::ImportNew { .. }) {
             return;
         }
-        let view = cx.new(|cx| ImpexView::new(job, db, self.writer.clone(), self.notebook_name.to_string(), cx));
+        // Imports may make a new notebook («Folio anterior»): it goes to this data folder.
+        let data = (!matches!(job, Job::Export { .. })).then(|| self.data_dir_for_menu()).flatten();
+        let view = cx.new(|cx| ImpexView::new(job, db, self.writer.clone(), self.notebook_name.to_string(), cx).with_data(data));
         let sub = cx.subscribe(&view, |this, _, ev: &ImpexEvent, cx| match ev {
             ImpexEvent::Imported(open) => {
                 let then = open.clone().map(|id| OpenAfter { id, dest: Dest::Current, block: None, edit_title: false });
