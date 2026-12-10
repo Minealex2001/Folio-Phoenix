@@ -504,6 +504,54 @@ pub fn quick_row_count(source: &str) -> usize {
 mod tests {
     use super::*;
 
+    /// Check the parser against real table texts kept outside the repository: one file per
+    /// table in the folder named by `FOLIO_TABLE_SAMPLES`. Prints counts only, never content.
+    /// Run with `./x.ps1 test -p folio-app samples_from_disk -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn samples_from_disk() {
+        let Some(dir) = std::env::var_os("FOLIO_TABLE_SAMPLES") else { return };
+        let (mut json, mut pipe, mut stable, mut shape_ok, mut one_cell) = (0, 0, 0, 0, 0);
+        let mut bad = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let t = Table::parse(&text);
+            let is_json = text.trim_start().starts_with('{');
+            if is_json { json += 1 } else { pipe += 1 }
+            // Informative only: an untouched table is never re-encoded, and a spacing
+            // difference after an edit (for example `| |` against `|  |`) reads the same.
+            if t.encode() == text {
+                stable += 1;
+            }
+            if t.cols == 1 && t.rows.len() == 1 {
+                one_cell += 1;
+            }
+            if !is_json {
+                let lines: Vec<&str> = text.lines().collect();
+                let cols = lines.iter().map(|l| l.matches('|').count() + 1).max().unwrap_or(1);
+                if t.rows.len() == lines.len() && t.cols == cols {
+                    shape_ok += 1;
+                } else {
+                    bad.push(format!(
+                        "{}: {} lines x {} cols expected, parsed {} x {} (header {})",
+                        path.file_name().unwrap().to_string_lossy(),
+                        lines.len(),
+                        cols,
+                        t.rows.len(),
+                        t.cols,
+                        t.header
+                    ));
+                }
+            }
+        }
+        println!("json={json} pipe={pipe} byte_stable={stable} pipe_shape_ok={shape_ok} one_cell={one_cell}");
+        for b in bad.iter().take(20) {
+            println!("  {b}");
+        }
+        assert!(bad.is_empty(), "{} tables did not parse as expected", bad.len());
+    }
+
     fn grid(t: &Table) -> Vec<Vec<&str>> {
         t.rows.iter().map(|r| r.iter().map(String::as_str).collect()).collect()
     }
