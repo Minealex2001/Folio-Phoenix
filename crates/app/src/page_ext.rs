@@ -45,6 +45,10 @@ pub enum ImgState {
 pub enum MenuKind {
     Table { row: usize, col: usize },
     Image,
+    /// The language picker of a code block.
+    CodeLanguage,
+    /// Right click on a block's grip.
+    Block,
 }
 
 pub struct BlockMenu {
@@ -111,6 +115,8 @@ pub struct PageExt {
     /// The block that was just dropped (settle animation) and the replay epoch.
     pub settled: Option<(u64, usize)>,
     pub settle_epoch: usize,
+    /// Code block whose copy button shows "copied" (see `copy_code`).
+    pub copied: Option<u64>,
 }
 
 impl PageExt {
@@ -130,6 +136,7 @@ impl PageExt {
             resize: None,
             settled: None,
             settle_epoch: 0,
+            copied: None,
         }
     }
 }
@@ -198,6 +205,7 @@ impl PageView {
         };
         let editor = self.ensure_editor(window, cx);
         editor.update(cx, |e, cx| {
+            e.set_code(None);
             e.load(cell, off..off, window, cx);
             if drag {
                 e.begin_drag();
@@ -277,6 +285,7 @@ impl PageView {
                     self.end_editing(None, cx);
                 }
             }
+            EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
             EditorEvent::BackspaceAtStart | EditorEvent::DeleteAtEnd | EditorEvent::MenuKey(_) | EditorEvent::PasteImage { .. } => {}
         }
     }
@@ -398,6 +407,42 @@ impl PageView {
                     .entry(item("Eliminar columna", IconName::Minus, TableOp::RemoveCol(col), tb.cols > 1, false, cx))
                     .entry(MenuSeparator)
                     .entry(item("Eliminar tabla", IconName::Trash2, TableOp::Delete, true, true, cx));
+            }
+            MenuKind::Block => {
+                menu = menu.entry(MenuLabel::new("Bloque")).entry(
+                    folio_ui::overlays::MenuItem::new("Duplicar").icon(IconName::Copy).shortcut("Ctrl+D").on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.close_block_menu(cx);
+                            if let Some(ix) = this.doc.index_of(uid) {
+                                let end = this.doc.blocks[ix].source.len();
+                                let sel = if matches!(this.doc.blocks[ix].kind, Kind::Table) { 0..0 } else { end..end };
+                                this.duplicate_block_at(ix, sel, window, cx);
+                            }
+                        },
+                    )),
+                );
+            }
+            MenuKind::CodeLanguage => {
+                let cur = self.doc.blocks[ix].code_language().to_string();
+                let mut list = Menu::new().width(t.menu_width).entry(MenuLabel::new("Lenguaje"));
+                for (id, label) in crate::code::LANGUAGES {
+                    let id: &'static str = id;
+                    list = list.entry(
+                        folio_ui::overlays::MenuItem::new(*label)
+                            .checked(cur == id)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_block_menu(cx);
+                                this.set_code_language(uid, id, window, cx);
+                            })),
+                    );
+                }
+                let weak = cx.entity().downgrade();
+                let dismiss = move |_: &mut Window, cx: &mut App| {
+                    weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+                };
+                // Thirty-two entries do not fit on a small window: the list scrolls.
+                let scroll = div().id("code-lang-list").max_h(px(340.)).overflow_y_scroll().child(list);
+                return floating_presence(pos, scroll, &self.ext.menu_presence, dismiss, cx);
             }
             MenuKind::Image => {
                 let cur = image::width_factor(&self.doc.blocks[ix].extra);
@@ -712,7 +757,8 @@ impl PageView {
                     doc.insert_after(Some(ix), b, now)?;
                     ix + 1
                 };
-                if matches!(action, SlashAction::Table) {
+                if matches!(action, SlashAction::Table | SlashAction::Code) {
+                    // Tables and code are typed into straight away.
                     Some(Edited { caret: Caret { uid: doc.blocks[j].uid, sel: 0..0 } })
                 } else {
                     Some(trailing_paragraph(doc, j, now))

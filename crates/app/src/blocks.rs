@@ -113,6 +113,8 @@ pub struct RowCtx<'a> {
     pub scroll: Option<ScrollHandle>,
     /// Image blocks: what to show.
     pub image: Option<ImageUi>,
+    /// Code blocks: the copy button shows its "copied" tick.
+    pub copied: bool,
 }
 
 /// What an image block needs to draw itself.
@@ -235,43 +237,7 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             .py(px(12.))
             .child(div().h(px(1.)).w_full().bg(theme.divider))
             .into_any_element(),
-        Kind::Code { language } => div()
-            .my(px(4.))
-            .rounded(theme.radius)
-            .bg(theme.code_bg)
-            .border_1()
-            .border_color(theme.border)
-            .overflow_hidden()
-            .child(
-                div()
-                    .px(px(14.))
-                    .pt(px(8.))
-                    .text_size(theme.small_size)
-                    .line_height(theme.small_size * 1.4)
-                    .text_color(theme.text_faint)
-                    .child(
-                        language
-                            .clone()
-                            .map(SharedString::from)
-                            .unwrap_or_else(|| SharedString::from("code")),
-                    ),
-            )
-            .child(
-                div()
-                    .px(px(14.))
-                    .pt(px(4.))
-                    .pb(px(12.))
-                    .font_family(theme.mono.clone())
-                    .text_color(theme.text)
-                    .text_size(theme.code_size)
-                    .line_height(theme.code_size * 1.5)
-                    .child(if block.display().is_empty() {
-                        SharedString::from(" ")
-                    } else {
-                        SharedString::from(block.display().clone())
-                    }),
-            )
-            .into_any_element(),
+        Kind::Code { .. } => code_body(block, &rc, theme, editor_slot.borrow_mut().take()),
         Kind::Toggle => {
             let page = rc.page.clone();
             let caret = div()
@@ -325,6 +291,127 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
         .py(theme.block_gap)
         .pl(theme.indent_per_depth * block.depth as f32)
         .child(body)
+        .into_any_element()
+}
+
+/// A small flat button of the code block header.
+fn code_button(id: &'static str, uid: u64, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id((id, uid as usize))
+        .h(px(22.))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .rounded(theme.radius_small)
+        .cursor_pointer()
+        .text_size(theme.small_size)
+        .text_color(theme.text_muted)
+        .hover(|s| s.bg(theme.divider).text_color(theme.text))
+        // Presses on the header must not reach the page (it would end the editing).
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// A code block: header (language picker, wrap toggle, copy) and the code, which
+/// scrolls sideways unless the block wraps. While it is edited the editor sits where
+/// the read-only text is, so nothing moves.
+fn code_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, editor: Option<AnyElement>) -> AnyElement {
+    let uid = block.uid;
+    let wrap = block.code_wrap();
+    let label = crate::code::language_label(block.code_language());
+    let (page_lang, page_wrap, page_copy) = (rc.page.clone(), rc.page.clone(), rc.page.clone());
+    let lang_chip = code_button("code-lang", uid, theme)
+        .child(Icon::new(IconName::Code).size(theme.icon_size * 0.8).color(theme.accent))
+        .child(SharedString::from(label.to_string()))
+        .child(Icon::new(IconName::ChevronDown).size(theme.icon_size * 0.7).color(theme.text_faint))
+        .on_click(move |ev, _, cx| {
+            let at = ev.position();
+            page_lang.update(cx, |p, cx| p.open_block_menu(uid, MenuKind::CodeLanguage, at, cx)).ok();
+        });
+    let wrap_chip = code_button("code-wrap", uid, theme)
+        .when(wrap, |d| d.text_color(theme.text))
+        .child(SharedString::from("Ajustar líneas"))
+        .when(wrap, |d| d.child(Icon::new(IconName::Check).size(theme.icon_size * 0.7).color(theme.accent)))
+        .on_click(move |_, window, cx| {
+            page_wrap.update(cx, |p, cx| p.toggle_code_wrap(uid, window, cx)).ok();
+        });
+    let copy_chip = code_button("code-copy", uid, theme)
+        .child(
+            Icon::new(if rc.copied { IconName::Check } else { IconName::Copy })
+                .size(theme.icon_size * 0.8)
+                .color(if rc.copied { theme.accent } else { theme.text_faint }),
+        )
+        .child(SharedString::from(if rc.copied { "Copiado" } else { "Copiar" }))
+        .on_click(move |_, _, cx| {
+            page_copy.update(cx, |p, cx| p.copy_code(uid, cx)).ok();
+        });
+    let header = div()
+        .h(px(crate::code::HEADER_H))
+        .px(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(lang_chip)
+        .child(wrap_chip)
+        .child(div().flex_1())
+        .child(copy_chip);
+
+    let text_style = |d: gpui::Div| {
+        d.font_family(theme.mono.clone())
+            .text_color(theme.text)
+            .text_size(theme.code_size)
+            .line_height(theme.code_size * 1.5)
+    };
+    let inner: AnyElement = match editor {
+        Some(editor) => editor,
+        None => {
+            let source = &block.source;
+            // A trailing newline would not make a line of its own when painted: pad it.
+            let shown: SharedString = if source.is_empty() || source.ends_with('\n') {
+                SharedString::from(format!("{source} "))
+            } else {
+                SharedString::from(source.clone())
+            };
+            let highlights: Vec<_> = block
+                .code_tokens()
+                .iter()
+                .map(|t| (t.range.clone(), HighlightStyle { color: Some(theme.syntax_color(t.tok)), ..Default::default() }))
+                .collect();
+            let text = StyledText::new(shown).with_highlights(highlights);
+            let layout = text.layout().clone();
+            let page = rc.page.clone();
+            text_style(div())
+                .id(("code-text", rc.block_ix))
+                .cursor_text()
+                .when(!wrap, |d| d.whitespace_nowrap().flex_none().min_w_full())
+                .when(wrap, |d| d.w_full())
+                .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+                    cx.stop_propagation();
+                    let hit = hit_display_index(&Some(layout.clone()), ev.position);
+                    page.update(cx, |p, cx| p.start_editing_from_click(uid, hit, window, cx)).ok();
+                })
+                .child(text)
+                .into_any_element()
+        }
+    };
+    let mut scroller = div().id(("code-scroll", uid as usize)).w_full().flex();
+    if !wrap {
+        scroller = scroller.overflow_x_scroll();
+        if let Some(h) = &rc.scroll {
+            scroller = scroller.track_scroll(h);
+        }
+    }
+    div()
+        .my(px(4.))
+        .rounded(theme.radius)
+        .bg(theme.code_bg)
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .child(header)
+        .child(div().px(px(14.)).pt(px(4.)).pb(px(12.)).child(scroller.child(
+            div().flex().when(!wrap, |d| d.flex_none().min_w_full()).when(wrap, |d| d.w_full()).child(inner),
+        )))
         .into_any_element()
 }
 

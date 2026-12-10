@@ -200,6 +200,20 @@ impl Doc {
         let b = self.blocks.get(ix)?;
         let uid = b.uid;
         let before = Caret { uid, sel: 0..0 };
+        if matches!(b.kind, Kind::Code { .. }) {
+            // Backspace at the start of an empty code block turns it back into a paragraph;
+            // with code in it nothing happens (code only ever merges with code, and the
+            // old app does not even do that on Backspace).
+            if !b.source.is_empty() {
+                return None;
+            }
+            let mut nb = b.clone();
+            nb.set_kind(Kind::Paragraph);
+            nb.extra.remove("codeLanguage");
+            nb.extra.remove("codeWrap");
+            self.splice(ix, 1, vec![nb], before.clone(), before.clone(), Class::Discrete, now_ms);
+            return Some(Edited { caret: before });
+        }
         match ops::backspace_plan(&b.kind) {
             BackspacePlan::ToParagraph => {
                 if !b.kind.is_text() {
@@ -372,7 +386,23 @@ impl Doc {
                 nb.extra.remove(key);
             }
         }
+        nb.refresh();
         let caret = Caret { uid: nb.uid, sel: 0..0 };
+        self.splice(ix, 1, vec![nb], caret.clone(), caret, Class::Discrete, now_ms);
+        true
+    }
+
+    /// Set the language of code block `ix` (a picker id). One undo step.
+    pub fn set_code_language(&mut self, ix: usize, id: &str, now_ms: u64) -> bool {
+        let Some(b) = self.blocks.get(ix) else { return false };
+        if !matches!(b.kind, Kind::Code { .. }) || b.extra.get("codeLanguage").and_then(|v| v.as_str()) == Some(id) {
+            return false;
+        }
+        let mut nb = b.clone();
+        nb.extra.insert("codeLanguage".into(), serde_json::Value::from(id));
+        nb.kind = Kind::Code { language: Some(std::sync::Arc::from(id)) };
+        nb.refresh();
+        let caret = Caret { uid: nb.uid, sel: nb.source.len()..nb.source.len() };
         self.splice(ix, 1, vec![nb], caret.clone(), caret, Class::Discrete, now_ms);
         true
     }
@@ -391,6 +421,45 @@ impl Doc {
             self.splice(at + 1, 0, vec![b], before, caret.clone(), Class::Discrete, now_ms);
         }
         Some(Edited { caret })
+    }
+
+    /// Ctrl+D: copy the blocks rooted at `roots` (indices, any order; each with the deeper
+    /// blocks that follow it) and insert the copies, in document order, right after the
+    /// last of them. Copies get new ids (the old app's `cloneBlocksWithNewIds`) and do not
+    /// keep `syncGroupId`. One undo step. The caret goes to the copy of the first root,
+    /// with selection `sel`. Returns the range of the new blocks.
+    pub fn duplicate_blocks(&mut self, roots: &[usize], sel: Range<usize>, now_ms: u64) -> Option<(Edited, Range<usize>)> {
+        let mut roots: Vec<usize> = roots.iter().copied().filter(|&r| r < self.blocks.len()).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        // The subtree ranges, merged where one root sits inside the subtree of an earlier one.
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        for r in roots {
+            if ranges.last().is_some_and(|l| r < l.end) {
+                continue;
+            }
+            ranges.push(r..self.subtree_end(r));
+        }
+        let first = ranges.first()?.start;
+        let at = ranges.last()?.end;
+        let originals: Vec<DocBlock> = ranges.iter().flat_map(|r| self.blocks[r.clone()].iter().cloned()).collect();
+        let mut copies = Vec::with_capacity(originals.len());
+        for mut b in originals {
+            let fresh = self.new_block(Kind::Paragraph, 0, String::new());
+            b.uid = fresh.uid;
+            b.id = fresh.id;
+            b.extra.remove("syncGroupId");
+            copies.push(b);
+        }
+        let first_copy_uid = copies.first()?.uid;
+        let len = self.blocks[first].source.len();
+        let sel = crate::text::clamp_char(&self.blocks[first].source, sel.start.min(len))
+            ..crate::text::clamp_char(&self.blocks[first].source, sel.end.min(len));
+        let caret = Caret { uid: first_copy_uid, sel };
+        let before = Caret { uid: self.blocks[first].uid, sel: 0..0 };
+        let n = copies.len();
+        self.splice(at, 0, copies, before, caret.clone(), Class::Discrete, now_ms);
+        Some((Edited { caret }, at..at + n))
     }
 
     /// Insert `block` right after index `ix` (`None`: at the start).
@@ -635,6 +704,103 @@ mod tests {
         assert_eq!(snap[2].kind, "weird");
         let mut d = d;
         assert!(d.take_ops().is_empty());
+    }
+
+    fn doc_depths(items: &[(&str, &str, u32)]) -> Doc {
+        let blocks = items
+            .iter()
+            .enumerate()
+            .map(|(i, (k, t, d))| Block {
+                id: format!("page_b{i}"),
+                kind: (*k).into(),
+                text: (*t).into(),
+                depth: *d,
+                checked: None,
+                extra: Map::new(),
+            })
+            .collect();
+        Doc::new(prepare_blocks(blocks), None)
+    }
+
+    #[test]
+    fn duplicating_a_block_copies_its_subtree_after_it_with_new_ids_and_undoes() {
+        let mut d = doc_depths(&[("paragraph", "a", 0), ("bullet", "b", 0), ("bullet", "c", 1), ("bullet", "d", 2), ("paragraph", "e", 0)]);
+        d.take_ops();
+        let (e, range) = d.duplicate_blocks(&[1], 1..1, 0).unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "d", "b", "c", "d", "e"]);
+        assert_eq!(range, 4..7);
+        assert_eq!(d.blocks[4].depth, 0);
+        assert_eq!(d.blocks[5].depth, 1);
+        assert_eq!(d.blocks[6].depth, 2);
+        assert_eq!(e.caret, Caret { uid: d.blocks[4].uid, sel: 1..1 });
+        let ids: HashSet<_> = d.blocks.iter().map(|b| b.id.clone()).collect();
+        assert_eq!(ids.len(), 8, "every copy has its own id");
+        let uids: HashSet<_> = d.blocks.iter().map(|b| b.uid).collect();
+        assert_eq!(uids.len(), 8);
+        assert_eq!(d.take_ops().iter().filter(|o| matches!(o, BlockOp::Insert { .. })).count(), 3);
+        // One undo step takes all three copies away.
+        d.undo().unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "d", "e"]);
+        d.redo().unwrap();
+        assert_eq!(d.blocks.len(), 8);
+    }
+
+    #[test]
+    fn duplicating_a_selection_keeps_order_merges_nested_roots_and_lands_after_the_last() {
+        let mut d = doc_depths(&[("paragraph", "a", 0), ("paragraph", "b", 0), ("bullet", "c", 0), ("bullet", "d", 1), ("paragraph", "e", 0)]);
+        // Out of order, a duplicate and a root (3) that already sits inside root 2's subtree.
+        let (_, range) = d.duplicate_blocks(&[2, 0, 3, 0], 0..0, 0).unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "d", "a", "c", "d", "e"]);
+        assert_eq!(range, 4..7);
+        assert!(d.duplicate_blocks(&[], 0..0, 1).is_none());
+        assert!(d.duplicate_blocks(&[99], 0..0, 1).is_none());
+        assert_eq!(d.blocks.len(), 8);
+    }
+
+    #[test]
+    fn duplicates_do_not_join_the_sync_group_and_keep_other_fields() {
+        let mut b = Block { id: "page_b0".into(), kind: "code".into(), text: "x = 1".into(), depth: 0, checked: None, extra: Map::new() };
+        b.extra.insert("syncGroupId".into(), serde_json::Value::from("g1"));
+        b.extra.insert("codeLanguage".into(), serde_json::Value::from("python"));
+        let mut d = Doc::new(prepare_blocks(vec![b]), None);
+        d.duplicate_blocks(&[0], 0..0, 0).unwrap();
+        let snap = d.blocks_snapshot();
+        assert!(snap[0].extra.contains_key("syncGroupId"));
+        assert!(!snap[1].extra.contains_key("syncGroupId"));
+        assert_eq!(snap[1].extra.get("codeLanguage").and_then(|v| v.as_str()), Some("python"));
+        assert_eq!(snap[1].text, "x = 1");
+    }
+
+    #[test]
+    fn code_language_and_wrap_are_stored_like_the_old_app() {
+        let mut d = doc(&[("code", "let x = 1;")]);
+        assert_eq!(d.blocks[0].code_language(), "dart");
+        assert!(d.set_code_language(0, "rust", 0));
+        assert!(!d.set_code_language(0, "rust", 1), "no change, no step");
+        assert!(d.set_extra(0, "codeWrap", Some(serde_json::Value::Bool(true)), 2));
+        let snap = d.blocks_snapshot();
+        assert_eq!(snap[0].kind, "code");
+        assert_eq!(snap[0].text, "let x = 1;");
+        assert_eq!(snap[0].extra.get("codeLanguage").and_then(|v| v.as_str()), Some("rust"));
+        assert_eq!(snap[0].extra.get("codeWrap").and_then(|v| v.as_bool()), Some(true));
+        assert!(!d.blocks[0].code_tokens().is_empty(), "highlighted as rust");
+        d.set_extra(0, "codeWrap", None, 3);
+        assert!(!d.blocks_snapshot()[0].extra.contains_key("codeWrap"), "wrap off = key absent");
+        d.undo().unwrap();
+        assert!(d.blocks[0].code_wrap());
+        // Not a code block: refused.
+        let mut p = doc(&[("paragraph", "x")]);
+        assert!(!p.set_code_language(0, "rust", 0));
+    }
+
+    #[test]
+    fn backspace_at_the_start_of_code_only_removes_an_empty_block() {
+        let mut d = doc(&[("paragraph", "a"), ("code", "x")]);
+        assert!(d.backspace_at_start(1, Some(0), 0).is_none());
+        let mut d = doc(&[("paragraph", "a"), ("code", "")]);
+        let e = d.backspace_at_start(1, Some(0), 0).unwrap();
+        assert_eq!(kinds(&d), ["paragraph", "paragraph"]);
+        assert_eq!(e.caret.uid, d.blocks[1].uid);
     }
 
     #[test]

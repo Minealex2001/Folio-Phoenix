@@ -42,6 +42,14 @@ pub struct Theme {
     pub accent: Hsla,
     pub link: Hsla,
     pub error: Hsla,
+    /// Syntax highlighting of code blocks (see `code.rs`).
+    pub syn_keyword: Hsla,
+    pub syn_string: Hsla,
+    pub syn_number: Hsla,
+    pub syn_comment: Hsla,
+    pub syn_literal: Hsla,
+    pub syn_type: Hsla,
+    pub syn_removed: Hsla,
 
     // Fonts
     /// Family of the page title and headings (the user's title font).
@@ -110,6 +118,13 @@ impl Theme {
             accent: t.accent,
             link: t.accent_text,
             error: t.danger,
+            syn_keyword: t.violet,
+            syn_string: t.success,
+            syn_number: t.warning,
+            syn_comment: t.text_faint,
+            syn_literal: t.info,
+            syn_type: t.accent_text,
+            syn_removed: t.danger,
 
             heading: t.title_family(),
             sans: t.sans.clone(),
@@ -176,6 +191,20 @@ impl Theme {
             shape(&self.heading, FontWeight::SEMIBOLD, i, size);
         }
         shape(&self.mono, n, i, self.code_size);
+    }
+
+    /// Colour of a highlighted code run.
+    pub fn syntax_color(&self, tok: crate::code::Tok) -> Hsla {
+        use crate::code::Tok;
+        match tok {
+            Tok::Keyword => self.syn_keyword,
+            Tok::String => self.syn_string,
+            Tok::Number => self.syn_number,
+            Tok::Comment => self.syn_comment,
+            Tok::Literal => self.syn_literal,
+            Tok::Type => self.syn_type,
+            Tok::Removed => self.syn_removed,
+        }
     }
 
     /// Layout constants for the row-height model (`heights.rs`).

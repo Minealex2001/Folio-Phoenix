@@ -616,7 +616,7 @@ impl PageView {
 
     /// Apply inline formatting to the edited block's selection.
     pub fn format(&mut self, what: Format, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing_block().is_none() {
+        if !self.editing_block().is_some_and(|(_, k)| k.is_text()) {
             return;
         }
         let Some(editor) = self.editor.as_ref().map(|(e, _)| e.clone()) else { return };
@@ -789,7 +789,15 @@ impl PageView {
                 Kind::Callout { .. } => text(66., 8. + 24. + 2., body, lh),
                 Kind::Toggle => text(24., 0., body, lh),
                 Kind::Divider => Shape::Fixed(24. + 1. + gap2),
-                Kind::Code { .. } => Shape::Code { chrome: gap2 + 8. + 2. + 8. + m.small_size * 1.4 + 4. + 12., line: m.code_size * 1.5 },
+                Kind::Code { .. } => {
+                    // Frame (margin, border), header strip, padding: see `blocks::code_body`.
+                    let chrome = gap2 + 8. + 2. + crate::code::HEADER_H + 4. + 12.;
+                    if b.code_wrap() {
+                        Shape::Text { lead: 28., chrome, font: m.code_size, line: m.code_size * 1.5 }
+                    } else {
+                        Shape::Code { chrome, line: m.code_size * 1.5 }
+                    }
+                }
                 Kind::Table => {
                     let c = crate::table::CellMetrics::for_body(m.body_size, lh);
                     Shape::Table { chrome: gap2 + 4. + TABLE_STRIP + 1., row_h: c.line_h + c.pad_y * 2. + 1. }
@@ -945,6 +953,8 @@ impl PageView {
         };
         let b = &self.doc.blocks[ix];
         let off = match display_ix {
+            // Code is shown exactly as stored: the character index is the offset.
+            Some(d) if matches!(b.kind, Kind::Code { .. }) => text::snap_nearest(&b.source, d.min(b.source.len())),
             Some(d) => {
                 let parsed = markup::parse(&b.source);
                 text::snap_nearest(&b.source, markup::display_to_source(&parsed, &b.source, d))
@@ -992,7 +1002,9 @@ impl PageView {
         }
         let editor = self.ensure_editor(window, cx);
         let source = self.doc.blocks[ix].source.clone();
+        let code = self.code_mode_of(ix);
         editor.update(cx, |e, cx| {
+            e.set_code(code);
             e.load(source, sel, window, cx);
             if drag {
                 e.begin_drag();
@@ -1098,6 +1110,7 @@ impl PageView {
         let text = self.title.to_string();
         let end = text.len();
         editor.update(cx, |e, cx| {
+            e.set_code(None);
             e.load(text, end..end, window, cx);
             e.focus(window, cx);
         });
@@ -1202,6 +1215,7 @@ impl PageView {
             EditorEvent::PasteImage { bytes } => {
                 self.insert_image(crate::attach::Incoming::Bytes { bytes: bytes.clone(), name: None }, window, cx)
             }
+            EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
             EditorEvent::Enter => self.on_enter(window, cx),
             EditorEvent::BackspaceAtStart => self.on_backspace_at_start(window, cx),
             EditorEvent::DeleteAtEnd => self.on_delete_at_end(window, cx),
@@ -1589,6 +1603,8 @@ impl PageView {
                 .map(|(e, _)| e.clone().into_any_element());
             let (cell, scroll) = if matches!(block.kind, Kind::Table) {
                 (self.ext.editing_cell.filter(|_| self.editing == Some(block.uid)), Some(self.table_scroll_handle(block.uid)))
+            } else if matches!(block.kind, Kind::Code { .. }) {
+                (None, Some(self.table_scroll_handle(block.uid)))
             } else {
                 (None, None)
             };
@@ -1625,6 +1641,7 @@ impl PageView {
                     cell,
                     scroll,
                     image,
+                    copied: self.ext.copied == Some(block.uid),
                 },
             );
             self.decorate_row(block.uid, el, weak, theme, tk)
@@ -1675,6 +1692,14 @@ impl PageView {
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 cx.stop_propagation();
                 w.update(cx, |p, cx| p.begin_block_drag(uid, cx)).ok();
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let w = weak.clone();
+                move |ev, _, cx| {
+                    cx.stop_propagation();
+                    let at = ev.position;
+                    w.update(cx, |p, cx| p.open_block_menu(uid, MenuKind::Block, at, cx)).ok();
+                }
             })
             .child(folio_ui::Icon::new(IconName::GripVertical).size(theme.icon_size).color(theme.text_faint));
         let dragging = self.ext.drag.as_ref().is_some_and(|d| d.uid == uid);
