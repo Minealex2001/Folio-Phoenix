@@ -48,6 +48,8 @@ pub enum SettingsEvent {
     Autostart(bool),
     /// Something of «Copias de seguridad» (see `backups.rs`).
     Backup(crate::backups::BackupAction),
+    /// «Volver a ver la bienvenida»: the three settings screens of the first use.
+    ReplayWelcome,
     /// Ajustes is gone.
     Closed,
 }
@@ -295,7 +297,7 @@ impl SettingsView {
             cx.emit(SettingsEvent::Autostart(v));
             cx.notify();
         }));
-        SettingsSection::new("Segundo plano")
+        let bg = SettingsSection::new("Segundo plano")
             .child(
                 div()
                     .text_size(t.text_sm)
@@ -312,8 +314,14 @@ impl SettingsView {
                     )
                     .row(SettingsRow::new("Minimizar a la bandeja").description("Al minimizar, la ventana se oculta y Folio queda en la bandeja.").control(min))
                     .row(SettingsRow::new(if cfg!(windows) { "Abrir Folio al iniciar Windows" } else { "Abrir Folio al iniciar sesión" }).description("Arranca en la bandeja, sin ventana.").control(auto)),
-            )
-            .into_any_element()
+            );
+        let replay = Self::bind(cx, |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::ReplayWelcome));
+        let welcome = SettingsSection::new("Bienvenida").child(SettingsGroup::new().row(
+            SettingsRow::new("Volver a ver la bienvenida")
+                .description("Repasa el aspecto, las copias, el segundo plano y los extras, como el primer día.")
+                .control(Button::new("set-replay", "Ver").outline().sm().on_click(move |_, w, cx| replay((), w, cx))),
+        ));
+        div().flex().flex_col().gap(t.space_6).child(bg).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {
