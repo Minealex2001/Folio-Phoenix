@@ -115,6 +115,39 @@ No se reabren. Si algo cambia, se anota aquí con fecha.
 
 ---
 
+- **Cifrado opcional por libreta (2026-12-10).** Decisión del autor: se cifra la base entera, pero solo si el usuario quiere, igual que en el Folio anterior, donde cada libreta podía llevar contraseña o no. Una libreta sin contraseña sigue siendo un SQLite normal, sin coste. Una libreta con contraseña se cifra completa en reposo, adjuntos incluidos. La contraseña no cifra los datos directamente: protege una clave de datos, para poder cambiar la contraseña sin recifrar y para que Windows Hello o el Secure Enclave puedan desbloquear la misma clave más adelante.
+
+- **Decisiones del autor del 2026-12-10** (referencia de comportamiento del Folio anterior en `docs/referencia/`):
+  1. Con contraseña se cifra todo: base y adjuntos.
+  2. Al crear una libreta el valor por defecto es cifrada; el usuario lo elige en el onboarding de creación.
+  3. Se puede quitar la contraseña después, avisando con claridad de la consecuencia (todo queda legible en disco).
+  4. Bloqueo por inactividad de 1 a 60 minutos, 15 por defecto, y se añade «Nunca».
+  5. Clave de recuperación imprimible como PDF con buen diseño.
+  6. Inicio es sección de la navegación, con ajuste «Abrir al inicio».
+  7. Captura rápida a «Bandeja de entrada» con reconocimiento de fechas y `Ctrl+Shift+T`; el Kanban hay que recuperarlo.
+  8. «Tareas de hoy» usa la ventana de 14 días del Folio anterior.
+  9. Rejilla de widgets configurable: fase posterior.
+  10. Versiones cada 10 minutos de edición y al cerrar.
+  11. Comparación de versiones contra la página actual y contra la versión anterior.
+  12. Borrar una versión es borrado real con confirmación.
+  13. Papelera de libretas a 30 días: se añade al plan.
+  14. Se mantiene pegar y soltar imágenes en el editor.
+  15. Se mantienen los adjuntos identificados por contenido.
+  16. Modelo de Whisper elegido automáticamente (turbo con GPU, small sin ella), con opción de cambiarlo.
+  17. Barra de reunión activa en la barra de pestañas, y además un popup (ventana flotante) de reunión.
+  18. Pestañas con «+», menú contextual y reordenar.
+  19. Tienda de extensiones (`.folioapp`): fuera del plan por ahora; volverá en el futuro.
+  20. Panel de telemetría de staff: fuera del plan.
+  21. Atajo de marcador en reuniones (`Ctrl+Shift+B`): se implementa de verdad en la fase de reuniones.
+  22. Relé de sincronización: fuera hasta decidir la sincronización.
+  23. Widgets de RSS y libros, y calendario externo: se mantienen en el plan como funciones a construir (en el Folio anterior eran maquetas).
+  24. Memoria de Quill con extracción automática de hechos. La visión del autor: Quill es un agente 24/7 al que se le puede preguntar cualquier cosa de la libreta y lo sabe.
+  25. Pantallas de recuperación ante corrupción: más adelante, rediseñadas para el almacenamiento nuevo.
+  26. Chat de sala y lo descrito con Firebase: fuera hasta la fase de colaboración.
+  27. Imágenes por URL: el usuario elige (ajuste para descargarlas automáticamente o no; sin descarga se muestra el marcador con opción de cargar esa imagen).
+  28. Arrastrar un bloque mueve también lo que cuelga de él.
+  29. Siguiente tanda del editor: edición de bloques de código, `Ctrl+D`, pegado inteligente de URLs y menciones con `@`.
+
 ## 4. Fases
 
 ### Fase 0. Prototipo de validación
