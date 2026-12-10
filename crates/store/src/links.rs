@@ -760,14 +760,23 @@ impl Store {
     /// Links whose target page does not exist or is in the trash, from live pages: of one
     /// page, or of the whole notebook (`None`), at most `limit`.
     pub fn broken_links(&self, page_id: Option<&str>, limit: usize) -> Result<Vec<BrokenLink>> {
-        let mut st = self.conn.prepare_cached(
+        // Two statements: with a page the scan is driven by its blocks (index), without it by the links.
+        let sql = if page_id.is_some() {
+            "SELECT b.page_id, p.title, b.id, l.target, t.id IS NULL, l.kind, l.snippet
+             FROM blocks b JOIN links l ON l.block_seq = b.seq JOIN pages p ON p.id = b.page_id
+             LEFT JOIN pages t ON t.id = l.target
+             WHERE b.page_id = ?1 AND p.trashed_at IS NULL AND (t.id IS NULL OR t.trashed_at IS NOT NULL)
+               AND l.target <> b.page_id
+             ORDER BY b.ord LIMIT ?2"
+        } else {
             "SELECT b.page_id, p.title, b.id, l.target, t.id IS NULL, l.kind, l.snippet
              FROM links l JOIN blocks b ON b.seq = l.block_seq JOIN pages p ON p.id = b.page_id
              LEFT JOIN pages t ON t.id = l.target
              WHERE p.trashed_at IS NULL AND (t.id IS NULL OR t.trashed_at IS NOT NULL)
-               AND l.target <> b.page_id AND (?1 IS NULL OR b.page_id = ?1)
-             ORDER BY p.title COLLATE NOCASE, b.page_id, b.ord LIMIT ?2",
-        )?;
+               AND l.target <> b.page_id AND ?1 IS NULL
+             ORDER BY p.title COLLATE NOCASE, b.page_id, b.ord LIMIT ?2"
+        };
+        let mut st = self.conn.prepare_cached(sql)?;
         let v = st
             .query_map(params![page_id, limit as i64], |r| {
                 let missing: i64 = r.get(4)?;
