@@ -8,7 +8,9 @@ folio-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
-uuid = { version = "1", features = ["v4"] }
+# SHA-256 for content-addressed attachments and history chunks (already in the workspace lockfile).
+sha2 = "0.11"
+uuid ={ version = "1", features = ["v4"] }
 # SQLite compiled from C source (includes FTS5, JSON1, DBSTAT); needs only a C compiler.
 rusqlite = { version = "0.37", features = ["bundled"] }
 

@@ -1,0 +1,789 @@
+//! Content-addressed attachments.
+//!
+//! # On-disk layout
+//!
+//! The bytes live next to the database file, not inside it:
+//!
+//! ```text
+//! <notebook>.folio                      SQLite database
+//! <notebook>.folio.attachments/         = Store::attachments_dir()
+//!     ab/cd/<64 hex sha256>             blob; the first two bytes of the hash shard the tree
+//!     .tmp/<uuid>                       staging files (written, fsynced, then renamed)
+//! ```
+//!
+//! A blob's name is the lowercase hex SHA-256 of its content, so identical
+//! content is stored once whatever it is called. The `attachments` table records
+//! size, MIME type, extension, the original file name and times; `attachment_refs`
+//! records which page/block uses which attachment; `attachment_v1_names` keeps
+//! the `attachments/<name>` paths an imported v1 vault used.
+//!
+//! Adding never reads a whole file into memory: the content is streamed through
+//! the hasher into a temp file in 256 KiB steps, fsynced and renamed into place
+//! (an existing blob is kept, the temp file dropped). The database row is
+//! written afterwards in one transaction. A crash in between leaves a stray
+//! file (never a row without a file), which [`Store::gc_attachments`] sweeps.
+//!
+//! # How a block refers to an attachment
+//!
+//! Like v1 (`attachments/<name>` in the block's `text`). The canonical name of
+//! an attachment is [`AttachmentInfo::v1_relative_path`], `attachments/<hash><ext>`,
+//! so a v2 notebook exports to a v1 vault the old app can read. Keeping the
+//! references table in step with block edits is the caller's job
+//! ([`Store::add_attachment_ref`], [`Store::remove_attachment_ref`]).
+//!
+//! # v1 vaults
+//!
+//! v1 keeps attachments in `<vault>/attachments/<uuid>.<ext>`, a sibling of
+//! `repo/` (the directory `import_v1` is given), and a block refers to one by
+//! putting that relative path in its `text`. [`Store::import_v1`] imports
+//! `<repo>/../attachments` (when the directory is called `repo`) and
+//! `<repo>/attachments`, remembers each v1 name, and adds a reference for every
+//! block whose text is such a path; files nobody refers to get a vault-level
+//! pin (page id `''`) so GC never deletes them behind the user's back.
+//! [`Store::export_v1`] writes them back under their v1 names.
+
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
+
+use crate::store::{Store, log_op, now_ms};
+
+const BUF_LEN: usize = 256 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentInfo {
+    /// Lowercase hex SHA-256 of the content (64 chars).
+    pub hash: String,
+    pub size: u64,
+    pub mime: String,
+    /// `".png"`-style extension (lowercase, sanitised) or empty.
+    pub ext: String,
+    /// File name given at the first add.
+    pub original_name: Option<String>,
+    pub created_at_ms: i64,
+    /// Last time the same content was added again (GC grace period counts from here).
+    pub touched_at_ms: i64,
+}
+
+impl AttachmentInfo {
+    /// The canonical v1-style path a block can hold in its text.
+    pub fn v1_relative_path(&self) -> String {
+        format!("attachments/{}{}", self.hash, self.ext)
+    }
+}
+
+/// Hash of a canonical `attachments/<64 hex>[.ext]` path, if `text` is one.
+pub fn attachment_hash_from_path(text: &str) -> Option<String> {
+    let name = text.strip_prefix("attachments/")?;
+    let stem = name.split('.').next()?;
+    (stem.len() == 64 && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then(|| stem.to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentRef {
+    pub hash: String,
+    /// `""` = vault-level pin.
+    pub page_id: String,
+    /// `""` = the page as a whole.
+    pub block_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GcReport {
+    /// Blobs (rows + files) deleted because nothing referenced them.
+    pub removed: usize,
+    pub freed_bytes: u64,
+    /// Unreferenced attachments still inside the grace period.
+    pub kept_in_grace: usize,
+    /// Files with no row (and staging leftovers) older than the grace period, deleted.
+    pub stray_files_removed: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VerifyReport {
+    pub checked: usize,
+    pub bytes_hashed: u64,
+    /// Hashes whose file is missing.
+    pub missing: Vec<String>,
+    /// Hashes whose file content no longer matches the hash or size.
+    pub corrupt: Vec<String>,
+    /// Files under the attachments directory that no row knows.
+    pub stray_files: Vec<PathBuf>,
+}
+
+impl VerifyReport {
+    pub fn is_ok(&self) -> bool {
+        self.missing.is_empty() && self.corrupt.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct V1AttachmentReport {
+    /// v1 files found.
+    pub files: usize,
+    /// Blobs that were not in the store yet (the rest were duplicates).
+    pub new_blobs: usize,
+    pub bytes: u64,
+    /// Block references added (blocks whose text is a v1 attachment path).
+    pub refs_added: usize,
+    /// Files no block referenced (pinned at vault level).
+    pub unreferenced_files: usize,
+    /// Blocks whose text points to `attachments/<name>` that does not exist on disk.
+    pub missing_files: usize,
+    /// Files that could not be read.
+    pub failed: usize,
+}
+
+// ---------------------------------------------------------------- helpers
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    const D: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(D[(b >> 4) as usize] as char);
+        s.push(D[(b & 15) as usize] as char);
+    }
+    s
+}
+
+/// `<db>.attachments` (the file name with `.attachments` appended).
+pub fn attachments_dir_for(db: &Path) -> PathBuf {
+    let mut p = db.as_os_str().to_owned();
+    p.push(".attachments");
+    PathBuf::from(p)
+}
+
+fn blob_path(dir: &Path, hash: &str) -> PathBuf {
+    dir.join(&hash[0..2]).join(&hash[2..4]).join(hash)
+}
+
+fn clean_ext(name: &str) -> String {
+    let Some(e) = Path::new(name).extension().and_then(|e| e.to_str()) else { return String::new() };
+    let e = e.to_ascii_lowercase();
+    if e.is_empty() || e.len() > 11 || !e.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return String::new();
+    }
+    format!(".{e}")
+}
+
+fn mime_for_ext(ext: &str) -> &'static str {
+    match ext {
+        ".png" => "image/png",
+        ".jpg" | ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".bmp" => "image/bmp",
+        ".svg" => "image/svg+xml",
+        ".avif" => "image/avif",
+        ".pdf" => "application/pdf",
+        ".mp4" => "video/mp4",
+        ".webm" => "video/webm",
+        ".mov" => "video/quicktime",
+        ".mkv" => "video/x-matroska",
+        ".mp3" => "audio/mpeg",
+        ".wav" => "audio/wav",
+        ".ogg" | ".oga" => "audio/ogg",
+        ".m4a" => "audio/mp4",
+        ".flac" => "audio/flac",
+        ".txt" => "text/plain",
+        ".md" => "text/markdown",
+        ".csv" => "text/csv",
+        ".json" => "application/json",
+        ".zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+fn row_to_info(r: &rusqlite::Row) -> rusqlite::Result<AttachmentInfo> {
+    Ok(AttachmentInfo {
+        hash: r.get(0)?,
+        size: r.get::<_, i64>(1)?.max(0) as u64,
+        mime: r.get(2)?,
+        ext: r.get(3)?,
+        original_name: r.get(4)?,
+        created_at_ms: r.get(5)?,
+        touched_at_ms: r.get(6)?,
+    })
+}
+
+const INFO_COLS: &str = "hash, size, mime, ext, original_name, created_at, touched_at";
+
+/// A file written, fsynced and hashed, not yet in its final place.
+struct Staged {
+    tmp: PathBuf,
+    hash: String,
+    size: u64,
+}
+
+fn stage(dir: &Path, mut src: impl Read) -> Result<Staged> {
+    let tmp_dir = dir.join(".tmp");
+    fs::create_dir_all(&tmp_dir).with_context(|| format!("creating {}", tmp_dir.display()))?;
+    let tmp = tmp_dir.join(uuid::Uuid::new_v4().simple().to_string());
+    let res = (|| -> Result<(String, u64)> {
+        let mut out = File::create(&tmp)?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; BUF_LEN];
+        let mut size = 0u64;
+        loop {
+            let n = src.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+            size += n as u64;
+        }
+        out.sync_all()?;
+        Ok((hex(&hasher.finalize()), size))
+    })();
+    match res {
+        Ok((hash, size)) => Ok(Staged { tmp, hash, size }),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// Move a staged file to its blob path unless the blob is already there.
+/// Returns true if the blob was new. An existing blob counts as intact when its
+/// size matches (cheap: no second read of the content); a missing or truncated
+/// one is replaced, which heals it. Same-size bit rot is `verify_attachments`' job.
+fn commit_staged(dir: &Path, st: &Staged) -> Result<bool> {
+    let dest = blob_path(dir, &st.hash);
+    let intact = fs::metadata(&dest).map(|m| m.len() == st.size).unwrap_or(false);
+    if intact {
+        let _ = fs::remove_file(&st.tmp);
+        return Ok(false);
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // a truncated blob of the right name (damaged earlier) is replaced
+    let _ = fs::remove_file(&dest);
+    if let Err(e) = fs::rename(&st.tmp, &dest) {
+        let _ = fs::remove_file(&st.tmp);
+        if !dest.exists() {
+            return Err(e).with_context(|| format!("moving attachment into {}", dest.display()));
+        }
+    }
+    Ok(true)
+}
+
+/// Insert or touch the row; returns (info, row was new).
+#[allow(clippy::too_many_arguments)]
+fn register(
+    conn: &Connection,
+    actor: &str,
+    hash: &str,
+    size: u64,
+    name: Option<&str>,
+    mime: Option<&str>,
+    now: i64,
+) -> Result<(AttachmentInfo, bool)> {
+    let known = conn
+        .prepare_cached("SELECT 1 FROM attachments WHERE hash = ?1")?
+        .exists([hash])?;
+    if known {
+        conn.prepare_cached("UPDATE attachments SET touched_at = ?2 WHERE hash = ?1")?.execute(params![hash, now])?;
+    } else {
+        let ext = name.map(clean_ext).unwrap_or_default();
+        let mime = mime.map(str::to_string).unwrap_or_else(|| mime_for_ext(&ext).to_string());
+        conn.prepare_cached(
+            "INSERT INTO attachments(hash, size, mime, ext, original_name, created_at, touched_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?6)",
+        )?
+        .execute(params![hash, size as i64, mime, ext, name, now])?;
+        log_op(
+            conn,
+            actor,
+            None,
+            None,
+            "attachment.add",
+            Some(&serde_json::json!({"hash": hash, "size": size, "name": name}).to_string()),
+        )?;
+    }
+    let info = conn
+        .prepare_cached(&format!("SELECT {INFO_COLS} FROM attachments WHERE hash = ?1"))?
+        .query_row([hash], row_to_info)?;
+    Ok((info, !known))
+}
+
+fn valid_hash(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn hash_file(path: &Path) -> Result<(String, u64)> {
+    let mut f = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; BUF_LEN];
+    let mut size = 0u64;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        size += n as u64;
+    }
+    Ok((hex(&hasher.finalize()), size))
+}
+
+fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            walk_files(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+fn mtime_ms(p: &Path) -> Option<i64> {
+    let m = fs::metadata(p).ok()?.modified().ok()?;
+    let d = m.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(d.as_millis() as i64)
+}
+
+/// v1 attachment directories for the `repo/` directory given to `import_v1`.
+fn v1_source_dirs(repo: &Path) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if repo.file_name().is_some_and(|n| n == "repo") {
+        if let Some(parent) = repo.parent() {
+            let d = parent.join("attachments");
+            if d.is_dir() {
+                v.push(d);
+            }
+        }
+    }
+    let d = repo.join("attachments");
+    if d.is_dir() {
+        v.push(d);
+    }
+    v
+}
+
+/// Where `export_v1` puts attachments: `<vault>/attachments` if `dest_repo` is
+/// called `repo` (the v1 layout), else `<dest_repo>/attachments`.
+fn v1_dest_dir(dest_repo: &Path) -> PathBuf {
+    match (dest_repo.file_name(), dest_repo.parent()) {
+        (Some(n), Some(parent)) if n == "repo" && !parent.as_os_str().is_empty() => parent.join("attachments"),
+        _ => dest_repo.join("attachments"),
+    }
+}
+
+fn plain_file_name(n: &str) -> bool {
+    !n.is_empty() && n != "." && n != ".." && !n.contains(['/', '\\', '\0', ':'])
+}
+
+// -------------------------------------------------------------------- API
+
+impl Store {
+    /// Directory holding the attachment blobs (see the module docs).
+    pub fn attachments_dir(&self) -> PathBuf {
+        attachments_dir_for(&self.path)
+    }
+
+    /// Store `bytes`; identical content is stored once. `original_name` gives
+    /// the extension (and is kept for display); `mime` overrides the guess from
+    /// the extension. Does not add a reference.
+    pub fn add_attachment_bytes(
+        &mut self,
+        bytes: &[u8],
+        original_name: Option<&str>,
+        mime: Option<&str>,
+    ) -> Result<AttachmentInfo> {
+        let dir = self.attachments_dir();
+        let st = stage(&dir, bytes)?;
+        self.finish_add(&dir, st, original_name, mime)
+    }
+
+    /// Store the file at `path`, streaming (the file is never read whole into
+    /// memory). The original name is the file's name.
+    pub fn add_attachment_file(&mut self, path: &Path) -> Result<AttachmentInfo> {
+        let dir = self.attachments_dir();
+        let f = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let st = stage(&dir, f)?;
+        let name = path.file_name().and_then(|n| n.to_str()).map(str::to_string);
+        self.finish_add(&dir, st, name.as_deref(), None)
+    }
+
+    fn finish_add(&mut self, dir: &Path, st: Staged, name: Option<&str>, mime: Option<&str>) -> Result<AttachmentInfo> {
+        commit_staged(dir, &st)?;
+        let actor = self.actor.clone();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (info, _) = register(&tx, &actor, &st.hash, st.size, name, mime, now_ms())?;
+        tx.commit()?;
+        Ok(info)
+    }
+
+    pub fn attachment_info(&self, hash: &str) -> Result<Option<AttachmentInfo>> {
+        Ok(self
+            .conn
+            .prepare_cached(&format!("SELECT {INFO_COLS} FROM attachments WHERE hash = ?1"))?
+            .query_row([hash], row_to_info)
+            .optional()?)
+    }
+
+    /// All attachments, oldest first.
+    pub fn list_attachments(&self) -> Result<Vec<AttachmentInfo>> {
+        let mut st = self
+            .conn
+            .prepare_cached(&format!("SELECT {INFO_COLS} FROM attachments ORDER BY created_at, hash"))?;
+        let v = st.query_map([], row_to_info)?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// Path of the blob, if the attachment is known and its file exists.
+    pub fn attachment_path(&self, hash: &str) -> Result<Option<PathBuf>> {
+        if !valid_hash(hash) || self.attachment_info(hash)?.is_none() {
+            return Ok(None);
+        }
+        let p = blob_path(&self.attachments_dir(), hash);
+        Ok(p.is_file().then_some(p))
+    }
+
+    /// Open the blob for reading.
+    pub fn open_attachment(&self, hash: &str) -> Result<File> {
+        let p = self.attachment_path(hash)?.ok_or_else(|| anyhow!("attachment {hash} not found"))?;
+        Ok(File::open(p)?)
+    }
+
+    /// The whole blob in memory (use [`Store::open_attachment`] for big files).
+    pub fn read_attachment(&self, hash: &str) -> Result<Vec<u8>> {
+        let mut v = Vec::new();
+        self.open_attachment(hash)?.read_to_end(&mut v)?;
+        Ok(v)
+    }
+
+    /// Record that `block_id` on `page_id` uses the attachment (no-op if it
+    /// already does). Errors if the attachment is unknown.
+    pub fn add_attachment_ref(&mut self, hash: &str, page_id: &str, block_id: &str) -> Result<()> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !tx.prepare_cached("SELECT 1 FROM attachments WHERE hash = ?1")?.exists([hash])? {
+            bail!("attachment {hash} is not in the store");
+        }
+        tx.prepare_cached(
+            "INSERT OR IGNORE INTO attachment_refs(hash, page_id, block_id, created_at) VALUES (?1,?2,?3,?4)",
+        )?
+        .execute(params![hash, page_id, block_id, now_ms()])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove one reference. Returns false if it did not exist. The blob stays
+    /// until [`Store::gc_attachments`] finds it unreferenced and old enough.
+    pub fn remove_attachment_ref(&mut self, hash: &str, page_id: &str, block_id: &str) -> Result<bool> {
+        let n = self.conn.execute(
+            "DELETE FROM attachment_refs WHERE hash = ?1 AND page_id = ?2 AND block_id = ?3",
+            params![hash, page_id, block_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Remove every reference a block holds (e.g. when the block is deleted).
+    pub fn remove_block_attachment_refs(&mut self, page_id: &str, block_id: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM attachment_refs WHERE page_id = ?1 AND block_id = ?2",
+            params![page_id, block_id],
+        )?)
+    }
+
+    /// Everything that uses an attachment.
+    pub fn attachment_refs(&self, hash: &str) -> Result<Vec<AttachmentRef>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT hash, page_id, block_id FROM attachment_refs WHERE hash = ?1 ORDER BY page_id, block_id",
+        )?;
+        let v = st
+            .query_map([hash], |r| Ok(AttachmentRef { hash: r.get(0)?, page_id: r.get(1)?, block_id: r.get(2)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// The attachments used by a page (any of its blocks, or the page itself).
+    pub fn page_attachment_refs(&self, page_id: &str) -> Result<Vec<AttachmentRef>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT hash, page_id, block_id FROM attachment_refs WHERE page_id = ?1 ORDER BY block_id, hash",
+        )?;
+        let v = st
+            .query_map([page_id], |r| Ok(AttachmentRef { hash: r.get(0)?, page_id: r.get(1)?, block_id: r.get(2)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// [`Store::gc_attachments_at`] with the current time.
+    pub fn gc_attachments(&mut self, grace: Duration) -> Result<GcReport> {
+        self.gc_attachments_at(now_ms(), grace)
+    }
+
+    /// Delete attachments nothing references whose last add is older than
+    /// `grace` (rows in one transaction, then the files), and stray files / staging
+    /// leftovers older than `grace`. `now_ms` is the caller's clock.
+    pub fn gc_attachments_at(&mut self, now_ms: i64, grace: Duration) -> Result<GcReport> {
+        let cutoff = now_ms.saturating_sub(grace.as_millis().min(i64::MAX as u128) as i64);
+        let actor = self.actor.clone();
+        let dir = self.attachments_dir();
+        let mut rep = GcReport::default();
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let doomed: Vec<(String, i64)> = {
+            let mut st = tx.prepare(
+                "SELECT a.hash, a.size, a.touched_at FROM attachments a
+                 WHERE NOT EXISTS (SELECT 1 FROM attachment_refs r WHERE r.hash = a.hash)",
+            )?;
+            let mut v = Vec::new();
+            let mut q = st.query([])?;
+            while let Some(r) = q.next()? {
+                if r.get::<_, i64>(2)? <= cutoff {
+                    v.push((r.get::<_, String>(0)?, r.get::<_, i64>(1)?));
+                } else {
+                    rep.kept_in_grace += 1;
+                }
+            }
+            v
+        };
+        for (hash, size) in &doomed {
+            tx.prepare_cached("DELETE FROM attachment_v1_names WHERE hash = ?1")?.execute([hash])?;
+            tx.prepare_cached("DELETE FROM attachments WHERE hash = ?1")?.execute([hash])?;
+            rep.freed_bytes += (*size).max(0) as u64;
+        }
+        rep.removed = doomed.len();
+        if !doomed.is_empty() {
+            log_op(&tx, &actor, None, None, "attachment.gc", Some(&serde_json::json!({"removed": doomed.len()}).to_string()))?;
+        }
+        tx.commit()?;
+        for (hash, _) in &doomed {
+            let p = blob_path(&dir, hash);
+            let _ = fs::remove_file(&p);
+            for up in [p.parent(), p.parent().and_then(Path::parent)].into_iter().flatten() {
+                let _ = fs::remove_dir(up); // only succeeds when empty
+            }
+        }
+        // stray files: no row (crash between the rename and the commit) or staging leftovers
+        let mut files = Vec::new();
+        walk_files(&dir, &mut files);
+        for f in files {
+            let in_tmp = f.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == ".tmp"));
+            let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let stray = in_tmp || (valid_hash(name) && self.attachment_info(name)?.is_none());
+            if stray && mtime_ms(&f).is_some_and(|t| t <= cutoff) && fs::remove_file(&f).is_ok() {
+                rep.stray_files_removed += 1;
+            }
+        }
+        Ok(rep)
+    }
+
+    /// Re-hash every blob and compare with its row; also lists stray files.
+    pub fn verify_attachments(&self) -> Result<VerifyReport> {
+        let dir = self.attachments_dir();
+        let mut rep = VerifyReport::default();
+        for a in self.list_attachments()? {
+            rep.checked += 1;
+            let p = blob_path(&dir, &a.hash);
+            if !p.is_file() {
+                rep.missing.push(a.hash);
+                continue;
+            }
+            match hash_file(&p) {
+                Ok((h, size)) => {
+                    rep.bytes_hashed += size;
+                    if h != a.hash || size != a.size {
+                        rep.corrupt.push(a.hash);
+                    }
+                }
+                Err(_) => rep.corrupt.push(a.hash),
+            }
+        }
+        let mut files = Vec::new();
+        walk_files(&dir, &mut files);
+        for f in files {
+            let in_tmp = f.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == ".tmp"));
+            let name = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if in_tmp || !valid_hash(name) || self.attachment_info(name)?.is_none() {
+                rep.stray_files.push(f);
+            }
+        }
+        Ok(rep)
+    }
+
+    // ------------------------------------------------------------- v1 vaults
+
+    /// Import the attachments of a v1 vault (see the module docs): every file
+    /// is stored by content, its v1 name remembered, and a reference added for
+    /// each block whose text is `attachments/<name>`. Safe to run again.
+    /// `import_v1` calls this after its own commit; failures there do not
+    /// undo the page import (the summary is kept in kv `v1_attachment_import`).
+    pub fn import_v1_attachments(&mut self, repo: &Path) -> Result<V1AttachmentReport> {
+        let dir = self.attachments_dir();
+        let actor = self.actor.clone();
+        let mut rep = V1AttachmentReport::default();
+        // 1. stage every file (hash + copy happen outside the transaction)
+        let mut staged: Vec<(String, Staged, String)> = Vec::new(); // (v1 name, staged, file name)
+        for src_dir in v1_source_dirs(repo) {
+            let Ok(rd) = fs::read_dir(&src_dir) else { continue };
+            let mut entries: Vec<_> = rd.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                if !e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                    continue;
+                }
+                let fname = e.file_name().to_string_lossy().into_owned();
+                if !plain_file_name(&fname) {
+                    continue;
+                }
+                rep.files += 1;
+                match File::open(e.path()).map_err(anyhow::Error::from).and_then(|f| stage(&dir, f)) {
+                    Ok(st) => staged.push((format!("attachments/{fname}"), st, fname)),
+                    Err(_) => rep.failed += 1,
+                }
+            }
+        }
+        // 2. move blobs into place, then rows + names + refs in one transaction
+        let mut fresh: Vec<bool> = Vec::new();
+        for (_, st, _) in &staged {
+            fresh.push(commit_staged(&dir, st)?);
+        }
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_ms();
+        let mut by_path: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for ((v1path, st, fname), new_blob) in staged.iter().zip(&fresh) {
+            let (_, row_new) = register(&tx, &actor, &st.hash, st.size, Some(fname), None, now)?;
+            if *new_blob || row_new {
+                rep.new_blobs += 1;
+            }
+            rep.bytes += st.size;
+            tx.prepare_cached("INSERT OR REPLACE INTO attachment_v1_names(path, hash) VALUES (?1, ?2)")?
+                .execute(params![v1path, st.hash])?;
+            by_path.insert(v1path.clone(), st.hash.clone());
+        }
+        let mut referenced: std::collections::HashSet<String> = std::collections::HashSet::new();
+        {
+            let mut st = tx.prepare("SELECT page_id, id, text FROM blocks WHERE text LIKE 'attachments/%'")?;
+            let mut ins = tx.prepare_cached(
+                "INSERT OR IGNORE INTO attachment_refs(hash, page_id, block_id, created_at) VALUES (?1,?2,?3,?4)",
+            )?;
+            let mut q = st.query([])?;
+            while let Some(r) = q.next()? {
+                let (page, id, text): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+                match by_path.get(text.trim()) {
+                    Some(h) => {
+                        rep.refs_added += ins.execute(params![h, page, id, now])?;
+                        referenced.insert(h.clone());
+                    }
+                    None => rep.missing_files += 1,
+                }
+            }
+        }
+        for (_, st, _) in &staged {
+            if !referenced.contains(&st.hash) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO attachment_refs(hash, page_id, block_id, created_at) VALUES (?1,'','',?2)",
+                    params![st.hash, now],
+                )?;
+                rep.unreferenced_files += 1;
+            }
+        }
+        if rep.files > 0 {
+            log_op(
+                &tx,
+                &actor,
+                None,
+                None,
+                "vault.import_attachments",
+                Some(&serde_json::json!({"files": rep.files, "new_blobs": rep.new_blobs, "refs": rep.refs_added}).to_string()),
+            )?;
+        }
+        tx.commit()?;
+        Ok(rep)
+    }
+
+    /// Write the attachments back as v1 files (see [`v1_dest_dir`]): every
+    /// remembered v1 name, plus `attachments/<hash><ext>` for every other
+    /// attachment that has a block/page reference. Returns the number of files
+    /// written. Fails if a referenced blob is missing.
+    pub(crate) fn export_v1_attachments(&self, dest_repo: &Path) -> Result<usize> {
+        let mut names: Vec<(String, String)> = Vec::new(); // (file name, hash)
+        {
+            let mut st = self.conn.prepare("SELECT path, hash FROM attachment_v1_names ORDER BY path")?;
+            let mut q = st.query([])?;
+            while let Some(r) = q.next()? {
+                let p: String = r.get(0)?;
+                if let Some(n) = p.strip_prefix("attachments/") {
+                    if plain_file_name(n) {
+                        names.push((n.to_string(), r.get(1)?));
+                    }
+                }
+            }
+            let mut st = self.conn.prepare(
+                "SELECT hash, ext FROM attachments a
+                 WHERE NOT EXISTS (SELECT 1 FROM attachment_v1_names n WHERE n.hash = a.hash)
+                   AND EXISTS (SELECT 1 FROM attachment_refs r WHERE r.hash = a.hash AND r.page_id <> '')",
+            )?;
+            let mut q = st.query([])?;
+            while let Some(r) = q.next()? {
+                let (h, ext): (String, String) = (r.get(0)?, r.get(1)?);
+                names.push((format!("{h}{ext}"), h));
+            }
+        }
+        if names.is_empty() {
+            return Ok(0);
+        }
+        let dest = v1_dest_dir(dest_repo);
+        fs::create_dir_all(&dest)?;
+        let dir = self.attachments_dir();
+        let (mut written, mut missing) = (0usize, 0usize);
+        for (name, hash) in names {
+            let src = blob_path(&dir, &hash);
+            if !src.is_file() {
+                missing += 1;
+                continue;
+            }
+            fs::copy(&src, dest.join(&name)).with_context(|| format!("writing attachment {name}"))?;
+            written += 1;
+        }
+        if missing > 0 {
+            bail!("{missing} attachment file(s) are missing from {} (run verify_attachments)", dir.display());
+        }
+        Ok(written)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::StoreOptions;
+
+    fn store(dir: &tempfile::TempDir) -> Store {
+        Store::create(dir.path().join("nb.folio"), StoreOptions::default()).unwrap()
+    }
+
+    #[test]
+    fn hash_path_helpers() {
+        let h = "a".repeat(64);
+        assert_eq!(attachment_hash_from_path(&format!("attachments/{h}.png")), Some(h.clone()));
+        assert_eq!(attachment_hash_from_path(&format!("attachments/{h}")), Some(h));
+        assert_eq!(attachment_hash_from_path("attachments/uuid.png"), None);
+        assert_eq!(attachment_hash_from_path("other/x"), None);
+        assert_eq!(clean_ext("Photo.PNG"), ".png");
+        assert_eq!(clean_ext("noext"), "");
+        assert_eq!(clean_ext("x.we ird"), "");
+    }
+
+    #[test]
+    fn known_sha256() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = store(&dir);
+        let a = s.add_attachment_bytes(b"abc", Some("a.TXT"), None).unwrap();
+        assert_eq!(a.hash, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!((a.size, a.ext.as_str(), a.mime.as_str()), (3, ".txt", "text/plain"));
+        let e = s.add_attachment_bytes(b"", None, None).unwrap();
+        assert_eq!(e.hash, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(s.read_attachment(&e.hash).unwrap(), b"");
+    }
+}

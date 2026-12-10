@@ -135,9 +135,68 @@ CREATE TRIGGER pages_id_nonempty_u BEFORE UPDATE OF id ON pages WHEN new.id = ''
 END;
 ";
 
+/// Version 3: content-addressed attachments. The bytes live outside the
+/// database (`<notebook>.attachments/ab/cd/<sha256>`, see `attachments.rs`);
+/// these tables record what is stored and who uses it.
+const ATTACHMENTS: &str = "
+CREATE TABLE attachments (
+  hash          TEXT PRIMARY KEY,            -- lowercase hex SHA-256 of the content
+  size          INTEGER NOT NULL,
+  mime          TEXT NOT NULL,
+  ext           TEXT NOT NULL DEFAULT '',    -- '.png' (lowercase, sanitised) or ''
+  original_name TEXT,                        -- file name of the first add
+  created_at    INTEGER NOT NULL,            -- unix ms
+  touched_at    INTEGER NOT NULL             -- unix ms, bumped by every add (GC grace period)
+) WITHOUT ROWID;
+-- Who uses an attachment. page_id = '' is a vault-level pin (v1 files nothing referenced);
+-- block_id = '' is a page-level use.
+CREATE TABLE attachment_refs (
+  hash       TEXT NOT NULL REFERENCES attachments(hash),
+  page_id    TEXT NOT NULL,
+  block_id   TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (hash, page_id, block_id)
+) WITHOUT ROWID;
+CREATE INDEX attachment_refs_block ON attachment_refs(page_id, block_id);
+-- Names the attachment had in an imported v1 vault ('attachments/<name>'), so
+-- export writes the files back under the names the blocks refer to.
+CREATE TABLE attachment_v1_names (
+  path TEXT PRIMARY KEY,
+  hash TEXT NOT NULL REFERENCES attachments(hash)
+) WITHOUT ROWID;
+CREATE INDEX attachment_v1_names_hash ON attachment_v1_names(hash);
+";
+
+/// Version 4: page version history (see `history.rs`). A snapshot is a row with
+/// the page meta and a manifest (concatenated 32-byte hashes of content-defined
+/// chunks of the page's blocks); chunks are stored once, keyed by hash.
+const HISTORY: &str = "
+CREATE TABLE history_chunks (
+  hash     BLOB PRIMARY KEY,                 -- SHA-256 of `data`
+  n_blocks INTEGER NOT NULL,
+  data     BLOB NOT NULL                     -- canonical block JSON lines
+) WITHOUT ROWID;
+CREATE TABLE snapshots (
+  id           INTEGER PRIMARY KEY,
+  page_id      TEXT NOT NULL,                -- no FK: purge_trash and delete paths remove a page's snapshots explicitly
+  created_at   INTEGER NOT NULL,             -- unix ms
+  reason       TEXT NOT NULL,                -- manual | auto | before_restore
+  label        TEXT,
+  pinned       INTEGER NOT NULL DEFAULT 0,   -- retention never deletes pinned snapshots
+  n_blocks     INTEGER NOT NULL,
+  meta         TEXT NOT NULL,                -- JSON: title, emoji, parentId, extra
+  manifest     BLOB NOT NULL,                -- n_chunks * 32 bytes
+  content_hash BLOB NOT NULL,                -- SHA-256(manifest || meta)
+  op_mark      INTEGER NOT NULL DEFAULT 0    -- highest ops.id of the page when taken
+);
+CREATE INDEX snapshots_page ON snapshots(page_id, created_at);
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
+    Migration { name: "attachments", sql: ATTACHMENTS },
+    Migration { name: "page_history", sql: HISTORY },
 ];
 
 pub fn latest_version() -> i64 {
@@ -185,16 +244,13 @@ mod tests {
         let v: i64 = conn.query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0)).unwrap();
         assert_eq!(v, latest_version());
 
-        let extra = [
-            MIGRATIONS[0],
-            MIGRATIONS[1],
-            Migration { name: "add_flag", sql: "ALTER TABLE pages ADD COLUMN flag INTEGER DEFAULT 0;" },
-        ];
+        let mut extra = MIGRATIONS.to_vec();
+        extra.push(Migration { name: "add_flag", sql: "ALTER TABLE pages ADD COLUMN flag INTEGER DEFAULT 0;" });
         migrate_with(&mut conn, &extra).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM schema_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 3);
+        assert_eq!(n, extra.len() as i64);
         conn.execute("UPDATE pages SET flag = 1", []).unwrap(); // column exists
-        // a build that only knows v1 must refuse this file
+        // a build that does not know the extra migration must refuse this file
         assert!(migrate(&mut conn).is_err());
     }
 
@@ -202,17 +258,14 @@ mod tests {
     fn failed_migration_rolls_back() {
         let mut conn = Connection::open_in_memory().unwrap();
         migrate(&mut conn).unwrap();
-        let bad = [
-            MIGRATIONS[0],
-            MIGRATIONS[1],
-            Migration { name: "bad", sql: "CREATE TABLE t(x); SELECT nonsense_fn();" },
-        ];
+        let mut bad = MIGRATIONS.to_vec();
+        bad.push(Migration { name: "bad", sql: "CREATE TABLE t(x); SELECT nonsense_fn();" });
         assert!(migrate_with(&mut conn, &bad).is_err());
         let has_t: i64 = conn
             .query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='t'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(has_t, 0);
         let v: i64 = conn.query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, latest_version());
     }
 }

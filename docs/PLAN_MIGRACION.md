@@ -174,6 +174,12 @@ No se reabren. Si algo cambia, se anota aquí con fecha.
 
 **Referencias visuales del autor.** La interfaz actual del prototipo es provisional, solo para desarrollo. La dirección de diseño objetivo está en tres maquetas en la carpeta superior del repositorio (`E:/Repositories/Folio/`): `Folio 2.0_ productividad en modo oscuro.png`, `Folio 2.0_ productividad en armonía salvaje.png` y `Panel Folio 2.0 en modo oscuro.png` (más tres `.jpg` con capturas de otras apps que el autor toma como referencia: una nota diaria con calendario lateral, tipos de objeto en la barra lateral y encabezados de sección con fondo de color; un documento con tipografía serif, portada y panel de estilo por documento; y una barra lateral densa con menús flotantes limpios). Rasgos comunes: fondo casi negro, acento verde musgo/oliva, logotipo de hoja, tarjetas con radios amplios y bordes muy tenues, serif en títulos grandes y sans en el resto, cabecera de página con imagen de portada e icono, propiedades de página (estado, última edición, etiquetas), barra lateral con navegación fija (Inicio, Notas, Tareas, Calendario, Reuniones, Quill) y árbol de Espacios, panel derecho de Quill, pestañas y barra de formato sobre el editor, y una pantalla de Inicio con resumen del día, tareas, notas recientes, calendario y captura rápida.
 
+**Estado (2026-12-10).** Mockup de la interfaz validado por el autor (`crates/ui/mockup/Main.dc.html`). Crate `folio-ui` creado: tokens para oscuro y claro con acento configurable, 115 iconos de Lucide, y cinco módulos de componentes (primitivos, navegación, superficies, paneles y capas, datos y multimedia) con galería. En curso: unificación, ventana completa de ejemplo y sistema de movimiento.
+
+**Requisito del autor: las animaciones son importantes.** No son un pulido final: cada componente y pantalla se entrega con su movimiento (entrada y salida, cambios de estado, selección), con duraciones y curvas definidas en los tokens y respetando la preferencia de reducir movimiento.
+
+**Sitio fijo en la ventana para lo que está siempre en marcha:** reproductor (pie de la barra lateral), reunión en curso (barra de pestañas), presencia y compartir, cuenta y tinta, sincronización y avisos (barra de estado), integraciones (pestaña «Apps» del panel derecho).
+
 ### Fase 3. Estructura de la app
 
 **Objetivo.** El esqueleto de la aplicación alrededor del editor.

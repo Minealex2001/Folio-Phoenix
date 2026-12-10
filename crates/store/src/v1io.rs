@@ -210,6 +210,16 @@ impl Store {
         tx.execute_batch(FTS_TRIGGERS)?;
         log_op(&tx, &actor, None, None, "vault.import", Some(&serde_json::json!({"pages": metas.len(), "blocks": blocks_total, "ids_replaced": n_empty + n_dup_page + n_dup_other}).to_string()))?;
         tx.commit()?;
+        // v1 attachments (`<vault>/attachments`): best effort, the pages are already committed.
+        // The summary (or the error) is kept in kv `v1_attachment_import`; the call can be repeated.
+        let summary = match self.import_v1_attachments(repo) {
+            Ok(r) if r.files == 0 && r.missing_files == 0 => None,
+            Ok(r) => Some(format!("{r:?}")),
+            Err(e) => Some(format!("error: {e:#}")),
+        };
+        if let Some(sm) = summary {
+            let _ = self.kv_set("v1_attachment_import", sm.as_bytes());
+        }
         Ok(ImportReport {
             pages: metas.len(),
             blocks: blocks_total,
@@ -315,6 +325,7 @@ impl Store {
                 fs::write(dir.join("blocks.jsonl"), out)?;
             }
         }
+        self.export_v1_attachments(dest_repo)?;
         Ok(ExportReport { pages: metas.len(), blocks: blocks_total, elapsed: t0.elapsed() })
     }
 }

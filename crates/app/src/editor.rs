@@ -535,11 +535,28 @@ impl TextEditor {
         cx.emit(EditorEvent::Indent { outdent: true });
     }
 
-    fn toggle(&mut self, marker: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Toggle an inline marker (**, *, `  `, ~~) around the selection (the toolbar and the shortcuts).
+    pub fn toggle(&mut self, marker: &str, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.selected_range.clone();
         let (new_text, sel) = markup::toggle_marker(&self.content, before.clone(), marker);
         self.content = new_text;
         self.selected_range = sel;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.changed(before, false, true, window, cx);
+    }
+
+    /// Turn the selection into a Markdown link [text](https://) and select the address
+    /// (an empty selection inserts a placeholder text).
+    pub fn insert_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.selected_range.clone();
+        let label = if before.is_empty() { "texto".to_string() } else { self.content[before.clone()].to_string() };
+        let url = "https://";
+        let head = format!("[{label}](");
+        let url_start = before.start + head.len();
+        let new_text = format!("{}{head}{url}){}", &self.content[..before.start], &self.content[before.end..]);
+        self.content = new_text;
+        self.selected_range = url_start..url_start + url.len();
         self.selection_reversed = false;
         self.marked_range = None;
         self.changed(before, false, true, window, cx);

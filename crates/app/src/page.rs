@@ -20,6 +20,10 @@ use gpui::{
     div, fill, list, point, prelude::*, px, size, Bounds,
 };
 
+use folio_ui::prelude::Breadcrumb;
+use folio_ui::surfaces::EmptyState;
+use folio_ui::{IconName, Tokens};
+
 use crate::blocks::{RowCtx, render_block};
 use crate::doc::{Doc, Edited};
 use crate::editor::{EditorEvent, Nav, TextEditor};
@@ -69,6 +73,93 @@ pub enum PageEvent {
     TitleChanged { page_id: String, title: String },
     /// `--bench-open`: the first frame of a page was painted and reported.
     BenchFrame,
+    /// A breadcrumb ancestor was clicked.
+    OpenPage { page_id: String },
+}
+
+/// Inline formatting the toolbar can apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Bold,
+    Italic,
+    Code,
+    Link,
+}
+
+/// Block types offered by the toolbar's select.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockChoice {
+    Text,
+    H1,
+    H2,
+    H3,
+    Bullet,
+    Numbered,
+    Todo,
+    Quote,
+}
+
+impl BlockChoice {
+    pub fn kind(self) -> Kind {
+        match self {
+            BlockChoice::Text => Kind::Paragraph,
+            BlockChoice::H1 => Kind::H1,
+            BlockChoice::H2 => Kind::H2,
+            BlockChoice::H3 => Kind::H3,
+            BlockChoice::Bullet => Kind::Bullet,
+            BlockChoice::Numbered => Kind::Numbered(1),
+            BlockChoice::Todo => Kind::Todo,
+            BlockChoice::Quote => Kind::Quote,
+        }
+    }
+
+    /// The label the select shows for a block kind.
+    pub fn label_of(kind: &Kind) -> &'static str {
+        match kind {
+            Kind::H1 => "Título 1",
+            Kind::H2 => "Título 2",
+            Kind::H3 => "Título 3",
+            Kind::Bullet => "Lista",
+            Kind::Numbered(_) => "Lista numerada",
+            Kind::Todo => "Tarea",
+            Kind::Quote => "Cita",
+            Kind::Callout { .. } => "Aviso",
+            Kind::Toggle => "Desplegable",
+            _ => "Texto",
+        }
+    }
+}
+
+/// One heading of the page, for the outline panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutlineEntry {
+    pub block_ix: usize,
+    pub block_id: String,
+    /// 1..=3
+    pub level: u8,
+    pub title: String,
+}
+
+/// The headings of a page, in order.
+pub fn outline_of(blocks: &[DocBlock]) -> Vec<OutlineEntry> {
+    blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(block_ix, b)| {
+            let level = match b.kind {
+                Kind::H1 => 1,
+                Kind::H2 => 2,
+                Kind::H3 => 3,
+                _ => return None,
+            };
+            Some(OutlineEntry { block_ix, block_id: b.id.clone(), level, title: b.display().trim().to_string() })
+        })
+        .collect()
+}
+
+/// Words in the page's text blocks (code, dividers and unknown blocks do not count).
+pub fn word_count(blocks: &[DocBlock]) -> usize {
+    blocks.iter().filter(|b| b.kind.is_text()).map(|b| b.source.split_whitespace().count()).sum()
 }
 
 /// What the list row that holds the editor is (see `PageView::mark_focus_row`).
@@ -119,6 +210,16 @@ pub struct PageView {
     scroll_drag: Option<Pixels>,
     /// The glyph warm-up has been painted (see `glyph_warmup`).
     warmed: bool,
+    /// Word count and outline: computed lazily once the content has been still (never per frame).
+    words: usize,
+    outline: Vec<OutlineEntry>,
+    stats_ready: bool,
+    stats_dirty: bool,
+    last_change: Instant,
+    /// Ancestors of the page for the breadcrumb, root first.
+    crumbs: Vec<(String, SharedString)>,
+    /// Scroll position to restore once the blocks are in (tab switch).
+    restore_scroll: Option<(usize, f32)>,
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
@@ -235,6 +336,13 @@ impl PageView {
         let list_state = ListState::new(0, ListAlignment::Top, px(800.));
         let sb = Rc::new(Sb::default());
         let heights = Rc::new(RefCell::new(HeightModel::new(cx.global::<Theme>().metrics())));
+        // A new look (title font, appearance): row heights must be re-guessed and re-measured.
+        cx.observe_global::<Tokens>(|this, cx| {
+            this.rows_dirty = true;
+            this.list_state.remeasure();
+            cx.notify();
+        })
+        .detach();
         let sb_scroll = sb.clone();
         list_state.set_scroll_handler(move |_, _, _| {
             sb_scroll.cause.set(sb_scroll.cause.get() | CAUSE_WHEEL);
@@ -265,6 +373,13 @@ impl PageView {
             pending_title_edit: false,
             scroll_drag: None,
             warmed: false,
+            words: 0,
+            outline: Vec::new(),
+            stats_ready: false,
+            stats_dirty: false,
+            last_change: Instant::now(),
+            crumbs: Vec::new(),
+            restore_scroll: None,
         }
     }
 
@@ -307,6 +422,8 @@ impl PageView {
     }
 
     fn content_changed(&mut self, cx: &mut Context<Self>) {
+        self.stats_dirty = true;
+        self.last_change = Instant::now();
         self.send_changes();
         cx.emit(PageEvent::Changed);
         cx.notify();
@@ -338,6 +455,11 @@ impl PageView {
         self.editing = None;
         self.editing_title = false;
         self.focus_row = None;
+        self.words = 0;
+        self.outline.clear();
+        self.stats_ready = false;
+        self.stats_dirty = false;
+        self.crumbs.clear();
         cx.emit(PageEvent::Changed);
         cx.notify();
     }
@@ -410,11 +532,141 @@ impl PageView {
             first_frame: None,
         });
         self.pending_first_frame = Some(Instant::now());
+        self.stats_dirty = true;
+        self.stats_ready = false;
+        self.last_change = Instant::now();
         if let Some(id) = self.scroll_to_block.take() {
+            self.restore_scroll = None;
             self.scroll_to_block_id(&id);
+        } else if let Some((item_ix, off)) = self.restore_scroll.take() {
+            let n = self.visible.len() + HEADER_ROWS + FOOTER_ROWS;
+            self.list_state.scroll_to(ListOffset { item_ix: item_ix.min(n.saturating_sub(1)), offset_in_item: px(off) });
         }
         cx.emit(PageEvent::Changed);
         cx.notify();
+    }
+
+    // -- chrome support: toolbar, outline, status, tabs ------------------------------------
+
+    /// Ancestors of the page for the breadcrumb (root first).
+    pub fn set_crumbs(&mut self, crumbs: Vec<(String, SharedString)>, cx: &mut Context<Self>) {
+        if self.crumbs != crumbs {
+            self.crumbs = crumbs;
+            cx.notify();
+        }
+    }
+
+    /// Where the page is scrolled to (row and offset inside it), for the tab to remember.
+    pub fn scroll_state(&self) -> Option<(usize, f32)> {
+        if !matches!(self.state, PageState::Ready) {
+            return None;
+        }
+        let top = self.list_state.logical_scroll_top();
+        Some((top.item_ix, f32::from(top.offset_in_item)))
+    }
+
+    /// Scroll to this position once the next blocks are in.
+    pub fn set_scroll_restore(&mut self, pos: Option<(usize, f32)>) {
+        self.restore_scroll = pos;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.can_edit_blocks() && self.doc.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.can_edit_blocks() && self.doc.history.can_redo()
+    }
+
+    pub fn run_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.undo(&Undo, window, cx);
+    }
+
+    pub fn run_redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.redo(&Redo, window, cx);
+    }
+
+    /// The block being edited (a block, not the title): its uid and kind.
+    pub fn editing_block(&self) -> Option<(u64, Kind)> {
+        if self.editing_title {
+            return None;
+        }
+        let ix = self.editing_ix()?;
+        Some((self.doc.blocks[ix].uid, self.doc.blocks[ix].kind.clone()))
+    }
+
+    /// Apply inline formatting to the edited block's selection.
+    pub fn format(&mut self, what: Format, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing_block().is_none() {
+            return;
+        }
+        let Some(editor) = self.editor.as_ref().map(|(e, _)| e.clone()) else { return };
+        editor.update(cx, |e, cx| match what {
+            Format::Bold => e.toggle("**", window, cx),
+            Format::Italic => e.toggle("*", window, cx),
+            Format::Code => e.toggle("`", window, cx),
+            Format::Link => e.insert_link(window, cx),
+        });
+    }
+
+    /// Change the type of block `uid` (the toolbar's select and list buttons).
+    pub fn set_block_kind(&mut self, uid: u64, choice: BlockChoice, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let kind = choice.kind();
+        let b = &self.doc.blocks[ix];
+        if !b.kind.is_text() || b.kind.same_family(&kind) {
+            return;
+        }
+        let sel = match self.editor_state(cx) {
+            Some((_, sel)) if self.editing == Some(uid) => sel,
+            _ => b.source.len()..b.source.len(),
+        };
+        let caret = Caret { uid, sel };
+        self.structural(window, cx, |doc, now| doc.convert(ix, kind, false, None, caret.clone(), caret, now));
+    }
+
+    pub fn words(&self) -> Option<usize> {
+        self.stats_ready.then_some(self.words)
+    }
+
+    pub fn outline(&self) -> &[OutlineEntry] {
+        &self.outline
+    }
+
+    /// Recompute the word count and outline once the content has been still for a moment.
+    /// Returns whether anything shown by the chrome changed.
+    pub fn refresh_stats(&mut self) -> bool {
+        if !self.stats_dirty
+            || !matches!(self.state, PageState::Ready)
+            || self.last_change.elapsed() < Duration::from_millis(250)
+        {
+            return false;
+        }
+        self.stats_dirty = false;
+        let words = word_count(&self.doc.blocks);
+        let outline = outline_of(&self.doc.blocks);
+        let changed = !self.stats_ready || words != self.words || outline != self.outline;
+        self.words = words;
+        self.outline = outline;
+        self.stats_ready = true;
+        changed
+    }
+
+    /// Index in `outline()` of the heading the top of the page is under.
+    pub fn current_heading(&self) -> Option<usize> {
+        if !matches!(self.state, PageState::Ready) {
+            return None;
+        }
+        let top = self.list_state.logical_scroll_top().item_ix;
+        let mut current = None;
+        for (i, h) in self.outline.iter().enumerate() {
+            match self.row_for_block(h.block_ix) {
+                Some(row) if row <= top + 1 => current = Some(i),
+                Some(_) => break,
+                None => {}
+            }
+        }
+        current
     }
 
     /// Ask for `block_id` to be scrolled to once the page is loaded.
@@ -487,6 +739,12 @@ impl PageView {
         let lh = m.body_line_height;
         let gap2 = m.block_gap * 2.;
         let text = |lead: f32, chrome: f32, font: f32, line: f32| Shape::Text { lead, chrome: chrome + gap2, font, line };
+        {
+            let mut h = self.heights.borrow_mut();
+            if h.metrics() != &m {
+                h.set_metrics(m.clone());
+            }
+        }
         let mut rows = Vec::with_capacity(self.visible.len() + 2);
         rows.push(RowInfo {
             uid: HEADER_UID,
@@ -503,11 +761,11 @@ impl PageView {
             };
             let shape = match &b.kind {
                 Kind::Paragraph => text(0., 0., body, lh),
-                Kind::H1 => h(0, 22.),
-                Kind::H2 => h(1, 16.),
-                Kind::H3 => h(2, 10.),
+                Kind::H1 => h(0, m.heading_top[0]),
+                Kind::H2 => h(1, m.heading_top[1]),
+                Kind::H3 => h(2, m.heading_top[2]),
                 Kind::Bullet | Kind::Numbered(_) => text(28., 0., body, lh),
-                Kind::Todo => text(26., 0., body, lh),
+                Kind::Todo => text(m.todo_lead, 0., body, lh),
                 Kind::Quote => text(18., 0., body, lh),
                 Kind::Callout { .. } => text(66., 8. + 24. + 2., body, lh),
                 Kind::Toggle => text(24., 0., body, lh),
@@ -719,6 +977,8 @@ impl PageView {
         if reveal {
             self.sb.cause.set(self.sb.cause.get() | CAUSE_REVEAL);
         }
+        // The toolbar shows the type of the edited block.
+        cx.emit(PageEvent::Changed);
         cx.notify();
     }
 
@@ -864,6 +1124,7 @@ impl PageView {
         if let Some(window) = window {
             window.focus(&self.focus_handle, cx);
         }
+        cx.emit(PageEvent::Changed);
         cx.notify();
     }
 
@@ -1265,7 +1526,7 @@ impl PageView {
                 footer = footer
                     .pt(px(8.))
                     .text_color(theme.text_faint)
-                    .child("Click anywhere to start writing");
+                    .child("Haz clic en cualquier punto para empezar a escribir");
             }
             footer.into_any_element()
         };
@@ -1309,11 +1570,10 @@ impl PageView {
             .child(line(&theme.sans, FontWeight::NORMAL, false, theme.body_size))
             .child(line(&theme.sans, FontWeight::BOLD, false, theme.body_size))
             .child(line(&theme.sans, FontWeight::NORMAL, true, theme.body_size))
-            .child(line(&theme.sans, FontWeight::NORMAL, false, theme.body_size * 0.95))
-            .child(line(&theme.serif, FontWeight::SEMIBOLD, false, theme.title_size))
-            .child(line(&theme.serif, FontWeight::SEMIBOLD, false, theme.h1_size))
-            .child(line(&theme.serif, FontWeight::SEMIBOLD, false, theme.h2_size))
-            .child(line(&theme.serif, FontWeight::SEMIBOLD, false, theme.h3_size))
+            .child(line(&theme.heading, FontWeight::SEMIBOLD, false, theme.title_size))
+            .child(line(&theme.heading, FontWeight::SEMIBOLD, false, theme.h1_size))
+            .child(line(&theme.heading, FontWeight::SEMIBOLD, false, theme.h2_size))
+            .child(line(&theme.heading, FontWeight::SEMIBOLD, false, theme.h3_size))
             .child(line(&theme.mono, FontWeight::NORMAL, false, theme.code_size))
             .into_any_element()
     }
@@ -1321,10 +1581,11 @@ impl PageView {
     fn render_header(&self, theme: &Theme, weak: &WeakEntity<Self>) -> AnyElement {
         let title_box = div()
             .id("page-title")
-            .font_family(theme.serif.clone())
+            .font_family(theme.heading.clone())
             .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.text_strong)
             .text_size(theme.title_size)
-            .line_height(theme.title_size * 1.2);
+            .line_height(theme.title_size * theme.title_line_height);
         let title_box = match self.editor.as_ref().filter(|_| self.editing_title) {
             Some((editor, _)) => title_box.child(editor.clone()),
             None => {
@@ -1337,17 +1598,29 @@ impl PageView {
                         cx.stop_propagation();
                         weak.update(cx, |p, cx| p.start_editing_title(window, cx)).ok();
                     })
-                    .child(if empty { SharedString::from("Untitled") } else { self.title.clone() })
+                    .child(if empty { SharedString::from("Sin título") } else { self.title.clone() })
             }
         };
+        let title_text: SharedString = if self.title.is_empty() { "Sin título".into() } else { self.title.clone() };
+        let mut crumb = Breadcrumb::new("page-crumb");
+        for (id, label) in &self.crumbs {
+            let (weak, id) = (weak.clone(), id.clone());
+            let label: SharedString = if label.trim().is_empty() { "Sin título".into() } else { label.clone() };
+            crumb = crumb.link(label, move |_, _, cx| {
+                let id = id.clone();
+                weak.update(cx, |_, cx| cx.emit(PageEvent::OpenPage { page_id: id })).ok();
+            });
+        }
+        let crumb = crumb.segment(title_text);
         div()
-            .pt(px(64.))
-            .pb(px(20.))
+            .pt(theme.header_top)
+            .pb(theme.header_bottom)
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(theme.header_gap)
+            .child(div().h(theme.crumb_height).flex().items_center().overflow_hidden().child(crumb))
             .when_some(self.emoji.clone(), |d, emoji| {
-                d.child(div().text_size(px(44.)).line_height(px(56.)).child(emoji))
+                d.child(div().text_size(theme.emoji_size * 0.9).line_height(theme.emoji_size).child(emoji))
             })
             .child(title_box)
             .into_any_element()
@@ -1392,17 +1665,26 @@ impl Render for PageView {
                 .child(msg)
                 .into_any_element()
         };
+        let empty_state = |msg: SharedString| {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(EmptyState::new(IconName::FileText, msg))
+                .into_any_element()
+        };
         let body: AnyElement = match &self.state {
             PageState::Empty(msg) if !self.warmed => {
                 self.warmed = true;
                 div()
                     .size_full()
-                    .child(center_msg(msg.clone(), theme.text_faint))
+                    .child(empty_state(msg.clone()))
                     .child(Self::glyph_warmup(theme))
                     .into_any_element()
             }
-            PageState::Empty(msg) => center_msg(msg.clone(), theme.text_faint),
-            PageState::Loading => center_msg("Loading…".into(), theme.text_faint),
+            PageState::Empty(msg) => empty_state(msg.clone()),
+            PageState::Loading => center_msg("Cargando…".into(), theme.text_faint),
             PageState::Error(msg) => center_msg(msg.clone(), theme.error),
             PageState::Ready => {
                 let weak = cx.entity().downgrade();
@@ -1504,5 +1786,52 @@ impl Render for PageView {
             .min_h_0()
             .w_full()
             .child(body)
+    }
+}
+
+#[cfg(test)]
+mod outline_tests {
+    use super::*;
+    use crate::model::prepare_blocks;
+    use folio_core::Block;
+
+    fn blk(id: &str, kind: &str, text: &str) -> Block {
+        Block { id: id.into(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: Default::default() }
+    }
+
+    fn blocks() -> Vec<DocBlock> {
+        prepare_blocks(vec![
+            blk("a", "h1", "Intro"),
+            blk("b", "paragraph", "uno dos  tres"),
+            blk("c", "h2", "  **Detalle** "),
+            blk("d", "code", "let x = 1;"),
+            blk("e", "h3", ""),
+            blk("f", "todo", "hacer algo"),
+        ])
+    }
+
+    #[test]
+    fn outline_lists_headings_in_order_with_plain_titles() {
+        let o = outline_of(&blocks());
+        let got: Vec<_> = o.iter().map(|e| (e.block_ix, e.block_id.as_str(), e.level, e.title.as_str())).collect();
+        assert_eq!(got, [(0, "a", 1, "Intro"), (2, "c", 2, "Detalle"), (4, "e", 3, "")]);
+        assert!(outline_of(&[]).is_empty());
+    }
+
+    #[test]
+    fn word_count_counts_text_blocks_only() {
+        // "Intro" 1 + "uno dos  tres" 3 + "**Detalle**" 1 + "hacer algo" 2; code does not count
+        assert_eq!(word_count(&blocks()), 7);
+        assert_eq!(word_count(&[]), 0);
+    }
+
+    #[test]
+    fn block_choices_map_to_kinds_and_labels() {
+        for c in [BlockChoice::Text, BlockChoice::H1, BlockChoice::Bullet, BlockChoice::Todo, BlockChoice::Quote] {
+            assert_eq!(BlockChoice::label_of(&c.kind()).is_empty(), false);
+        }
+        assert_eq!(BlockChoice::label_of(&Kind::H2), "Título 2");
+        assert_eq!(BlockChoice::label_of(&Kind::Paragraph), "Texto");
+        assert_eq!(BlockChoice::label_of(&Kind::Numbered(3)), "Lista numerada");
     }
 }

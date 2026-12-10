@@ -1,0 +1,214 @@
+//! User preferences (appearance, accent, title font): a small JSON file in the
+//! app's data folder, applied to the design tokens at startup and on change.
+
+use std::path::{Path, PathBuf};
+
+use folio_ui::{Appearance, TitleFont, Tokens};
+use gpui::{App, Global, Hsla};
+use serde_json::{Value, json};
+
+pub const FILE_NAME: &str = "settings.json";
+
+/// Which look the user asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppearancePref {
+    /// Follow the operating system.
+    System,
+    Dark,
+    Light,
+}
+
+/// The four accents offered (each is a semantic hue of the tokens, so it reads well in both looks).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accent {
+    Green,
+    Amber,
+    Blue,
+    Violet,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 4] = [Accent::Green, Accent::Amber, Accent::Blue, Accent::Violet];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Accent::Green => "Lima",
+            Accent::Amber => "Ámbar",
+            Accent::Blue => "Azul",
+            Accent::Violet => "Violeta",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Accent::Green => "green",
+            Accent::Amber => "amber",
+            Accent::Blue => "blue",
+            Accent::Violet => "violet",
+        }
+    }
+
+    fn from_key(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.key() == s)
+    }
+
+    /// The colour in the given tokens (their hue for this appearance).
+    pub fn color(self, t: &Tokens) -> Hsla {
+        match self {
+            Accent::Green => t.success,
+            Accent::Amber => t.warning,
+            Accent::Blue => t.info,
+            Accent::Violet => t.violet,
+        }
+    }
+}
+
+/// The settings in force, reachable from window callbacks (the system look changing).
+pub struct PrefsGlobal(pub Settings);
+
+impl Global for PrefsGlobal {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    pub appearance: AppearancePref,
+    pub accent: Accent,
+    pub title_font: TitleFont,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { appearance: AppearancePref::System, accent: Accent::Green, title_font: TitleFont::Serif }
+    }
+}
+
+impl Settings {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "appearance": match self.appearance {
+                AppearancePref::System => "system",
+                AppearancePref::Dark => "dark",
+                AppearancePref::Light => "light",
+            },
+            "accent": self.accent.key(),
+            "titleFont": match self.title_font { TitleFont::Serif => "serif", TitleFont::Sans => "sans" },
+        })
+    }
+
+    /// Lenient: unknown or missing fields keep their defaults.
+    pub fn from_json(v: &Value) -> Self {
+        let mut s = Self::default();
+        match v.get("appearance").and_then(Value::as_str) {
+            Some("dark") => s.appearance = AppearancePref::Dark,
+            Some("light") => s.appearance = AppearancePref::Light,
+            _ => {}
+        }
+        if let Some(a) = v.get("accent").and_then(Value::as_str).and_then(Accent::from_key) {
+            s.accent = a;
+        }
+        if v.get("titleFont").and_then(Value::as_str) == Some("sans") {
+            s.title_font = TitleFont::Sans;
+        }
+        s
+    }
+
+    pub fn path(dir: &Path) -> PathBuf {
+        dir.join(FILE_NAME)
+    }
+
+    /// Read the file (defaults if it is missing or damaged).
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read(Self::path(dir))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .map(|v| Self::from_json(&v))
+            .unwrap_or_default()
+    }
+
+    /// Write the file (temporary file + rename, so a crash never leaves half of it).
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join(format!("{FILE_NAME}.tmp"));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.to_json())?)?;
+        std::fs::rename(&tmp, Self::path(dir))
+    }
+
+    /// The look to use given what the system currently shows.
+    pub fn resolved(&self, system: Appearance) -> Appearance {
+        match self.appearance {
+            AppearancePref::System => system,
+            AppearancePref::Dark => Appearance::Dark,
+            AppearancePref::Light => Appearance::Light,
+        }
+    }
+
+    /// Install matching tokens (the theme adapter follows) and repaint every window.
+    pub fn apply(&self, system: Appearance, cx: &mut App) {
+        let reduce_motion = cx.try_global::<Tokens>().map(|t| t.reduce_motion).unwrap_or(false);
+        let mut t = Tokens::new(self.resolved(system), cx);
+        t.title_font = self.title_font;
+        t.reduce_motion = reduce_motion;
+        let accent = self.accent.color(&t);
+        t.set_accent(accent);
+        cx.set_global(t);
+        cx.refresh_windows();
+    }
+}
+
+/// Dark or light, from the window appearance the platform reports.
+pub fn system_appearance(a: gpui::WindowAppearance) -> Appearance {
+    match a {
+        gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight => Appearance::Light,
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark => Appearance::Dark,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn defaults_follow_the_system_with_the_serif_title() {
+        let s = Settings::default();
+        assert_eq!(s.appearance, AppearancePref::System);
+        assert_eq!(s.title_font, TitleFont::Serif);
+        assert_eq!(s.resolved(Appearance::Light), Appearance::Light);
+        assert_eq!(s.resolved(Appearance::Dark), Appearance::Dark);
+    }
+
+    #[test]
+    fn json_round_trip_keeps_every_choice() {
+        for appearance in [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light] {
+            for accent in Accent::ALL {
+                for title_font in [TitleFont::Serif, TitleFont::Sans] {
+                    let s = Settings { appearance, accent, title_font };
+                    assert_eq!(Settings::from_json(&s.to_json()), s);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn file_round_trip_and_damaged_files() {
+        let d = TempDir::new().unwrap();
+        assert_eq!(Settings::load(d.path()), Settings::default());
+        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans };
+        s.save(d.path()).unwrap();
+        assert_eq!(Settings::load(d.path()), s);
+        assert!(!d.path().join("settings.json.tmp").exists());
+        std::fs::write(Settings::path(d.path()), b"{ not json").unwrap();
+        assert_eq!(Settings::load(d.path()), Settings::default());
+        std::fs::write(Settings::path(d.path()), br#"{"appearance":"dark","accent":"nope","extra":1}"#).unwrap();
+        let l = Settings::load(d.path());
+        assert_eq!(l.appearance, AppearancePref::Dark);
+        assert_eq!(l.accent, Accent::Green);
+    }
+
+    #[test]
+    fn explicit_looks_ignore_the_system() {
+        let dark = Settings { appearance: AppearancePref::Dark, ..Settings::default() };
+        assert_eq!(dark.resolved(Appearance::Light), Appearance::Dark);
+        let light = Settings { appearance: AppearancePref::Light, ..Settings::default() };
+        assert_eq!(light.resolved(Appearance::Dark), Appearance::Light);
+    }
+}

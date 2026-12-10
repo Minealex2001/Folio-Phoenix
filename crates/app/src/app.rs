@@ -1,11 +1,14 @@
-//! Root view: sidebar + page pane + status line, overlays (search, trash
-//! confirmation), and everything that talks to the store.
+//! Root view: window frame (sidebar, tabs, toolbar, page, panel, status bar),
+//! overlays (search, menus, trash confirmation), and everything that talks to
+//! the store. The frame itself is built in `chrome.rs`.
 //!
 //! Reading happens on the background executor through short-lived read
 //! connections; every change goes through the single writer thread
-//! (`writer.rs`). Nothing here blocks on the disk except at quit.
+//! (`writer.rs`). Nothing here blocks on the disk except at quit and when
+//! switching notebooks (the old writer is drained first).
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -14,18 +17,23 @@ use std::time::{Duration, Instant};
 
 use folio_core::PageTreeEntry;
 use folio_store::Store;
+use folio_ui::motion::Presence;
+use folio_ui::tokens;
+use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, FocusHandle, Global, IntoElement, KeyBinding, MouseButton, Render,
-    SharedString, Task, UniformListScrollHandle, Window, actions, canvas, div, prelude::*, px,
+    App, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, SharedString, Task,
+    UniformListScrollHandle, Window, actions, point, px,
 };
 
 use crate::model::{DocBlock, prepare_blocks};
 use crate::opener::{OpenedNotebook, Source, Startup, open_notebook, open_reader};
-use crate::page::{PageEvent, PageState, PageView};
+use crate::page::{PageEvent, PageView};
 use crate::perf::Perf;
+use crate::prefs::{self, PrefsGlobal, Settings};
 use crate::search::{SearchEvent, SearchView};
 use crate::stress::stress_blocks;
-use crate::theme::Theme;
+use crate::tabs::{Closed, Tabs};
+use crate::tree;
 use crate::writer::{SaveState, WriterHandle};
 
 actions!(
@@ -38,7 +46,10 @@ actions!(
         SidebarDown,
         SidebarOpen,
         ConfirmTrash,
-        CancelTrash
+        CancelTrash,
+        CloseTab,
+        NextTab,
+        PrevTab
     ]
 );
 
@@ -47,13 +58,18 @@ const BENCH_ROUNDS: u32 = 3;
 
 pub const ROOT_CONTEXT: &str = "FolioRoot";
 pub const SIDEBAR_CONTEXT: &str = "FolioSidebar";
-const CONFIRM_CONTEXT: &str = "FolioConfirm";
+pub const CONFIRM_CONTEXT: &str = "FolioConfirm";
+/// Key of the notebook's kv area that remembers whether the side panel is open.
+const PANEL_KEY: &str = "ui.side_panel_open";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-n", NewPage, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-k", OpenSearch, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-p", OpenSearch, Some(ROOT_CONTEXT)),
+        KeyBinding::new("ctrl-w", CloseTab, Some(ROOT_CONTEXT)),
+        KeyBinding::new("ctrl-tab", NextTab, Some(ROOT_CONTEXT)),
+        KeyBinding::new("ctrl-shift-tab", PrevTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("delete", TrashSelected, Some(SIDEBAR_CONTEXT)),
         KeyBinding::new("up", SidebarUp, Some(SIDEBAR_CONTEXT)),
         KeyBinding::new("down", SidebarDown, Some(SIDEBAR_CONTEXT)),
@@ -86,7 +102,7 @@ impl WriterGlobal {
 
 pub struct SidebarRow {
     pub id: String,
-    /// As stored (may be empty; the UI shows "Untitled").
+    /// As stored (may be empty; the UI shows "Sin título").
     pub title: SharedString,
     pub emoji: Option<SharedString>,
     pub depth: u32,
@@ -94,7 +110,7 @@ pub struct SidebarRow {
 
 impl SidebarRow {
     pub fn display_title(&self) -> SharedString {
-        if self.title.trim().is_empty() { "Untitled".into() } else { self.title.clone() }
+        if self.title.trim().is_empty() { "Sin título".into() } else { self.title.clone() }
     }
 }
 
@@ -109,25 +125,77 @@ fn rows_from(tree: Vec<PageTreeEntry>) -> Vec<SidebarRow> {
         .collect()
 }
 
+/// Where a page opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dest {
+    /// Replace the page of the shown tab.
+    Current,
+    NewTab,
+}
+
+/// What the floating menu currently shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuKind {
+    Notebooks,
+    /// Context menu of a tree row (page id).
+    Tree(String),
+    BlockType,
+    Settings,
+}
+
+/// A tree reload that ends by opening a page.
+struct OpenAfter {
+    id: String,
+    dest: Dest,
+    block: Option<String>,
+    edit_title: bool,
+}
+
 pub struct FolioApp {
     pub(crate) page: Entity<PageView>,
     db: Option<PathBuf>,
     /// Long-lived read connection for loading pages (background thread only).
     reader: Option<Arc<Mutex<Store>>>,
-    writer: Option<WriterHandle>,
+    pub(crate) writer: Option<WriterHandle>,
     writer_global: Rc<RefCell<Option<WriterHandle>>>,
     pub(crate) notebook_name: SharedString,
+    pub(crate) notebook_id: Option<String>,
+    /// The `--data-dir` the app was started with (None: the default folder).
+    data_dir: Option<PathBuf>,
     pub(crate) rows: Vec<SidebarRow>,
+    /// Nesting level of every row (for the tree maths).
+    depths: Vec<u32>,
+    /// Rows whose children are shown.
+    pub(crate) expanded: HashSet<String>,
+    /// Rows currently shown in the sidebar (indices into `rows`).
+    pub(crate) visible: Vec<usize>,
+    /// The row of the open page (and the one the keyboard moves).
     pub(crate) selected: Option<usize>,
     pub(crate) sidebar_scroll: UniformListScrollHandle,
     pub(crate) sidebar_message: Option<(SharedString, bool)>,
     pub(crate) sidebar_focus: FocusHandle,
-    /// Row waiting for the trash confirmation.
-    pub(crate) confirm_trash: Option<usize>,
-    confirm_focus: FocusHandle,
-    search: Option<Entity<SearchView>>,
-    save_state: SaveState,
-    perf: Rc<RefCell<Perf>>,
+    pub(crate) tabs: Tabs,
+    /// Page waiting for the trash confirmation (id, title).
+    pub(crate) trash_target: Option<(String, SharedString)>,
+    pub(crate) trash_dialog: Presence,
+    pub(crate) confirm_focus: FocusHandle,
+    pub(crate) search: Option<Entity<SearchView>>,
+    pub(crate) search_presence: Presence,
+    pub(crate) menu: Presence,
+    pub(crate) menu_kind: Option<MenuKind>,
+    pub(crate) menu_at: Point<Pixels>,
+    /// The block that was being edited when the block-type menu opened.
+    pub(crate) menu_block: Option<u64>,
+    pub(crate) panel: Presence,
+    /// The panel closed itself because the window is narrow (it reopens when wide again).
+    pub(crate) panel_auto_closed: bool,
+    pub(crate) current_heading: Option<usize>,
+    pub(crate) settings: Settings,
+    settings_dir: Option<PathBuf>,
+    pub(crate) save_state: SaveState,
+    pub(crate) perf: Rc<RefCell<Perf>>,
+    /// Stress mode: nothing is stored.
+    pub(crate) in_memory: bool,
     open_largest: bool,
     bench_round: u32,
     bench_blocks: usize,
@@ -208,13 +276,14 @@ fn load_page(
 }
 
 impl FolioApp {
-    pub fn new(startup: Startup, perf: Rc<RefCell<Perf>>, cx: &mut Context<Self>) -> Self {
+    pub fn new(startup: Startup, perf: Rc<RefCell<Perf>>, settings_dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let page = cx.new(|cx| PageView::new(perf.clone(), cx));
         cx.subscribe(&page, |this, _, ev: &PageEvent, cx| match ev {
             PageEvent::Changed => {
                 this.poll_save_state(cx);
                 cx.notify();
             }
+            PageEvent::OpenPage { page_id } => this.go_to(page_id, Dest::Current, None, false, cx),
             PageEvent::BenchFrame => {
                 // Round 1 is the cold open (fonts, glyphs); later rounds reopen
                 // an identical page in the warm app.
@@ -229,6 +298,8 @@ impl FolioApp {
                 if let Some(row) = this.rows.iter_mut().find(|r| &r.id == page_id) {
                     row.title = title.clone().into();
                 }
+                let shown = if title.trim().is_empty() { "Sin título" } else { title.as_str() };
+                this.tabs.rename(page_id, shown);
                 cx.notify();
             }
         })
@@ -242,6 +313,7 @@ impl FolioApp {
                 cx.set_global(g);
                 rc
             });
+        let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
         let mut this = Self {
             page,
             db: None,
@@ -249,16 +321,34 @@ impl FolioApp {
             writer: None,
             writer_global,
             notebook_name: SharedString::default(),
+            notebook_id: None,
+            data_dir: startup.data_dir.clone(),
             rows: Vec::new(),
+            depths: Vec::new(),
+            expanded: HashSet::new(),
+            visible: Vec::new(),
             selected: None,
             sidebar_scroll: UniformListScrollHandle::new(),
             sidebar_message: None,
             sidebar_focus: cx.focus_handle(),
-            confirm_trash: None,
+            tabs: Tabs::new(),
+            trash_target: None,
+            trash_dialog: Presence::new(false),
             confirm_focus: cx.focus_handle(),
             search: None,
+            search_presence: Presence::new(false),
+            menu: Presence::new(false),
+            menu_kind: None,
+            menu_at: point(px(0.), px(0.)),
+            menu_block: None,
+            panel: Presence::new(true),
+            panel_auto_closed: false,
+            current_heading: None,
+            settings,
+            settings_dir,
             save_state: SaveState::Saved,
             perf,
+            in_memory: false,
             open_largest: startup.open_largest,
             bench_round: 0,
             bench_blocks: 0,
@@ -282,8 +372,20 @@ impl FolioApp {
         this
     }
 
+    /// Runs every 120 ms. It never repaints by itself: it only asks for a frame
+    /// when something shown by the chrome actually changed.
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.poll_save_state(cx);
+        if self.page.update(cx, |p, _| p.refresh_stats()) {
+            cx.notify();
+        }
+        if self.panel.is_open() {
+            let cur = self.page.read(cx).current_heading();
+            if cur != self.current_heading {
+                self.current_heading = cur;
+                cx.notify();
+            }
+        }
         if self.perf.borrow().burst_ended() {
             cx.notify(); // a frame is what reports the finished scroll burst
         }
@@ -302,15 +404,19 @@ impl FolioApp {
 
     fn start_stress(&mut self, n: usize, cx: &mut Context<Self>) {
         self.bench_blocks = n;
-        self.notebook_name = "Stress test (in memory, not saved)".into();
+        self.in_memory = true;
+        self.notebook_name = "Prueba de carga (en memoria)".into();
         self.rows = vec![SidebarRow {
             id: "stress".into(),
-            title: format!("Synthetic page · {n} blocks").into(),
+            title: format!("Página sintética · {n} bloques").into(),
             emoji: Some("🧪".into()),
             depth: 0,
         }];
+        self.rows_changed();
         self.selected = Some(0);
-        let title: SharedString = format!("Stress test — {n} blocks").into();
+        let title: SharedString = format!("Prueba de carga — {n} bloques").into();
+        self.tabs.clear();
+        self.tabs.open_new("stress", &title);
         self.page.update(cx, |p, cx| {
             p.set_loading(title, Some("🧪".into()), Some("stress".into()), cx)
         });
@@ -331,8 +437,8 @@ impl FolioApp {
     }
 
     fn start_notebook(&mut self, startup: Startup, cx: &mut Context<Self>) {
-        self.sidebar_message = Some(("Opening notebook…".into(), false));
-        self.page.update(cx, |p, cx| p.set_empty("Opening notebook…", cx));
+        self.sidebar_message = Some(("Abriendo la libreta…".into(), false));
+        self.page.update(cx, |p, cx| p.set_empty("Abriendo la libreta…", cx));
         self._startup_task = Some(cx.spawn(async move |this, cx| {
             let opened = cx
                 .background_spawn(async move { guarded(|| open_notebook(&startup)) })
@@ -357,57 +463,230 @@ impl FolioApp {
                     n.info.db.display()
                 );
                 self.notebook_name = n.info.name.clone().into();
+                self.notebook_id = Some(n.info.id.clone());
+                if self.settings_dir.is_none() {
+                    self.settings_dir = Some(n.data_dir.clone());
+                }
                 self.rows = rows_from(n.tree);
+                self.rows_changed();
                 self.sidebar_message =
-                    if self.rows.is_empty() { Some(("No pages yet — press Ctrl+N".into(), false)) } else { None };
+                    if self.rows.is_empty() { Some(("Aún no hay páginas. Pulsa Ctrl+N".into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
                 self.reader = Some(n.reader);
                 *self.writer_global.borrow_mut() = Some(n.writer.clone());
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
                 self.writer = Some(n.writer);
-                self.page.update(cx, |p, cx| p.set_empty("Select a page", cx));
+                if let Some(open) = n.panel_open {
+                    self.panel = Presence::new(open);
+                }
+                self.page.update(cx, |p, cx| p.set_empty("Selecciona una página", cx));
                 if self.open_largest {
                     match n.largest_page.and_then(|id| self.rows.iter().position(|r| r.id == id)) {
                         Some(ix) => {
-                            self.sidebar_scroll.scroll_to_item(ix, gpui::ScrollStrategy::Center);
-                            self.open_page(ix, cx);
+                            let id = self.rows[ix].id.clone();
+                            self.go_to(&id, Dest::Current, None, false, cx);
                         }
-                        None => self.page.update(cx, |p, cx| p.set_empty("No page has blocks", cx)),
+                        None => self.page.update(cx, |p, cx| p.set_empty("Ninguna página tiene bloques", cx)),
                     }
                 } else if !self.rows.is_empty() {
-                    self.open_page(0, cx);
+                    let id = self.rows[0].id.clone();
+                    self.go_to(&id, Dest::Current, None, false, cx);
                 }
             }
         }
         cx.notify();
     }
 
-    // -- pages: open / tree ------------------------------------------------------------
-
-    pub fn open_page(&mut self, ix: usize, cx: &mut Context<Self>) {
-        self.open_row(ix, None, false, cx);
+    /// Open another notebook of the data folder: the current one is written out first.
+    pub(crate) fn switch_notebook(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.in_memory || self.notebook_id.as_deref() == Some(id) {
+            return;
+        }
+        // Everything queued for the old notebook is durable before the new one opens.
+        if let Some(w) = self.writer_global.borrow_mut().take() {
+            w.shutdown(Duration::from_secs(15));
+        }
+        self.writer = None;
+        self.reader = None;
+        self.db = None;
+        self.load_task = None;
+        self.op_task = None;
+        self.rows.clear();
+        self.rows_changed();
+        self.expanded.clear();
+        self.selected = None;
+        self.tabs.clear();
+        self.notebook_id = None;
+        self.page.update(cx, |p, cx| {
+            p.set_writer(None);
+            p.set_loading("".into(), None, None, cx);
+        });
+        let startup = Startup { source: Source::Notebook(id.to_string()), open_largest: false, data_dir: self.data_dir.clone() };
+        self.start_notebook(startup, cx);
+        cx.notify();
     }
 
-    fn open_page_by_id(&mut self, id: &str, block: Option<String>, edit_title: bool, cx: &mut Context<Self>) {
-        match self.rows.iter().position(|r| r.id == id) {
-            Some(ix) => {
-                self.sidebar_scroll.scroll_to_item(ix, gpui::ScrollStrategy::Center);
-                self.open_row(ix, block, edit_title, cx);
-            }
-            None => self.reload_tree(Some((id.to_string(), block, edit_title)), cx),
+    /// The data folder in use (notebook list for the switcher menu).
+    pub(crate) fn data_dir_for_menu(&self) -> Option<PathBuf> {
+        self.data_dir.clone().or_else(|| crate::paths::data_dir().ok())
+    }
+
+    // -- the tree ------------------------------------------------------------------------
+
+    /// Recompute what depends on `rows`.
+    fn rows_changed(&mut self) {
+        self.depths = self.rows.iter().map(|r| r.depth).collect();
+        self.recompute_visible();
+    }
+
+    pub(crate) fn recompute_visible(&mut self) {
+        let rows = &self.rows;
+        let expanded = &self.expanded;
+        self.visible = tree::visible_rows(&self.depths, |ix| expanded.contains(&rows[ix].id));
+    }
+
+    pub(crate) fn row_expanded(&self, ix: usize) -> bool {
+        self.expanded.contains(&self.rows[ix].id)
+    }
+
+    pub(crate) fn has_children(&self, ix: usize) -> bool {
+        tree::has_children(&self.depths, ix)
+    }
+
+    pub(crate) fn toggle_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(ix) else { return };
+        if !self.expanded.remove(&row.id) {
+            self.expanded.insert(row.id.clone());
+        }
+        self.recompute_visible();
+        cx.notify();
+    }
+
+    /// Expand the ancestors of row `ix` so that it is shown.
+    fn reveal_row(&mut self, ix: usize) {
+        for a in tree::ancestors(&self.depths, ix) {
+            self.expanded.insert(self.rows[a].id.clone());
+        }
+        self.recompute_visible();
+    }
+
+    fn crumbs_for(&self, ix: usize) -> Vec<(String, SharedString)> {
+        tree::ancestors(&self.depths, ix)
+            .into_iter()
+            .map(|a| (self.rows[a].id.clone(), self.rows[a].display_title()))
+            .collect()
+    }
+
+    pub(crate) fn current_page_id(&self) -> Option<&str> {
+        self.tabs.active().map(|t| t.page_id.as_str())
+    }
+
+    // -- pages: open / tabs ------------------------------------------------------------
+
+    /// Open a page in the shown tab or in a new one (a page that is already open
+    /// just gets its tab shown). `block`: scroll to it once loaded.
+    pub fn go_to(&mut self, id: &str, dest: Dest, block: Option<String>, edit_title: bool, cx: &mut Context<Self>) {
+        let Some(ix) = self.rows.iter().position(|r| r.id == id) else {
+            self.reload_tree(Some(OpenAfter { id: id.to_string(), dest, block, edit_title }), cx);
+            return;
+        };
+        let title = self.rows[ix].display_title();
+        let already_shown = self.current_page_id() == Some(id);
+        if already_shown && block.is_none() && !edit_title {
+            self.selected = Some(ix);
+            cx.notify();
+            return;
+        }
+        self.remember_scroll(cx);
+        let tab = match dest {
+            Dest::Current => self.tabs.open_current(id, &title),
+            Dest::NewTab => self.tabs.open_new(id, &title),
+        };
+        let scroll = if block.is_some() { None } else { self.tabs.get(tab).and_then(|t| t.scroll) };
+        self.open_row(ix, block, edit_title, scroll, cx);
+    }
+
+    /// The scroll position of the shown page goes into its tab.
+    fn remember_scroll(&mut self, cx: &mut Context<Self>) {
+        let (id, pos) = {
+            let p = self.page.read(cx);
+            (p.page_id().map(str::to_string), p.scroll_state())
+        };
+        if id.as_deref() == self.current_page_id() {
+            self.tabs.save_scroll(pos);
         }
     }
 
-    fn open_row(&mut self, ix: usize, block: Option<String>, edit_title: bool, cx: &mut Context<Self>) {
+    pub(crate) fn switch_tab(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.tabs.active_index() == Some(i) || i >= self.tabs.len() {
+            return;
+        }
+        self.remember_scroll(cx);
+        self.tabs.activate(i);
+        self.show_active_tab(cx);
+    }
+
+    /// Load the page of the shown tab (its tab remembers where it was scrolled).
+    fn show_active_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.active().cloned() else { return };
+        match self.rows.iter().position(|r| r.id == tab.page_id) {
+            Some(ix) => self.open_row(ix, None, false, tab.scroll, cx),
+            None => {
+                // The page is gone (trashed elsewhere): its tab goes too.
+                let i = self.tabs.active_index().unwrap_or(0);
+                self.close_tab(i, cx);
+            }
+        }
+    }
+
+    pub(crate) fn close_tab(&mut self, i: usize, cx: &mut Context<Self>) {
+        match self.tabs.close(i) {
+            Closed::Same => cx.notify(),
+            Closed::Switch(_) => self.show_active_tab(cx),
+            Closed::Empty => self.show_no_page(cx),
+        }
+    }
+
+    pub(crate) fn cycle_tab(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(i) = self.tabs.cycle(delta) {
+            self.switch_tab(i, cx);
+        }
+    }
+
+    /// No tab is open: the page area shows its empty state.
+    fn show_no_page(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.load_task = None;
+        self.page.update(cx, |p, cx| {
+            p.set_loading("".into(), None, None, cx);
+            p.set_empty("Selecciona una página", cx);
+        });
+        cx.notify();
+    }
+
+    fn open_row(
+        &mut self,
+        ix: usize,
+        block: Option<String>,
+        edit_title: bool,
+        scroll: Option<(usize, f32)>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(row) = self.rows.get(ix) else { return };
+        let (id, title, emoji) = (row.id.clone(), row.title.clone(), row.emoji.clone());
         let Some(db) = self.db.clone() else { return };
         self.selected = Some(ix);
-        let id = row.id.clone();
-        let (title, emoji) = (row.title.clone(), row.emoji.clone());
+        self.reveal_row(ix);
+        if let Some(vix) = self.visible.iter().position(|&v| v == ix) {
+            self.sidebar_scroll.scroll_to_item(vix, gpui::ScrollStrategy::Nearest);
+        }
         let page_id = id.clone();
+        let crumbs = self.crumbs_for(ix);
         self.page.update(cx, |p, cx| {
             p.set_loading(title, emoji, Some(page_id), cx);
+            p.set_crumbs(crumbs, cx);
             p.set_scroll_target(block);
+            p.set_scroll_restore(scroll);
             if edit_title {
                 p.request_title_edit();
             }
@@ -422,15 +701,14 @@ impl FolioApp {
             let elapsed = t0.elapsed();
             page.update(cx, |p, cx| match result {
                 Ok(blocks) => p.set_blocks(blocks, elapsed, cx),
-                Err(e) => p.set_error(format!("Could not load this page: {e}"), cx),
+                Err(e) => p.set_error(format!("No se pudo cargar esta página: {e}"), cx),
             });
         }));
         cx.notify();
     }
 
-    /// Re-read the page tree; then optionally open a page (id, block to scroll
-    /// to, edit its title).
-    fn reload_tree(&mut self, then_open: Option<(String, Option<String>, bool)>, cx: &mut Context<Self>) {
+    /// Re-read the page tree; then optionally open a page.
+    fn reload_tree(&mut self, then_open: Option<OpenAfter>, cx: &mut Context<Self>) {
         let Some(db) = self.db.clone() else { return };
         self.op_task = Some(cx.spawn(async move |this, cx| {
             let tree = cx
@@ -439,19 +717,30 @@ impl FolioApp {
             this.update(cx, |this, cx| {
                 match tree {
                     Ok(tree) => {
-                        let current = this.selected.and_then(|i| this.rows.get(i)).map(|r| r.id.clone());
+                        let current = this.current_page_id().map(str::to_string);
                         this.rows = rows_from(tree);
+                        this.rows_changed();
                         this.selected = current.and_then(|id| this.rows.iter().position(|r| r.id == id));
+                        for i in 0..this.tabs.len() {
+                            let Some(t) = this.tabs.get(i) else { continue };
+                            let id = t.page_id.clone();
+                            if let Some(r) = this.rows.iter().find(|r| r.id == id) {
+                                let title = r.display_title();
+                                this.tabs.rename(&id, &title);
+                            }
+                        }
                         this.sidebar_message = if this.rows.is_empty() {
-                            Some(("No pages yet — press Ctrl+N".into(), false))
+                            Some(("Aún no hay páginas. Pulsa Ctrl+N".into(), false))
                         } else {
                             None
                         };
-                        if let Some((id, block, edit)) = then_open {
-                            this.open_page_by_id(&id, block, edit, cx);
+                        if let Some(o) = then_open {
+                            if this.rows.iter().any(|r| r.id == o.id) {
+                                this.go_to(&o.id, o.dest, o.block, o.edit_title, cx);
+                            }
                         }
                     }
-                    Err(e) => this.sidebar_message = Some((format!("Could not read the page list: {e}").into(), true)),
+                    Err(e) => this.sidebar_message = Some((format!("No se pudo leer la lista de páginas: {e}").into(), true)),
                 }
                 cx.notify();
             })
@@ -461,58 +750,68 @@ impl FolioApp {
 
     // -- pages: create / trash ---------------------------------------------------------
 
-    pub(crate) fn new_page(&mut self, parent: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn new_page(&mut self, parent: Option<String>, dest: Dest, cx: &mut Context<Self>) {
         let Some(writer) = self.writer.clone() else { return };
         let rx = writer.create_page(parent.as_deref(), "");
         self.op_task = Some(cx.spawn(async move |this, cx| {
             let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| match reply {
-                Ok(Ok(meta)) => this.reload_tree(Some((meta.id, None, true)), cx),
-                Ok(Err(e)) => this.sidebar_message = Some((format!("Could not create the page: {e}").into(), true)),
-                Err(_) => this.sidebar_message = Some(("Could not create the page: timed out".into(), true)),
+                Ok(Ok(meta)) => {
+                    if let Some(p) = &parent {
+                        this.expanded.insert(p.clone());
+                    }
+                    this.reload_tree(Some(OpenAfter { id: meta.id, dest, block: None, edit_title: true }), cx)
+                }
+                Ok(Err(e)) => this.sidebar_message = Some((format!("No se pudo crear la página: {e}").into(), true)),
+                Err(_) => this.sidebar_message = Some(("No se pudo crear la página: tiempo agotado".into(), true)),
             })
             .ok();
         }));
     }
 
     pub(crate) fn ask_trash(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.writer.is_none() || ix >= self.rows.len() {
+        let Some(row) = self.rows.get(ix) else { return };
+        if self.writer.is_none() {
             return;
         }
-        self.confirm_trash = Some(ix);
+        self.trash_target = Some((row.id.clone(), row.display_title()));
+        let hold = tokens(cx).motion_base;
+        self.trash_dialog.set(true, hold, cx);
         window.focus(&self.confirm_focus, cx);
         cx.notify();
     }
 
-    fn cancel_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirm_trash.take().is_some() {
+    pub(crate) fn cancel_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.trash_dialog.is_open() {
+            let hold = tokens(cx).motion_base;
+            self.trash_dialog.set(false, hold, cx);
             window.focus(&self.sidebar_focus, cx);
             cx.notify();
         }
     }
 
-    fn do_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.confirm_trash.take() else { return };
+    pub(crate) fn do_trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.trash_dialog.is_open() {
+            return;
+        }
+        let hold = tokens(cx).motion_base;
+        self.trash_dialog.set(false, hold, cx);
         window.focus(&self.sidebar_focus, cx);
-        let (Some(writer), Some(row)) = (self.writer.clone(), self.rows.get(ix)) else { return };
-        let id = row.id.clone();
+        let (Some(writer), Some((id, _))) = (self.writer.clone(), self.trash_target.clone()) else { return };
         let rx = writer.trash_page(&id);
         self.op_task = Some(cx.spawn(async move |this, cx| {
             let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| match reply {
                 Ok(Ok(ids)) => {
-                    let open_gone = this.page.read(cx).page_id().is_some_and(|p| ids.iter().any(|i| i == p));
-                    if open_gone {
-                        this.selected = None;
-                        this.page.update(cx, |p, cx| {
-                            p.set_loading("".into(), None, None, cx);
-                            p.set_empty("Select a page", cx);
-                        });
+                    match this.tabs.remove_pages(&ids) {
+                        Closed::Same => {}
+                        Closed::Switch(_) => this.show_active_tab(cx),
+                        Closed::Empty => this.show_no_page(cx),
                     }
                     this.reload_tree(None, cx);
                 }
-                Ok(Err(e)) => this.sidebar_message = Some((format!("Could not move to trash: {e}").into(), true)),
-                Err(_) => this.sidebar_message = Some(("Could not move to trash: timed out".into(), true)),
+                Ok(Err(e)) => this.sidebar_message = Some((format!("No se pudo mover a la papelera: {e}").into(), true)),
+                Err(_) => this.sidebar_message = Some(("No se pudo mover a la papelera: tiempo agotado".into(), true)),
             })
             .ok();
         }));
@@ -522,7 +821,7 @@ impl FolioApp {
     // -- search --------------------------------------------------------------------------
 
     pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.is_some() {
+        if self.search.is_some() && self.search_presence.is_open() {
             return;
         }
         let Some(db) = self.db.clone() else { return };
@@ -532,209 +831,118 @@ impl FolioApp {
             SearchEvent::Close => this.close_search(window, cx),
             SearchEvent::Open { page_id, block_id } => {
                 this.close_search(window, cx);
-                this.open_page_by_id(page_id, block_id.clone(), false, cx);
+                this.go_to(page_id, Dest::Current, block_id.clone(), false, cx);
             }
         })
         .detach();
         self.search = Some(view);
+        let hold = tokens(cx).motion_base;
+        self.search_presence.set(true, hold, cx);
         cx.notify();
     }
 
     fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.take().is_some() {
+        if self.search.is_some() && self.search_presence.is_open() {
+            if let Some(v) = &self.search {
+                v.update(cx, |v, cx| v.set_leaving(cx));
+            }
+            let hold = tokens(cx).motion_base;
+            self.search_presence.set(false, hold, cx);
             self.page.update(cx, |p, cx| p.focus(window, cx));
             cx.notify();
         }
     }
 
+    // -- menus ----------------------------------------------------------------------------
+
+    pub(crate) fn open_menu(&mut self, kind: MenuKind, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if kind == MenuKind::BlockType {
+            self.menu_block = self.page.read(cx).editing_block().map(|(uid, _)| uid);
+        }
+        self.menu_kind = Some(kind);
+        self.menu_at = at;
+        let hold = tokens(cx).motion_base;
+        // Reopening while it is leaving replays the entrance.
+        if self.menu.is_open() {
+            self.menu.set(false, Duration::ZERO, cx);
+        }
+        self.menu.set(true, hold, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.menu.set(false, hold, cx);
+    }
+
+    // -- the side panel ---------------------------------------------------------------------
+
+    pub(crate) fn set_panel(&mut self, open: bool, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_slow;
+        self.panel_auto_closed = false;
+        self.panel.set(open, hold, cx);
+        if let Some(db) = self.db.clone() {
+            // Remembered per notebook, written off the UI thread.
+            cx.background_spawn(async move {
+                let _ = guarded(|| {
+                    let mut s = open_reader(&db)?;
+                    s.kv_set(PANEL_KEY, if open { b"1" } else { b"0" })?;
+                    Ok(())
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// A narrow window folds the panel away by itself; a wide one brings it back.
+    pub(crate) fn follow_window_width(&mut self, narrow: bool, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_slow;
+        if narrow && self.panel.is_open() {
+            self.panel.set(false, hold, cx);
+            self.panel_auto_closed = true;
+        } else if !narrow && self.panel_auto_closed {
+            self.panel.set(true, hold, cx);
+            self.panel_auto_closed = false;
+        }
+    }
+
+    // -- preferences ----------------------------------------------------------------------------
+
+    /// Change a preference, store it and repaint with the new look.
+    pub(crate) fn update_settings(&mut self, window: &Window, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        change(&mut self.settings);
+        self.settings.apply(prefs::system_appearance(window.appearance()), cx);
+        cx.set_global(PrefsGlobal(self.settings.clone()));
+        if let Some(dir) = &self.settings_dir
+            && let Err(e) = self.settings.save(dir)
+        {
+            eprintln!("[folio] could not save the settings: {e}");
+        }
+        cx.notify();
+    }
+
     // -- sidebar keyboard -------------------------------------------------------------------
 
-    fn sidebar_step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.rows.is_empty() {
+    pub(crate) fn sidebar_step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.visible.is_empty() {
             return;
         }
-        let cur = self.selected.map(|s| s as isize).unwrap_or(-1);
-        let next = (cur + delta).clamp(0, self.rows.len() as isize - 1) as usize;
-        self.selected = Some(next);
+        let cur = self
+            .selected
+            .and_then(|s| self.visible.iter().position(|&v| v == s))
+            .map(|v| v as isize)
+            .unwrap_or(-1);
+        let next = (cur + delta).clamp(0, self.visible.len() as isize - 1) as usize;
+        self.selected = Some(self.visible[next]);
         self.sidebar_scroll.scroll_to_item(next, gpui::ScrollStrategy::Nearest);
         cx.notify();
     }
 
-    // -- rendering -------------------------------------------------------------------------------
-
-    fn render_status(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
-        let page = self.page.read(cx);
-        let mut parts: Vec<String> = Vec::new();
-        if matches!(page.state, PageState::Ready) {
-            let n = page.block_count();
-            let shown = page.visible_count();
-            if shown == n {
-                parts.push(format!("{n} blocks"));
-            } else {
-                parts.push(format!("{n} blocks ({shown} shown)"));
-            }
-            if let Some(t) = &page.timings {
-                parts.push(format!("load {:.0} ms", t.load.as_secs_f64() * 1000.));
-                if let Some(ff) = t.first_frame {
-                    parts.push(format!("first frame {:.0} ms", ff.as_secs_f64() * 1000.));
-                }
-            }
+    pub(crate) fn open_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(ix) = self.selected {
+            let id = self.rows[ix].id.clone();
+            self.go_to(&id, Dest::Current, None, false, cx);
         }
-        if let Some(s) = self.perf.borrow().stats().filter(|s| s.scrolling) {
-            parts.push(format!(
-                "{:.0} fps · frame cpu {:.1} ms avg / {:.1} max",
-                s.fps, s.avg_cpu_ms, s.max_cpu_ms
-            ));
-        }
-        let (save_text, save_color) = match (&self.writer, &self.save_state) {
-            (None, _) => ("not saved (in-memory page)".to_string(), theme.text_faint),
-            (_, SaveState::Saved) => ("Saved".to_string(), theme.text_faint),
-            (_, SaveState::Saving) => ("Saving…".to_string(), theme.text_muted),
-            (_, SaveState::Unsaved(n)) => (format!("Unsaved ({n})"), theme.text_muted),
-            (_, SaveState::Error(e)) => (format!("Save failed: {e}"), theme.error),
-        };
-        div()
-            .h(px(26.))
-            .flex_shrink_0()
-            .px(px(14.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.))
-            .border_t_1()
-            .border_color(theme.border)
-            .text_size(theme.small_size)
-            .text_color(theme.text_faint)
-            .child(div().min_w_0().truncate().text_color(save_color).child(save_text))
-            .child(div().flex_shrink_0().child(parts.join("  ·  ")))
     }
-
-    fn render_confirm(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let ix = self.confirm_trash?;
-        let row = self.rows.get(ix)?;
-        let theme = cx.global::<Theme>();
-        let title = row.display_title();
-        let button = |label: &'static str, primary: bool| {
-            div()
-                .px(px(14.))
-                .py(px(6.))
-                .rounded(theme.radius_small)
-                .cursor_pointer()
-                .border_1()
-                .border_color(if primary { theme.error } else { theme.border })
-                .text_color(if primary { theme.error } else { theme.text })
-                .hover(|s| s.bg(theme.sidebar_hover))
-                .child(label)
-        };
-        Some(
-            div()
-                .absolute()
-                .size_full()
-                .bg(theme.backdrop)
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
-                .child(
-                    div()
-                        .key_context(CONFIRM_CONTEXT)
-                        .track_focus(&self.confirm_focus)
-                        .on_action(cx.listener(|this, _: &ConfirmTrash, window, cx| this.do_trash(window, cx)))
-                        .on_action(cx.listener(|this, _: &CancelTrash, window, cx| this.cancel_trash(window, cx)))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .w(px(420.))
-                        .p(px(20.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(14.))
-                        .rounded(theme.radius)
-                        .bg(theme.overlay_bg)
-                        .border_1()
-                        .border_color(theme.border)
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Move to trash?"))
-                        .child(
-                            div()
-                                .text_color(theme.text_muted)
-                                .child(format!("“{title}” and its subpages will be moved to the trash.")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap(px(10.))
-                                .child(button("Cancel", false).id("trash-cancel").on_click(cx.listener(
-                                    |this, _, window, cx| this.cancel_trash(window, cx),
-                                )))
-                                .child(button("Move to trash", true).id("trash-ok").on_click(cx.listener(
-                                    |this, _, window, cx| this.do_trash(window, cx),
-                                ))),
-                        ),
-                )
-                .into_any_element(),
-        )
-    }
-}
-
-impl Render for FolioApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.perf.borrow_mut().begin_frame();
-        let perf = self.perf.clone();
-        let confirm = self.render_confirm(cx);
-        let theme = cx.global::<Theme>();
-        div()
-            .key_context(ROOT_CONTEXT)
-            .on_action(cx.listener(|this, _: &NewPage, _, cx| this.new_page(None, cx)))
-            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
-            .size_full()
-            .relative()
-            .flex()
-            .flex_row()
-            .bg(theme.bg)
-            .text_color(theme.text)
-            .font_family(theme.sans.clone())
-            .text_size(theme.body_size)
-            .line_height(theme.body_line_height())
-            .child(self.render_sidebar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.page.clone())
-                    .child(self.render_status(cx)),
-            )
-            .children(self.search.clone())
-            .children(confirm)
-            // Painted last: marks the end of the frame's CPU work.
-            .child(
-                canvas(|_, _, _| (), move |_, _, _, _| perf.borrow_mut().end_frame())
-                    .absolute()
-                    .size_0(),
-            )
-    }
-}
-
-impl FolioApp {
-    pub(crate) fn on_sidebar_actions(&mut self) {}
-}
-
-pub(crate) fn sidebar_action_handlers(
-    el: gpui::Div,
-    cx: &Context<FolioApp>,
-) -> gpui::Div {
-    el.on_action(cx.listener(|this, _: &SidebarUp, _, cx| this.sidebar_step(-1, cx)))
-        .on_action(cx.listener(|this, _: &SidebarDown, _, cx| this.sidebar_step(1, cx)))
-        .on_action(cx.listener(|this, _: &SidebarOpen, _, cx| {
-            if let Some(ix) = this.selected {
-                this.open_page(ix, cx);
-            }
-        }))
-        .on_action(cx.listener(|this, _: &TrashSelected, window, cx| {
-            if let Some(ix) = this.selected {
-                this.ask_trash(ix, window, cx);
-            }
-        }))
 }

@@ -9,6 +9,9 @@ use gpui::{
     WeakEntity, div, prelude::*, px,
 };
 
+use folio_ui::primitives::Checkbox;
+use folio_ui::{Icon, IconName};
+
 use crate::model::{DocBlock, Kind};
 use crate::page::PageView;
 use crate::theme::Theme;
@@ -132,8 +135,9 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
             let (size, top) = heading_metrics(&block.kind, theme);
             div()
                 .pt(top)
-                .font_family(theme.serif.clone())
+                .font_family(theme.heading.clone())
                 .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_strong)
                 .text_size(size)
                 .line_height(size * theme.heading_line_height)
                 .flex()
@@ -157,46 +161,21 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
             let page = rc.page.clone();
             let uid = block.uid;
             let checked = block.checked;
-            let box_size = px(16.);
-            let checkbox = div()
-                .id(("todo", ix))
-                .mt((line_h - box_size) / 2.)
-                .size(box_size)
-                .flex_shrink_0()
-                .rounded(theme.radius_small)
-                .border_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .text_size(px(11.))
-                .line_height(px(11.))
-                .map(|d| {
-                    if checked {
-                        d.bg(theme.accent)
-                            .border_color(theme.accent)
-                            .text_color(theme.bg)
-                            .child("✓")
-                    } else {
-                        d.border_color(theme.text_faint)
-                            .hover(|s| s.border_color(theme.accent))
-                    }
-                })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |_, _, cx| {
-                    page.update(cx, |page, cx| page.toggle_todo(uid, cx)).ok();
-                });
+            let box_size = theme.checkbox_size;
+            let checkbox = Checkbox::new(("todo", uid as usize), checked).on_change(move |_, _, cx| {
+                page.update(cx, |page, cx| page.toggle_todo(uid, cx)).ok();
+            });
             div()
                 .flex()
-                .gap(px(10.))
-                .child(div().w(px(16.)).flex_shrink_0().flex().child(checkbox))
+                .gap(theme.todo_gap)
+                .child(div().mt((line_h - box_size) / 2.).flex_shrink_0().child(checkbox))
                 .child(text_el(checked))
                 .into_any_element()
         }
         Kind::Quote => div()
             .flex()
             .border_l_2()
-            .border_color(theme.accent.opacity(0.55))
+            .border_color(theme.accent)
             .pl(px(16.))
             .text_color(theme.text_muted)
             .child(text_el(false))
@@ -210,16 +189,16 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
             .rounded(theme.radius)
             .bg(theme.callout_bg)
             .border_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .child(
-                        icon.clone()
-                            .map(SharedString::from)
-                            .unwrap_or_else(|| SharedString::from("💡")),
-                    ),
-            )
+            .border_color(theme.callout_border)
+            .child(div().flex_shrink_0().child(match icon.clone() {
+                Some(emoji) => div().child(SharedString::from(emoji)).into_any_element(),
+                None => div()
+                    .h(line_h)
+                    .flex()
+                    .items_center()
+                    .child(Icon::new(IconName::Info).size(theme.icon_size).color(theme.accent))
+                    .into_any_element(),
+            }))
             .child(text_el(false))
             .into_any_element(),
         Kind::Divider => div()
@@ -253,6 +232,7 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
                     .pt(px(4.))
                     .pb(px(12.))
                     .font_family(theme.mono.clone())
+                    .text_color(theme.text)
                     .text_size(theme.code_size)
                     .line_height(theme.code_size * 1.5)
                     .child(if block.display().is_empty() {
@@ -274,10 +254,8 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
                 .justify_center()
                 .rounded(theme.radius_small)
                 .cursor_pointer()
-                .text_color(theme.text_muted)
-                .text_size(px(12.))
-                .hover(|s| s.bg(theme.sidebar_hover))
-                .child(if rc.collapsed { "▸" } else { "▾" })
+                .hover(|s| s.bg(theme.divider))
+                .child(Icon::new(if rc.collapsed { IconName::ChevronRight } else { IconName::ChevronDown }).size(theme.icon_size * 0.75).color(theme.text_muted))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
                     page.update(cx, |page, cx| page.toggle_collapsed(ix, cx)).ok();
@@ -304,13 +282,9 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
             .text_size(theme.small_size)
             .line_height(theme.small_size * 1.5)
             .text_color(theme.text_muted)
-            .child(div().text_color(theme.text_faint).child("◇"))
+            .child(Icon::new(IconName::Puzzle).size(theme.icon_size).color(theme.text_faint))
             .child(SharedString::from(name.clone()))
-            .child(
-                div()
-                    .text_color(theme.text_faint)
-                    .child("· not rendered in this prototype"),
-            )
+            .child(div().text_color(theme.text_faint).child("· aún no se muestra en esta versión"))
             .into_any_element(),
     };
 
@@ -325,9 +299,9 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
 /// Font size and space above for h1/h2/h3.
 fn heading_metrics(kind: &Kind, theme: &Theme) -> (gpui::Pixels, gpui::Pixels) {
     match kind {
-        Kind::H1 => (theme.h1_size, px(22.)),
-        Kind::H2 => (theme.h2_size, px(16.)),
-        _ => (theme.h3_size, px(10.)),
+        Kind::H1 => (theme.h1_size, theme.heading_top[0]),
+        Kind::H2 => (theme.h2_size, theme.heading_top[1]),
+        _ => (theme.h3_size, theme.heading_top[2]),
     }
 }
 

@@ -1,18 +1,21 @@
 //! Ctrl+K / Ctrl+P overlay: type, see results from the store's FTS5 index
 //! (queried on the background executor, debounced), Enter or click opens.
+//! Drawn with the design system's `CommandPalette` inside a fading backdrop.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use folio_ui::motion::{Edge, anim, fade_in, leave};
+use folio_ui::overlays::{CommandPalette, PaletteItem};
+use folio_ui::{IconName, tokens};
 use gpui::{
-    Context, Entity, EventEmitter, IntoElement, MouseButton, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnimationExt, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription, Task, Window, deferred, div,
+    prelude::*, px,
 };
 
 use crate::editor::{EditorEvent, Nav, TextEditor};
 use crate::opener::open_reader;
-use crate::theme::Theme;
 
 const MAX_HITS: usize = 30;
 const DEBOUNCE: Duration = Duration::from_millis(120);
@@ -37,6 +40,7 @@ pub struct SearchView {
     selected: usize,
     message: Option<String>,
     generation: u64,
+    leaving: bool,
     task: Option<Task<()>>,
     _sub: Subscription,
 }
@@ -44,12 +48,7 @@ pub struct SearchView {
 impl EventEmitter<SearchEvent> for SearchView {}
 
 impl SearchView {
-    pub fn new(
-        db: PathBuf,
-        titles: HashMap<String, String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(db: PathBuf, titles: HashMap<String, String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextEditor::new(window, cx));
         editor.update(cx, |e, cx| {
             e.load(String::new(), 0..0, window, cx);
@@ -71,9 +70,16 @@ impl SearchView {
             selected: 0,
             message: None,
             generation: 0,
+            leaving: false,
             task: None,
             _sub: sub,
         }
+    }
+
+    /// Play the leave animation (the owner unmounts the view afterwards).
+    pub fn set_leaving(&mut self, cx: &mut Context<Self>) {
+        self.leaving = true;
+        cx.notify();
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -109,11 +115,11 @@ impl SearchView {
                 }
                 match result {
                     Ok(hits) => {
-                        this.message = hits.is_empty().then(|| "No results".to_string());
+                        this.message = hits.is_empty().then(|| "Sin resultados".to_string());
                         this.hits = hits
                             .into_iter()
                             .map(|h| Hit {
-                                title: this.titles.get(&h.page_id).cloned().unwrap_or_else(|| "Untitled".into()),
+                                title: this.titles.get(&h.page_id).cloned().unwrap_or_else(|| "Sin título".into()),
                                 page_id: h.page_id,
                                 block_id: h.block_id,
                                 snippet: h.snippet,
@@ -123,7 +129,7 @@ impl SearchView {
                     }
                     Err(e) => {
                         this.hits.clear();
-                        this.message = Some(format!("Search failed: {e}"));
+                        this.message = Some(format!("La búsqueda falló: {e}"));
                     }
                 }
                 cx.notify();
@@ -135,75 +141,62 @@ impl SearchView {
 
 impl Render for SearchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<Theme>();
+        let t = tokens(cx).clone();
         let empty_query = self.editor.read(cx).text().trim().is_empty();
-        let rows: Vec<_> = self
-            .hits
-            .iter()
-            .enumerate()
-            .map(|(i, h)| {
-                let selected = i == self.selected;
-                div()
-                    .id(("hit", i))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .rounded(theme.radius_small)
-                    .cursor_pointer()
-                    .when(selected, |d| d.bg(theme.sidebar_selected))
-                    .hover(|s| s.bg(theme.sidebar_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = i;
-                        this.open_selected(cx);
-                    }))
-                    .child(div().truncate().child(SharedString::from(h.title.clone())))
-                    .when(h.block_id.is_some(), |d| {
-                        d.child(
-                            div()
-                                .truncate()
-                                .text_size(theme.small_size)
-                                .text_color(theme.text_muted)
-                                .child(SharedString::from(h.snippet.replace('\n', " "))),
-                        )
-                    })
-            })
-            .collect();
-        div()
+        let mut palette = CommandPalette::new("Buscar páginas y bloques…")
+            .input(self.editor.clone())
+            .footer("↑ ↓ para moverte · Enter para abrir · Esc para cerrar")
+            .still();
+        if empty_query {
+            palette = palette.message("Escribe para buscar en páginas y bloques");
+        } else if let Some(m) = self.message.clone() {
+            palette = palette.message(m);
+        }
+        if !empty_query {
+            for (i, h) in self.hits.iter().enumerate() {
+                let detail = if h.block_id.is_some() { h.snippet.replace('\n', " ") } else { String::new() };
+                let mut item = PaletteItem::new(
+                    if h.block_id.is_some() { IconName::Type } else { IconName::FileText },
+                    SharedString::from(h.title.clone()),
+                )
+                .selected(i == self.selected)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.selected = i;
+                    this.open_selected(cx);
+                }));
+                if !detail.is_empty() {
+                    item = item.detail(detail);
+                }
+                palette = palette.item(item);
+            }
+        }
+        let card = div()
+            .id("search-card")
+            .occlude()
+            .max_h(px(560.))
+            .child(palette);
+        let backdrop = div()
+            .id("search-backdrop")
             .absolute()
+            .top_0()
+            .left_0()
             .size_full()
-            .bg(theme.backdrop)
+            .occlude()
             .flex()
             .flex_col()
             .items_center()
             .pt(px(90.))
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(SearchEvent::Close)))
-            .child(
-                div()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .w(px(620.))
-                    .max_h(px(520.))
-                    .p(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .rounded(theme.radius)
-                    .bg(theme.overlay_bg)
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(div().px(px(4.)).child(self.editor.clone()))
-                    .child(div().h(px(1.)).bg(theme.border))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            .when(empty_query, |d| {
-                                d.child(div().px(px(12.)).text_color(theme.text_faint).child("Type to search pages and blocks"))
-                            })
-                            .when_some(self.message.clone().filter(|_| !empty_query), |d, m| {
-                                d.child(div().px(px(12.)).text_color(theme.text_faint).child(m))
-                            })
-                            .children(rows),
-                    ),
-            )
+            .bg(t.backdrop)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SearchEvent::Close)));
+        let el = if self.leaving {
+            let card = leave(card, "search-card-out", &t, Edge::Top, px(6.));
+            backdrop
+                .child(card)
+                .with_animation("search-out", anim(&t, t.motion_base, t.ease_in), |e, v| e.opacity(1. - v))
+                .into_any_element()
+        } else {
+            fade_in(backdrop.child(card), "search-in", &t).into_any_element()
+        };
+        deferred(el).with_priority(2)
     }
 }

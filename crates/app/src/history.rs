@@ -77,16 +77,6 @@ impl<T: Clone> History<T> {
         Self::default()
     }
 
-    #[cfg(test)]
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-
-    #[cfg(test)]
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
-    }
-
     /// The next edit starts a new undo step (caret moved, focus changed, ...).
     pub fn seal(&mut self) {
         self.sealed = true;
@@ -133,6 +123,14 @@ impl<T: Clone> History<T> {
         if self.undo.len() > MAX_ENTRIES {
             self.undo.remove(0);
         }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
     }
 
     pub fn undo(&mut self, blocks: &mut Vec<T>) -> Option<Applied<T>> {

@@ -47,6 +47,10 @@ pub struct OpenedNotebook {
     pub reader: Arc<Mutex<Store>>,
     pub elapsed: Duration,
     pub tree_elapsed: Duration,
+    /// The data folder in use (also where the settings file lives).
+    pub data_dir: PathBuf,
+    /// Whether the side panel was left open in this notebook (None: never set).
+    pub panel_open: Option<bool>,
 }
 
 /// Open the store at `db` for reading (a separate connection from the writer's).
@@ -187,6 +191,7 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     let tree = reader.page_tree()?;
     let tree_elapsed = t1.elapsed();
     let largest_page = if startup.open_largest { reader.largest_page()?.map(|(id, _)| id) } else { None };
+    let panel_open = reader.kv_get("ui.side_panel_open")?.map(|v| v.as_slice() == b"1");
     let writer = WriterHandle::spawn(&info.db, WriterOptions::default())?;
     Ok(OpenedNotebook {
         info,
@@ -196,6 +201,8 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
         reader: Arc::new(Mutex::new(reader)),
         elapsed: t0.elapsed(),
         tree_elapsed,
+        data_dir: data,
+        panel_open,
     })
 }
 

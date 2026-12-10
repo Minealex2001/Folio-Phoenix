@@ -3,14 +3,23 @@
 //! One SQLite file (WAL) per notebook; `folio-core` supplies the model
 //! (`Block`, `PageMeta`) and the v1 reader/writer used for import/export.
 
+pub mod attachments;
+pub mod history;
 pub mod order;
 pub mod schema;
 pub mod search;
 pub mod synth;
 
 mod store;
+mod trash;
 mod v1io;
 
+pub use attachments::{AttachmentInfo, AttachmentRef, GcReport, V1AttachmentReport, VerifyReport, attachment_hash_from_path, attachments_dir_for};
 pub use search::{SearchHit, fts_query};
 pub use store::{BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
+pub use history::{
+    BlockChange, PageDiff, PageSnapshot, PruneItem, PruneReport, Retention, RestoreReport, SnapshotInfo, SnapshotMeta,
+    SnapshotReason, auto_snapshot_due, diff_blocks, plan_prune,
+};
+pub use trash::{PurgeReport, parse_iso8601_ms};
 pub use v1io::{ExportReport, ImportReport};

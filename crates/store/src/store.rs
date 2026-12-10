@@ -157,7 +157,7 @@ pub(crate) fn extra_to_sql(m: &Map<String, Value>) -> Option<String> {
     (!m.is_empty()).then(|| serde_json::to_string(m).expect("map serializes"))
 }
 
-fn extra_from_sql(s: Option<String>) -> Result<Map<String, Value>> {
+pub(crate) fn extra_from_sql(s: Option<String>) -> Result<Map<String, Value>> {
     match s {
         None => Ok(Map::new()),
         Some(s) => match serde_json::from_str::<Value>(&s)? {
@@ -167,7 +167,7 @@ fn extra_from_sql(s: Option<String>) -> Result<Map<String, Value>> {
     }
 }
 
-fn row_to_block(r: &rusqlite::Row) -> Result<Block> {
+pub(crate) fn row_to_block(r: &rusqlite::Row) -> Result<Block> {
     let checked: Option<i64> = r.get(4)?;
     Ok(Block {
         id: r.get(0)?,
@@ -179,7 +179,7 @@ fn row_to_block(r: &rusqlite::Row) -> Result<Block> {
     })
 }
 
-const BLOCK_COLS: &str = "id, kind, text, depth, checked, extra";
+pub(crate) const BLOCK_COLS: &str = "id, kind, text, depth, checked, extra";
 
 impl Store {
     // ------------------------------------------------------------ open/create

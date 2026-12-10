@@ -1,0 +1,49 @@
+//! Folio design system: tokens, icons and components for GPUI.
+//!
+//! Rules for everything in this crate (see DESIGN.md):
+//! - colours, fonts, sizes, radii and spacing come from [`Tokens`] only;
+//! - components are builder structs with `#[derive(IntoElement)]` + `RenderOnce`,
+//!   stateless unless they must own state (then an `Entity` with `Render`);
+//! - no dependency on folio-core/store/app: plain data in, callbacks out.
+
+mod assets;
+mod icon;
+mod interact;
+pub mod motion;
+mod tokens;
+
+pub mod data;
+pub mod navigation;
+pub mod overlays;
+pub mod primitives;
+pub mod surfaces;
+
+pub use assets::{Assets, register_fonts};
+pub use icon::{Icon, IconName};
+pub use tokens::{Appearance, TitleFont, Tokens, init, mix, set_appearance, set_reduce_motion, tokens};
+
+/// The components most screens need, in one import: `use folio_ui::prelude::*;`.
+pub mod prelude {
+    pub use crate::data::{
+        IntegrationRow, IntegrationState, IssueRow, IssueStatus, MediaPlayer, MeetingBar, MiniCalendar,
+        PlaybackState, RecordingIndicator, RecordingState, SyncState, SyncStatus,
+    };
+    pub use crate::navigation::{
+        AccountRow, BlockTypeSelect, BrandRow, Breadcrumb, Disclosure, NavItem, NotebookSwitcher, SearchButton,
+        SectionHeader, SidebarSeparator, SidebarShell, StatusBar, StatusItem, Tab, TabStrip, Toolbar, ToolbarButton,
+        ToolbarSeparator, TreeRow,
+    };
+    pub use crate::overlays::{
+        ChatBubble, ChatComposer, ChatPoint, ChatReply, CommandPalette, ConfirmDialog, Dialog, Menu, MenuItem,
+        OutlineItem, OutlineList, PanelTab, PanelTabs, Popover, SidePanel, Toast, ToastStack, floating,
+    };
+    pub use crate::primitives::{
+        Avatar, AvatarStack, Button, ButtonVariant, Checkbox, Chip, ControlSize, Counter, Divider, IconButton,
+        InputShell, Kbd, Pill, ProgressBar, Radio, SectionLabel, StatusChip, StatusDot, Switch, Tone, Tooltip,
+    };
+    pub use crate::surfaces::{
+        Callout, Card, FeatureCard, ListRow, PageHeader, Property, PropertyBar, Quote, RichText, SectionHeading,
+        TaskRow,
+    };
+    pub use crate::{Icon, IconName, Tokens, tokens};
+}

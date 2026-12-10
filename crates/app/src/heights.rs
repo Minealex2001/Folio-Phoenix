@@ -30,6 +30,16 @@ pub struct Metrics {
     pub block_gap: f32,
     pub content_max_width: f32,
     pub content_pad_x: f32,
+    /// Line height in pixels of the page title.
+    pub title_line_height: f32,
+    /// Space above each heading level.
+    pub heading_top: [f32; 3],
+    /// Fixed part of the header (breadcrumb, paddings, gaps), without title lines.
+    pub header_fixed: f32,
+    /// Extra header height when the page has an emoji.
+    pub header_emoji: f32,
+    /// Space left of a to-do's text (checkbox and gap).
+    pub todo_lead: f32,
 }
 
 /// What a row is, as far as its height goes.
@@ -94,6 +104,18 @@ impl HeightModel {
             sum_measured_lines: 0.,
             sum_guessed_lines: 0.,
         }
+    }
+
+    /// The layout constants in use.
+    pub fn metrics(&self) -> &Metrics {
+        &self.m
+    }
+
+    /// New layout constants (a different theme): measured heights no longer apply.
+    pub fn set_metrics(&mut self, m: Metrics) {
+        self.m = m;
+        self.measured.clear();
+        self.rebuild();
     }
 
     pub fn row_count(&self) -> usize {
@@ -216,7 +238,7 @@ impl HeightModel {
             Shape::Footer => 160.,
             Shape::Header { emoji } => {
                 let lines = self.lines(info, 0., self.m.title_size);
-                64. + 20. + if emoji { 56. + 10. } else { 0. } + lines * self.m.title_size * 1.2
+                self.m.header_fixed + if emoji { self.m.header_emoji } else { 0. } + lines * self.m.title_line_height
             }
             Shape::Text { lead, chrome, font, line } => chrome + self.lines(info, lead, font) * line,
             Shape::Code { chrome, line } => chrome + (info.newlines as f32 + 1.) * line,
@@ -297,6 +319,11 @@ mod tests {
             block_gap: 3.,
             content_max_width: 760.,
             content_pad_x: 48.,
+            title_line_height: 46.,
+            heading_top: [24., 18., 12.],
+            header_fixed: 90.,
+            header_emoji: 60.,
+            todo_lead: 28.,
         }
     }
 

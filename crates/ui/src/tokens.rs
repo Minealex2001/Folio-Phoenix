@@ -1,0 +1,433 @@
+//! Design tokens: every colour, font, size, radius and spacing value of Folio.
+//! Derived from the validated mockup (2026-12-10). Components read these and
+//! nothing else; there are no literal colours or pixel sizes elsewhere.
+
+use std::time::Duration;
+
+use crate::motion::Ease;
+use gpui::{App, BoxShadow, Global, Hsla, Pixels, Rgba, SharedString, point, px};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Appearance {
+    Dark,
+    Light,
+}
+
+/// Which family page titles and headings use (user preference).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleFont {
+    Serif,
+    Sans,
+}
+
+#[derive(Clone)]
+pub struct Tokens {
+    pub appearance: Appearance,
+
+    // --- Surfaces, darkest/outermost first ---
+    /// Behind everything (window edge, gallery background).
+    pub bg_window: Hsla,
+    /// Chrome: sidebar, tab strip, side panel.
+    pub bg_chrome: Hsla,
+    /// Where the page is written.
+    pub bg_content: Hsla,
+    /// Controls and cards sitting on chrome (notebook switcher, player, chat reply).
+    pub surface_sunken: Hsla,
+    /// Cards on the content area, toolbar buttons with a fill.
+    pub surface: Hsla,
+    /// Popovers, menus, dialogs.
+    pub surface_raised: Hsla,
+    /// Hovered or selected neutral row (tree row, menu item).
+    pub surface_hover: Hsla,
+    /// Hovered state of a raised surface (menu item, toast action).
+    pub surface_raised_hover: Hsla,
+    /// Chips, counters, keyboard hints.
+    pub chip: Hsla,
+    pub border_subtle: Hsla,
+    pub border: Hsla,
+    pub border_strong: Hsla,
+    /// Dimming layer behind dialogs.
+    pub backdrop: Hsla,
+
+    // --- Text ---
+    /// Titles and emphasised labels.
+    pub text_strong: Hsla,
+    pub text: Hsla,
+    /// Navigation labels, toolbar icons.
+    pub text_secondary: Hsla,
+    /// Descriptions, secondary lines.
+    pub text_muted: Hsla,
+    /// Hints, metadata, placeholders (still 4.5:1 on the surfaces above).
+    pub text_faint: Hsla,
+
+    // --- Accent (user-selectable) ---
+    pub accent: Hsla,
+    /// Text or icon drawn on an accent fill.
+    pub on_accent: Hsla,
+    /// Selected navigation row, own chat bubble.
+    pub accent_soft: Hsla,
+    /// Callout background and its border, inline-code highlight.
+    pub accent_faint: Hsla,
+    pub accent_border: Hsla,
+    pub accent_highlight: Hsla,
+    pub selection: Hsla,
+    /// Readable accent-tinted text or icon on `accent_soft` (avatar initial, player artwork).
+    pub accent_text: Hsla,
+
+    // --- Semantic ---
+    pub danger: Hsla,
+    pub danger_soft: Hsla,
+    pub danger_border: Hsla,
+    pub danger_text: Hsla,
+    pub warning: Hsla,
+    pub warning_soft: Hsla,
+    pub warning_border: Hsla,
+    pub info: Hsla,
+    pub info_soft: Hsla,
+    pub info_border: Hsla,
+    pub success: Hsla,
+    /// Fourth categorical hue (labels, avatars).
+    pub violet: Hsla,
+
+    // --- Fonts ---
+    pub sans: SharedString,
+    pub serif: SharedString,
+    pub mono: SharedString,
+    pub title_font: TitleFont,
+
+    // --- Interaction ---
+    /// Opacity of disabled controls.
+    pub disabled_opacity: f32,
+    /// Keyboard focus ring colour and width.
+    pub focus_ring: Hsla,
+    pub focus_ring_width: Pixels,
+    /// When true, every animation collapses to an instant change; only opacity fades
+    /// (at `motion_fast`) remain. Use [`crate::set_reduce_motion`] to change it.
+    pub reduce_motion: bool,
+    /// Hover and press feedback.
+    pub motion_fast: Duration,
+    /// Toggles, tabs, selection.
+    pub motion_base: Duration,
+    /// Panels, dialogs, popovers.
+    pub motion_slow: Duration,
+    /// Page-level changes.
+    pub motion_slower: Duration,
+    /// Standard ease-out, for things entering.
+    pub ease_out: Ease,
+    /// Ease-in, for things leaving.
+    pub ease_in: Ease,
+    /// Ease-out with a slight overshoot, for small things (checkbox tick, switch thumb).
+    pub ease_emphasized: Ease,
+
+    // --- Type scale (px) ---
+    pub text_2xs: Pixels, // 11   counters, avatars
+    pub text_caption: Pixels, // 11.5 section labels, kbd hints, counters
+    pub text_xs: Pixels,  // 12   status bar, metadata
+    pub text_meta: Pixels, // 12.5 breadcrumb, property bar, player title, share
+    pub text_sm: Pixels,  // 13   tree rows, tabs, toolbar
+    pub text_md: Pixels,  // 13.5 navigation, buttons, chat
+    pub text_lg: Pixels,  // 14.5 card titles
+    pub text_body: Pixels, // 15  page text in components (callout, tasks)
+    pub text_xl: Pixels,  // 16   page subtitle
+    pub text_brand: Pixels, // 19  the "Folio" wordmark
+    pub text_h2: Pixels,  // 22
+    pub text_title: Pixels, // 38
+    pub line_tight: f32,  // 1.15 titles
+    pub line_normal: f32, // 1.45 UI text
+    pub line_relaxed: f32, // 1.55 reading text
+
+    // --- Spacing (4 px grid, with 2 px half steps) ---
+    pub space_0_5: Pixels, // 2
+    pub space_1: Pixels,   // 4
+    pub space_1_5: Pixels, // 6
+    pub space_2: Pixels,   // 8
+    pub space_2_5: Pixels, // 10
+    pub space_3: Pixels,   // 12
+    pub space_3_5: Pixels, // 14
+    pub space_4: Pixels,   // 16
+    pub space_5: Pixels,   // 20
+    pub space_6: Pixels,   // 24
+    pub space_8: Pixels,   // 32
+    pub space_10: Pixels,  // 40
+
+    // --- Radii ---
+    pub radius_xs: Pixels,   // 5  inline code, checkbox, kbd
+    pub radius_sm: Pixels,   // 7  buttons, tree rows, chips
+    pub radius_md: Pixels,   // 9  inputs, nav rows, tabs
+    pub radius_lg: Pixels,   // 12 cards, callouts, bubbles
+    pub radius_full: Pixels, // pills, avatars
+
+    // --- Control sizes ---
+    pub control_sm: Pixels, // 26 pill buttons, player buttons
+    pub control_snug: Pixels, // 28 composer buttons
+    pub control_md: Pixels, // 30 toolbar buttons
+    pub control_field: Pixels, // 34 search button
+    pub control_lg: Pixels, // 36 notebook switcher
+    pub nav_row: Pixels,    // 32
+    pub tree_row: Pixels,   // 28
+    pub tree_indent: Pixels, // 16
+    pub icon_xs: Pixels,    // 12
+    pub icon_sm: Pixels,    // 14
+    pub icon_md: Pixels,    // 16
+    pub icon_lg: Pixels,    // 18
+    pub icon_xl: Pixels,    // 22
+    pub checkbox_size: Pixels, // 17
+    pub switch_width: Pixels,  // 32
+    pub switch_height: Pixels, // 18
+    pub switch_thumb: Pixels,  // 14
+    pub artwork_size: Pixels,  // 34 player artwork
+    pub glyph_size: Pixels,    // 28 integration glyph
+    pub cover_height: Pixels,  // 130
+    pub progress_height: Pixels, // 3
+    pub status_dot: Pixels,    // 7
+    /// 1.5 px border (unchecked checkbox in the mockup).
+    pub border_thick: Pixels,
+
+    // --- Layout ---
+    pub sidebar_width: Pixels,     // 256
+    pub side_panel_width: Pixels,  // 340
+    pub content_max_width: Pixels, // 760
+    pub tab_strip_height: Pixels,  // 40
+    pub toolbar_height: Pixels,    // 44
+    pub status_bar_height: Pixels, // 28
+    pub menu_width: Pixels,        // 236
+    pub dialog_width: Pixels,      // 476
+    pub toast_width: Pixels,       // 380
+    pub palette_width: Pixels,     // 608
+}
+
+impl Global for Tokens {}
+
+const SERIF: &[&str] = &["Source Serif 4", "Source Serif 4 Variable", "Literata", "Newsreader", "Charter", "Georgia", "Cambria"];
+const SANS: &[&str] = &["Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Arial"];
+const MONO: &[&str] = &["JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas", "Menlo", "Courier New"];
+
+fn pick(installed: &[String], candidates: &[&str]) -> SharedString {
+    let found = candidates.iter().find(|c| installed.iter().any(|f| f.eq_ignore_ascii_case(c)));
+    SharedString::from(found.unwrap_or(candidates.last().unwrap()).to_string())
+}
+
+fn hex(v: u32) -> Hsla {
+    gpui::rgb(v).into()
+}
+
+/// `t` of `a` over `base` (like CSS `color-mix(in srgb, a t%, base)`).
+pub fn mix(a: Hsla, base: Hsla, t: f32) -> Hsla {
+    let (a, b): (Rgba, Rgba) = (a.into(), base.into());
+    let l = |x: f32, y: f32| x * t + y * (1. - t);
+    Rgba { r: l(a.r, b.r), g: l(a.g, b.g), b: l(a.b, b.b), a: 1. }.into()
+}
+
+impl Tokens {
+    pub const DEFAULT_ACCENT_DARK: u32 = 0xa9c06a;
+    pub const DEFAULT_ACCENT_LIGHT: u32 = 0x5f7a2e;
+
+    pub fn new(appearance: Appearance, cx: &App) -> Self {
+        let installed = cx.text_system().all_font_names();
+        let dark = appearance == Appearance::Dark;
+        let p = |d: u32, l: u32| hex(if dark { d } else { l });
+        let mut t = Self {
+            appearance,
+            bg_window: p(0x111210, 0xe9e8e1),
+            bg_chrome: p(0x141513, 0xf1f0ea),
+            bg_content: p(0x181917, 0xfbfaf6),
+            surface_sunken: p(0x1b1c19, 0xf7f6f1),
+            surface: p(0x1e1f1c, 0xffffff),
+            surface_raised: p(0x232421, 0xffffff),
+            surface_hover: p(0x242522, 0xe6e5dd),
+            surface_raised_hover: p(0x2c2d29, 0xf0efe8),
+            chip: p(0x262724, 0xe4e3db),
+            border_subtle: p(0x222320, 0xe2e1d9),
+            border: p(0x2a2b27, 0xd8d7ce),
+            border_strong: p(0x33342f, 0xc4c3b9),
+            backdrop: gpui::rgba(if dark { 0x00000099 } else { 0x2b2c2766 }).into(),
+
+            text_strong: p(0xf4f3ed, 0x191a16),
+            text: p(0xecebe5, 0x23241f),
+            text_secondary: p(0xb4b5ab, 0x4b4c45),
+            text_muted: p(0xa3a49b, 0x5c5d55),
+            text_faint: p(0x8a8b82, 0x6c6d64),
+
+            accent: hex(0),
+            on_accent: hex(0),
+            accent_soft: hex(0),
+            accent_faint: hex(0),
+            accent_border: hex(0),
+            accent_highlight: hex(0),
+            selection: hex(0),
+            accent_text: hex(0),
+
+            danger: p(0xe5735f, 0xc2412d),
+            danger_soft: p(0x2a1d1a, 0xfbe9e5),
+            danger_border: p(0x4a2c26, 0xf0c4bb),
+            danger_text: p(0xf0b3a6, 0x9a2f1f),
+            warning: p(0xd9a066, 0xa86a1c),
+            warning_soft: hex(0),
+            warning_border: hex(0),
+            info: p(0x8fb6d9, 0x2f6f9f),
+            info_soft: hex(0),
+            info_border: hex(0),
+            success: p(0xa9c06a, 0x5f7a2e),
+            violet: p(0xb9a5e6, 0x6b53b5),
+
+            sans: pick(&installed, SANS),
+            serif: pick(&installed, SERIF),
+            mono: pick(&installed, MONO),
+            title_font: TitleFont::Serif,
+
+            disabled_opacity: 0.45,
+            focus_ring: hex(0),
+            focus_ring_width: px(2.),
+            reduce_motion: false,
+            motion_fast: Duration::from_millis(90),
+            motion_base: Duration::from_millis(160),
+            motion_slow: Duration::from_millis(240),
+            motion_slower: Duration::from_millis(400),
+            ease_out: Ease::Out,
+            ease_in: Ease::In,
+            ease_emphasized: Ease::Emphasized,
+
+            text_2xs: px(11.),
+            text_caption: px(11.5),
+            text_xs: px(12.),
+            text_meta: px(12.5),
+            text_sm: px(13.),
+            text_md: px(13.5),
+            text_lg: px(14.5),
+            text_body: px(15.),
+            text_xl: px(16.),
+            text_brand: px(19.),
+            text_h2: px(22.),
+            text_title: px(38.),
+            line_tight: 1.15,
+            line_normal: 1.45,
+            line_relaxed: 1.55,
+
+            space_0_5: px(2.),
+            space_1: px(4.),
+            space_1_5: px(6.),
+            space_2: px(8.),
+            space_2_5: px(10.),
+            space_3: px(12.),
+            space_3_5: px(14.),
+            space_4: px(16.),
+            space_5: px(20.),
+            space_6: px(24.),
+            space_8: px(32.),
+            space_10: px(40.),
+
+            radius_xs: px(5.),
+            radius_sm: px(7.),
+            radius_md: px(9.),
+            radius_lg: px(12.),
+            radius_full: px(999.),
+
+            control_sm: px(26.),
+            control_snug: px(28.),
+            control_md: px(30.),
+            control_field: px(34.),
+            control_lg: px(36.),
+            nav_row: px(32.),
+            tree_row: px(28.),
+            tree_indent: px(16.),
+            icon_xs: px(12.),
+            icon_sm: px(14.),
+            icon_md: px(16.),
+            icon_lg: px(18.),
+            icon_xl: px(22.),
+            checkbox_size: px(17.),
+            switch_width: px(32.),
+            switch_height: px(18.),
+            switch_thumb: px(14.),
+            artwork_size: px(34.),
+            glyph_size: px(28.),
+            cover_height: px(130.),
+            progress_height: px(3.),
+            status_dot: px(7.),
+            border_thick: px(1.5),
+
+            sidebar_width: px(256.),
+            side_panel_width: px(340.),
+            content_max_width: px(760.),
+            tab_strip_height: px(40.),
+            toolbar_height: px(44.),
+            status_bar_height: px(28.),
+            menu_width: px(236.),
+            dialog_width: px(476.),
+            toast_width: px(380.),
+            palette_width: px(608.),
+        };
+        t.set_accent(hex(if dark { Self::DEFAULT_ACCENT_DARK } else { Self::DEFAULT_ACCENT_LIGHT }));
+        t
+    }
+
+    /// Change the accent; every derived accent colour follows.
+    pub fn set_accent(&mut self, accent: Hsla) {
+        let dark = self.appearance == Appearance::Dark;
+        self.accent = accent;
+        self.on_accent = hex(if dark { 0x161a0c } else { 0xffffff });
+        self.accent_soft = mix(accent, self.bg_chrome, if dark { 0.20 } else { 0.18 });
+        self.accent_faint = mix(accent, self.bg_content, 0.11);
+        self.accent_border = mix(accent, self.bg_content, 0.32);
+        self.accent_highlight = mix(accent, self.bg_content, 0.24);
+        self.selection = mix(accent, self.bg_content, 0.30);
+        self.accent_text = if dark { mix(accent, hex(0xffffff), 0.55) } else { mix(accent, hex(0x000000), 0.62) };
+        self.focus_ring = accent;
+        // Semantic hues keep their own soft and border tints, derived like the accent ones.
+        let base = self.bg_content;
+        self.warning_soft = mix(self.warning, base, 0.14);
+        self.warning_border = mix(self.warning, base, 0.35);
+        self.info_soft = mix(self.info, base, 0.14);
+        self.info_border = mix(self.info, base, 0.35);
+    }
+
+    /// Family for page titles and headings, per the user's preference.
+    pub fn title_family(&self) -> SharedString {
+        match self.title_font {
+            TitleFont::Serif => self.serif.clone(),
+            TitleFont::Sans => self.sans.clone(),
+        }
+    }
+
+    /// Shadow for popovers, menus and dialogs.
+    pub fn shadow_raised(&self) -> Vec<BoxShadow> {
+        let alpha = if self.appearance == Appearance::Dark { 0.45 } else { 0.16 };
+        vec![BoxShadow {
+            color: Hsla { h: 0., s: 0., l: 0., a: alpha },
+            offset: point(px(0.), px(8.)),
+            blur_radius: px(24.),
+            spread_radius: px(0.),
+            inset: false,
+        }]
+    }
+}
+
+/// Install the tokens. Call once at startup, before any window opens.
+pub fn init(cx: &mut App, appearance: Appearance) {
+    let t = Tokens::new(appearance, cx);
+    cx.set_global(t);
+}
+
+/// Switch between dark and light, keeping the accent only if it was customised
+/// is the caller's business: this resets to that appearance's defaults.
+pub fn set_appearance(cx: &mut App, appearance: Appearance) {
+    let (title_font, reduce_motion) = {
+        let old = cx.global::<Tokens>();
+        (old.title_font, old.reduce_motion)
+    };
+    let mut t = Tokens::new(appearance, cx);
+    t.title_font = title_font;
+    t.reduce_motion = reduce_motion;
+    cx.set_global(t);
+    cx.refresh_windows();
+}
+
+pub fn tokens(cx: &App) -> &Tokens {
+    cx.global::<Tokens>()
+}
+
+/// Turn reduced motion on or off for the whole app.
+pub fn set_reduce_motion(cx: &mut App, reduce: bool) {
+    cx.global_mut::<Tokens>().reduce_motion = reduce;
+    cx.refresh_windows();
+}

@@ -1,0 +1,1461 @@
+//! Navigation chrome: sidebar pieces, tabs, breadcrumb, toolbar, status bar and the
+//! account row. Everything is stateless; selection comes in as data, clicks go out
+//! through `on_click` callbacks. Colours, sizes and radii come from [`Tokens`] only,
+//! hover/focus/disabled handling from [`interactive`], small parts from the primitives.
+
+use gpui::{
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+};
+
+use crate::interact::{Feel, Handler, handler, interactive};
+use crate::motion::{blend, tween_bool};
+use crate::primitives::{Avatar, AvatarStack, Button, ControlSize, Counter, Divider, IconButton, InputShell, Kbd, Pill, SectionLabel, Tone};
+use crate::{Icon, IconName, Tokens, mix, tokens};
+
+/// Hover tint for rows sitting on chrome, a step quieter than a selected row.
+fn row_hover(t: &Tokens) -> Hsla {
+    mix(t.surface_hover, t.bg_chrome, 0.6)
+}
+
+/// The same colour fully transparent, so fills fade in without a hue shift.
+fn clear(c: Hsla) -> Hsla {
+    Hsla { a: 0., ..c }
+}
+
+/// Wrap a handler so the click does not reach the parent row/tab.
+fn stop(h: Handler) -> Handler {
+    handler(move |e, w, cx| {
+        cx.stop_propagation();
+        h(e, w, cx)
+    })
+}
+
+/// Stable id for a sub-element animation derived from the component id.
+fn sub_id(id: &ElementId, name: &'static str) -> ElementId {
+    ElementId::from((id.clone(), SharedString::from(name)))
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar shell
+// ---------------------------------------------------------------------------
+
+/// The left column: header, scrolling body and footer slots on the chrome surface.
+#[derive(IntoElement)]
+pub struct SidebarShell {
+    header: Vec<AnyElement>,
+    body: Vec<AnyElement>,
+    virtual_body: Option<AnyElement>,
+    footer: Vec<AnyElement>,
+}
+
+impl SidebarShell {
+    /// An empty sidebar.
+    pub fn new() -> Self {
+        Self { header: Vec::new(), body: Vec::new(), virtual_body: None, footer: Vec::new() }
+    }
+    /// Add an element to the fixed header (brand, switcher, search, navigation).
+    pub fn header(mut self, el: impl IntoElement) -> Self {
+        self.header.push(el.into_any_element());
+        self
+    }
+    /// Add an element to the scrolling body (the page tree).
+    pub fn body(mut self, el: impl IntoElement) -> Self {
+        self.body.push(el.into_any_element());
+        self
+    }
+    /// Use l (a virtualised list that scrolls by itself) as the whole body instead of the scrolling column.
+    pub fn virtual_body(mut self, el: impl IntoElement) -> Self {
+        self.virtual_body = Some(el.into_any_element());
+        self
+    }
+    /// Add an element to the fixed footer (player, account row).
+    pub fn footer(mut self, el: impl IntoElement) -> Self {
+        self.footer.push(el.into_any_element());
+        self
+    }
+}
+
+impl Default for SidebarShell {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RenderOnce for SidebarShell {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let column = |gap: Pixels| div().flex().flex_col().flex_none().gap(gap);
+        div()
+            .w(t.sidebar_width)
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(t.space_3_5)
+            .px(t.space_3)
+            .py(t.space_3_5)
+            .bg(t.bg_chrome)
+            .border_r_1()
+            .border_color(t.border_subtle)
+            .text_color(t.text)
+            .when(!self.header.is_empty(), |d| d.child(column(t.space_3_5).children(self.header)))
+            .child(match self.virtual_body {
+                Some(list) => div().flex_1().min_h_0().flex().flex_col().child(list).into_any_element(),
+                None => div()
+                    .id("sidebar-body")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .children(self.body)
+                    .into_any_element(),
+            })
+            .when(!self.footer.is_empty(), |d| d.child(column(t.space_3_5).children(self.footer)))
+    }
+}
+
+/// A one-pixel horizontal rule between sidebar groups.
+#[derive(IntoElement)]
+pub struct SidebarSeparator;
+
+impl RenderOnce for SidebarSeparator {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        Divider::horizontal()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Brand row
+// ---------------------------------------------------------------------------
+
+/// App mark: a leaf icon in the accent and the app name in the title family.
+#[derive(IntoElement)]
+pub struct BrandRow {
+    name: SharedString,
+    icon: IconName,
+}
+
+impl BrandRow {
+    /// Brand row with the given name and the leaf icon.
+    pub fn new(name: impl Into<SharedString>) -> Self {
+        Self { name: name.into(), icon: IconName::Leaf }
+    }
+    /// Use another mark icon.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = icon;
+        self
+    }
+}
+
+impl RenderOnce for BrandRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .px(t.space_2)
+            .py(t.space_0_5)
+            .child(Icon::new(self.icon).size(t.icon_xl).color(t.accent))
+            .child(
+                div()
+                    .font_family(t.title_family())
+                    .text_size(t.text_brand)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_strong)
+                    .child(self.name),
+            )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Notebook switcher
+// ---------------------------------------------------------------------------
+
+/// Button showing the current notebook (accent tile, name, chevron).
+#[derive(IntoElement)]
+pub struct NotebookSwitcher {
+    id: ElementId,
+    name: SharedString,
+    icon: IconName,
+    on_click: Option<Handler>,
+}
+
+impl NotebookSwitcher {
+    /// Switcher for the notebook called `name`, with a lock tile.
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), name: name.into(), icon: IconName::Lock, on_click: None }
+    }
+    /// Tile icon (a lock for encrypted notebooks, a book otherwise).
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = icon;
+        self
+    }
+    /// Called when the switcher is clicked.
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for NotebookSwitcher {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let el = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .h(t.control_lg)
+            .px(t.space_2_5)
+            .bg(t.surface_sunken)
+            .border_1()
+            .border_color(t.border)
+            .rounded(t.radius_md)
+            .text_size(t.text_md)
+            .text_color(t.text);
+        interactive(el, t, false, self.on_click, Feel::neutral(t))
+            .child(
+                div()
+                    .flex_none()
+                    .size(t.space_5)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(t.radius_xs)
+                    .bg(mix(t.accent, t.bg_chrome, 0.30))
+                    .child(Icon::new(self.icon).size(t.icon_xs).color(t.accent)),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(self.name))
+            .child(Icon::new(IconName::ChevronDown).size(t.icon_sm).color(t.text_faint))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Search button
+// ---------------------------------------------------------------------------
+
+/// Field-looking button that opens search ("Buscar o crear…" + "Ctrl K").
+#[derive(IntoElement)]
+pub struct SearchButton {
+    id: ElementId,
+    placeholder: SharedString,
+    hint: Option<SharedString>,
+    on_click: Option<Handler>,
+}
+
+impl SearchButton {
+    /// Search button with the given placeholder text.
+    pub fn new(id: impl Into<ElementId>, placeholder: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), placeholder: placeholder.into(), hint: None, on_click: None }
+    }
+    /// Keyboard shortcut hint shown on the right.
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+    /// Called when the button is clicked.
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for SearchButton {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let shell = InputShell::new(self.id)
+            .size(ControlSize::Field)
+            .icon(IconName::Search)
+            .placeholder(self.placeholder)
+            .when_some(self.hint, |s, hint| s.trailing(Kbd::new(hint)));
+        match self.on_click {
+            Some(h) => shell.on_click(move |e, w, cx| h(e, w, cx)),
+            None => shell,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Nav item
+// ---------------------------------------------------------------------------
+
+/// A primary navigation row: icon, label and an optional counter.
+#[derive(IntoElement)]
+pub struct NavItem {
+    id: ElementId,
+    icon: IconName,
+    label: SharedString,
+    counter: Option<SharedString>,
+    selected: bool,
+    disabled: bool,
+    tooltip: Option<SharedString>,
+    on_click: Option<Handler>,
+}
+
+impl NavItem {
+    /// Navigation row with an icon and a label.
+    pub fn new(id: impl Into<ElementId>, icon: IconName, label: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), icon, label: label.into(), counter: None, selected: false, disabled: false, tooltip: None, on_click: None }
+    }
+    /// Show a small counter on the right.
+    pub fn counter(mut self, counter: impl Into<SharedString>) -> Self {
+        self.counter = Some(counter.into());
+        self
+    }
+    /// Mark this row as the current destination.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    /// Disable the row: dimmed, no hover, no click.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    /// Tooltip shown on hover (works on disabled rows too).
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+    /// Called when the row is clicked.
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for NavItem {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let selected = self.selected;
+        let icon = if selected { t.accent } else { t.text_secondary };
+        let feel = if selected {
+            Feel::none()
+        } else {
+            Feel { hover_bg: Some(row_hover(t)), active_bg: Some(t.surface_hover), ..Feel::none() }
+        };
+        let fill_id = sub_id(&self.id, "fill");
+        let (fill, quiet, strong) = (t.accent_soft, t.text_secondary, t.text_strong);
+        let el = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap(t.space_2_5)
+            .h(t.nav_row)
+            .px(t.space_2_5)
+            .rounded(t.radius_sm)
+            .text_size(t.text_md);
+        let el = interactive(el, t, self.disabled, self.on_click, feel)
+            .child(Icon::new(self.icon).size(t.icon_md).color(icon))
+            .child(div().flex_1().min_w_0().truncate().child(self.label))
+            .when_some(self.counter, |d, c| d.child(Counter::new(c)))
+            .when_some(self.tooltip, |d, text| d.tooltip(crate::primitives::Tooltip::text(text)));
+        tween_bool(el, fill_id, t, selected, t.motion_base, 0., move |d, v| {
+            d.bg(blend(clear(fill), fill, v)).text_color(blend(quiet, strong, v))
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Section header
+// ---------------------------------------------------------------------------
+
+/// Small uppercase label above a group of rows, with an optional "+" action.
+#[derive(IntoElement)]
+pub struct SectionHeader {
+    label: SharedString,
+    action: Option<(ElementId, IconName, Handler)>,
+}
+
+impl SectionHeader {
+    /// Header with the given label (rendered uppercase).
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self { label: label.into(), action: None }
+    }
+    /// Add a trailing "+" button.
+    pub fn action(mut self, id: impl Into<ElementId>, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.action = Some((id.into(), IconName::Plus, handler(f)));
+        self
+    }
+    /// Change the icon of the trailing action (call after `action`).
+    pub fn action_icon(mut self, icon: IconName) -> Self {
+        if let Some(a) = self.action.as_mut() {
+            a.1 = icon;
+        }
+        self
+    }
+}
+
+impl RenderOnce for SectionHeader {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let label = SectionLabel::new(self.label);
+        match self.action {
+            Some((id, icon, h)) => {
+                let btn = div()
+                    .id(id)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(t.icon_lg)
+                    .rounded(t.radius_xs);
+                let btn = interactive(btn, t, false, Some(h), Feel::neutral(t))
+                    .child(Icon::new(icon).size(t.icon_sm).color(t.text_faint));
+                label.trailing(btn)
+            }
+            None => label,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tree row
+// ---------------------------------------------------------------------------
+
+/// Expansion state of a [`TreeRow`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disclosure {
+    /// Leaf: no chevron (the slot stays reserved so labels align).
+    None,
+    /// Has children, currently collapsed.
+    Collapsed,
+    /// Has children, currently expanded.
+    Expanded,
+}
+
+/// A page-tree row: indent, optional chevron, icon, label, hover actions.
+#[derive(IntoElement)]
+pub struct TreeRow {
+    id: ElementId,
+    label: SharedString,
+    icon: Option<IconName>,
+    depth: usize,
+    disclosure: Disclosure,
+    selected: bool,
+    actions: Option<AnyElement>,
+    on_click: Option<Handler>,
+    on_toggle: Option<Handler>,
+    on_aux: Option<Handler>,
+}
+
+impl TreeRow {
+    /// Tree row with a label, at depth 0, without chevron.
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            icon: None,
+            depth: 0,
+            disclosure: Disclosure::None,
+            selected: false,
+            actions: None,
+            on_click: None,
+            on_toggle: None,
+            on_aux: None,
+        }
+    }
+    /// Leading icon.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    /// Nesting level; each level indents by `tree_indent`.
+    pub fn depth(mut self, depth: usize) -> Self {
+        self.depth = depth;
+        self
+    }
+    /// Chevron state.
+    pub fn disclosure(mut self, disclosure: Disclosure) -> Self {
+        self.disclosure = disclosure;
+        self
+    }
+    /// Mark this row as the open page.
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    /// Elements shown on the right only while the row is hovered (add, more...).
+    pub fn actions(mut self, actions: impl IntoElement) -> Self {
+        self.actions = Some(actions.into_any_element());
+        self
+    }
+    /// Called when the row is clicked.
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+    /// Called on a middle or right click (check ClickEvent::is_middle_click / is_right_click).
+    pub fn on_aux_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_aux = Some(handler(f));
+        self
+    }
+    /// Called when the chevron is clicked.
+    pub fn on_toggle(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_toggle = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for TreeRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let selected = self.selected;
+        let feel = if selected {
+            Feel::none()
+        } else {
+            Feel { hover_bg: Some(row_hover(t)), active_bg: Some(t.surface_hover), ..Feel::none() }
+        };
+        let fill_id = sub_id(&self.id, "fill");
+        let (fill, quiet, strong) = (t.surface_hover, t.text_secondary, t.text_strong);
+
+        let slot = div().flex_none().w(t.icon_xs).h(t.tree_row).flex().items_center().justify_center();
+        let slot = match self.disclosure {
+            Disclosure::None => slot,
+            d => {
+                // One right-pointing chevron that turns a quarter turn when expanded.
+                let chevron = tween_bool(
+                    Icon::new(IconName::ChevronRight).size(t.icon_xs).color(t.text_faint),
+                    sub_id(&self.id, "chevron"),
+                    t,
+                    d == Disclosure::Expanded,
+                    t.motion_base,
+                    0.,
+                    |i, v| i.rotate(0.25 * v),
+                );
+                let btn = div()
+                    .id(sub_id(&self.id, "toggle"))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                let btn = interactive(btn, t, false, self.on_toggle.clone().map(stop), Feel::none()).child(chevron);
+                slot.child(btn)
+            }
+        };
+        let el = div()
+            .id(self.id)
+            .group("tree-row")
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .h(t.tree_row)
+            .pl(t.space_2 + t.tree_indent * self.depth as f32)
+            .pr(t.space_1)
+            .rounded(t.radius_sm)
+            .text_size(t.text_sm)
+            .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
+        let el = interactive(el, t, false, self.on_click, feel)
+            .child(slot)
+            .when_some(self.icon, |d, icon| {
+                d.child(Icon::new(icon).size(t.icon_sm).color(if selected { t.text_strong } else { t.text_muted }))
+            })
+            .child(div().flex_1().min_w_0().truncate().child(self.label))
+            .when_some(self.actions, |d, actions| {
+                d.child(div().flex_none().flex().items_center().invisible().group_hover("tree-row", |s| s.visible()).child(actions))
+            });
+        tween_bool(el, fill_id, t, selected, t.motion_base, 0., move |d, v| {
+            d.bg(blend(clear(fill), fill, v)).text_color(blend(quiet, strong, v))
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tabs
+// ---------------------------------------------------------------------------
+
+/// One document tab. Active tabs are a "folder tab" on the content surface.
+#[derive(IntoElement)]
+pub struct Tab {
+    id: ElementId,
+    title: SharedString,
+    icon: Option<IconName>,
+    active: bool,
+    max_width: Option<Pixels>,
+    on_click: Option<Handler>,
+    on_close: Option<Handler>,
+    on_aux: Option<Handler>,
+}
+
+impl Tab {
+    /// Tab with a title.
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), title: title.into(), icon: None, active: false, max_width: None, on_click: None, on_close: None, on_aux: None }
+    }
+    /// Leading icon.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    /// Mark this tab as the visible document.
+    pub fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+    /// Upper bound for the tab width; longer titles are truncated.
+    pub fn max_width(mut self, width: Pixels) -> Self {
+        self.max_width = Some(width);
+        self
+    }
+    /// Called when the tab is clicked.
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+    /// Called on a middle or right click (check ClickEvent::is_middle_click).
+    pub fn on_aux_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_aux = Some(handler(f));
+        self
+    }
+    /// Show a close button and call this when it is clicked.
+    pub fn on_close(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_close = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for Tab {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let height = t.tab_strip_height - t.space_1_5;
+        let active = self.active;
+        let fill_id = sub_id(&self.id, "fill");
+        let (bg, border, strong, quiet) = (t.bg_content, t.border_subtle, t.text_strong, t.text_muted);
+        let feel = if active {
+            Feel::none()
+        } else {
+            Feel { hover_bg: Some(row_hover(t)), hover_fg: Some(t.text_secondary), ..Feel::none() }
+        };
+        // Every tab carries the (transparent) border so activating one does not shift widths.
+        let el = div()
+            .id(self.id.clone())
+            .group("tab")
+            .flex()
+            .flex_shrink_1().min_w_0().overflow_hidden()
+            .items_center()
+            .gap(t.space_2)
+            .h(height)
+            .px(t.space_3)
+            .min_w_0()
+            .when_some(self.max_width, |d, w| d.max_w(w))
+            .text_size(t.text_sm)
+            .rounded_t(t.radius_md)
+            .border_1()
+            .border_b_0()
+            // The active tab covers the strip's bottom border so it joins the page.
+            .when(active, |d| d.mb(px(-1.)).h(height + px(1.)))
+            .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
+        let close_id = sub_id(&self.id, "close");
+        let el = interactive(el, t, false, self.on_click, feel)
+            .when_some(self.icon, |d, icon| {
+                d.child(Icon::new(icon).size(t.icon_sm).color(if active { t.accent } else { t.text_muted }))
+            })
+            .child(div().flex_1().min_w_0().truncate().child(self.title))
+            .when_some(self.on_close, |d, h| {
+                let close = div()
+                    .id(close_id)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(t.icon_lg)
+                    .rounded(t.radius_xs)
+                    .when(!active, |d| d.invisible().group_hover("tab", |s| s.visible()))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                let close = interactive(close, t, false, Some(stop(h)), Feel::neutral(t))
+                    .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_faint));
+                d.child(close)
+            });
+        // The fill and border fade in when a tab becomes active.
+        tween_bool(el, fill_id, t, active, t.motion_base, 0., move |d, v| {
+            d.bg(blend(clear(bg), bg, v)).border_color(blend(clear(border), border, v)).text_color(blend(quiet, strong, v))
+        })
+    }
+}
+
+/// The strip holding the tabs, a "+" button and a trailing slot.
+#[derive(IntoElement)]
+pub struct TabStrip {
+    tabs: Vec<AnyElement>,
+    new_tab: Option<Handler>,
+    trailing: Option<AnyElement>,
+}
+
+impl TabStrip {
+    /// Empty strip.
+    pub fn new() -> Self {
+        Self { tabs: Vec::new(), new_tab: None, trailing: None }
+    }
+    /// Append a tab.
+    pub fn tab(mut self, tab: Tab) -> Self {
+        self.tabs.push(tab.into_any_element());
+        self
+    }
+    /// Show the "+" button; the callback opens a new tab.
+    pub fn on_new_tab(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.new_tab = Some(handler(f));
+        self
+    }
+    /// Right-aligned content (meeting pill, avatars, share button...).
+    pub fn trailing(mut self, el: impl IntoElement) -> Self {
+        self.trailing = Some(el.into_any_element());
+        self
+    }
+}
+
+impl Default for TabStrip {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RenderOnce for TabStrip {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let height = t.tab_strip_height - t.space_1_5;
+        div()
+            .id("tab-strip")
+            .flex()
+            .items_end()
+            .gap(t.space_0_5)
+            .h(t.tab_strip_height)
+            .w_full()
+            .flex_none()
+            .px(t.space_2_5)
+            .bg(t.bg_chrome)
+            .border_b_1()
+            .border_color(t.border_subtle)
+            .child(div().min_w_0().flex().items_end().gap(t.space_0_5).children(self.tabs))
+            .when_some(self.new_tab, |d, h| {
+                d.child(
+                    div().flex_none().h(height).flex().items_center().child(
+                        IconButton::new("new-tab", IconName::Plus).sm().on_click(move |e, w, cx| h(e, w, cx)),
+                    ),
+                )
+            })
+            .when_some(self.trailing, |d, el| {
+                d.child(div().ml_auto().flex_none().self_center().flex().items_center().gap(t.space_3).child(el))
+            })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Breadcrumb
+// ---------------------------------------------------------------------------
+
+struct Crumb {
+    label: SharedString,
+    on_click: Option<Handler>,
+}
+
+/// Path of the open page: segments separated by "/", the last one stronger.
+#[derive(IntoElement)]
+pub struct Breadcrumb {
+    id: ElementId,
+    segments: Vec<Crumb>,
+}
+
+impl Breadcrumb {
+    /// Empty breadcrumb.
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self { id: id.into(), segments: Vec::new() }
+    }
+    /// Append a plain (non-clickable) segment.
+    pub fn segment(mut self, label: impl Into<SharedString>) -> Self {
+        self.segments.push(Crumb { label: label.into(), on_click: None });
+        self
+    }
+    /// Append a clickable segment.
+    pub fn link(mut self, label: impl Into<SharedString>, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.segments.push(Crumb { label: label.into(), on_click: Some(handler(f)) });
+        self
+    }
+}
+
+impl RenderOnce for Breadcrumb {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let last = self.segments.len().saturating_sub(1);
+        let mut row = div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .text_size(t.text_meta)
+            .text_color(t.text_faint);
+        for (ix, seg) in self.segments.into_iter().enumerate() {
+            if ix > 0 {
+                row = row.child(div().flex_none().child("/"));
+            }
+            let base = div()
+                .id(("crumb", ix))
+                .flex_none()
+                .rounded(t.radius_xs)
+                .when(ix == last, |d| d.text_color(t.text_secondary));
+            let feel = Feel { hover_fg: Some(t.text_strong), ..Feel::none() };
+            row = row.child(interactive(base, t, false, seg.on_click, feel).child(seg.label));
+        }
+        row
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Toolbar
+// ---------------------------------------------------------------------------
+
+/// The row under the tabs: formatting buttons on the left, a slot on the right.
+#[derive(IntoElement)]
+pub struct Toolbar {
+    left: Vec<AnyElement>,
+    right: Vec<AnyElement>,
+}
+
+impl Toolbar {
+    /// Empty toolbar.
+    pub fn new() -> Self {
+        Self { left: Vec::new(), right: Vec::new() }
+    }
+    /// Append an element (button, separator, select) on the left.
+    pub fn child(mut self, el: impl IntoElement) -> Self {
+        self.left.push(el.into_any_element());
+        self
+    }
+    /// Append an element to the right-aligned slot.
+    pub fn right(mut self, el: impl IntoElement) -> Self {
+        self.right.push(el.into_any_element());
+        self
+    }
+}
+
+impl Default for Toolbar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RenderOnce for Toolbar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space_0_5)
+            .w_full()
+            .flex_none()
+            .min_h(t.toolbar_height)
+            .px(t.space_3_5)
+            .border_b_1()
+            .border_color(t.border_subtle)
+            .children(self.left)
+            .when(!self.right.is_empty(), |d| {
+                d.child(div().ml_auto().flex().items_center().gap(t.space_1).children(self.right))
+            })
+    }
+}
+
+/// Square icon button for the toolbar.
+#[derive(IntoElement)]
+pub struct ToolbarButton {
+    id: ElementId,
+    icon: IconName,
+    selected: bool,
+    disabled: bool,
+    tooltip: Option<SharedString>,
+    on_click: Option<Handler>,
+}
+
+impl ToolbarButton {
+    /// Icon button.
+    pub fn new(id: impl Into<ElementId>, icon: IconName) -> Self {
+        Self { id: id.into(), icon, selected: false, disabled: false, tooltip: None, on_click: None }
+    }
+    /// Show as pressed/active (bold on, list on...).
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    /// Disable the button: dimmed, no hover, no click.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    /// Tooltip shown on hover.
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+    /// Called when the button is clicked.
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for ToolbarButton {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let mut btn = IconButton::new(self.id, self.icon).selected(self.selected).disabled(self.disabled);
+        if let Some(text) = self.tooltip {
+            btn = btn.tooltip(text);
+        }
+        match self.on_click {
+            Some(h) => btn.on_click(move |e, w, cx| h(e, w, cx)),
+            None => btn,
+        }
+    }
+}
+
+/// Thin vertical divider between toolbar groups.
+#[derive(IntoElement)]
+pub struct ToolbarSeparator;
+
+impl RenderOnce for ToolbarSeparator {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        div().flex_none().flex().h(t.icon_lg).mx(t.space_1_5).child(Divider::vertical().strong())
+    }
+}
+
+/// Filled "Texto v" button that opens the block type menu.
+#[derive(IntoElement)]
+pub struct BlockTypeSelect {
+    id: ElementId,
+    label: SharedString,
+    disabled: bool,
+    on_click: Option<Handler>,
+}
+
+impl BlockTypeSelect {
+    /// Select showing the current block type.
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), label: label.into(), disabled: false, on_click: None }
+    }
+    /// Disable the select (no block is being edited).
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    /// Called when the select is clicked.
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for BlockTypeSelect {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let btn = Button::new(self.id, self.label).trailing_icon(IconName::ChevronDown).disabled(self.disabled);
+        match self.on_click {
+            Some(h) => btn.on_click(move |e, w, cx| h(e, w, cx)),
+            None => btn,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Status bar
+// ---------------------------------------------------------------------------
+
+/// One entry of the status bar: optional icon and text.
+#[derive(IntoElement)]
+pub struct StatusItem {
+    text: SharedString,
+    icon: Option<IconName>,
+    spin: bool,
+    color: Option<Hsla>,
+    on_click: Option<Handler>,
+}
+
+impl StatusItem {
+    /// Status entry with text.
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        Self { text: text.into(), icon: None, spin: false, color: None, on_click: None }
+    }
+    /// Leading icon.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    /// Spin the icon (a working indicator).
+    pub fn spin(mut self, spin: bool) -> Self {
+        self.spin = spin;
+        self
+    }
+    /// Colour of text and icon (default: faint).
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+    /// Make the entry clickable.
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for StatusItem {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let base = div()
+            .id(self.text.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(t.space_1_5)
+            .rounded(t.radius_xs);
+        let feel = Feel { hover_fg: Some(t.text_secondary), ..Feel::none() };
+        interactive(base, t, false, self.on_click, feel)
+            .when_some(self.color, |d, c| d.text_color(c))
+            .when_some(self.icon, |d, icon| {
+                d.child(Icon::new(icon).size(t.icon_xs).color(self.color.unwrap_or(t.text_faint)).spin(self.spin))
+            })
+            .child(self.text)
+    }
+}
+
+/// Bottom bar with items on the left and on the right.
+#[derive(IntoElement)]
+pub struct StatusBar {
+    left: Vec<AnyElement>,
+    right: Vec<AnyElement>,
+}
+
+impl StatusBar {
+    /// Empty status bar.
+    pub fn new() -> Self {
+        Self { left: Vec::new(), right: Vec::new() }
+    }
+    /// Append an item on the left.
+    pub fn left(mut self, item: impl IntoElement) -> Self {
+        self.left.push(item.into_any_element());
+        self
+    }
+    /// Append an item on the right.
+    pub fn right(mut self, item: impl IntoElement) -> Self {
+        self.right.push(item.into_any_element());
+        self
+    }
+}
+
+impl Default for StatusBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RenderOnce for StatusBar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space_4)
+            .w_full()
+            .flex_none()
+            .h(t.status_bar_height)
+            .px(t.space_4)
+            .border_t_1()
+            .border_color(t.border_subtle)
+            .text_size(t.text_xs)
+            .text_color(t.text_faint)
+            .children(self.left)
+            .child(div().flex_1())
+            .children(self.right)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Account row
+// ---------------------------------------------------------------------------
+
+/// Sidebar footer row: avatar initial, name, outlined badge and a settings button.
+#[derive(IntoElement)]
+pub struct AccountRow {
+    id: ElementId,
+    name: SharedString,
+    initial: Option<SharedString>,
+    badge: Option<SharedString>,
+    on_settings: Option<Handler>,
+}
+
+impl AccountRow {
+    /// Account row; the avatar shows the first letter of `name` unless overridden.
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), name: name.into(), initial: None, badge: None, on_settings: None }
+    }
+    /// Override the avatar text.
+    pub fn initial(mut self, initial: impl Into<SharedString>) -> Self {
+        self.initial = Some(initial.into());
+        self
+    }
+    /// Outlined badge after the name ("320 de tinta").
+    pub fn badge(mut self, badge: impl Into<SharedString>) -> Self {
+        self.badge = Some(badge.into());
+        self
+    }
+    /// Show the settings button and call this when it is clicked.
+    pub fn on_settings(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_settings = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for AccountRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        let initial = self.initial.unwrap_or_else(|| self.name.clone());
+        div()
+            .id(self.id)
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .px(t.space_1)
+            .text_size(t.text_sm)
+            .text_color(t.text_secondary)
+            .child(Avatar::new(initial).size(ControlSize::Sm).diameter(t.space_6).soft())
+            .child(div().min_w_0().truncate().child(self.name))
+            .when_some(self.badge, |d, b| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .px(t.space_1_5)
+                        .rounded(t.radius_full)
+                        .border_1()
+                        .border_color(t.border)
+                        .text_size(t.text_2xs)
+                        .text_color(t.text_faint)
+                        .child(b),
+                )
+            })
+            .when_some(self.on_settings, |d, h| {
+                d.child(
+                    div().ml_auto().flex_none().child(
+                        IconButton::new("account-settings", IconName::SlidersHorizontal)
+                            .sm()
+                            .on_click(move |e, w, cx| h(e, w, cx)),
+                    ),
+                )
+            })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gallery
+// ---------------------------------------------------------------------------
+
+fn noop(_: &ClickEvent, _: &mut Window, _: &mut App) {}
+
+fn group(t: &Tokens, title: &str, content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space_2)
+        .child(div().text_size(t.text_xs).text_color(t.text_faint).child(title.to_uppercase()))
+        .child(content)
+}
+
+fn labelled(t: &Tokens, label: &str, el: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space_1)
+        .child(div().text_size(t.text_2xs).text_color(t.text_faint).child(label.to_string()))
+        .child(el)
+}
+
+/// A surface sized like the sidebar, for showing sidebar parts on the chrome colour.
+fn chrome_box(t: &Tokens) -> Div {
+    div()
+        .w(t.sidebar_width)
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(t.space_1)
+        .p(t.space_3)
+        .bg(t.bg_chrome)
+        .border_1()
+        .border_color(t.border_subtle)
+        .rounded(t.radius_md)
+}
+
+fn tab_trailing(t: &Tokens) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(t.space_3)
+        .child(Pill::new("meeting-pill", "Reunión · 12:34").tone(Tone::Danger).pulsing(true).on_click(noop))
+        .child(AvatarStack::new(["Marta", "Luis"], t.bg_chrome))
+        .child(Button::new("share-button", "Compartir").outline().sm().on_click(noop))
+}
+
+fn full_toolbar() -> Toolbar {
+    Toolbar::new()
+        .child(ToolbarButton::new("tb-undo", IconName::Undo2).on_click(noop))
+        .child(ToolbarSeparator)
+        .child(BlockTypeSelect::new("tb-block", "Texto").on_click(noop))
+        .child(ToolbarButton::new("tb-bold", IconName::Bold).on_click(noop))
+        .child(ToolbarButton::new("tb-italic", IconName::Italic).on_click(noop))
+        .child(ToolbarButton::new("tb-link", IconName::Link).on_click(noop))
+        .child(ToolbarButton::new("tb-code", IconName::Code).on_click(noop))
+        .child(ToolbarButton::new("tb-list", IconName::List).on_click(noop))
+        .child(ToolbarButton::new("tb-task", IconName::CircleCheck).on_click(noop))
+        .right(ToolbarButton::new("tb-star", IconName::Star).on_click(noop))
+        .right(ToolbarButton::new("tb-more", IconName::Ellipsis).on_click(noop))
+        .right(ToolbarButton::new("tb-panel", IconName::PanelRight).on_click(noop))
+}
+
+fn assembled_sidebar(t: &Tokens) -> impl IntoElement {
+    let row = |id: &'static str, label: &'static str, depth: usize, icon: IconName, d: Disclosure, sel: bool| {
+        TreeRow::new(id, label).depth(depth).icon(icon).disclosure(d).selected(sel).on_click(noop).on_toggle(noop)
+    };
+    SidebarShell::new()
+        .header(BrandRow::new("Folio"))
+        .header(NotebookSwitcher::new("asm-notebook", "Libreta personal").on_click(noop))
+        .header(SearchButton::new("asm-search", "Buscar o crear…").hint("Ctrl K").on_click(noop))
+        .header(
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.space_0_5)
+                .child(NavItem::new("asm-home", IconName::House, "Inicio").on_click(noop))
+                .child(NavItem::new("asm-notes", IconName::FileText, "Notas").selected(true).on_click(noop))
+                .child(NavItem::new("asm-tasks", IconName::CircleCheck, "Tareas").counter("3").on_click(noop))
+                .child(NavItem::new("asm-cal", IconName::Calendar, "Calendario").on_click(noop))
+                .child(NavItem::new("asm-meet", IconName::Video, "Reuniones").on_click(noop))
+                .child(NavItem::new("asm-quill", IconName::Sparkles, "Quill").on_click(noop)),
+        )
+        .header(SidebarSeparator)
+        .body(SectionHeader::new("Espacios").action("asm-new-space", noop))
+        .body(row("asm-t1", "Personal", 0, IconName::Folder, Disclosure::Expanded, false))
+        .body(row("asm-t2", "Ideas", 1, IconName::FileText, Disclosure::None, false))
+        .body(row("asm-t3", "Proyectos", 1, IconName::Folder, Disclosure::Expanded, false))
+        .body(row("asm-t4", "Plan de migración a Rust", 2, IconName::FileText, Disclosure::None, true))
+        .body(row("asm-t5", "Sistema de diseño", 2, IconName::FileText, Disclosure::None, false))
+        .body(row("asm-t6", "Trabajo", 0, IconName::Folder, Disclosure::Collapsed, false))
+        .body(row("asm-t7", "Universidad", 0, IconName::Folder, Disclosure::Collapsed, false))
+        .footer(
+            div()
+                .h(t.space_10 + t.space_10)
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(t.radius_lg)
+                .border_1()
+                .border_dashed()
+                .border_color(t.border_strong)
+                .bg(t.surface_sunken)
+                .text_size(t.text_xs)
+                .text_color(t.text_faint)
+                .child("Reproductor (otro módulo)"),
+        )
+        .footer(AccountRow::new("asm-account", "Mi cuenta").badge("320 de tinta").on_settings(noop))
+}
+
+fn assembled_main(t: &Tokens) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(t.bg_content)
+        .child(
+            TabStrip::new()
+                .tab(Tab::new("asm-tab1", "Plan de migración a Rust").icon(IconName::FileText).active(true).on_click(noop).on_close(noop))
+                .tab(Tab::new("asm-tab2", "Hoy, 10 de diciembre").icon(IconName::Calendar).on_click(noop).on_close(noop))
+                .on_new_tab(noop)
+                .trailing(tab_trailing(t)),
+        )
+        .child(full_toolbar())
+        .child(
+            div().flex_1().min_h_0().px(t.space_10).pt(t.space_5).child(
+                Breadcrumb::new("asm-crumb")
+                    .link("Personal", noop)
+                    .link("Proyectos", noop)
+                    .segment("Plan de migración a Rust"),
+            ),
+        )
+        .child(
+            StatusBar::new()
+                .left(StatusItem::new("Libreta cifrada").icon(IconName::Lock))
+                .left(StatusItem::new("Guardado hace 2 s"))
+                .left(StatusItem::new("Sincronizado · 2 dispositivos"))
+                .right(StatusItem::new("1.240 palabras"))
+                .right(StatusItem::new("Español"))
+                .right(StatusItem::new("2").icon(IconName::Bell)),
+        )
+}
+
+/// Everything this module offers, laid out for the gallery.
+pub fn gallery(_window: &mut Window, cx: &mut App) -> AnyElement {
+    let t = tokens(cx).clone();
+    let t = &t;
+
+    let wrap = |children: Vec<AnyElement>| div().flex().flex_wrap().items_start().gap(t.space_6).children(children);
+
+    let sidebar_parts = wrap(vec![
+        labelled(
+            t,
+            "BrandRow",
+            chrome_box(t).child(BrandRow::new("Folio")),
+        )
+        .into_any_element(),
+        labelled(
+            t,
+            "NotebookSwitcher (normal, con libro)",
+            chrome_box(t)
+                .gap(t.space_2)
+                .child(NotebookSwitcher::new("g-nb1", "Libreta personal").on_click(noop))
+                .child(NotebookSwitcher::new("g-nb2", "Trabajo con un nombre de libreta muy largo").icon(IconName::BookOpen).on_click(noop)),
+        )
+        .into_any_element(),
+        labelled(
+            t,
+            "SearchButton (con y sin atajo)",
+            chrome_box(t)
+                .gap(t.space_2)
+                .child(SearchButton::new("g-s1", "Buscar o crear…").hint("Ctrl K").on_click(noop))
+                .child(SearchButton::new("g-s2", "Buscar…").on_click(noop)),
+        )
+        .into_any_element(),
+        labelled(
+            t,
+            "NavItem (normal, seleccionado, contador, deshabilitado)",
+            chrome_box(t)
+                .gap(t.space_0_5)
+                .child(NavItem::new("g-n1", IconName::House, "Inicio").on_click(noop))
+                .child(NavItem::new("g-n2", IconName::FileText, "Notas").selected(true).on_click(noop))
+                .child(NavItem::new("g-n3", IconName::CircleCheck, "Tareas").counter("3").on_click(noop))
+                .child(NavItem::new("g-n4", IconName::Sparkles, "Quill").disabled(true)),
+        )
+        .into_any_element(),
+        labelled(
+            t,
+            "SectionHeader (con y sin acción)",
+            chrome_box(t)
+                .gap(t.space_2)
+                .child(SectionHeader::new("Espacios").action("g-sh1", noop))
+                .child(SectionHeader::new("Favoritas")),
+        )
+        .into_any_element(),
+        labelled(
+            t,
+            "TreeRow (hoja, expandida, colapsada, seleccionada, acciones al pasar el ratón)",
+            chrome_box(t)
+                .child(TreeRow::new("g-tr1", "Personal").icon(IconName::Folder).disclosure(Disclosure::Expanded).on_click(noop).on_toggle(noop))
+                .child(TreeRow::new("g-tr2", "Ideas").icon(IconName::FileText).depth(1).on_click(noop))
+                .child(TreeRow::new("g-tr3", "Trabajo").icon(IconName::Folder).disclosure(Disclosure::Collapsed).on_click(noop).on_toggle(noop))
+                .child(
+                    TreeRow::new("g-tr4", "Plan de migración a Rust")
+                        .icon(IconName::FileText)
+                        .depth(1)
+                        .selected(true)
+                        .on_click(noop),
+                )
+                .child(
+                    TreeRow::new("g-tr5", "Una página con un título tan largo que no cabe en la barra lateral")
+                        .icon(IconName::FileText)
+                        .depth(2)
+                        .on_click(noop)
+                        .actions(
+                            div()
+                                .flex()
+                                .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.text_muted))
+                                .child(Icon::new(IconName::Ellipsis).size(t.icon_sm).color(t.text_muted)),
+                        ),
+                ),
+        )
+        .into_any_element(),
+        labelled(
+            t,
+            "AccountRow (con y sin ajustes)",
+            chrome_box(t)
+                .gap(t.space_3)
+                .child(AccountRow::new("g-a1", "Mi cuenta").badge("320 de tinta").on_settings(noop))
+                .child(AccountRow::new("g-a2", "Alejandro")),
+        )
+        .into_any_element(),
+    ]);
+
+    let tabs = div()
+        .flex()
+        .flex_col()
+        .gap(t.space_3)
+        .child(labelled(
+            t,
+            "TabStrip: activa con cierre, inactiva (cierre al pasar el ratón), título largo con puntos suspensivos, “+”, ranura derecha",
+            div().border_1().border_color(t.border_subtle).rounded(t.radius_md).overflow_hidden().child(
+                TabStrip::new()
+                    .tab(Tab::new("g-tab1", "Plan de migración a Rust").icon(IconName::FileText).active(true).on_click(noop).on_close(noop))
+                    .tab(Tab::new("g-tab2", "Hoy, 10 de diciembre").icon(IconName::Calendar).on_click(noop).on_close(noop))
+                    .tab(
+                        Tab::new("g-tab3", "Una nota con un título larguísimo que se recorta")
+                            .icon(IconName::FileText)
+                            .max_width(t.sidebar_width)
+                            .on_click(noop)
+                            .on_close(noop),
+                    )
+                    .on_new_tab(noop)
+                    .trailing(tab_trailing(t)),
+            ),
+        ))
+        .child(labelled(
+            t,
+            "Breadcrumb",
+            Breadcrumb::new("g-bc").link("Personal", noop).link("Proyectos", noop).segment("Plan de migración a Rust"),
+        ));
+
+    let toolbar = labelled(
+        t,
+        "Toolbar: deshacer, separador, BlockTypeSelect, botones (normal, seleccionado, deshabilitado), ranura derecha",
+        div().border_1().border_color(t.border_subtle).rounded(t.radius_md).bg(t.bg_content).child(
+            Toolbar::new()
+                .child(ToolbarButton::new("g-tb1", IconName::Undo2).on_click(noop))
+                .child(ToolbarButton::new("g-tb2", IconName::Redo2).disabled(true))
+                .child(ToolbarSeparator)
+                .child(BlockTypeSelect::new("g-tb3", "Texto").on_click(noop))
+                .child(ToolbarButton::new("g-tb4", IconName::Bold).selected(true).on_click(noop))
+                .child(ToolbarButton::new("g-tb5", IconName::Italic).on_click(noop))
+                .child(ToolbarButton::new("g-tb6", IconName::Link).on_click(noop))
+                .child(ToolbarButton::new("g-tb7", IconName::Code).on_click(noop))
+                .right(ToolbarButton::new("g-tb8", IconName::Star).on_click(noop))
+                .right(ToolbarButton::new("g-tb9", IconName::Ellipsis).on_click(noop))
+                .right(ToolbarButton::new("g-tb10", IconName::PanelRight).on_click(noop)),
+        ),
+    );
+
+    let status = labelled(
+        t,
+        "StatusBar: elementos a la izquierda y a la derecha, con y sin icono",
+        div().border_1().border_color(t.border_subtle).rounded(t.radius_md).bg(t.bg_content).child(
+            StatusBar::new()
+                .left(StatusItem::new("Libreta cifrada").icon(IconName::Lock))
+                .left(StatusItem::new("Guardado hace 2 s"))
+                .right(StatusItem::new("1.240 palabras"))
+                .right(StatusItem::new("2").icon(IconName::Bell).on_click(noop)),
+        ),
+    );
+
+    let assembled = div()
+        .flex()
+        .h(px(900.))
+        .w_full()
+        .overflow_hidden()
+        .rounded(t.radius_lg)
+        .border_1()
+        .border_color(t.border)
+        .bg(t.bg_window)
+        .child(assembled_sidebar(t))
+        .child(assembled_main(t));
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space_6)
+        .child(group(t, "Barra lateral", sidebar_parts))
+        .child(group(t, "Pestañas y ruta", tabs))
+        .child(group(t, "Barra de herramientas", toolbar))
+        .child(group(t, "Barra de estado", status))
+        .child(group(t, "Montaje completo", assembled))
+        .into_any_element()
+}

@@ -2,6 +2,10 @@
 //! The user-visible product name lives in `theme::APP_NAME`.
 //!
 mod app;
+mod chrome;
+mod prefs;
+mod tabs;
+mod tree;
 mod blocks;
 mod doc;
 mod edit;
@@ -19,7 +23,6 @@ mod paths;
 mod perf;
 mod search;
 mod shortcuts;
-mod sidebar;
 mod stress;
 mod text;
 mod theme;
@@ -118,13 +121,21 @@ fn main() {
         }
     };
 
-    gpui_platform::application().run(move |cx: &mut App| {
-        let theme = theme::Theme::dark(cx);
-        eprintln!(
-            "[folio] fonts: serif={}, sans={}, mono={}",
-            theme.serif, theme.sans, theme.mono
-        );
-        cx.set_global(theme);
+    let settings_dir = startup.data_dir.clone().or_else(|| paths::data_dir().ok());
+    gpui_platform::application().with_assets(folio_ui::Assets).run(move |cx: &mut App| {
+        // Tokens first (they register the bundled fonts); the Theme adapter follows them.
+        let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
+        folio_ui::init(cx, folio_ui::Appearance::Dark);
+        settings.apply(folio_ui::Appearance::Dark, cx);
+        theme::install(cx);
+        cx.set_global(prefs::PrefsGlobal(settings));
+        {
+            let theme = cx.global::<theme::Theme>();
+            eprintln!(
+                "[folio] fonts: title={}, sans={}, mono={}",
+                theme.heading, theme.sans, theme.mono
+            );
+        }
         editor::bind_keys(cx);
         page::bind_keys(cx);
         app::bind_keys(cx);
@@ -144,7 +155,16 @@ fn main() {
             move |window, cx| {
                 // The notebook opens on the background executor once the app
                 // exists; warm the text system while that runs.
-                let app = cx.new(|cx| FolioApp::new(startup, perf, cx));
+                // Follow the system look (when the settings say so) now and whenever it changes.
+                let sys = prefs::system_appearance(window.appearance());
+                cx.global::<prefs::PrefsGlobal>().0.clone().apply(sys, cx);
+                window
+                    .observe_window_appearance(|window, cx| {
+                        let s = cx.global::<prefs::PrefsGlobal>().0.clone();
+                        s.apply(prefs::system_appearance(window.appearance()), cx);
+                    })
+                    .detach();
+                let app = cx.new(|cx| FolioApp::new(startup, perf, settings_dir, cx));
                 let t0 = std::time::Instant::now();
                 cx.global::<theme::Theme>().warm_text(window);
                 trace!("warm_text: {:.1} ms", t0.elapsed().as_secs_f64() * 1000.);

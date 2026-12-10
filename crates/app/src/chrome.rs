@@ -1,0 +1,626 @@
+//! The window frame built from `folio-ui` components: sidebar, tab strip,
+//! toolbar, side panel, status bar, menus and dialogs, all fed with real data.
+//! The page itself (`page.rs`) sits in the middle.
+
+use std::ops::Range;
+
+use folio_ui::overlays::{MenuLabel, MenuSeparator, floating_presence};
+use folio_ui::prelude::*;
+use folio_ui::{Appearance, TitleFont, Tokens, tokens};
+use gpui::{
+    AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, SharedString, Styled, Window, canvas, div, point,
+    px, uniform_list,
+};
+
+use crate::app::{
+    CONFIRM_CONTEXT, CancelTrash, CloseTab, ConfirmTrash, Dest, FolioApp, MenuKind, NewPage, NextTab, OpenSearch,
+    PrevTab, ROOT_CONTEXT, SIDEBAR_CONTEXT, SidebarDown, SidebarOpen, SidebarUp, TrashSelected,
+};
+use crate::notebooks;
+use crate::page::{BlockChoice, Format, PageState};
+use crate::prefs::{Accent, AppearancePref};
+use crate::writer::SaveState;
+
+/// Primary destinations; only "Notas" exists so far.
+const NAV: [(&str, IconName); 6] = [
+    ("Inicio", IconName::House),
+    ("Notas", IconName::FileText),
+    ("Tareas", IconName::CircleCheck),
+    ("Calendario", IconName::Calendar),
+    ("Reuniones", IconName::Video),
+    ("Quill", IconName::Sparkles),
+];
+
+/// The outline panel lists at most this many headings (a 10,000-block page has hundreds).
+const OUTLINE_MAX: usize = 400;
+
+/// Block types of the toolbar menu, in menu order.
+const BLOCK_MENU: [(BlockChoice, &str, IconName); 8] = [
+    (BlockChoice::Text, "Texto", IconName::Type),
+    (BlockChoice::H1, "Título 1", IconName::Heading1),
+    (BlockChoice::H2, "Título 2", IconName::Heading2),
+    (BlockChoice::H3, "Título 3", IconName::Heading3),
+    (BlockChoice::Bullet, "Lista", IconName::List),
+    (BlockChoice::Numbered, "Lista numerada", IconName::ListOrdered),
+    (BlockChoice::Todo, "Tarea", IconName::SquareCheck),
+    (BlockChoice::Quote, "Cita", IconName::Quote),
+];
+
+fn sub(id: &ElementId, name: &'static str) -> ElementId {
+    ElementId::from((id.clone(), SharedString::from(name)))
+}
+
+impl FolioApp {
+    // -- sidebar ---------------------------------------------------------------------------
+
+    fn render_sidebar(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let nav = div().flex().flex_col().gap(t.space_0_5).children(NAV.iter().enumerate().map(|(i, (label, icon))| {
+            let item = NavItem::new(("nav", i), *icon, *label).selected(i == 1);
+            if i == 1 { item } else { item.disabled(true).tooltip("Próximamente") }
+        }));
+        let name: SharedString = if self.notebook_name.is_empty() { "…".into() } else { self.notebook_name.clone() };
+        let tree: AnyElement = match &self.sidebar_message {
+            Some((msg, is_error)) => div()
+                .flex_1()
+                .px(t.space_2)
+                .pt(t.space_2)
+                .text_size(t.text_sm)
+                .text_color(if *is_error { t.danger } else { t.text_faint })
+                .child(msg.clone())
+                .into_any_element(),
+            None => uniform_list(
+                "page-tree",
+                self.visible.len(),
+                cx.processor(|this, range: Range<usize>, _window: &mut Window, cx| {
+                    range.map(|v| this.render_tree_row(v, cx)).collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.sidebar_scroll)
+            .flex_1()
+            .into_any_element(),
+        };
+        let footer = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Preferencias"))
+            .child(IconButton::new("settings", IconName::Settings).on_click(cx.listener(
+                |this, ev: &ClickEvent, _, cx| {
+                    let at = point(ev.position().x - px(12.), ev.position().y - px(8.));
+                    this.open_menu(MenuKind::Settings, at, cx);
+                },
+            )));
+        let shell = SidebarShell::new()
+            .header(BrandRow::new(crate::theme::APP_NAME))
+            .header(NotebookSwitcher::new("notebook", name).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
+                this.open_menu(MenuKind::Notebooks, at, cx);
+            })))
+            .header(SearchButton::new("search", "Buscar o crear…").hint("Ctrl K").on_click(cx.listener(
+                |this, _, window, cx| this.open_search(window, cx),
+            )))
+            .header(nav)
+            .header(SectionHeader::new("Espacios").action(
+                "new-space",
+                cx.listener(|this, _, _, cx| this.new_page(None, Dest::NewTab, cx)),
+            ))
+            .virtual_body(tree)
+            .footer(footer);
+        div()
+            .on_action(cx.listener(|this, _: &SidebarUp, _, cx| this.sidebar_step(-1, cx)))
+            .on_action(cx.listener(|this, _: &SidebarDown, _, cx| this.sidebar_step(1, cx)))
+            .on_action(cx.listener(|this, _: &SidebarOpen, _, cx| this.open_selected(cx)))
+            .on_action(cx.listener(|this, _: &TrashSelected, window, cx| {
+                if let Some(ix) = this.selected {
+                    this.ask_trash(ix, window, cx);
+                }
+            }))
+            .key_context(SIDEBAR_CONTEXT)
+            .track_focus(&self.sidebar_focus)
+            .h_full()
+            .flex_none()
+            .child(shell)
+            .into_any_element()
+    }
+
+    fn render_tree_row(&self, v: usize, cx: &mut Context<Self>) -> AnyElement {
+        let ix = self.visible[v];
+        let row = &self.rows[ix];
+        let id = row.id.clone();
+        let eid = ElementId::Name(SharedString::from(format!("page-{id}")));
+        let disclosure = match (self.has_children(ix), self.row_expanded(ix)) {
+            (false, _) => Disclosure::None,
+            (true, true) => Disclosure::Expanded,
+            (true, false) => Disclosure::Collapsed,
+        };
+        let (add_id, trash_id) = (id.clone(), id.clone());
+        let actions = div()
+            .flex()
+            .items_center()
+            .child(
+                IconButton::new(sub(&eid, "add"), IconName::Plus).sm().tooltip("Nueva subpágina").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.new_page(Some(add_id.clone()), Dest::Current, cx);
+                    },
+                )),
+            )
+            .child(
+                IconButton::new(sub(&eid, "trash"), IconName::Trash2)
+                    .sm()
+                    .tooltip("Mover a la papelera")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(ix) = this.rows.iter().position(|r| r.id == trash_id) {
+                            this.ask_trash(ix, window, cx);
+                        }
+                    })),
+            );
+        let (click_id, aux_id) = (id.clone(), id);
+        TreeRow::new(eid, row.display_title())
+            .depth(row.depth as usize)
+            .icon(IconName::FileText)
+            .disclosure(disclosure)
+            .selected(self.selected == Some(ix))
+            .actions(actions)
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                window.focus(&this.sidebar_focus, cx);
+                let dest = if ev.modifiers().control { Dest::NewTab } else { Dest::Current };
+                this.go_to(&click_id, dest, None, false, cx);
+            }))
+            .on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                if ev.is_middle_click() {
+                    this.go_to(&aux_id, Dest::NewTab, None, false, cx);
+                } else if ev.is_right_click() {
+                    this.open_menu(MenuKind::Tree(aux_id.clone()), ev.position(), cx);
+                }
+            }))
+            .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_row(ix, cx)))
+            .into_any_element()
+    }
+
+    // -- tabs and toolbar ----------------------------------------------------------------------
+
+    fn render_tabs(&self, cx: &mut Context<Self>, t: &Tokens) -> AnyElement {
+        let mut strip = TabStrip::new();
+        let active = self.tabs.active_index();
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let eid = ElementId::Name(SharedString::from(format!("tab-{}", tab.page_id)));
+            let title: SharedString = if tab.title.trim().is_empty() { "Sin título".into() } else { tab.title.clone().into() };
+            strip = strip.tab(
+                Tab::new(eid, title)
+                    .icon(IconName::FileText)
+                    .active(active == Some(i))
+                    .max_width(t.sidebar_width)
+                    .on_click(cx.listener(move |this, _, _, cx| this.switch_tab(i, cx)))
+                    .on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        if ev.is_middle_click() {
+                            this.close_tab(i, cx);
+                        }
+                    }))
+                    .on_close(cx.listener(move |this, _, _, cx| this.close_tab(i, cx))),
+            );
+        }
+        strip
+            .on_new_tab(cx.listener(|this, _, _, cx| this.new_page(None, Dest::NewTab, cx)))
+            .into_any_element()
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (can_undo, can_redo, editing) = {
+            let p = self.page.read(cx);
+            (p.can_undo(), p.can_redo(), p.editing_block())
+        };
+        let text_block = editing.as_ref().is_some_and(|(_, k)| k.is_text());
+        let kind = editing.as_ref().map(|(_, k)| k.clone());
+        let label = kind.as_ref().map(BlockChoice::label_of).unwrap_or("Texto");
+        let is = |c: BlockChoice| kind.as_ref().is_some_and(|k| k.same_family(&c.kind()));
+        let format = |what: Format| {
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.page.update(cx, |p, cx| p.format(what, window, cx));
+            })
+        };
+        // Bullet and to-do buttons turn the block into a text block again when it already is one.
+        let list_button = |choice: BlockChoice| {
+            let on = is(choice);
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                let Some((uid, _)) = this.page.read(cx).editing_block() else { return };
+                let target = if on { BlockChoice::Text } else { choice };
+                this.page.update(cx, |p, cx| p.set_block_kind(uid, target, window, cx));
+            })
+        };
+        let toolbar = Toolbar::new()
+            .child(
+                ToolbarButton::new("tb-undo", IconName::Undo2)
+                    .tooltip("Deshacer")
+                    .disabled(!can_undo)
+                    .on_click(cx.listener(|this, _, window, cx| this.page.update(cx, |p, cx| p.run_undo(window, cx)))),
+            )
+            .child(
+                ToolbarButton::new("tb-redo", IconName::Redo2)
+                    .tooltip("Rehacer")
+                    .disabled(!can_redo)
+                    .on_click(cx.listener(|this, _, window, cx| this.page.update(cx, |p, cx| p.run_redo(window, cx)))),
+            )
+            .child(ToolbarSeparator)
+            .child(BlockTypeSelect::new("tb-block", label).disabled(!text_block).on_click(cx.listener(
+                |this, ev: &ClickEvent, _, cx| {
+                    let at = point(ev.position().x - px(24.), ev.position().y + px(18.));
+                    this.open_menu(MenuKind::BlockType, at, cx);
+                },
+            )))
+            .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip("Negrita").disabled(!text_block).on_click(format(Format::Bold)))
+            .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip("Cursiva").disabled(!text_block).on_click(format(Format::Italic)))
+            .child(ToolbarButton::new("tb-code", IconName::Code).tooltip("Código en línea").disabled(!text_block).on_click(format(Format::Code)))
+            .child(ToolbarButton::new("tb-link", IconName::Link).tooltip("Enlace").disabled(!text_block).on_click(format(Format::Link)))
+            .child(ToolbarSeparator)
+            .child(
+                ToolbarButton::new("tb-list", IconName::List)
+                    .tooltip("Lista con viñetas")
+                    .selected(is(BlockChoice::Bullet))
+                    .disabled(!text_block)
+                    .on_click(list_button(BlockChoice::Bullet)),
+            )
+            .child(
+                ToolbarButton::new("tb-task", IconName::CircleCheck)
+                    .tooltip("Lista de tareas")
+                    .selected(is(BlockChoice::Todo))
+                    .disabled(!text_block)
+                    .on_click(list_button(BlockChoice::Todo)),
+            )
+            .right(
+                ToolbarButton::new("tb-panel", IconName::PanelRight)
+                    .tooltip("Panel lateral")
+                    .selected(self.panel.is_open())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let open = !this.panel.is_open();
+                        this.set_panel(open, cx);
+                    })),
+            );
+        // A toolbar press must not take the keyboard focus away from the block being edited.
+        div()
+            .w_full()
+            .flex_none()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(toolbar)
+            .into_any_element()
+    }
+
+    // -- status bar ---------------------------------------------------------------------------------
+
+    fn render_status(&self, t: &Tokens, cx: &Context<Self>) -> AnyElement {
+        let page = self.page.read(cx);
+        let save = match (&self.writer, &self.save_state) {
+            (None, _) if self.in_memory => StatusItem::new("Sin guardar (página en memoria)").icon(IconName::CircleAlert),
+            (None, _) => StatusItem::new("Sin libreta abierta").icon(IconName::Circle),
+            (_, SaveState::Saved) => StatusItem::new("Guardado").icon(IconName::CircleCheck),
+            (_, SaveState::Saving) => StatusItem::new("Guardando…").icon(IconName::LoaderCircle).spin(true),
+            (_, SaveState::Unsaved(_)) => StatusItem::new("Cambios sin guardar").icon(IconName::Circle),
+            (_, SaveState::Error(e)) => {
+                StatusItem::new(format!("Error al guardar: {e}")).icon(IconName::CircleAlert).color(t.danger)
+            }
+        };
+        let mut bar = StatusBar::new().left(save);
+        let mut dev: Vec<String> = Vec::new();
+        if crate::trace::enabled() && matches!(page.state, PageState::Ready) {
+            dev.push(format!("{} bloques", page.block_count()));
+            if let Some(tm) = &page.timings {
+                dev.push(format!("carga {:.0} ms", tm.load.as_secs_f64() * 1000.));
+                if let Some(ff) = tm.first_frame {
+                    dev.push(format!("primer fotograma {:.0} ms", ff.as_secs_f64() * 1000.));
+                }
+            }
+            if let Some(s) = self.perf.borrow().stats().filter(|s| s.scrolling) {
+                dev.push(format!("{:.0} fps · cpu {:.1}/{:.1} ms", s.fps, s.avg_cpu_ms, s.max_cpu_ms));
+            }
+        }
+        if !dev.is_empty() {
+            bar = bar.right(StatusItem::new(dev.join(" · ")));
+        }
+        if let Some(words) = page.words() {
+            bar = bar.right(StatusItem::new(if words == 1 { "1 palabra".to_string() } else { format!("{words} palabras") }));
+        }
+        if !self.notebook_name.is_empty() {
+            bar = bar.right(StatusItem::new(self.notebook_name.clone()).icon(IconName::BookOpen));
+        }
+        bar.into_any_element()
+    }
+
+    // -- side panel -----------------------------------------------------------------------------------
+
+    fn render_panel(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let tabs = PanelTabs::new([PanelTab::new("Esquema").icon(IconName::List)])
+            .active(0)
+            .show_close(true)
+            .on_select(|_, _, _| {})
+            .on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
+        let mut panel = SidePanel::new().animate_width("side-panel-slide", self.panel.is_open()).header(tabs);
+        if self.panel.mounted() {
+            let page = self.page.read(cx);
+            let outline = page.outline();
+            if outline.is_empty() {
+                panel = panel.child(
+                    div()
+                        .text_size(t.text_sm)
+                        .line_height(gpui::relative(t.line_relaxed))
+                        .text_color(t.text_faint)
+                        .child("Esta página aún no tiene títulos. Empieza un bloque con # o ## para crear uno."),
+                );
+            } else {
+                let items: Vec<OutlineItem> = outline
+                    .iter()
+                    .take(OUTLINE_MAX)
+                    .enumerate()
+                    .map(|(i, h)| {
+                        let title = if h.title.is_empty() { "Sin título".to_string() } else { h.title.clone() };
+                        let id = h.block_id.clone();
+                        OutlineItem::new(title, h.level as usize).current(self.current_heading == Some(i)).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.page.update(cx, |p, cx| {
+                                    p.scroll_to_block_id(&id);
+                                    cx.notify();
+                                });
+                            }),
+                        )
+                    })
+                    .collect();
+                panel = panel.child(OutlineList::new(items));
+                if outline.len() > OUTLINE_MAX {
+                    panel = panel.child(
+                        div()
+                            .text_size(t.text_xs)
+                            .text_color(t.text_faint)
+                            .child(format!("… y {} títulos más", outline.len() - OUTLINE_MAX)),
+                    );
+                }
+            }
+        }
+        panel.into_any_element()
+    }
+
+    // -- menus -----------------------------------------------------------------------------------------
+
+    fn render_menu(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let kind = self.menu_kind.clone()?;
+        let this = cx.entity();
+        let menu = match kind {
+            MenuKind::Notebooks => {
+                let data = self.data_dir_for_menu();
+                let mut menu = Menu::new().entry(MenuLabel::new("Libretas")).width(t.menu_width);
+                for nb in data.map(|d| notebooks::list(&d)).unwrap_or_default() {
+                    let current = self.notebook_id.as_deref() == Some(nb.id.as_str());
+                    let id = nb.id.clone();
+                    menu = menu.entry(
+                        MenuItem::new(nb.name.clone())
+                            .id(SharedString::from(format!("nb-{}", nb.id)))
+                            .icon(IconName::BookOpen)
+                            .checked(current)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.close_menu(cx);
+                                this.switch_notebook(&id, cx);
+                            })),
+                    );
+                }
+                menu
+            }
+            MenuKind::Tree(page_id) => {
+                let (a, b, c, d) = (page_id.clone(), page_id.clone(), page_id.clone(), page_id);
+                Menu::new()
+                    .width(t.menu_width)
+                    .entry(MenuItem::new("Abrir").icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.go_to(&a, Dest::Current, None, false, cx);
+                    })))
+                    .entry(
+                        MenuItem::new("Abrir en pestaña nueva").icon(IconName::ExternalLink).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.close_menu(cx);
+                                this.go_to(&b, Dest::NewTab, None, false, cx);
+                            },
+                        )),
+                    )
+                    .entry(MenuItem::new("Nueva subpágina").icon(IconName::Plus).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.new_page(Some(c.clone()), Dest::Current, cx);
+                        },
+                    )))
+                    .entry(MenuSeparator)
+                    .entry(MenuItem::new("Mover a la papelera").icon(IconName::Trash2).danger(true).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.close_menu(cx);
+                            if let Some(ix) = this.rows.iter().position(|r| r.id == d) {
+                                this.ask_trash(ix, window, cx);
+                            }
+                        }),
+                    ))
+            }
+            MenuKind::BlockType => {
+                let current = self.menu_block.and_then(|_| self.page.read(cx).editing_block()).map(|(_, k)| k);
+                let mut menu = Menu::new().width(t.menu_width);
+                for (choice, label, icon) in BLOCK_MENU {
+                    let checked = current.as_ref().is_some_and(|k| k.same_family(&choice.kind()));
+                    menu = menu.entry(MenuItem::new(label).icon(icon).checked(checked).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.close_menu(cx);
+                            if let Some(uid) = this.menu_block {
+                                this.page.update(cx, |p, cx| p.set_block_kind(uid, choice, window, cx));
+                            }
+                        },
+                    )));
+                }
+                menu
+            }
+            MenuKind::Settings => {
+                let s = &self.settings;
+                let mut menu = Menu::new().width(t.menu_width).entry(MenuLabel::new("Apariencia"));
+                for (pref, label, icon) in [
+                    (AppearancePref::System, "Según el sistema", IconName::Monitor),
+                    (AppearancePref::Dark, "Oscuro", IconName::Moon),
+                    (AppearancePref::Light, "Claro", IconName::Sun),
+                ] {
+                    menu = menu.entry(MenuItem::new(label).icon(icon).checked(s.appearance == pref).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.close_menu(cx);
+                            this.update_settings(window, |s| s.appearance = pref, cx);
+                        },
+                    )));
+                }
+                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Color de acento"));
+                for accent in Accent::ALL {
+                    menu = menu.entry(MenuItem::new(accent.label()).icon(IconName::Circle).checked(s.accent == accent).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.close_menu(cx);
+                            this.update_settings(window, |s| s.accent = accent, cx);
+                        }),
+                    ));
+                }
+                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Fuente de los títulos"));
+                for (font, label) in [(TitleFont::Serif, "Serif (Source Serif 4)"), (TitleFont::Sans, "Sans (Inter)")] {
+                    menu = menu.entry(MenuItem::new(label).icon(IconName::Type).checked(s.title_font == font).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.close_menu(cx);
+                            this.update_settings(window, |s| s.title_font = font, cx);
+                        }),
+                    ));
+                }
+                menu
+            }
+        };
+        let dismiss = move |_: &mut Window, cx: &mut gpui::App| {
+            this.update(cx, |s, cx| s.close_menu(cx));
+        };
+        floating_presence(self.menu_at, menu, &self.menu, dismiss, cx)
+    }
+
+    fn render_trash_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.trash_dialog.mounted() {
+            return None;
+        }
+        let title = self.trash_target.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
+        let dialog = ConfirmDialog::new(
+            "¿Mover a la papelera?",
+            format!("«{title}» y sus subpáginas se moverán a la papelera."),
+        )
+        .confirm_label("Mover a la papelera")
+        .cancel_label("Cancelar")
+        .danger(true)
+        .layer(true)
+        .leaving(!self.trash_dialog.is_open())
+        .epoch(self.trash_dialog.epoch())
+        .on_confirm(cx.listener(|this, _, window, cx| this.do_trash(window, cx)))
+        .on_cancel(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)));
+        Some(
+            div()
+                .key_context(CONFIRM_CONTEXT)
+                .track_focus(&self.confirm_focus)
+                .on_action(cx.listener(|this, _: &ConfirmTrash, window, cx| this.do_trash(window, cx)))
+                .on_action(cx.listener(|this, _: &CancelTrash, window, cx| this.cancel_trash(window, cx)))
+                .child(dialog)
+                .into_any_element(),
+        )
+    }
+
+    /// Development shortcuts (debug builds only): Ctrl+Alt+T look, F title font, A accent, M reduced motion.
+    fn debug_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = ev.keystroke.modifiers;
+        if !(m.control && m.alt) {
+            return;
+        }
+        match ev.keystroke.key.as_str() {
+            "t" => {
+                let dark = tokens(cx).appearance == Appearance::Dark;
+                self.update_settings(
+                    window,
+                    |s| s.appearance = if dark { AppearancePref::Light } else { AppearancePref::Dark },
+                    cx,
+                );
+            }
+            "f" => self.update_settings(
+                window,
+                |s| s.title_font = if s.title_font == TitleFont::Serif { TitleFont::Sans } else { TitleFont::Serif },
+                cx,
+            ),
+            "a" => self.update_settings(
+                window,
+                |s| {
+                    let i = Accent::ALL.iter().position(|a| *a == s.accent).unwrap_or(0);
+                    s.accent = Accent::ALL[(i + 1) % Accent::ALL.len()];
+                },
+                cx,
+            ),
+            "m" => {
+                let on = !tokens(cx).reduce_motion;
+                folio_ui::set_reduce_motion(cx, on);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Render for FolioApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.perf.borrow_mut().begin_frame();
+        let perf = self.perf.clone();
+        let t = tokens(cx).clone();
+        // Below this width the side panel folds away by itself.
+        let narrow = window.viewport_size().width < t.sidebar_width + t.side_panel_width + t.content_max_width * 0.7;
+        self.follow_window_width(narrow, cx);
+        if !self.search_presence.mounted() {
+            self.search = None;
+        }
+
+        let sidebar = self.render_sidebar(&t, cx);
+        let main = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg_content)
+            .child(self.render_tabs(cx, &t))
+            .child(self.render_toolbar(cx))
+            .child(self.page.clone())
+            .child(self.render_status(&t, cx));
+        let panel = self.render_panel(&t, cx);
+
+        let mut root = div()
+            .key_context(ROOT_CONTEXT)
+            .on_action(cx.listener(|this, _: &NewPage, _, cx| this.new_page(None, Dest::NewTab, cx)))
+            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+                if let Some(i) = this.tabs.active_index() {
+                    this.close_tab(i, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(1, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.cycle_tab(-1, cx)))
+            .size_full()
+            .relative()
+            .flex()
+            .flex_row()
+            .bg(t.bg_window)
+            .text_color(t.text)
+            .font_family(t.sans.clone())
+            .text_size(t.text_md)
+            .child(sidebar)
+            .child(main)
+            .child(panel);
+        if cfg!(debug_assertions) {
+            root = root.on_key_down(cx.listener(Self::debug_key));
+        }
+        if let Some(menu) = self.render_menu(&t, cx) {
+            root = root.child(menu);
+        }
+        if let Some(dialog) = self.render_trash_dialog(cx) {
+            root = root.child(dialog);
+        }
+        if let Some(search) = self.search.clone() {
+            root = root.child(search);
+        }
+        // Painted last: marks the end of the frame's CPU work.
+        root.child(canvas(|_, _, _| (), move |_, _, _, _| perf.borrow_mut().end_frame()).absolute().size_0())
+    }
+}
+
