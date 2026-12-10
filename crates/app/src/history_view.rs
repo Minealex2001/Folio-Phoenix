@@ -577,15 +577,56 @@ pub enum PreviewEvent {
 pub struct PreviewData {
     info: SnapshotInfo,
     version_title: String,
-    title_changed: Option<String>,
     version_docs: Vec<DocBlock>,
-    diff_docs: Vec<DocBlock>,
+    /// The version against the page as it is now.
+    vs_current: DiffSet,
+    /// The version against the version just before it (None for the oldest one).
+    vs_previous: Option<DiffSet>,
+}
+
+/// What to compare the previewed version with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DiffBase {
+    Current,
+    Previous,
+}
+
+/// One comparison, ready to draw: merged rows, their marks and the rows that differ.
+pub struct DiffSet {
+    docs: Vec<DocBlock>,
     marks: Vec<RowMark>,
     changes: Vec<usize>,
     counts: DiffCounts,
+    /// Note under the title when the page title differs in this comparison.
+    title_note: Option<String>,
+}
+
+fn build_diff(old: &[folio_core::Block], new: &[folio_core::Block], title_note: Option<String>) -> DiffSet {
+    let (merged, marks) = merged_rows(old, new);
+    let mut counts = DiffCounts::default();
+    for m in &marks {
+        match m {
+            RowMark::Added => counts.added += 1,
+            RowMark::Removed => counts.removed += 1,
+            RowMark::Changed { .. } => counts.changed += 1,
+            RowMark::Moved => counts.moved += 1,
+            RowMark::Same => {}
+        }
+    }
+    DiffSet { changes: change_rows(&marks), docs: prepare_blocks(merged), marks, counts, title_note }
 }
 
 /// Load a version and the current page (after everything queued is written) and build both views.
+impl PreviewData {
+    /// The comparison for `base` (the previous one falls back to the current page when there is none).
+    fn diff(&self, base: DiffBase) -> &DiffSet {
+        match base {
+            DiffBase::Previous => self.vs_previous.as_ref().unwrap_or(&self.vs_current),
+            DiffBase::Current => &self.vs_current,
+        }
+    }
+}
+
 pub fn compute_preview(db: &PathBuf, writer: Option<&WriterHandle>, id: i64) -> Result<PreviewData, String> {
     let work = || -> anyhow::Result<PreviewData> {
         if let Some(w) = writer {
@@ -595,26 +636,23 @@ pub fn compute_preview(db: &PathBuf, writer: Option<&WriterHandle>, id: i64) -> 
         let snap = store.load_snapshot(id)?.ok_or_else(|| anyhow::anyhow!("la versión ya no existe"))?;
         let current = store.load_blocks(&snap.info.page_id)?;
         let current_title = store.page_title(&snap.info.page_id)?;
-        let (merged, marks) = merged_rows(&snap.blocks, &current);
-        let mut counts = DiffCounts::default();
-        for m in &marks {
-            match m {
-                RowMark::Added => counts.added += 1,
-                RowMark::Removed => counts.removed += 1,
-                RowMark::Changed { .. } => counts.changed += 1,
-                RowMark::Moved => counts.moved += 1,
-                RowMark::Same => {}
+        let title_note = current_title.filter(|c| *c != snap.meta.title).map(|c| format!("Ahora el título es «{c}»"));
+        let vs_current = build_diff(&snap.blocks, &current, title_note);
+        // The version before this one (the list is newest first).
+        let all = store.list_snapshots(&snap.info.page_id)?;
+        let prev_id = all.iter().position(|i| i.id == id).and_then(|p| all.get(p + 1)).map(|i| i.id);
+        let vs_previous = match prev_id.map(|p| store.load_snapshot(p)).transpose()?.flatten() {
+            Some(prev) => {
+                let note = (prev.meta.title != snap.meta.title).then(|| format!("Antes el título era «{}»", prev.meta.title));
+                Some(build_diff(&prev.blocks, &snap.blocks, note))
             }
-        }
-        let title_changed = current_title.filter(|c| *c != snap.meta.title);
+            None => None,
+        };
         Ok(PreviewData {
             version_title: snap.meta.title.clone(),
-            title_changed,
-            changes: change_rows(&marks),
             version_docs: prepare_blocks(snap.blocks),
-            diff_docs: prepare_blocks(merged),
-            marks,
-            counts,
+            vs_current,
+            vs_previous,
             info: snap.info,
         })
     };
@@ -628,6 +666,7 @@ pub struct PreviewView {
     data: Option<Rc<PreviewData>>,
     error: Option<String>,
     diff_mode: bool,
+    base: DiffBase,
     current: Option<usize>,
     version_list: ListState,
     diff_list: ListState,
@@ -646,6 +685,7 @@ impl PreviewView {
             data: None,
             error: None,
             diff_mode: false,
+            base: DiffBase::Current,
             current: None,
             version_list: ListState::new(0, ListAlignment::Top, px(600.)),
             diff_list: ListState::new(0, ListAlignment::Top, px(600.)),
@@ -677,12 +717,12 @@ impl PreviewView {
                             "preview: version {} ({} blocks, {} rows in diff, {}) ready in {:.0} ms",
                             d.info.id,
                             d.version_docs.len(),
-                            d.diff_docs.len(),
-                            d.counts.summary(),
+                            d.vs_current.docs.len(),
+                            d.vs_current.counts.summary(),
                             t0.elapsed().as_secs_f64() * 1e3
                         );
                         this.version_list = ListState::new(d.version_docs.len(), ListAlignment::Top, px(600.));
-                        this.diff_list = ListState::new(d.diff_docs.len(), ListAlignment::Top, px(600.));
+                        this.diff_list = ListState::new(d.vs_current.docs.len(), ListAlignment::Top, px(600.));
                         this.data = Some(Rc::new(d));
                     }
                     Err(e) => this.error = Some(e),
@@ -701,6 +741,19 @@ impl PreviewView {
         }
     }
 
+    /// Switch what the diff compares with (rebuilds the row list; the scroll starts again).
+    pub fn set_base(&mut self, base: DiffBase, cx: &mut Context<Self>) {
+        let Some(d) = self.data.clone() else { return };
+        if (self.base == base && self.diff_mode) || (base == DiffBase::Previous && d.vs_previous.is_none()) {
+            return;
+        }
+        self.base = base;
+        self.current = None;
+        self.diff_mode = true;
+        self.diff_list = ListState::new(d.diff(base).docs.len(), ListAlignment::Top, px(600.));
+        cx.notify();
+    }
+
     pub fn diff_mode(&self) -> bool {
         self.diff_mode
     }
@@ -710,9 +763,10 @@ impl PreviewView {
         if !self.diff_mode {
             self.diff_mode = true;
         }
-        let pos = self.current.and_then(|row| d.changes.iter().position(|&c| c == row));
-        if let Some(i) = step_change(&d.changes, pos, forward) {
-            let row = d.changes[i];
+        let ds = d.diff(self.base);
+        let pos = self.current.and_then(|row| ds.changes.iter().position(|&c| c == row));
+        if let Some(i) = step_change(&ds.changes, pos, forward) {
+            let row = ds.changes[i];
             self.current = Some(row);
             self.diff_list.scroll_to(ListOffset { item_ix: row.saturating_sub(1), offset_in_item: px(0.) });
         }
@@ -726,17 +780,11 @@ impl PreviewView {
             text.push_str(&format!(" · «{l}»"));
         }
         let snap = d.info.id;
-        let el = div()
+        let top = div()
             .w_full()
-            .flex_none()
             .flex()
             .items_center()
             .gap(t.space_3)
-            .px(t.space_4)
-            .py(t.space_2_5)
-            .bg(t.accent_soft)
-            .border_b_1()
-            .border_color(t.accent_border)
             .child(Icon::new(IconName::History).size(t.icon_md).color(t.accent))
             .child(
                 div()
@@ -766,7 +814,44 @@ impl PreviewView {
                         cx.notify();
                     })),
             );
+        let el = div()
+            .w_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .px(t.space_4)
+            .py(t.space_2_5)
+            .bg(t.accent_soft)
+            .border_b_1()
+            .border_color(t.accent_border)
+            .child(top)
+            .child(div().pl(t.space_6).child(self.compare_toggle(d, t, cx)));
         slide_in(el, replay_id("preview-banner", 0), t, Edge::Top, px(12.), t.motion_slow).into_any_element()
+    }
+
+    /// "Comparar con: Actual | Anterior" (picking one shows the changes against it).
+    fn compare_toggle(&self, d: &PreviewData, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let on = |b: DiffBase| self.diff_mode && self.base == b;
+        let mut row = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Comparar con"))
+            .child(
+                Chip::new("Actual")
+                    .selected(on(DiffBase::Current))
+                    .into_element_clickable("prev-base-current", cx.listener(|this, _, _, cx| this.set_base(DiffBase::Current, cx))),
+            );
+        if d.vs_previous.is_some() {
+            row = row.child(
+                Chip::new("Anterior")
+                    .selected(on(DiffBase::Previous))
+                    .into_element_clickable("prev-base-previous", cx.listener(|this, _, _, cx| this.set_base(DiffBase::Previous, cx))),
+            );
+        }
+        row.into_any_element()
     }
 
     fn bar(&self, d: &PreviewData, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -786,17 +871,18 @@ impl PreviewView {
                     .into_element_clickable("prev-mode-version", cx.listener(|this, _, _, cx| this.set_diff_mode(false, cx))),
             )
             .child(
-                Chip::new("Cambios respecto a la actual")
+                Chip::new("Cambios")
                     .icon(IconName::Layers)
                     .selected(self.diff_mode)
                     .into_element_clickable("prev-mode-diff", cx.listener(|this, _, _, cx| this.set_diff_mode(true, cx))),
             );
         if self.diff_mode {
-            let pos = self.current.and_then(|r| d.changes.iter().position(|&c| c == r));
-            let label = match (pos, d.changes.len()) {
-                (_, 0) => d.counts.summary(),
-                (Some(p), n) => format!("Cambio {} de {n} · {}", p + 1, d.counts.summary()),
-                (None, n) => format!("{n} cambios · {}", d.counts.summary()),
+            let ds = d.diff(self.base);
+            let pos = self.current.and_then(|r| ds.changes.iter().position(|&c| c == r));
+            let label = match (pos, ds.changes.len()) {
+                (_, 0) => ds.counts.summary(),
+                (Some(p), n) => format!("Cambio {} de {n} · {}", p + 1, ds.counts.summary()),
+                (None, n) => format!("{n} cambios · {}", ds.counts.summary()),
             };
             bar = bar
                 .child(div().flex_1().min_w_0().truncate().text_size(t.text_sm).text_color(t.text_secondary).child(label))
@@ -804,14 +890,14 @@ impl PreviewView {
                     IconButton::new("prev-change-up", IconName::ChevronUp)
                         .sm()
                         .tooltip("Cambio anterior")
-                        .disabled(d.changes.is_empty())
+                        .disabled(ds.changes.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.step(false, cx))),
                 )
                 .child(
                     IconButton::new("prev-change-down", IconName::ChevronDown)
                         .sm()
                         .tooltip("Cambio siguiente")
-                        .disabled(d.changes.is_empty())
+                        .disabled(ds.changes.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.step(true, cx))),
                 );
         } else {
@@ -929,6 +1015,22 @@ fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> AnyElement 
             .child(Icon::new(IconName::ChevronRight).size(theme.icon_size).color(theme.text_muted))
             .child(div().flex_1().min_w_0().child(text()))
             .into_any_element(),
+        Kind::Table => read_only_table(block, theme, struck),
+        Kind::Image => div()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(theme.radius)
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
+            .flex()
+            .gap(px(8.))
+            .items_center()
+            .text_size(theme.small_size)
+            .text_color(theme.text_muted)
+            .child(Icon::new(IconName::Image).size(theme.icon_size).color(theme.text_muted))
+            .child(SharedString::from(format!("Imagen · {}", block.display())))
+            .into_any_element(),
         Kind::Other(name) => div()
             .px(px(12.))
             .py(px(8.))
@@ -943,7 +1045,52 @@ fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> AnyElement 
             .into_any_element(),
         Kind::Paragraph => text(),
     };
-    div().w_full().py(theme.block_gap).pl(theme.indent_per_depth * block.depth as f32).child(body).into_any_element()
+    div()
+        .w_full()
+        .py(theme.block_gap)
+        .pl(theme.indent_per_depth * block.depth as f32)
+        .font_family(theme.sans.clone())
+        .text_size(theme.body_size)
+        .line_height(line_h)
+        .text_color(if struck { theme.text_faint } else { theme.text })
+        .child(body)
+        .into_any_element()
+}
+
+/// A table drawn without editing hooks, with the same column widths as the page.
+fn read_only_table(block: &DocBlock, theme: &Theme, struck: bool) -> AnyElement {
+    use crate::table::{Align, CellMetrics};
+    let t = block.table().clone();
+    let m = CellMetrics::for_body(f32::from(theme.body_size), f32::from(theme.body_line_height()));
+    let widths = crate::table::column_widths(&t, &m);
+    let total: f32 = widths.iter().sum::<f32>() + 1.;
+    let mut grid = div().flex().flex_col().flex_none().w(px(total)).border_t_1().border_l_1().border_color(theme.border);
+    for r in 0..t.row_count() {
+        let header = t.header && r == 0;
+        let mut row = div().flex().flex_none();
+        for c in 0..t.cols {
+            let cell = div()
+                .flex_none()
+                .w(px(widths[c]))
+                .min_w_0()
+                .px(px(m.pad_x))
+                .py(px(m.pad_y))
+                .border_r_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .when(header, |d| d.bg(theme.surface).font_weight(FontWeight::SEMIBOLD).text_color(theme.text_strong))
+                .when(struck, |d| d.text_color(theme.text_faint).line_through())
+                .map(|d| match t.align(c) {
+                    Align::Center => d.text_center(),
+                    Align::Right => d.text_right(),
+                    _ => d,
+                })
+                .child(crate::blocks::inline_text(t.cell(r, c), theme).0);
+            row = row.child(cell);
+        }
+        grid = grid.child(row);
+    }
+    div().w_full().mt(px(4.)).child(div().w_full().overflow_x_hidden().child(grid)).into_any_element()
 }
 
 fn marker(theme: &Theme, glyph: String, text: AnyElement) -> AnyElement {
@@ -955,8 +1102,11 @@ fn marker(theme: &Theme, glyph: String, text: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-fn preview_row(d: &PreviewData, diff: bool, ix: usize, selected: bool, t: &Tokens, theme: &Theme) -> AnyElement {
-    let (docs, mark) = if diff { (&d.diff_docs, &d.marks[ix]) } else { (&d.version_docs, &RowMark::Same) };
+fn preview_row(d: &PreviewData, diff: Option<DiffBase>, ix: usize, selected: bool, t: &Tokens, theme: &Theme) -> AnyElement {
+    let (docs, mark) = match diff {
+        Some(b) => (&d.diff(b).docs, &d.diff(b).marks[ix]),
+        None => (&d.version_docs, &RowMark::Same),
+    };
     let block = &docs[ix];
     let (bar, fill) = match mark {
         RowMark::Same => (None, None),
@@ -992,7 +1142,7 @@ fn preview_row(d: &PreviewData, diff: bool, ix: usize, selected: bool, t: &Token
 impl Render for PreviewView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let mut root = div().flex_1().min_h_0().w_full().flex().flex_col().bg(t.bg_content);
+        let mut root = div().size_full().flex().flex_col().bg(t.bg_content);
         let Some(d) = self.data.clone() else {
             let msg = self.error.clone().map(|e| format!("No se pudo abrir la versión: {e}")).unwrap_or_else(|| "Cargando la versión…".into());
             return root
@@ -1009,15 +1159,18 @@ impl Render for PreviewView {
         };
         root = root.child(self.banner(&d, &t, cx)).child(self.bar(&d, &t, cx));
         let diff = self.diff_mode;
+        let base = diff.then_some(self.base);
         let state = if diff { self.diff_list.clone() } else { self.version_list.clone() };
         let selected = if diff { self.current } else { None };
         let dd = d.clone();
         let tt = t.clone();
         let rows = list(state, move |ix, _w, cx| {
             let theme = cx.global::<Theme>();
-            preview_row(&dd, diff, ix, selected == Some(ix), &tt, theme)
+            preview_row(&dd, base, ix, selected == Some(ix), &tt, theme)
         })
-        .flex_1()
+        .absolute()
+        .top_0()
+        .left_0()
         .size_full();
         let title = {
             let mut h = div().w_full().pt(t.space_5).pb(t.space_3).flex().flex_col().gap(t.space_1).child(
@@ -1028,8 +1181,8 @@ impl Render for PreviewView {
                     .text_color(t.text_strong)
                     .child(if d.version_title.trim().is_empty() { "Sin título".to_string() } else { d.version_title.clone() }),
             );
-            if let (true, Some(now)) = (diff, d.title_changed.clone()) {
-                h = h.child(div().text_size(t.text_xs).text_color(t.warning).child(format!("Ahora el título es «{now}»")));
+            if let (true, Some(note)) = (diff, d.diff(self.base).title_note.clone()) {
+                h = h.child(div().text_size(t.text_xs).text_color(t.warning).child(note));
             }
             h
         };
@@ -1043,7 +1196,7 @@ impl Render for PreviewView {
             .flex()
             .flex_col()
             .child(title)
-            .child(div().flex_1().min_h_0().child(rows));
+            .child(div().flex_1().min_h_0().relative().child(rows));
         let body = div().flex_1().min_h_0().w_full().flex().child(column);
         let mode_id = replay_id(if diff { "prev-body-diff" } else { "prev-body-ver" }, 0);
         root.child(fade_in(body, mode_id, &t))

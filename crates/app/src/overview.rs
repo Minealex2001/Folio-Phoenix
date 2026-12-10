@@ -18,6 +18,21 @@ pub const RECENT_NOTES: usize = 6;
 pub const ACTIVITY_LINES: usize = 5;
 /// Tasks shown in "Tareas de hoy".
 pub const TODAY_TASKS: usize = 6;
+/// Days ahead that "Tareas de hoy" looks at (the old app's window).
+pub const TODAY_WINDOW_DAYS: i64 = 14;
+
+/// Open tasks that are overdue or due within the next `TODAY_WINDOW_DAYS` days, ordered by due
+/// date (ties keep notebook order), at most `limit`. `today` is `YYYY-MM-DD`.
+pub fn due_window(open: Vec<TaskItem>, today: &str, limit: usize) -> Vec<TaskItem> {
+    let end = folio_store::queries::shift_date(today, TODAY_WINDOW_DAYS);
+    let mut v: Vec<TaskItem> = open
+        .into_iter()
+        .filter(|t| TaskFilter::Overdue.matches(t, today) || t.due.as_deref().is_some_and(|d| d >= today && d <= end.as_str()))
+        .collect();
+    v.sort_by(|a, b| a.due.cmp(&b.due));
+    v.truncate(limit);
+    v
+}
 
 /// What Home needs to know about the calendar it shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,8 +59,8 @@ pub struct HomeData {
     pub edit_days: Vec<u32>,
     pub activity: Vec<Activity>,
     pub today_tasks: Vec<TaskItem>,
-    /// True when `today_tasks` are tasks due today; false when none has a
-    /// date for today and these are the open tasks of the latest edited pages.
+    /// True when `today_tasks` are overdue or due in the next 14 days; false when none has
+    /// such a date and these are the open tasks of the latest edited pages.
     pub today_is_dated: bool,
     pub edited_today: i64,
     pub pages: i64,
@@ -84,10 +99,10 @@ pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
         d.edited_today = s.count_pages_edited_between(a, b)?;
         d.pages = s.count_live_pages()?;
         d.activity = s.recent_activity(ACTIVITY_LINES)?;
-        d.today_tasks = s.tasks(TaskFilter::DueToday, &today, Some(TODAY_TASKS))?;
+        d.today_tasks = due_window(s.tasks(TaskFilter::Open, &today, None)?, &today, TODAY_TASKS);
         d.today_is_dated = !d.today_tasks.is_empty();
         if d.today_tasks.is_empty() {
-            // Nothing is due today: the open tasks of the pages edited most recently.
+            // Nothing is due in the window: the open tasks of the pages edited most recently.
             for p in s.recent_pages(30)? {
                 for t in s.tasks_in_page(&p.page_id, TaskFilter::Open, &today)? {
                     if d.today_tasks.len() < TODAY_TASKS {
@@ -120,6 +135,30 @@ mod tests {
             extra.insert("dueDate".into(), json!(d));
         }
         Block { id: id.into(), kind: "todo".into(), text: text.into(), depth: 0, checked: Some(false), extra }
+    }
+
+    #[test]
+    fn today_window_is_14_days_plus_overdue_by_due_date() {
+        let item = |id: &str, due: Option<&str>| folio_store::TaskItem {
+            block_id: id.into(),
+            page_id: "p".into(),
+            page_title: "P".into(),
+            kind: folio_store::TaskKind::Task,
+            text: id.into(),
+            done: false,
+            due: due.map(String::from),
+            priority: None,
+            raw: None,
+            tags: vec![],
+            assignee: None,
+        };
+        let v = due_window(
+            vec![item("far", Some("2026-02-01")), item("soon", Some("2026-01-14")), item("late", Some("2025-12-30")), item("none", None), item("edge", Some("2026-01-15"))],
+            "2026-01-01",
+            6,
+        );
+        let ids: Vec<_> = v.iter().map(|x| x.block_id.as_str()).collect();
+        assert_eq!(ids, ["late", "soon", "edge"]);
     }
 
     #[test]

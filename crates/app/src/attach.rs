@@ -7,7 +7,6 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
@@ -109,13 +108,8 @@ fn on_writer<T: Send + 'static>(
     writer: &WriterHandle,
     f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let (tx, rx) = channel();
-    if !writer.run_job(move |s| {
-        let _ = tx.send(f(s));
-    }) {
-        bail!("the notebook is closed");
-    }
-    rx.recv_timeout(WAIT).map_err(|_| anyhow!("timed out talking to the store"))?
+    let rx = writer.run_job_now("attachment", f);
+    rx.recv_timeout(WAIT).map_err(|_| anyhow!("timed out talking to the store"))?.map_err(|e| anyhow!(e))
 }
 
 /// Get the picture a block points at. Blocking: run it off the UI thread.
@@ -175,9 +169,7 @@ pub fn store_incoming(writer: &WriterHandle, incoming: Incoming) -> Result<(Stor
 
 /// Record that block `block_id` of `page_id` uses attachment `hash` (fire and forget).
 pub fn record_ref(writer: &WriterHandle, hash: String, page_id: String, block_id: String) {
-    writer.run_job(move |s| {
-        let _ = s.add_attachment_ref(&hash, &page_id, &block_id);
-    });
+    let _ = writer.run_job_now("attachment-ref", move |s| s.add_attachment_ref(&hash, &page_id, &block_id).map(|_| ()));
 }
 
 #[cfg(test)]

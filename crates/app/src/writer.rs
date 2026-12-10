@@ -104,14 +104,12 @@ enum Cmd {
     CreatePage { parent: Option<String>, title: String, reply: Sender<Result<PageMeta, String>> },
     Trash { page: String, reply: Sender<Result<Vec<String>, String>> },
     RepairIds { page: String, reply: Sender<Result<usize, String>> },
-    /// Run store code on the writer thread, in order with everything else (it writes its own reply).
-    Job { name: &'static str, run: Box<dyn FnOnce(&mut Store) + Send> },
+    /// Run store code on the writer thread (it writes its own reply). `now`: straight away, without
+    /// waiting for queued edits and without ending a typing run (picture reads); otherwise in order.
+    Job { name: &'static str, run: Box<dyn FnOnce(&mut Store) + Send>, now: bool },
     /// The page is no longer shown: make it durable and snapshot it if it changed.
     PageClosed(String),
     Flush(Sender<()>),
-    /// Run a closure on the store right away (attachments: add a blob, look a path up).
-    /// It does not wait for queued edits and does not end a typing run.
-    Job(Box<dyn FnOnce(&mut Store) + Send>),
     Stop(Sender<()>),
     /// Test hook: die without writing anything else (a crash).
     Abort,
@@ -204,11 +202,6 @@ impl WriterHandle {
         self.send(Cmd::Ops { page: page.to_string(), ops }, n);
     }
 
-    /// Run `f` on the writer's store connection (see `Cmd::Job`). False if the writer is gone.
-    pub fn run_job(&self, f: impl FnOnce(&mut Store) + Send + 'static) -> bool {
-        self.send(Cmd::Job(Box::new(f)), 0)
-    }
-
     /// Queue a page rename (coalesced like typing).
     pub fn rename(&self, page: &str, title: &str) {
         self.send(Cmd::Title { page: page.to_string(), title: title.to_string() }, 1);
@@ -240,6 +233,25 @@ impl WriterHandle {
         name: &'static str,
         f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
     ) -> Receiver<Result<T, String>> {
+        self.job(name, false, f)
+    }
+
+    /// Like `run_job` but straight away: it does not wait for queued edits nor force them out
+    /// (attachments: add a blob, read a picture).
+    pub fn run_job_now<T: Send + 'static>(
+        &self,
+        name: &'static str,
+        f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    ) -> Receiver<Result<T, String>> {
+        self.job(name, true, f)
+    }
+
+    fn job<T: Send + 'static>(
+        &self,
+        name: &'static str,
+        now: bool,
+        f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    ) -> Receiver<Result<T, String>> {
         let (reply, rx) = channel();
         let run = Box::new(move |store: &mut Store| {
             let r = match catch_unwind(AssertUnwindSafe(|| f(store))) {
@@ -255,7 +267,7 @@ impl WriterHandle {
             };
             let _ = reply.send(r);
         });
-        self.send(Cmd::Job { name, run }, 1);
+        self.send(Cmd::Job { name, run, now }, if now { 0 } else { 1 });
         rx
     }
 
@@ -431,7 +443,11 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                 }
                 Cmd::Trash { page, reply } => push_structural(&mut q, Kind::Trash { page, reply }),
                 Cmd::RepairIds { page, reply } => push_structural(&mut q, Kind::RepairIds { page, reply }),
-                Cmd::Job { name, run } => push_structural(&mut q, Kind::Job { name, run }),
+                Cmd::Job { name, run, now: true } => {
+                    let _ = name;
+                    run(&mut store);
+                }
+                Cmd::Job { name, run, now: false } => push_structural(&mut q, Kind::Job { name, run }),
                 Cmd::PageClosed(page) => {
                     if runner.tracker.is_dirty(&page) {
                         drain(&mut q, &mut store, &sh, &opts);
@@ -441,9 +457,6 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                 Cmd::Flush(reply) => {
                     drain(&mut q, &mut store, &sh, &opts);
                     let _ = reply.send(());
-                }
-                Cmd::Job(f) => {
-                    let _ = catch_unwind(AssertUnwindSafe(|| f(&mut store)));
                 }
                 Cmd::Stop(reply) => {
                     drain(&mut q, &mut store, &sh, &opts);
