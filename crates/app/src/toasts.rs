@@ -35,13 +35,6 @@ pub struct Toasts {
     next_id: u64,
 }
 
-impl Toasts {
-    /// Messages of the toasts that are showing (not leaving), oldest first.
-    pub fn messages(&self) -> Vec<String> {
-        self.items.iter().filter(|t| t.presence.is_open()).map(|t| t.message.to_string()).collect()
-    }
-}
-
 impl FolioApp {
     /// Show a toast. `action`: label and what clicking it does.
     pub(crate) fn toast(

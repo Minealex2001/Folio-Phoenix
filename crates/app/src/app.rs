@@ -26,6 +26,7 @@ use gpui::{
 };
 
 use crate::history_view::{HistoryEvent, HistoryPanel, PreviewView};
+use crate::links_view::{LinksEvent, LinksPanel};
 use crate::model::{DocBlock, prepare_blocks};
 use crate::opener::{OpenedNotebook, Source, Startup, open_notebook, open_reader};
 use crate::page::{PageEvent, PageView};
@@ -162,6 +163,8 @@ pub struct FolioApp {
     pub(crate) screens: Screens,
     pub(crate) db: Option<PathBuf>,
     pub(crate) history: Entity<HistoryPanel>,
+    /// The "Enlaces" tab of the right panel (see `links_view.rs`).
+    pub(crate) links: Entity<LinksPanel>,
     pub(crate) preview: Option<Entity<PreviewView>>,
     pub(crate) preview_sub: Option<gpui::Subscription>,
     pub(crate) trash_view: Option<Entity<TrashView>>,
@@ -225,6 +228,8 @@ pub struct FolioApp {
     _startup_task: Option<Task<()>>,
     pub(crate) load_task: Option<Task<()>>,
     pub(crate) op_task: Option<Task<()>>,
+    /// Pending (debounced) push of the page list to the page view, for `@` mentions.
+    dir_task: Option<Task<()>>,
     _status_task: Option<Task<()>>,
 }
 
@@ -303,12 +308,16 @@ impl FolioApp {
         let page = cx.new(|cx| PageView::new(perf.clone(), cx));
         let history = cx.new(|_| HistoryPanel::new());
         cx.subscribe(&history, |this, _, ev: &HistoryEvent, cx| this.on_history_event(ev, cx)).detach();
+        let links = cx.new(|_| LinksPanel::new());
+        cx.subscribe(&links, |this, _, ev: &LinksEvent, cx| this.on_links_event(ev, cx)).detach();
         cx.subscribe(&page, |this, _, ev: &PageEvent, cx| match ev {
             PageEvent::Changed => {
                 this.poll_save_state(cx);
                 cx.notify();
             }
             PageEvent::OpenPage { page_id } => this.go_to(page_id, Dest::Current, None, false, cx),
+            PageEvent::OpenPageInNewTab { page_id } => this.go_to(page_id, Dest::NewTab, None, false, cx),
+            PageEvent::PageCreated => this.reload_tree(None, cx),
             PageEvent::BenchFrame => {
                 // Round 1 is the cold open (fonts, glyphs); later rounds reopen
                 // an identical page in the warm app.
@@ -323,6 +332,7 @@ impl FolioApp {
                 if let Some(row) = this.rows.iter_mut().find(|r| &r.id == page_id) {
                     row.title = title.clone().into();
                 }
+                this.push_directory(cx);
                 let shown = if title.trim().is_empty() { "Sin título" } else { title.as_str() };
                 this.tabs.rename(page_id, shown);
                 cx.notify();
@@ -344,6 +354,7 @@ impl FolioApp {
             screens,
             page,
             history,
+            links,
             preview: None,
             preview_sub: None,
             trash_view: None,
@@ -395,6 +406,7 @@ impl FolioApp {
             _startup_task: None,
             load_task: None,
             op_task: None,
+            dir_task: None,
             _status_task: None,
         };
         match startup.source {
@@ -418,6 +430,7 @@ impl FolioApp {
         self.poll_save_state(cx);
         self.history_tick(cx);
         self.security_tick(cx);
+        self.links_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }
@@ -439,6 +452,7 @@ impl FolioApp {
         if st != self.save_state {
             if st == SaveState::Saved {
                 self.screens_dirty(cx);
+                self.links.update(cx, |l, _| l.mark_dirty());
             }
             self.save_state = st;
             cx.notify();
@@ -511,12 +525,18 @@ impl FolioApp {
                 if self.settings_dir.is_none() {
                     self.settings_dir = Some(n.data_dir.clone());
                 }
+                // Remote pictures are cached next to the notebooks, never inside one.
+                let cache = n.data_dir.join("cache").join("remote-images");
+                let auto = self.settings.remote_images;
+                self.page.update(cx, |p, cx| p.set_remote(auto, Some(cache), cx));
                 self.rows = rows_from(n.tree);
                 self.rows_changed();
+                self.push_directory(cx);
                 self.sidebar_message =
                     if self.rows.is_empty() { Some(("Aún no hay páginas. Pulsa Ctrl+N".into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
+                self.links.update(cx, |l, cx| l.set_context(Some(n.info.db.clone()), Some(n.writer.clone()), cx));
                 self.refresh_trash_count(cx);
                 self.refresh_screens(Duration::ZERO, cx);
                 self.reader = Some(n.reader);
@@ -559,6 +579,10 @@ impl FolioApp {
             h.set_context(None, None);
             h.show_page(None, cx);
         });
+        self.links.update(cx, |l, cx| {
+            l.set_context(None, None, cx);
+            l.show_page(None, cx);
+        });
         self.trash_count = 0;
         self.writer = None;
         self.reader = None;
@@ -587,6 +611,23 @@ impl FolioApp {
     }
 
     // -- the tree ------------------------------------------------------------------------
+
+    /// Tell the page view which pages exist (for `@` mentions and chips). Debounced: renaming a
+    /// page by typing must not rebuild the list on every key. The index is built off the UI thread.
+    pub(crate) fn push_directory(&mut self, cx: &mut Context<Self>) {
+        let pages: Vec<(String, String, Option<String>)> =
+            self.rows.iter().map(|r| (r.id.clone(), r.title.to_string(), r.emoji.as_ref().map(|e| e.to_string()))).collect();
+        let page = self.page.clone();
+        self.dir_task = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let dir = cx
+                .background_spawn(async move {
+                    crate::mention::Directory::new(pages.into_iter().map(|(i, t, e)| crate::mention::Entry::new(i, t, e)).collect())
+                })
+                .await;
+            page.update(cx, |p, cx| p.set_directory(dir, cx));
+        }));
+    }
 
     /// Recompute what depends on `rows`.
     pub(crate) fn rows_changed(&mut self) {
@@ -717,6 +758,7 @@ impl FolioApp {
     fn show_no_page(&mut self, cx: &mut Context<Self>) {
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(None, cx));
+        self.links.update(cx, |l, cx| l.show_page(None, cx));
         self.selected = None;
         self.load_task = None;
         self.page.update(cx, |p, cx| {
@@ -746,6 +788,7 @@ impl FolioApp {
         }
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(Some(id.clone()), cx));
+        self.links.update(cx, |l, cx| l.show_page(Some(id.clone()), cx));
         self.selected = Some(ix);
         self.reveal_row(ix);
         if let Some(vix) = self.visible.iter().position(|&v| v == ix) {
@@ -791,6 +834,7 @@ impl FolioApp {
                         let current = this.current_page_id().map(str::to_string);
                         this.rows = rows_from(tree);
                         this.rows_changed();
+                        this.push_directory(cx);
                         this.selected = current.and_then(|id| this.rows.iter().position(|r| r.id == id));
                         for i in 0..this.tabs.len() {
                             let Some(t) = this.tabs.get(i) else { continue };
@@ -991,6 +1035,8 @@ impl FolioApp {
         change(&mut self.settings);
         self.settings.apply(prefs::system_appearance(window.appearance()), cx);
         cx.set_global(PrefsGlobal(self.settings.clone()));
+        let auto = self.settings.remote_images;
+        self.page.update(cx, |p, cx| p.set_remote(auto, None, cx));
         if let Some(dir) = &self.settings_dir
             && let Err(e) = self.settings.save(dir)
         {

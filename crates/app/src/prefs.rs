@@ -73,10 +73,9 @@ pub struct Settings {
     pub appearance: AppearancePref,
     pub accent: Accent,
     pub title_font: TitleFont,
-    /// Remove slides and animations (key `reduce_motion`).
+    /// Collapse every animation to an instant change.
     pub reduce_motion: bool,
-    /// Load remote images automatically (key `remote_images`, default off). Only the stored
-    /// preference lives here; whoever loads images reads it.
+    /// Download the pictures of `http(s)` image blocks without asking (default: off).
     pub remote_images: bool,
     /// Minutes of inactivity before an encrypted notebook locks (1..=60); `None` is "Nunca".
     pub auto_lock_minutes: Option<u32>,
@@ -111,11 +110,11 @@ impl Settings {
             },
             "accent": self.accent.key(),
             "titleFont": match self.title_font { TitleFont::Serif => "serif", TitleFont::Sans => "sans" },
-            "reduce_motion": self.reduce_motion,
-            "remote_images": self.remote_images,
+            "reduceMotion": self.reduce_motion,
+            "remoteImages": self.remote_images,
             // 0 means "Nunca".
-            "auto_lock_minutes": self.auto_lock_minutes.unwrap_or(0),
-            "lock_on_minimize": self.lock_on_minimize,
+            "autoLockMinutes": self.auto_lock_minutes.unwrap_or(0),
+            "lockOnMinimize": self.lock_on_minimize,
         })
     }
 
@@ -133,16 +132,12 @@ impl Settings {
         if v.get("titleFont").and_then(Value::as_str) == Some("sans") {
             s.title_font = TitleFont::Sans;
         }
-        if let Some(b) = v.get("reduce_motion").and_then(Value::as_bool) {
-            s.reduce_motion = b;
-        }
-        if let Some(b) = v.get("remote_images").and_then(Value::as_bool) {
-            s.remote_images = b;
-        }
-        if let Some(n) = v.get("auto_lock_minutes").and_then(Value::as_u64) {
+        s.reduce_motion = v.get("reduceMotion").and_then(Value::as_bool).unwrap_or(false);
+        s.remote_images = v.get("remoteImages").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(n) = v.get("autoLockMinutes").and_then(Value::as_u64) {
             s.auto_lock_minutes = if n == 0 { None } else { Some((n as u32).clamp(1, 60)) };
         }
-        if let Some(b) = v.get("lock_on_minimize").and_then(Value::as_bool) {
+        if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
             s.lock_on_minimize = b;
         }
         s
@@ -180,10 +175,9 @@ impl Settings {
 
     /// Install matching tokens (the theme adapter follows) and repaint every window.
     pub fn apply(&self, system: Appearance, cx: &mut App) {
-        let reduce_motion = self.reduce_motion;
         let mut t = Tokens::new(self.resolved(system), cx);
         t.title_font = self.title_font;
-        t.reduce_motion = reduce_motion;
+        t.reduce_motion = self.reduce_motion;
         let accent = self.accent.color(&t);
         t.set_accent(accent);
         cx.set_global(t);
@@ -209,6 +203,8 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.appearance, AppearancePref::System);
         assert_eq!(s.title_font, TitleFont::Serif);
+        assert!(!s.remote_images, "remote pictures are opt-in");
+        assert_eq!(s.to_json()["remoteImages"], false);
         assert_eq!(s.resolved(Appearance::Light), Appearance::Light);
         assert_eq!(s.resolved(Appearance::Dark), Appearance::Dark);
     }
@@ -218,8 +214,10 @@ mod tests {
         for appearance in [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light] {
             for accent in Accent::ALL {
                 for title_font in [TitleFont::Serif, TitleFont::Sans] {
-                    let s = Settings { appearance, accent, title_font, ..Settings::default() };
-                    assert_eq!(Settings::from_json(&s.to_json()), s);
+                    for reduce_motion in [false, true] {
+                        let s = Settings { appearance, accent, title_font, reduce_motion, remote_images: reduce_motion, ..Settings::default() };
+                        assert_eq!(Settings::from_json(&s.to_json()), s);
+                    }
                 }
             }
         }
@@ -229,7 +227,7 @@ mod tests {
     fn file_round_trip_and_damaged_files() {
         let d = TempDir::new().unwrap();
         assert_eq!(Settings::load(d.path()), Settings::default());
-        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans, ..Settings::default() };
+        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans, reduce_motion: true, remote_images: true, ..Settings::default() };
         s.save(d.path()).unwrap();
         assert_eq!(Settings::load(d.path()), s);
         assert!(!d.path().join("settings.json.tmp").exists());
@@ -251,10 +249,10 @@ mod tests {
         s.save(d.path()).unwrap();
         assert_eq!(Settings::load(d.path()), s);
         let raw: Value = serde_json::from_slice(&std::fs::read(Settings::path(d.path())).unwrap()).unwrap();
-        assert_eq!(raw["remote_images"], true);
-        assert_eq!(raw["reduce_motion"], true);
+        assert_eq!(raw["remoteImages"], true);
+        assert_eq!(raw["reduceMotion"], true);
         // out-of-range minutes are clamped, junk keeps the default
-        let v = json!({"auto_lock_minutes": 500, "remote_images": "yes"});
+        let v = json!({"autoLockMinutes": 500, "remoteImages": "yes"});
         let l = Settings::from_json(&v);
         assert_eq!(l.auto_lock_minutes, Some(60));
         assert!(!l.remote_images);

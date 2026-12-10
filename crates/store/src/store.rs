@@ -240,6 +240,7 @@ impl Store {
         conn.pragma_update(None, "cache_size", -opts.cache_kib)?;
         conn.pragma_update(None, "wal_autocheckpoint", 1000)?;
         schema::migrate(&mut conn)?;
+        crate::links::ensure_links_schema(&conn)?;
         Ok(Self {
             conn,
             path: path.to_path_buf(),
@@ -728,6 +729,7 @@ impl Store {
             block.checked.map(i64::from),
             extra_to_sql(&block.extra)
         ])?;
+        crate::links::process_dirty(&tx)?;
         log_op(&tx, &actor, Some(page_id), Some(&id), "block.insert", Some(&block_to_canonical_json(block)))?;
         tx.commit()?;
         self.hint = Some((page_id.to_string(), key, run));
@@ -852,6 +854,7 @@ pub(crate) fn fresh_block_id(page_id: &str) -> String {
 
 fn update_text(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str, text: &str) -> Result<()> {
     tx.prepare_cached("UPDATE blocks SET text = ?1 WHERE seq = ?2")?.execute(params![text, seq])?;
+    crate::links::process_dirty(tx)?;
     log_op(tx, actor, Some(page), Some(id), "block.text", Some(&serde_json::json!({ "text": text }).to_string()))
 }
 
@@ -886,6 +889,7 @@ fn update_fields(tx: &Connection, actor: &str, seq: i64, page: &str, id: &str, p
     vals.push(Sql::Integer(seq));
     let sql = format!("UPDATE blocks SET {} WHERE seq = ?", sets.join(", "));
     tx.prepare_cached(&sql)?.execute(rusqlite::params_from_iter(vals))?;
+    crate::links::process_dirty(tx)?;
     let payload = serde_json::json!({
         "text": patch.text, "kind": patch.kind, "depth": patch.depth,
         "checked": patch.checked, "extra": patch.extra,

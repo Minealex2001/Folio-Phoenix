@@ -112,6 +112,7 @@ enum Cmd {
     Flush(Sender<()>),
     Stop(Sender<()>),
     /// Test hook: die without writing anything else (a crash).
+    #[cfg(test)]
     Abort,
 }
 
@@ -340,6 +341,7 @@ impl WriterHandle {
         self.inner.shared.misses.load(Ordering::SeqCst)
     }
 
+    #[cfg(test)]
     pub fn latency_stats(&self) -> Option<LatencyStats> {
         latency_stats(&self.inner.shared)
     }
@@ -471,7 +473,8 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                     let _ = reply.send(());
                     return;
                 }
-                Cmd::Abort => return,
+            #[cfg(test)]
+            Cmd::Abort => return,
             }
         }
         while q.front().is_some_and(|h| h.deadline(&opts) <= Instant::now()) {

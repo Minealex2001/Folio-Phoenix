@@ -419,12 +419,19 @@ pub struct Chip {
     label: SharedString,
     icon: Option<IconName>,
     selected: bool,
+    solid: bool,
 }
 
 impl Chip {
     /// A neutral chip.
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), icon: None, selected: false }
+        Self { label: label.into(), icon: None, selected: false, solid: false }
+    }
+    /// When selected, fill with the solid accent instead of the soft tint (for chips that sit
+    /// on an accent-tinted surface, where the soft tint would not stand out).
+    pub fn solid(mut self, solid: bool) -> Self {
+        self.solid = solid;
+        self
     }
     /// Leading icon.
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -441,7 +448,11 @@ impl Chip {
 impl RenderOnce for Chip {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
-        let (bg, fg) = if self.selected { (t.accent_soft, t.text_strong) } else { (t.chip, t.text_secondary) };
+        let (bg, fg) = match (self.selected, self.solid) {
+            (true, true) => (t.accent, t.on_accent),
+            (true, false) => (t.accent_soft, t.text_strong),
+            _ => (t.chip, t.text_secondary),
+        };
         div()
             .flex()
             .flex_none()

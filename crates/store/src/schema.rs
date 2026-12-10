@@ -192,11 +192,18 @@ CREATE TABLE snapshots (
 CREATE INDEX snapshots_page ON snapshots(page_id, created_at);
 ";
 
+/// Version 5: a partial, covering index over task-like blocks only (to-dos and tasks are a tiny
+/// share of a notebook's blocks), so counting and listing tasks does not scan the whole table.
+const TASK_INDEX: &str = "
+CREATE INDEX blocks_tasks ON blocks(kind, page_id, checked, text) WHERE kind IN ('todo','task');
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
     Migration { name: "attachments", sql: ATTACHMENTS },
     Migration { name: "page_history", sql: HISTORY },
+    Migration { name: "task_block_index", sql: TASK_INDEX },
 ];
 
 pub fn latest_version() -> i64 {

@@ -109,6 +109,8 @@ fn main() -> Result<()> {
     println!("    -> {} days with edits", r.len());
     time("count_pages_edited_between(today)", 7, || s.count_pages_edited_between(now_day * 86_400_000, (now_day + 1) * 86_400_000).unwrap());
     time("pages_edited_between(today, 20)", 7, || s.pages_edited_between(now_day * 86_400_000, (now_day + 1) * 86_400_000, 20).unwrap());
+    // Before: the task queries without the migration-5 partial index.
+    rusqlite::Connection::open(&db)?.execute_batch("DROP INDEX blocks_tasks")?;
     let n = time("count_tasks(Open)", 7, || s.count_tasks(TaskFilter::Open, &today_s).unwrap());
     println!("    -> {n}");
     let n = time("count_tasks(All)", 7, || s.count_tasks(TaskFilter::All, &today_s).unwrap());
@@ -122,31 +124,19 @@ fn main() -> Result<()> {
     let r = time("tasks(All, no limit)", 7, || s.tasks(TaskFilter::All, &today_s, None).unwrap());
     println!("    -> {} rows", r.len());
 
-    println!("--- same task queries with a partial index on blocks(kind) (not in the schema) ---");
-    rusqlite::Connection::open(&db)?.execute_batch("CREATE INDEX blocks_task_kind ON blocks(kind) WHERE kind IN ('todo','task')")?;
+    println!("--- same task queries with the migration-5 partial covering index (blocks_tasks) ---");
+    rusqlite::Connection::open(&db)?.execute_batch("CREATE INDEX blocks_tasks ON blocks(kind, page_id, checked, text) WHERE kind IN ('todo','task')")?;
     {
         let raw = rusqlite::Connection::open(&db)?;
-        let mut st = raw.prepare("EXPLAIN QUERY PLAN SELECT b.id, b.page_id, p.title, b.kind, b.text, b.checked, b.extra FROM blocks b JOIN pages p ON p.id = b.page_id WHERE b.kind IN ('todo','task') AND p.trashed_at IS NULL ORDER BY b.seq")?;
+        let mut st = raw.prepare("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM blocks b JOIN pages p ON p.id = b.page_id WHERE b.kind IN ('todo','task') AND p.trashed_at IS NULL")?;
         let rows: Vec<String> = st.query_map([], |r| r.get::<_, String>(3))?.collect::<Result<_, _>>()?;
-        println!("plan: {rows:?}");
+        println!("count plan: {rows:?}");
     }
     let n = time("count_tasks(Open) + index", 7, || s.count_tasks(TaskFilter::Open, &today_s).unwrap());
     println!("    -> {n}");
+    let n = time("count_tasks(All) + index", 7, || s.count_tasks(TaskFilter::All, &today_s).unwrap());
+    println!("    -> {n}");
     let r = time("tasks(Open, no limit) + index", 7, || s.tasks(TaskFilter::Open, &today_s, None).unwrap());
-    println!("    -> {} rows", r.len());
-    println!("--- sparse tasks: 19 of 20 to-dos turned into paragraphs (about 0.5% of blocks), index dropped, then created ---");
-    {
-        let raw = rusqlite::Connection::open(&db)?;
-        raw.execute_batch("DROP INDEX blocks_task_kind; UPDATE blocks SET kind = 'paragraph' WHERE kind = 'todo' AND seq % 20 <> 0;")?;
-    }
-    let n = time("count_tasks(Open), no index", 7, || s.count_tasks(TaskFilter::Open, &today_s).unwrap());
-    println!("    -> {n}");
-    let r = time("tasks(Open), no index", 7, || s.tasks(TaskFilter::Open, &today_s, None).unwrap());
-    println!("    -> {} rows", r.len());
-    rusqlite::Connection::open(&db)?.execute_batch("CREATE INDEX blocks_task_kind ON blocks(kind) WHERE kind IN ('todo','task')")?;
-    let n = time("count_tasks(Open), with index", 7, || s.count_tasks(TaskFilter::Open, &today_s).unwrap());
-    println!("    -> {n}");
-    let r = time("tasks(Open), with index", 7, || s.tasks(TaskFilter::Open, &today_s, None).unwrap());
     println!("    -> {} rows", r.len());
     Ok(())
 }

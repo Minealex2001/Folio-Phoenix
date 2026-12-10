@@ -12,6 +12,7 @@ use gpui::{
 use folio_ui::primitives::Checkbox;
 use folio_ui::{Icon, IconName};
 
+use crate::mention::{self, Directory, MentionSpan};
 use crate::model::{DocBlock, Kind};
 use crate::page::PageView;
 use crate::page_ext::{ImgState, MenuKind};
@@ -26,13 +27,30 @@ pub fn rich_text(
     theme: &Theme,
     muted_strike: bool,
 ) -> (AnyElement, Option<TextLayout>) {
-    rich_text_of(block.display(), block.runs(), theme, muted_strike)
+    rich_text_of(block.display(), block.runs(), theme, muted_strike, &[])
+}
+
+/// Like [`rich_text`], with the mentions of pages drawn as chips that carry the pages' live
+/// titles. Also returns where the chips are (empty for the usual block without mentions).
+pub fn rich_text_dir(
+    block: &DocBlock,
+    theme: &Theme,
+    muted_strike: bool,
+    dir: Option<&Directory>,
+) -> (AnyElement, Option<TextLayout>, Vec<MentionSpan>) {
+    if !block.runs().iter().any(|r| r.mention.is_some()) {
+        let (el, layout) = rich_text_of(block.display(), block.runs(), theme, muted_strike, &[]);
+        return (el, layout, Vec::new());
+    }
+    let (display, runs, spans) = mention::substitute(block.display(), block.runs(), dir);
+    let (el, layout) = rich_text_of(&display, &runs, theme, muted_strike, &spans);
+    (el, layout, spans)
 }
 
 /// Inline Markdown `source` (a table cell) as wrapping text.
 pub fn inline_text(source: &str, theme: &Theme) -> (AnyElement, Option<TextLayout>) {
     let (display, runs) = crate::model::inline_runs(source);
-    rich_text_of(&display, &runs, theme, false)
+    rich_text_of(&display, &runs, theme, false, &[])
 }
 
 fn rich_text_of(
@@ -40,6 +58,7 @@ fn rich_text_of(
     runs: &[crate::model::InlineRun],
     theme: &Theme,
     muted_strike: bool,
+    mentions: &[MentionSpan],
 ) -> (AnyElement, Option<TextLayout>) {
     if display.is_empty() {
         // Keep one line of height for empty blocks.
@@ -49,6 +68,19 @@ fn rich_text_of(
         .iter()
         .map(|run| {
             let m = run.marks;
+            if run.mention.is_some() {
+                // A chip: tinted, no underline; muted when the page is gone.
+                let missing = mentions.iter().any(|s| s.orig.start <= run.range.start && s.new == run.range && s.missing);
+                let style = HighlightStyle {
+                    color: Some(if missing { theme.text_faint } else { theme.link }),
+                    font_weight: m.bold.then_some(FontWeight::BOLD),
+                    font_style: m.italic.then_some(FontStyle::Italic),
+                    background_color: Some(theme.inline_code_bg),
+                    strikethrough: missing.then_some(StrikethroughStyle { thickness: px(1.), color: None }),
+                    ..Default::default()
+                };
+                return (run.range.clone(), style);
+            }
             let style = HighlightStyle {
                 color: run.link.then_some(theme.link),
                 font_weight: m.bold.then_some(FontWeight::BOLD),
@@ -115,6 +147,8 @@ pub struct RowCtx<'a> {
     pub image: Option<ImageUi>,
     /// Code blocks: the copy button shows its "copied" tick.
     pub copied: bool,
+    /// The notebook's pages, for the mention chips.
+    pub dir: Option<std::sync::Arc<Directory>>,
 }
 
 /// What an image block needs to draw itself.
@@ -138,12 +172,14 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
         if let Some(editor) = editor_slot.borrow_mut().take() {
             return div().flex_1().min_w_0().child(editor).into_any_element();
         }
-        let (el, layout) = rich_text(block, theme, muted_strike);
+        let (el, layout, spans) = rich_text_dir(block, theme, muted_strike, rc.dir.as_deref());
         if !editable {
             return div().flex_1().min_w_0().child(el).into_any_element();
         }
         let page = rc.page.clone();
         let uid = block.uid;
+        let spans = std::rc::Rc::new(spans);
+        let (page2, layout2, spans2) = (rc.page.clone(), layout.clone(), spans.clone());
         div()
             .id(("text", ix))
             .flex_1()
@@ -152,10 +188,25 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
             .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                 cx.stop_propagation();
                 let hit = hit_display_index(&layout, ev.position);
+                // A chip opens its page (Ctrl+click: in a new tab); a missing page is plain text.
+                if let Some(m) = hit.and_then(|h| mention::hit(&spans, h)).filter(|m| !m.missing) {
+                    let (id, new_tab) = (m.page.clone(), ev.modifiers.control || ev.modifiers.platform);
+                    page.update(cx, |page, cx| page.open_mention(id, new_tab, cx)).ok();
+                    return;
+                }
+                let hit = hit.map(|h| mention::map_back(&spans, h));
                 page.update(cx, |page, cx| {
                     page.start_editing_from_click(uid, hit, window, cx)
                 })
                 .ok();
+            })
+            .on_mouse_down(MouseButton::Middle, move |ev, _, cx| {
+                let hit = hit_display_index(&layout2, ev.position);
+                if let Some(m) = hit.and_then(|h| mention::hit(&spans2, h)).filter(|m| !m.missing) {
+                    cx.stop_propagation();
+                    let id = m.page.clone();
+                    page2.update(cx, |page, cx| page.open_mention(id, true, cx)).ok();
+                }
             })
             .child(el)
             .into_any_element()
@@ -565,16 +616,50 @@ fn image_card(theme: &Theme, icon: IconName, title: &'static str, detail: Option
         .into_any_element()
 }
 
+/// A remote picture that is not downloaded: where it lives and a button that loads just this one.
+fn remote_card(url: &str, uid: u64, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
+    let host = crate::paste::host_of(url).unwrap_or(url).to_string();
+    let (page, u) = (rc.page.clone(), url.to_string());
+    div()
+        .w_full()
+        .h(px(56.))
+        .my(px(4.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(theme.radius)
+        .bg(theme.surface)
+        .border_1()
+        .border_dashed()
+        .border_color(theme.border)
+        .text_size(theme.small_size)
+        .text_color(theme.text_muted)
+        .child(Icon::new(IconName::ExternalLink).size(theme.icon_size).color(theme.text_faint))
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(format!("Imagen remota · {host}"))))
+        .child(
+            code_button("remote-load", uid, theme)
+                .h(px(28.))
+                .px(px(12.))
+                .bg(theme.divider)
+                .text_color(theme.text)
+                .child("Cargar imagen")
+                .on_click(move |_, _, cx| {
+                    let u = u.clone();
+                    page.update(cx, |p, cx| p.allow_remote(u, cx)).ok();
+                }),
+        )
+        .into_any_element()
+}
+
 fn image_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
     use crate::image::Source;
     let Some(ui) = &rc.image else { return div().into_any_element() };
     let uid = block.uid;
     match (&ui.source, &ui.state) {
         (Source::Empty, _) => image_card(theme, IconName::Image, "Pega o suelta una imagen aquí", None, 56.),
-        (Source::Remote(url), _) => {
-            image_card(theme, IconName::ExternalLink, "Imagen remota (todavía no se descarga)", Some(url.clone().into()), 56.)
-        }
-        (_, ImgState::Loading) => div()
+        (Source::Remote(url), ImgState::RemoteOff) => remote_card(url, uid, rc, theme),
+        (_, ImgState::Loading | ImgState::RemoteOff) => div()
             .w(relative(ui.factor))
             .aspect_ratio(16. / 9.)
             .my(px(4.))

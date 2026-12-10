@@ -20,6 +20,8 @@ zeroize = "1"
 printpdf = { version = "0.8", default-features = false }
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
+# Remote pictures: a small blocking HTTP client (run on the background executor). rustls, so no system TLS dependency.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 tempfile = "3"

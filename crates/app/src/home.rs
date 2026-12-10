@@ -15,7 +15,7 @@ use gpui::{
     Window, div, prelude::*,
 };
 
-use crate::clock::{Clock, due_label, greeting, long_date, relative, short_date, step_month};
+use crate::clock::{Clock, due_label, greeting, long_date, relative, compact_date, step_month};
 use crate::editor::{EditorEvent, TextEditor};
 use crate::overview::{HomeData, HomeRequest};
 use crate::tasks::{plain_text, rich};
@@ -294,7 +294,7 @@ impl HomeView {
     fn notes_card(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let year = folio_store::queries::civil_from_days(self.clock.today()).0;
         let (title, filtered) = match self.selected_day {
-            Some(day) => (format!("Notas del {}", short_date(day, year)), true),
+            Some(day) => (format!("Notas del {}", compact_date(day, year)), true),
             None => ("Notas recientes".to_string(), false),
         };
         let mut card = Card::new().icon(IconName::FileText).title(title).flex_1().min_w(t.sidebar_width + t.space_10);

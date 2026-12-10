@@ -13,8 +13,7 @@ use crate::history_view::{HistoryEvent, PreviewEvent, PreviewView, REFRESH_EVERY
 use crate::toasts::ToastFn;
 use crate::trash_view::{TrashEvent, TrashView, restore_message};
 
-/// The right panel's tabs.
-pub const TAB_OUTLINE: usize = 0;
+/// The right panel's history tab (the outline is tab 0).
 pub const TAB_HISTORY: usize = 1;
 
 impl FolioApp {
@@ -173,12 +172,6 @@ impl FolioApp {
         }));
         self.trash_view = Some(view);
         cx.notify();
-    }
-
-    pub(crate) fn close_trash(&mut self, cx: &mut Context<Self>) {
-        if self.screens.main == MainView::Trash {
-            self.show_main(MainView::Page, cx);
-        }
     }
 
     /// Leave the preview and the trash screen (a page is about to be shown).
