@@ -23,6 +23,9 @@ const AHEAD: u64 = 160_000;
 /// Frames kept behind the position (small backward seeks and the interpolation).
 const BEHIND: u64 = 16_000;
 
+/// Time the gain takes to travel the whole 0..1 range (about 5 ms: no click, no audible lag).
+const GAIN_RAMP_S: f32 = 0.005;
+
 /// What the player reads from: a file, a decrypted temporary file, a `Cursor` in tests.
 pub trait Source: Read + Seek + Send {}
 impl<T: Read + Seek + Send> Source for T {}
@@ -41,6 +44,10 @@ struct Shared {
     pos_milli: AtomicU64,
     playing: AtomicBool,
     speed_bits: AtomicU32,
+    /// Output gain wanted (0..=1, f32 bits) and the gain the callback has reached; the callback ramps
+    /// from one to the other in a few ms so a change never clicks.
+    gain_target: AtomicU32,
+    gain_now: AtomicU32,
     quit: AtomicBool,
     error: Mutex<Option<String>>,
     win: Mutex<Window>,
@@ -75,6 +82,8 @@ impl Player {
             pos_milli: AtomicU64::new(0),
             playing: AtomicBool::new(false),
             speed_bits: AtomicU32::new(1f32.to_bits()),
+            gain_target: AtomicU32::new(1f32.to_bits()),
+            gain_now: AtomicU32::new(1f32.to_bits()),
             quit: AtomicBool::new(false),
             error: Mutex::new(None),
             win: Mutex::new(Window { start: 0, data: Vec::new() }),
@@ -116,6 +125,15 @@ impl Player {
 
     pub fn speed(&self) -> f32 {
         f32::from_bits(self.sh.speed_bits.load(Ordering::Relaxed))
+    }
+
+    /// Output volume, 0.0 (silent) to 1.0. Takes effect at once, ramped over a few ms.
+    pub fn set_volume(&self, v: f32) {
+        self.sh.gain_target.store(v.clamp(0., 1.).to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.sh.gain_target.load(Ordering::Relaxed))
     }
 
     pub fn pause(&self) {
@@ -220,6 +238,9 @@ fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_rate: u32) {
     let start_milli = sh.pos_milli.load(Ordering::Relaxed);
     let mut pos = start_milli as f64 / 1000.0;
     let n = sh.frames;
+    let target = f32::from_bits(sh.gain_target.load(Ordering::Relaxed));
+    let mut gain = f32::from_bits(sh.gain_now.load(Ordering::Relaxed));
+    let ramp = 1.0 / (GAIN_RAMP_S * dev_rate as f32);
     let at = |i: u64| i.checked_sub(w.start).and_then(|k| w.data.get(k as usize)).map(|&v| v as f32 / 32768.0);
     for frame in out.chunks_mut(ch.max(1)) {
         let i = pos as u64;
@@ -236,8 +257,10 @@ fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_rate: u32) {
         } else {
             0.0
         };
-        frame.fill(v);
+        gain += (target - gain).clamp(-ramp, ramp);
+        frame.fill(v * gain);
     }
+    sh.gain_now.store(gain.to_bits(), Ordering::Relaxed);
     let ended = pos as u64 >= n;
     if ended {
         pos = n as f64;
@@ -363,6 +386,26 @@ mod tests {
         fill(&p.sh, &mut out, 2, 48_000);
         assert!(out.iter().all(|v| *v == 0.0));
         assert_eq!(p.position_ms(), 10);
+    }
+
+    #[test]
+    fn volume_scales_the_output_and_changes_without_a_jump() {
+        let p = Player::open(Cursor::new(crate::wav::encode_i16(1, 16_000, &vec![16_384i16; 16_000])), None).unwrap();
+        wait_loaded(&p, 0);
+        p.sh.playing.store(true, Ordering::Relaxed);
+        let mut out = vec![0.0f32; 160];
+        fill(&p.sh, &mut out, 1, 16_000);
+        assert!((out[100] - 0.5).abs() < 1e-3, "full volume passes the sample through");
+        p.set_volume(0.0);
+        let mut out = vec![0.0f32; 160]; // 10 ms at 16 kHz: longer than the ramp
+        fill(&p.sh, &mut out, 1, 16_000);
+        let step = out.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        assert!(step < 0.1, "ramped down, no jump (largest step {step})");
+        assert!(out[0] > out[79] && out[159] == 0.0, "reaches silence");
+        p.set_volume(0.5);
+        fill(&p.sh, &mut out, 1, 16_000);
+        assert!((out[159] - 0.25).abs() < 1e-3, "half volume");
+        assert_eq!(p.volume(), 0.5);
     }
 
     #[test]

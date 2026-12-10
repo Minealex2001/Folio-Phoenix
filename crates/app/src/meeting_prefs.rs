@@ -82,6 +82,9 @@ pub struct MeetingPrefs {
     pub popup_on_blur: bool,
     pub popup_collapsed: bool,
     pub popup_on_top: bool,
+    /// Playback volume, 0..=100, and whether it is muted (the level is kept while muted).
+    pub volume: u8,
+    pub muted: bool,
 }
 
 impl Default for MeetingPrefs {
@@ -96,6 +99,8 @@ impl Default for MeetingPrefs {
             popup_on_blur: true,
             popup_collapsed: true,
             popup_on_top: true,
+            volume: 100,
+            muted: false,
         }
     }
 }
@@ -112,6 +117,8 @@ impl MeetingPrefs {
             "popupOnBlur": self.popup_on_blur,
             "popupCollapsed": self.popup_collapsed,
             "popupOnTop": self.popup_on_top,
+            "volume": self.volume,
+            "muted": self.muted,
         })
     }
 
@@ -130,6 +137,8 @@ impl MeetingPrefs {
             popup_on_blur: b("popupOnBlur", d.popup_on_blur),
             popup_collapsed: b("popupCollapsed", d.popup_collapsed),
             popup_on_top: b("popupOnTop", d.popup_on_top),
+            volume: v.get("volume").and_then(Value::as_u64).map(|n| n.min(100) as u8).unwrap_or(d.volume),
+            muted: b("muted", d.muted),
         }
     }
 
@@ -209,7 +218,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_ignores_junk() {
-        let p = MeetingPrefs { retention: Retention::Days30, model: "base-q8_0".into(), mic: "USB".into(), popup_on_top: false, ..Default::default() };
+        let p = MeetingPrefs { retention: Retention::Days30, model: "base-q8_0".into(), mic: "USB".into(), popup_on_top: false, volume: 35, muted: true, ..Default::default() };
         assert_eq!(MeetingPrefs::from_json(&p.to_json()), p);
         let odd = MeetingPrefs::from_json(&json!({"retention": "forever", "popupOnBlur": "yes"}));
         assert_eq!(odd, MeetingPrefs::default());

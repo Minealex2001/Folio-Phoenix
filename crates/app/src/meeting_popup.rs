@@ -14,7 +14,7 @@
 use folio_ui::prelude::*;
 use folio_ui::tokens;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, TitlebarOptions, Window,
+    AnimationExt, AnyWindowHandle, App, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowKind, WindowOptions, div, prelude::*, px, size,
 };
 
@@ -27,7 +27,9 @@ use crate::meetings_ui::{level_bars, speaker_chip, speaker_colors};
 // wide enough for "Reanudar", "Marcador" and "Detener" with their icons side by side (the paused
 // label is the longest) and a little to spare
 const W_OPEN: f32 = 352.;
-const H_OPEN: f32 = 208.;
+const H_OPEN: f32 = 226.;
+/// The live line shows exactly this many lines of the current turn (its tail).
+const TAIL_LINES: f32 = 3.;
 const W_PILL: f32 = 236.;
 const H_PILL: f32 = 40.;
 
@@ -155,8 +157,13 @@ impl Render for PopupView {
                     .child(div().flex_1().min_w_0().truncate().text_size(t.text_sm).font_weight(gpui::FontWeight::MEDIUM).text_color(t.text_strong).child(SharedString::from(if l.title.trim().is_empty() { "Reunión sin título".to_string() } else { l.title.clone() }))),
             )
             .child(IconButton::new("pop-open", IconName::ExternalLink).sm().tooltip("Abrir en Folio").on_click(cx.listener(|this, _, _, cx| {
-                let main = this.main;
-                this.app.update(cx, |app, cx| app.meet_focus_main(main, cx)).ok();
+                // Deferred, like `cmd`: the app closes this very window, which cannot happen while the
+                // window is still handling the click (the close failed, the app dropped its handle and the
+                // popup stayed on screen, dead, while a second one opened).
+                let (main, app) = (this.main, this.app.clone());
+                cx.defer(move |cx| {
+                    app.update(cx, |app, cx| app.meet_focus_main(main, cx)).ok();
+                });
             })))
             .child(IconButton::new("pop-collapse", IconName::Minus).sm().tooltip("Plegar").on_click(cx.listener(|this, _, window, cx| this.set_collapsed(true, window, cx))));
         let timer = div()
@@ -192,10 +199,43 @@ impl Render for PopupView {
             .flex_col()
             .gap(t.space_1)
             .children(match last {
-                Some((who, text)) => vec![
-                    div().flex().child(speaker_chip(&t, &who, color)).into_any_element(),
-                    div().font_family(t.serif.clone()).text_size(t.text_sm).text_color(t.text).child(SharedString::from(text)).into_any_element(),
-                ],
+                Some((who, text)) => {
+                    // The tail of the turn: the newest words are what matter. The text box is as tall as
+                    // the space left, anchored to its bottom: what does not fit leaves through the top,
+                    // under a fade, and each new line rises into place.
+                    let chars = text.chars().count();
+                    let lines = chars / 44;
+                    let body = div().w_full().font_family(t.serif.clone()).text_size(t.text_sm).line_height(t.text_sm * 1.4).text_color(t.text).child(SharedString::from(text));
+                    let still = t.reduce_motion;
+                    let rise = t.text_sm * 1.4;
+                    let body = body.with_animation(
+                        SharedString::from(format!("pop-tail-{lines}")),
+                        gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()),
+                        move |d, v| if still { d } else { d.relative().top(rise * (1. - v)) },
+                    );
+                    vec![
+                        div().flex_none().flex().child(speaker_chip(&t, &who, color)).into_any_element(),
+                        div()
+                            .relative()
+                            .flex_none()
+                            .h(t.text_sm * 1.4 * TAIL_LINES)
+                            .w_full()
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col()
+                            // one line (about 44 characters or fewer) sits under the chip; more is bottom-anchored
+                            .when(chars > 44, |d| d.justify_end())
+                            .child(body)
+                            .children((chars > 44 * TAIL_LINES as usize).then(|| {
+                                div().absolute().top_0().left_0().right_0().h(t.text_sm * 1.4).bg(gpui::linear_gradient(
+                                    180.,
+                                    gpui::linear_color_stop(t.surface_sunken, 0.),
+                                    gpui::linear_color_stop(t.surface_sunken.opacity(0.), 1.),
+                                ))
+                            }))
+                            .into_any_element(),
+                    ]
+                }
                 None => vec![
                     div()
                         .size_full()

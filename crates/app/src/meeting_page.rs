@@ -15,7 +15,7 @@ use folio_ui::motion::{Edge, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::{mix, tokens};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Render, SharedString, Styled,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, FollowMode, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Render, SharedString, Styled,
     Subscription, Window, div, list, prelude::*, px,
 };
 
@@ -73,6 +73,8 @@ enum Pop {
 enum Row {
     Seg(usize),
     Mark(usize),
+    /// The turn being transcribed right now (live only): the last row, wrapping like the finished ones.
+    Partial,
 }
 
 pub struct MeetingPage {
@@ -104,6 +106,17 @@ pub struct MeetingPage {
     /// transcript is the column shown (else the summary / notes).
     width: Rc<Cell<f32>>,
     narrow_transcript: bool,
+    /// Focus of the transcript (Esc clears the selected line) and whether a row took the click that is
+    /// being dispatched (so the list's background does not also clear it).
+    focus: FocusHandle,
+    row_hit: Rc<Cell<bool>>,
+    /// The live list sticks to its end (`FollowMode::Tail`): set once per recording.
+    tail_set: bool,
+    /// Length of the partial text drawn last (its row is measured again when it changes).
+    partial_len: usize,
+    /// Playback keeps the playing line in view (off while the user has scrolled away, back on at play / seek).
+    follow_play: bool,
+    last_played: Option<usize>,
     _subs: Vec<Subscription>,
 }
 
@@ -163,6 +176,12 @@ impl MeetingPage {
             seek_bounds: Rc::new(Cell::new(gpui::Bounds::default())),
             width: Rc::new(Cell::new(0.)),
             narrow_transcript: false,
+            focus: cx.focus_handle(),
+            row_hit: Rc::new(Cell::new(false)),
+            tail_set: false,
+            partial_len: 0,
+            follow_play: true,
+            last_played: None,
             _subs: vec![s1, s2],
         }
     }
@@ -246,6 +265,7 @@ impl MeetingPage {
         }
         match r {
             Ok(p) => {
+                p.set_volume(self.gain(cx));
                 self.player = Some(p);
                 self.audio = AudioState::Ready;
             }
@@ -263,11 +283,13 @@ impl MeetingPage {
             p.pause();
         } else {
             p.play();
+            self.follow_play = true;
             self.tick = Some(cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_millis(100)).await;
                     let go = this
                         .update(cx, |this, cx| {
+                            this.follow_playhead();
                             cx.notify();
                             if let Some(e) = this.player.as_ref().and_then(|p| p.error()) {
                                 this.audio = AudioState::Error(e);
@@ -288,14 +310,67 @@ impl MeetingPage {
     fn seek(&mut self, ms: i64, cx: &mut Context<Self>) {
         if let Some(p) = self.player.as_ref() {
             p.seek_ms(ms);
+            self.follow_playhead();
             cx.notify();
         }
+    }
+
+    /// Keep the line being played in view, unless the user scrolled away.
+    fn follow_playhead(&mut self) {
+        let now = self.playing_segment();
+        if now != self.last_played {
+            self.last_played = now;
+            if self.follow_play
+                && let Some(i) = now
+                && let Some(r) = self.rows.iter().position(|r| matches!(r, Row::Seg(s) if *s == i))
+            {
+                self.list.scroll_to_reveal_item(r);
+            }
+        }
+    }
+
+    /// The gain the saved volume asks for.
+    fn gain(&self, cx: &gpui::App) -> f32 {
+        let p = crate::meeting_prefs::get(cx);
+        if p.muted { 0. } else { p.volume as f32 / 100. }
+    }
+
+    fn set_volume(&mut self, v: u8, cx: &mut Context<Self>) {
+        crate::meeting_prefs::update(cx, |p| {
+            p.volume = v.min(100);
+            p.muted = false;
+        });
+        self.apply_volume(cx);
+    }
+
+    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        crate::meeting_prefs::update(cx, |p| {
+            if p.muted || p.volume == 0 {
+                p.muted = false;
+                if p.volume == 0 {
+                    p.volume = 50;
+                }
+            } else {
+                p.muted = true;
+            }
+        });
+        self.apply_volume(cx);
+    }
+
+    fn apply_volume(&mut self, cx: &mut Context<Self>) {
+        let g = self.gain(cx);
+        if let Some(p) = self.player.as_ref() {
+            p.set_volume(g);
+        }
+        cx.notify();
     }
 
     fn skip(&mut self, delta_ms: i64, cx: &mut Context<Self>) {
         if let Some(p) = self.player.as_ref() {
             let to = p.position_ms() + delta_ms;
             p.seek_ms(to);
+            self.follow_play = true;
+            self.follow_playhead();
             cx.notify();
         }
     }
@@ -326,11 +401,24 @@ impl MeetingPage {
     pub fn set_live(&mut self, live: Option<Live>, cx: &mut Context<Self>) {
         // The rows index into `segments()` and `bookmarks()`, and both change source with the live phase
         // (not only when a turn arrives): rebuild whenever what they return changes size.
-        let was = (self.segments().len(), self.bookmarks().len());
+        let was = (self.segments().len(), self.bookmarks().len(), self.has_partial());
         self.live = live;
-        if was != (self.segments().len(), self.bookmarks().len()) {
-            self.rebuild_rows();
-            self.list.scroll_to(gpui::ListOffset { item_ix: self.rows.len(), offset_in_item: px(0.) });
+        let active = self.live.as_ref().is_some_and(|l| l.is_active());
+        if active != self.tail_set {
+            // A recording keeps its list at the end while it grows; scrolling up pauses that until the
+            // user comes back to the bottom (or presses "Ir al final").
+            self.tail_set = active;
+            self.list.set_follow_mode(if active { FollowMode::Tail } else { FollowMode::Normal });
+        }
+        if was != (self.segments().len(), self.bookmarks().len(), self.has_partial()) {
+            self.rebuild_rows_keeping_scroll();
+        } else if self.has_partial() {
+            let n = self.partial_text().map(|t| t.1.chars().count()).unwrap_or(0);
+            if n != self.partial_len {
+                self.partial_len = n;
+                let last = self.rows.len().saturating_sub(1);
+                self.list.remeasure_items(last..last + 1);
+            }
         }
         cx.notify();
     }
@@ -368,7 +456,36 @@ impl MeetingPage {
         }
     }
 
+    /// The live turn being transcribed, when there is one worth a row.
+    fn partial_text(&self) -> Option<&(String, String)> {
+        self.live.as_ref().filter(|l| l.is_active()).and_then(|l| l.partial.as_ref()).filter(|(_, t)| !t.trim().is_empty())
+    }
+
+    fn has_partial(&self) -> bool {
+        self.partial_text().is_some()
+    }
+
+    /// New rows for a growing live transcript: the list keeps its scroll (or its tail), unlike `reset`.
+    fn rebuild_rows_keeping_scroll(&mut self) {
+        let old = self.rows.len();
+        self.rebuild_rows_inner();
+        let new = self.rows.len();
+        if new > old {
+            self.list.splice(old..old, new - old);
+        } else if new < old {
+            self.list.splice(new..old, 0);
+        }
+        if new > 0 {
+            self.list.remeasure_items(0..new);
+        }
+    }
+
     fn rebuild_rows(&mut self) {
+        self.rebuild_rows_inner();
+        self.list.reset(self.rows.len());
+    }
+
+    fn rebuild_rows_inner(&mut self) {
         let segs = self.segments().to_vec();
         let marks = self.bookmarks();
         let mut rows = Vec::new();
@@ -388,7 +505,10 @@ impl MeetingPage {
         if segs.iter().any(|s| s.start_ms.is_some()) {
             rows.extend((mi..marks.len()).map(Row::Mark));
         }
-        self.list.reset(rows.len());
+        if self.has_partial() {
+            rows.push(Row::Partial);
+            self.partial_len = self.partial_text().map(|t| t.1.chars().count()).unwrap_or(0);
+        }
         self.rows = rows;
     }
 
@@ -558,8 +678,8 @@ impl MeetingPage {
             .gap(t.space_2)
             .text_size(t.text_sm)
             .text_color(t.text_faint)
-            .child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint))
-            .child(what)
+            .child(div().flex_none().child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint)))
+            .child(div().flex_1().min_w_0().child(what))
             .into_any_element()
     }
 
@@ -951,6 +1071,45 @@ impl MeetingPage {
                     )
                     .into_any_element()
             }
+            Row::Partial => {
+                let Some((who, text)) = self.partial_text().cloned() else { return div().into_any_element() };
+                let segs = self.segments();
+                let prev_same = segs.last().is_some_and(|s| s.speaker == who);
+                let mut names: Vec<String> = speaker_shares(segs).into_iter().map(|e| e.0).collect();
+                if !names.contains(&who) {
+                    names.push(who.clone());
+                }
+                let colors = speaker_colors(t, &names);
+                let color = names.iter().position(|x| *x == who).and_then(|k| colors.get(k).copied()).unwrap_or(t.text_faint);
+                div()
+                    .id("seg-partial")
+                    .w_full()
+                    .flex()
+                    .gap(t.space_3)
+                    .px(t.space_4)
+                    .py(t.space_2)
+                    .border_l_2()
+                    .border_color(gpui::transparent_black())
+                    .child(div().w(px(46.)).flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space_1)
+                            .children((!prev_same).then(|| div().flex().child(speaker_chip(t, &who, color))))
+                            .child(
+                                div()
+                                    .font_family(t.serif.clone())
+                                    .text_size(t.text_lg)
+                                    .line_height(t.text_lg * 1.45)
+                                    .text_color(t.text_muted)
+                                    .child(SharedString::from(text)),
+                            ),
+                    )
+                    .into_any_element()
+            }
             Row::Seg(si) => {
                 let segs = self.segments();
                 let s = &segs[*si];
@@ -958,8 +1117,10 @@ impl MeetingPage {
                 let speakers: Vec<String> = speaker_shares(segs).into_iter().map(|e| e.0).collect();
                 let colors = speaker_colors(t, &speakers);
                 let color = speakers.iter().position(|x| *x == s.speaker).and_then(|k| colors.get(k).copied()).unwrap_or(t.text_faint);
-                let sel = self.selected == Some(*si);
-                let playing = self.playing_segment() == Some(*si);
+                // One highlighted line: the one being played (with audio), else the one clicked.
+                let hl = if self.player.is_some() { self.playing_segment().or(self.selected) } else { self.selected };
+                let sel = false;
+                let playing = hl == Some(*si);
                 let i = *si;
                 let at = s.start_ms;
                 let q = self.query.trim().to_string();
@@ -979,12 +1140,22 @@ impl MeetingPage {
                     .border_color(if sel || playing { t.accent } else { gpui::transparent_black() })
                     .bg(if playing { t.accent_soft } else if sel { t.accent_faint } else { gpui::transparent_black() })
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        // with audio, a line plays from where it was said
-                        if let Some(ms) = at {
-                            this.seek(ms, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.row_hit.set(true);
+                        window.focus(&this.focus, cx);
+                        match at.filter(|_| this.player.is_some()) {
+                            // with audio, a line plays from where it was said and the playhead is its highlight
+                            Some(ms) => {
+                                this.selected = None;
+                                this.follow_play = true;
+                                this.seek(ms, cx);
+                            }
+                            // without, a click selects the line and a second one lets it go
+                            None => {
+                                this.selected = if this.selected == Some(i) { None } else { Some(i) };
+                                cx.notify();
+                            }
                         }
-                        this.focus_segment(i, cx)
                     }))
                     .child(div().w(px(46.)).flex_none().pt(px(3.)).font_family(t.mono.clone()).text_size(t.text_caption).text_color(t.text_faint).child(SharedString::from(s.start_ms.map(fmt_clock).unwrap_or_default())))
                     .child(
@@ -1007,18 +1178,19 @@ impl MeetingPage {
         let segs = self.segments();
         let n = segs.len();
         let model = self.meeting.as_ref().and_then(|m| m.model.clone());
-        let mut head = div().flex().items_center().justify_between().px(t.space_4).pt(t.space_4).child(
+        // The title never shrinks; the caption has its own line under it, truncated if it is too long.
+        let mut head = div().flex().flex_col().gap(t.space_0_5).px(t.space_4).pt(t.space_4).child(
             div()
                 .flex()
                 .items_center()
                 .gap(t.space_2)
-                .child(div().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child("Transcripción"))
+                .child(div().flex_none().whitespace_nowrap().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child("Transcripción"))
                 .children(live.map(|_| {
-                    div().flex().items_center().gap(t.space_1_5).px(t.space_2).py(px(1.)).rounded(t.radius_full).bg(t.danger_soft).text_size(t.text_xs).text_color(t.danger_text).child(StatusDot::new(Tone::Danger).pulsing(true)).child("En directo")
+                    div().flex_none().flex().items_center().gap(t.space_1_5).px(t.space_2).py(px(1.)).rounded(t.radius_full).bg(t.danger_soft).text_size(t.text_xs).text_color(t.danger_text).child(StatusDot::new(Tone::Danger).pulsing(true)).child("En directo")
                 })),
         );
         if live.is_none() {
-            head = head.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(match model {
+            head = head.child(div().w_full().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(match model {
                 Some(m) => format!("{n} intervenciones · {m}"),
                 None => format!("{n} intervenciones"),
             })));
@@ -1077,7 +1249,7 @@ impl MeetingPage {
                         .child(IconButton::new("hit-next", IconName::ChevronDown).sm().on_click(cx.listener(|this, _, _, cx| this.step_hit(1, cx))))
                 })),
         );
-        let body: AnyElement = if self.rows.is_empty() && live.is_none_or(|l| l.partial.is_none()) {
+        let body: AnyElement = if self.rows.is_empty() {
             let msg = match &self.meeting {
                 Some(m) if !m.transcription_enabled => "Esta reunión se grabó solo como audio: no tiene transcripción.",
                 _ if self.interrupted() => "La grabación se interrumpió: no hay transcripción guardada.",
@@ -1093,30 +1265,48 @@ impl MeetingPage {
                 None => div().into_any_element(),
             })
             .size_full();
-            div().flex_1().min_h_0().child(rows).into_any_element()
-        };
-        let partial = live.and_then(|l| l.partial.clone()).map(|(who, text)| {
-            div()
-                .w_full()
-                .px(t.space_4)
-                .py(t.space_2)
-                .flex()
-                .flex_col()
-                .gap(t.space_1)
-                .child(div().flex().child(speaker_chip(t, &who, speaker_colors(t, std::slice::from_ref(&who))[0])))
-                .child(
-                    div()
-                        .font_family(t.serif.clone())
-                        .text_size(t.text_lg)
-                        .text_color(t.text_muted)
-                        .flex()
-                        .items_end()
-                        .child(SharedString::from(text.to_string()))
-                        .child(div().w(px(2.)).h(t.text_lg).ml(px(2.)).bg(t.accent)),
+            let row_hit = self.row_hit.clone();
+            let back_to_end = (live.is_some() && !self.list.is_following_tail()).then(|| {
+                let list = self.list.clone();
+                div().absolute().bottom(t.space_3).left_0().right_0().flex().justify_center().child(
+                    slide_in(
+                        div().rounded(t.radius_full).bg(t.bg_content).shadow_md().child(Button::new("tr-to-end", "Ir al final").outline().sm().icon(IconName::ArrowDown).on_click(cx.listener(move |_, _, _, cx| {
+                            list.set_follow_mode(FollowMode::Tail);
+                            cx.notify();
+                        }))),
+                        "tr-to-end-in",
+                        t,
+                        Edge::Bottom,
+                        t.space_2,
+                        t.motion_base,
+                    ),
                 )
-        });
+            });
+            div()
+                .id("transcript-list")
+                .relative()
+                // scrolling by hand: playback stops dragging the view back to the playing line
+                .on_scroll(cx.listener(|this, _, _, _| this.follow_play = false))
+                .flex_1()
+                .min_h_0()
+                // a click on the background (not on a line) lets the selected line go
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !row_hit.replace(false) && this.selected.take().is_some() {
+                        cx.notify();
+                    }
+                }))
+                .child(rows)
+                .children(back_to_end)
+                .into_any_element()
+        };
         div()
             .id("transcript-panel")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && this.selected.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .when(narrow, |d| d.flex_1().min_w_0())
             .when(!narrow, |d| d.w(px(380.)).flex_none().border_l_1().border_color(t.border_subtle))
             .h_full()
@@ -1129,7 +1319,6 @@ impl MeetingPage {
             .child(search)
             .child(div().px(t.space_4).child(self.map_bar(t, cx)))
             .child(body)
-            .children(partial)
             .into_any_element()
     }
 
@@ -1176,6 +1365,7 @@ impl MeetingPage {
             .id("pb-track")
             .relative()
             .flex_1()
+            .min_w(px(48.))
             .h(px(18.))
             .flex()
             .items_center()
@@ -1193,6 +1383,31 @@ impl MeetingPage {
                     this.seek((f as f64 * d as f64) as i64, cx);
                 }
             }));
+        let prefs = crate::meeting_prefs::get(cx);
+        let silent = prefs.muted || prefs.volume == 0;
+        let shown_vol = if silent { 0 } else { prefs.volume as u32 };
+        let me = cx.entity();
+        let volume = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(t.space_1)
+            .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, _, cx| {
+                let dy = f32::from(ev.delta.pixel_delta(px(20.)).y);
+                let now = { let p = crate::meeting_prefs::get(cx); if p.muted { 0 } else { p.volume as i32 } };
+                if dy != 0. {
+                    this.set_volume((now + if dy > 0. { 5 } else { -5 }).clamp(0, 100) as u8, cx);
+                }
+            }))
+            .child(
+                IconButton::new("pb-mute", if silent { IconName::VolumeX } else { IconName::Volume2 })
+                    .tooltip(if silent { "Activar el sonido" } else { "Silenciar" })
+                    .disabled(!ready)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
+            )
+            .child(div().w(px(88.)).child(folio_ui::forms::Slider::new("pb-volume", 0, 100, shown_vol).disabled(!ready).on_change(move |v, _, cx| {
+                me.update(cx, |this, cx| this.set_volume(v as u8, cx));
+            })));
         let speed = p.map(|p| p.speed()).unwrap_or(1.);
         let speed_label = format!("{}×", format!("{speed:.2}").trim_end_matches('0').trim_end_matches('.').replace('.', ","));
         div()
@@ -1212,6 +1427,7 @@ impl MeetingPage {
             .child(div().font_family(t.mono.clone()).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if dur > 0 { format!("{} / {}", fmt_clock(pos), fmt_clock(dur)) } else { "--:-- / --:--".into() })))
             .child(track)
             .child(Button::new("pb-speed", SharedString::from(speed_label)).ghost().sm().disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.cycle_speed(cx))))
+            .child(volume)
             .children(note.map(|n| div().max_w(px(320.)).min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(n))))
             .into_any_element()
     }
@@ -1459,13 +1675,23 @@ mod tests {
         let pid = st.page_tree().unwrap()[0].meta.id.clone();
         let (stored, _) = crate::attach::add_any_file(&mut st, &wav).unwrap();
         let dur_ms = (minutes * 60_000.0) as i64;
-        let segs: Vec<serde_json::Value> = (0..10).map(|i| serde_json::json!({"startMs": dur_ms * i / 10, "speaker": "Speaker 1", "text": format!("Linea {i} de la reunion de prueba")})).collect();
-        let text = (0..10).map(|i| format!("Speaker 1: Linea {i} de la reunion de prueba")).collect::<Vec<_>>().join("\n");
+        // 44 turns by three speakers, some long enough to wrap, and a long model name: the header and the
+        // playhead highlight have something to be tested with.
+        let who = ["Hablante 1", "Hablante 2", "Tú"];
+        let say = |i: usize| match i % 4 {
+            0 => format!("Linea {i} de la reunion de prueba."),
+            1 => format!("Linea {i}: una intervencion mas larga, para que la linea de la transcripcion ocupe varias lineas y se pueda ver como se reparte el espacio."),
+            2 => format!("Linea {i}, corta."),
+            _ => format!("Linea {i}: y ahora algo intermedio que cabe en dos lineas de la columna."),
+        };
+        let segs: Vec<serde_json::Value> = (0..44).map(|i| serde_json::json!({"startMs": dur_ms * i as i64 / 44, "speaker": who[i % 3], "text": say(i)})).collect();
+        let text = (0..44).map(|i| format!("{}: {}", who[i % 3], say(i))).collect::<Vec<_>>().join("\n");
         let mut extra = serde_json::Map::new();
         extra.insert("url".into(), stored.path.clone().into());
         extra.insert("meetingNoteTitle".into(), "Reunion sintetica".into());
         extra.insert("meetingNoteSegments".into(), segs.into());
         extra.insert("meetingNoteDurationMs".into(), dur_ms.into());
+        extra.insert("meetingNoteModel".into(), "Whisper Large v3 Turbo".into());
         extra.insert("meetingNoteStartedAtMs".into(), 1_700_000_000_000i64.into());
         let b = folio_core::Block { id: String::new(), kind: "meeting_note".into(), text, depth: 0, checked: None, extra };
         st.insert_block(&pid, None, None, &b).unwrap();

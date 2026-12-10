@@ -3,7 +3,10 @@
 //! looked at before the real engine exists.
 //!
 //! Extra debug variables: `FOLIO_FAKE_MEETING_PROBLEM=mic|system|disk|download|nogpu` raises that
-//! problem three seconds in; `FOLIO_FAKE_MEETING_RECOVER=1` reports one unfinished recording.
+//! problem three seconds in; `FOLIO_FAKE_MEETING_RECOVER=1` reports one unfinished recording;
+//! `FOLIO_FAKE_MEETING_LONG=1` (or `=2`, three times as long: more than the transcript panel shows) swaps the script for one speaker talking 25 s on without a pause (a
+//! partial of 480+ characters, words arriving steadily), then a short answer: the in-progress line that
+//! must wrap on the page and show its tail in the floating window.
 
 use std::time::Instant;
 
@@ -28,6 +31,28 @@ const SCRIPT: [Line; 8] = [
     Line { at_ms: 40_000, say_ms: 3_000, speaker: "Hablante 2", text: "Me parece sensato. Lo dejo escrito en el documento del plan." },
 ];
 
+macro_rules! long_text {
+    () => {
+        "Y entonces lo que hicimos fue revisar todo el recorrido de la pulsación desde que llega el evento de teclado hasta que se pinta el cuadro, porque en las páginas largas con muchos bloques la latencia se disparaba y nadie sabía exactamente por qué, así que medimos cada etapa por separado, primero el índice de enlaces, luego la reordenación de los bloques, después el cálculo del diseño y por último la subida de la textura a la tarjeta gráfica, y resultó que el verdadero culpable era una copia completa del documento que se hacía en cada pulsación sin ninguna necesidad, de modo que la solución fue compartir el árbol y copiar solo la rama modificada."
+    };
+}
+
+const LONG: [Line; 2] = [
+    Line {
+        at_ms: 1_000,
+        say_ms: 25_000,
+        speaker: "Hablante 1",
+        text: long_text!(),
+    },
+    Line { at_ms: 28_000, say_ms: 3_000, speaker: "Hablante 2", text: "Perfecto, entonces lo probamos con diez mil bloques y lo medimos otra vez." },
+];
+
+/// The same, three times as long (a turn of 1500+ characters, 60 s): longer than the transcript panel.
+const LONGER: [Line; 2] = [
+    Line { at_ms: 1_000, say_ms: 60_000, speaker: "Hablante 1", text: concat!(long_text!(), " ", long_text!(), " ", long_text!()) },
+    Line { at_ms: 63_000, say_ms: 3_000, speaker: "Hablante 2", text: "Perfecto, entonces lo probamos con diez mil bloques y lo medimos otra vez." },
+];
+
 /// How long each processing step takes (ms of engine time).
 const TRANSCRIBE_MS: i64 = 1_800;
 const SPEAKERS_MS: i64 = 1_400;
@@ -49,6 +74,7 @@ pub struct FakeEngine {
     problem: Option<EngineError>,
     problem_sent: bool,
     recover_demo: bool,
+    long: u8,
     tick: u64,
     /// The pre-flight levels monitor: which sources are switched on.
     monitor: Option<(bool, bool)>,
@@ -85,6 +111,11 @@ impl FakeEngine {
             problem,
             problem_sent: false,
             recover_demo: std::env::var("FOLIO_FAKE_MEETING_RECOVER").as_deref() == Ok("1"),
+            long: match std::env::var("FOLIO_FAKE_MEETING_LONG").as_deref() {
+                Ok("1") => 1,
+                Ok("2") => 2,
+                _ => 0,
+            },
             tick: 0,
             monitor: None,
         }
@@ -102,6 +133,14 @@ impl FakeEngine {
     pub fn advance(&mut self, ms: i64) {
         if let Some(m) = &mut self.manual {
             *m += ms;
+        }
+    }
+
+    fn script(&self) -> &'static [Line] {
+        match self.long {
+            1 => &LONG,
+            2 => &LONGER,
+            _ => &SCRIPT,
         }
     }
 
@@ -193,14 +232,15 @@ impl MeetingEngine for FakeEngine {
             let d = self.wall() - p0;
             if d < TRANSCRIBE_MS {
                 let f = d as f32 / TRANSCRIBE_MS as f32;
-                let total = SCRIPT.len();
+                let total = self.script().len();
                 out.push(EngineEvent::Progress { step: Step::Transcribe, fraction: Some(f), detail: format!("{} de {} fragmentos", (f * total as f32) as usize, total) });
             } else if d < TRANSCRIBE_MS + SPEAKERS_MS {
                 let f = (d - TRANSCRIBE_MS) as f32 / SPEAKERS_MS as f32;
                 out.push(EngineEvent::Progress { step: Step::Speakers, fraction: Some(f), detail: "3 hablantes detectados".into() });
             } else {
                 self.finished = true;
-                let segments = SCRIPT
+                let segments = self
+                    .script()
                     .iter()
                     .map(|l| Segment { start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() })
                     .collect();
@@ -223,8 +263,9 @@ impl MeetingEngine for FakeEngine {
             self.problem_sent = true;
             out.push(EngineEvent::Problem(p));
         }
-        while self.settled < SCRIPT.len() {
-            let l = &SCRIPT[self.settled];
+        let script = self.script();
+        while self.settled < script.len() {
+            let l = &script[self.settled];
             if t < l.at_ms {
                 break;
             }
