@@ -270,7 +270,7 @@ impl FolioApp {
             }
             HomeEvent::NewNote => self.new_page(None, Dest::NewTab, cx),
             HomeEvent::ToggleTask(item) => self.toggle_task(item, cx),
-            HomeEvent::AddTask(text) => self.quick_add_task(text.clone(), cx),
+            HomeEvent::AddTask(task) => self.quick_add_task(task.clone(), cx),
             HomeEvent::Refresh => self.refresh_screens(Duration::ZERO, cx),
             HomeEvent::ShowTasks => self.show_main(MainView::Tasks, cx),
         }
@@ -280,6 +280,7 @@ impl FolioApp {
         match ev {
             TasksEvent::Toggle(item) => self.toggle_task(item, cx),
             TasksEvent::Open { page_id, block_id } => self.go_to(page_id, Dest::Current, Some(block_id.clone()), false, cx),
+            TasksEvent::AddTask(task) => self.quick_add_task(task.clone(), cx),
         }
     }
 
@@ -305,8 +306,10 @@ impl FolioApp {
         }));
     }
 
-    /// Append a to-do to the "Bandeja de entrada" page, creating it on first use.
-    fn quick_add_task(&mut self, text: String, cx: &mut Context<Self>) {
+    /// Append a to-do (or `task` block) to the "Bandeja de entrada" page, creating it on first use.
+    fn quick_add_task(&mut self, task: crate::capture::NewTask, cx: &mut Context<Self>) {
+        let crate::capture::NewTask { kind, text } = task;
+        let checked = (kind == "todo").then_some(false);
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
         self.screens.local_gen += 1;
         self.screens.refresh = Some(cx.spawn(async move |this, cx| {
@@ -330,7 +333,7 @@ impl FolioApp {
                             BlockOp::Text { id: b0.clone(), text },
                             BlockOp::Fields {
                                 id: b0.clone(),
-                                patch: BlockPatch { kind: Some("todo".into()), checked: Some(Some(false)), ..Default::default() },
+                                patch: BlockPatch { kind: Some(kind.into()), checked: Some(checked), ..Default::default() },
                             },
                         ],
                         None => vec![BlockOp::Insert {
@@ -338,10 +341,10 @@ impl FolioApp {
                             next: None,
                             block: Block {
                                 id: format!("{page}_{}", crate::ids::uuid_v4()),
-                                kind: "todo".into(),
+                                kind: kind.into(),
                                 text,
                                 depth: 0,
-                                checked: Some(false),
+                                checked,
                                 extra: Default::default(),
                             },
                         }],

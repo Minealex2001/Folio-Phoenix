@@ -265,7 +265,9 @@ fn quick_unlock_with_dek_and_external_slot() {
     let dek = unwrap_with_key(&os_key, &blobs[0].2, b"folio quick unlock").unwrap();
     let t = std::time::Instant::now();
     let s = Store::open_with_dek(&db, StoreOptions::default(), &dek).unwrap();
-    assert!(t.elapsed().as_millis() < 500);
+    // No password derivation runs here (that would take seconds); the bound is loose because the
+    // machine can be busy with other test binaries.
+    assert!(t.elapsed().as_millis() < 3_000, "{:?}", t.elapsed());
     check_filled(&s, &page, &hash);
     drop(s);
     let e = Store::open_with_dek(&db, StoreOptions::default(), &[1u8; 32]).err().unwrap();

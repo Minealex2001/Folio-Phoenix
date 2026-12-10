@@ -29,7 +29,6 @@ use folio_ui::TitleFont;
 pub struct NotebookSecurity {
     pub encrypted: bool,
     pub recovery_ms: Option<i64>,
-    pub icon: &'static str,
     pub name: String,
     pub has_notebook: bool,
     pub panel_open: bool,

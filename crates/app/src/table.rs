@@ -159,11 +159,6 @@ impl Table {
         true
     }
 
-    /// Plain text of all cells, for search.
-    pub fn plain_text(&self) -> String {
-        self.rows.iter().flatten().filter(|c| !c.trim().is_empty()).cloned().collect::<Vec<_>>().join(" ")
-    }
-
     /// The block text for this table, in the encoding it was read in.
     pub fn encode(&self) -> String {
         match &self.style {
@@ -230,7 +225,7 @@ fn parse_json(text: &str) -> Option<Table> {
 fn encode_json(t: &Table, sorted_keys: bool, versioned: bool) -> String {
     let cells: Vec<Value> = t.rows.iter().flatten().map(|c| Value::String(c.clone())).collect();
     let mut m = Map::new();
-    let mut put_cells = |m: &mut Map<String, Value>| m.insert("cells".into(), Value::Array(cells.clone()));
+    let put_cells = |m: &mut Map<String, Value>| m.insert("cells".into(), Value::Array(cells.clone()));
     if sorted_keys {
         put_cells(&mut m);
         m.insert("cols".into(), Value::from(t.cols));

@@ -143,19 +143,6 @@ impl TextField {
         cx.notify();
     }
 
-    /// Remove the error look.
-    pub fn clear_error(&mut self, cx: &mut Context<Self>) {
-        if self.invalid {
-            self.invalid = false;
-            cx.notify();
-        }
-    }
-
-    /// Whether the error look is shown.
-    pub fn is_invalid(&self) -> bool {
-        self.invalid
-    }
-
     /// Dim the field and ignore typing (while an attempt runs or a wait is pending).
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         if self.disabled != disabled {

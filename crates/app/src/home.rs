@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use crate::clock::{Clock, due_label, greeting, long_date, relative, compact_date, step_month};
-use crate::editor::{EditorEvent, TextEditor};
+use crate::capture::{CaptureEvent, CaptureField, NewTask};
 use crate::overview::{HomeData, HomeRequest};
 use crate::tasks::{plain_text, rich};
 
@@ -27,7 +27,7 @@ pub enum HomeEvent {
     /// The checkbox of a task was clicked.
     ToggleTask(TaskItem),
     /// A line typed in the quick-capture task field.
-    AddTask(String),
+    AddTask(NewTask),
     /// The calendar month or day changed: the app reloads Home data.
     Refresh,
     ShowTasks,
@@ -41,7 +41,7 @@ pub struct HomeView {
     month: u32,
     selected_day: Option<i64>,
     adding: bool,
-    quick: Option<Entity<TextEditor>>,
+    quick: Option<Entity<CaptureField>>,
     _quick_sub: Option<Subscription>,
     /// Bumped whenever the screen is shown, so the card entrance plays again.
     epoch: usize,
@@ -111,28 +111,21 @@ impl HomeView {
     fn begin_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.adding = true;
         if self.quick.is_none() {
-            let editor = cx.new(|cx| TextEditor::new(window, cx));
-            let sub = cx.subscribe_in(&editor, window, |this, ed, ev: &EditorEvent, window, cx| match ev {
-                EditorEvent::Enter => {
-                    let text = ed.read(cx).text().trim().to_string();
-                    if !text.is_empty() {
-                        cx.emit(HomeEvent::AddTask(text));
-                    }
-                    ed.update(cx, |e, cx| e.load(String::new(), 0..0, window, cx));
-                }
-                EditorEvent::Escape => {
+            let field = cx.new(|cx| CaptureField::new("home-quick-task", "Nueva tarea… prueba «mañana», p1, #etiqueta", window, cx));
+            let sub = cx.subscribe_in(&field, window, |this, _, ev: &CaptureEvent, _, cx| match ev {
+                CaptureEvent::Submit(task) => cx.emit(HomeEvent::AddTask(task.clone())),
+                CaptureEvent::Escape => {
                     this.adding = false;
                     cx.notify();
                 }
-                _ => {}
             });
-            self.quick = Some(editor);
+            self.quick = Some(field);
             self._quick_sub = Some(sub);
         }
-        if let Some(e) = &self.quick {
-            e.update(cx, |e, cx| {
-                e.load(String::new(), 0..0, window, cx);
-                e.focus(window, cx);
+        if let Some(f) = &self.quick {
+            f.update(cx, |f, cx| {
+                f.clear(window, cx);
+                f.focus(window, cx);
             });
         }
         cx.notify();
@@ -388,8 +381,8 @@ impl HomeView {
                     .flex()
                     .flex_col()
                     .gap(t.space_1)
-                    .child(InputShell::new("home-quick-task").icon(IconName::CircleCheck).placeholder("Nueva tarea…").content(editor.clone()).focused(true))
-                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Enter la añade a «Bandeja de entrada» · Esc cierra")),
+                    .child(editor.clone())
+                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Enter la añade a «Bandeja de entrada» · Esc cierra · Ctrl+Mayús+T abre Tareas")),
             );
         }
         div()

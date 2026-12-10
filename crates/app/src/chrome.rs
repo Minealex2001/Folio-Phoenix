@@ -625,6 +625,7 @@ impl Render for FolioApp {
         let mut root = div()
             .key_context(ROOT_CONTEXT)
             .on_action(cx.listener(|this, _: &NewPage, _, cx| this.new_page(None, Dest::NewTab, cx)))
+            .on_action(cx.listener(|this, _: &crate::capture::QuickTask, window, cx| this.quick_task_action(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
                 if let Some(i) = this.tabs.active_index() {

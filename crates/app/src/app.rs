@@ -69,6 +69,7 @@ const PANEL_KEY: &str = "ui.side_panel_open";
 
 pub fn bind_keys(cx: &mut App) {
     crate::tasks::bind_keys(cx);
+    crate::capture::bind_keys(cx);
     crate::lock::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("ctrl-n", NewPage, Some(ROOT_CONTEXT)),

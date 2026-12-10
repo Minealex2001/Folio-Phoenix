@@ -21,6 +21,8 @@ mod home;
 mod overview;
 mod screens;
 mod tasks;
+mod capture;
+mod dateparse;
 mod attach;
 mod appearance;
 mod block_cards;

@@ -39,19 +39,9 @@ pub fn forget(db: &Path) {
     });
 }
 
-/// Drop every key.
-pub fn forget_all() {
-    with_keys(|m| m.clear());
-}
-
 /// Whether the registry holds a key for `db`.
 pub fn is_unlocked(db: &Path) -> bool {
     with_keys(|m| m.contains_key(db))
-}
-
-/// Plain or encrypted, decided without a password.
-pub fn kind(db: &Path) -> Result<NotebookKind> {
-    Store::notebook_kind(db)
 }
 
 /// Whether `db` is encrypted (an unreadable or missing notebook counts as plain here).

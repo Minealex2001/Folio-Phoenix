@@ -74,11 +74,6 @@ impl IdleTracker {
         self.timeout = timeout;
     }
 
-    /// The timeout in force.
-    pub fn timeout(&self) -> Option<Duration> {
-        self.timeout
-    }
-
     /// Whether the idle time has run out at `now`.
     pub fn is_due(&self, now: Instant) -> bool {
         match self.timeout {
@@ -206,7 +201,6 @@ enum Mode {
 pub struct LockView {
     db: PathBuf,
     name: SharedString,
-    icon: &'static str,
     others: Vec<(String, String)>,
     mode: Mode,
     mode_epoch: usize,
@@ -251,7 +245,6 @@ impl LockView {
         let mut me = Self {
             db: info.db.clone(),
             name: info.name.clone().into(),
-            icon: crate::nbmeta::icon(&info.dir),
             others,
             mode: Mode::Password,
             mode_epoch: 0,

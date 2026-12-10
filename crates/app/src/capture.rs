@@ -1,0 +1,287 @@
+//! Quick task capture: one text field (used by the Tasks screen and by Home) that reads
+//! dates, times, priority, status and `#tags` out of what is typed (`dateparse.rs`) and shows
+//! them as removable chips under the field. Enter makes the task; nothing is parsed on the
+//! typing path except a pass over a few words after each edit.
+//!
+//! Plain lines become a to-do block as before; a line with something recognised becomes a
+//! `task` block holding the JSON the old app stores (`Parsed::task_json`).
+
+use folio_ui::motion::{Edge, slide_in};
+use folio_ui::prelude::*;
+use folio_ui::tokens;
+use gpui::{
+    AnyElement, ClickEvent, Context, Entity, EventEmitter, IntoElement, KeyBinding, ParentElement, Render, SharedString, Styled, Subscription,
+    Window, actions, div, prelude::*, Focusable,
+};
+use folio_store::TaskPriority;
+
+use crate::app::{FolioApp, ROOT_CONTEXT};
+use crate::clock::{Clock, due_label};
+use crate::dateparse::{Parsed, Part, PartKind, parse};
+use crate::editor::{EditorEvent, TextEditor};
+use crate::screens::MainView;
+
+actions!(folio_capture, [QuickTask]);
+
+/// Ctrl+Shift+T, as in the old app: focus the quick-capture field of the Tasks screen.
+pub const QUICK_TASK_KEY: &str = "ctrl-shift-t";
+
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([KeyBinding::new(QUICK_TASK_KEY, QuickTask, Some(ROOT_CONTEXT))]);
+}
+
+/// A block to append to the Inbox.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewTask {
+    /// Block kind: `todo` or `task`.
+    pub kind: &'static str,
+    /// Block text: the title, or the task JSON.
+    pub text: String,
+}
+
+impl NewTask {
+    /// The block for a typed line (`skip`: keys of the chips the user removed). `None` for a blank line.
+    pub fn from_line(line: &str, today: i64, skip: &[String]) -> Option<NewTask> {
+        let line = line.trim();
+        if line.is_empty() {
+            return None;
+        }
+        let parsed = parse(line, today, skip);
+        // Only a date, a time, or the like and no words: keep the line as the title.
+        if parsed.is_plain() || parsed.title.is_empty() {
+            return Some(NewTask { kind: "todo", text: line.to_string() });
+        }
+        Some(NewTask { kind: "task", text: parsed.task_json(&parsed.title) })
+    }
+}
+
+pub enum CaptureEvent {
+    Submit(NewTask),
+    Escape,
+}
+
+/// The field with its chips.
+pub struct CaptureField {
+    id: SharedString,
+    editor: Entity<TextEditor>,
+    /// What was parsed from the current text.
+    parsed: Parsed,
+    /// Chips the user removed (their words stay in the title).
+    skip: Vec<String>,
+    clock: Clock,
+    placeholder: SharedString,
+    _sub: Subscription,
+}
+
+impl EventEmitter<CaptureEvent> for CaptureField {}
+
+impl CaptureField {
+    pub fn new(id: impl Into<SharedString>, placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = cx.new(|cx| TextEditor::new(window, cx));
+        editor.update(cx, |e, cx| e.load(String::new(), 0..0, window, cx));
+        let sub = cx.subscribe_in(&editor, window, |this, ed, ev: &EditorEvent, window, cx| match ev {
+            EditorEvent::Edited { .. } => {
+                this.reparse(cx);
+            }
+            EditorEvent::Enter => {
+                let text = ed.read(cx).text().to_string();
+                if let Some(task) = NewTask::from_line(&text, this.clock.today(), &this.skip) {
+                    cx.emit(CaptureEvent::Submit(task));
+                    this.clear(window, cx);
+                }
+            }
+            EditorEvent::Escape => cx.emit(CaptureEvent::Escape),
+            _ => {}
+        });
+        Self {
+            id: id.into(),
+            editor,
+            parsed: parse("", 0, &[]),
+            skip: Vec::new(),
+            clock: Clock::now(),
+            placeholder: placeholder.into(),
+            _sub: sub,
+        }
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |e, cx| e.focus(window, cx));
+    }
+
+    /// Empty the field and forget the removed chips.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.skip.clear();
+        self.editor.update(cx, |e, cx| e.load(String::new(), 0..0, window, cx));
+        self.reparse(cx);
+    }
+
+    fn reparse(&mut self, cx: &mut Context<Self>) {
+        // Today may change while the app stays open.
+        self.clock = Clock::now();
+        let text = self.editor.read(cx).text().to_string();
+        if text.trim().is_empty() {
+            self.skip.clear();
+        }
+        self.parsed = parse(&text, self.clock.today(), &self.skip);
+        cx.notify();
+    }
+
+    fn dismiss(&mut self, key: String, cx: &mut Context<Self>) {
+        if !self.skip.contains(&key) {
+            self.skip.push(key);
+        }
+        self.reparse(cx);
+    }
+
+    /// Chip text and icon of a part.
+    fn describe(&self, part: &Part) -> (IconName, String) {
+        let today = self.clock.today();
+        match &part.kind {
+            PartKind::Date(d) => (IconName::Calendar, due_label(&folio_store::queries::iso_date(*d), today)),
+            PartKind::Time(h, m) => {
+                let hm = format!("{h:02}:{m:02}");
+                // A time with no date means today: say so.
+                let dated = self.parsed.parts.iter().any(|p| matches!(p.kind, PartKind::Date(_)));
+                (IconName::Clock, if dated { hm } else { format!("Hoy {hm}") })
+            }
+            PartKind::Priority(p) => (
+                IconName::Zap,
+                match p {
+                    TaskPriority::Highest => "Máxima",
+                    TaskPriority::High => "Alta",
+                    TaskPriority::Medium => "Media",
+                    TaskPriority::Low | TaskPriority::Lowest => "Baja",
+                }
+                .to_string(),
+            ),
+            PartKind::InProgress => (IconName::Play, "En progreso".to_string()),
+            PartKind::Tag(t) => (IconName::Hash, t.clone()),
+        }
+    }
+
+    fn chip(&self, part: &Part, cx: &mut Context<Self>) -> AnyElement {
+        let t = tokens(cx).clone();
+        let (icon, label) = self.describe(part);
+        let key = part.key();
+        let dom_id = SharedString::from(format!("{}-chip-{key}", self.id));
+        let remove_key = key.clone();
+        let hover = t.surface_hover;
+        let chip = div()
+            .id(dom_id.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(t.space_1)
+            .pl(t.space_2)
+            .pr(t.space_1)
+            .py(t.space_0_5)
+            .rounded(t.radius_sm)
+            .bg(t.accent_soft)
+            .text_color(t.text_strong)
+            .text_size(t.text_xs)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tooltip(Tooltip::text("Quitar (las palabras vuelven al título)"))
+            .child(Icon::new(icon).size(t.icon_xs).color(t.text_secondary))
+            .child(label)
+            .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_faint))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.dismiss(remove_key.clone(), cx)));
+        // Plays once when the chip first appears (the key is stable while the user keeps typing).
+        slide_in(chip, SharedString::from(format!("{dom_id}-in")), &t, Edge::Top, t.space_1, t.motion_base).into_any_element()
+    }
+}
+
+impl Render for CaptureField {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let chips: Vec<AnyElement> = self.parsed.parts.clone().iter().map(|p| self.chip(p, cx)).collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_1_5)
+            .child(
+                InputShell::new(SharedString::from(format!("{}-input", self.id)))
+                    .icon(IconName::Plus)
+                    .placeholder(self.placeholder.clone())
+                    .content(self.editor.clone())
+                    .focused(focused),
+            )
+            .when(!chips.is_empty(), |d| d.child(div().flex().flex_wrap().items_center().gap(t.space_1_5).px(t.space_1).children(chips)))
+    }
+}
+
+// ------------------------------------------------------------------ the shortcut
+
+impl FolioApp {
+    /// Ctrl+Shift+T: go to the Tasks screen and put the cursor in its quick-capture field
+    /// (the old app opened its task panel from here; the rewrite has the field instead).
+    pub(crate) fn quick_task_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_main(MainView::Tasks, cx);
+        self.screens.tasks.update(cx, |t, cx| t.focus_capture(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use folio_store::queries::days_from_civil;
+    use gpui::Keystroke;
+
+    fn today() -> i64 {
+        days_from_civil(2026, 12, 10)
+    }
+
+    #[test]
+    fn plain_line_stays_a_todo() {
+        let t = NewTask::from_line("  Comprar pan  ", today(), &[]).unwrap();
+        assert_eq!(t, NewTask { kind: "todo", text: "Comprar pan".into() });
+        assert_eq!(NewTask::from_line("   ", today(), &[]), None);
+    }
+
+    #[test]
+    fn recognised_parts_make_a_task_block_with_the_old_json() {
+        let t = NewTask::from_line("Llamar a Ana mañana 9:00 p1 #familia", today(), &[]).unwrap();
+        assert_eq!(t.kind, "task");
+        let v: serde_json::Value = serde_json::from_str(&t.text).unwrap();
+        assert_eq!(v["v"], 4);
+        assert_eq!(v["title"], "Llamar a Ana");
+        assert_eq!(v["status"], "todo");
+        assert_eq!(v["priority"], "high");
+        assert_eq!(v["dueDate"], "2026-12-11T09:00");
+        assert_eq!(v["tags"], serde_json::json!(["familia"]));
+    }
+
+    #[test]
+    fn removing_every_chip_gives_back_a_plain_todo_with_all_the_words() {
+        let line = "Llamar mañana p1";
+        let keys: Vec<String> = parse(line, today(), &[]).parts.iter().map(Part::key).collect();
+        assert_eq!(keys.len(), 2);
+        let t = NewTask::from_line(line, today(), &keys).unwrap();
+        assert_eq!(t, NewTask { kind: "todo", text: line.into() });
+        // removing only the date keeps the rest and the date words in the title
+        let t = NewTask::from_line(line, today(), &keys[..1]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&t.text).unwrap();
+        assert_eq!(v["title"], "Llamar mañana");
+        assert_eq!(v["priority"], "high");
+        assert!(v.get("dueDate").is_none());
+    }
+
+    #[test]
+    fn a_line_with_only_a_date_keeps_it_as_the_title() {
+        let t = NewTask::from_line("mañana", today(), &[]).unwrap();
+        assert_eq!(t, NewTask { kind: "todo", text: "mañana".into() });
+    }
+
+    #[test]
+    fn ctrl_shift_t_is_bound_to_the_quick_task_action() {
+        let ks = Keystroke::parse(QUICK_TASK_KEY).unwrap();
+        assert!(ks.modifiers.control && ks.modifiers.shift && !ks.modifiers.alt);
+        assert_eq!(ks.key, "t");
+        let b = KeyBinding::new(QUICK_TASK_KEY, QuickTask, Some(ROOT_CONTEXT));
+        assert!(b.match_keystrokes(&[Keystroke::parse("ctrl-shift-t").unwrap()]).is_some());
+        assert!(b.match_keystrokes(&[Keystroke::parse("ctrl-t").unwrap()]).is_none());
+        assert_eq!(b.action().name(), "folio_capture::QuickTask");
+    }
+}

@@ -275,11 +275,9 @@ impl FolioApp {
     /// What Ajustes shows about the open notebook.
     fn notebook_security(&self) -> NotebookSecurity {
         let db = self.db.clone();
-        let info = db.as_deref().and_then(|d| self.info_for_db(d));
         NotebookSecurity {
             encrypted: self.current_is_encrypted(),
             recovery_ms: db.as_deref().and_then(keys::recovery_created_ms),
-            icon: info.as_ref().map(|i| crate::nbmeta::icon(&i.dir)).unwrap_or(crate::nbmeta::DEFAULT_ICON),
             name: self.notebook_name.to_string(),
             has_notebook: db.is_some() && !self.in_memory,
             panel_open: self.panel.is_open(),

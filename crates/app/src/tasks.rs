@@ -17,6 +17,7 @@ use gpui::{
     uniform_list,
 };
 
+use crate::capture::{CaptureEvent, CaptureField, NewTask};
 use crate::clock::{Clock, due_label};
 use crate::editor::{EditorEvent, Nav, TextEditor};
 
@@ -221,6 +222,8 @@ pub enum TasksEvent {
     Toggle(TaskItem),
     /// Open the page (and scroll to the block).
     Open { page_id: String, block_id: String },
+    /// A line typed in the quick-capture field: add it to the Inbox.
+    AddTask(NewTask),
 }
 
 pub struct TasksView {
@@ -235,6 +238,9 @@ pub struct TasksView {
     focus: FocusHandle,
     search: Option<Entity<TextEditor>>,
     _search_sub: Option<Subscription>,
+    /// The quick-capture field (created on first render).
+    capture: Option<Entity<CaptureField>>,
+    _capture_sub: Option<Subscription>,
     /// Tasks that just stopped passing the filter and are fading out.
     leaving: Vec<(String, Instant)>,
 }
@@ -257,6 +263,8 @@ impl TasksView {
             focus: cx.focus_handle(),
             search: None,
             _search_sub: None,
+            capture: None,
+            _capture_sub: None,
             leaving: Vec::new(),
         }
     }
@@ -380,6 +388,27 @@ impl TasksView {
         });
         self.search = Some(editor);
         self._search_sub = Some(sub);
+    }
+
+    fn ensure_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.capture.is_some() {
+            return;
+        }
+        let field = cx.new(|cx| CaptureField::new("tasks-capture", "Nueva tarea… prueba «mañana», «el viernes a las 17:00», p1, #etiqueta", window, cx));
+        let sub = cx.subscribe_in(&field, window, |this, _, ev: &CaptureEvent, window, cx| match ev {
+            CaptureEvent::Submit(task) => cx.emit(TasksEvent::AddTask(task.clone())),
+            CaptureEvent::Escape => window.focus(&this.focus, cx),
+        });
+        self.capture = Some(field);
+        self._capture_sub = Some(sub);
+    }
+
+    /// Put the cursor in the quick-capture field (Ctrl+Shift+T).
+    pub fn focus_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_capture(window, cx);
+        if let Some(f) = &self.capture {
+            f.update(cx, |f, cx| f.focus(window, cx));
+        }
     }
 
     // -- rendering -------------------------------------------------------------------------
@@ -516,6 +545,12 @@ impl Focusable for TasksView {
 impl Render for TasksView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_search(window, cx);
+        let first_capture = self.capture.is_none();
+        self.ensure_capture(window, cx);
+        // Test hook: FOLIO_TEST_FOCUS_CAPTURE=1 focuses the field when the screen first shows (what Ctrl+Shift+T does).
+        if first_capture && std::env::var_os("FOLIO_TEST_FOCUS_CAPTURE").is_some() {
+            self.focus_capture(window, cx);
+        }
         // Rebuild lazily once the leaving tasks are gone (the timer also notifies).
         if !self.leaving.is_empty() && self.leaving.iter().all(|(_, u)| *u <= Instant::now()) {
             self.rebuild();
@@ -633,6 +668,7 @@ impl Render for TasksView {
                     .pt(t.space_8)
                     .pb(t.space_4)
                     .child(PageHeader::new("Tareas").subtitle(subtitle))
+                    .children(self.capture.clone())
                     .child(search)
                     .child(chips)
                     .child(options)
