@@ -736,12 +736,18 @@ impl PageView {
     pub(crate) fn recompute_visible(&mut self) {
         self.visible.clear();
         let mut hide_deeper_than: Option<u32> = None;
+        // On a page with a board the tasks live inside it: they are its cards, edited there,
+        // and are not drawn a second time as blocks. Without a board they show as blocks again.
+        let has_board = self.doc.blocks.iter().any(crate::kanban_view::is_board);
         for (i, b) in self.doc.blocks.iter().enumerate() {
             if let Some(d) = hide_deeper_than {
                 if b.depth > d {
                     continue;
                 }
                 hide_deeper_than = None;
+            }
+            if has_board && matches!(&b.kind, Kind::Other(n) if &**n == "task") {
+                continue;
             }
             self.visible.push(i);
             if matches!(b.kind, Kind::Toggle) && b.collapsed {
