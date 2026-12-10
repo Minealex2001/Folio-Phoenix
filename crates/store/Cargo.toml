@@ -11,8 +11,19 @@ anyhow.workspace = true
 # SHA-256 for content-addressed attachments and history chunks (already in the workspace lockfile).
 sha2 = "0.11"
 uuid ={ version = "1", features = ["v4"] }
-# SQLite compiled from C source (includes FTS5, JSON1, DBSTAT); needs only a C compiler.
-rusqlite = { version = "0.37", features = ["bundled"] }
+# SQLCipher (SQLite + page encryption) compiled from C source with a vendored OpenSSL.
+# Plain notebooks are ordinary SQLite files (no key given = no encryption, same speed).
+# Build needs: Windows: Perl (Strawberry) + NASM; macOS/Linux: perl, make, a C compiler. FTS5, JSON1, DBSTAT included.
+rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl", "backup"] }
+
+# Optional whole-notebook encryption (see src/crypto.rs). All RustCrypto / well-known crates:
+argon2 = "0.6"                # Argon2id password KDF
+chacha20poly1305 = "0.11"     # XChaCha20-Poly1305: wraps the data key, encrypts attachments
+hkdf = "0.13"                 # HKDF-SHA256: sub-keys from the data key
+hmac = "0.13"                 # header authentication
+zeroize = "1"                 # wipe keys and passwords from memory
+getrandom = "0.4"             # OS random numbers
+unicode-normalization = "0.1" # NFKC normalisation of passwords
 
 [dev-dependencies]
 tempfile = "3"

@@ -7,6 +7,15 @@ $msvc = Get-ChildItem (Join-Path $vs "VC\Tools\MSVC") | Sort-Object Name -Descen
 $kit = "${env:ProgramFiles(x86)}\Windows Kits\10"
 $sdk = Get-ChildItem (Join-Path $kit "Lib") | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty Name
 $env:PATH = "$msvc\bin\Hostx64\x64;$kit\bin\$sdk\x64;$env:PATH"
+# Optional user-scope build tools: the SQLCipher engine (vendored OpenSSL) needs a native
+# Windows Perl (Strawberry Perl portable) and, for the assembly speedups, NASM.
+# Installed once, in user scope, under %LOCALAPPDATA%\folio-build-tools (portable zips:
+# Strawberry Perl 5.42.3.1 and NASM 3.02). Session-only PATH change; nothing permanent.
+$buildTools = Join-Path $env:LOCALAPPDATA "folio-build-tools"
+foreach ($t in "perl\perl\bin", "nasm\nasm-3.02") {
+    $tp = Join-Path $buildTools $t
+    if (Test-Path $tp) { $env:PATH = "$tp;$env:PATH" }
+}
 $env:LIB = "$msvc\lib\x64;$kit\Lib\$sdk\ucrt\x64;$kit\Lib\$sdk\um\x64"
 $env:INCLUDE = "$msvc\include;$kit\Include\$sdk\ucrt;$kit\Include\$sdk\um;$kit\Include\$sdk\shared;$kit\Include\$sdk\winrt"
 $env:VCINSTALLDIR = "$vs\VC\"

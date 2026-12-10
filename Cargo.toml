@@ -16,5 +16,15 @@ anyhow = "1"
 [profile.dev]
 opt-level = 1
 
+# Password hashing and the attachment cipher are unusably slow at opt-level 1 (tests unlock notebooks).
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
