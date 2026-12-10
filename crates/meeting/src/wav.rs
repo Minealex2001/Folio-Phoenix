@@ -199,6 +199,74 @@ pub fn decode(b: &[u8]) -> io::Result<Wav> {
     Err(bad("no data chunk"))
 }
 
+/// Where the samples of a WAV file are, found by reading only its header (no audio is loaded).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub rate: u32,
+    pub channels: u16,
+    pub bits: u16,
+    /// Format tag (1 = PCM, 3 = float; the extensible tag is resolved).
+    pub tag: u16,
+    /// Byte offset of the first sample.
+    pub data_start: u64,
+    /// Bytes of samples (whole frames). A size of 0 or past the end of the stream (a recording that
+    /// never got its header fixed) means "up to the end".
+    pub data_len: u64,
+}
+
+impl Layout {
+    pub fn frame_bytes(&self) -> u64 {
+        (self.bits as u64 / 8).max(1) * self.channels.max(1) as u64
+    }
+
+    pub fn frames(&self) -> u64 {
+        self.data_len / self.frame_bytes()
+    }
+}
+
+/// Read the layout of a WAV stream by walking its chunks with seeks.
+pub fn layout<R: Read + Seek>(r: &mut R) -> io::Result<Layout> {
+    let len = r.seek(SeekFrom::End(0))?;
+    r.seek(SeekFrom::Start(0))?;
+    let mut h = [0u8; 12];
+    r.read_exact(&mut h).map_err(|_| bad("not a WAV file"))?;
+    if &h[0..4] != b"RIFF" || &h[8..12] != b"WAVE" {
+        return Err(bad("not a WAV file"));
+    }
+    let mut at = 12u64;
+    let mut fmt: Option<(u16, u16, u32, u16)> = None;
+    while at + 8 <= len {
+        r.seek(SeekFrom::Start(at))?;
+        let mut c = [0u8; 8];
+        r.read_exact(&mut c)?;
+        let size = u32::from_le_bytes([c[4], c[5], c[6], c[7]]) as u64;
+        let body = at + 8;
+        if &c[0..4] == b"fmt " {
+            let mut f = [0u8; 40];
+            let n = size.min(40) as usize;
+            if n < 16 || body + n as u64 > len {
+                return Err(bad("short fmt chunk"));
+            }
+            r.read_exact(&mut f[..n])?;
+            let mut tag = u16::from_le_bytes([f[0], f[1]]);
+            if tag == 0xFFFE && n >= 26 {
+                tag = u16::from_le_bytes([f[24], f[25]]);
+            }
+            fmt = Some((tag, u16::from_le_bytes([f[2], f[3]]), u32::from_le_bytes([f[4], f[5], f[6], f[7]]), u16::from_le_bytes([f[14], f[15]])));
+        } else if &c[0..4] == b"data" {
+            let (tag, channels, rate, bits) = fmt.ok_or_else(|| bad("data before fmt"))?;
+            if channels == 0 || rate == 0 || bits == 0 {
+                return Err(bad("no channels or no rate"));
+            }
+            let end = if size == 0 || body + size > len { len } else { body + size };
+            let mut l = Layout { rate, channels, bits, tag, data_start: body, data_len: 0 };
+            l.data_len = (end - body) / l.frame_bytes() * l.frame_bytes();
+            return Ok(l);
+        }
+        at = body + size + (size & 1);
+    }
+    Err(bad("no data chunk"))
+}
 pub fn read(path: &Path) -> io::Result<Wav> {
     decode(&std::fs::read(path)?)
 }
@@ -301,4 +369,26 @@ mod tests {
         assert_eq!(w.samples, vec![0.5, -0.5]);
         assert!(decode(b"RIFF....WAVEjunk").is_err());
     }
-}
+
+    #[test]
+    fn layout_finds_the_samples_without_reading_them_and_survives_a_wrong_data_size() {
+        let s: Vec<i16> = (0..1000).collect();
+        let good = encode_i16(1, 16_000, &s);
+        let l = layout(&mut std::io::Cursor::new(&good)).unwrap();
+        assert_eq!((l.rate, l.channels, l.bits, l.tag, l.data_start, l.data_len, l.frames()), (16_000, 1, 16, 1, 44, 2000, 1000));
+        // crash-recovered: size 0, and size larger than the file, and an odd trailing byte
+        for size in [0u32, 0xFFFF_FFFF, 5_000_000] {
+            let mut b = good.clone();
+            b[40..44].copy_from_slice(&size.to_le_bytes());
+            b.push(7);
+            let l = layout(&mut std::io::Cursor::new(&b)).unwrap();
+            assert_eq!((l.data_start, l.frames()), (44, 1000), "size {size}");
+        }
+        // an extra chunk before data (odd-sized, padded) moves the offset
+        let mut b = good[..36].to_vec();
+        b.extend_from_slice(b"LIST\x03\0\0\0abc\0");
+        b.extend_from_slice(&good[36..]);
+        assert_eq!(layout(&mut std::io::Cursor::new(&b)).unwrap().data_start, 44 + 12);
+        assert!(layout(&mut std::io::Cursor::new(b"RIFF....WAVEjunk".to_vec())).is_err());
+        assert!(layout(&mut std::io::Cursor::new(Vec::new())).is_err());
+    }}

@@ -226,14 +226,14 @@ impl MeetingPage {
         }
     }
 
-    /// The audio of `page_id`: 16-bit mono samples and their rate, or why it cannot be played.
-    pub fn set_audio(&mut self, page_id: &str, r: Result<(Vec<i16>, u32), String>, cx: &mut Context<Self>) {
+    /// The audio of `page_id`: the player (it streams from a file), or why it cannot be played.
+    pub fn set_audio(&mut self, page_id: &str, r: Result<Player, String>, cx: &mut Context<Self>) {
         if self.page_id != page_id {
             return;
         }
         match r {
-            Ok((pcm, rate)) => {
-                self.player = Some(Player::new(pcm, rate));
+            Ok(p) => {
+                self.player = Some(p);
                 self.audio = AudioState::Ready;
             }
             Err(e) => {
@@ -1319,3 +1319,55 @@ impl Render for MeetingPage {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    /// With `FOLIO_SEED_DIR=<dir>` and `FOLIO_SEED_MINUTES=<n>` set, makes a test notebook holding one
+    /// meeting whose audio is a quiet synthetic sine sweep of `n` minutes (16 kHz mono 16-bit); with
+    /// `FOLIO_SEED_ENCRYPTED=1` the notebook is encrypted (password `Prueba-Alfa-2026`). For driving the
+    /// app by hand and measuring playback. Does nothing otherwise.
+    #[test]
+    fn seed_meeting_notebook() {
+        let (Ok(dir), Ok(min)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_MINUTES")) else { return };
+        let minutes: f64 = min.parse().unwrap();
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("sweep.wav");
+        let total = (minutes * 60.0 * 16_000.0) as u64;
+        let mut w = folio_meeting::wav::WavWriter::create(&wav, 1, 16_000).unwrap();
+        let mut buf = Vec::with_capacity(16_000);
+        let mut phase = 0f64;
+        for i in 0..total {
+            let f = 200.0 + 600.0 * ((i as f64 / 16_000.0 / 20.0).sin() * 0.5 + 0.5); // slow sweep 200-800 Hz
+            phase += std::f64::consts::TAU * f / 16_000.0;
+            buf.push((phase.sin() * 0.05 * 32767.0) as i16);
+            if buf.len() == 16_000 {
+                w.write(&buf).unwrap();
+                buf.clear();
+            }
+        }
+        w.write(&buf).unwrap();
+        w.finish().unwrap();
+        let enc = std::env::var("FOLIO_SEED_ENCRYPTED").as_deref() == Ok("1");
+        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+        let made = crate::opener::create_notebook_with(&dir, "Reuniones", "leaf", enc.then(|| ("Prueba-Alfa-2026", folio_store::KdfParams::insecure_fast_for_tests())), false).unwrap();
+        let mut st = crate::keys::open_store(&made.info.db, opts()).unwrap();
+        let pid = st.page_tree().unwrap()[0].meta.id.clone();
+        let (stored, _) = crate::attach::add_any_file(&mut st, &wav).unwrap();
+        let dur_ms = (minutes * 60_000.0) as i64;
+        let segs: Vec<serde_json::Value> = (0..10).map(|i| serde_json::json!({"startMs": dur_ms * i / 10, "speaker": "Speaker 1", "text": format!("Linea {i} de la reunion de prueba")})).collect();
+        let text = (0..10).map(|i| format!("Speaker 1: Linea {i} de la reunion de prueba")).collect::<Vec<_>>().join("\n");
+        let mut extra = serde_json::Map::new();
+        extra.insert("url".into(), stored.path.clone().into());
+        extra.insert("meetingNoteTitle".into(), "Reunion sintetica".into());
+        extra.insert("meetingNoteSegments".into(), segs.into());
+        extra.insert("meetingNoteDurationMs".into(), dur_ms.into());
+        extra.insert("meetingNoteStartedAtMs".into(), 1_700_000_000_000i64.into());
+        let b = folio_core::Block { id: String::new(), kind: "meeting_note".into(), text, depth: 0, checked: None, extra };
+        st.insert_block(&pid, None, None, &b).unwrap();
+        st.checkpoint().unwrap();
+        drop(st);
+        crate::keys::forget(&made.info.db);
+        std::fs::remove_file(&wav).unwrap();
+    }
+}

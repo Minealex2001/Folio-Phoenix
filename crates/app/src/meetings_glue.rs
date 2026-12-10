@@ -235,6 +235,9 @@ impl FolioApp {
     pub(crate) fn meet_reset(&mut self, cx: &mut Context<Self>) {
         self.meet.hub.update(cx, |h, cx| h.reset(cx));
         self.meet.load = None;
+        // the page holds a transcript and, for an encrypted notebook, its decrypted audio
+        self.meet.audio_load = None;
+        self.meet.page.update(cx, |p, cx| p.clear(cx));
     }
 
     /// Open a meeting's page (its tab) and show it as a meeting.
@@ -284,8 +287,13 @@ impl FolioApp {
         }));
     }
 
-    /// Read a meeting's audio (decrypted when the notebook is encrypted) for the page's player.
+    /// Open a meeting's audio for the page's player. A plain notebook streams the attachment file itself.
+    /// An encrypted one is decrypted into memory (never to disk) and played from there.
     fn meet_load_audio(&mut self, page_id: String, url: String, cx: &mut Context<Self>) {
+        enum Audio {
+            File(std::path::PathBuf),
+            Bytes(Vec<u8>),
+        }
         let Some(writer) = self.writer.clone() else { return };
         self.meet.page.update(cx, |p, cx| p.set_audio_loading(&page_id, cx));
         let page = self.meet.page.clone();
@@ -293,23 +301,28 @@ impl FolioApp {
             let r = cx
                 .background_spawn(async move {
                     let src = crate::image::classify(&url);
-                    let bytes = crate::attach::on_writer(&writer, move |s| {
+                    let audio = crate::attach::on_writer(&writer, move |s| {
                         let h = crate::attach::resolve_hash(s, &src)?;
-                        let mut r = s.open_attachment_reader(&h)?;
+                        if let Ok(Some(p)) = s.attachment_path(&h) {
+                            return Ok(Audio::File(p));
+                        }
+                        // ponytail: the whole decrypted WAV in memory (~115 MB per hour); a seekable
+                        // decrypting reader in folio-store (the format is 64 KiB chunks) would stream it.
                         let mut v = Vec::new();
-                        std::io::Read::read_to_end(&mut r, &mut v)?;
-                        Ok(v)
+                        std::io::Read::read_to_end(&mut s.open_attachment_reader(&h)?, &mut v)?;
+                        Ok(Audio::Bytes(v))
                     })
                     .map_err(|e| format!("{e:#}"))?;
-                    let w = folio_meeting::wav::decode(&bytes).map_err(|e| format!("el audio no es un WAV legible ({e})"))?;
-                    let pcm: Vec<i16> = w.mono().iter().map(|x| folio_meeting::dsp::to_i16(*x)).collect();
-                    Ok((pcm, w.rate))
+                    match audio {
+                        Audio::File(p) => folio_meeting::player::open_file(&p, false),
+                        Audio::Bytes(v) => folio_meeting::player::Player::open(std::io::Cursor::new(v), None),
+                    }
+                    .map_err(|e| format!("el audio no es un WAV legible ({e})"))
                 })
                 .await;
             page.update(cx, |p, cx| p.set_audio(&page_id, r, cx));
         }));
     }
-
     fn meet_hub_event(&mut self, ev: &HubEvent, cx: &mut Context<Self>) {
         match ev {
             HubEvent::Open { page_id, segment } => {

@@ -180,6 +180,7 @@ impl FolioApp {
         self.db = None;
         self.search = None;
         self.screens_reset(cx);
+        self.meet_reset(cx);
         self.page.update(cx, |p, cx| {
             p.set_loading("".into(), None, None, cx);
             p.set_empty("", cx);
