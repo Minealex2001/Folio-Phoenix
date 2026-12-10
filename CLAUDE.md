@@ -7,7 +7,20 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 
 - Folio es una app tipo Notion. La original está en Flutter (`E:\Repositories\Folio\FolioApp`) y se está
   reescribiendo entera en **Rust + GPUI 0.3.0**, aquí, en `E:\Repositories\Folio\Octavo`.
-- Solo escritorio por ahora (Windows 11). «Hecho» significa que funciona bien en el PC del dueño.
+- Solo escritorio por ahora, pero **para Windows, macOS y Linux** (el dueño lo recordó el 2026-12-10: «nos
+  estamos centrando mucho en Windows, pero la app también está para macOS y Linux»). Se desarrolla y se
+  prueba en Windows 11; «hecho» significa que funciona bien en el PC del dueño **y** que no cierra la puerta
+  a los otros dos sistemas:
+  - Nada de API de Windows fuera de un módulo con `#[cfg(windows)]` detrás de una interfaz propia (como
+    `tray.rs`, `instance.rs`, `autostart.rs`, `crates/meeting/src/sys.rs`). El resto del código no sabe en
+    qué sistema está.
+  - Cada función de sistema nueva llega con su interfaz y dice qué haría en macOS y Linux; si no se
+    implementa, compila y degrada con elegancia (la opción no aparece), nunca un `todo!()`.
+  - Rutas con `dirs`/`std::path`, nunca `%APPDATA%` ni barras a mano; sin dar por hecho `.exe`, registro,
+    `tar.exe`, PowerShell ni Vulkan (en macOS es Metal).
+  - Lo que solo existe en Windows hoy y falta en los otros: bandeja, instancia única, arranque con el
+    sistema, asociación de ficheros, captura del audio del sistema, compilación del motor de audio
+    (`x.ps1`), guiones de `tools/ui-test`. Nadie ha compilado todavía en macOS ni Linux.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
