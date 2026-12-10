@@ -859,7 +859,7 @@ impl PageView {
         let theme = cx.global::<crate::theme::Theme>();
         let weak = cx.entity().downgrade();
         let vp = self.list_state.viewport_bounds();
-        let mut layer = div().absolute().size_0().child(
+        let mut layer = div().absolute().top_0().left_0().size_full().child(
             canvas(
                 |_, _, _| (),
                 move |_, _, window, _| {

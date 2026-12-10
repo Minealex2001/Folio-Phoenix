@@ -88,10 +88,12 @@ pub fn filter(query: &str, recent: &HashMap<SlashAction, u32>) -> Vec<&'static S
             q.is_empty()
                 || fold(it.label).contains(&q)
                 || fold(it.keywords).split_whitespace().any(|k| k.starts_with(&q))
-                || fold(it.hint).contains(&q)
         })
         .collect();
-    hits.sort_by_key(|(i, it)| (std::cmp::Reverse(recent.get(&it.action).copied().unwrap_or(0)), *i));
+    hits.sort_by_key(|(i, it)| {
+        let prefix = q.is_empty() || fold(it.label).starts_with(&q);
+        (std::cmp::Reverse(recent.get(&it.action).copied().unwrap_or(0)), !prefix, *i)
+    });
     hits.into_iter().map(|(_, it)| it).collect()
 }
 

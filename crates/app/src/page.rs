@@ -1647,7 +1647,7 @@ impl PageView {
                 div()
                     .w_full()
                     .max_w(theme.content_max_width + theme.content_pad_x * 2.)
-                    .px(theme.content_pad_x)
+                    .when(row < HEADER_ROWS || self.visible.get(row - HEADER_ROWS).is_none(), |d| d.px(theme.content_pad_x))
                     .child(inner),
             )
             .into_any_element()
@@ -1660,7 +1660,7 @@ impl PageView {
         let grip = div()
             .id(("grip", uid as usize))
             .absolute()
-            .left(px(-26.))
+            .left(theme.content_pad_x - px(26.))
             .top(px(4.))
             .w(px(20.))
             .h(px(22.))
@@ -1678,7 +1678,14 @@ impl PageView {
             })
             .child(folio_ui::Icon::new(IconName::GripVertical).size(theme.icon_size).color(theme.text_faint));
         let dragging = self.ext.drag.as_ref().is_some_and(|d| d.uid == uid);
-        let base = div().relative().w_full().group(group).child(grip).child(el).when(dragging, |d| d.opacity(0.4));
+        let base = div()
+            .relative()
+            .w_full()
+            .px(theme.content_pad_x)
+            .group(group)
+            .child(grip)
+            .child(div().w_full().child(el))
+            .when(dragging, |d| d.opacity(0.4));
         match self.ext.settled {
             // The block that was just dropped eases into place from a little above.
             Some((u, epoch)) if u == uid => folio_ui::motion::slide_in(
