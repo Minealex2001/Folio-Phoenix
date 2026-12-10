@@ -12,6 +12,7 @@ pub mod synth;
 
 mod store;
 mod trash;
+mod trashops;
 mod v1io;
 
 pub use attachments::{AttachmentInfo, AttachmentRef, GcReport, V1AttachmentReport, VerifyReport, attachment_hash_from_path, attachments_dir_for};
@@ -22,4 +23,5 @@ pub use history::{
     SnapshotReason, auto_snapshot_due, diff_blocks, plan_prune,
 };
 pub use trash::{PurgeReport, parse_iso8601_ms};
+pub use trashops::{TrashRestore, TrashedPage};
 pub use v1io::{ExportReport, ImportReport};

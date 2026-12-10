@@ -25,6 +25,7 @@ use gpui::{
     UniformListScrollHandle, Window, actions, point, px,
 };
 
+use crate::history_view::{HistoryEvent, HistoryPanel, PreviewView};
 use crate::model::{DocBlock, prepare_blocks};
 use crate::opener::{OpenedNotebook, Source, Startup, open_notebook, open_reader};
 use crate::page::{PageEvent, PageView};
@@ -33,6 +34,8 @@ use crate::prefs::{self, PrefsGlobal, Settings};
 use crate::search::{SearchEvent, SearchView};
 use crate::stress::stress_blocks;
 use crate::tabs::{Closed, Tabs};
+use crate::toasts::Toasts;
+use crate::trash_view::TrashView;
 use crate::tree;
 use crate::writer::{SaveState, WriterHandle};
 
@@ -144,7 +147,7 @@ pub enum MenuKind {
 }
 
 /// A tree reload that ends by opening a page.
-struct OpenAfter {
+pub(crate) struct OpenAfter {
     id: String,
     dest: Dest,
     block: Option<String>,
@@ -153,7 +156,21 @@ struct OpenAfter {
 
 pub struct FolioApp {
     pub(crate) page: Entity<PageView>,
-    db: Option<PathBuf>,
+    pub(crate) db: Option<PathBuf>,
+    pub(crate) history: Entity<HistoryPanel>,
+    pub(crate) preview: Option<Entity<PreviewView>>,
+    pub(crate) preview_sub: Option<gpui::Subscription>,
+    pub(crate) trash_view: Option<Entity<TrashView>>,
+    pub(crate) trash_sub: Option<gpui::Subscription>,
+    pub(crate) trash_count: usize,
+    pub(crate) toasts: Toasts,
+    /// Which tab of the right panel shows (0 outline, 1 history) and a counter to replay its entrance.
+    pub(crate) panel_tab: usize,
+    pub(crate) panel_tab_epoch: usize,
+    /// Run once after the next successful tree reload.
+    pub(crate) after_tree: Vec<Box<dyn FnOnce(&mut FolioApp, &mut Context<FolioApp>)>>,
+    pub(crate) screen_task: Option<Task<()>>,
+    pub(crate) count_task: Option<Task<()>>,
     /// Long-lived read connection for loading pages (background thread only).
     reader: Option<Arc<Mutex<Store>>>,
     pub(crate) writer: Option<WriterHandle>,
@@ -278,6 +295,8 @@ fn load_page(
 impl FolioApp {
     pub fn new(startup: Startup, perf: Rc<RefCell<Perf>>, settings_dir: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
         let page = cx.new(|cx| PageView::new(perf.clone(), cx));
+        let history = cx.new(|_| HistoryPanel::new());
+        cx.subscribe(&history, |this, _, ev: &HistoryEvent, cx| this.on_history_event(ev, cx)).detach();
         cx.subscribe(&page, |this, _, ev: &PageEvent, cx| match ev {
             PageEvent::Changed => {
                 this.poll_save_state(cx);
@@ -316,6 +335,18 @@ impl FolioApp {
         let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
         let mut this = Self {
             page,
+            history,
+            preview: None,
+            preview_sub: None,
+            trash_view: None,
+            trash_sub: None,
+            trash_count: 0,
+            toasts: Toasts::default(),
+            panel_tab: 0,
+            panel_tab_epoch: 0,
+            after_tree: Vec::new(),
+            screen_task: None,
+            count_task: None,
             db: None,
             reader: None,
             writer: None,
@@ -376,6 +407,7 @@ impl FolioApp {
     /// when something shown by the chrome actually changed.
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.poll_save_state(cx);
+        self.history_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }
@@ -472,6 +504,8 @@ impl FolioApp {
                 self.sidebar_message =
                     if self.rows.is_empty() { Some(("Aún no hay páginas. Pulsa Ctrl+N".into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
+                self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
+                self.refresh_trash_count(cx);
                 self.reader = Some(n.reader);
                 *self.writer_global.borrow_mut() = Some(n.writer.clone());
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
@@ -506,6 +540,12 @@ impl FolioApp {
         if let Some(w) = self.writer_global.borrow_mut().take() {
             w.shutdown(Duration::from_secs(15));
         }
+        self.leave_screens(cx);
+        self.history.update(cx, |h, cx| {
+            h.set_context(None, None);
+            h.show_page(None, cx);
+        });
+        self.trash_count = 0;
         self.writer = None;
         self.reader = None;
         self.db = None;
@@ -640,6 +680,9 @@ impl FolioApp {
     }
 
     pub(crate) fn close_tab(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let (Some(w), Some(t)) = (&self.writer, self.tabs.get(i)) {
+            w.page_closed(&t.page_id); // snapshot it if it changed
+        }
         match self.tabs.close(i) {
             Closed::Same => cx.notify(),
             Closed::Switch(_) => self.show_active_tab(cx),
@@ -655,6 +698,8 @@ impl FolioApp {
 
     /// No tab is open: the page area shows its empty state.
     fn show_no_page(&mut self, cx: &mut Context<Self>) {
+        self.leave_screens(cx);
+        self.history.update(cx, |h, cx| h.show_page(None, cx));
         self.selected = None;
         self.load_task = None;
         self.page.update(cx, |p, cx| {
@@ -664,7 +709,7 @@ impl FolioApp {
         cx.notify();
     }
 
-    fn open_row(
+    pub(crate) fn open_row(
         &mut self,
         ix: usize,
         block: Option<String>,
@@ -675,6 +720,15 @@ impl FolioApp {
         let Some(row) = self.rows.get(ix) else { return };
         let (id, title, emoji) = (row.id.clone(), row.title.clone(), row.emoji.clone());
         let Some(db) = self.db.clone() else { return };
+        // The page that was shown is no longer shown (unless it is reloaded): snapshot it if it changed.
+        let prev = self.page.read(cx).page_id().map(str::to_string);
+        if let (Some(prev), Some(w)) = (prev, &self.writer) {
+            if prev != id {
+                w.page_closed(&prev);
+            }
+        }
+        self.leave_screens(cx);
+        self.history.update(cx, |h, cx| h.show_page(Some(id.clone()), cx));
         self.selected = Some(ix);
         self.reveal_row(ix);
         if let Some(vix) = self.visible.iter().position(|&v| v == ix) {
@@ -708,7 +762,7 @@ impl FolioApp {
     }
 
     /// Re-read the page tree; then optionally open a page.
-    fn reload_tree(&mut self, then_open: Option<OpenAfter>, cx: &mut Context<Self>) {
+    pub(crate) fn reload_tree(&mut self, then_open: Option<OpenAfter>, cx: &mut Context<Self>) {
         let Some(db) = self.db.clone() else { return };
         self.op_task = Some(cx.spawn(async move |this, cx| {
             let tree = cx
@@ -739,6 +793,10 @@ impl FolioApp {
                                 this.go_to(&o.id, o.dest, o.block, o.edit_title, cx);
                             }
                         }
+                        for f in std::mem::take(&mut this.after_tree) {
+                            f(this, cx);
+                        }
+                        this.refresh_trash_count(cx);
                     }
                     Err(e) => this.sidebar_message = Some((format!("No se pudo leer la lista de páginas: {e}").into(), true)),
                 }
@@ -797,12 +855,13 @@ impl FolioApp {
         let hold = tokens(cx).motion_base;
         self.trash_dialog.set(false, hold, cx);
         window.focus(&self.sidebar_focus, cx);
-        let (Some(writer), Some((id, _))) = (self.writer.clone(), self.trash_target.clone()) else { return };
+        let (Some(writer), Some((id, title))) = (self.writer.clone(), self.trash_target.clone()) else { return };
         let rx = writer.trash_page(&id);
         self.op_task = Some(cx.spawn(async move |this, cx| {
             let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| match reply {
                 Ok(Ok(ids)) => {
+                    this.after_trash(ids.clone(), title.clone(), cx);
                     match this.tabs.remove_pages(&ids) {
                         Closed::Same => {}
                         Closed::Switch(_) => this.show_active_tab(cx),

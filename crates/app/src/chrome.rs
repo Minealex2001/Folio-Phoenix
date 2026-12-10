@@ -80,7 +80,13 @@ impl FolioApp {
             .flex_1()
             .into_any_element(),
         };
-        let footer = div()
+        let mut trash = NavItem::new("trash", IconName::Trash2, "Papelera")
+            .selected(self.trash_view.is_some())
+            .on_click(cx.listener(|this, _, window, cx| this.open_trash(window, cx)));
+        if self.trash_count > 0 {
+            trash = trash.counter(self.trash_count.to_string());
+        }
+        let footer_row = div()
             .flex()
             .items_center()
             .justify_between()
@@ -91,6 +97,7 @@ impl FolioApp {
                     this.open_menu(MenuKind::Settings, at, cx);
                 },
             )));
+        let footer = div().flex().flex_col().gap(t.space_1).child(trash).child(footer_row);
         let shell = SidebarShell::new()
             .header(BrandRow::new(crate::theme::APP_NAME))
             .header(NotebookSwitcher::new("notebook", name).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
@@ -318,6 +325,9 @@ impl FolioApp {
         if !dev.is_empty() {
             bar = bar.right(StatusItem::new(dev.join(" · ")));
         }
+        if let Some(err) = self.writer.as_ref().and_then(|w| w.maintenance_error()) {
+            bar = bar.right(StatusItem::new(format!("Mantenimiento: {err}")).icon(IconName::CircleAlert).color(t.warning));
+        }
         if let Some(words) = page.words() {
             bar = bar.right(StatusItem::new(if words == 1 { "1 palabra".to_string() } else { format!("{words} palabras") }));
         }
@@ -330,13 +340,19 @@ impl FolioApp {
     // -- side panel -----------------------------------------------------------------------------------
 
     fn render_panel(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let tabs = PanelTabs::new([PanelTab::new("Esquema").icon(IconName::List)])
-            .active(0)
+        let me = cx.entity();
+        let tabs = PanelTabs::new([PanelTab::new("Esquema").icon(IconName::List), PanelTab::new("Historial").icon(IconName::History)])
+            .active(self.panel_tab)
             .show_close(true)
-            .on_select(|_, _, _| {})
+            .on_select(move |i, _, cx| {
+                me.update(cx, |this, cx| this.set_panel_tab(i, cx));
+            })
             .on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
         let mut panel = SidePanel::new().animate_width("side-panel-slide", self.panel.is_open()).header(tabs);
-        if self.panel.mounted() {
+        if self.panel.mounted() && self.panel_tab == crate::screens::TAB_HISTORY {
+            let body = div().w_full().child(self.history.clone());
+            panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-history", self.panel_tab_epoch), t));
+        } else if self.panel.mounted() {
             let page = self.page.read(cx);
             let outline = page.outline();
             if outline.is_empty() {
@@ -580,8 +596,13 @@ impl Render for FolioApp {
             .flex_col()
             .bg(t.bg_content)
             .child(self.render_tabs(cx, &t))
-            .child(self.render_toolbar(cx))
-            .child(self.page.clone())
+            .children(if let Some(tv) = &self.trash_view {
+                vec![tv.clone().into_any_element()]
+            } else if let Some(pv) = &self.preview {
+                vec![pv.clone().into_any_element()]
+            } else {
+                vec![self.render_toolbar(cx), self.page.clone().into_any_element()]
+            })
             .child(self.render_status(&t, cx));
         let panel = self.render_panel(&t, cx);
 
@@ -618,6 +639,9 @@ impl Render for FolioApp {
         }
         if let Some(search) = self.search.clone() {
             root = root.child(search);
+        }
+        if let Some(toasts) = self.render_toasts(cx) {
+            root = root.child(toasts);
         }
         // Painted last: marks the end of the frame's CPU work.
         root.child(canvas(|_, _, _| (), move |_, _, _, _| perf.borrow_mut().end_frame()).absolute().size_0())
