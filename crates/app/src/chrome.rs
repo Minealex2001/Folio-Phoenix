@@ -20,9 +20,10 @@ use crate::app::{
 use crate::notebooks;
 use crate::page::{BlockChoice, Format, PageState};
 use crate::prefs::{Accent, AppearancePref};
+use crate::screens::MainView;
 use crate::writer::SaveState;
 
-/// Primary destinations; only "Notas" exists so far.
+/// Primary destinations; Inicio, Notas and Tareas exist so far.
 const NAV: [(&str, IconName); 6] = [
     ("Inicio", IconName::House),
     ("Notas", IconName::FileText),
@@ -56,8 +57,21 @@ impl FolioApp {
 
     fn render_sidebar(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let nav = div().flex().flex_col().gap(t.space_0_5).children(NAV.iter().enumerate().map(|(i, (label, icon))| {
-            let item = NavItem::new(("nav", i), *icon, *label).selected(i == 1);
-            if i == 1 { item } else { item.disabled(true).tooltip("Próximamente") }
+            let item = NavItem::new(("nav", i), *icon, *label);
+            let target = match i {
+                0 => Some(MainView::Home),
+                1 => Some(MainView::Page),
+                2 => Some(MainView::Tasks),
+                _ => None,
+            };
+            let Some(target) = target else { return item.disabled(true).tooltip("Próximamente") };
+            let item = item
+                .selected(self.screens.main == target)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_main(target, cx)));
+            match self.screens.open_tasks {
+                Some(n) if target == MainView::Tasks && n > 0 => item.counter(n.to_string()),
+                _ => item,
+            }
         }));
         let name: SharedString = if self.notebook_name.is_empty() { "…".into() } else { self.notebook_name.clone() };
         let tree: AnyElement = match &self.sidebar_message {
@@ -191,7 +205,7 @@ impl FolioApp {
             strip = strip.tab(
                 Tab::new(eid, title)
                     .icon(IconName::FileText)
-                    .active(active == Some(i))
+                    .active(active == Some(i) && self.screens.main == MainView::Page)
                     .max_width(t.sidebar_width)
                     .on_click(cx.listener(move |this, _, _, cx| this.switch_tab(i, cx)))
                     .on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
@@ -572,17 +586,19 @@ impl Render for FolioApp {
         }
 
         let sidebar = self.render_sidebar(&t, cx);
-        let main = div()
+        let mut main = div()
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
             .bg(t.bg_content)
-            .child(self.render_tabs(cx, &t))
-            .child(self.render_toolbar(cx))
-            .child(self.page.clone())
-            .child(self.render_status(&t, cx));
+            .child(self.render_tabs(cx, &t));
+        main = match self.render_screen(cx) {
+            Some(screen) => main.child(screen),
+            None => main.child(self.render_toolbar(cx)).child(self.page.clone()),
+        };
+        let main = main.child(self.render_status(&t, cx));
         let panel = self.render_panel(&t, cx);
 
         let mut root = div()
@@ -606,7 +622,7 @@ impl Render for FolioApp {
             .text_size(t.text_md)
             .child(sidebar)
             .child(main)
-            .child(panel);
+            .children((self.screens.main == MainView::Page).then_some(panel));
         if cfg!(debug_assertions) {
             root = root.on_key_down(cx.listener(Self::debug_key));
         }

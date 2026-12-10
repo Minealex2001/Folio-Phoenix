@@ -6,6 +6,7 @@
 pub mod attachments;
 pub mod history;
 pub mod order;
+pub mod queries;
 pub mod schema;
 pub mod search;
 pub mod synth;
@@ -23,3 +24,4 @@ pub use history::{
 };
 pub use trash::{PurgeReport, parse_iso8601_ms};
 pub use v1io::{ExportReport, ImportReport};
+pub use queries::{Activity, ActivityKind, RecentPage, TaskFilter, TaskItem, TaskKind, TaskPriority};
