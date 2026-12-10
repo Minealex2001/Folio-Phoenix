@@ -273,6 +273,135 @@ impl Doc {
         Some(Edited { caret: after })
     }
 
+    /// Index one past the last block of the subtree rooted at `ix`: the block
+    /// and the deeper blocks that follow it.
+    pub fn subtree_end(&self, ix: usize) -> usize {
+        let Some(b) = self.blocks.get(ix) else { return ix };
+        let d = b.depth;
+        let mut end = ix + 1;
+        while end < self.blocks.len() && self.blocks[end].depth > d {
+            end += 1;
+        }
+        end
+    }
+
+    /// Drag: move the subtree rooted at `from` so that it sits before block
+    /// `to` (an index into the current list, `blocks.len()` = the end) and
+    /// give its root depth `depth` (the children keep their offset). One undo
+    /// step; the store only sees `Move`s (see `edit::rotation_ops`).
+    pub fn move_subtree(&mut self, from: usize, to: usize, depth: u32, now_ms: u64) -> Option<Edited> {
+        let end = self.subtree_end(from);
+        if from >= self.blocks.len() || to > self.blocks.len() {
+            return None;
+        }
+        let root_depth = self.blocks[from].depth;
+        let same_place = (from..=end).contains(&to);
+        if same_place && depth == root_depth {
+            return None;
+        }
+        // The affected run and where the chunk lands inside it.
+        let (lo, hi) = if same_place { (from, end) } else { (from.min(to), end.max(to)) };
+        let chunk: Vec<DocBlock> = self.blocks[from..end]
+            .iter()
+            .map(|b| {
+                let mut nb = b.clone();
+                nb.depth = (b.depth + depth).saturating_sub(root_depth);
+                nb
+            })
+            .collect();
+        let mut run: Vec<DocBlock> = self.blocks[lo..hi].to_vec();
+        let uid = self.blocks[from].uid;
+        let at_in_run = if same_place {
+            0
+        } else if to < from {
+            // chunk goes before `to`, which is inside the run at to - lo
+            run.drain(from - lo..end - lo);
+            to - lo
+        } else {
+            run.drain(0..end - from);
+            to - end
+        };
+        if same_place {
+            run.splice(0..chunk.len(), chunk);
+        } else {
+            run.splice(at_in_run..at_in_run, chunk);
+        }
+        let caret = Caret { uid, sel: 0..0 };
+        self.splice(lo, hi - lo, run, caret.clone(), caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
+    /// A table block's cell text changed: `table` is the new content, written
+    /// in the encoding the block had. Coalesces like typing when `coalesce`.
+    pub fn set_table(
+        &mut self,
+        ix: usize,
+        table: &crate::table::Table,
+        before: Range<usize>,
+        after: Range<usize>,
+        coalesce: bool,
+        now_ms: u64,
+    ) -> bool {
+        let text = table.encode();
+        if !self.edit_text(ix, &text, before, after, coalesce, now_ms) {
+            return false;
+        }
+        self.blocks[ix].refresh();
+        true
+    }
+
+    /// Replace block `ix` by `kind` with `text` (slash menu: divider, table, ...).
+    pub fn convert_to(&mut self, ix: usize, kind: Kind, text: String, now_ms: u64) -> Option<Edited> {
+        let uid = self.blocks.get(ix)?.uid;
+        let caret = Caret { uid, sel: 0..0 };
+        self.convert(ix, kind, false, Some(text), caret.clone(), caret, now_ms)
+    }
+
+    /// Set (or, with `None`, remove) one extra field of block `ix` (`imageWidth`, ...).
+    pub fn set_extra(&mut self, ix: usize, key: &str, value: Option<serde_json::Value>, now_ms: u64) -> bool {
+        let Some(b) = self.blocks.get(ix) else { return false };
+        if b.extra.get(key) == value.as_ref() {
+            return false;
+        }
+        let mut nb = b.clone();
+        match value {
+            Some(v) => {
+                nb.extra.insert(key.to_string(), v);
+            }
+            None => {
+                nb.extra.remove(key);
+            }
+        }
+        let caret = Caret { uid: nb.uid, sel: 0..0 };
+        self.splice(ix, 1, vec![nb], caret.clone(), caret, Class::Discrete, now_ms);
+        true
+    }
+
+    /// A copy of block `src` (new id) in place of block `at` (`replace`) or right after it.
+    pub fn duplicate_to(&mut self, src: usize, at: usize, replace: bool, now_ms: u64) -> Option<Edited> {
+        let mut b = self.blocks.get(src)?.clone();
+        let fresh = self.new_block(Kind::Paragraph, 0, String::new());
+        b.uid = fresh.uid;
+        b.id = fresh.id;
+        let caret = Caret { uid: b.uid, sel: b.source.len()..b.source.len() };
+        let before = Caret { uid: self.blocks.get(at)?.uid, sel: 0..0 };
+        if replace {
+            self.splice(at, 1, vec![b], before, caret.clone(), Class::Discrete, now_ms);
+        } else {
+            self.splice(at + 1, 0, vec![b], before, caret.clone(), Class::Discrete, now_ms);
+        }
+        Some(Edited { caret })
+    }
+
+    /// Insert `block` right after index `ix` (`None`: at the start).
+    pub fn insert_after(&mut self, ix: Option<usize>, block: DocBlock, now_ms: u64) -> Option<Edited> {
+        let at = ix.map_or(0, |i| i + 1).min(self.blocks.len());
+        let caret = Caret { uid: block.uid, sel: 0..0 };
+        let before = Caret { uid: self.blocks.get(at.saturating_sub(1)).map_or(block.uid, |b| b.uid), sel: 0..0 };
+        self.splice(at, 0, vec![block], before, caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
     /// Tab / Shift+Tab.
     pub fn indent(&mut self, ix: usize, delta: i32, sel: Range<usize>, now_ms: u64) -> Option<Edited> {
         let b = self.blocks.get(ix)?;

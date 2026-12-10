@@ -14,6 +14,9 @@ use folio_ui::{Icon, IconName};
 
 use crate::model::{DocBlock, Kind};
 use crate::page::PageView;
+use crate::page_ext::{ImgState, MenuKind};
+use crate::table::{Align, CellMetrics};
+use gpui::{ObjectFit, ScrollHandle, relative};
 use crate::theme::Theme;
 
 /// Inline-formatted text of a block as a wrapping `StyledText`, plus its text
@@ -23,12 +26,26 @@ pub fn rich_text(
     theme: &Theme,
     muted_strike: bool,
 ) -> (AnyElement, Option<TextLayout>) {
-    if block.display().is_empty() {
+    rich_text_of(block.display(), block.runs(), theme, muted_strike)
+}
+
+/// Inline Markdown `source` (a table cell) as wrapping text.
+pub fn inline_text(source: &str, theme: &Theme) -> (AnyElement, Option<TextLayout>) {
+    let (display, runs) = crate::model::inline_runs(source);
+    rich_text_of(&display, &runs, theme, false)
+}
+
+fn rich_text_of(
+    display: &std::sync::Arc<str>,
+    runs: &[crate::model::InlineRun],
+    theme: &Theme,
+    muted_strike: bool,
+) -> (AnyElement, Option<TextLayout>) {
+    if display.is_empty() {
         // Keep one line of height for empty blocks.
         return (div().child(SharedString::from(" ")).into_any_element(), None);
     }
-    let highlights: Vec<_> = block
-        .runs()
+    let highlights: Vec<_> = runs
         .iter()
         .map(|run| {
             let m = run.marks;
@@ -51,13 +68,12 @@ pub fn rich_text(
             (run.range.clone(), style)
         })
         .collect();
-    let mono: Vec<_> = block
-        .runs()
+    let mono: Vec<_> = runs
         .iter()
         .filter(|r| r.marks.code)
         .map(|r| (r.range.clone(), theme.mono.clone()))
         .collect();
-    let text = StyledText::new(SharedString::from(block.display().clone()))
+    let text = StyledText::new(SharedString::from(display.clone()))
         .with_highlights(highlights)
         .with_font_family_overrides(mono);
     let layout = text.layout().clone();
@@ -92,16 +108,30 @@ pub struct RowCtx<'a> {
     pub collapsed: bool,
     /// Takes the place of the rich text when the block is being edited.
     pub editor: Option<AnyElement>,
+    /// Table blocks: the cell the editor sits in, and the block's horizontal scroll state.
+    pub cell: Option<(usize, usize)>,
+    pub scroll: Option<ScrollHandle>,
+    /// Image blocks: what to show.
+    pub image: Option<ImageUi>,
 }
 
-pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
+/// What an image block needs to draw itself.
+pub struct ImageUi {
+    pub source: crate::image::Source,
+    pub state: ImgState,
+    /// Share of the content width (live while the handle is dragged).
+    pub factor: f32,
+    pub caption: SharedString,
+}
+
+pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
     let theme = rc.theme;
     let ix = rc.block_ix;
     let line_h = theme.body_line_height();
     let editable = block.kind.is_editable();
 
     // The text part of the block (editor or rich text), clickable to edit.
-    let editor_slot = RefCell::new(rc.editor);
+    let editor_slot = RefCell::new(rc.editor.take());
     let text_el = |muted_strike: bool| -> AnyElement {
         if let Some(editor) = editor_slot.borrow_mut().take() {
             return div().flex_1().min_w_0().child(editor).into_any_element();
@@ -267,6 +297,8 @@ pub fn render_block(block: &DocBlock, rc: RowCtx<'_>) -> AnyElement {
                 .child(text_el(false))
                 .into_any_element()
         }
+        Kind::Table => table_body(block, &rc, theme, editor_slot.borrow_mut().take()),
+        Kind::Image => image_body(block, &rc, theme),
         Kind::Other(name) => div()
             .flex()
             .items_center()
@@ -320,4 +352,206 @@ fn marker_row(theme: &Theme, marker: gpui::Div, text: AnyElement) -> AnyElement 
         )
         .child(text)
         .into_any_element()
+}
+
+/// The strip under a table with its add buttons (shown while the table is hovered).
+fn table_strip(uid: u64, group: SharedString, theme: &Theme, page: &WeakEntity<PageView>, cols: usize, rows: usize) -> AnyElement {
+    type Action = Box<dyn Fn(&mut PageView, &mut gpui::Window, &mut gpui::Context<PageView>)>;
+    let button = |id: &'static str, label: &'static str, on: Action| {
+        let page = page.clone();
+        div()
+            .id((id, uid as usize))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(6.))
+            .h(px(18.))
+            .rounded(theme.radius_small)
+            .cursor_pointer()
+            .text_size(theme.small_size)
+            .text_color(theme.text_faint)
+            .hover(|s| s.bg(theme.divider).text_color(theme.text))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, cx| {
+                page.update(cx, |p, cx| on(p, window, cx)).ok();
+            })
+            .child(Icon::new(IconName::Plus).size(theme.icon_size * 0.7).color(theme.text_faint))
+            .child(label)
+    };
+    div()
+        .h(px(crate::page::TABLE_STRIP))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .invisible()
+        .group_hover(group, |s| s.visible())
+        .child(button("tbl-add-row", "Fila", Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertRow(rows), w, cx))))
+        .child(button("tbl-add-col", "Columna", Box::new(move |p, w, cx| p.table_op(uid, crate::page_ext::TableOp::InsertCol(cols), w, cx))))
+        .into_any_element()
+}
+
+fn table_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, mut editor: Option<AnyElement>) -> AnyElement {
+    let t = block.table().clone();
+    let uid = block.uid;
+    let m = CellMetrics::for_body(f32::from(theme.body_size), f32::from(theme.body_line_height()));
+    let widths = crate::table::column_widths(&t, &m);
+    let total: f32 = widths.iter().sum::<f32>() + 1.;
+    let group = SharedString::from(format!("tbl{uid}"));
+    let mut grid = div().flex().flex_col().flex_none().w(px(total)).border_t_1().border_l_1().border_color(theme.border);
+    for r in 0..t.row_count() {
+        let header = t.header && r == 0;
+        let mut row = div().flex().flex_none();
+        for c in 0..t.cols {
+            let editing = rc.cell == Some((r, c)) && editor.is_some();
+            let mut cell = div()
+                .id(("cell", r * 4096 + c))
+                .flex_none()
+                .w(px(widths[c]))
+                .min_w_0()
+                .px(px(m.pad_x))
+                .py(px(m.pad_y))
+                .border_r_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .when(header, |d| d.bg(theme.surface).font_weight(FontWeight::SEMIBOLD).text_color(theme.text_strong))
+                .map(|d| match t.align(c) {
+                    Align::Center => d.text_center(),
+                    Align::Right => d.text_right(),
+                    _ => d,
+                });
+            if editing {
+                cell = cell.child(div().w_full().min_w_0().child(editor.take().unwrap()));
+            } else {
+                let (el, layout) = inline_text(t.cell(r, c), theme);
+                let (page, page2) = (rc.page.clone(), rc.page.clone());
+                cell = cell
+                    .cursor_text()
+                    .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+                        cx.stop_propagation();
+                        let hit = hit_display_index(&layout, ev.position);
+                        page.update(cx, |p, cx| p.start_cell_editing(uid, r, c, hit, true, window, cx)).ok();
+                    })
+                    .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                        cx.stop_propagation();
+                        let pos = ev.position;
+                        page2.update(cx, |p, cx| p.open_block_menu(uid, MenuKind::Table { row: r, col: c }, pos, cx)).ok();
+                    })
+                    .child(el);
+            }
+            row = row.child(cell);
+        }
+        grid = grid.child(row);
+    }
+    let mut scroller = div().id(("tbls", uid as usize)).w_full().overflow_x_scroll();
+    if let Some(h) = &rc.scroll {
+        scroller = scroller.track_scroll(h);
+    }
+    div()
+        .id(("tbl", uid as usize))
+        .group(group.clone())
+        .w_full()
+        .mt(px(4.))
+        .child(scroller.child(grid))
+        .child(table_strip(uid, group, theme, rc.page, t.cols, t.row_count()))
+        .into_any_element()
+}
+
+fn image_card(theme: &Theme, icon: IconName, title: &'static str, detail: Option<SharedString>, h: f32) -> AnyElement {
+    div()
+        .w_full()
+        .h(px(h))
+        .my(px(4.))
+        .px(px(14.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(theme.radius)
+        .bg(theme.surface)
+        .border_1()
+        .border_dashed()
+        .border_color(theme.border)
+        .text_size(theme.small_size)
+        .text_color(theme.text_muted)
+        .child(Icon::new(icon).size(theme.icon_size).color(theme.text_faint))
+        .child(title)
+        .when_some(detail, |d, t| d.child(div().min_w_0().truncate().text_color(theme.text_faint).child(t)))
+        .into_any_element()
+}
+
+fn image_body(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
+    use crate::image::Source;
+    let Some(ui) = &rc.image else { return div().into_any_element() };
+    let uid = block.uid;
+    match (&ui.source, &ui.state) {
+        (Source::Empty, _) => image_card(theme, IconName::Image, "Pega o suelta una imagen aquí", None, 56.),
+        (Source::Remote(url), _) => {
+            image_card(theme, IconName::ExternalLink, "Imagen remota (todavía no se descarga)", Some(url.clone().into()), 56.)
+        }
+        (_, ImgState::Loading) => div()
+            .w(relative(ui.factor))
+            .aspect_ratio(16. / 9.)
+            .my(px(4.))
+            .rounded(theme.radius)
+            .bg(theme.surface)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new(IconName::LoaderCircle).size(theme.icon_size * 1.4).color(theme.text_faint).spin(true))
+            .into_any_element(),
+        (_, ImgState::Broken(_)) => image_card(theme, IconName::TriangleAlert, "No se pudo cargar la imagen", None, 56.),
+        (_, ImgState::Ready { image, size }) => {
+            let (nw, nh) = size.map(|(w, h)| (w as f32, h as f32)).unwrap_or((16., 9.));
+            let (page, page2) = (rc.page.clone(), rc.page.clone());
+            let group = SharedString::from(format!("img{uid}"));
+            let handle = div()
+                .id(("img-resize", uid as usize))
+                .absolute()
+                .right(px(4.))
+                .bottom(px(4.))
+                .size(px(18.))
+                .rounded(theme.radius_small)
+                .bg(theme.bg)
+                .border_1()
+                .border_color(theme.border)
+                .cursor(gpui::CursorStyle::ResizeLeftRight)
+                .flex()
+                .items_center()
+                .justify_center()
+                .invisible()
+                .group_hover(group.clone(), |s| s.visible())
+                .on_mouse_down(MouseButton::Left, move |ev, _, cx| {
+                    cx.stop_propagation();
+                    let x = ev.position.x;
+                    page.update(cx, |p, cx| p.begin_image_resize(uid, x, cx)).ok();
+                })
+                .child(Icon::new(IconName::Maximize2).size(theme.icon_size * 0.6).color(theme.text_muted));
+            let picture = div()
+                .id(("img", uid as usize))
+                .group(group)
+                .relative()
+                .w(relative(ui.factor))
+                .aspect_ratio(nw / nh)
+                .max_h(px(crate::image::MAX_HEIGHT))
+                .rounded(theme.radius)
+                .overflow_hidden()
+                .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                    cx.stop_propagation();
+                    let pos = ev.position;
+                    page2.update(cx, |p, cx| p.open_block_menu(uid, MenuKind::Image, pos, cx)).ok();
+                })
+                .child(gpui::img(image.clone()).size_full().object_fit(ObjectFit::Contain))
+                .child(handle);
+            div()
+                .w_full()
+                .my(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(picture)
+                .when(!ui.caption.is_empty(), |d| {
+                    d.child(div().text_size(theme.small_size).text_color(theme.text_muted).child(ui.caption.clone()))
+                })
+                .into_any_element()
+        }
+    }
 }
