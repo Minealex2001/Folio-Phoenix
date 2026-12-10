@@ -799,6 +799,35 @@ fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
 mod tests {
     use super::*;
 
+    /// With `FOLIO_SEED_DIR=<dir>` and `FOLIO_SEED_FILE=<file>` set, makes an ENCRYPTED test notebook
+    /// (password `Prueba-Alfa-2026`) with a page holding a file, an audio and a video block that
+    /// share that attachment; for driving the app by hand. Does nothing otherwise.
+    #[test]
+    fn seed_encrypted_file_notebook() {
+        let (Ok(dir), Ok(file)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_FILE")) else { return };
+        let opts = || folio_store::StoreOptions { synchronous: folio_store::Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 };
+        let made = crate::opener::create_notebook_with(
+            Path::new(&dir),
+            "Cifrada",
+            "leaf",
+            Some(("Prueba-Alfa-2026", folio_store::KdfParams::insecure_fast_for_tests())),
+            false,
+        )
+        .unwrap();
+        let mut st = crate::keys::open_store(&made.info.db, opts()).unwrap();
+        let pid = st.page_tree().unwrap()[0].meta.id.clone();
+        let (stored, info) = attach::add_any_file(&mut st, Path::new(&file)).unwrap();
+        for kind in ["file", "audio", "video"] {
+            let mut extra = Map::new();
+            extra.insert("url".into(), Value::from(stored.path.clone()));
+            let b = folio_core::Block { id: String::new(), kind: kind.into(), text: info.name.clone(), depth: 0, checked: None, extra };
+            st.insert_block(&pid, None, None, &b).unwrap();
+        }
+        st.checkpoint().unwrap();
+        drop(st);
+        crate::keys::forget(&made.info.db);
+    }
+
     fn doc_of(texts: &[&str]) -> Doc {
         let blocks = texts
             .iter()

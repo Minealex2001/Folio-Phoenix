@@ -543,10 +543,31 @@ fn toc(rc: &RowCtx<'_>, theme: &Theme, ui: Option<&KindUi>) -> AnyElement {
     col.into_any_element()
 }
 
+/// The old app's toggle: text `{"v":1,"title":..,"body":..}`. `None` for ordinary toggle text.
+pub fn legacy_toggle(source: &str) -> Option<(String, String)> {
+    let s = source.trim_start();
+    if !s.starts_with('{') {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(s).ok()?;
+    let o = v.as_object()?;
+    let title = o.get("title")?.as_str()?;
+    Some((title.to_string(), o.get("body").and_then(|b| b.as_str()).unwrap_or("").to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Kind;
+
+    #[test]
+    fn legacy_toggle_json() {
+        assert_eq!(legacy_toggle(r#"{"body":"B","title":"T","v":1}"#), Some(("T".into(), "B".into())));
+        assert_eq!(legacy_toggle(r#"{"title":"T"}"#), Some(("T".into(), String::new())));
+        assert_eq!(legacy_toggle("plain text"), None);
+        assert_eq!(legacy_toggle("{not json"), None);
+        assert_eq!(legacy_toggle(r#"{"x":1}"#), None);
+    }
 
     fn metrics() -> Metrics {
         Metrics {

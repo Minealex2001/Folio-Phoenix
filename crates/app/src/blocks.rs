@@ -315,12 +315,20 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
                 .on_click(move |_, _, cx| {
                     page.update(cx, |page, cx| page.toggle_collapsed(ix, cx)).ok();
                 });
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(caret)
-                .child(text_el(false))
-                .into_any_element()
+            // The old app's toggle keeps `{v, title, body}` as JSON in its text: show it read-only.
+            let legacy = (rc.editor.is_none()).then(|| crate::block_cards::legacy_toggle(&block.source)).flatten();
+            let content = match legacy {
+                Some((title, body)) => div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text_strong).child(SharedString::from(title)))
+                    .when(!rc.collapsed && !body.trim().is_empty(), |d| d.child(div().text_color(theme.text_muted).child(SharedString::from(body))))
+                    .into_any_element(),
+                None => text_el(false),
+            };
+            div().flex().gap(px(8.)).child(caret).child(content).into_any_element()
         }
         Kind::Table => table_body(block, &rc, theme, editor_slot.borrow_mut().take()),
         Kind::Image => image_body(block, &rc, theme),
