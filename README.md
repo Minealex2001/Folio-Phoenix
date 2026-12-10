@@ -88,6 +88,10 @@ tools/macos/bundle.sh                 # Folio.app en target/release, con el moto
 PROFILE=debug tools/macos/bundle.sh   # lo mismo en depuración, en target/debug
 ```
 
+Sin compilar: cada ejecución de la CI deja el artefacto `Folio-macos-debug` (un `Folio.app` de
+depuración, sin firmar ni notarizar y sin el motor de reuniones). Tras descomprimirlo, macOS lo bloquea
+por venir de internet: `xattr -dr com.apple.quarantine Folio.app` antes de abrirlo.
+
 Para grabar reuniones, Folio tiene que ir como `Folio.app` (el sistema pide permiso de micrófono y de
 «grabación de audio del sistema» con los textos de `tools/macos/Info.plist`; el audio del sistema
 necesita macOS 14.6 o posterior). Los datos van en `~/Library/Application Support/FolioDev` (depuración)
