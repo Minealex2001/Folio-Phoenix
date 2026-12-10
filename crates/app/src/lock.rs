@@ -94,8 +94,57 @@ impl IdleTracker {
 }
 
 /// The auto-lock preference as a duration (`minutes` 1..=60; `None` = "Nunca").
+///
+/// Debug builds only: `FOLIO_DEBUG_IDLE_SECS=<n>` replaces the interval with `n` seconds (so the
+/// idle lock can be exercised without waiting a minute). Release builds never look at it.
 pub fn timeout_from_minutes(minutes: Option<u32>) -> Option<Duration> {
+    if cfg!(debug_assertions) {
+        if let Some(secs) = std::env::var("FOLIO_DEBUG_IDLE_SECS").ok().and_then(|v| v.parse::<u64>().ok()) {
+            return minutes.map(|_| Duration::from_secs(secs.max(1)));
+        }
+    }
     minutes.map(|m| Duration::from_secs(60 * m.clamp(1, 60) as u64))
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::*;
+
+    #[test]
+    fn locks_only_after_the_timeout_without_activity() {
+        let t0 = Instant::now();
+        let mut idle = IdleTracker::new(Some(Duration::from_secs(60)), t0);
+        assert!(!idle.is_due(t0 + Duration::from_secs(59)));
+        assert!(idle.is_due(t0 + Duration::from_secs(60)));
+        idle.touch(t0 + Duration::from_secs(50));
+        assert!(!idle.is_due(t0 + Duration::from_secs(100)), "activity restarts the count");
+        assert!(idle.is_due(t0 + Duration::from_secs(110)));
+    }
+
+    #[test]
+    fn never_means_never_and_old_touches_do_not_rewind() {
+        let t0 = Instant::now();
+        let mut idle = IdleTracker::new(None, t0);
+        assert!(!idle.is_due(t0 + Duration::from_secs(10_000)));
+        assert_eq!(idle.remaining(t0), None);
+        idle.set_timeout(Some(Duration::from_secs(10)));
+        idle.touch(t0 + Duration::from_secs(5));
+        idle.touch(t0 + Duration::from_secs(2));
+        assert!(!idle.is_due(t0 + Duration::from_secs(14)));
+        assert!(idle.is_due(t0 + Duration::from_secs(15)));
+        assert_eq!(idle.remaining(t0 + Duration::from_secs(8)), Some(Duration::from_secs(7)));
+    }
+
+    #[test]
+    fn minutes_map_to_a_clamped_duration() {
+        if std::env::var_os("FOLIO_DEBUG_IDLE_SECS").is_some() {
+            return;
+        }
+        assert_eq!(timeout_from_minutes(Some(15)), Some(Duration::from_secs(900)));
+        assert_eq!(timeout_from_minutes(Some(0)), Some(Duration::from_secs(60)));
+        assert_eq!(timeout_from_minutes(Some(500)), Some(Duration::from_secs(3600)));
+        assert_eq!(timeout_from_minutes(None), None);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
