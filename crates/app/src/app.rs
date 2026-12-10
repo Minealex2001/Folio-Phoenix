@@ -28,7 +28,7 @@ use gpui::{
 use crate::history_view::{HistoryEvent, HistoryPanel, PreviewView};
 use crate::links_view::{LinksEvent, LinksPanel};
 use crate::model::{DocBlock, prepare_blocks};
-use crate::opener::{OpenedNotebook, Source, Startup, open_notebook, open_reader};
+use crate::opener::{OpenedNotebook, Source, Startup, open_reader};
 use crate::page::{PageEvent, PageView};
 use crate::perf::Perf;
 use crate::prefs::{self, PrefsGlobal, Settings};
@@ -69,6 +69,7 @@ const PANEL_KEY: &str = "ui.side_panel_open";
 
 pub fn bind_keys(cx: &mut App) {
     crate::tasks::bind_keys(cx);
+    crate::lock::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("ctrl-n", NewPage, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-k", OpenSearch, Some(ROOT_CONTEXT)),
@@ -146,7 +147,6 @@ pub enum MenuKind {
     /// Context menu of a tree row (page id).
     Tree(String),
     BlockType,
-    Settings,
 }
 
 /// A tree reload that ends by opening a page.
@@ -179,13 +179,13 @@ pub struct FolioApp {
     pub(crate) screen_task: Option<Task<()>>,
     pub(crate) count_task: Option<Task<()>>,
     /// Long-lived read connection for loading pages (background thread only).
-    reader: Option<Arc<Mutex<Store>>>,
+    pub(crate) reader: Option<Arc<Mutex<Store>>>,
     pub(crate) writer: Option<WriterHandle>,
-    writer_global: Rc<RefCell<Option<WriterHandle>>>,
+    pub(crate) writer_global: Rc<RefCell<Option<WriterHandle>>>,
     pub(crate) notebook_name: SharedString,
     pub(crate) notebook_id: Option<String>,
     /// The `--data-dir` the app was started with (None: the default folder).
-    data_dir: Option<PathBuf>,
+    pub(crate) data_dir: Option<PathBuf>,
     pub(crate) rows: Vec<SidebarRow>,
     /// Nesting level of every row (for the tree maths).
     depths: Vec<u32>,
@@ -215,7 +215,9 @@ pub struct FolioApp {
     pub(crate) panel_auto_closed: bool,
     pub(crate) current_heading: Option<usize>,
     pub(crate) settings: Settings,
-    settings_dir: Option<PathBuf>,
+    pub(crate) settings_dir: Option<PathBuf>,
+    /// Locking, the unlock screen, Ajustes, the password dialogs and the create flow.
+    pub(crate) sec: crate::lock_app::Security,
     pub(crate) save_state: SaveState,
     pub(crate) perf: Rc<RefCell<Perf>>,
     /// Stress mode: nothing is stored.
@@ -224,8 +226,8 @@ pub struct FolioApp {
     bench_round: u32,
     bench_blocks: usize,
     _startup_task: Option<Task<()>>,
-    load_task: Option<Task<()>>,
-    op_task: Option<Task<()>>,
+    pub(crate) load_task: Option<Task<()>>,
+    pub(crate) op_task: Option<Task<()>>,
     /// Pending (debounced) push of the page list to the page view, for `@` mentions.
     dir_task: Option<Task<()>>,
     _status_task: Option<Task<()>>,
@@ -394,6 +396,7 @@ impl FolioApp {
             current_heading: None,
             settings,
             settings_dir,
+            sec: crate::lock_app::Security::new(),
             save_state: SaveState::Saved,
             perf,
             in_memory: false,
@@ -426,6 +429,7 @@ impl FolioApp {
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.poll_save_state(cx);
         self.history_tick(cx);
+        self.security_tick(cx);
         self.links_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
@@ -491,18 +495,17 @@ impl FolioApp {
         }));
     }
 
-    fn start_notebook(&mut self, startup: Startup, cx: &mut Context<Self>) {
+    pub(crate) fn start_notebook(&mut self, startup: Startup, cx: &mut Context<Self>) {
         self.sidebar_message = Some(("Abriendo la libreta…".into(), false));
         self.page.update(cx, |p, cx| p.set_empty("Abriendo la libreta…", cx));
         self._startup_task = Some(cx.spawn(async move |this, cx| {
-            let opened = cx
-                .background_spawn(async move { guarded(|| open_notebook(&startup)) })
-                .await;
-            this.update(cx, |this, cx| this.notebook_opened(opened, cx)).ok();
+            // An encrypted notebook comes back as a "needs password" outcome (the unlock screen), never as a failure.
+            let opened = cx.background_spawn(async move { crate::lock::open_guarded(&startup) }).await;
+            this.update(cx, |this, cx| this.notebook_open_result(opened, cx)).ok();
         }));
     }
 
-    fn notebook_opened(&mut self, opened: Result<OpenedNotebook, String>, cx: &mut Context<Self>) {
+    pub(crate) fn notebook_opened(&mut self, opened: Result<OpenedNotebook, String>, cx: &mut Context<Self>) {
         match opened {
             Err(e) => {
                 eprintln!("[folio] could not open notebook: {e}");
@@ -627,7 +630,7 @@ impl FolioApp {
     }
 
     /// Recompute what depends on `rows`.
-    fn rows_changed(&mut self) {
+    pub(crate) fn rows_changed(&mut self) {
         self.depths = self.rows.iter().map(|r| r.depth).collect();
         self.recompute_visible();
     }
@@ -722,7 +725,7 @@ impl FolioApp {
     }
 
     /// Load the page of the shown tab (its tab remembers where it was scrolled).
-    fn show_active_tab(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_active_tab(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.active().cloned() else { return };
         match self.rows.iter().position(|r| r.id == tab.page_id) {
             Some(ix) => self.open_row(ix, None, false, tab.scroll, cx),
@@ -1039,6 +1042,19 @@ impl FolioApp {
         {
             eprintln!("[folio] could not save the settings: {e}");
         }
+        cx.notify();
+    }
+
+    /// Take over new settings made in Ajustes: look, stored file, global copy.
+    pub(crate) fn apply_settings(&mut self, s: Settings, system: folio_ui::Appearance, cx: &mut Context<Self>) {
+        s.apply(system, cx);
+        cx.set_global(PrefsGlobal(s.clone()));
+        if let Some(dir) = &self.settings_dir
+            && let Err(e) = s.save(dir)
+        {
+            eprintln!("[folio] could not save the settings: {e}");
+        }
+        self.settings = s;
         cx.notify();
     }
 

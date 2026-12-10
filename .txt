@@ -1,0 +1,478 @@
+[folio] fonts: title=Georgia, sans=Segoe UI Variable Text, mono=Cascadia Mono
+[folio] notebook opened: 1 pages, tree loaded in 1.9 ms, total 4.8 ms; db: C:\Users\aleja\AppData\Local\Temp\claude\s\520939567396\scratchpad\seguridad\d2\notebooks\7d9e4151-7ae4-43c5-b06c-c32a74dd223c\notebook.db
+[folio] page shown: 1 blocks, load 1.2 ms, first frame 4.2 ms
+
+thread 'main' (22816) panicked at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:866:9:
+hover style already set
+stack backtrace:
+   0: std::panicking::panic_handler
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std\src\panicking.rs:676
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\panicking.rs:80
+   2: gpui::elements::div::InteractiveElement::hover<gpui::elements::div::Stateful<gpui::elements::div::Div>,folio_ui::interact::interactive::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:866
+   3: folio_ui::interact::interactive
+             at .\crates\ui\src\interact.rs:77
+   4: folio_ui::forms::impl$10::render
+             at .\crates\ui\src\forms.rs:549
+   5: gpui::view::impl$11::render
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:231
+   6: gpui::view::render_view
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:334
+   7: gpui::view::impl$15::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:394
+   8: core::ops::function::FnOnce::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:250
+   9: core::ops::function::FnOnce::call_once<gpui::view::impl$15::request_layout::closure_env$1<folio_ui::forms::Segmented>,tuple$<ref_mut$<gpui::window::Window>,ref_mut$<gpui::app::App> > >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:394
+  10: gpui::view::request_layout_component::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:512
+  11: gpui::window::Window::with_id
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:3871
+  12: gpui::view::request_layout_component
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:511
+  13: gpui::view::impl$15::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:393
+  14: gpui::element::Drawable<gpui::view::ViewElement<folio_ui::forms::Segmented> >::request_layout<gpui::view::ViewElement<folio_ui::forms::Segmented> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+  15: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+  16: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+  17: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+  18: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+  19: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+  20: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+  21: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+  22: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+  23: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+  24: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4930
+  25: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+  26: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+  27: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+  28: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+  29: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+  30: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+  31: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+  32: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+  33: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+  34: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+  35: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+  36: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+  37: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+  38: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+  39: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+  40: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+  41: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+  42: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4930
+  43: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+  44: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+  45: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+  46: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+  47: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+  48: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+  49: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+  50: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+  51: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+  52: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+  53: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+  54: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+  55: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+  56: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+  57: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+  58: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+  59: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+  60: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4926
+  61: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+  62: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+  63: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+  64: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+  65: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+  66: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+  67: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+  68: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+  69: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+  70: gpui::view::request_layout_component::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:513
+  71: gpui::window::Window::with_id
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:3871
+  72: gpui::view::request_layout_component
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:511
+  73: gpui::view::impl$15::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:393
+  74: gpui::element::Drawable<gpui::view::ViewElement<folio_ui::forms::SettingsRow> >::request_layout<gpui::view::ViewElement<folio_ui::forms::SettingsRow> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+  75: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+  76: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+  77: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+  78: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+  79: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+  80: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+  81: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+  82: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+  83: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+  84: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4930
+  85: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+  86: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+  87: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+  88: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+  89: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+  90: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+  91: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+  92: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+  93: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+  94: gpui::view::request_layout_component::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:513
+  95: gpui::window::Window::with_id
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:3871
+  96: gpui::view::request_layout_component
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:511
+  97: gpui::view::impl$15::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:393
+  98: gpui::element::Drawable<gpui::view::ViewElement<folio_ui::forms::SettingsGroup> >::request_layout<gpui::view::ViewElement<folio_ui::forms::SettingsGroup> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+  99: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 100: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+ 101: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+ 102: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+ 103: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+ 104: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+ 105: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+ 106: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+ 107: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+ 108: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4930
+ 109: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+ 110: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+ 111: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+ 112: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+ 113: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+ 114: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+ 115: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+ 116: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 117: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 118: gpui::view::request_layout_component::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:513
+ 119: gpui::window::Window::with_id
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:3871
+ 120: gpui::view::request_layout_component
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:511
+ 121: gpui::view::impl$15::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:393
+ 122: gpui::element::Drawable<gpui::view::ViewElement<folio_ui::forms::SettingsSection> >::request_layout<gpui::view::ViewElement<folio_ui::forms::SettingsSection> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 123: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 124: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+ 125: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+ 126: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+ 127: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+ 128: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+ 129: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+ 130: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+ 131: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+ 132: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4930
+ 133: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+ 134: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+ 135: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+ 136: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+ 137: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+ 138: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+ 139: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+ 140: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 141: gpui::elements::animation::impl$8::request_layout::closure$0<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\animation.rs:511
+ 142: gpui::window::Window::with_element_state
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5246
+ 143: gpui::elements::animation::impl$8::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\animation.rs:426
+ 144: gpui::element::Drawable<gpui::elements::animation::AnimationElement<gpui::elements::div::Div> >::request_layout<gpui::elements::animation::AnimationElement<gpui::elements::div::Div> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 145: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 146: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+ 147: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+ 148: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+ 149: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+ 150: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+ 151: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+ 152: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+ 153: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+ 154: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4930
+ 155: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+ 156: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+ 157: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+ 158: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+ 159: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+ 160: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+ 161: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+ 162: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 163: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 164: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+ 165: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+ 166: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+ 167: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+ 168: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+ 169: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+ 170: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+ 171: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+ 172: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4930
+ 173: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+ 174: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+ 175: gpui::window::impl$36::with_optional_element_state::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5277
+ 176: gpui::window::Window::with_element_state
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5246
+ 177: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5276
+ 178: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+ 179: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+ 180: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+ 181: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+ 182: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 183: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 184: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+ 185: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+ 186: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+ 187: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+ 188: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+ 189: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+ 190: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+ 191: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+ 192: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4930
+ 193: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+ 194: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+ 195: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+ 196: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+ 197: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+ 198: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+ 199: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+ 200: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 201: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 202: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+ 203: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+ 204: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+ 205: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+ 206: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+ 207: smallvec::impl$30::from_iter
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2305
+ 208: core::iter::traits::iterator::Iterator::collect
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\traits\iterator.rs:2086
+ 209: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2054
+ 210: gpui::window::Window::with_text_style<gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure_env$0,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:4926
+ 211: gpui::elements::div::impl$10::request_layout::closure$1::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2049
+ 212: gpui::elements::div::impl$11::request_layout::closure$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2385
+ 213: gpui::window::Window::with_optional_element_state<gpui::elements::div::InteractiveElementState,gpui::taffy::LayoutId,gpui::elements::div::impl$11::request_layout::closure_env$1<gpui::elements::div::impl$10::request_layout::closure$1::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5283
+ 214: gpui::elements::div::Interactivity::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2324
+ 215: gpui::elements::div::impl$10::request_layout::closure$1
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2043
+ 216: gpui::window::Window::with_image_cache<gpui::elements::div::impl$10::request_layout::closure_env$1,gpui::taffy::LayoutId>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6368
+ 217: gpui::elements::div::impl$10::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2042
+ 218: gpui::element::Drawable<gpui::elements::div::Div>::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 219: gpui::elements::animation::impl$8::request_layout::closure$0<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\animation.rs:511
+ 220: gpui::window::Window::with_element_state
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:5246
+ 221: gpui::elements::animation::impl$8::request_layout<gpui::elements::div::Div>
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\animation.rs:426
+ 222: gpui::element::Drawable<gpui::elements::animation::AnimationElement<gpui::elements::div::Div> >::request_layout<gpui::elements::animation::AnimationElement<gpui::elements::div::Div> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 223: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 224: gpui::view::request_layout_view::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:497
+ 225: gpui::window::Window::with_rendered_view
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\window.rs:6352
+ 226: gpui::view::request_layout_view
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:486
+ 227: gpui::view::impl$15::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\view.rs:377
+ 228: gpui::element::Drawable<gpui::view::ViewElement<gpui::app::entity_map::Entity<folio::settings_view::SettingsView> > >::request_layout<gpui::view::ViewElement<gpui::app::entity_map::Entity<folio::settings_view::SettingsView> > >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:398
+ 229: gpui::element::AnyElement::request_layout
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\element.rs:691
+ 230: gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure$0
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\gpui-0.3.0\src\elements\div.rs:2053
+ 231: core::ops::function::impls::impl$4::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\ops\function.rs:310
+ 232: enum2$<core::option::Option<ref_mut$<gpui::element::AnyElement> > >::map
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\option.rs:1165
+ 233: core::iter::adapters::map::impl$2::next
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core\src\iter\adapters\map.rs:107
+ 234: smallvec::impl$31::extend<array$<gpui::taffy::LayoutId,2>,core::iter::adapters::map::Map<core::slice::iter::IterMut<gpui::element::AnyElement>,gpui::elements::div::impl$10::request_layout::closure$1::closure$0::closure$0::closure_env$0> >
+             at C:\Users\aleja\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\smallvec-1.16.6\src\lib.rs:2321
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.

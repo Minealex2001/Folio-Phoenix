@@ -177,7 +177,14 @@ impl Render for Gallery {
             ("Superficies", folio_ui::surfaces::gallery(window, cx)),
             ("Paneles y capas", folio_ui::overlays::gallery(window, cx)),
             ("Datos y multimedia", folio_ui::data::gallery(window, cx)),
+            ("Formularios y ajustes", folio_ui::forms::gallery(window, cx)),
         ];
+        // FOLIO_GALLERY_ONLY=<part of a section name>: show only that section (for screenshots).
+        let only = std::env::var("FOLIO_GALLERY_ONLY").ok().map(|s| s.to_lowercase());
+        let sections: Vec<(&str, gpui::AnyElement)> = sections
+            .into_iter()
+            .filter(|(n, _)| only.as_ref().is_none_or(|o| n.to_lowercase().contains(o.as_str())))
+            .collect();
         div()
             .id("gallery")
             .track_focus(&self.focus)

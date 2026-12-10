@@ -167,7 +167,8 @@ pub struct WriterHandle {
 impl WriterHandle {
     /// Open the store at `path` (it must exist) and start the writer thread.
     pub fn spawn(path: &Path, opts: WriterOptions) -> Result<Self> {
-        let store = Store::open(
+        // With the remembered key for an unlocked encrypted notebook, a plain open otherwise.
+        let store = crate::keys::open_store(
             path,
             StoreOptions { synchronous: opts.synchronous, actor: opts.actor.clone(), cache_kib: 16 * 1024 },
         )?;

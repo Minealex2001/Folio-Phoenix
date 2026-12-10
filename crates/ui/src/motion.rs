@@ -350,3 +350,5 @@ mod tests {
         assert!((zeta - 1.).abs() < 1e-3);
     }
 }
+
+pub use crate::motion_fx::{SHAKE, shake, shake_offset, stagger, stagger_progress};

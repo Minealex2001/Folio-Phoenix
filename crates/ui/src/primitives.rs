@@ -1229,6 +1229,7 @@ pub struct InputShell {
     content: Option<AnyElement>,
     trailing: Option<AnyElement>,
     focused: bool,
+    invalid: bool,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -1245,6 +1246,7 @@ impl InputShell {
             content: None,
             trailing: None,
             focused: false,
+            invalid: false,
             disabled: false,
             on_click: None,
         }
@@ -1284,6 +1286,11 @@ impl InputShell {
         self.focused = focused;
         self
     }
+    /// Show the error look (danger border), e.g. after a wrong password.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
     /// Dim the field.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -1315,7 +1322,7 @@ impl RenderOnce for InputShell {
             .px(t.space_2_5)
             .rounded(t.radius_md)
             .border_1()
-            .border_color(if self.focused { t.accent } else { t.border })
+            .border_color(if self.invalid { t.danger } else if self.focused { t.accent } else { t.border })
             .bg(t.surface_sunken)
             .font_family(t.sans.clone())
             .text_size(t.text_md)

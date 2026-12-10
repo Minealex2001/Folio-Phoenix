@@ -77,11 +77,26 @@ pub struct Settings {
     pub reduce_motion: bool,
     /// Download the pictures of `http(s)` image blocks without asking (default: off).
     pub remote_images: bool,
+    /// Minutes of inactivity before an encrypted notebook locks (1..=60); `None` is "Nunca".
+    pub auto_lock_minutes: Option<u32>,
+    /// Lock an encrypted notebook when the window is minimised.
+    pub lock_on_minimize: bool,
 }
+
+/// Default minutes before auto-lock.
+pub const DEFAULT_AUTO_LOCK_MINUTES: u32 = 15;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { appearance: AppearancePref::System, accent: Accent::Green, title_font: TitleFont::Serif, reduce_motion: false, remote_images: false }
+        Self {
+            appearance: AppearancePref::System,
+            accent: Accent::Green,
+            title_font: TitleFont::Serif,
+            reduce_motion: false,
+            remote_images: false,
+            auto_lock_minutes: Some(DEFAULT_AUTO_LOCK_MINUTES),
+            lock_on_minimize: false,
+        }
     }
 }
 
@@ -97,6 +112,9 @@ impl Settings {
             "titleFont": match self.title_font { TitleFont::Serif => "serif", TitleFont::Sans => "sans" },
             "reduceMotion": self.reduce_motion,
             "remoteImages": self.remote_images,
+            // 0 means "Nunca".
+            "autoLockMinutes": self.auto_lock_minutes.unwrap_or(0),
+            "lockOnMinimize": self.lock_on_minimize,
         })
     }
 
@@ -116,6 +134,12 @@ impl Settings {
         }
         s.reduce_motion = v.get("reduceMotion").and_then(Value::as_bool).unwrap_or(false);
         s.remote_images = v.get("remoteImages").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(n) = v.get("autoLockMinutes").and_then(Value::as_u64) {
+            s.auto_lock_minutes = if n == 0 { None } else { Some((n as u32).clamp(1, 60)) };
+        }
+        if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
+            s.lock_on_minimize = b;
+        }
         s
     }
 
@@ -191,7 +215,7 @@ mod tests {
             for accent in Accent::ALL {
                 for title_font in [TitleFont::Serif, TitleFont::Sans] {
                     for reduce_motion in [false, true] {
-                        let s = Settings { appearance, accent, title_font, reduce_motion, remote_images: reduce_motion };
+                        let s = Settings { appearance, accent, title_font, reduce_motion, remote_images: reduce_motion, ..Settings::default() };
                         assert_eq!(Settings::from_json(&s.to_json()), s);
                     }
                 }
@@ -203,7 +227,7 @@ mod tests {
     fn file_round_trip_and_damaged_files() {
         let d = TempDir::new().unwrap();
         assert_eq!(Settings::load(d.path()), Settings::default());
-        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans, reduce_motion: true, remote_images: true };
+        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans, reduce_motion: true, remote_images: true, ..Settings::default() };
         s.save(d.path()).unwrap();
         assert_eq!(Settings::load(d.path()), s);
         assert!(!d.path().join("settings.json.tmp").exists());
@@ -213,6 +237,25 @@ mod tests {
         let l = Settings::load(d.path());
         assert_eq!(l.appearance, AppearancePref::Dark);
         assert_eq!(l.accent, Accent::Green);
+    }
+
+    #[test]
+    fn security_and_privacy_preferences_round_trip() {
+        let d = TempDir::new().unwrap();
+        let def = Settings::default();
+        assert!(!def.remote_images && !def.reduce_motion && !def.lock_on_minimize);
+        assert_eq!(def.auto_lock_minutes, Some(15));
+        let s = Settings { remote_images: true, reduce_motion: true, lock_on_minimize: true, auto_lock_minutes: None, ..def.clone() };
+        s.save(d.path()).unwrap();
+        assert_eq!(Settings::load(d.path()), s);
+        let raw: Value = serde_json::from_slice(&std::fs::read(Settings::path(d.path())).unwrap()).unwrap();
+        assert_eq!(raw["remoteImages"], true);
+        assert_eq!(raw["reduceMotion"], true);
+        // out-of-range minutes are clamped, junk keeps the default
+        let v = json!({"autoLockMinutes": 500, "remoteImages": "yes"});
+        let l = Settings::from_json(&v);
+        assert_eq!(l.auto_lock_minutes, Some(60));
+        assert!(!l.remote_images);
     }
 
     #[test]
