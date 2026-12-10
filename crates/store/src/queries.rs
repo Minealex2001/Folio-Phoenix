@@ -25,6 +25,10 @@ use crate::store::Store;
 
 const DAY_MS: i64 = 86_400_000;
 
+/// Characters SQL 	rim must strip to agree with Rust's str::trim on the usual cases: tab, LF, VT,
+/// FF, CR, space, no-break space, line/paragraph separators and the ideographic space.
+const SQL_WHITESPACE: &str = "char(9,10,11,12,13,32,160,8232,8233,12288)";
+
 /// Ops that mean "the page's content or title changed".
 const EDIT_KINDS: &str =
     "'block.text','block.update','block.insert','block.delete','block.move','page.create','page.rename','history.restore'";
@@ -386,15 +390,17 @@ impl Store {
             _ => return Ok(self.tasks(filter, today, None)?.len() as i64),
         };
         // `?1` = -1 means "either state".
-        Ok(self.conn.prepare_cached(
+        let sql = format!(
             "SELECT COUNT(*) FROM blocks b JOIN pages p ON p.id = b.page_id
               WHERE b.kind IN ('todo','task') AND p.trashed_at IS NULL AND (
-                (b.kind = 'todo' AND trim(b.text) <> '' AND (?1 < 0 OR COALESCE(b.checked, 0) = ?1))
+                (b.kind = 'todo' AND trim(b.text, {WS}) <> '' AND (?1 < 0 OR COALESCE(b.checked, 0) = ?1))
                 OR (b.kind = 'task' AND json_valid(b.text)
-                    AND trim(COALESCE(json_extract(b.text, '$.title'), '')) <> ''
+                    AND trim(COALESCE(json_extract(b.text, '$.title'), ''), {WS}) <> ''
                     AND COALESCE(json_extract(b.text, '$.parentTaskId'), '') = ''
-                    AND (?1 < 0 OR (COALESCE(json_extract(b.text, '$.status'), 'todo') = 'done') = ?1)))",        )?
-        .query_row([done_flag.unwrap_or(-1)], |r| r.get(0))?)
+                    AND (?1 < 0 OR (COALESCE(json_extract(b.text, '$.status'), 'todo') = 'done') = ?1)))",
+            WS = SQL_WHITESPACE
+        );
+        Ok(self.conn.prepare_cached(&sql)?.query_row([done_flag.unwrap_or(-1)], |r| r.get(0))?)
     }
 
     // ------------------------------------------------------------ activity
@@ -611,6 +617,7 @@ mod tests {
         s.insert_block(&p.id, Some(&b0), None, &blk("t1", "todo", "Comprar **pan**", Some(false), serde_json::json!({"dueDate": "2026-12-10", "priority": "high"}))).unwrap();
         s.insert_block(&p.id, None, None, &blk("t2", "todo", "Hecha", Some(true), serde_json::json!({}))).unwrap();
         s.insert_block(&p.id, None, None, &blk("t3", "todo", "   ", Some(false), serde_json::json!({}))).unwrap();
+        s.insert_block(&p.id, None, None, &blk("t3b", "todo", "\t \n", Some(false), serde_json::json!({}))).unwrap(); // whitespace only, as Rust sees it
         s.insert_block(&p.id, None, None, &blk("t4", "paragraph", "no es tarea", None, serde_json::json!({}))).unwrap();
         let task = r#"{"dueDate":"2026-12-01T09:00:00","priority":"medium","status":"in_progress","title":"Escribir informe"}"#;
         s.insert_block(&p.id, None, None, &blk("t5", "task", task, None, serde_json::json!({}))).unwrap();

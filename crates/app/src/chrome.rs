@@ -8,7 +8,7 @@ use folio_ui::overlays::{MenuLabel, MenuSeparator, floating_presence};
 use folio_ui::prelude::*;
 use folio_ui::{Appearance, TitleFont, Tokens, tokens};
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, ClickEvent, Context, ElementId, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, SharedString, Styled, Window, canvas, div, point,
     px, uniform_list,
 };
@@ -67,7 +67,14 @@ impl FolioApp {
             let Some(target) = target else { return item.disabled(true).tooltip("Próximamente") };
             let item = item
                 .selected(self.screens.main == target || (target == MainView::Page && self.screens.main == MainView::Preview))
-                .on_click(cx.listener(move |this, _, _, cx| this.show_main(target, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_main(target, cx);
+                    // The list takes the keyboard (arrows, Space, Enter) as soon as the screen opens.
+                    if target == MainView::Tasks {
+                        let focus = this.screens.tasks.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    }
+                }));
             match self.screens.open_tasks {
                 Some(n) if target == MainView::Tasks && n > 0 => item.counter(n.to_string()),
                 _ => item,
