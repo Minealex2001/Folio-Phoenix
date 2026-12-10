@@ -453,10 +453,9 @@ impl Render for TrashView {
                 }
             }))
             .relative()
-            .flex_1()
+            .size_full()
             .min_h_0()
             .min_w_0()
-            .w_full()
             .flex()
             .flex_col()
             .bg(t.bg_content)

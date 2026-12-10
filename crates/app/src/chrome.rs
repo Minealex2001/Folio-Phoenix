@@ -550,7 +550,12 @@ impl FolioApp {
         .on_confirm(cx.listener(|this, _, window, cx| this.do_trash(window, cx)))
         .on_cancel(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)));
         Some(
+            // Fills the window (the dialog's backdrop is sized to its parent), without taking a flex slot.
             div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
                 .key_context(CONFIRM_CONTEXT)
                 .track_focus(&self.confirm_focus)
                 .on_action(cx.listener(|this, _: &ConfirmTrash, window, cx| this.do_trash(window, cx)))

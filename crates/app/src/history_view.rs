@@ -445,7 +445,7 @@ impl HistoryPanel {
                 cx.notify();
             }))
             .child(line1);
-        if let Some(label) = r.info.label.clone().filter(|l| !l.trim().is_empty()) {
+        if let Some(label) = r.info.label.as_deref().filter(|l| !l.trim().is_empty()).map(display_label) {
             body = body.child(
                 div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.accent_text).child(label),
             );
@@ -768,7 +768,7 @@ impl PreviewView {
     fn banner(&self, d: &PreviewData, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let when = moment_label(d.info.created_at_ms, now_ms(), &off);
         let mut text = format!("Estás viendo la versión del {when}");
-        if let Some(l) = d.info.label.as_deref().filter(|l| !l.trim().is_empty()) {
+        if let Some(l) = d.info.label.as_deref().filter(|l| !l.trim().is_empty()).map(display_label) {
             text.push_str(&format!(" · «{l}»"));
         }
         let snap = d.info.id;
@@ -874,6 +874,7 @@ impl PreviewView {
             let label = match (pos, ds.changes.len()) {
                 (_, 0) => ds.counts.summary(),
                 (Some(p), n) => format!("Cambio {} de {n} · {}", p + 1, ds.counts.summary()),
+                (None, 1) => format!("1 cambio · {}", ds.counts.summary()),
                 (None, n) => format!("{n} cambios · {}", ds.counts.summary()),
             };
             bar = bar
@@ -909,6 +910,15 @@ trait ChipClick {
 impl ChipClick for Chip {
     fn into_element_clickable(self, id: &'static str, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static) -> AnyElement {
         div().id(id).cursor_pointer().on_click(f).child(self).into_any_element()
+    }
+}
+
+/// The label to show: the store writes English labels for the snapshots it takes itself.
+fn display_label(label: &str) -> String {
+    match label {
+        "before restore" => "Antes de restaurar".into(),
+        "before undo" => "Antes de deshacer".into(),
+        other => other.to_string(),
     }
 }
 
