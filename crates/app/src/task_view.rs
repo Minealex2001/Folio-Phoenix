@@ -444,9 +444,6 @@ impl PageView {
         let Some(t) = task_block::parse(&self.doc.blocks[ix].source) else { return };
         // The popover takes the keyboard: the title editor lets go without ending the edit.
         let field = cx.new(|cx| TextField::plain("task-date", "Fecha: 24/12, 2026-12-24, mañana, +3", cx));
-        if let Some(d) = t.due_date() {
-            field.update(cx, |f, cx| f.set_value(&d, cx));
-        }
         let sub = cx.subscribe(&field, move |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
                 let today = Clock::now().today();

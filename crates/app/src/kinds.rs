@@ -578,7 +578,8 @@ impl PageView {
         let dismiss = move |_: &mut Window, cx: &mut App| {
             weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
         };
-        let _ = (MenuLabel::new(""), MouseButton::Left, px(0.));
+        // A press on an entry must not move the focus: the editor would blur and close this.
+        let pop = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(pop);
         floating_presence(pos, pop, &self.ext.menu_presence, dismiss, cx)
     }
 
@@ -619,6 +620,7 @@ impl PageView {
         let dismiss = move |_: &mut Window, cx: &mut App| {
             weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
         };
+        let menu = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(menu);
         floating_presence(pos, menu, &self.ext.menu_presence, dismiss, cx)
     }
 
