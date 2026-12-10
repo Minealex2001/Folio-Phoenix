@@ -34,6 +34,7 @@ use folio_core::PageMeta;
 use folio_store::{Store, StoreOptions, Synchronous};
 
 use crate::edit::{BlockOp, apply};
+use crate::maintenance::{MaintenanceConfig, Runner};
 
 #[derive(Clone, Debug)]
 pub struct WriterOptions {
@@ -43,6 +44,8 @@ pub struct WriterOptions {
     pub actor: String,
     pub retries: u32,
     pub retry_delay: Duration,
+    /// Automatic snapshots, pruning, trash purge and attachment GC (see `maintenance.rs`).
+    pub maintenance: MaintenanceConfig,
 }
 
 impl Default for WriterOptions {
@@ -54,6 +57,7 @@ impl Default for WriterOptions {
             actor: "folio-app".into(),
             retries: 3,
             retry_delay: Duration::from_millis(250),
+            maintenance: MaintenanceConfig::default(),
         }
     }
 }
@@ -89,6 +93,8 @@ struct Shared {
     /// Changes that addressed a block that no longer exists (should stay 0).
     misses: AtomicU64,
     last_error: Mutex<Option<String>>,
+    /// Latest failure of the automatic maintenance (shown in the status bar; never blocks saving).
+    maint_error: Mutex<Option<String>>,
     latencies_us: Mutex<Vec<u32>>,
 }
 
@@ -98,10 +104,12 @@ enum Cmd {
     CreatePage { parent: Option<String>, title: String, reply: Sender<Result<PageMeta, String>> },
     Trash { page: String, reply: Sender<Result<Vec<String>, String>> },
     RepairIds { page: String, reply: Sender<Result<usize, String>> },
+    /// Run store code on the writer thread (it writes its own reply). `now`: straight away, without
+    /// waiting for queued edits and without ending a typing run (picture reads); otherwise in order.
+    Job { name: &'static str, run: Box<dyn FnOnce(&mut Store) + Send>, now: bool },
+    /// The page is no longer shown: make it durable and snapshot it if it changed.
+    PageClosed(String),
     Flush(Sender<()>),
-    /// Run a closure on the store right away (attachments: add a blob, look a path up).
-    /// It does not wait for queued edits and does not end a typing run.
-    Job(Box<dyn FnOnce(&mut Store) + Send>),
     Stop(Sender<()>),
     /// Test hook: die without writing anything else (a crash).
     Abort,
@@ -113,6 +121,7 @@ enum Kind {
     CreatePage { parent: Option<String>, title: String, reply: Sender<Result<PageMeta, String>> },
     Trash { page: String, reply: Sender<Result<Vec<String>, String>> },
     RepairIds { page: String, reply: Sender<Result<usize, String>> },
+    Job { name: &'static str, run: Box<dyn FnOnce(&mut Store) + Send> },
 }
 
 struct Item {
@@ -193,11 +202,6 @@ impl WriterHandle {
         self.send(Cmd::Ops { page: page.to_string(), ops }, n);
     }
 
-    /// Run `f` on the writer's store connection (see `Cmd::Job`). False if the writer is gone.
-    pub fn run_job(&self, f: impl FnOnce(&mut Store) + Send + 'static) -> bool {
-        self.send(Cmd::Job(Box::new(f)), 0)
-    }
-
     /// Queue a page rename (coalesced like typing).
     pub fn rename(&self, page: &str, title: &str) {
         self.send(Cmd::Title { page: page.to_string(), title: title.to_string() }, 1);
@@ -220,6 +224,61 @@ impl WriterHandle {
         let (reply, rx) = channel();
         self.send(Cmd::RepairIds { page: page.to_string(), reply }, 1);
         rx
+    }
+
+    /// Run `f` on the writer thread after everything queued so far (history, trash and restore
+    /// operations). The receiver gets its result; an error or panic arrives as `Err`.
+    pub fn run_job<T: Send + 'static>(
+        &self,
+        name: &'static str,
+        f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    ) -> Receiver<Result<T, String>> {
+        self.job(name, false, f)
+    }
+
+    /// Like `run_job` but straight away: it does not wait for queued edits nor force them out
+    /// (attachments: add a blob, read a picture).
+    pub fn run_job_now<T: Send + 'static>(
+        &self,
+        name: &'static str,
+        f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    ) -> Receiver<Result<T, String>> {
+        self.job(name, true, f)
+    }
+
+    fn job<T: Send + 'static>(
+        &self,
+        name: &'static str,
+        now: bool,
+        f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
+    ) -> Receiver<Result<T, String>> {
+        let (reply, rx) = channel();
+        let run = Box::new(move |store: &mut Store| {
+            let r = match catch_unwind(AssertUnwindSafe(|| f(store))) {
+                Ok(Ok(v)) => Ok(v),
+                Ok(Err(e)) => Err(format!("{e:#}")),
+                Err(p) => Err(format!(
+                    "internal error: {}",
+                    p.downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+                        .unwrap_or_else(|| "panic".into())
+                )),
+            };
+            let _ = reply.send(r);
+        });
+        self.send(Cmd::Job { name, run, now }, if now { 0 } else { 1 });
+        rx
+    }
+
+    /// Tell the writer that `page` is no longer shown (tab closed, another page opened).
+    pub fn page_closed(&self, page: &str) {
+        self.send(Cmd::PageClosed(page.to_string()), 0);
+    }
+
+    /// The latest failure of the automatic maintenance, if the last run failed.
+    pub fn maintenance_error(&self) -> Option<String> {
+        self.inner.shared.maint_error.lock().unwrap().clone()
     }
 
     /// Ask for everything queued so far to be written; the receiver gets a
@@ -312,10 +371,27 @@ fn latency_stats(sh: &Shared) -> Option<LatencyStats> {
 
 // ---------------------------------------------------------------- the thread
 
+fn wall_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn page_of(kind: &Kind) -> Option<&str> {
+    match kind {
+        Kind::Block { page, .. } | Kind::Title { page, .. } | Kind::RepairIds { page, .. } => Some(page),
+        _ => None,
+    }
+}
+
 fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions) {
     let mut q: VecDeque<Item> = VecDeque::new();
+    let mut runner = Runner::new(opts.maintenance.clone(), wall_ms());
     loop {
-        let timeout = q.front().map(|h| h.deadline(&opts).saturating_duration_since(Instant::now()));
+        let front = q.front().map(|h| h.deadline(&opts).saturating_duration_since(Instant::now()));
+        let timeout = match (front, runner.next_wake(wall_ms())) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, None) => a,
+            (None, b) => b,
+        };
         let mut cmds: Vec<Cmd> = Vec::new();
         match timeout {
             Some(t) if t.is_zero() => {}
@@ -324,6 +400,7 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     drain(&mut q, &mut store, &sh, &opts);
+                    runner.on_stop(&mut store, wall_ms());
                     return;
                 }
             },
@@ -338,11 +415,17 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
         for cmd in cmds {
             match cmd {
                 Cmd::Ops { page, ops } => {
+                    let now = wall_ms();
+                    runner.before_first_edit(&mut store, &page, now);
+                    runner.tracker.note_edit(&page, now);
                     for op in ops {
                         enqueue_op(&mut q, &sh, page.clone(), op);
                     }
                 }
                 Cmd::Title { page, title } => {
+                    let now = wall_ms();
+                    runner.before_first_edit(&mut store, &page, now);
+                    runner.tracker.note_edit(&page, now);
                     let merged = q.iter_mut().rev().find_map(|it| match &mut it.kind {
                         Kind::Title { page: p, title: t } if *p == page => Some((t, &mut it.last)),
                         _ => None,
@@ -360,15 +443,24 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                 }
                 Cmd::Trash { page, reply } => push_structural(&mut q, Kind::Trash { page, reply }),
                 Cmd::RepairIds { page, reply } => push_structural(&mut q, Kind::RepairIds { page, reply }),
+                Cmd::Job { name, run, now: true } => {
+                    let _ = name;
+                    run(&mut store);
+                }
+                Cmd::Job { name, run, now: false } => push_structural(&mut q, Kind::Job { name, run }),
+                Cmd::PageClosed(page) => {
+                    if runner.tracker.is_dirty(&page) {
+                        drain(&mut q, &mut store, &sh, &opts);
+                        runner.page_closed(&mut store, &page, wall_ms());
+                    }
+                }
                 Cmd::Flush(reply) => {
                     drain(&mut q, &mut store, &sh, &opts);
                     let _ = reply.send(());
                 }
-                Cmd::Job(f) => {
-                    let _ = catch_unwind(AssertUnwindSafe(|| f(&mut store)));
-                }
                 Cmd::Stop(reply) => {
                     drain(&mut q, &mut store, &sh, &opts);
+                    runner.on_stop(&mut store, wall_ms());
                     if let Some(s) = latency_stats(&sh) {
                         eprintln!(
                             "[folio] writer: {} commits, latency ms min {:.2} / median {:.2} / p99 {:.2} / max {:.2}",
@@ -384,6 +476,14 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
         while q.front().is_some_and(|h| h.deadline(&opts) <= Instant::now()) {
             let it = q.pop_front().unwrap();
             execute(&mut store, it, &sh, &opts);
+        }
+        // Snapshots, pruning, trash purge: only for pages with nothing queued, between saves.
+        let pending = |p: &str| q.iter().any(|it| page_of(&it.kind) == Some(p));
+        runner.poll(&mut store, wall_ms(), q.is_empty(), &pending);
+        let err = runner.last_error().map(str::to_string);
+        let mut slot = sh.maint_error.lock().unwrap();
+        if *slot != err {
+            *slot = err;
         }
     }
 }
@@ -453,6 +553,8 @@ enum Done {
     Page(PageMeta),
     Trashed(Vec<String>),
     Repaired(usize),
+    /// A job ran (it replied by itself).
+    Job,
 }
 
 fn exec_once(store: &mut Store, kind: &Kind) -> Result<Done> {
@@ -466,11 +568,22 @@ fn exec_once(store: &mut Store, kind: &Kind) -> Result<Done> {
         Kind::CreatePage { parent, title, .. } => Done::Page(store.create_page(parent.as_deref(), title)?),
         Kind::Trash { page, .. } => Done::Trashed(store.trash_page(page)?),
         Kind::RepairIds { page, .. } => Done::Repaired(store.repair_block_ids(page)?),
+        Kind::Job { .. } => Done::Job,
     })
 }
 
 fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
     sh.inflight.store(true, Ordering::SeqCst);
+    if matches!(it.kind, Kind::Job { .. }) {
+        let Kind::Job { name, run } = it.kind else { unreachable!() };
+        let t0 = Instant::now();
+        // The job wraps its own panics and sends its own reply; this is a last resort.
+        let ok = catch_unwind(AssertUnwindSafe(|| run(store))).is_ok();
+        crate::trace!("writer: job {name} took {:.2} ms ({})", t0.elapsed().as_secs_f64() * 1000.0, if ok { "ok" } else { "PANIC" });
+        sh.done.fetch_add(1, Ordering::SeqCst);
+        sh.inflight.store(false, Ordering::SeqCst);
+        return;
+    }
     let mut attempt = 0;
     let (result, took): (Result<Done, String>, Duration) = loop {
         attempt += 1;
@@ -753,6 +866,135 @@ mod tests {
         assert!(s.page_tree().unwrap().is_empty());
         assert_eq!(texts(&s, &meta.id), vec!["hi"]);
         assert!(w.trash_page("missing").recv_timeout(Duration::from_secs(5)).unwrap().is_err());
+    }
+
+    fn big_page(path: &Path, n: usize) -> String {
+        let mut s = open(path);
+        let p = s.create_page(None, "big").unwrap().id;
+        let keys = folio_store::order::spread(n);
+        s.run_in_tx(|tx| {
+            tx.execute("DELETE FROM blocks WHERE page_id = ?1", [&p])?;
+            for i in 0..n {
+                tx.execute(
+                    &format!(
+                        "INSERT INTO blocks(id, page_id, ord, kind, text, depth) VALUES ('b{i}','{p}','{}','paragraph','paragraph number {i} with some words in it',0)",
+                        keys[i]
+                    ),
+                    [],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        p
+    }
+
+    /// Types for `secs` into a 10,000-block page (a keystroke every 15 ms) and returns
+    /// (worst `send_ops` call in ms, commit latency stats, snapshots taken).
+    fn type_on_big_page(maintenance: MaintenanceConfig, secs: f64) -> (f64, LatencyStats, usize) {
+        let (_d, path, _p0) = setup();
+        let page = big_page(&path, 10_000);
+        let w = WriterHandle::spawn(&path, WriterOptions { maintenance, ..Default::default() }).unwrap();
+        let mut worst = 0f64;
+        let t0 = Instant::now();
+        let mut i = 0;
+        while t0.elapsed().as_secs_f64() < secs {
+            i += 1;
+            let t = Instant::now();
+            w.send_ops(&page, vec![BlockOp::Text { id: "b7".into(), text: format!("typed {i}") }]);
+            worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(w.flush(Duration::from_secs(10)));
+        let stats = w.latency_stats().unwrap();
+        let snaps = open(&path).list_snapshots(&page).unwrap().len();
+        (worst, stats, snaps)
+    }
+
+    #[test]
+    fn typing_on_a_10000_block_page_is_not_delayed_by_snapshots() {
+        let off = MaintenanceConfig { enabled: false, ..Default::default() };
+        let on = MaintenanceConfig {
+            auto_interval: Duration::from_millis(300),
+            quiet: Duration::from_millis(30),
+            startup_delay: Duration::from_secs(3600),
+            ..Default::default()
+        };
+        let (w0, s0, n0) = type_on_big_page(off, 3.0);
+        let (w1, s1, n1) = type_on_big_page(on, 4.5);
+        eprintln!(
+            "10k-block page typing: maintenance off: send max {w0:.3} ms, commits {} median {:.2} p99 {:.2} max {:.2} ms, {n0} snapshots",
+            s0.n, s0.median_ms, s0.p99_ms, s0.max_ms
+        );
+        eprintln!(
+            "10k-block page typing: maintenance on : send max {w1:.3} ms, commits {} median {:.2} p99 {:.2} max {:.2} ms, {n1} snapshots",
+            s1.n, s1.median_ms, s1.p99_ms, s1.max_ms
+        );
+        assert_eq!(n0, 0);
+        assert!(n1 >= 2, "snapshots should have been taken while typing, got {n1}");
+        assert!(w1 < 10.0, "the UI thread must never wait for a snapshot: {w1} ms");
+        // a snapshot runs between two saves; the save after it may pay for the WAL growth, once
+        assert!(s1.max_ms < 60.0, "a save is delayed by at most one snapshot-sized hiccup: {} ms", s1.max_ms);
+    }
+
+    #[test]
+    fn snapshot_edit_restore_undo_through_the_writer() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(&path, fast()).unwrap();
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "one".into() }]);
+        let pg = page.clone();
+        let snap = w
+            .run_job("snap", move |s| s.create_snapshot(&pg, folio_store::SnapshotReason::Manual, Some("v1")))
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        // the snapshot saw the queued text (jobs run after pending changes)
+        assert_eq!(open(&path).load_snapshot(snap.id).unwrap().unwrap().blocks[0].text, "one");
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "two".into() }]);
+        let rep = w.run_job("restore", move |s| s.restore_snapshot(snap.id)).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(texts(&open(&path), &page), vec!["one"]);
+        let before = rep.before.id;
+        w.run_job("undo", move |s| s.restore_snapshot(before)).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(texts(&open(&path), &page), vec!["two"]);
+        // a job that fails reports the error and later work still runs
+        assert!(w.run_job("bad", |s| s.restore_snapshot(9999)).recv_timeout(Duration::from_secs(5)).unwrap().is_err());
+        assert!(w.run_job("ok", |_| Ok(5)).recv_timeout(Duration::from_secs(5)).unwrap().is_ok());
+        assert_eq!(w.state(), SaveState::Saved);
+    }
+
+    #[test]
+    fn trash_then_restore_from_trash_through_the_writer() {
+        let (_d, path, page) = setup();
+        let w = WriterHandle::spawn(&path, fast()).unwrap();
+        let child = w.create_page(Some(&page), "child").recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let ids = w.trash_page(&page).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(ids.len(), 2);
+        let p = page.clone();
+        let r = w.run_job("restore", move |s| s.restore_trashed_page(&p)).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert!(!r.to_root);
+        assert_eq!(r.ids.len(), 2);
+        let tree = open(&path).page_tree().unwrap();
+        assert_eq!(tree.len(), 2);
+        assert!(tree.iter().any(|e| e.meta.id == child.id && e.depth == 1));
+    }
+
+    #[test]
+    fn closing_a_page_snapshots_it_once_and_quit_snapshots_the_rest() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(&path, fast()).unwrap();
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "edited".into() }]);
+        w.page_closed(&page);
+        assert!(w.flush(Duration::from_secs(5)));
+        let s = open(&path);
+        // before-first-edit + on close
+        let list = s.list_snapshots(&page).unwrap();
+        assert_eq!(list.len(), 2, "{list:?}");
+        w.page_closed(&page); // clean now: nothing more
+        w.send_ops(&page, vec![BlockOp::Text { id: b0, text: "edited again".into() }]);
+        assert!(w.shutdown(Duration::from_secs(5)));
+        assert_eq!(open(&path).list_snapshots(&page).unwrap().len(), 3);
     }
 
     #[test]

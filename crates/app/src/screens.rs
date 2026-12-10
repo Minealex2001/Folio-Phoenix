@@ -31,6 +31,10 @@ pub enum MainView {
     Page,
     Home,
     Tasks,
+    /// The trash screen (`side_screens.rs`).
+    Trash,
+    /// Read-only preview of a page version, with the page's tab and the right panel kept.
+    Preview,
 }
 
 pub struct Screens {
@@ -90,11 +94,20 @@ impl FolioApp {
         }
         self.screens.main = view;
         self.screens.epoch += 1;
+        // One switch for the whole content area: leaving Trash or Preview drops their views.
+        if view != MainView::Trash {
+            self.trash_view = None;
+            self.trash_sub = None;
+        }
+        if view != MainView::Preview && self.preview.take().is_some() {
+            self.preview_sub = None;
+            self.history.update(cx, |h, cx| h.set_selected(None, cx));
+        }
         match view {
             MainView::Home => self.screens.home.update(cx, |h, cx| h.show_again(cx)),
-            MainView::Tasks | MainView::Page => {}
+            _ => {}
         }
-        if view != MainView::Page {
+        if matches!(view, MainView::Home | MainView::Tasks) {
             self.refresh_screens(Duration::ZERO, cx);
         }
         cx.notify();
@@ -119,6 +132,8 @@ impl FolioApp {
             MainView::Page => return None,
             MainView::Home => (self.screens.home.clone().into_any_element(), "home"),
             MainView::Tasks => (self.screens.tasks.clone().into_any_element(), "tasks"),
+            MainView::Trash => (self.trash_view.clone()?.into_any_element(), "trash"),
+            MainView::Preview => (self.preview.clone()?.into_any_element(), "preview"),
         };
         // Screen switch: a short fade and rise; it replays on every change of screen.
         Some(
