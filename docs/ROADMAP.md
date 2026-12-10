@@ -23,11 +23,11 @@ versión pública.
 - Reuniones: graba el micrófono y el audio del equipo, transcribe en tu ordenador y separa quién habla.
   El audio y el texto no salen del equipo.
 - Libretas cifradas con contraseña.
-- Folio en segundo plano, en la bandeja de Windows.
+- Folio en segundo plano, en la bandeja del sistema o la barra de menús.
 
 ### Etapa 1. Acceso anticipado
 
-Para un grupo pequeño de personas que quieren probarlo pronto y aceptan asperezas. Solo Windows.
+Para un grupo pequeño de personas que quieren probarlo pronto y aceptan asperezas. Gratuito; al principio puede ir con lista de espera. En Windows, macOS y Linux desde el primer día.
 
 **Objetivo:** que alguien pueda instalar Folio, usarlo como su aplicación de notas de cada día y no
 perder nada.
@@ -35,8 +35,8 @@ perder nada.
 - Instalador y actualizaciones automáticas.
 - Tus notas no se pierden: copias de seguridad automáticas, restaurar una copia, historial de cada
   página y papelera.
-- Traer lo que ya tienes: importar desde Markdown, desde Notion y desde el Folio anterior.
-- Llevarte lo tuyo: exportar páginas y libretas a Markdown y PDF.
+- Traer lo que ya tienes: importar desde Markdown, desde Notion y, con una migración guiada, desde el Folio anterior.
+- Llevarte lo tuyo: exportar páginas y libretas a Markdown, HTML y PDF.
 - Primer arranque guiado: crear la libreta, elegir si va cifrada, guardar la clave de recuperación.
 - Búsqueda en toda la libreta.
 - Un sitio donde avisar de fallos y pedir cosas, y una lista pública de lo que se ha arreglado.
@@ -69,7 +69,6 @@ bien en un ordenador corriente.
 - Folio avisa cuando empieza una llamada y ofrece grabarla.
 - Quill te ayuda durante la reunión con lo que ya hay en tu libreta.
 - Bases de datos dentro de las páginas (tablas con vistas).
-- macOS y Linux.
 - Folio Cloud opcional: copias y sincronización en la nube, y Quill sin configurar nada.
 
 ### Más adelante
@@ -97,18 +96,20 @@ Estado a 2026-12-10. «Hecho» significa en `master`; lo que aún no ha probado 
 | Reuniones con transcripción y hablantes | Hecho | Falta probar con llamadas reales largas |
 | Libretas cifradas | Hecho | |
 | Folio en la bandeja, instancia única | Hecho | Icono provisional |
-| **Instalador y actualizador** | Sin empezar | Decidir Inno Setup o MSIX; firma de código para que Windows no avise |
+| **Instalador y actualizador** | Sin empezar | Tres canales (Estable, Beta, Nightly aparte con sus datos); Windows, macOS y AppImage; actualizaciones firmadas con clave propia; firma de código preparada, sin certificados aún |
 | **Icono y nombre definitivos de la app** | Sin empezar | Hoy el icono de la bandeja se dibuja por código |
-| **Copias de seguridad y restaurar** | Hecho (rama `backups`, sin fusionar) | `.foliobackup` (ZIP + índice con SHA-256), automáticas por libreta, restaurar siempre como libreta nueva, asociación del archivo en Windows |
-| **Papelera de libretas** | Hecho (rama `backups`, sin fusionar) | 30 días; en el selector de libretas y en Ajustes › Copias de seguridad |
+| **Copias de seguridad y restaurar** | Hecho | `.foliobackup` (ZIP + índice con SHA-256), automáticas por libreta, restaurar siempre como libreta nueva, asociación del archivo en Windows |
+| **Papelera de libretas** | Hecho | 30 días; en el selector de libretas y en Ajustes › Copias de seguridad |
 | Historial de página | Hecho | Lista de versiones y restaurar; repasarlo en el uso diario |
-| **Importar** (Markdown, Notion, Folio anterior) | Parcial | El Folio anterior ya se importa a una libreta nueva sin tocar el original; faltan Markdown y Notion, y ofrecerlo en el primer arranque |
-| **Exportar** (Markdown, PDF) | Sin empezar | Reuniones ya exporta; el almacén sabe escribir el formato del Folio anterior, sin pantalla |
-| **Primer arranque guiado** | Por revisar | Existe (crear libreta, cifrado, clave de recuperación); falta repasarlo como recorrido de una persona nueva |
+| **Importar** (Markdown, Notion, Folio anterior) | Parcial | Markdown, Obsidian y Notion hechos (Notion sin probar con una exportación real). El Folio anterior se importa sin tocar el original, pero falta abrir sus libretas cifradas |
+| **Exportar** (Markdown, HTML, PDF) | Hecho | El PDF no enlaza entre páginas ni parte palabras; vale así para el acceso anticipado |
+| **Primer arranque guiado** | Mockup aprobado, sin construir | `crates/ui/mockup/onboarding/`: 8 pantallas en el primer uso; «Nueva \| Importar» al crear otra libreta |
 | **Búsqueda** | Por revisar | Existe «Buscar o crear»; comprobar que cubre todo el contenido |
 | **Avisos de fallo** | Sin empezar | Registro local de errores y una forma de enviarlo con permiso |
 | **Web**: descarga, novedades, canal de avisos | Sin empezar | La web actual es la de la app anterior |
-| **Privacidad y condiciones** | Sin empezar | Qué se recoge (nada por defecto) y licencia de uso |
+| **Privacidad y condiciones** | Sin empezar | Los textos los pone el dueño. Código visible, licencia propietaria |
+| **Licencias de terceros** | Hecho | Inventario, avisos y pantalla «Acerca de»; ver `docs/LICENCIAS.md` |
+| **macOS y Linux** | En curso | Compilan y arrancan en GitHub («probado en CI»); falta probar en un Mac de verdad |
 | Rendimiento con una libreta grande | Sin medir | Probar con miles de páginas |
 | Repaso de calidad pantalla por pantalla | En curso | Hecho en Reuniones; falta en el resto |
 
@@ -123,10 +124,10 @@ Estado a 2026-12-10. «Hecho» significa en `master`; lo que aún no ha probado 
 Quill queda fuera del acceso anticipado a propósito: es lo más vistoso, pero nadie puede adoptar una
 aplicación de notas que no instala, no importa lo que ya tiene o puede perder lo que escribe.
 
-### Decisiones que necesitan al dueño
+### Decisiones del dueño (2026-12-10)
 
-- ¿El acceso anticipado es gratuito, de pago o con lista de espera?
-- ¿Se publica el código o sigue siendo privado?
-- ¿Qué se hace con los usuarios de la app anterior: migración guiada o convivencia?
-- ¿Quill entra en la beta, como aquí, o se adelanta al acceso anticipado como reclamo?
-- ¿macOS y Linux en la 1.0, como aquí, o antes?
+- El acceso anticipado es gratuito, quizá con lista de espera al principio.
+- El código es visible (repositorio público) con licencia propietaria: el dueño conserva todos los derechos.
+- A los usuarios de la app anterior se les ofrece una migración guiada.
+- Quill no entra en el acceso anticipado; en el primer uso aparece como «Próximamente».
+- macOS y Linux, desde el acceso anticipado.

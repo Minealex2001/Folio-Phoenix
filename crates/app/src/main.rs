@@ -51,6 +51,8 @@ mod cal_data;
 mod calendar_view;
 mod cal_model;
 mod dateparse;
+#[cfg(test)]
+mod demo_seed;
 mod attach;
 mod appearance;
 mod block_cards;
