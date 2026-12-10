@@ -75,11 +75,13 @@ pub struct Settings {
     pub title_font: TitleFont,
     /// Collapse every animation to an instant change.
     pub reduce_motion: bool,
+    /// Download the pictures of `http(s)` image blocks without asking (default: off).
+    pub remote_images: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { appearance: AppearancePref::System, accent: Accent::Green, title_font: TitleFont::Serif, reduce_motion: false }
+        Self { appearance: AppearancePref::System, accent: Accent::Green, title_font: TitleFont::Serif, reduce_motion: false, remote_images: false }
     }
 }
 
@@ -94,6 +96,7 @@ impl Settings {
             "accent": self.accent.key(),
             "titleFont": match self.title_font { TitleFont::Serif => "serif", TitleFont::Sans => "sans" },
             "reduceMotion": self.reduce_motion,
+            "remoteImages": self.remote_images,
         })
     }
 
@@ -112,6 +115,7 @@ impl Settings {
             s.title_font = TitleFont::Sans;
         }
         s.reduce_motion = v.get("reduceMotion").and_then(Value::as_bool).unwrap_or(false);
+        s.remote_images = v.get("remoteImages").and_then(Value::as_bool).unwrap_or(false);
         s
     }
 
@@ -175,6 +179,8 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.appearance, AppearancePref::System);
         assert_eq!(s.title_font, TitleFont::Serif);
+        assert!(!s.remote_images, "remote pictures are opt-in");
+        assert_eq!(s.to_json()["remoteImages"], false);
         assert_eq!(s.resolved(Appearance::Light), Appearance::Light);
         assert_eq!(s.resolved(Appearance::Dark), Appearance::Dark);
     }
@@ -185,7 +191,7 @@ mod tests {
             for accent in Accent::ALL {
                 for title_font in [TitleFont::Serif, TitleFont::Sans] {
                     for reduce_motion in [false, true] {
-                        let s = Settings { appearance, accent, title_font, reduce_motion };
+                        let s = Settings { appearance, accent, title_font, reduce_motion, remote_images: reduce_motion };
                         assert_eq!(Settings::from_json(&s.to_json()), s);
                     }
                 }
@@ -197,7 +203,7 @@ mod tests {
     fn file_round_trip_and_damaged_files() {
         let d = TempDir::new().unwrap();
         assert_eq!(Settings::load(d.path()), Settings::default());
-        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans, reduce_motion: true };
+        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans, reduce_motion: true, remote_images: true };
         s.save(d.path()).unwrap();
         assert_eq!(Settings::load(d.path()), s);
         assert!(!d.path().join("settings.json.tmp").exists());
