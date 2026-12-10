@@ -922,8 +922,9 @@ impl FolioApp {
             bookmarks: l.bookmarks.len(),
             level: l.mic.max(l.system),
             paused: l.phase == Phase::Paused,
-            page_title: String::new(),
+            page_id: l.page_id.clone(),
         });
+        crate::meeting_card::set_live(live.as_ref().filter(|l| l.is_active() || l.phase == Phase::Processing).map(|l| (l.block_id.clone(), l.phase == Phase::Processing)));
         self.meet.hub.update(cx, |h, cx| h.set_live(info, cx));
         if self.screens.main == MainView::Meeting {
             let same = live.as_ref().is_some_and(|l| l.page_id == self.meet.page.read(cx).page_id());

@@ -18,6 +18,15 @@ pub struct MeetingRow {
 }
 
 impl Store {
+    /// How many `meeting_note` blocks live pages have (the Home counter); same filter as [`Self::meeting_blocks`].
+    pub fn count_meetings(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM blocks b JOIN pages p ON p.id = b.page_id WHERE b.kind = 'meeting_note' AND p.trashed_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Every `meeting_note` block of live pages, in notebook order.
     pub fn meeting_blocks(&self) -> Result<Vec<MeetingRow>> {
         let mut st = self.conn.prepare_cached(

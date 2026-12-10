@@ -31,6 +31,7 @@ pub enum HomeEvent {
     /// The calendar month or day changed: the app reloads Home data.
     Refresh,
     ShowTasks,
+    ShowMeetings,
 }
 
 pub struct HomeView {
@@ -161,8 +162,11 @@ impl HomeView {
             ))
             .child(card(StatCard::new(IconName::Feather, num(d.map(|d| d.edited_today)), "Notas editadas hoy").id("stat-edited")))
             .child(card(StatCard::new(IconName::FileText, num(d.map(|d| d.pages)), "Notas en total").id("stat-pages")))
-            // Meetings do not exist yet: shown dimmed, with no number.
-            .child(card(StatCard::new(IconName::Video, "–", "Reuniones (próximamente)").id("stat-meetings").disabled(true)))
+            .child(card(
+                StatCard::new(IconName::Video, num(d.map(|d| d.meetings)), "Reuniones")
+                    .id("stat-meetings")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::ShowMeetings))),
+            ))
             .into_any_element()
     }
 

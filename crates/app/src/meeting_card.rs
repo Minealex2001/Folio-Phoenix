@@ -17,6 +17,21 @@ gpui::actions!(folio_meeting, [OpenMeeting]);
 /// Fixed height of the card (without the block gap).
 pub const CARD_H: f32 = 64.;
 
+/// The block of the meeting in progress and whether it is already being processed, if any. The card is
+/// drawn from the block alone (no `cx`, no app state), so the app leaves it here (`meet_sync_views`).
+static LIVE: std::sync::Mutex<Option<(String, bool)>> = std::sync::Mutex::new(None);
+
+pub fn set_live(block: Option<(String, bool)>) {
+    if let Ok(mut g) = LIVE.lock() {
+        *g = block;
+    }
+}
+
+/// `Some(processing)` when this block is the meeting in progress.
+fn live_phase(block_id: &str) -> Option<bool> {
+    LIVE.lock().ok().and_then(|g| g.as_ref().filter(|(id, _)| id == block_id).map(|(_, p)| *p))
+}
+
 /// The block read as a model: the block's stored fields are in `source` (text) and `extra`.
 fn read(b: &DocBlock) -> Option<Meeting> {
     let block = Block { id: b.id.clone(), kind: "meeting_note".into(), text: b.source.clone(), depth: 0, checked: None, extra: b.extra.clone() };
@@ -43,8 +58,15 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
             facts.push("de un evento externo".into());
         }
     }
+    let live = live_phase(&block.id);
     let line = m.as_ref().map(|m| m.summary_line()).filter(|l| !l.is_empty()).unwrap_or_else(|| {
-        if facts.is_empty() { "Todavía no hay transcripción.".into() } else { facts.join(" · ") }
+        if let Some(processing) = live {
+            if processing { "Terminando: se está procesando la grabación." } else { "En curso: se está grabando y transcribiendo." }.into()
+        } else if facts.is_empty() {
+            "Todavía no hay transcripción.".into()
+        } else {
+            facts.join(" · ")
+        }
     });
     let sub = if facts.is_empty() { String::new() } else { facts.join(" · ") };
     div()

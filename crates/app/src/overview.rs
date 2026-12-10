@@ -67,6 +67,8 @@ pub struct HomeData {
     pub today_is_dated: bool,
     pub edited_today: i64,
     pub pages: i64,
+    /// Meetings of the notebook (the "Reuniones" tile).
+    pub meetings: i64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -103,6 +105,7 @@ pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
         let (a, b) = req.clock.day_bounds(req.clock.today());
         d.edited_today = s.count_pages_edited_between(a, b)?;
         d.pages = s.count_live_pages()?;
+        d.meetings = s.count_meetings()?;
         d.activity = s.recent_activity(ACTIVITY_LINES)?;
         d.today_tasks = due_window(s.tasks(TaskFilter::Open, &today, None)?, &today, TODAY_TASKS);
         d.today_is_dated = !d.today_tasks.is_empty();

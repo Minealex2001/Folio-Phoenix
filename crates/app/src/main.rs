@@ -243,6 +243,9 @@ fn main() {
                     ..Default::default()
                 }),
                 focus: true,
+                // Below this the chrome (sidebar, tabs, right panel) leaves the screens too little
+                // room; the old Flutter app's minimum was 1280x720, this one tolerates a little less.
+                window_min_size: Some(size(px(960.), px(600.))),
                 ..Default::default()
             },
             move |window, cx| {

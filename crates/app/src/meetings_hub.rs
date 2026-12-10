@@ -4,7 +4,7 @@
 //! frame of the approved mockup. It only shows data: `meetings_glue.rs` loads it and carries out events.
 
 use folio_store::MeetingRow;
-use folio_ui::motion::{Edge, slide_in};
+use folio_ui::motion::{Edge, Presence, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::surfaces::EmptyState;
 use folio_ui::tokens;
@@ -122,11 +122,22 @@ pub struct LiveInfo {
     pub bookmarks: usize,
     pub level: f32,
     pub paused: bool,
-    pub page_title: String,
+    pub page_id: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RecState {
+    Recording,
+    Interrupted,
+    Done,
 }
 
 /// How many meetings are drawn before "Mostrar más".
 const PAGE_SIZE: usize = 60;
+
+/// Window width (px) below which the rows go compact. The sidebar takes about 264 and the row's fixed
+/// date and fingerprint columns about 345 more, so under ~1100 the title column would get under 450 px.
+const NARROW_BELOW: gpui::Pixels = px(1100.);
 
 pub struct MeetingsHub {
     entries: Vec<Entry>,
@@ -139,7 +150,17 @@ pub struct MeetingsHub {
     /// Whether an audio engine exists (the "Transcribir un audio" button needs one).
     engine_ready: bool,
     clock: Clock,
-    menu_open: Option<&'static str>,
+    /// The open filter menu ("person" / "tag"); kept while it leaves. A floating layer, so it paints
+    /// over the rows and takes the clicks and the wheel that would reach them.
+    menu_kind: &'static str,
+    menu_at: gpui::Point<gpui::Pixels>,
+    menu: Presence,
+    /// Which menu a press outside just closed and when: that press's release is the pill's click and
+    /// must not open it again.
+    menu_dismissed: Option<(&'static str, std::time::Instant)>,
+    focus: gpui::FocusHandle,
+    /// Window narrower than `NARROW_BELOW`: the rows stack their side blocks under the title.
+    narrow: bool,
     scroll: gpui::ScrollHandle,
     epoch: usize,
     _sub: Subscription,
@@ -150,13 +171,15 @@ impl EventEmitter<HubEvent> for MeetingsHub {}
 impl MeetingsHub {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextField::plain("meetings-search", "Buscar en títulos, resúmenes y transcripciones…", cx).icon(IconName::Search).max_chars(200));
-        let sub = cx.subscribe(&search, |this, f, ev: &FieldEvent, cx| {
-            if matches!(ev, FieldEvent::Changed) {
+        let sub = cx.subscribe(&search, |this, f, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Changed => {
                 this.filter.query = f.read(cx).value().to_string();
                 this.limit = PAGE_SIZE;
                 this.rebuild();
                 cx.notify();
             }
+            FieldEvent::Escape => this.close_menu(cx),
+            _ => {}
         });
         Self {
             entries: Vec::new(),
@@ -168,7 +191,12 @@ impl MeetingsHub {
             live: None,
             engine_ready: false,
             clock: Clock::now(),
-            menu_open: None,
+            menu_kind: "",
+            menu_at: gpui::Point::default(),
+            menu: Presence::new(false),
+            menu_dismissed: None,
+            focus: cx.focus_handle(),
+            narrow: false,
             scroll: gpui::ScrollHandle::new(),
             epoch: 0,
             _sub: sub,
@@ -286,11 +314,46 @@ impl MeetingsHub {
             .child(Icon::new(icon).size(t.icon_xs).color(fg))
             .child(SharedString::from(label))
             .child(Icon::new(IconName::ChevronDown).size(t.icon_xs).color(t.text_faint))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.menu_open = if this.menu_open == Some(id) { None } else { Some(id) };
-                cx.notify();
+            // the hub tracks focus (Escape): a press on the pill must not pull it from the search field
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                if this.menu.is_open() && this.menu_kind == id {
+                    this.close_menu(cx);
+                } else if this.menu_dismissed.is_some_and(|(k, at)| k == id && at.elapsed() < std::time::Duration::from_millis(900)) {
+                    // the press that closed it was this pill's own
+                    this.menu_dismissed = None;
+                } else {
+                    // under the pill: the click is on it
+                    this.menu_kind = id;
+                    this.menu_at = ev.position() + gpui::point(px(-12.), px(16.));
+                    let hold = tokens(cx).motion_base;
+                    if this.menu.is_open() {
+                        this.menu.set(false, std::time::Duration::ZERO, cx);
+                    }
+                    this.menu.set(true, hold, cx);
+                    // Escape needs a focused element inside the hub; never take it from the search field.
+                    if !this.focus.contains_focused(window, cx) {
+                        this.focus.focus(window, cx);
+                    }
+                    cx.notify();
+                }
             }))
             .into_any_element()
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.is_open() {
+            let hold = tokens(cx).motion_base;
+            self.menu.set(false, hold, cx);
+        }
+    }
+
+    /// A press outside the menu or Escape.
+    fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.is_open() {
+            self.menu_dismissed = Some((self.menu_kind, std::time::Instant::now()));
+            self.close_menu(cx);
+        }
     }
 
     fn choices_menu(&self, kind: &'static str, items: Vec<String>, current: Option<String>, cx: &mut Context<Self>) -> AnyElement {
@@ -298,10 +361,6 @@ impl MeetingsHub {
         let none_label = if kind == "person" { "Cualquier persona" } else { "Cualquier etiqueta" };
         let mut col = div()
             .id(SharedString::from(format!("menu-{kind}")))
-            .absolute()
-            .top(px(36.))
-            .left_0()
-            .occlude()
             .min_w(px(190.))
             .max_h(px(260.))
             .overflow_y_scroll()
@@ -333,7 +392,7 @@ impl MeetingsHub {
                     } else {
                         this.filter.tag = value.clone();
                     }
-                    this.menu_open = None;
+                    this.close_menu(cx);
                     this.rebuild();
                     cx.notify();
                 }))
@@ -393,9 +452,24 @@ impl MeetingsHub {
                             .child(SharedString::from(format!("Grabando en este equipo · {} {}", l.bookmarks, if l.bookmarks == 1 { "marcador" } else { "marcadores" }))),
                     ),
             )
-            .child(crate::meetings_ui::level_bars(t, l.level, 26, Tone::Danger, px(22.)))
+            // at rest while paused: the engine's last level would otherwise stay lit
+            .child(crate::meetings_ui::level_bars(t, if l.paused { 0. } else { l.level }, 26, Tone::Danger, px(22.)))
             .child(Button::new("hub-open-live", "Abrir la reunión").outline().sm().icon(IconName::ArrowRight).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::OpenLive))))
             .into_any_element()
+    }
+
+    /// Whether an empty meeting is being recorded now, was cut short, or is an ordinary one. A meeting is
+    /// born with its start time and gets its duration when the recording ends, so a start without a
+    /// duration (and no audio) that is not the meeting in progress was interrupted.
+    fn state_of(&self, e: &Entry) -> RecState {
+        let m = &e.meeting;
+        if self.live.as_ref().is_some_and(|l| l.page_id == e.page_id) {
+            RecState::Recording
+        } else if m.started_at_ms.is_some() && m.duration_ms.is_none() && m.audio.is_none() && m.segments.is_empty() {
+            RecState::Interrupted
+        } else {
+            RecState::Done
+        }
     }
 
     fn meeting_row(&self, i: usize, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -440,7 +514,12 @@ impl MeetingsHub {
         } else if !m.transcription_enabled {
             col = col.child(div().text_size(t.text_sm).text_color(t.text_faint).child("Solo audio: sin transcripción."));
         } else if m.segments.is_empty() {
-            col = col.child(div().text_size(t.text_sm).text_color(t.text_faint).child("Todavía no hay transcripción."));
+            let (text, color) = match self.state_of(e) {
+                RecState::Recording => ("Grabándose ahora.", t.danger_text),
+                RecState::Interrupted => ("Grabación interrumpida: no llegó a guardarse.", t.warning),
+                RecState::Done => ("Todavía no hay transcripción.", t.text_faint),
+            };
+            col = col.child(div().text_size(t.text_sm).text_color(color).child(text));
         }
         // Search hits: up to three, each a minute link and the line with the words marked.
         for (k, h) in hits.iter().take(3).enumerate() {
@@ -476,7 +555,9 @@ impl MeetingsHub {
             col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("{} coincidencias más en la transcripción", hits.len() - 3))));
         }
 
-        let mut right = div().w(px(236.)).flex_none().flex().flex_col().items_end().gap(t.space_2);
+        // Wide: a column of its own on the right. Narrow: a line under the title, so the title keeps the width.
+        let narrow = self.narrow;
+        let mut right = if narrow { div().flex().flex_wrap().items_center().gap(t.space_3) } else { div().w(px(236.)).flex_none().flex().flex_col().items_end().gap(t.space_2) };
         if !fp.iter().all(|b| b.is_none()) {
             right = right.child(fingerprint_row(t, &fp, &colors, px(26.)));
         }
@@ -522,6 +603,7 @@ impl MeetingsHub {
                 .children(has_time.then(|| div().font_size_mono(t).child(SharedString::from(h))))
         })).children(m.duration_ms.map(|d| div().text_color(t.text_faint).child(SharedString::from(length_label(d)))));
 
+        let (col, right) = if narrow { (col.child(right), None) } else { (col, Some(right)) };
         let hover = t.surface_hover;
         div()
             .id(SharedString::from(format!("meeting-{i}")))
@@ -537,7 +619,7 @@ impl MeetingsHub {
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(HubEvent::Open { page_id: page_id.clone(), segment: None })))
             .child(left)
             .child(col)
-            .child(right)
+            .children(right)
             .into_any_element()
     }
 }
@@ -554,8 +636,9 @@ impl MonoSize for gpui::Div {
 }
 
 impl Render for MeetingsHub {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        self.narrow = window.viewport_size().width < NARROW_BELOW;
         let (n, total_ms) = totals(&self.entries);
         let subtitle = if !self.loaded {
             "Buscando reuniones…".to_string()
@@ -590,12 +673,18 @@ impl Render for MeetingsHub {
                 cx.notify();
             }))
             .child(div().w(px(1.)).h(px(18.)).bg(t.border))
-            .child(div().relative().child(self.menu_pill("person", f.person.clone().unwrap_or_else(|| "Persona".into()), IconName::Users, f.person.is_some(), cx)).children(
-                (self.menu_open == Some("person")).then(|| self.choices_menu("person", self.people(), f.person.clone(), cx)),
-            ))
-            .child(div().relative().child(self.menu_pill("tag", f.tag.clone().map(|g| format!("#{g}")).unwrap_or_else(|| "Etiqueta".into()), IconName::Hash, f.tag.is_some(), cx)).children(
-                (self.menu_open == Some("tag")).then(|| self.choices_menu("tag", self.tags(), f.tag.clone(), cx)),
-            ));
+            .child(self.menu_pill("person", f.person.clone().unwrap_or_else(|| "Persona".into()), IconName::Users, f.person.is_some(), cx))
+            .child(self.menu_pill("tag", f.tag.clone().map(|g| format!("#{g}")).unwrap_or_else(|| "Etiqueta".into()), IconName::Hash, f.tag.is_some(), cx));
+        // The open menu is a floating layer (above the rows, blocks the mouse behind it, closes on a
+        // press outside or Escape) with its own entrance and exit.
+        let menu_layer = if self.menu.mounted() {
+            let (items, current) = if self.menu_kind == "person" { (self.people(), f.person.clone()) } else { (self.tags(), f.tag.clone()) };
+            let content = self.choices_menu(self.menu_kind, items, current, cx);
+            let view = cx.entity();
+            folio_ui::overlays::floating_presence_passive(self.menu_at, content, &self.menu, move |_, cx| view.update(cx, |v, cx| v.dismiss_menu(cx)))
+        } else {
+            None
+        };
 
         let engine_ready = self.engine_ready;
         let header = div()
@@ -603,7 +692,8 @@ impl Render for MeetingsHub {
             .items_start()
             .justify_between()
             .gap(t.space_4)
-            .child(PageHeader::new("Reuniones").subtitle(subtitle))
+            // min_w_0: the subtitle wraps inside the space the button leaves instead of pushing it out
+            .child(div().flex_1().min_w_0().child(PageHeader::new("Reuniones").subtitle(subtitle)))
             .child(
                 div().flex_none().pt(t.space_2).child(
                     Button::new("meetings-new", "Nueva reunión").primary().icon(IconName::Plus).on_click(cx.listener(|_, _, _, cx| cx.emit(HubEvent::New))),
@@ -688,6 +778,13 @@ impl Render for MeetingsHub {
             .items_center()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" {
+                    this.dismiss_menu(cx);
+                }
+            }))
+            .children(menu_layer)
             .child(
                 div()
                     .w_full()

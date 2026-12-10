@@ -86,6 +86,7 @@ pub fn floating(
         content: content.into_any_element(),
         on_dismiss: Rc::new(on_dismiss),
         mode: LayerMode::Pop,
+        take_focus: true,
     }
     .into_any_element()
 }
@@ -103,10 +104,35 @@ pub fn floating_presence(
     if !presence.mounted() {
         return None;
     }
+    floating_layer(position, content, presence, on_dismiss, true)
+}
+
+/// [`floating_presence`] that does not take keyboard focus (a menu over a field that is being typed in).
+/// Escape then reaches the layer's owner through the focused element's path, not the layer: the owner
+/// handles it and calls the same dismiss.
+pub fn floating_presence_passive(
+    position: Point<Pixels>,
+    content: impl IntoElement,
+    presence: &Presence,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
+    floating_layer(position, content, presence, on_dismiss, false)
+}
+
+fn floating_layer(
+    position: Point<Pixels>,
+    content: impl IntoElement,
+    presence: &Presence,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    take_focus: bool,
+) -> Option<AnyElement> {
+    if !presence.mounted() {
+        return None;
+    }
     let epoch = presence.epoch();
     let mode = if presence.is_open() { LayerMode::Open(epoch) } else { LayerMode::Leaving(epoch) };
     Some(
-        FloatingLayer { position, content: content.into_any_element(), on_dismiss: Rc::new(on_dismiss), mode }
+        FloatingLayer { position, content: content.into_any_element(), on_dismiss: Rc::new(on_dismiss), mode, take_focus }
             .into_any_element(),
     )
 }
@@ -124,6 +150,8 @@ struct FloatingLayer {
     content: AnyElement,
     on_dismiss: DismissHandler,
     mode: LayerMode,
+    /// Focus the layer when it appears (Escape reaches it); false for a layer that leaves focus alone.
+    take_focus: bool,
 }
 
 impl RenderOnce for FloatingLayer {
@@ -131,19 +159,19 @@ impl RenderOnce for FloatingLayer {
         let t = tokens(cx).clone();
         let key = ((f32::from(self.position.x).to_bits() as u64) << 32) | f32::from(self.position.y).to_bits() as u64;
         // A focus handle owned by this layer so Escape reaches it; focused once, when created.
+        let take_focus = self.take_focus;
         let focus = window.use_keyed_state(ElementId::NamedInteger("floating-focus".into(), key), cx, |window, cx| {
             let handle = cx.focus_handle();
-            let later = handle.clone();
-            window.defer(cx, move |w, cx| later.focus(w, cx));
+            if take_focus {
+                let later = handle.clone();
+                window.defer(cx, move |w, cx| later.focus(w, cx));
+            }
             handle
         });
         let handle = focus.read(cx).clone();
         let leaving = matches!(self.mode, LayerMode::Leaving(_));
-        let wrapper = div()
-            .track_focus(&handle)
-            .key_context("FloatingLayer")
-            .occlude()
-            .child(self.content);
+        let wrapper = div().key_context("FloatingLayer").occlude().child(self.content);
+        let wrapper = if take_focus { wrapper.track_focus(&handle) } else { wrapper };
         let wrapper = if leaving {
             wrapper
         } else {

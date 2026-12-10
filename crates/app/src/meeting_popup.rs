@@ -24,7 +24,9 @@ use crate::meeting_live::{Live, Phase};
 use crate::meeting_page::LiveCmd;
 use crate::meetings_ui::{level_bars, speaker_chip, speaker_colors};
 
-const W_OPEN: f32 = 320.;
+// wide enough for "Reanudar", "Marcador" and "Detener" with their icons side by side (the paused
+// label is the longest) and a little to spare
+const W_OPEN: f32 = 352.;
 const H_OPEN: f32 = 208.;
 const W_PILL: f32 = 236.;
 const H_PILL: f32 = 40.;
@@ -34,9 +36,31 @@ pub struct PopupView {
     live: Option<Live>,
     collapsed: bool,
     main: AnyWindowHandle,
+    /// "Marcador" was just pressed: the state line says so for a moment (bumped per press, so the entrance replays).
+    flash: Option<usize>,
+    flash_epoch: usize,
 }
 
 impl PopupView {
+    /// Confirm a bookmark in the window itself: the popup has no other sign that it was taken.
+    fn flash_bookmark(&mut self, cx: &mut Context<Self>) {
+        self.flash_epoch += 1;
+        let epoch = self.flash_epoch;
+        self.flash = Some(epoch);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1800)).await;
+            this.update(cx, |v, cx| {
+                if v.flash == Some(epoch) {
+                    v.flash = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub fn set_live(&mut self, live: Option<Live>, cx: &mut Context<Self>) {
         self.live = live;
         cx.notify();
@@ -141,7 +165,19 @@ impl Render for PopupView {
             .gap(t.space_3)
             .window_control_area(WindowControlArea::Drag)
             .child(div().font_family(t.mono.clone()).text_size(t.text_h2).line_height(t.text_h2).text_color(t.text_strong).child(SharedString::from(clock(l.elapsed_ms))))
-            .child(div().flex_1().min_w_0().truncate().pb(px(2.)).text_size(t.text_xs).text_color(if paused { t.warning } else { t.text_muted }).child(state))
+            .child(match self.flash {
+                // the confirmation of "Marcador": slides in, then the state line returns
+                Some(epoch) => folio_ui::motion::slide_in(
+                    div().flex_1().min_w_0().flex().items_center().gap(t.space_1).pb(px(2.)).text_size(t.text_xs).text_color(t.success).child(Icon::new(IconName::Check).size(t.icon_xs).color(t.success)).child(div().truncate().child("Marcador añadido")),
+                    folio_ui::motion::replay_id("pop-flash", epoch),
+                    &t,
+                    folio_ui::motion::Edge::Bottom,
+                    t.space_1,
+                    t.motion_base,
+                )
+                .into_any_element(),
+                None => div().flex_1().min_w_0().truncate().pb(px(2.)).text_size(t.text_xs).text_color(if paused { t.warning } else { t.text_muted }).child(state).into_any_element(),
+            })
             .child(level_bars(&t, level, 20, tone, px(22.)));
         let line = div()
             .w_full()
@@ -184,7 +220,10 @@ impl Render for PopupView {
                     .disabled(processing)
                     .on_click(cx.listener(move |this, _, _, cx| this.cmd(if paused { LiveCmd::Resume } else { LiveCmd::Pause }, cx))),
             )
-            .child(Button::new("pop-mark", "Marcador").outline().sm().icon(IconName::Pin).disabled(processing).on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Bookmark(BookmarkType::Important), cx))))
+            .child(Button::new("pop-mark", "Marcador").outline().sm().icon(IconName::Pin).disabled(processing).on_click(cx.listener(|this, _, _, cx| {
+                this.cmd(LiveCmd::Bookmark(BookmarkType::Important), cx);
+                this.flash_bookmark(cx);
+            })))
             .child(div().flex_1())
             .child(Button::new("pop-stop", "Detener").danger().sm().icon(IconName::Square).disabled(processing).on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Stop, cx))));
         shell.id("popup-open").flex_col().px(t.space_3).pt(t.space_2).pb(t.space_3).gap(t.space_2_5).child(header).child(timer).child(line).child(actions).into_any_element()
@@ -234,6 +273,6 @@ pub fn open(app: gpui::WeakEntity<FolioApp>, main: AnyWindowHandle, live: Option
     };
     cx.open_window(opts, move |window, cx| -> Entity<PopupView> {
         round_corners(window);
-        cx.new(|_| PopupView { app, live, collapsed, main })
+        cx.new(|_| PopupView { app, live, collapsed, main, flash: None, flash_epoch: 0 })
     })
 }

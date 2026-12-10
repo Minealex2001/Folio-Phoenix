@@ -370,6 +370,7 @@ impl FolioApp {
             HomeEvent::AddTask(task) => self.quick_add_task(task.clone(), cx),
             HomeEvent::Refresh => self.refresh_screens(Duration::ZERO, cx),
             HomeEvent::ShowTasks => self.show_main(MainView::Tasks, cx),
+            HomeEvent::ShowMeetings => self.show_meetings(cx),
         }
     }
 
