@@ -29,6 +29,8 @@ pub enum SlashAction {
     Table,
     /// Rich task block (title, date, priority, status).
     Task,
+    /// Kanban board block.
+    Board,
     Bookmark,
     File,
     Audio,
@@ -66,6 +68,7 @@ pub const ITEMS: &[SlashItem] = &[
     SlashItem { action: SlashAction::Code, label: "Código", hint: "Bloque de código", keywords: "code codigo snippet", icon: IconName::Code },
     SlashItem { action: SlashAction::Table, label: "Tabla", hint: "Tabla editable", keywords: "table tabla grid", icon: IconName::Table },
     SlashItem { action: SlashAction::Task, label: "Tarea con fecha", hint: "Tarea con fecha, prioridad y estado", keywords: "task tarea fecha date priority prioridad estado due vence", icon: IconName::ListChecks },
+    SlashItem { action: SlashAction::Board, label: "Tablero", hint: "Tablero Kanban con las tareas de la página", keywords: "kanban board tablero columnas tareas trello", icon: IconName::LayoutGrid },
     SlashItem { action: SlashAction::Bookmark, label: "Marcador", hint: "Tarjeta con un enlace", keywords: "bookmark marcador enlace link url web", icon: IconName::Link },
     SlashItem { action: SlashAction::File, label: "Archivo", hint: "Adjunta un archivo (PDF, documento...)", keywords: "file archivo adjunto attachment pdf documento", icon: IconName::Paperclip },
     SlashItem { action: SlashAction::Audio, label: "Audio", hint: "Adjunta un archivo de audio", keywords: "audio sonido musica mp3 wav", icon: IconName::Music },
@@ -184,8 +187,9 @@ mod tests {
         let none = HashMap::new();
         let labels = |q: &str| filter(q, &none).iter().map(|i| i.label).collect::<Vec<_>>();
         assert_eq!(labels("").len(), ITEMS.len());
-        assert_eq!(labels("tabla"), vec!["Tabla"]);
-        assert_eq!(labels("table"), vec!["Tabla"]);
+        assert_eq!(labels("tabla")[0], "Tabla");
+        assert!(labels("table").contains(&"Tabla"));
+        assert_eq!(labels("kanban"), vec!["Tablero"]);
         assert!(labels("titulo").starts_with(&["Título 1", "Título 2", "Título 3"]));
         assert_eq!(labels("TÍTULO 2"), vec!["Título 2"]);
         assert!(labels("img").is_empty() || labels("img").contains(&"Imagen"));

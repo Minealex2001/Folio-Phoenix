@@ -20,6 +20,7 @@ use gpui::{
 use crate::capture::{CaptureEvent, CaptureField, NewTask};
 use crate::clock::{Clock, due_label};
 use crate::editor::{EditorEvent, Nav, TextEditor};
+use crate::kanban_board::{BoardData, BoardEvent, BoardView, Host};
 
 actions!(folio_tasks, [TasksUp, TasksDown, TasksToggle, TasksOpen]);
 
@@ -224,6 +225,17 @@ pub enum TasksEvent {
     Open { page_id: String, block_id: String },
     /// A line typed in the quick-capture field: add it to the Inbox.
     AddTask(NewTask),
+    /// The board changed a task block (`item` as it was; the app writes the edits).
+    Edit { item: TaskItem, edits: Vec<crate::task_block::Edit> },
+    /// New settings of the board (its config JSON), to be remembered per notebook.
+    BoardConfig(String),
+}
+
+/// List or board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    List,
+    Board,
 }
 
 pub struct TasksView {
@@ -243,6 +255,13 @@ pub struct TasksView {
     _capture_sub: Option<Subscription>,
     /// Tasks that just stopped passing the filter and are fading out.
     leaving: Vec<(String, Instant)>,
+    mode: Mode,
+    /// Bumped by every switch of mode (restarts the fade).
+    mode_epoch: usize,
+    /// The board's settings (`kanban` config JSON; also holds `view`).
+    board_cfg: String,
+    board: Option<Entity<BoardView>>,
+    _board_sub: Option<Subscription>,
 }
 
 impl EventEmitter<TasksEvent> for TasksView {}
@@ -266,6 +285,11 @@ impl TasksView {
             capture: None,
             _capture_sub: None,
             leaving: Vec::new(),
+            mode: Mode::List,
+            mode_epoch: 0,
+            board_cfg: String::new(),
+            board: None,
+            _board_sub: None,
         }
     }
 
@@ -284,6 +308,7 @@ impl TasksView {
         self.loaded = true;
         self.clock = clock;
         self.rebuild();
+        self.sync_board(cx);
         cx.notify();
     }
 
@@ -630,6 +655,16 @@ impl Render for TasksView {
             .into_any_element()
         };
 
+        let board_mode = self.mode == Mode::Board;
+        if board_mode {
+            self.ensure_board(window, cx);
+        }
+        let modes = div()
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .child(self.pill("m-list", "Lista", !board_mode, cx, |v, cx| v.set_mode(Mode::List, cx)))
+            .child(self.pill("m-board", "Tablero", board_mode, cx, |v, cx| v.set_mode(Mode::Board, cx)));
         let list = div()
             .id("tasks-list-wrap")
             .key_context(TASKS_CONTEXT)
@@ -650,6 +685,11 @@ impl Render for TasksView {
             .min_h_0()
             .w_full()
             .child(body);
+        let main: AnyElement = match (&self.board, board_mode) {
+            (Some(b), true) if self.loaded => div().flex_1().min_h_0().w_full().child(b.clone()).into_any_element(),
+            _ => div().flex().flex_col().gap(t.space_3).flex_1().min_h_0().w_full().child(search).child(chips).child(options).child(list).into_any_element(),
+        };
+        let main = folio_ui::motion::fade_in(div().flex().flex_col().flex_1().min_h_0().w_full().child(main), folio_ui::motion::replay_id("tasks-mode", self.mode_epoch), &t);
 
         div()
             .size_full()
@@ -659,7 +699,7 @@ impl Render for TasksView {
             .child(
                 div()
                     .w_full()
-                    .max_w(t.content_max_width + t.space_10 * 2.)
+                    .max_w(if board_mode { px(1500.) } else { t.content_max_width + t.space_10 * 2. })
                     .h_full()
                     .flex()
                     .flex_col()
@@ -669,12 +709,124 @@ impl Render for TasksView {
                     .pb(t.space_4)
                     .child(PageHeader::new("Tareas").subtitle(subtitle))
                     .children(self.capture.clone())
-                    .child(search)
-                    .child(chips)
-                    .child(options)
-                    .child(div().h(px(0.)))
-                    .child(list),
+                    .child(modes)
+                    .child(main),
             )
+    }
+}
+
+// ------------------------------------------------------------------ the board
+
+impl TasksView {
+    /// The board's settings as saved in the notebook (also says whether it was left open).
+    pub fn set_board_config(&mut self, raw: Option<String>, cx: &mut Context<Self>) {
+        let raw = raw.unwrap_or_default();
+        if raw == self.board_cfg {
+            return;
+        }
+        let was = self.mode;
+        self.board_cfg = raw;
+        // The saved choice only counts before the user has switched in this session.
+        if self.mode_epoch == 0 {
+            let board = serde_json::from_str::<serde_json::Value>(&self.board_cfg).ok().and_then(|v| v.get("view").and_then(|s| s.as_str().map(str::to_owned)));
+            self.mode = if board.as_deref() == Some("board") { Mode::Board } else { Mode::List };
+        }
+        if was != self.mode {
+            cx.notify();
+        }
+        self.sync_board(cx);
+    }
+
+    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        self.mode_epoch += 1;
+        let mut v = serde_json::from_str::<serde_json::Value>(&self.board_cfg).ok().filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+        let obj = v.as_object_mut().expect("object");
+        if mode == Mode::Board {
+            obj.insert("view".into(), "board".into());
+        } else {
+            obj.shift_remove("view");
+        }
+        self.board_cfg = serde_json::to_string(&v).unwrap_or_default();
+        cx.emit(TasksEvent::BoardConfig(self.board_cfg.clone()));
+        cx.notify();
+    }
+
+    /// Only `task` blocks are cards (a to-do has no status, date or priority to move).
+    fn board_data(&self) -> BoardData {
+        let cards = self
+            .items
+            .iter()
+            .filter(|t| t.kind == folio_store::TaskKind::Task)
+            .filter_map(|t| {
+                let data = crate::task_block::parse(t.raw.as_deref()?)?;
+                Some(crate::kanban::Card { key: t.block_id.clone(), data, page: Some((t.page_id.clone(), t.page_title.clone())) })
+            })
+            .collect();
+        BoardData { config: crate::kanban::parse_config(&self.board_cfg), cards, clock: self.clock, title: "Tablero".into(), subtitle: None }
+    }
+
+    fn sync_board(&mut self, cx: &mut Context<Self>) {
+        if self.board.is_some() {
+            let data = self.board_data();
+            if let Some(b) = &self.board {
+                b.update(cx, |b, cx| b.set_data(data, cx));
+            }
+        }
+    }
+
+    fn ensure_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.board.is_some() {
+            return;
+        }
+        let data = self.board_data();
+        let board = cx.new(|cx| {
+            let mut b = BoardView::new(Host::Hub, data, cx);
+            b.set_full(true, cx);
+            b
+        });
+        self._board_sub = Some(cx.subscribe_in(&board, window, |this, _, ev: &BoardEvent, _, cx| this.on_board_event(ev, cx)));
+        self.board = Some(board);
+    }
+
+    fn on_board_event(&mut self, ev: &BoardEvent, cx: &mut Context<Self>) {
+        match ev {
+            BoardEvent::Config(e) => {
+                if let Some(new) = crate::kanban::edit_config(&self.board_cfg, e) {
+                    self.board_cfg = new.clone();
+                    cx.emit(TasksEvent::BoardConfig(new));
+                    self.sync_board(cx);
+                }
+            }
+            BoardEvent::Edit { key, edits } => self.edit_item(key, edits, cx),
+            // Order inside a lane is the order of the notebook: only what the drop writes counts.
+            BoardEvent::Drop(plan) => self.edit_item(&plan.key, &plan.edits, cx),
+            BoardEvent::OpenPage { key } => self.open(key, cx),
+            _ => {}
+        }
+    }
+
+    /// Change a task right away (so the board answers at once) and ask the app to write it.
+    fn edit_item(&mut self, key: &str, edits: &[crate::task_block::Edit], cx: &mut Context<Self>) {
+        let Some(item) = self.items.iter_mut().find(|t| t.block_id == key) else { return };
+        let Some(raw) = item.raw.as_deref() else { return };
+        let Some(new) = crate::kanban_view::apply_edits(raw, edits) else { return };
+        let Some(data) = crate::task_block::parse(&new) else { return };
+        let before = item.clone();
+        item.done = data.done();
+        item.due = data.due_date();
+        item.priority = data.priority;
+        item.tags = data.tags.clone();
+        item.assignee = data.assignee.clone();
+        item.text = data.title.clone();
+        item.raw = Some(new);
+        self.rebuild();
+        self.sync_board(cx);
+        cx.emit(TasksEvent::Edit { item: before, edits: edits.to_vec() });
+        cx.notify();
     }
 }
 

@@ -49,7 +49,7 @@ pub fn kind_label(name: &str) -> &str {
 
 /// Kinds drawn by this module (everything else gets the placeholder).
 fn is_card(name: &str) -> bool {
-    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task")
+    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban")
 }
 
 /// Height model shape of a `Kind::Other` block (`gap2`: the vertical block gap, twice).
@@ -61,6 +61,7 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
     let line = m.small_size * 1.5;
     match name {
         "task" => crate::task_view::shape(b, m, gap2),
+        "kanban" => Shape::Fixed(gap2 + 8. + crate::kanban_board::BLOCK_H),
         "bookmark" => {
             let bm = crate::bookmark::read(b);
             Shape::Fixed(gap2 + 8. + BOOKMARK_H + if bm.description.is_some() { BOOKMARK_DESC } else { 0. })
@@ -84,6 +85,11 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
     }
     let ui = rc.kinds.as_ref();
     match name {
+        "kanban" => match ui.and_then(|u| u.board.clone().map(|b| (b, u.board_full))) {
+            Some((_, true)) => div().w_full().h(px(crate::kanban_board::BLOCK_H)).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
+            Some((b, false)) => div().w_full().child(b).into_any_element(),
+            None => placeholder(name, theme),
+        },
         "bookmark" => bookmark(block, rc, theme, ui),
         "file" | "audio" | "video" => file_card(name, block, rc, theme, ui),
         "embed" | "spotify" => embed_card(name, block, rc, theme),
@@ -594,7 +600,8 @@ mod tests {
     fn every_kind_has_a_spanish_name_and_a_fixed_or_code_shape() {
         for n in ["mermaid", "kanban", "canvas", "database", "meeting_note", "drive", "column_list", "template_button"] {
             assert_ne!(kind_label(n), n, "{n} has no Spanish name");
-            assert!(!is_card(n));
+            // The board is drawn by `kanban_board.rs`.
+            assert_eq!(is_card(n), n == "kanban");
         }
         let m = metrics();
         let mut b = DocBlock::new_text(0, "b".into(), Kind::Other("bookmark".into()), 0, "t".into());

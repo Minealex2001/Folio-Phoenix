@@ -226,7 +226,10 @@ impl FolioApp {
             self.screens.home.update(cx, |v, cx| v.set_data(h, o.open_tasks, clock, cx));
         }
         if let Some(t) = o.tasks {
-            self.screens.tasks.update(cx, |v, cx| v.set_items(t, clock, cx));
+            self.screens.tasks.update(cx, |v, cx| {
+                v.set_board_config(o.tasks_board, cx);
+                v.set_items(t, clock, cx)
+            });
         }
         if changed {
             cx.notify();
@@ -279,6 +282,8 @@ impl FolioApp {
     fn on_tasks_event(&mut self, ev: &TasksEvent, cx: &mut Context<Self>) {
         match ev {
             TasksEvent::Toggle(item) => self.toggle_task(item, cx),
+            TasksEvent::Edit { item, edits } => self.edit_task_item(item, edits, cx),
+            TasksEvent::BoardConfig(raw) => self.save_tasks_board(raw.clone(), cx),
             TasksEvent::Open { page_id, block_id } => self.go_to(page_id, Dest::Current, Some(block_id.clone()), false, cx),
             TasksEvent::AddTask(task) => self.quick_add_task(task.clone(), cx),
         }
@@ -297,7 +302,31 @@ impl FolioApp {
                 BlockOp::Text { id: item.block_id.clone(), text }
             }
         };
-        writer.send_ops(&item.page_id, vec![op]);
+        self.send_task_op(writer, &item.page_id, op, cx);
+    }
+
+    /// The Tasks board changed `edits` of a task block (a drop, a quick complete, the sheet).
+    fn edit_task_item(&mut self, item: &TaskItem, edits: &[crate::task_block::Edit], cx: &mut Context<Self>) {
+        let Some(writer) = self.writer.clone() else { return };
+        let Some(text) = item.raw.as_deref().and_then(|r| crate::kanban_view::apply_edits(r, edits)) else { return };
+        self.send_task_op(writer, &item.page_id, BlockOp::Text { id: item.block_id.clone(), text }, cx);
+    }
+
+    /// The Tasks board's settings, remembered per notebook (off the UI thread).
+    fn save_tasks_board(&mut self, raw: String, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        cx.background_spawn(async move {
+            let _ = (|| -> anyhow::Result<()> {
+                let mut s = open_reader(&db)?;
+                s.kv_set(overview::TASKS_BOARD_KEY, raw.as_bytes())?;
+                Ok(())
+            })();
+        })
+        .detach();
+    }
+
+    fn send_task_op(&mut self, writer: crate::writer::WriterHandle, page_id: &str, op: BlockOp, cx: &mut Context<Self>) {
+        writer.send_ops(page_id, vec![op]);
         self.screens.local_gen += 1;
         let rx = writer.flush_async();
         self.screens.refresh = Some(cx.spawn(async move |this, cx| {

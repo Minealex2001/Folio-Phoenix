@@ -67,6 +67,8 @@ pub struct TaskData {
     pub reminder: bool,
     pub blocked: bool,
     pub subtasks: Vec<Subtask>,
+    /// `columnId`: the Kanban column the card sits in (see `kanban.rs`).
+    pub column: Option<String>,
 }
 
 impl TaskData {
@@ -154,6 +156,7 @@ pub fn parse(raw: &str) -> Option<TaskData> {
         reminder: m.get("reminderEnabled").and_then(Value::as_bool) == Some(true),
         blocked: m.get("blocked").and_then(Value::as_bool) == Some(true),
         subtasks,
+        column: str_of(&m, "columnId").map(str::trim).filter(|c| !c.is_empty()).map(str::to_string),
     })
 }
 
@@ -168,16 +171,35 @@ pub enum Edit {
     Due(Option<String>),
     /// Flip subtask `n`.
     Subtask(usize),
+    /// Put the task in Kanban column `id` (`columnId`); `status` is written too when given
+    /// (the three default columns carry their status, custom ones leave it alone).
+    Column { id: String, status: Option<Status> },
+    /// `None` removes the assignee.
+    Assignee(Option<String>),
+    TagAdd(String),
+    TagRemove(String),
+    Blocked(bool),
+    Reminder(bool),
+    /// `daily`, `weekly`, `monthly`, `yearly`; `None` removes it (a stored `recurringRule` is kept).
+    Recurrence(Option<&'static str>),
 }
 
-/// Default Kanban columns follow the status (the old board's `withKanbanColumn`); custom
-/// columns are left alone.
-fn column_for(status: Status) -> &'static str {
-    match status {
-        Status::Todo => "col_todo",
-        Status::InProgress => "col_doing",
-        Status::Done => "col_done",
-    }
+/// The default Kanban columns, in either spelling (`todo` as the old app writes them, `col_todo`
+/// as its other code paths and the stress vault do): `(status, plain id, prefixed id)`.
+const DEFAULT_COLUMNS: [(Status, &str, &str); 3] =
+    [(Status::Todo, "todo", "col_todo"), (Status::InProgress, "in_progress", "col_doing"), (Status::Done, "done", "col_done")];
+
+/// The status a default column id stands for (`None` for a custom column).
+pub fn column_status(id: &str) -> Option<Status> {
+    DEFAULT_COLUMNS.iter().find(|(_, a, b)| *a == id || *b == id).map(|(s, _, _)| *s)
+}
+
+/// A default Kanban column follows the status; custom columns are left alone. The spelling of
+/// the stored id is kept.
+fn column_for(current: &str, status: Status) -> Option<&'static str> {
+    column_status(current)?;
+    let prefixed = DEFAULT_COLUMNS.iter().any(|(_, _, b)| *b == current);
+    DEFAULT_COLUMNS.iter().find(|(s, _, _)| *s == status).map(|(_, a, b)| if prefixed { *b } else { *a })
 }
 
 /// The task text with `edit` applied, or `None` when the text is not a task object.
@@ -195,8 +217,8 @@ pub fn apply(raw: &str, edit: &Edit) -> Option<String> {
         }
         Edit::Status(s) => {
             m.insert("status".into(), Value::from(s.stored()));
-            if matches!(str_of(&m, "columnId"), Some("col_todo" | "col_doing" | "col_done")) {
-                m.insert("columnId".into(), Value::from(column_for(*s)));
+            if let Some(col) = str_of(&m, "columnId").and_then(|c| column_for(c, *s)) {
+                m.insert("columnId".into(), Value::from(col));
             }
         }
         Edit::Priority(p) => match p {
@@ -226,6 +248,54 @@ pub fn apply(raw: &str, edit: &Edit) -> Option<String> {
             };
             s.insert("status".into(), Value::from(if done { "todo" } else { "done" }));
         }
+        Edit::Column { id, status } => {
+            m.insert("columnId".into(), Value::from(id.as_str()));
+            if let Some(s) = status {
+                m.insert("status".into(), Value::from(s.stored()));
+            }
+        }
+        Edit::Assignee(a) => match a {
+            Some(a) => {
+                m.insert("assignee".into(), Value::from(a.as_str()));
+            }
+            None => {
+                m.shift_remove("assignee");
+            }
+        },
+        Edit::TagAdd(tag) => {
+            let tags = m.entry("tags").or_insert_with(|| Value::Array(Vec::new()));
+            let arr = tags.as_array_mut()?;
+            if !arr.iter().any(|t| t.as_str().map(str::trim) == Some(tag.as_str())) {
+                arr.push(Value::from(tag.as_str()));
+            }
+        }
+        Edit::TagRemove(tag) => {
+            if let Some(arr) = m.get_mut("tags").and_then(Value::as_array_mut) {
+                arr.retain(|t| t.as_str().map(str::trim) != Some(tag.as_str()));
+            }
+        }
+        Edit::Blocked(on) => {
+            if *on {
+                m.insert("blocked".into(), Value::Bool(true));
+            } else {
+                m.shift_remove("blocked");
+            }
+        }
+        Edit::Reminder(on) => {
+            if *on {
+                m.insert("reminderEnabled".into(), Value::Bool(true));
+            } else {
+                m.shift_remove("reminderEnabled");
+            }
+        }
+        Edit::Recurrence(r) => match r {
+            Some(r) => {
+                m.insert("recurrence".into(), Value::from(*r));
+            }
+            None => {
+                m.shift_remove("recurrence");
+            }
+        },
     }
     serde_json::to_string(&Value::Object(m)).ok()
 }
@@ -349,6 +419,9 @@ mod tests {
         let out = apply(RAW, &Edit::Status(Status::Done)).unwrap();
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!((v["status"].as_str(), v["columnId"].as_str()), (Some("done"), Some("col_done")));
+        // The old app's own spelling of the default columns is kept too.
+        let plain = apply(r#"{"title":"x","status":"todo","columnId":"todo"}"#, &Edit::Status(Status::InProgress)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&plain).unwrap()["columnId"], "in_progress");
         let custom = apply(r#"{"title":"x","status":"todo","columnId":"mine"}"#, &Edit::Status(Status::Done)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&custom).unwrap()["columnId"], "mine");
         // Same result as the Tasks screen's own rewrite for the two plain states.

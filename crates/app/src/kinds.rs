@@ -44,11 +44,19 @@ pub struct KindsState {
     /// Attached file information by the block's `url`.
     pub files: RefCell<HashMap<String, FileState>>,
     pub pending: RefCell<Vec<(String, Source)>>,
+    /// Kanban blocks: the board of each (by block uid) and what listens to it.
+    pub boards: HashMap<u64, (gpui::Entity<crate::kanban_board::BoardView>, gpui::Subscription)>,
+    pub boards_dirty: bool,
+    /// The board shown full screen (block uid, where the block was relative to the page area).
+    pub full: Option<(u64, gpui::Bounds<gpui::Pixels>)>,
+    pub full_presence: folio_ui::motion::Presence,
+    /// The page area (window coordinates), captured while a board exists.
+    pub page_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
 }
 
 impl KindsState {
     pub fn new() -> Self {
-        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()) }
+        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default() }
     }
 }
 
@@ -61,11 +69,14 @@ pub struct KindUi {
     pub crumbs: Vec<(String, gpui::SharedString)>,
     /// Table of contents blocks: level 1-3, block id and text of every heading.
     pub toc: Vec<(u8, String, String)>,
+    pub board: Option<gpui::Entity<crate::kanban_board::BoardView>>,
+    /// The board is shown full screen: the row keeps its place with an empty frame.
+    pub board_full: bool,
 }
 
 /// Does this block use [`KindUi`]?
 fn needs_ui(name: &str) -> bool {
-    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc")
+    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban")
 }
 
 /// The data row `block` needs, asking for what is missing to be loaded (see `start_kind_loads`).
@@ -76,6 +87,11 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
     }
     let mut ui = KindUi::default();
     match &**name {
+        "kanban" => {
+            ui.board = page.ext.k.boards.get(&block.uid).map(|(e, _)| e.clone());
+            ui.board_full = page.ext.k.full.as_ref().is_some_and(|f| f.0 == block.uid);
+            return Some(ui);
+        }
         "breadcrumb" => {
             ui.crumbs = page.crumbs.clone();
             return Some(ui);
@@ -384,6 +400,7 @@ impl PageView {
     /// `/query` was typed in, `rest` its text without the query.
     pub(crate) fn slash_kind_spec(action: SlashAction) -> Option<KindSpec> {
         Some(match action {
+            SlashAction::Board => KindSpec { name: "kanban", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Task => KindSpec { name: "task", text: String::new(), extra: Vec::new(), pick: false, edit_title: true },
             SlashAction::Bookmark => KindSpec { name: "bookmark", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::File => KindSpec { name: "file", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
@@ -871,7 +888,7 @@ mod tests {
 
     #[test]
     fn slash_specs_cover_the_new_entries() {
-        for a in [SlashAction::Task, SlashAction::Bookmark, SlashAction::File, SlashAction::Audio, SlashAction::Video, SlashAction::Embed] {
+        for a in [SlashAction::Task, SlashAction::Board, SlashAction::Bookmark, SlashAction::File, SlashAction::Audio, SlashAction::Video, SlashAction::Embed] {
             assert!(PageView::slash_kind_spec(a).is_some(), "{a:?}");
         }
         assert!(PageView::slash_kind_spec(SlashAction::Table).is_none());

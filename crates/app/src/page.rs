@@ -454,6 +454,7 @@ impl PageView {
 
     pub(crate) fn content_changed(&mut self, cx: &mut Context<Self>) {
         self.stats_dirty = true;
+        self.ext.k.boards_dirty = true;
         self.last_change = Instant::now();
         self.send_changes();
         cx.emit(PageEvent::Changed);
@@ -1720,6 +1721,7 @@ impl PageView {
             footer.into_any_element()
         };
         // Centered content column.
+        let wide = row >= HEADER_ROWS && self.visible.get(row - HEADER_ROWS).is_some_and(|&i| crate::kanban_view::is_board(&self.doc.blocks[i]));
         div()
             .w_full()
             .flex()
@@ -1727,7 +1729,8 @@ impl PageView {
             .child(
                 div()
                     .w_full()
-                    .max_w(theme.content_max_width + theme.content_pad_x * 2.)
+                    // A board is wider than the text column.
+                    .max_w(if wide { px(1180.) + theme.content_pad_x * 2. } else { theme.content_max_width + theme.content_pad_x * 2. })
                     .when(row < HEADER_ROWS || self.visible.get(row - HEADER_ROWS).is_none(), |d| d.px(theme.content_pad_x))
                     .child(inner),
             )
@@ -1907,6 +1910,9 @@ impl Render for PageView {
             });
         }
 
+        if (self.rows_dirty || self.ext.k.boards_dirty) && matches!(self.state, PageState::Ready) {
+            self.refresh_boards(window, cx);
+        }
         if self.rows_dirty {
             let m = cx.global::<Theme>().metrics();
             self.rebuild_rows(m);
@@ -2037,6 +2043,7 @@ impl Render for PageView {
                     .children(self.render_drag_layer(cx))
                     .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
+                    .children(self.render_board_full(cx))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(

@@ -12,6 +12,9 @@ use folio_store::{Activity, RecentPage, Store, TaskFilter, TaskItem};
 use crate::clock::Clock;
 use crate::opener::open_reader;
 
+/// Key of the notebook's kv area holding the Tasks screen's board settings.
+pub const TASKS_BOARD_KEY: &str = "ui.tasks_board";
+
 /// Notes shown in "Notas recientes".
 pub const RECENT_NOTES: usize = 6;
 /// Lines of "Actividad reciente".
@@ -71,6 +74,8 @@ pub struct Overview {
     pub open_tasks: i64,
     pub home: Option<HomeData>,
     pub tasks: Option<Vec<TaskItem>>,
+    /// The Tasks screen's board settings (`kanban` config JSON), when it was asked for.
+    pub tasks_board: Option<String>,
 }
 
 /// Run the queries on `db`.
@@ -118,6 +123,7 @@ pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
     }
     if req.tasks {
         out.tasks = Some(s.tasks(TaskFilter::All, &today, None)?);
+        out.tasks_board = s.kv_get(TASKS_BOARD_KEY)?.and_then(|b| String::from_utf8(b).ok());
     }
     Ok(out)
 }
