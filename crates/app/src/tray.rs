@@ -438,6 +438,9 @@ mod win {
 #[cfg(windows)]
 pub use win::{ask, create, hide_window, is_minimized, is_visible, notify, remove, set_state, show_window};
 
+/// Whether this system has the tray icon (and so «close to tray» can hide the window safely).
+pub const SUPPORTED: bool = cfg!(windows);
+
 #[cfg(not(windows))]
 mod other {
     use super::*;

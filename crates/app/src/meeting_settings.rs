@@ -105,7 +105,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     );
     models = models.row(
         SettingsRow::new(if installed { "Motor de audio" } else { "Motor de audio no instalado" })
-            .description(status.hardware.clone().unwrap_or_else(|| "No se encuentra folio-meeting-worker.exe junto a Folio, así que no se puede grabar ni descargar modelos.".into())),
+            .description(status.hardware.clone().unwrap_or_else(|| format!("No se encuentra {} junto a Folio, así que no se puede grabar ni descargar modelos.", crate::engine_worker::EXE))),
     );
     if installed && !crate::engine::fake_enabled() {
         // the real models: size, state, download / pause / delete, and the one in use

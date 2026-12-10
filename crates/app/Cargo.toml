@@ -41,6 +41,14 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# GPUI's Linux backend comes without a display server unless the app asks for one.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
+
+# Local time zone offset (localtime_r) on macOS and Linux (already in the tree).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3"
 

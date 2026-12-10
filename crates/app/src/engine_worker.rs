@@ -29,7 +29,7 @@ use crate::engine::{EngineChoice, EngineError, EngineEvent, EngineStatus, Meetin
 use crate::meeting::{BookmarkType, Segment};
 use crate::meeting_models::{self, ModelState};
 
-pub const EXE: &str = "folio-meeting-worker.exe";
+pub const EXE: &str = if cfg!(windows) { "folio-meeting-worker.exe" } else { "folio-meeting-worker" };
 
 /// The worker next to Folio's executable (`FOLIO_MEETING_WORKER` overrides it), if it is there.
 pub fn worker_exe() -> Option<PathBuf> {

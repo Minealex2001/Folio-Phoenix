@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [master, "ci/**"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "crates/ui/mockup/**"
+      - "capturas/**"
+      - "tools/ui-test/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check
+        run: cargo check --workspace --all-targets

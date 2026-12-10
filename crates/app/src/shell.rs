@@ -115,7 +115,7 @@ pub fn should_close(cx: &mut App) -> bool {
         return true;
     }
     let (hwnd, prefs) = (s.hwnd, cx.global::<PrefsGlobal>().0.clone());
-    if prefs.close_to_tray {
+    if prefs.close_to_tray && tray::SUPPORTED {
         tray::hide_window(hwnd);
         if !prefs.tray_notice_shown {
             tray::notify("Folio sigue en la bandeja", "Cerrar la ventana no cierra Folio. Para salir del todo, usa «Salir de Folio» en el menú de este icono.");
