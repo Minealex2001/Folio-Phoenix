@@ -122,6 +122,19 @@ Decidido por el dueño (2026-12-10):
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 
+## Distribución (decidido por el dueño el 2026-12-10)
+
+- Tres canales: **Estable**, **Beta** y **Nightly**. Nightly sale de `master` compilado por GitHub; Beta
+  son versiones marcadas como candidatas; Estable es una Beta que lleva días sin fallos graves.
+- **Nightly se instala aparte**, con otro nombre e icono y **sus propios datos**; Beta y Estable comparten
+  datos. Bajar de canal no retrocede versión: se espera a que el canal alcance la versión instalada.
+- Antes de cada cambio de formato de la libreta, copia de seguridad automática.
+- Las actualizaciones van firmadas con una clave propia, independiente de los certificados de Windows y
+  Apple; la app no instala nada que no verifique.
+- Firma de código: todo preparado y documentado, sin certificados todavía (los compra el dueño).
+- Instaladores: Windows, macOS y, en Linux, **AppImage**. Las versiones se publican en GitHub Releases de
+  este repositorio (es público).
+- Durante el acceso anticipado el canal de la gente es Beta; Estable se estrena con la beta abierta.
 ## Conectores
 
 Calendario y reuniones tendrán conexiones a Outlook, Jira y similares. Las fuentes externas van detrás de la
