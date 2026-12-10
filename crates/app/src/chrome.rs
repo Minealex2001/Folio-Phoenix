@@ -118,7 +118,9 @@ impl FolioApp {
         let footer = div().flex().flex_col().gap(t.space_1).child(trash).child(footer_row);
         let shell = SidebarShell::new()
             .header(BrandRow::new(crate::theme::APP_NAME))
-            .header(NotebookSwitcher::new("notebook", name).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+            .header(NotebookSwitcher::new("notebook", name)
+                .icon(if self.current_is_encrypted() { IconName::Lock } else { IconName::BookOpen })
+                .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
                 this.open_menu(MenuKind::Notebooks, at, cx);
             })))

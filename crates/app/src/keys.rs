@@ -55,14 +55,39 @@ pub fn kind(db: &Path) -> Result<NotebookKind> {
 }
 
 /// Whether `db` is encrypted (an unreadable or missing notebook counts as plain here).
+///
+/// This is polled by the UI (every frame for the switcher icon), so it must only LOOK:
+/// `Store::notebook_kind` also finishes interrupted conversions, and doing that from the
+/// UI thread while a conversion is running would tear the running one apart.
 pub fn is_encrypted(db: &Path) -> bool {
-    matches!(kind(db), Ok(NotebookKind::Encrypted | NotebookKind::EncryptedHeaderLost))
+    matches!(folio_store::crypto::detect(db), NotebookKind::Encrypted | NotebookKind::EncryptedHeaderLost)
 }
 
 /// Open the store at `db`: with the remembered key if the notebook is unlocked, as a plain
 /// SQLite file otherwise. An encrypted notebook that is locked fails with
 /// `CryptoError::PasswordRequired` (see [`needs_password`]).
 pub fn open_store(db: &Path, opts: StoreOptions) -> Result<Store> {
+    if CONVERTING.load(std::sync::atomic::Ordering::SeqCst) {
+        anyhow::bail!("La libreta se está convirtiendo; vuelve a intentarlo en un momento.");
+    }
+    open_store_raw(db, opts)
+}
+
+/// Set while an in-place conversion (encrypt / remove password) runs: every other open of any
+/// notebook is refused for that time, so a background view cannot open a half-converted file.
+static CONVERTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Refuse every [`open_store`] until [`end_conversion`] (call before releasing connections).
+pub fn begin_conversion() {
+    CONVERTING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Allow opens again.
+pub fn end_conversion() {
+    CONVERTING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn open_store_raw(db: &Path, opts: StoreOptions) -> Result<Store> {
     let key = with_keys(|m| m.get(db).cloned());
     match key {
         Some(k) => Store::open_with_dek(db, opts, &k),
@@ -138,10 +163,29 @@ pub fn change_password(db: &Path, current: &str, new: &str) -> Result<()> {
     })
 }
 
+/// Debug builds only: with `FOLIO_TEST_CONVERT_FAIL_AT=<n>` the conversion "crashes" after step n
+/// (the store's own fault-injection point), so the half-converted state and the app's recovery can
+/// be exercised for real. Release builds never look at the variable.
+fn injected_failure(db: &Path, password: &str, encrypting: bool) -> Option<Result<()>> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let n: u32 = std::env::var("FOLIO_TEST_CONVERT_FAIL_AT").ok()?.parse().ok()?;
+    let r = if encrypting {
+        Store::__encrypt_with_fault(db, password, folio_store::KdfParams::insecure_fast_for_tests(), Some(n))
+    } else {
+        Store::__decrypt_with_fault(db, password, Some(n))
+    };
+    Some(r.map(|_| ()).and(Err(anyhow::anyhow!("fallo inyectado en la conversión"))))
+}
+
 /// Put a password on a plain notebook, in place. Nothing else may have it open. Leaves the
 /// notebook unlocked (key remembered).
 pub fn encrypt(db: &Path, password: &str) -> Result<()> {
-    let s = open_store(db, opts())?;
+    if let Some(r) = injected_failure(db, password, true) {
+        return r;
+    }
+    let s = open_store_raw(db, opts())?;
     let enc = s.encrypt_notebook(password)?;
     remember(db, enc.data_key()?);
     Ok(())
@@ -149,6 +193,9 @@ pub fn encrypt(db: &Path, password: &str) -> Result<()> {
 
 /// Remove the password, in place (needs it; throttled). Nothing else may have the notebook open.
 pub fn decrypt(db: &Path, password: &str) -> Result<()> {
+    if let Some(r) = injected_failure(db, password, false) {
+        return r;
+    }
     attempt(db, || {
         let s = Store::open_with_password(db, opts(), password)?;
         s.decrypt_notebook(password)?;
@@ -234,6 +281,151 @@ mod tests {
         assert_eq!(countdown_secs(1), 1);
         assert_eq!(countdown_secs(1000), 1);
         assert_eq!(countdown_secs(1001), 2);
+    }
+
+
+    /// A plain notebook with pages, a history snapshot and an attachment, all carrying MARKER.
+    pub(crate) const MARKER: &str = "MARCADOR-SECRETO-48151623";
+
+    pub(crate) fn seed_plain(data: &std::path::Path, name: &str) -> crate::notebooks::NotebookInfo {
+        let info = crate::opener::create_notebook(data, name, "leaf", None, false).unwrap().info;
+        let mut st = Store::open(&info.db, opts()).unwrap();
+        let pid = st.page_tree().unwrap()[0].meta.id.clone();
+        st.rename_page(&pid, &format!("Nota {MARKER}")).unwrap();
+        for i in 0..3 {
+            let b = folio_core::Block { id: String::new(), kind: "paragraph".into(), text: format!("Parrafo {i} {MARKER}"), depth: 0, checked: None, extra: Default::default() };
+            st.insert_block(&pid, None, None, &b).unwrap();
+        }
+        st.create_snapshot(&pid, folio_store::SnapshotReason::Manual, Some("antes")).unwrap();
+        let p2 = st.create_page(None, &format!("Segunda {MARKER}")).unwrap();
+        let _ = p2;
+        st.add_attachment_bytes(format!("contenido adjunto {MARKER}").as_bytes(), Some("nota.txt"), None).unwrap();
+        st.checkpoint().unwrap();
+        info
+    }
+
+    fn tree_contains(dir: &std::path::Path, needle: &[u8]) -> bool {
+        for e in walkdir_files(dir) {
+            if let Ok(b) = std::fs::read(&e) {
+                if b.windows(needle.len()).any(|w| w == needle) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn walkdir_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { out.extend(walkdir_files(&p)) } else { out.push(p) }
+        }
+        out
+    }
+
+    #[test]
+    fn polling_is_encrypted_never_touches_a_half_finished_conversion() {
+        // The UI asks `is_encrypted` every frame; once that also "recovered" conversions it tore
+        // down a running one (found by driving the real app). It must only look.
+        let d = TempDir::new().unwrap();
+        let info = seed_plain(d.path(), "A medias");
+        let r = Store::__encrypt_with_fault(&info.db, PW, folio_store::KdfParams::insecure_fast_for_tests(), Some(2));
+        assert!(r.is_err() || r.is_ok());
+        let list = |dir: &std::path::Path| {
+            let mut v: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name(), e.metadata().unwrap().len())).collect();
+            v.sort();
+            v
+        };
+        let dir = info.db.parent().unwrap().to_path_buf();
+        let before = list(&dir);
+        for _ in 0..5 {
+            let _ = is_encrypted(&info.db);
+        }
+        assert_eq!(before, list(&dir), "is_encrypted changed files on disk");
+    }
+
+    #[test]
+    fn encrypting_hides_the_marker_everywhere_and_removing_the_password_restores_it() {
+        let d = TempDir::new().unwrap();
+        let info = seed_plain(d.path(), "Con datos");
+        assert!(tree_contains(&info.dir, MARKER.as_bytes()), "the seed must be readable while plain");
+        encrypt(&info.db, PW).unwrap();
+        assert!(!tree_contains(&info.dir, MARKER.as_bytes()), "plaintext left on disk after encrypting");
+        forget(&info.db);
+        unlock_with_password(&info.db, PW).unwrap();
+        let st = open_store(&info.db, opts()).unwrap();
+        let tree = st.page_tree().unwrap();
+        assert_eq!(tree.len(), 2);
+        assert!(tree.iter().any(|p| p.meta.title.contains(MARKER)));
+        let pid = tree.iter().find(|p| p.meta.title.starts_with("Nota")).unwrap().meta.id.clone();
+        assert_eq!(st.load_blocks(&pid).unwrap().len(), 4);
+        assert_eq!(st.list_snapshots(&pid).unwrap().len(), 1);
+        let a = st.list_attachments().unwrap();
+        assert_eq!(a.len(), 1);
+        let mut buf = String::new();
+        std::io::Read::read_to_string(&mut st.open_attachment_reader(&a[0].hash).unwrap(), &mut buf).unwrap();
+        assert!(buf.contains(MARKER));
+        drop(st);
+        decrypt(&info.db, PW).unwrap();
+        assert!(tree_contains(&info.dir, MARKER.as_bytes()));
+        let st = open_store(&info.db, opts()).unwrap();
+        assert_eq!(st.page_tree().unwrap().len(), 2);
+        assert_eq!(st.list_attachments().unwrap().len(), 1);
+    }
+
+
+    #[test]
+    fn removing_the_password_works_after_a_recovery_key_and_edits() {
+        let d = TempDir::new().unwrap();
+        let info = seed_plain(d.path(), "Con datos");
+        encrypt(&info.db, PW).unwrap();
+        add_recovery_key(&info.db).unwrap();
+        {
+            // the app reads and writes between conversions
+            let mut st = open_store(&info.db, opts()).unwrap();
+            let pid = st.page_tree().unwrap()[0].meta.id.clone();
+            st.rename_page(&pid, "Editada").unwrap();
+            let _ = st.search("Editada", 10);
+        }
+        forget(&info.db);
+        unlock_with_password(&info.db, PW).unwrap();
+        decrypt(&info.db, PW).unwrap();
+        let st = open_store(&info.db, opts()).unwrap();
+        assert_eq!(st.page_tree().unwrap().len(), 2);
+    }
+
+
+    #[test]
+    fn removing_the_password_works_after_the_app_stack_had_it_open() {
+        let d = TempDir::new().unwrap();
+        let info = seed_plain(d.path(), "Con datos");
+        encrypt(&info.db, PW).unwrap();
+        add_recovery_key(&info.db).unwrap();
+        forget(&info.db);
+        unlock_with_password(&info.db, PW).unwrap();
+        // what the app does after unlocking: a reader, the writer thread, some background readers
+        let reader = std::sync::Arc::new(std::sync::Mutex::new(crate::opener::open_reader(&info.db).unwrap()));
+        let w = crate::writer::WriterHandle::spawn(&info.db, crate::writer::WriterOptions::default()).unwrap();
+        let r2 = reader.clone();
+        std::thread::spawn(move || {
+            let _ = r2.lock().unwrap().page_tree();
+        });
+        let _ = reader.lock().unwrap().page_tree().unwrap();
+        // the conversion: release everything, then convert
+        w.shutdown(std::time::Duration::from_secs(5));
+        drop(w);
+        drop(reader);
+        decrypt(&info.db, PW).unwrap();
+        assert!(!is_encrypted(&info.db));
+    }
+
+    /// With `FOLIO_SEED_DIR=<dir>` set, makes a demo data dir (a plain notebook with pages, history
+    /// and an attachment) for driving the app by hand; does nothing otherwise.
+    #[test]
+    fn seed_demo_data_dir() {
+        let Ok(dir) = std::env::var("FOLIO_SEED_DIR") else { return };
+        seed_plain(std::path::Path::new(&dir), "Libreta con datos");
     }
 
     #[test]

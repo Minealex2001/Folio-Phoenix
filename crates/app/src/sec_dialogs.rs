@@ -250,6 +250,7 @@ impl SecDialog {
                 self.wipe(cx);
                 self.phase = Phase::Releasing;
                 self.error = None;
+                keys::begin_conversion();
                 cx.emit(DialogEvent::ReleaseConnections);
                 cx.notify();
             }
@@ -273,6 +274,7 @@ impl SecDialog {
                 })
                 .await;
             this.update(cx, |this, cx| {
+                keys::end_conversion();
                 match res {
                     Ok(()) => this.phase = Phase::Done,
                     Err(e) => {
@@ -422,10 +424,10 @@ impl Render for SecDialog {
                     DialogKind::RemovePassword => {
                         let mut list = div().flex().flex_col().rounded(t.radius_md).bg(t.danger_soft).border_1().border_color(t.danger_border);
                         let items: [(IconName, &str, &str, &str); 4] = [
-                            (IconName::FileText, "Tus páginas, el historial y la búsqueda", " se guardarán legibles en el disco.", ""),
-                            (IconName::Image, "Los adjuntos", " (imágenes, audios y archivos) también dejarán de estar cifrados.", ""),
-                            (IconName::Users, "Cualquiera que pueda abrir la carpeta de datos, o una copia de ella,", " podrá leerlo todo sin contraseña.", ""),
-                            (IconName::KeyRound, "La clave de recuperación y Windows Hello", " dejarán de servir.", ""),
+                            (IconName::FileText, "Tus páginas, el historial y la búsqueda", "Se guardarán legibles en el disco.", ""),
+                            (IconName::Image, "Los adjuntos", "Imágenes, audios y archivos también dejarán de estar cifrados.", ""),
+                            (IconName::Users, "Cualquiera con acceso a tu carpeta de datos", "Podrá leerlo todo sin contraseña.", ""),
+                            (IconName::KeyRound, "La clave de recuperación", "Dejará de servir.", ""),
                         ];
                         for (i, (ic, bold, rest, _)) in items.into_iter().enumerate() {
                             if i > 0 {

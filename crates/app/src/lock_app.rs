@@ -199,6 +199,8 @@ impl FolioApp {
             h.set_context(None, None);
             h.show_page(None, cx);
         });
+        // The Enlaces panel keeps a writer handle and builds its index in the background.
+        self.links.update(cx, |l, cx| l.set_context(None, None, cx));
         self.writer = None;
         self.reader = None;
         self.load_task = None;
