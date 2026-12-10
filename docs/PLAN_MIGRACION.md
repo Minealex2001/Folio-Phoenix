@@ -588,3 +588,10 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - Primera versión del calendario: suscripciones ICS por URL, solo lectura.
 - **Requisito de futuro del dueño**: calendario y reuniones tendrán conexiones a Outlook, Jira y similares. Por eso las fuentes externas se construyen detrás de una interfaz de proveedor (ICS es el primero): cada proveedor aporta eventos o tareas con su identificador externo, si son editables y su estado de sincronización, y nada en la pantalla ni en el almacén puede dar por hecho que la fuente es ICS. Las reuniones guardan el identificador del evento externo del que nacen.
 - Entregado hoy en master: tipos de bloque nuevos, vista de grafo, enlaces plegados al editar, captura rápida con fechas en lenguaje natural y Ctrl+Shift+T.
+
+## Estado al 2026-12-10 (cierre del día)
+
+- Entregado en master además de lo anterior: Kanban (bloque con pantalla completa, hoja de tarea con descripción y subtareas; las tareas ya no se ven debajo del tablero), calendario con suscripciones ICS detrás de la interfaz de proveedor, y reuniones con motor de audio real (captura de micrófono y sistema, transcripción local con Whisper en un proceso aparte).
+- Arreglos de calidad de Reuniones tras la revisión del dueño: selector real de micrófono, salida e idioma (en la hoja y en Ajustes), Ajustes con scroll, la hoja de nueva reunión bloquea el fondo, ventana flotante rehecha.
+- Pendiente inmediato: pasada de calidad completa a Reuniones, control por control, antes de abrir nada nuevo.
+- La memoria de trabajo del proyecto (reglas, forma de trabajar, trampas de GPUI, pendientes detallados) vive en `CLAUDE.md`, en la raíz de `Octavo`. Los guiones de prueba de la app están en `tools/ui-test/`.

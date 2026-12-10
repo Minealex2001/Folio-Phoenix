@@ -1,0 +1,175 @@
+# Folio — reescritura en Rust (carpeta `Octavo`)
+
+Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el dueño hasta el 2026-12-10
+(commit `5ecbad8`). Manténlo al día cuando cambie algo de lo que dice.
+
+## Qué es
+
+- Folio es una app tipo Notion. La original está en Flutter (`E:\Repositories\Folio\FolioApp`) y se está
+  reescribiendo entera en **Rust + GPUI 0.3.0**, aquí, en `E:\Repositories\Folio\Octavo`.
+- Solo escritorio por ahora (Windows 11). «Hecho» significa que funciona bien en el PC del dueño.
+- «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
+  `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
+- El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
+  actualízalo con cada entrega o decisión.
+- El dueño escribe en español: respóndele en español. La interfaz de la app está en español.
+
+## Reglas de seguridad (no negociables)
+
+- **`%APPDATA%\Folio` son las libretas reales del dueño** (app antigua; incluye notas de trabajo). Solo
+  lectura, solo para importar o copiar a una carpeta temporal. Nunca escribir, renombrar ni borrar allí.
+  Nunca mostrar títulos de páginas ni texto de notas.
+- Los datos de la app nueva van en `%LOCALAPPDATA%\FolioDev` (debug). En pruebas y agentes, siempre una
+  carpeta temporal con `--data-dir`.
+- **`FolioApp` no se modifica.** Es referencia de solo lectura. Única excepción: una limpieza de
+  `FolioApp/docs/FEATURES.md` que quedó sin commit para que el dueño la revise.
+- **Automatización de ventanas:** localizar la ventana solo por el PID del proceso que tú lanzaste
+  (`Start-Process -PassThru`); usar solo `PostMessage` y `PrintWindow`. Nunca `SendInput`, `keybd_event`,
+  `SetForegroundWindow`, `AttachThreadInput` ni `SetKeyboardState`. Nunca buscar ventanas por título o
+  nombre de proceso (la app Flutter del dueño también se llama `folio.exe`). Matar solo PIDs propios,
+  comprobando la ruta del ejecutable. No tocar el portapapeles del dueño.
+- **Audio:** nunca guardar, transcribir ni mostrar nada capturado del micrófono o del audio del sistema del
+  dueño. Pruebas de dispositivo de pocos segundos, solo niveles, y se descarta el búfer. Las pruebas de
+  transcripción, con audios sintéticos generados por ti (TTS).
+- **Instalaciones y descargas:** fuentes oficiales, ámbito de usuario; parar si pide elevación de
+  administrador. Sin cambios permanentes en el PATH. No enviar datos del dueño a ningún sitio.
+- **Git:** sin remoto, no hay push. El trabajo terminado se confirma directamente en `master`.
+
+## Cómo quiere trabajar el dueño
+
+- **Nada de cascarones.** Una función solo cuenta como entregada cuando funciona de principio a fin en su
+  PC. No se entrega interfaz sin su núcleo (motor, datos). Si una etapa es solo preparación, no aparece en
+  la navegación y se describe como preparación. (Reuniones se entregó una vez sin motor de audio y lo
+  rechazó con razón.)
+- **Calidad antes que cantidad.** El 2026-12-10 dijo «siento que estamos bajando en calidad» tras
+  encontrar fallos básicos (Ajustes sin scroll, selector de dispositivos falso, ventana flotante rota).
+  Antes de dar algo por hecho hay que **usar cada control en la app**, no revisarlo solo por capturas. Si
+  un agente avisa de que algo no funciona en la prueba, es un fallo hasta demostrar lo contrario.
+- **Subagentes:** delegar la implementación en modelos más baratos. **Nunca Fable en un subagente**: pasar
+  siempre `model` explícito, `sonnet` por defecto y `opus` como máximo. Paralelizar por módulo; tú defines
+  antes las interfaces y a quién pertenece cada fichero; cada agente compila pronto y a menudo. Pedir
+  estado a los agentes en marcha en vez de decir que no se ve. Pueden usar internet para documentación
+  oficial. Los arreglos pequeños y de calidad los haces tú directamente.
+- **Mira primero la app antigua.** Antes de un mockup, una decisión o un encargo sobre un área, leer cómo
+  lo hace Flutter: `FolioApp/docs/FEATURES.md` (unas 3.100 líneas, secciones numeradas; algunas duplicadas
+  con la codificación rota, usar la copia limpia) y el código. El inventario del plan es solo una lista de
+  nombres. Hay resúmenes por área en `docs/referencia/`. Si se propone algo distinto, decir qué hace la
+  antigua.
+- **Mockup primero** para pantallas nuevas; el dueño lo valida antes de generar interfaz a escala.
+- **Las animaciones son un requisito**, no un adorno: todo componente o pantalla nueva llega con su
+  movimiento (entrada, salida, cambios de estado, selección) y respeta «Reducir movimiento».
+- Se impacienta con esperas largas en silencio: avisos breves de progreso.
+- Informar con honestidad: decir qué se probó, qué no y qué queda verde.
+
+## Interfaz
+
+- Sistema de diseño: `crates/ui` (`folio-ui`). Tokens en `src/tokens.rs`, reglas en `DESIGN.md`, mockup
+  aprobado en `mockup/Main.dc.html`; mockups por área en `crates/ui/mockup/` (`kanban`, `calendario`,
+  `reuniones`).
+- Aspecto aprobado: superficies casi negras, acento verde musgo (elegible), títulos de página con serifa
+  (opción serif/sans), barra lateral densa, tira de pestañas, propiedades de página en una línea, panel
+  derecho con pestañas (Quill / Esquema / Enlaces / Apps / Grafo), barra de estado inferior.
+- Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
+  en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),
+  integraciones (pestaña Apps).
+- Imágenes de referencia iniciales: los PNG «Folio 2.0…» y «Panel Folio 2.0…» en `E:\Repositories\Folio\`.
+- La razón de la reescritura es que la app Flutter «no tenía alma»: el aspecto y el tacto importan.
+
+## Quill (asistente)
+
+Visión del dueño: «un agente 24/7 que le puedes preguntar lo que sea y él lo sabe». Conoce toda la libreta
+(indexado y memoria **automática**, no el botón «Guardar como hecho» del código antiguo). Para Quill el
+código antiguo es un suelo, no la especificación. Aún no está diseñado: requiere una conversación con el
+dueño antes de empezar.
+
+## Conectores
+
+Calendario y reuniones tendrán conexiones a Outlook, Jira y similares. Las fuentes externas van detrás de la
+interfaz de proveedor (`folio-core::calendar`, `CalendarProvider` + registro; ICS es el primero). Nada en
+pantalla ni en el almacén puede dar por hecho que la fuente es ICS. Las reuniones guardan el identificador
+del evento externo y su proveedor.
+
+## Compilar y ejecutar
+
+- Solo con `./x.ps1 <argumentos de cargo>` desde PowerShell en la raíz de `Octavo`
+  (`pwsh -NoProfile -File ./x.ps1 run -p folio-app -- <args>`). `cargo` a secas no encuentra el enlazador
+  de MSVC y Git Bash rompe el enlazado.
+- `./x.ps1 worker` compila `folio-meeting-worker` (release, directorio `E:\fmw`) y lo copia junto a
+  `folio.exe`. Usa whisper-rs `=0.16.0` con Vulkan; habla NDJSON por stdio.
+- `./x.ps1 test --workspace` antes de cada commit.
+- El ejecutable `target\debug\folio.exe` queda bloqueado mientras corre: cerrar tu propio proceso
+  (comprobando PID y ruta) antes de compilar y reabrirlo después con `--open-largest` para el dueño.
+- Fusionar trabajo de agentes: `git merge --squash <rama>`, resolver conflictos conservando ambos lados,
+  tests, commit, compilar, quitar el worktree y la rama. Ojo con `git add -A` en la raíz: puede meter
+  `.claude/worktrees/...`; usar `git add -A crates docs`.
+- Mensajes de commit terminan con `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>` (o el modelo
+  que corresponda).
+
+## Probar en la app
+
+- Guiones en `tools/ui-test/` (PID propio, `PrintWindow` + `PostMessage`):
+  - `kdrive.ps1 -Exe -ExeArgs @('--data-dir',…) -Out -Seq -Wait`: una ventana. Verbos separados por `|`:
+    `click:x,y`, `hold:x,y` (pulsación lenta), `rhold:`, `drag:`, `scroll:x,y,n`, `key:N`, `text:`,
+    `enter`, `esc`, `wait:ms`, `snap:nombre`, `size:w,h`, `min`, `restore`.
+  - `drive4.ps1`: lo mismo más segunda ventana (flotante de reuniones): `inactive` / `active` (simula
+    perder o recuperar el foco), `snappop:nombre`, `pophold:x,y`.
+- Las teclas modificadoras no se pueden simular: los atajos con Ctrl/Alt/Shift los prueba el dueño a mano.
+- `PrintWindow` no recoge lo que dibuja Windows (esquinas redondeadas, sombra).
+- Variables de entorno de prueba: `FOLIO_AUTO_NOTEBOOK=1`, `FOLIO_START_VIEW=tasks|graph|calendar|meetings`,
+  `FOLIO_FAKE_MEETING=1` (motor simulado, solo debug), `FOLIO_MEETING_FILES`, `FOLIO_MODELS_DIR`,
+  `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
+  `FOLIO_TEST_NO_CLIPBOARD=1`.
+
+## Trampas conocidas de GPUI 0.3.0
+
+- **Robo de foco:** los menús y popovers sobre un editor necesitan
+  `.capture_any_mouse_down(|_, window, _| window.prevent_default())`. Probar con pulsación lenta (`hold:`).
+- **Fondos de diálogos:** el telón necesita `.occlude()` o la rueda y el ratón llegan a lo de detrás.
+- **Scroll que no se mueve:** un contenedor `overflow_y_scroll` que es `flex` en fila estira al hijo y nada
+  desborda. Hacerlo columna y dar `flex_none()` al hijo.
+- **Actualizar una ventana desde su propio clic:** si la vista de una ventana llama a la app y la app
+  intenta actualizar esa misma ventana, falla. Diferir con `cx.defer` (ver `meeting_popup.rs`).
+- **Ventanas sin marco:** no pintar esquinas redondeadas propias con fondo opaco (salen blancas); llenar la
+  ventana y pedir el redondeo a Windows (`round_corners` en `meeting_popup.rs`).
+- `WindowKind::PopUp` es siempre encima y no se puede cambiar en caliente. No hay atajos globales.
+
+## Dónde está cada cosa (`crates/app/src`)
+
+- Chrome y pantallas: `chrome.rs`, `screens.rs`, `settings_view.rs`.
+- Editor: `page.rs`, `fold.rs` (enlaces y menciones plegados), `block_cards.rs`.
+- Captura rápida: `capture.rs`, `dateparse.rs` (Ctrl+Shift+T).
+- Tareas y Kanban: `tasks.rs`, `kanban.rs`, `kanban_board.rs`, `kanban_sheet.rs`, `kanban_view.rs`. Las
+  tarjetas son los bloques `task` de la página; en una página con tablero no se muestran como filas.
+- Calendario: `calendar_view.rs`, `cal_data.rs`, `cal_composer.rs`; núcleo en `folio-core::calendar`;
+  tablas `cal_calendars`, `cal_events`, `cal_sources`, `cal_source_items` (migración 6).
+- Reuniones: `meeting.rs`, `engine.rs` (`MeetingEngine`), `engine_worker.rs`, `meeting_models.rs`,
+  `meetings_hub.rs`, `meetings_glue.rs` (hoja de nueva reunión), `meetings_ui.rs`, `meeting_page.rs`,
+  `meeting_live.rs`, `meeting_popup.rs` (ventana flotante), `meeting_settings.rs`, `meeting_prefs.rs`,
+  `meeting_card.rs`; crates `crates/meeting` (captura con cpal, descarga de modelos) y
+  `crates/meeting-worker`.
+
+## Estado y pendientes (2026-12-10)
+
+Entregado en `master`: bloques nuevos, vista de grafo, enlaces plegados, captura rápida, Kanban con hoja de
+tarea, calendario (ICS), reuniones con motor real, y los arreglos de calidad de Reuniones (selectores de
+dispositivo e idioma, scroll de Ajustes, hoja que bloquea el fondo, ventana flotante rehecha).
+
+Sin verificar o verde:
+
+- **Reuniones** (pendiente una pasada de calidad completa, control por control): barras de nivel de la hoja
+  quietas antes de grabar; «Página vinculada» es texto fijo; grabar con un dispositivo no predeterminado
+  sin probar; esquinas de la ventana flotante sin confirmar en pantalla; precisión con voz real sin medir;
+  botón de descarga de modelo sin pulsar de principio a fin; sin atajo global; «conservar hasta el resumen»
+  nunca borra; la reproducción carga todo el audio en memoria; `E:\fmw` en la raíz del disco.
+- **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
+  Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
+- **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de
+  Tareas (agrupar por página es solo lectura, sin reordenar ni añadir), título de tablero fijo, recurrencia
+  personalizada como RRULE en crudo, recurrencia/inicio/recordatorio y reordenar o borrar subtareas sin
+  probar en la app.
+- **Calendario:** borrar/editar/completar desde la tarjeta sin probar, vista bloqueada con candado simple,
+  arrastrar un evento recurrente mueve la serie, las tareas simples no se arrastran.
+- **Grafo:** estados de error, vacío y bloqueo.
+
+Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes
+remotas y bloqueo de redirecciones locales, «Abrir al inicio», papelera de libretas, reproductor de medios.
