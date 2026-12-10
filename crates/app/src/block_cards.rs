@@ -183,11 +183,18 @@ fn bookmark(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, ui: Option<&KindUi
     let (uid, ix) = (block.uid, rc.block_ix);
     let bm = crate::bookmark::read(block);
     if bm.url.is_empty() {
+        let page = rc.page.clone();
         return shell(theme, ("bookmark", ix))
             .h(px(BOOKMARK_H))
             .border_dashed()
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.chip))
+            .on_click(move |ev, window, cx| {
+                let at = ev.position();
+                page.update(cx, |p, cx| p.open_address_popover(uid, at, window, cx)).ok();
+            })
             .child(icon_tile(IconName::Link, theme))
-            .child(div().child("Marcador sin dirección"))
+            .child(div().child("Marcador sin dirección: haz clic para escribirla"))
             .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
             .into_any_element();
     }
@@ -364,16 +371,22 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
     let sub = match (&host, service) {
         (Some(h), Some(s)) => format!("{s} · {h}"),
         (Some(h), None) => h.clone(),
-        _ => "Sin dirección".to_string(),
+        _ => "Sin dirección: haz clic para escribirla".to_string(),
     };
     let page = rc.page.clone();
     let openable = crate::attach::is_http_url(&url);
+    let empty = url.is_empty();
     shell(theme, ("embed", ix))
         .h(px(CARD_H))
-        .when(openable, |d| d.cursor_pointer().hover(|s| s.bg(theme.chip)))
+        .when(openable || empty, |d| d.cursor_pointer().hover(|s| s.bg(theme.chip)))
         .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
-        .on_click(move |_, _, cx| {
-            page.update(cx, |p, cx| p.open_card_url(uid, cx)).ok();
+        .on_click(move |ev, window, cx| {
+            if empty {
+                let at = ev.position();
+                page.update(cx, |p, cx| p.open_address_popover(uid, at, window, cx)).ok();
+            } else {
+                page.update(cx, |p, cx| p.open_card_url(uid, cx)).ok();
+            }
         })
         .child(icon_tile(if name == "spotify" || service == Some("Spotify") { IconName::Music } else { IconName::Play }, theme))
         .child(

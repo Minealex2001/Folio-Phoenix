@@ -59,6 +59,8 @@ pub enum MenuKind {
     Appearance,
     /// Right click on a bookmark, file, media or embed card.
     Card,
+    /// The address field of a bookmark or embed card.
+    Address,
 }
 
 pub struct BlockMenu {
@@ -450,6 +452,7 @@ impl PageView {
             MenuKind::Task => return self.render_task_popover(uid, pos, cx),
             MenuKind::Appearance => return self.render_appearance_menu(uid, pos, cx),
             MenuKind::Card => return self.render_card_menu(uid, pos, cx),
+            MenuKind::Address => return self.render_address_popover(uid, pos, cx),
             MenuKind::Table { row, col } => {
                 let tb = self.doc.blocks[ix].table();
                 let item = |label: &'static str, icon: IconName, op: TableOp, enabled: bool, danger: bool, cx: &mut Context<Self>| {

@@ -426,7 +426,10 @@ impl PageView {
             }
         });
         if let Some(uid) = new_uid.get() {
-            if spec.pick {
+            if matches!(name, "bookmark" | "embed") {
+                let at = self.ext.slash_anchor;
+                self.open_address_popover(uid, at, window, cx);
+            } else if spec.pick {
                 self.pick_file_for(name, Some(uid), window, cx);
             } else if spec.edit_title {
                 self.start_task_editing(uid, None, window, cx);
@@ -454,6 +457,77 @@ impl PageView {
             )?;
             Some(trailing_paragraph(doc, j, now))
         });
+    }
+
+    /// Ask for the address of bookmark / embed block `uid`.
+    pub(crate) fn open_address_popover(&mut self, uid: u64, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let field = cx.new(|cx| crate::field::TextField::plain("card-url", "Dirección: https://…", cx));
+        if let Some(u) = self.doc.blocks[ix].extra.get("url").and_then(|v| v.as_str()).filter(|u| !u.is_empty()) {
+            field.update(cx, |f, cx| f.set_value(u, cx));
+        }
+        let sub = cx.subscribe(&field, move |this, f, ev: &crate::field::FieldEvent, cx| match ev {
+            crate::field::FieldEvent::Submit => {
+                let typed = f.read(cx).value().trim().to_string();
+                match normalize_address(&typed) {
+                    Some(u) => {
+                        this.set_card_address(uid, u, cx);
+                        this.close_block_menu(cx);
+                    }
+                    None => f.update(cx, |f, cx| f.fail(cx)),
+                }
+            }
+            crate::field::FieldEvent::Escape => this.close_block_menu(cx),
+            crate::field::FieldEvent::Changed => {}
+        });
+        self.ext.k.task_pop = Some(crate::task_view::TaskPopover { field: field.clone(), _sub: sub });
+        self.open_block_menu(uid, MenuKind::Address, at, cx);
+        // The popover layer takes the focus when it first renders; the field takes it after that.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+            this.update_in(cx, |_, window, cx| {
+                let handle = gpui::Focusable::focus_handle(field.read(cx), cx);
+                window.focus(&handle, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Store `url` in bookmark / embed block `uid` (one undo step); a bookmark with no title gets the host.
+    pub(crate) fn set_card_address(&mut self, uid: u64, url: String, cx: &mut Context<Self>) {
+        let Some(ix) = self.doc.index_of(uid) else { return };
+        let now = self.now_ms();
+        let mut nb = self.doc.blocks[ix].clone();
+        let is_bookmark = matches!(&nb.kind, Kind::Other(n) if &**n == "bookmark");
+        let old_host = nb.extra.get("url").and_then(|v| v.as_str()).and_then(|u| crate::paste::host_of(u)).map(str::to_string);
+        nb.extra.insert("url".into(), Value::from(url.clone()));
+        if is_bookmark && (nb.source.trim().is_empty() || Some(nb.source.as_str()) == old_host.as_deref()) {
+            nb.source = crate::paste::host_of(&url).unwrap_or(&url).to_string();
+        }
+        nb.refresh();
+        let caret = Caret { uid: nb.uid, sel: 0..0 };
+        self.doc.history.seal();
+        self.doc.splice(ix, 1, vec![nb], caret.clone(), caret, Class::Discrete, now);
+        self.doc.history.seal();
+        self.rows_dirty = true;
+        self.remeasure_block(ix);
+        self.content_changed(cx);
+    }
+
+    pub(crate) fn render_address_popover(&self, uid: u64, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.doc.index_of(uid)?;
+        let field = self.ext.k.task_pop.as_ref()?.field.clone();
+        let tk = tokens(cx).clone();
+        let pop = Popover::new()
+            .width(tk.menu_width + tk.space_8)
+            .child(folio_ui::primitives::SectionLabel::new("Dirección"))
+            .child(div().w_full().child(field));
+        let weak = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+        };
+        floating_presence(pos, pop, &self.ext.menu_presence, dismiss, cx)
     }
 
     // -- appearance -----------------------------------------------------------------------
@@ -606,7 +680,14 @@ impl PageView {
                 menu = menu
                     .entry(MenuLabel::new("Enlace"))
                     .entry(item("Abrir en el navegador", IconName::ExternalLink, |p, u, cx| p.open_card_url(u, cx), cx))
-                    .entry(item("Copiar dirección", IconName::Copy, |p, u, cx| p.copy_card_url(u, cx), cx));
+                    .entry(item("Copiar dirección", IconName::Copy, |p, u, cx| p.copy_card_url(u, cx), cx))
+                    .entry(
+                        MenuItem::new("Cambiar dirección…").icon(IconName::Link).on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                            let at = ev.position();
+                            this.close_block_menu(cx);
+                            this.open_address_popover(uid, at, window, cx);
+                        })),
+                    );
             }
             "file" | "audio" | "video" => {
                 menu = menu
@@ -662,6 +743,16 @@ pub struct KindSpec {
     pub pick: bool,
     /// Type into the new block at once.
     pub edit_title: bool,
+}
+
+/// An address typed by the user: `http(s)` as is, a bare `host.tld/path` gets `https://`.
+pub fn normalize_address(s: &str) -> Option<String> {
+    let s = s.trim();
+    if crate::attach::is_http_url(s) {
+        return Some(s.to_string());
+    }
+    let bare = !s.is_empty() && !s.contains("://") && !s.chars().any(char::is_whitespace) && s.split('/').next().is_some_and(|h| h.contains('.') && !h.starts_with('.') && !h.ends_with('.'));
+    bare.then(|| format!("https://{s}"))
 }
 
 /// Replace block `ix` (kept id) by a block of kind `name` with `text` and the extras `spec` sets.
