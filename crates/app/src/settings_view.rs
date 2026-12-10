@@ -193,6 +193,7 @@ impl SettingsView {
     fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
         if self.cat != c {
             self.cat = c;
+            self.about.sub = false;
             self.cat_epoch += 1;
             cx.notify();
         }
@@ -512,8 +513,10 @@ impl Render for SettingsView {
             .child(self.query.clone())
             .child(list);
 
-        let pane = self.pane(&t, cx);
-        let pane = fade_in(div().w_full().child(pane), replay_id("set-pane", self.cat_epoch), &t);
+        // The licences page scrolls by itself, so it gets the whole height and this view stands still.
+        let own_scroll = self.cat == Cat::About && self.about.sub;
+        let pane = if own_scroll { self.licenses_page(&t, cx) } else { self.pane(&t, cx) };
+        let pane = fade_in(div().w_full().when(own_scroll, |d| d.h_full()).child(pane), replay_id("set-pane", self.cat_epoch), &t);
         let main = div()
             .flex()
             .flex_col()
@@ -530,7 +533,7 @@ impl Render for SettingsView {
                     .id("set-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .when(!own_scroll, |d| d.overflow_y_scroll())
                     // A column whose child keeps its own height: in a row the child is stretched to
                     // the viewport and nothing overflows, so the pane could not be scrolled.
                     .flex()
@@ -538,7 +541,7 @@ impl Render for SettingsView {
                     .items_center()
                     .px(t.space_6)
                     .pb(t.space_8)
-                    .child(div().flex_none().w_full().max_w(px(680.)).child(pane)),
+                    .child(div().w_full().max_w(px(680.)).map(|d| if own_scroll { d.flex_1().min_h_0() } else { d.flex_none() }).child(pane)),
             );
         // A dialog over the app, as Notion or Claude do it: a dimmed backdrop and a centred
         // card. Clicking outside the card, or Esc, closes it.

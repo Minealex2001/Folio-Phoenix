@@ -87,7 +87,7 @@ if ($args.Count -gt 0 -and $args[0] -eq "llm") {
     $rest = @($args | Select-Object -Skip 1)
     exit (Invoke-WorkerBuild $rest "llm-worker" "\fllm")
 }
-# Third-party licences: `./x.ps1 licenses` regenerates THIRD-PARTY-NOTICES.txt, the copy embedded in the app and
+# Third-party licences: `./x.ps1 licenses` regenerates THIRD-PARTY-NOTICES.md, the copy embedded in the app and
 # licenses/INVENTARIO.md; `./x.ps1 licenses --check` fails if they are stale or a licence is not allowed (about.toml).
 # Needs cargo-about (`cargo install --locked cargo-about --features cli`, or its path in CARGO_ABOUT). The tool is
 # plain Rust (tools/licenses): elsewhere, `cargo run -p folio-licenses -- [--check]`.

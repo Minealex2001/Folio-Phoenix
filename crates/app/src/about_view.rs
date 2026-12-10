@@ -168,6 +168,8 @@ pub struct AboutState {
     query: Entity<TextField>,
     filter: usize,
     hits: Rc<Vec<usize>>,
+    /// «Licencias de terceros» is its own page inside «Acerca de».
+    pub(crate) sub: bool,
     open: Option<usize>,
     open_epoch: usize,
     scroll: UniformListScrollHandle,
@@ -189,6 +191,7 @@ impl AboutState {
             query,
             filter: 0,
             hits: Rc::new(Vec::new()),
+            sub: false,
             open: None,
             open_epoch: 0,
             scroll: UniformListScrollHandle::new(),
@@ -236,22 +239,39 @@ impl SettingsView {
                 .row(SettingsRow::new("Versión").control(div().text_color(t.text_muted).child(env!("CARGO_PKG_VERSION"))))
                 .row(SettingsRow::new("Compilación").control(div().text_color(t.text_muted).child(build)))
                 .row(SettingsRow::new("Código fuente").description(SOURCE_URL).control(open_src))
-                .row(SettingsRow::new("Tus datos").description("Se guardan en tu equipo, en la carpeta de datos de Folio.")),
+                .row(SettingsRow::new("Tus datos").description("Se guardan en tu equipo, en la carpeta de datos de Folio."))
+                .row(
+                    SettingsRow::new("Licencias de terceros")
+                        .description(SharedString::from(format!("{count} componentes de código abierto, tipografías, iconos y modelos, con el texto de su licencia.")))
+                        .control(Button::new("about-licenses", "Ver licencias").outline().icon(IconName::ChevronRight).on_click(cx.listener(|this, _, _, cx| {
+                            this.about.sub = true;
+                            this.about.open(None, cx);
+                        }))),
+                ),
         );
+        about.into_any_element()
+    }
+
+    /// The licences page. It fills the pane and scrolls by itself: `SettingsView` does not scroll
+    /// while it is open, or the wheel would move both and the list could not be scrolled back up.
+    pub(crate) fn licenses_page(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let back = Button::new("about-up", "Acerca de").ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| {
+            this.about.sub = false;
+            this.about.open(None, cx);
+        }));
         let body = match self.about.open {
             Some(i) => self.license_detail(i, t, cx),
             None => self.license_list(t, cx),
         };
-        let licenses = SettingsSection::new("Licencias de terceros")
-            .child(
-                div()
-                    .text_size(t.text_sm)
-                    .text_color(t.text_muted)
-                    .pb(t.space_2)
-                    .child(SharedString::from(format!("Folio se apoya en {count} componentes de código abierto, tipografías, iconos y modelos. Cada uno conserva su licencia; aquí está su texto completo."))),
-            )
-            .child(body);
-        div().flex().flex_col().gap(t.space_6).child(about).child(licenses).into_any_element()
+        let page = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(t.space_3)
+            .child(div().flex_none().flex().child(back))
+            .child(div().flex_none().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Licencias de terceros"))
+            .child(div().flex_1().min_h_0().child(body));
+        slide_in(page, replay_id("about-sub-in", self.about.sub as usize), t, Edge::Right, px(16.), t.motion_base).into_any_element()
     }
 
     fn license_list(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -261,7 +281,7 @@ impl SettingsView {
         }));
         let hits = self.about.hits.clone();
         let rows = if hits.is_empty() {
-            div().h(px(120.)).flex().items_center().justify_center().text_size(t.text_sm).text_color(t.text_faint).child("Nada coincide con la búsqueda").into_any_element()
+            div().size_full().flex().items_center().justify_center().text_size(t.text_sm).text_color(t.text_faint).child("Nada coincide con la búsqueda").into_any_element()
         } else {
             uniform_list(
                 "about-list",
@@ -272,16 +292,17 @@ impl SettingsView {
                 }),
             )
             .track_scroll(&self.about.scroll)
-            .h(px(440.))
+            .size_full()
             .into_any_element()
         };
-        let list = div().flex().flex_col().rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface).overflow_hidden().child(rows);
+        let list = div().flex_1().min_h_0().rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface).overflow_hidden().child(rows);
         let body = div()
+            .size_full()
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .child(div().flex().items_center().gap(t.space_3).child(div().flex_1().min_w_0().child(self.about.query.clone())).child(div().flex_none().child(filter)))
-            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("{} resultados", hits.len()))))
+            .child(div().flex_none().flex().items_center().gap(t.space_3).child(div().flex_1().min_w_0().child(self.about.query.clone())).child(div().flex_none().child(filter)))
+            .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(format!("{} resultados", hits.len()))))
             .child(list);
         fade_in(body, replay_id("about-list-in", self.about.open_epoch), t).into_any_element()
     }
@@ -347,12 +368,13 @@ impl SettingsView {
         })
         .size_full();
         let body = div()
+            .size_full()
             .flex()
             .flex_col()
             .gap(t.space_3)
-            .child(div().flex().items_start().gap(t.space_3).child(back).child(head))
-            .child(div().flex().gap(t.space_2).child(copy).child(open))
-            .child(div().h(px(440.)).px(t.space_3).rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface).overflow_hidden().child(text));
+            .child(div().flex_none().flex().items_start().gap(t.space_3).child(back).child(head))
+            .child(div().flex_none().flex().gap(t.space_2).child(copy).child(open))
+            .child(div().flex_1().min_h_0().px(t.space_3).rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface).overflow_hidden().child(text));
         slide_in(body, replay_id("about-detail-in", self.about.open_epoch), t, Edge::Right, px(16.), t.motion_base).into_any_element()
     }
 }

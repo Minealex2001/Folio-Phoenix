@@ -87,7 +87,7 @@ Código propietario. Todos los derechos reservados.
 ## Licencias de terceros
 
 Folio incluye componentes de código abierto, tipografías e iconos, y descarga modelos al usarlos; cada uno
-conserva su licencia. Los textos completos están en [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) y
+conserva su licencia. Los textos completos están en [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) y
 dentro de la app (Ajustes › Acerca de › Licencias de terceros); el inventario por binario y sistema, en
 [`licenses/INVENTARIO.md`](licenses/INVENTARIO.md), y la revisión, en [`docs/LICENCIAS.md`](docs/LICENCIAS.md).
 Se regeneran con `./x.ps1 licenses` (`--check` falla si están desfasados o aparece una licencia no admitida

@@ -7,7 +7,7 @@ completo, avisos) no se edita a mano: ver «Cómo se mantiene».
 ## Cómo se mantiene
 
 - `./x.ps1 licenses` (en cualquier sistema: `cargo run -p folio-licenses`) regenera:
-  - `THIRD-PARTY-NOTICES.txt`: todos los textos de licencia, agrupados por licencia, con los crates que usa
+  - `THIRD-PARTY-NOTICES.md`: todos los textos de licencia, agrupados por licencia, con los crates que usa
     cada texto, los ficheros NOTICE y de terceros de los crates, y secciones aparte para bibliotecas C/C++,
     bibliotecas precompiladas, tipografías, iconos y modelos. Va junto al ejecutable en los instaladores.
   - `crates/app/assets/third_party.json`: lo mismo, embebido en `folio` al compilar (Ajustes › Acerca de ›
@@ -120,7 +120,7 @@ licencia y el origen junto a cada modelo (se leen de los avisos embebidos).
   anterior a la actual: mismo contenido legal, otra redacción del copyright).
 - Si los modelos convertidos o cuantizados se consideran obra derivada a efectos de atribución (se da por hecho
   que sí y se incluye la licencia del original).
-- Ningún instalador existe todavía: falta comprobar que copie `THIRD-PARTY-NOTICES.txt` junto al ejecutable.
+- Ningún instalador existe todavía: falta comprobar que copie `THIRD-PARTY-NOTICES.md` junto al ejecutable.
 
 ## Trabajo de CI propuesto (para quien lleva `.github/workflows`)
 
