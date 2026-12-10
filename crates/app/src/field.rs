@@ -41,6 +41,7 @@ pub struct TextField {
     invalid: bool,
     shake_epoch: usize,
     disabled: bool,
+    icon: Option<IconName>,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -67,7 +68,14 @@ impl TextField {
             invalid: false,
             shake_epoch: 0,
             disabled: false,
+            icon: None,
         }
+    }
+
+    /// A leading icon inside the frame.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     /// A password field (bullets, zeroizing buffer, eye button). `id` must be unique in the window.
@@ -310,6 +318,9 @@ impl Render for TextField {
             .invalid(self.invalid)
             .disabled(self.disabled)
             .content(content);
+        if let Some(icon) = self.icon {
+            shell = shell.icon(icon);
+        }
         if self.secret {
             shell = shell.trailing(
                 IconButton::new(gpui::ElementId::Name(format!("{}-eye", self.id).into()), IconName::Eye)

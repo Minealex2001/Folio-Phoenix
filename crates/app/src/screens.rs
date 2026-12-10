@@ -16,6 +16,8 @@ use serde_json::Value;
 use crate::app::{Dest, FolioApp};
 use crate::clock::Clock;
 use crate::edit::BlockOp;
+use crate::graph_panel::{GraphPanel, GraphPanelEvent};
+use crate::graph_view::{GraphEvent, GraphScreen};
 use crate::home::{HomeEvent, HomeView};
 use crate::opener::open_reader;
 use crate::overview::{self, Overview, Request};
@@ -33,6 +35,8 @@ pub enum MainView {
     Tasks,
     /// The trash screen (`side_screens.rs`).
     Trash,
+    /// The notebook graph (`graph_view.rs`).
+    Graph,
     /// Read-only preview of a page version, with the page's tab and the right panel kept.
     Preview,
 }
@@ -43,6 +47,11 @@ pub struct Screens {
     start: Option<MainView>,
     pub home: Entity<HomeView>,
     pub tasks: Entity<TasksView>,
+    /// The notebook graph, alive only while it is shown.
+    pub graph: Option<Entity<GraphScreen>>,
+    graph_sub: Option<Subscription>,
+    /// The "Grafo" tab of the right panel.
+    pub graph_panel: Entity<GraphPanel>,
     /// Open tasks for the sidebar counter (None until first loaded).
     pub open_tasks: Option<i64>,
     refresh: Option<Task<()>>,
@@ -57,17 +66,20 @@ impl Screens {
     pub fn new(cx: &mut Context<FolioApp>) -> Self {
         let home = cx.new(HomeView::new);
         let tasks = cx.new(TasksView::new);
+        let graph_panel = cx.new(GraphPanel::new);
         // `FOLIO_START_VIEW=home|tasks` opens that screen first (handy for tests).
         let start = match std::env::var("FOLIO_START_VIEW").as_deref() {
             Ok("home") => Some(MainView::Home),
             Ok("tasks") => Some(MainView::Tasks),
+            Ok("graph") => Some(MainView::Graph),
             _ => None,
         };
         let subs = vec![
             cx.subscribe(&home, |this, _, ev: &HomeEvent, cx| this.on_home_event(ev, cx)),
             cx.subscribe(&tasks, |this, _, ev: &TasksEvent, cx| this.on_tasks_event(ev, cx)),
+            cx.subscribe(&graph_panel, |this, _, ev: &GraphPanelEvent, cx| this.on_graph_panel_event(ev, cx)),
         ];
-        Self { main: MainView::Page, start, home, tasks, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
     }
 }
 
@@ -99,6 +111,10 @@ impl FolioApp {
             self.trash_view = None;
             self.trash_sub = None;
         }
+        if view != MainView::Graph {
+            self.screens.graph = None;
+            self.screens.graph_sub = None;
+        }
         if view != MainView::Preview && self.preview.take().is_some() {
             self.preview_sub = None;
             self.history.update(cx, |h, cx| h.set_selected(None, cx));
@@ -106,6 +122,9 @@ impl FolioApp {
         match view {
             MainView::Home => self.screens.home.update(cx, |h, cx| h.show_again(cx)),
             _ => {}
+        }
+        if view == MainView::Graph {
+            self.open_graph_view(cx);
         }
         if matches!(view, MainView::Home | MainView::Tasks) {
             self.refresh_screens(Duration::ZERO, cx);
@@ -133,6 +152,7 @@ impl FolioApp {
             MainView::Home => (self.screens.home.clone().into_any_element(), "home"),
             MainView::Tasks => (self.screens.tasks.clone().into_any_element(), "tasks"),
             MainView::Trash => (self.trash_view.clone()?.into_any_element(), "trash"),
+            MainView::Graph => (self.screens.graph.clone()?.into_any_element(), "graph"),
             MainView::Preview => (self.preview.clone()?.into_any_element(), "preview"),
         };
         // Screen switch: a short fade and rise; it replays on every change of screen.
@@ -162,6 +182,7 @@ impl FolioApp {
         self.screens.open_tasks = None;
         self.screens.home.update(cx, |h, cx| h.reset(cx));
         self.screens.tasks.update(cx, |t, cx| t.reset(cx));
+        self.screens.graph_panel.update(cx, |g, cx| g.reset(cx));
     }
 
     /// Load what is on screen (always the counter) after `delay`. A newer request
@@ -210,6 +231,34 @@ impl FolioApp {
         if changed {
             cx.notify();
         }
+    }
+
+    // -- the graph ---------------------------------------------------------------------------
+
+    /// Show the notebook graph (from the toolbar, the command palette or `FOLIO_START_VIEW=graph`).
+    pub(crate) fn open_graph(&mut self, cx: &mut Context<Self>) {
+        if self.db.is_none() {
+            return;
+        }
+        self.page.update(cx, |p, cx| p.end_editing(None, cx));
+        if self.screens.main == MainView::Graph {
+            return;
+        }
+        self.show_main(MainView::Graph, cx);
+    }
+
+    /// Build the graph screen (called by `show_main`; it reads and lays out the graph in the background).
+    fn open_graph_view(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else {
+            self.screens.main = MainView::Page;
+            return;
+        };
+        let view = cx.new(|cx| GraphScreen::new(db, cx));
+        self.screens.graph_sub = Some(cx.subscribe(&view, |this, _, ev: &GraphEvent, cx| match ev {
+            GraphEvent::Open { page_id } => this.go_to(page_id, Dest::Current, None, false, cx),
+            GraphEvent::Close => this.show_main(MainView::Page, cx),
+        }));
+        self.screens.graph = Some(view);
     }
 
     // -- what the screens ask for ----------------------------------------------------------

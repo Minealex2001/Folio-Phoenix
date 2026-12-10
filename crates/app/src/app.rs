@@ -431,6 +431,7 @@ impl FolioApp {
         self.history_tick(cx);
         self.security_tick(cx);
         self.links_tick(cx);
+        self.graph_panel_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }
@@ -453,6 +454,7 @@ impl FolioApp {
             if st == SaveState::Saved {
                 self.screens_dirty(cx);
                 self.links.update(cx, |l, _| l.mark_dirty());
+                self.screens.graph_panel.update(cx, |g, _| g.mark_dirty());
             }
             self.save_state = st;
             cx.notify();
@@ -537,6 +539,7 @@ impl FolioApp {
                 self.db = Some(n.info.db.clone());
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
                 self.links.update(cx, |l, cx| l.set_context(Some(n.info.db.clone()), Some(n.writer.clone()), cx));
+                self.screens.graph_panel.update(cx, |g, cx| g.set_db(Some(n.info.db.clone()), cx));
                 self.refresh_trash_count(cx);
                 self.refresh_screens(Duration::ZERO, cx);
                 self.reader = Some(n.reader);
@@ -759,6 +762,7 @@ impl FolioApp {
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(None, cx));
         self.links.update(cx, |l, cx| l.show_page(None, cx));
+        self.screens.graph_panel.update(cx, |g, cx| g.show_page(None, cx));
         self.selected = None;
         self.load_task = None;
         self.page.update(cx, |p, cx| {
@@ -789,6 +793,7 @@ impl FolioApp {
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(Some(id.clone()), cx));
         self.links.update(cx, |l, cx| l.show_page(Some(id.clone()), cx));
+        self.screens.graph_panel.update(cx, |g, cx| g.show_page(Some(id.clone()), cx));
         self.selected = Some(ix);
         self.reveal_row(ix);
         if let Some(vix) = self.visible.iter().position(|&v| v == ix) {
@@ -950,6 +955,10 @@ impl FolioApp {
         let view = cx.new(|cx| SearchView::new(db, titles, window, cx));
         cx.subscribe_in(&view, window, |this, _, ev: &SearchEvent, window, cx| match ev {
             SearchEvent::Close => this.close_search(window, cx),
+            SearchEvent::Command(crate::search::Command::Graph) => {
+                this.close_search(window, cx);
+                this.open_graph(cx);
+            }
             SearchEvent::Open { page_id, block_id } => {
                 this.close_search(window, cx);
                 this.go_to(page_id, Dest::Current, block_id.clone(), false, cx);

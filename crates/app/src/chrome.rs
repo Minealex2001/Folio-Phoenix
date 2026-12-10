@@ -229,6 +229,15 @@ impl FolioApp {
                     .on_close(cx.listener(move |this, _, _, cx| this.close_tab(i, cx))),
             );
         }
+        if self.screens.main == MainView::Graph {
+            strip = strip.tab(
+                Tab::new("tab-graph", "Vista de grafo")
+                    .icon(IconName::GitBranch)
+                    .active(true)
+                    .max_width(t.sidebar_width)
+                    .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
+            );
+        }
         strip
             .on_new_tab(cx.listener(|this, _, _, cx| this.new_page(None, Dest::NewTab, cx)))
             .into_any_element()
@@ -297,6 +306,11 @@ impl FolioApp {
                     .on_click(list_button(BlockChoice::Todo)),
             )
             .right(
+                ToolbarButton::new("tb-graph", IconName::GitBranch)
+                    .tooltip("Vista de grafo")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_graph(cx))),
+            )
+            .right(
                 ToolbarButton::new("tb-panel", IconName::PanelRight)
                     .tooltip("Panel lateral")
                     .selected(self.panel.is_open())
@@ -363,9 +377,10 @@ impl FolioApp {
         let me = cx.entity();
         let link_count = self.links.read(cx).badge();
         let tabs = PanelTabs::new([
-            PanelTab::new("Esquema").icon(IconName::List),
-            PanelTab::new("Historial").icon(IconName::History),
-            PanelTab::new("Enlaces").icon(IconName::Link).badge(link_count),
+            PanelTab::new("Esquema"),
+            PanelTab::new("Historial"),
+            PanelTab::new("Enlaces").badge(link_count),
+            PanelTab::new("Grafo"),
         ])
             .active(self.panel_tab)
             .show_close(true)
@@ -380,6 +395,9 @@ impl FolioApp {
         } else if self.panel.mounted() && self.panel_tab == crate::links_view::TAB_LINKS {
             let body = div().w_full().child(self.links.clone());
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-links", self.panel_tab_epoch), t));
+        } else if self.panel.mounted() && self.panel_tab == crate::graph_panel::TAB_GRAPH {
+            let body = div().w_full().child(self.screens.graph_panel.clone());
+            panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-graph", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
             let page = self.page.read(cx);
             let outline = page.outline();

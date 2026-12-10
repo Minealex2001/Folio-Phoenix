@@ -933,7 +933,7 @@ fn mark_tag(m: &RowMark) -> Option<&'static str> {
     }
 }
 
-fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> AnyElement {
+pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> AnyElement {
     let text = || crate::blocks::rich_text(block, theme, struck).0;
     let line_h = theme.body_line_height();
     let body: AnyElement = match &block.kind {

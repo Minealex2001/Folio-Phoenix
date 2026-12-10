@@ -20,8 +20,23 @@ use crate::opener::open_reader;
 const MAX_HITS: usize = 30;
 const DEBOUNCE: Duration = Duration::from_millis(120);
 
+/// Things the palette can do besides opening a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// The notebook graph.
+    Graph,
+}
+
+/// Commands offered for what has been typed (all of them while it is empty).
+fn commands_for(query: &str) -> Vec<(Command, &'static str, IconName)> {
+    let q = crate::graph_model::fold(query.trim());
+    let all = [(Command::Graph, "Vista de grafo", IconName::GitBranch)];
+    all.into_iter().filter(|(_, label, _)| q.is_empty() || crate::graph_model::fold(label).contains(&q)).collect()
+}
+
 pub enum SearchEvent {
     Close,
+    Command(Command),
     Open { page_id: String, block_id: Option<String> },
 }
 
@@ -82,16 +97,26 @@ impl SearchView {
         cx.notify();
     }
 
+    fn commands(&self, cx: &Context<Self>) -> Vec<(Command, &'static str, IconName)> {
+        commands_for(&self.editor.read(cx).text().to_string())
+    }
+
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.hits.is_empty() {
+        let total = self.commands(cx).len() + self.hits.len();
+        if total == 0 {
             return;
         }
-        self.selected = (self.selected as isize + delta).clamp(0, self.hits.len() as isize - 1) as usize;
+        self.selected = (self.selected as isize + delta).clamp(0, total as isize - 1) as usize;
         cx.notify();
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
-        if let Some(h) = self.hits.get(self.selected) {
+        let cmds = self.commands(cx);
+        if let Some((c, _, _)) = cmds.get(self.selected) {
+            cx.emit(SearchEvent::Command(*c));
+            return;
+        }
+        if let Some(h) = self.hits.get(self.selected - cmds.len().min(self.selected)) {
             cx.emit(SearchEvent::Open { page_id: h.page_id.clone(), block_id: h.block_id.clone() });
         }
     }
@@ -152,8 +177,20 @@ impl Render for SearchView {
         } else if let Some(m) = self.message.clone() {
             palette = palette.message(m);
         }
+        let cmds = self.commands(cx);
+        for (i, (cmd, label, icon)) in cmds.iter().enumerate() {
+            let cmd = *cmd;
+            palette = palette.item(
+                PaletteItem::new(*icon, SharedString::from(*label))
+                    .detail("Comando")
+                    .selected(i == self.selected)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(SearchEvent::Command(cmd)))),
+            );
+        }
+        let off = cmds.len();
         if !empty_query {
             for (i, h) in self.hits.iter().enumerate() {
+                let i = i + off;
                 let detail = if h.block_id.is_some() { h.snippet.replace('\n', " ") } else { String::new() };
                 let mut item = PaletteItem::new(
                     if h.block_id.is_some() { IconName::Type } else { IconName::FileText },
