@@ -102,6 +102,9 @@ pub struct PopItem {
 pub struct DragState {
     pub uid: u64,
     pub from: usize,
+    /// The grip of a selected block was pressed: the roots of the whole selection move together
+    /// (empty: just this block).
+    pub roots: Vec<usize>,
     /// Where it would land: insertion index in `doc.blocks`, depth of the root, line position (window coords).
     pub target: Option<DropTarget>,
 }
@@ -233,6 +236,10 @@ impl PageView {
         if !matches!(self.doc.blocks[ix].kind, Kind::Table) {
             return;
         }
+        if drag && window.modifiers().shift && self.editing != Some(uid) && self.shift_click(uid, window, cx) {
+            return;
+        }
+        self.sel_forget();
         self.editing_title = false;
         self.close_slash(cx);
         self.expand_to(ix);
@@ -335,7 +342,14 @@ impl PageView {
                 }
             }
             EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
-            EditorEvent::BackspaceAtStart | EditorEvent::DeleteAtEnd | EditorEvent::MenuKey(_) | EditorEvent::PasteImage { .. } | EditorEvent::PasteUrl { .. } => {}
+            EditorEvent::SelectAllBlocks => self.select_all_blocks(window, cx),
+            EditorEvent::BackspaceAtStart
+            | EditorEvent::DeleteAtEnd
+            | EditorEvent::MenuKey(_)
+            | EditorEvent::PasteImage { .. }
+            | EditorEvent::PasteUrl { .. }
+            | EditorEvent::SelectBlocks { .. }
+            | EditorEvent::PasteBlocks => {}
         }
     }
 
@@ -458,11 +472,21 @@ impl PageView {
                     .entry(item("Eliminar tabla", IconName::Trash2, TableOp::Delete, true, true, cx));
             }
             MenuKind::Block => {
+                // On a selected block the menu acts on the whole selection.
+                let group = self.uid_in_selection(uid);
+                let n = if group { self.sel_block_count() } else { 1 };
+                let (dup, del) = if n > 1 {
+                    (format!("Duplicar {n} bloques"), format!("Eliminar {n} bloques"))
+                } else {
+                    ("Duplicar".to_string(), "Eliminar".to_string())
+                };
                 menu = menu.entry(MenuLabel::new("Bloque")).entry(
-                    folio_ui::overlays::MenuItem::new("Duplicar").icon(IconName::Copy).shortcut("Ctrl+D").on_click(cx.listener(
+                    folio_ui::overlays::MenuItem::new(dup).icon(IconName::Copy).shortcut("Ctrl+D").on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.close_block_menu(cx);
-                            if let Some(ix) = this.doc.index_of(uid) {
+                            if group {
+                                this.duplicate_selection(window, cx);
+                            } else if let Some(ix) = this.doc.index_of(uid) {
                                 let end = this.doc.blocks[ix].source.len();
                                 let sel = if matches!(this.doc.blocks[ix].kind, Kind::Table) { 0..0 } else { end..end };
                                 this.duplicate_block_at(ix, sel, window, cx);
@@ -470,11 +494,34 @@ impl PageView {
                         },
                     )),
                 );
+                // "Convertir en": every text block (of the selection, or this one).
+                let cur = &self.doc.blocks[ix].kind;
+                if group || cur.is_text() {
+                    menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Convertir en"));
+                    for choice in crate::page::BlockChoice::ALL {
+                        let kind = choice.kind();
+                        let on = !group && cur.same_family(&kind);
+                        menu = menu.entry(
+                            folio_ui::overlays::MenuItem::new(choice.menu_label()).checked(on).on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.close_block_menu(cx);
+                                    if group {
+                                        this.convert_selection(choice.kind(), window, cx);
+                                    } else {
+                                        this.set_block_kind(uid, choice, window, cx);
+                                    }
+                                },
+                            )),
+                        );
+                    }
+                }
                 menu = menu.entry(MenuSeparator).entry(
-                    folio_ui::overlays::MenuItem::new("Eliminar").icon(IconName::Trash2).danger(true).on_click(cx.listener(
+                    folio_ui::overlays::MenuItem::new(del).icon(IconName::Trash2).danger(true).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.close_block_menu(cx);
-                            if let Some(ix) = this.doc.index_of(uid) {
+                            if group {
+                                this.delete_selection(window, cx);
+                            } else if let Some(ix) = this.doc.index_of(uid) {
                                 this.structural(window, cx, |doc, now| doc.delete_subtree(ix, now));
                             }
                         },
@@ -1127,14 +1174,15 @@ impl PageView {
 
     pub(crate) fn begin_block_drag(&mut self, uid: u64, cx: &mut Context<Self>) {
         let Some(from) = self.doc.index_of(uid) else { return };
-        self.ext.drag = Some(DragState { uid, from, target: None });
+        let roots = self.group_for(uid);
+        self.ext.drag = Some(DragState { uid, from, roots, target: None });
         cx.notify();
     }
 
     /// Find where the pointer would drop the dragged block.
     fn drag_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(d) = self.ext.drag.as_ref() else { return };
-        let (uid, from) = (d.uid, d.from);
+        let (uid, from, roots) = (d.uid, d.from, d.roots.clone());
         let m = cx.global::<crate::theme::Theme>().metrics();
         let vp = self.list_state.viewport_bounds();
         // Near the edges the page scrolls under the pointer.
@@ -1176,6 +1224,7 @@ impl PageView {
         self.ext.drag = Some(DragState {
             uid,
             from,
+            roots,
             target: Some(DropTarget { to, depth, y: line_y, x, width: (col_w - depth as f32 * m.indent_per_depth).max(40.) }),
         });
         self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
@@ -1185,9 +1234,16 @@ impl PageView {
     fn drag_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.ext.drag.take() else { return };
         cx.notify();
-        let Some(t) = d.target else { return };
         let Some(from) = self.doc.index_of(d.uid) else { return };
-        let moved = self.structural(window, cx, |doc, now| doc.move_subtree(from, t.to, t.depth, now));
+        let moved = match d.target {
+            None => false,
+            Some(t) if d.roots.is_empty() => self.structural(window, cx, |doc, now| doc.move_subtree(from, t.to, t.depth, now)),
+            Some(t) => self.move_selection_to(&d.roots, t, window, cx),
+        };
+        if !moved {
+            // A press and release on the grip: select the block.
+            self.grip_click(d.uid, window, cx);
+        }
         if moved {
             self.ext.settle_epoch += 1;
             let epoch = self.ext.settle_epoch;

@@ -53,6 +53,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-y", Redo, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-z", Redo, Some(CONTEXT)),
     ]);
+    crate::selection::bind_keys(cx);
 }
 
 pub enum PageState {
@@ -105,6 +106,23 @@ pub enum BlockChoice {
 }
 
 impl BlockChoice {
+    /// The choices of the "Convertir en" menu, in order.
+    pub const ALL: [BlockChoice; 8] = [
+        BlockChoice::Text,
+        BlockChoice::H1,
+        BlockChoice::H2,
+        BlockChoice::H3,
+        BlockChoice::Bullet,
+        BlockChoice::Numbered,
+        BlockChoice::Todo,
+        BlockChoice::Quote,
+    ];
+
+    /// Menu label of the choice.
+    pub fn menu_label(self) -> &'static str {
+        Self::label_of(&self.kind())
+    }
+
     pub fn kind(self) -> Kind {
         match self {
             BlockChoice::Text => Kind::Paragraph,
@@ -227,6 +245,8 @@ pub struct PageView {
     pub(crate) restore_scroll: Option<(usize, f32)>,
     /// Tables, pictures, slash menu, block drag (see `page_ext.rs`).
     pub(crate) ext: crate::page_ext::PageExt,
+    /// Selected blocks (see `selection.rs`).
+    pub(crate) sel: crate::selection::SelState,
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
@@ -390,6 +410,7 @@ impl PageView {
             crumbs: Vec::new(),
             restore_scroll: None,
             ext: crate::page_ext::PageExt::new(),
+            sel: Default::default(),
         }
     }
 
@@ -477,6 +498,7 @@ impl PageView {
 
     /// Forget transient block UI (menus, drags, the cell being edited) of the previous page.
     pub(crate) fn reset_ext(&mut self, cx: &mut Context<Self>) {
+        self.sel_forget();
         self.ext.editing_cell = None;
         self.ext.drag = None;
         self.ext.resize = None;
@@ -961,6 +983,10 @@ impl PageView {
         let Some(ix) = self.doc.index_of(uid) else {
             return;
         };
+        // Shift+click on another block selects the blocks in between (see `selection.rs`).
+        if window.modifiers().shift && self.editing != Some(uid) && self.shift_click(uid, window, cx) {
+            return;
+        }
         let b = &self.doc.blocks[ix];
         let off = match display_ix {
             // Code is shown exactly as stored: the character index is the offset.
@@ -985,6 +1011,8 @@ impl PageView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Typing again ends a block selection.
+        self.sel_forget();
         let Some(mut ix) = self.doc.index_of(uid) else {
             self.end_editing(Some(window), cx);
             return;
@@ -1113,6 +1141,7 @@ impl PageView {
         if let Some(prev) = self.editing.take() {
             self.finish_block(prev);
         }
+        self.sel_forget();
         self.doc.history.seal();
         self.ext.editing_cell = None;
         self.close_slash(cx);
@@ -1231,6 +1260,11 @@ impl PageView {
             }
             EditorEvent::DuplicateBlock => self.duplicate_current_block(window, cx),
             EditorEvent::PasteUrl { url } => self.offer_url(url.clone(), cx),
+            EditorEvent::SelectAllBlocks => self.select_all_blocks(window, cx),
+            EditorEvent::SelectBlocks { up } => self.select_from_edge(*up, window, cx),
+            EditorEvent::PasteBlocks => {
+                self.paste_blocks(window, cx);
+            }
             EditorEvent::Enter => self.on_enter(window, cx),
             EditorEvent::BackspaceAtStart => self.on_backspace_at_start(window, cx),
             EditorEvent::DeleteAtEnd => self.on_delete_at_end(window, cx),
@@ -1664,7 +1698,7 @@ impl PageView {
                     dir: self.ext.dir.clone(),
                 },
             );
-            self.decorate_row(block.uid, el, weak, theme, tk)
+            self.decorate_row(block.uid, block_ix, el, weak, theme, tk)
         } else {
             let mut footer = div().h(px(160.));
             if self.doc.blocks.is_empty() {
@@ -1691,7 +1725,7 @@ impl PageView {
     }
 
     /// The grip, the dimming of a dragged block and the settle animation.
-    fn decorate_row(&self, uid: u64, el: AnyElement, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens) -> AnyElement {
+    fn decorate_row(&self, uid: u64, block_ix: usize, el: AnyElement, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens) -> AnyElement {
         let group = SharedString::from(format!("row{uid}"));
         let w = weak.clone();
         let grip = div()
@@ -1709,9 +1743,10 @@ impl PageView {
             .invisible()
             .group_hover(group.clone(), |s| s.visible())
             .hover(|s| s.bg(theme.divider))
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
                 cx.stop_propagation();
-                w.update(cx, |p, cx| p.begin_block_drag(uid, cx)).ok();
+                let (ctrl, shift) = (ev.modifiers.control || ev.modifiers.platform, ev.modifiers.shift);
+                w.update(cx, |p, cx| p.grip_down(uid, ctrl, shift, window, cx)).ok();
             })
             .on_mouse_down(MouseButton::Right, {
                 let w = weak.clone();
@@ -1722,12 +1757,28 @@ impl PageView {
                 }
             })
             .child(folio_ui::Icon::new(IconName::GripVertical).size(theme.icon_size).color(theme.text_faint));
-        let dragging = self.ext.drag.as_ref().is_some_and(|d| d.uid == uid);
+        let dragging = self.ext.drag.as_ref().is_some_and(|d| d.uid == uid || (!d.roots.is_empty() && self.is_selected(block_ix)));
+        // Selected blocks: a fill behind the row, rounded where a run of selected rows starts or
+        // ends and continuous in between, easing in (see `selection.rs`).
+        let fill = self.sel_fill(block_ix).map(|(first, last)| {
+            let r = theme.radius_small * 2.;
+            let bar = div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(theme.content_pad_x - px(8.))
+                .right(theme.content_pad_x - px(8.))
+                .bg(theme.selection)
+                .when(first, |d| d.rounded_t(r))
+                .when(last, |d| d.rounded_b(r));
+            folio_ui::motion::fade_in(bar, ("selfill", uid as usize), tk)
+        });
         let base = div()
             .relative()
             .w_full()
             .px(theme.content_pad_x)
             .group(group)
+            .children(fill)
             .child(grip)
             .child(div().w_full().child(el))
             .when(dragging, |d| d.opacity(0.4));
@@ -1851,6 +1902,9 @@ impl Render for PageView {
             self.rebuild_rows(m);
         }
 
+        #[cfg(debug_assertions)]
+        self.maybe_run_test_actions(window, cx);
+
         if self.pending_title_edit && matches!(self.state, PageState::Ready) {
             self.pending_title_edit = false;
             cx.defer_in(window, |this, window, cx| this.start_editing_title(window, cx));
@@ -1961,6 +2015,7 @@ impl Render for PageView {
                     .child(rows)
                     .child(self.render_scrollbar(theme, cx))
                     .children(self.render_drag_layer(cx))
+                    .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
@@ -1978,16 +2033,38 @@ impl Render for PageView {
                     .into_any_element()
             }
         };
+        let mut key_context = gpui::KeyContext::default();
+        key_context.add(CONTEXT);
+        if self.selecting() {
+            key_context.add("selecting");
+        }
         div()
-            .key_context(CONTEXT)
+            .key_context(key_context)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::on_sel_clear))
+            .on_action(cx.listener(Self::on_sel_all))
+            .on_action(cx.listener(Self::on_sel_edit))
+            .on_action(cx.listener(Self::on_sel_delete))
+            .on_action(cx.listener(Self::on_sel_duplicate))
+            .on_action(cx.listener(Self::on_sel_indent))
+            .on_action(cx.listener(Self::on_sel_outdent))
+            .on_action(cx.listener(Self::on_sel_copy))
+            .on_action(cx.listener(Self::on_sel_cut))
+            .on_action(cx.listener(Self::on_sel_paste))
+            .on_action(cx.listener(Self::on_sel_extend_up))
+            .on_action(cx.listener(Self::on_sel_extend_down))
+            .on_action(cx.listener(Self::on_sel_step_up))
+            .on_action(cx.listener(Self::on_sel_step_down))
+            .on_action(cx.listener(Self::on_move_up))
+            .on_action(cx.listener(Self::on_move_down))
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| this.on_sel_key(ev, window, cx)))
             // Blocks stop propagation of their own presses, so what reaches
             // here is the empty area of the page.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.on_background_click(window, cx)),
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| this.on_background_press(ev, window, cx)),
             )
             .on_mouse_up(
                 MouseButton::Left,

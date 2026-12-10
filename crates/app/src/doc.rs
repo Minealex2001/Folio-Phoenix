@@ -13,7 +13,7 @@ use folio_core::Block;
 use crate::edit::{BlockOp, diff_splice};
 use crate::history::{Applied, Caret, Class, History};
 use crate::ids;
-use crate::model::{DocBlock, Kind, renumber};
+use crate::model::{DocBlock, Kind, prepare_blocks, renumber};
 use crate::ops::{self, BackspacePlan, EnterPlan};
 use crate::shortcuts::Shortcut;
 
@@ -529,6 +529,230 @@ impl Doc {
         Some(Edited { caret })
     }
 
+    // -- several blocks at once (block selection) ----------------------------------------
+    //
+    // Each takes the selected *roots* (indices, see `selection`) and treats every root together
+    // with its children; each is one undo step.
+
+    /// The subtrees of `roots` as sorted disjoint ranges.
+    pub fn root_ranges(&self, roots: &[usize]) -> Vec<Range<usize>> {
+        crate::selection::root_ranges(&self.blocks[..], roots)
+    }
+
+    /// Delete the blocks rooted at `roots` with their children. A page never ends up empty:
+    /// when everything goes, one empty paragraph is left. The caret goes to the end of the block
+    /// above the first root, or to the start of the block below.
+    pub fn delete_roots(&mut self, roots: &[usize], now_ms: u64) -> Option<Edited> {
+        let ranges = self.root_ranges(roots);
+        let first = ranges.first()?.start;
+        let last_end = ranges.last()?.end;
+        let before = Caret { uid: self.blocks[first].uid, sel: 0..0 };
+        let kept: Vec<DocBlock> = (first..last_end)
+            .filter(|&i| !crate::selection::in_ranges(&ranges, i))
+            .map(|i| self.blocks[i].clone())
+            .collect();
+        if first == 0 && last_end == self.blocks.len() {
+            let empty = self.new_block(Kind::Paragraph, 0, String::new());
+            let caret = Caret { uid: empty.uid, sel: 0..0 };
+            self.splice(0, last_end, vec![empty], before, caret.clone(), Class::Discrete, now_ms);
+            return Some(Edited { caret });
+        }
+        let caret = match first.checked_sub(1) {
+            Some(p) => {
+                let len = if matches!(self.blocks[p].kind, Kind::Table) { 0 } else { self.blocks[p].source.len() };
+                Caret { uid: self.blocks[p].uid, sel: len..len }
+            }
+            None => {
+                let next = kept.first().or_else(|| self.blocks.get(last_end))?;
+                Caret { uid: next.uid, sel: 0..0 }
+            }
+        };
+        self.splice(first, last_end - first, kept, before, caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
+    /// Tab / Shift+Tab on several roots: every root moves one level with its children, in order,
+    /// each under the same rules as [`Doc::indent`] (at most one level under the block above,
+    /// never beyond the depth limit); roots that cannot move stay. `None` when none could.
+    pub fn indent_roots(&mut self, roots: &[usize], delta: i32, now_ms: u64) -> Option<Edited> {
+        let mut roots: Vec<usize> = roots.iter().copied().filter(|&r| r < self.blocks.len()).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let mut top: Vec<usize> = Vec::new();
+        let mut covered = 0;
+        for r in roots {
+            if r >= covered {
+                covered = self.subtree_end(r);
+                top.push(r);
+            }
+        }
+        let (lo, hi) = (*top.first()?, covered);
+        let mut run: Vec<DocBlock> = self.blocks[lo..hi].to_vec();
+        let mut changed = false;
+        for &r in &top {
+            let b = &run[r - lo];
+            let Some(mut depth) = ops::indent(&b.kind, b.depth, delta) else { continue };
+            if delta > 0 {
+                let above = r.checked_sub(1).map(|j| if j >= lo { run[j - lo].depth } else { self.blocks[j].depth });
+                depth = depth.min(above.map_or(0, |d| d + 1));
+                if depth <= b.depth {
+                    continue;
+                }
+            }
+            let old = b.depth;
+            let shift = depth as i64 - old as i64;
+            let mut end = r - lo + 1;
+            while end < run.len() && run[end].depth > old {
+                end += 1;
+            }
+            if run[r - lo..end].iter().any(|c| c.depth as i64 + shift > ops::MAX_DEPTH as i64) {
+                continue;
+            }
+            for c in &mut run[r - lo..end] {
+                c.depth = (c.depth as i64 + shift) as u32;
+            }
+            changed = true;
+        }
+        if !changed {
+            return None;
+        }
+        let caret = Caret { uid: self.blocks[lo].uid, sel: 0..0 };
+        self.splice(lo, hi - lo, run, caret.clone(), caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
+    /// Turn every text block among the blocks of `roots` (children included) into `kind`; other
+    /// blocks stay as they are. `None` when nothing changed.
+    pub fn convert_roots(&mut self, roots: &[usize], kind: &Kind, now_ms: u64) -> Option<Edited> {
+        let ranges = self.root_ranges(roots);
+        let (lo, hi) = (ranges.first()?.start, ranges.last()?.end);
+        let mut run: Vec<DocBlock> = self.blocks[lo..hi].to_vec();
+        let mut changed = false;
+        for (k, b) in run.iter_mut().enumerate() {
+            if !crate::selection::in_ranges(&ranges, lo + k) || !b.kind.is_text() || b.kind.same_family(kind) {
+                continue;
+            }
+            b.set_kind(kind.clone());
+            b.checked = false;
+            changed = true;
+        }
+        if !changed {
+            return None;
+        }
+        let caret = Caret { uid: self.blocks[lo].uid, sel: 0..0 };
+        self.splice(lo, hi - lo, run, caret.clone(), caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
+    /// Drag a selection: move the blocks of `roots` (with children, in their order) so that they
+    /// sit together before block `to` (`blocks.len()` = the end); the first root gets `depth`, the
+    /// rest keep their offset to it. `None` if `to` lies inside a moved subtree or nothing would
+    /// change. One undo step; the store only sees `Move`s where it can (see `edit`).
+    pub fn move_roots(&mut self, roots: &[usize], to: usize, depth: u32, now_ms: u64) -> Option<Edited> {
+        let ranges = self.root_ranges(roots);
+        let (first, last_end) = (ranges.first()?.start, ranges.last()?.end);
+        if to > self.blocks.len() || ranges.iter().any(|r| r.start < to && to < r.end) {
+            return None;
+        }
+        let delta = depth as i64 - self.blocks[first].depth as i64;
+        let (lo, hi) = (first.min(to), last_end.max(to));
+        let chunk: Vec<DocBlock> = ranges
+            .iter()
+            .flat_map(|r| self.blocks[r.clone()].iter())
+            .map(|b| {
+                let mut nb = b.clone();
+                nb.depth = (b.depth as i64 + delta).clamp(0, ops::MAX_DEPTH as i64) as u32;
+                nb
+            })
+            .collect();
+        let mut run: Vec<DocBlock> = Vec::with_capacity(hi - lo);
+        for i in lo..hi {
+            if i == to {
+                run.extend(chunk.iter().cloned());
+            }
+            if !crate::selection::in_ranges(&ranges, i) {
+                run.push(self.blocks[i].clone());
+            }
+        }
+        if to >= hi {
+            run.extend(chunk.iter().cloned());
+        }
+        let same = run.len() == hi - lo
+            && run.iter().zip(&self.blocks[lo..hi]).all(|(a, b)| a.uid == b.uid && a.depth == b.depth);
+        if same {
+            return None;
+        }
+        let caret = Caret { uid: self.blocks[first].uid, sel: 0..0 };
+        self.splice(lo, hi - lo, run, caret.clone(), caret.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret })
+    }
+
+    /// Alt+Shift+Up / Down: move the selected run (`roots` must form one run) past the previous /
+    /// next sibling with its subtree. `None` at the edge of the parent (the structure is not
+    /// changed by this shortcut), or when the roots are not one run.
+    pub fn move_run(&mut self, roots: &[usize], up: bool, sel: Range<usize>, now_ms: u64) -> Option<Edited> {
+        let ranges = self.root_ranges(roots);
+        if ranges.len() != 1 {
+            return None;
+        }
+        let run = ranges[0].clone();
+        let mut sorted: Vec<usize> = roots.to_vec();
+        sorted.sort_unstable();
+        let uid = self.blocks[run.start].uid;
+        let (at, new): (usize, Vec<DocBlock>) = if up {
+            let ps = crate::selection::previous_peer(&self.blocks[..], run.start)?;
+            if self.blocks[ps].depth != self.blocks[run.start].depth {
+                return None;
+            }
+            let mut v = self.blocks[run.clone()].to_vec();
+            v.extend(self.blocks[ps..run.start].iter().cloned());
+            (ps, v)
+        } else {
+            let last_root = *sorted.last()?;
+            let next = run.end;
+            if next >= self.blocks.len() || self.blocks[next].depth != self.blocks[last_root].depth {
+                return None;
+            }
+            let ne = self.subtree_end(next);
+            let mut v = self.blocks[next..ne].to_vec();
+            v.extend(self.blocks[run.clone()].iter().cloned());
+            (run.start, v)
+        };
+        let len = if up { run.end - at } else { new.len() };
+        let before = Caret { uid, sel: sel.clone() };
+        let after = Caret { uid, sel };
+        self.splice(at, len, new, before, after.clone(), Class::Discrete, now_ms);
+        Some(Edited { caret: after })
+    }
+
+    /// Insert copies of `items` (new ids; the first gets `depth`, the others keep their offset)
+    /// at index `at`, replacing `replace` blocks there (an empty block the paste lands in). One
+    /// undo step. Returns the range of the new blocks.
+    pub fn insert_copies(
+        &mut self,
+        at: usize,
+        replace: usize,
+        items: &[Block],
+        depth: u32,
+        now_ms: u64,
+    ) -> Option<(Edited, Range<usize>)> {
+        let base = items.first()?.depth;
+        let at = at.min(self.blocks.len());
+        let mut new = prepare_blocks(items.to_vec());
+        for b in &mut new {
+            let fresh = self.new_block(Kind::Paragraph, 0, String::new());
+            b.uid = fresh.uid;
+            b.id = fresh.id;
+            b.depth = (b.depth as i64 + depth as i64 - base as i64).clamp(0, ops::MAX_DEPTH as i64) as u32;
+            b.extra.remove("syncGroupId");
+        }
+        let n = new.len();
+        let caret = Caret { uid: new[0].uid, sel: 0..0 };
+        let before = Caret { uid: self.blocks.get(at.saturating_sub(1)).map_or(caret.uid, |b| b.uid), sel: 0..0 };
+        self.splice(at, replace, new, before, caret.clone(), Class::Discrete, now_ms);
+        Some((Edited { caret }, at..at + n))
+    }
+
     pub fn toggle_todo(&mut self, ix: usize, now_ms: u64) -> Option<Edited> {
         let b = self.blocks.get(ix)?;
         if !matches!(b.kind, Kind::Todo) {
@@ -927,5 +1151,170 @@ mod tests {
         assert_eq!(d.blocks.len(), 1);
         assert_eq!(e.caret.sel, mid..mid);
         assert_eq!(d.blocks[0].source, "日本👨‍👩‍👧語é");
+    }
+
+    // -- several blocks at once ----------------------------------------------------------
+
+    fn depths(d: &Doc) -> Vec<u32> {
+        d.blocks.iter().map(|b| b.depth).collect()
+    }
+
+    /// a b(1) c(2) d e f(1) g
+    fn outline() -> Doc {
+        doc_depths(&[
+            ("paragraph", "a", 0),
+            ("bullet", "b", 1),
+            ("bullet", "c", 2),
+            ("paragraph", "d", 0),
+            ("paragraph", "e", 0),
+            ("bullet", "f", 1),
+            ("paragraph", "g", 0),
+        ])
+    }
+
+    #[test]
+    fn deleting_roots_takes_the_children_and_is_one_undo_step() {
+        let mut d = outline();
+        d.take_ops();
+        // roots a (with b, c) and e (with f); d stays between them
+        let e = d.delete_roots(&[0, 4], 0).unwrap();
+        assert_eq!(texts(&d), ["d", "g"]);
+        assert_eq!(e.caret.uid, d.blocks[0].uid, "no block above: the caret goes to the one below");
+        assert_eq!(d.take_ops().iter().filter(|o| matches!(o, BlockOp::Delete { .. })).count(), 5);
+        d.undo().unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "d", "e", "f", "g"]);
+        assert!(!d.history.can_undo(), "one step");
+        // a child root inside a parent root is not deleted twice
+        let e = d.delete_roots(&[3, 1, 0], 1).unwrap();
+        assert_eq!(texts(&d), ["e", "f", "g"]);
+        assert_eq!(e.caret.uid, d.blocks[0].uid);
+        // below the first block: the caret goes to the end of the block above
+        let mut d = outline();
+        let e = d.delete_roots(&[3], 0).unwrap();
+        assert_eq!(e.caret, Caret { uid: d.blocks[2].uid, sel: 1..1 });
+    }
+
+    #[test]
+    fn deleting_everything_leaves_an_empty_paragraph() {
+        let mut d = outline();
+        d.delete_roots(&[0, 3, 4, 6], 0).unwrap();
+        assert_eq!(d.blocks.len(), 1);
+        assert!(d.blocks[0].source.is_empty());
+        d.undo().unwrap();
+        assert_eq!(d.blocks.len(), 7);
+        assert!(d.delete_roots(&[], 1).is_none());
+        assert!(d.delete_roots(&[99], 1).is_none());
+    }
+
+    #[test]
+    fn indenting_roots_keeps_their_structure_and_the_clamp() {
+        let mut d = doc_depths(&[("paragraph", "a", 0), ("bullet", "b", 0), ("bullet", "c", 1), ("bullet", "d", 0), ("bullet", "e", 0)]);
+        // b (with c) and d and e: b goes under a, d under c's block, e under d
+        d.indent_roots(&[1, 3, 4], 1, 0).unwrap();
+        assert_eq!(depths(&d), [0, 1, 2, 1, 1]);
+        d.undo().unwrap();
+        assert_eq!(depths(&d), [0, 0, 1, 0, 0]);
+        assert!(!d.history.can_undo());
+        // the first block has nothing above it: it stays, the others move
+        d.indent_roots(&[0, 1], 1, 1).unwrap();
+        assert_eq!(depths(&d), [0, 1, 2, 0, 0]);
+        // outdent: all move one level up, children with them
+        d.indent_roots(&[1], -1, 2).unwrap();
+        assert_eq!(depths(&d), [0, 0, 1, 0, 0]);
+        // nothing can move: None
+        assert!(d.indent_roots(&[0], -1, 3).is_none());
+        assert!(d.indent_roots(&[0], 1, 3).is_none());
+        // a subtree already at the depth limit refuses to go deeper
+        let mut d = doc_depths(&[("paragraph", "a", 5), ("bullet", "b", 5), ("bullet", "c", 6)]);
+        assert!(d.indent_roots(&[1], 1, 0).is_none());
+    }
+
+    #[test]
+    fn converting_roots_changes_text_blocks_only_including_children() {
+        let mut d = doc_depths(&[("paragraph", "a", 0), ("bullet", "b", 1), ("divider", "", 1), ("code", "x", 0), ("paragraph", "z", 0)]);
+        d.convert_roots(&[0, 3], &Kind::H2, 0).unwrap();
+        assert_eq!(kinds(&d), ["h2", "h2", "divider", "code", "paragraph"]);
+        assert!(d.convert_roots(&[0], &Kind::H2, 1).is_none(), "nothing to change");
+        d.convert_roots(&[0], &Kind::Todo, 2).unwrap();
+        assert_eq!(kinds(&d)[..2], ["todo", "todo"]);
+        d.undo().unwrap();
+        assert_eq!(kinds(&d)[..2], ["h2", "h2"]);
+        // numbering follows
+        d.convert_roots(&[4], &Kind::Numbered(1), 3).unwrap();
+        assert_eq!(d.blocks[4].kind, Kind::Numbered(1));
+    }
+
+    #[test]
+    fn moving_roots_together_keeps_order_offsets_and_sends_moves() {
+        let mut d = outline();
+        d.take_ops();
+        // move a(+b,c) and e(+f) to the end, as a group
+        d.move_roots(&[0, 4], 7, 0, 0).unwrap();
+        assert_eq!(texts(&d), ["d", "g", "a", "b", "c", "e", "f"]);
+        assert_eq!(depths(&d), [0, 0, 0, 1, 2, 0, 1]);
+        let ops = d.take_ops();
+        assert!(ops.iter().all(|o| !matches!(o, BlockOp::Insert { .. } | BlockOp::Delete { .. })), "{ops:?}");
+        d.undo().unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "d", "e", "f", "g"]);
+        // into the middle at another depth: the offsets between the roots stay
+        d.move_roots(&[4], 3, 1, 1).unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "e", "f", "d", "g"]);
+        assert_eq!(depths(&d), [0, 1, 2, 1, 2, 0, 0]);
+        // dropping inside a moved subtree, or where it already is: refused
+        let mut d = outline();
+        assert!(d.move_roots(&[0], 2, 0, 0).is_none());
+        assert!(d.move_roots(&[0], 0, 0, 0).is_none());
+        assert!(d.move_roots(&[3], 4, 0, 0).is_none());
+        assert!(d.move_roots(&[3], 99, 0, 0).is_none());
+    }
+
+    #[test]
+    fn alt_shift_moves_a_run_past_the_sibling_subtree() {
+        let mut d = outline();
+        d.take_ops();
+        // d goes above a's whole subtree
+        d.move_run(&[3], true, 0..0, 0).unwrap();
+        assert_eq!(texts(&d), ["d", "a", "b", "c", "e", "f", "g"]);
+        // and the other way: past e with f
+        d.move_run(&[0], false, 0..0, 1).unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "d", "e", "f", "g"]);
+        d.move_run(&[3], false, 0..0, 2).unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "e", "f", "d", "g"]);
+        // the top and the bottom of the page, and the edge of a parent
+        let mut d = outline();
+        assert!(d.move_run(&[0], true, 0..0, 3).is_none());
+        assert!(d.move_run(&[6], false, 0..0, 3).is_none());
+        assert!(d.move_run(&[1], true, 0..0, 3).is_none(), "b is the first child of a");
+        assert!(d.move_run(&[2], false, 0..0, 3).is_none(), "c is the last descendant of a; d is shallower");
+        // a run of two roots
+        let mut d = outline();
+        d.move_run(&[3, 4], true, 0..0, 4).unwrap();
+        assert_eq!(texts(&d), ["d", "e", "f", "a", "b", "c", "g"]);
+        // roots with a gap are not one run
+        assert!(d.move_run(&[0, 3], false, 0..0, 5).is_none());
+        d.undo().unwrap();
+        assert_eq!(texts(&d), ["a", "b", "c", "d", "e", "f", "g"]);
+    }
+
+    #[test]
+    fn pasting_copies_gets_new_ids_depth_offsets_and_replaces_an_empty_block() {
+        let src = outline();
+        let items: Vec<Block> = src.blocks[1..3].iter().map(|b| b.to_core()).collect(); // b(1) c(2)
+        let mut d = doc(&[("paragraph", "x"), ("paragraph", ""), ("paragraph", "y")]);
+        let (e, range) = d.insert_copies(1, 1, &items, 0, 0).unwrap();
+        assert_eq!(texts(&d), ["x", "b", "c", "y"]);
+        assert_eq!(depths(&d), [0, 0, 1, 0], "the first one takes the asked depth, the rest keep their offset");
+        assert_eq!(range, 1..3);
+        assert_eq!(e.caret.uid, d.blocks[1].uid);
+        let ids: HashSet<_> = d.blocks.iter().map(|b| b.id.clone()).collect();
+        assert_eq!(ids.len(), 4);
+        assert_ne!(d.blocks[1].id, src.blocks[1].id);
+        d.undo().unwrap();
+        assert_eq!(texts(&d), ["x", "", "y"]);
+        // after a block, deeper than the limit: clamped
+        let (_, r) = d.insert_copies(3, 0, &items, 6, 1).unwrap();
+        assert_eq!(r, 3..5);
+        assert_eq!(depths(&d)[3..], [6, 6]);
+        assert!(d.insert_copies(0, 0, &[], 0, 2).is_none());
     }
 }
