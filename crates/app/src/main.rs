@@ -235,7 +235,7 @@ fn main() {
         Some(instance::Claim::First(g)) => Some(g),
         None => None,
     };
-    gpui_platform::application().with_assets(folio_ui::Assets).run(move |cx: &mut App| {
+    shell::hooks(gpui_platform::application().with_assets(folio_ui::Assets)).run(move |cx: &mut App| {
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.
         let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
         folio_ui::init(cx, folio_ui::Appearance::Dark);

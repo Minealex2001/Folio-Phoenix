@@ -49,6 +49,13 @@ gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The tray on macOS (menu-bar status item) and Linux (StatusNotifierItem over D-Bus: the `ksni` backend,
+# no GTK). MIT OR Apache-2.0.
+[target.'cfg(not(windows))'.dependencies]
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+# Desktop notifications: Notification Center on macOS, org.freedesktop.Notifications on Linux. MIT OR Apache-2.0.
+notify-rust = "4"
+
 [dev-dependencies]
 tempfile = "3"
 

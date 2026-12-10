@@ -13,7 +13,13 @@ use folio_meeting::transcribe::{Abort, Loader, Ready, Transcriber};
 use folio_meeting::worker::{Backend, emitter, serve};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
-const GPU_BACKEND: Option<&str> = if cfg!(feature = "vulkan") { Some("vulkan") } else { None };
+const GPU_BACKEND: Option<&str> = if cfg!(feature = "vulkan") {
+    Some("vulkan")
+} else if cfg!(feature = "metal") {
+    Some("metal")
+} else {
+    None
+};
 
 /// whisper.cpp's log, kept so the backend really chosen can be read from it (and quiet otherwise).
 mod logcap {
@@ -225,7 +231,13 @@ mod diar {
     use folio_meeting::speakers::{DiarLoader, Diarizer};
     use sherpa_onnx::{OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, SpeakerEmbeddingExtractor, SpeakerEmbeddingExtractorConfig};
 
-    /// Its DLLs are next to the worker (they are delay-loaded: without them the worker still records).
+    /// Windows: its DLLs are next to the worker (they are delay-loaded: without them the worker still
+    /// records). macOS and Linux link it statically.
+    #[cfg(not(windows))]
+    pub fn available() -> bool {
+        true
+    }
+    #[cfg(windows)]
     pub fn available() -> bool {
         let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return false };
         ["sherpa-onnx-c-api.dll", "onnxruntime.dll"].iter().all(|d| dir.join(d).is_file())
@@ -297,7 +309,6 @@ fn main() {
         return;
     }
     // Lower priority than Folio: transcription must never make the app stutter.
-    #[cfg(windows)]
     lower_priority();
     let backend = Backend {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -309,6 +320,14 @@ fn main() {
     };
     let emit = emitter(Box::new(std::io::stdout()));
     serve(BufReader::new(std::io::stdin()), emit, backend);
+}
+
+#[cfg(unix)]
+fn lower_priority() {
+    // SAFETY: plain call; raising our own niceness needs no privilege.
+    unsafe {
+        libc::nice(10);
+    }
 }
 
 #[cfg(windows)]

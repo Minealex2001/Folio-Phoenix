@@ -14,6 +14,8 @@ description = "Folio's meeting recorder and transcriber, run as a separate proce
 default = ["vulkan"]
 # Vendor-neutral GPU (NVIDIA, AMD, Intel). Build needs the Vulkan SDK; the user's PC only the driver's vulkan-1.dll.
 vulkan = ["whisper-rs/vulkan"]
+# Apple GPU (macOS): `--no-default-features --features metal`.
+metal = ["whisper-rs/metal"]
 
 [dependencies]
 folio-meeting = { path = "../meeting" }
@@ -22,8 +24,14 @@ log = "0.4"
 # Speaker separation at stop (pyannote segmentation + CAM++ on ONNX Runtime, processor only). Apache-2.0.
 # `shared`: its two DLLs go next to the exe (`./x.ps1 worker` copies them); the static MT build clashes
 # with whisper.cpp's /MD runtime.
-sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
 serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
+# macOS and Linux: linked statically (sherpa-onnx's prebuilt static libraries), so nothing to ship beside it.
+[target.'cfg(not(windows))'.dependencies]
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["static"] }
+libc = "0.2"
 
 [profile.release]
 debug = false

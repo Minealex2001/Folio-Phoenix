@@ -69,9 +69,49 @@ pub fn claim(key: &str, show: bool) -> Claim {
     Claim::Second
 }
 
-#[cfg(not(windows))]
-pub fn claim(_key: &str, _show: bool) -> Claim {
+/// macOS and Linux: a Unix socket named after the key. A second launch that can connect writes `show`
+/// (or nothing with `--background`) and exits; the first one listens on a thread and queues
+/// [`crate::tray::Cmd::Show`]. A socket left by a crashed run refuses connections and is replaced.
+/// (A bundled Folio on macOS is also kept single by the system, which sends `reopen` instead.)
+#[cfg(unix)]
+pub fn claim(key: &str, show: bool) -> Claim {
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let path = socket_path(key);
+    if let Ok(mut s) = UnixStream::connect(&path) {
+        if show {
+            let _ = s.write_all(b"show");
+        }
+        return Claim::Second;
+    }
+    // ponytail: two launches in the same instant can both get here; the later bind wins.
+    let _ = std::fs::remove_file(&path);
+    match UnixListener::bind(&path) {
+        Ok(l) => {
+            std::thread::Builder::new()
+                .name("folio-instance".into())
+                .spawn(move || {
+                    for c in l.incoming().flatten() {
+                        let mut msg = String::new();
+                        let _ = (&c).take(16).read_to_string(&mut msg);
+                        if msg == "show" {
+                            crate::tray::post(crate::tray::Cmd::Show);
+                        }
+                    }
+                })
+                .ok();
+        }
+        Err(e) => eprintln!("[folio] single instance off ({}): {e}", path.display()),
+    }
     Claim::First(Guard(0))
+}
+
+/// The socket: in `$XDG_RUNTIME_DIR` (Linux, private to the user) or the user's temporary folder
+/// (macOS: per user). Short, as socket paths are limited to about 100 bytes.
+#[cfg(unix)]
+pub fn socket_path(key: &str) -> std::path::PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    dir.join(format!("folio-{key}.sock"))
 }
 
 /// Find the running instance's tray window (it may still be starting) and ask it to show itself.
@@ -128,6 +168,16 @@ mod tests {
         assert_ne!(mutex_name(&dev), mutex_name(&rel));
         assert!(mutex_name(&dev).starts_with("Local\\Folio.Instance."));
         assert!(tray_class(&dev).starts_with("Folio.Tray."));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_second_launch_finds_the_first() {
+        let key = key_for_text(&format!("/tmp/folio-instance-test-{}", std::process::id()));
+        let first = claim(&key, true);
+        assert!(matches!(first, Claim::First(_)));
+        assert!(matches!(claim(&key, false), Claim::Second), "the socket answers while the first runs");
+        let _ = std::fs::remove_file(socket_path(&key));
     }
 
     #[test]

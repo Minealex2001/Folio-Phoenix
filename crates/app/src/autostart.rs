@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+#[cfg(windows)]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// The registry value name for this build.
@@ -101,17 +102,156 @@ fn delete(name: &str) -> Result<(), String> {
     if r == 0 { Ok(()) } else { Err(format!("error {r}")) }
 }
 
-#[cfg(not(windows))]
-fn read(_: &str) -> Option<String> {
-    None
+// macOS: a LaunchAgent, `~/Library/LaunchAgents/<label>.plist` (works for the bare binary and for the
+// bundle; `SMAppService` would need a signed bundle). Linux: an XDG autostart entry,
+// `$XDG_CONFIG_HOME/autostart/<file>.desktop`. Both hold the same command as on Windows, as arguments.
+
+#[cfg_attr(windows, allow(unused_imports))]
+pub use entry::*;
+
+/// The entry files' content, kept pure so every system tests it.
+#[cfg_attr(windows, allow(dead_code))]
+mod entry {
+    /// The arguments of a `command_line` (double-quoted parts kept together, quotes removed).
+    pub fn split_args(cmd: &str) -> Vec<String> {
+        let (mut out, mut cur, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+        for c in cmd.chars() {
+            match c {
+                '"' => (quoted, any) = (!quoted, true),
+                c if c.is_whitespace() && !quoted => {
+                    if any {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                    any = false;
+                }
+                c => {
+                    cur.push(c);
+                    any = true;
+                }
+            }
+        }
+        if any {
+            out.push(cur);
+        }
+        out
+    }
+
+    /// Back to the `command_line` form: everything but the flags is quoted.
+    pub fn join_args(args: &[String]) -> String {
+        args.iter().map(|a| if a.starts_with("--") { a.clone() } else { format!("\"{a}\"") }).collect::<Vec<_>>().join(" ")
+    }
+
+    /// A file name from the value name: `Folio (desarrollo)` → `folio-desarrollo`.
+    pub fn slug(name: &str) -> String {
+        let s: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
+    }
+
+    fn xml_escape(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+
+    fn xml_unescape(s: &str) -> String {
+        s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    }
+
+    /// The LaunchAgent property list for `cmd`.
+    pub fn launch_agent(label: &str, cmd: &str) -> String {
+        let args: String = split_args(cmd).iter().map(|a| format!("\n        <string>{}</string>", xml_escape(a))).collect();
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n    <key>Label</key>\n    <string>{}</string>\n    <key>ProgramArguments</key>\n    <array>{args}\n    </array>\n    <key>RunAtLoad</key>\n    <true/>\n</dict>\n</plist>\n",
+            xml_escape(label)
+        )
+    }
+
+    /// The command a LaunchAgent written by [`launch_agent`] runs.
+    pub fn launch_agent_command(plist: &str) -> Option<String> {
+        let arr = plist.split("<key>ProgramArguments</key>").nth(1)?.split("</array>").next()?;
+        let args: Vec<String> = arr.split("<string>").skip(1).filter_map(|p| p.split("</string>").next()).map(xml_unescape).collect();
+        (!args.is_empty()).then(|| join_args(&args))
+    }
+
+    /// Quote one argument for a desktop entry's `Exec` key (freedesktop rules).
+    fn exec_quote(a: &str) -> String {
+        let mut s = String::from("\"");
+        for c in a.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') {
+                s.push('\\');
+            }
+            s.push(c);
+        }
+        s.push('"');
+        s.replace('%', "%%")
+    }
+
+    /// The XDG autostart entry for `cmd`.
+    pub fn desktop_entry(name: &str, cmd: &str) -> String {
+        let exec: Vec<String> = split_args(cmd).iter().map(|a| if a.starts_with("--") { a.clone() } else { exec_quote(a) }).collect();
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec={}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n", exec.join(" "))
+    }
+
+    /// The command a desktop entry written by [`desktop_entry`] runs.
+    pub fn desktop_entry_command(entry: &str) -> Option<String> {
+        let exec = entry.lines().find_map(|l| l.strip_prefix("Exec="))?.replace("%%", "%");
+        let (mut args, mut cur, mut quoted, mut esc, mut any) = (Vec::new(), String::new(), false, false, false);
+        for c in exec.chars() {
+            if esc {
+                cur.push(c);
+                esc = false;
+            } else if quoted && c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                (quoted, any) = (!quoted, true);
+            } else if c == ' ' && !quoted {
+                if any {
+                    args.push(std::mem::take(&mut cur));
+                }
+                any = false;
+            } else {
+                cur.push(c);
+                any = true;
+            }
+        }
+        if any {
+            args.push(cur);
+        }
+        (!args.is_empty()).then(|| join_args(&args))
+    }
 }
+
 #[cfg(not(windows))]
-fn write(_: &str, _: &str) -> Result<(), String> {
-    Err("solo en Windows".into())
+fn entry_path(name: &str) -> Option<std::path::PathBuf> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+    Some(if cfg!(target_os = "macos") {
+        home.join("Library").join("LaunchAgents").join(format!("app.folio.{}.plist", slug(name)))
+    } else {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| home.join(".config"));
+        config.join("autostart").join(format!("{}.desktop", slug(name)))
+    })
 }
+
 #[cfg(not(windows))]
-fn delete(_: &str) -> Result<(), String> {
-    Ok(())
+fn read(name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(entry_path(name)?).ok()?;
+    if cfg!(target_os = "macos") { launch_agent_command(&text) } else { desktop_entry_command(&text) }
+}
+
+#[cfg(not(windows))]
+fn write(name: &str, cmd: &str) -> Result<(), String> {
+    let path = entry_path(name).ok_or("no HOME")?;
+    let text = if cfg!(target_os = "macos") { launch_agent(&format!("app.folio.{}", slug(name)), cmd) } else { desktop_entry(name, cmd) };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+#[cfg(not(windows))]
+fn delete(name: &str) -> Result<(), String> {
+    match entry_path(name).map(std::fs::remove_file) {
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -138,6 +278,21 @@ mod tests {
         assert!(!is_ours(r#""C:\Otro\folio.exe" --background"#, &ours));
         assert!(!is_ours(&command_line(&exe, Some(Path::new(r"C:\x"))), &ours));
         assert!(!is_ours(r#""C:\Folio\folio.exe""#, &ours), "without --background the window would show");
+    }
+
+    #[test]
+    fn macos_and_linux_entries_give_back_the_same_command() {
+        let cmd = command_line(Path::new("/Applications/Folio.app/Contents/MacOS/folio"), Some(Path::new("/Users/x/datos & <folio> $1 50%")));
+        assert_eq!(split_args(&cmd), ["/Applications/Folio.app/Contents/MacOS/folio", "--background", "--data-dir", "/Users/x/datos & <folio> $1 50%"]);
+        assert_eq!(join_args(&split_args(&cmd)), cmd);
+        let plist = launch_agent("app.folio.folio-desarrollo", &cmd);
+        assert!(plist.contains("<key>RunAtLoad</key>") && plist.contains("&amp; &lt;folio&gt;"));
+        assert_eq!(launch_agent_command(&plist).as_deref(), Some(cmd.as_str()));
+        let entry = desktop_entry("Folio", &cmd);
+        assert!(entry.contains(r#"Exec="/Applications/Folio.app/Contents/MacOS/folio" --background --data-dir "/Users/x/datos & <folio> \$1 50%%""#), "{entry}");
+        assert_eq!(desktop_entry_command(&entry).as_deref(), Some(cmd.as_str()));
+        assert_eq!(slug("Folio (desarrollo)"), "folio-desarrollo");
+        assert!(is_ours(&launch_agent_command(&plist).unwrap(), &cmd));
     }
 
     #[test]

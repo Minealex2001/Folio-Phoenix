@@ -436,36 +436,201 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{ask, create, hide_window, is_minimized, is_visible, notify, remove, set_state, show_window};
+pub use win::{create, notify, remove, set_state};
 
-/// Whether this system has the tray icon (and so «close to tray» can hide the window safely).
-pub const SUPPORTED: bool = cfg!(windows);
+/// The main window, by system: on Windows through its handle (`hwnd`); elsewhere with gpui (`hwnd` is 0):
+/// on macOS hiding is the app's «Hide» (Dock or menu-bar item bring it back), on Linux there is no way to
+/// hide a window through gpui, so it is minimised.
+pub mod window {
+    use gpui::{AnyWindowHandle, App};
 
+    thread_local! {
+        static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub fn show(hwnd: isize, main: AnyWindowHandle, cx: &mut App) {
+        #[cfg(windows)]
+        {
+            let _ = (main, cx);
+            super::win::show_window(hwnd);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = hwnd;
+            HIDDEN.with(|h| h.set(false));
+            cx.activate(true);
+            main.update(cx, |_, w, _| w.activate_window()).ok();
+        }
+    }
+
+    pub fn hide(hwnd: isize, main: AnyWindowHandle, cx: &mut App) {
+        #[cfg(windows)]
+        {
+            let _ = (main, cx);
+            super::win::hide_window(hwnd);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = hwnd;
+            HIDDEN.with(|h| h.set(true));
+            if cfg!(target_os = "macos") {
+                cx.hide();
+            } else {
+                main.update(cx, |_, w, _| w.minimize_window()).ok();
+            }
+        }
+    }
+
+    pub fn is_minimized(hwnd: isize) -> bool {
+        #[cfg(windows)]
+        return super::win::is_minimized(hwnd);
+        // ponytail: gpui does not report minimised elsewhere, so «minimise to tray» acts only on Windows.
+        #[cfg(not(windows))]
+        {
+            let _ = hwnd;
+            false
+        }
+    }
+
+    pub fn is_visible(hwnd: isize) -> bool {
+        #[cfg(windows)]
+        return super::win::is_visible(hwnd);
+        #[cfg(not(windows))]
+        {
+            let _ = hwnd;
+            !HIDDEN.with(|h| h.get())
+        }
+    }
+
+    /// A yes/no question («Sí» is `true`): a Windows message box (the window may be hidden); elsewhere
+    /// the system dialog of the main window, shown first.
+    pub fn ask(text: String, hwnd: isize, main: AnyWindowHandle, cx: &mut App) -> futures::channel::oneshot::Receiver<bool> {
+        #[cfg(windows)]
+        {
+            let _ = (hwnd, main, cx);
+            super::win::ask(text)
+        }
+        #[cfg(not(windows))]
+        {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            show(hwnd, main, cx);
+            let answer = main.update(cx, |_, w, cx| w.prompt(gpui::PromptLevel::Warning, &text, None, &["Sí", "No"], cx)).ok();
+            cx.spawn(async move |_| {
+                let yes = match answer {
+                    Some(a) => a.await.ok() == Some(0),
+                    None => false,
+                };
+                tx.send(yes).ok();
+            })
+            .detach();
+            rx
+        }
+    }
+}
+
+/// Whether this system has a tray icon (Windows' notification area; on macOS a menu-bar item, on Linux a
+/// StatusNotifierItem), so «close to tray» leaves a way back to the window.
+pub const SUPPORTED: bool = true;
+
+/// macOS and Linux: `tray-icon` (menu-bar status item on macOS; StatusNotifierItem over D-Bus on Linux,
+/// its `ksni` backend, so no GTK). Same menu, icon and tooltip as on Windows. Its event handlers may run
+/// on any thread, so commands go through a `Mutex`ed sender. Showing and hiding the main window is done
+/// by `shell.rs` with gpui (there is no window handle to pass here: `hwnd` is 0).
 #[cfg(not(windows))]
 mod other {
     use super::*;
+    use std::sync::Mutex;
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+    static TX: Mutex<Option<UnboundedSender<Cmd>>> = Mutex::new(None);
+
+    thread_local! {
+        static ICON: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+        static SHOWN: Cell<Option<State>> = const { Cell::new(None) };
+    }
+
+    /// Queue a command from any thread (the tray's handlers, `instance.rs`'s listener).
+    pub fn post(c: Cmd) {
+        if let Some(t) = TX.lock().unwrap().as_ref() {
+            t.unbounded_send(c).ok();
+        }
+    }
+
+    fn icon(recording: bool) -> Option<Icon> {
+        const N: usize = 32;
+        Icon::from_rgba(icon_pixels(N, recording).concat(), N as u32, N as u32).ok()
+    }
+
+    fn menu(s: State) -> Menu {
+        let m = Menu::new();
+        for item in menu_items(s) {
+            let _ = match item {
+                Some((id, label, enabled)) => m.append(&MenuItem::with_id(id.to_string(), label, enabled, None)),
+                None => m.append(&PredefinedMenuItem::separator()),
+            };
+        }
+        m
+    }
+
     pub fn create(_: &str) -> Option<UnboundedReceiver<Cmd>> {
-        None
+        let (tx, rx) = unbounded();
+        *TX.lock().unwrap() = Some(tx);
+        MenuEvent::set_event_handler(Some(|e: MenuEvent| {
+            if let Some(c) = e.id.0.parse().ok().and_then(command_for) {
+                post(c);
+            }
+        }));
+        TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| {
+            if matches!(e, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) {
+                post(Cmd::Show);
+            }
+        }));
+        let s = State::default();
+        let built = icon(false).ok_or_else(|| "icon".to_string()).and_then(|i| {
+            TrayIconBuilder::new().with_menu(Box::new(menu(s))).with_tooltip(tooltip(s)).with_icon(i).build().map_err(|e| e.to_string())
+        });
+        match built {
+            Ok(t) => {
+                ICON.with(|c| *c.borrow_mut() = Some(t));
+                SHOWN.with(|c| c.set(Some(s)));
+            }
+            Err(e) => eprintln!("[folio] no tray icon: {e}"),
+        }
+        Some(rx)
     }
-    pub fn set_state(_: State) {}
-    pub fn notify(_: &str, _: &str) {}
-    pub fn remove() {}
-    pub fn show_window(_: isize) {}
-    pub fn hide_window(_: isize) {}
-    pub fn is_minimized(_: isize) -> bool {
-        false
+
+    pub fn set_state(s: State) {
+        if SHOWN.with(|c| c.get()) == Some(s) {
+            return;
+        }
+        ICON.with(|c| {
+            if let Some(t) = c.borrow().as_ref() {
+                let _ = t.set_menu(Some(Box::new(menu(s))));
+                let _ = t.set_icon(icon(s.recording));
+                let _ = t.set_tooltip(Some(tooltip(s)));
+                SHOWN.with(|c| c.set(Some(s)));
+            }
+        });
     }
-    pub fn is_visible(_: isize) -> bool {
-        true
+
+    /// A desktop notification (Notification Center on macOS, the freedesktop service on Linux), sent
+    /// from its own thread: it can block for a moment.
+    pub fn notify(title: &str, body: &str) {
+        let (t, b) = (title.to_string(), body.to_string());
+        std::thread::spawn(move || {
+            if let Err(e) = notify_rust::Notification::new().summary(&t).body(&b).appname("Folio").show() {
+                eprintln!("[folio] notification not shown: {e}");
+            }
+        });
     }
-    pub fn ask(_: String) -> futures::channel::oneshot::Receiver<bool> {
-        let (tx, rx) = futures::channel::oneshot::channel();
-        tx.send(true).ok();
-        rx
+
+    pub fn remove() {
+        ICON.with(|c| c.borrow_mut().take());
     }
 }
 #[cfg(not(windows))]
-pub use other::*;
+pub use other::{create, notify, post, remove, set_state};
 
 #[cfg(test)]
 mod tests {

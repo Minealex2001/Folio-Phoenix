@@ -10,6 +10,11 @@ on:
       - "capturas/**"
       - "tools/ui-test/**"
   workflow_dispatch:
+    inputs:
+      worker:
+        description: "Also build the meeting worker (whisper.cpp: Metal on macOS, Vulkan on Linux)"
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -24,6 +29,23 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check
+        run: cargo check --workspace --all-targets
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # GPUI (X11 + Wayland), cpal (ALSA + PipeWire), bindgen (clang) and SQLCipher's OpenSSL (perl, make).
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev \
+            libasound2-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libdbus-1-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: cargo check

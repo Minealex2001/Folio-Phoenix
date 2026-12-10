@@ -33,6 +33,13 @@ pub fn hwnd_of(window: &Window) -> isize {
     }
 }
 
+/// Application-level events: on macOS, clicking the Dock icon or opening Folio again while it runs
+/// (`reopen`) shows the window that «close to tray» hid.
+pub fn hooks(app: gpui::Application) -> gpui::Application {
+    app.on_reopen(show_main);
+    app
+}
+
 /// Start serving the tray for the main window.
 pub fn install(main: WindowHandle<FolioApp>, hwnd: isize, rx: Option<UnboundedReceiver<Cmd>>, cx: &mut App) {
     cx.set_global(Shell { main, hwnd, quitting: false, asking: false });
@@ -73,16 +80,18 @@ fn state(cx: &App) -> Option<State> {
 /// Show the main window (restoring it if minimised or hidden).
 pub fn show_main(cx: &mut App) {
     if let Some(s) = cx.try_global::<Shell>() {
-        tray::show_window(s.hwnd);
+        let (hwnd, main) = (s.hwnd, s.main.into());
+        tray::window::show(hwnd, main, cx);
     }
 }
 
 /// The main window became active while hidden in the tray: show it.
 pub fn show_if_hidden(cx: &mut App) {
     if let Some(s) = cx.try_global::<Shell>()
-        && !tray::is_visible(s.hwnd)
+        && !tray::window::is_visible(s.hwnd)
     {
-        tray::show_window(s.hwnd);
+        let (hwnd, main) = (s.hwnd, s.main.into());
+        tray::window::show(hwnd, main, cx);
     }
 }
 
@@ -114,9 +123,9 @@ pub fn should_close(cx: &mut App) -> bool {
     if s.quitting {
         return true;
     }
-    let (hwnd, prefs) = (s.hwnd, cx.global::<PrefsGlobal>().0.clone());
+    let (hwnd, main, prefs) = (s.hwnd, s.main.into(), cx.global::<PrefsGlobal>().0.clone());
     if prefs.close_to_tray && tray::SUPPORTED {
-        tray::hide_window(hwnd);
+        tray::window::hide(hwnd, main, cx);
         if !prefs.tray_notice_shown {
             tray::notify("Folio sigue en la bandeja", "Cerrar la ventana no cierra Folio. Para salir del todo, usa «Salir de Folio» en el menú de este icono.");
             // Not from inside the window's own close handling (see CLAUDE.md, «Actualizar una ventana desde su propio clic»).
@@ -139,9 +148,9 @@ pub fn should_close(cx: &mut App) -> bool {
 
 /// The main window became hidden or shown: minimising hides it to the tray when the setting says so.
 pub fn visibility_changed(vis: WindowVisibility, cx: &mut App) {
-    let Some(hwnd) = cx.try_global::<Shell>().map(|s| s.hwnd) else { return };
-    if vis == WindowVisibility::Hidden && tray::is_minimized(hwnd) && cx.global::<PrefsGlobal>().0.minimize_to_tray {
-        tray::hide_window(hwnd);
+    let Some((hwnd, main)) = cx.try_global::<Shell>().map(|s| (s.hwnd, s.main.into())) else { return };
+    if vis == WindowVisibility::Hidden && tray::window::is_minimized(hwnd) && cx.global::<PrefsGlobal>().0.minimize_to_tray {
+        tray::window::hide(hwnd, main, cx);
     }
 }
 
@@ -167,7 +176,8 @@ pub fn request_quit(cx: &mut App) {
     } else {
         "Folio está terminando de procesar una reunión.\n\n¿Salir cuando termine de guardarla?"
     };
-    let answer = tray::ask(text.into());
+    let hwnd = cx.global::<Shell>().hwnd;
+    let answer = tray::window::ask(text.into(), hwnd, main.into(), cx);
     cx.spawn(async move |cx| {
         let yes = answer.await.unwrap_or(false);
         cx.update(|cx| cx.global_mut::<Shell>().asking = false);
