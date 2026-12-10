@@ -18,6 +18,10 @@ sha2 = "0.11"
 # Model download (rustls, no system TLS). MIT OR Apache-2.0. Already used by folio-app.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
+# Speaker diarization spike (docs/INVESTIGACION_DIARIZACION.md): `--features diar-spike --example diar`.
+# Off by default: the normal build neither downloads nor links sherpa-onnx. Apache-2.0.
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"], optional = true }
+
 [target.'cfg(windows)'.dependencies]
 # Free disk space, the microphone consent key, and the Job Object that ties the worker to Folio. MIT OR Apache-2.0.
 windows-sys = { version = "0.61", features = [
@@ -28,6 +32,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
+
+[features]
+diar-spike = ["dep:sherpa-onnx"]
+
+[[example]]
+name = "diar"
+required-features = ["diar-spike"]
 
 [dev-dependencies]
 tempfile = "3"
