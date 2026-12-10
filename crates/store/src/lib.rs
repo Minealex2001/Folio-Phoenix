@@ -4,17 +4,23 @@
 //! (`Block`, `PageMeta`) and the v1 reader/writer used for import/export.
 
 pub mod attachments;
+pub mod crypto;
 pub mod history;
 pub mod order;
 pub mod schema;
 pub mod search;
 pub mod synth;
 
+mod encrypted;
 mod store;
 mod trash;
 mod v1io;
 
 pub use attachments::{AttachmentInfo, AttachmentRef, GcReport, V1AttachmentReport, VerifyReport, attachment_hash_from_path, attachments_dir_for};
+pub use crypto::{
+    CryptoError, Dek, KdfParams, LockoutPolicy, LockoutState, LockoutStore, NotebookKind, RecoveryKey, SlotInfo, SlotKind,
+};
+pub use encrypted::{InjectedFailure, recover_conversion};
 pub use search::{SearchHit, fts_query};
 pub use store::{BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
 pub use history::{

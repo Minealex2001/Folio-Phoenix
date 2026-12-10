@@ -60,6 +60,9 @@ pub struct Store {
     /// recognise "insert after / before the block I just inserted" runs.
     hint: Option<Hint>,
     jitter: Option<Jitter>,
+    /// Data key of an encrypted notebook (zeroized on drop); `None` for a plain one.
+    pub(crate) dek: Option<crate::crypto::Dek>,
+    pub(crate) opts: StoreOptions,
 }
 
 type Hint = (String, String, Run);
@@ -184,33 +187,48 @@ pub(crate) const BLOCK_COLS: &str = "id, kind, text, depth, checked, extra";
 impl Store {
     // ------------------------------------------------------------ open/create
 
+    /// Create a new PLAIN notebook (use [`Store::create_encrypted`] for one with a password).
     pub fn create(path: impl AsRef<Path>, opts: StoreOptions) -> Result<Self> {
         let path = path.as_ref();
         if path.exists() {
             bail!("{} already exists", path.display());
         }
-        Self::open_inner(path, opts, true)
+        crate::encrypted::guard_plain(path)?;
+        Self::open_inner(path, opts, true, None)
     }
 
+    /// Open a PLAIN notebook. An encrypted one fails with
+    /// [`crate::CryptoError::PasswordRequired`] (see [`Store::open_with_password`]).
     pub fn open(path: impl AsRef<Path>, opts: StoreOptions) -> Result<Self> {
         let path = path.as_ref();
+        crate::encrypted::guard_plain(path)?;
         if !path.is_file() {
             bail!("{} does not exist", path.display());
         }
-        Self::open_inner(path, opts, false)
+        Self::open_inner(path, opts, false, None)
     }
 
     pub fn open_or_create(path: impl AsRef<Path>, opts: StoreOptions) -> Result<Self> {
-        Self::open_inner(path.as_ref(), opts, true)
+        let path = path.as_ref();
+        crate::encrypted::guard_plain(path)?;
+        Self::open_inner(path, opts, true, None)
     }
 
-    fn open_inner(path: &Path, opts: StoreOptions, create: bool) -> Result<Self> {
+    pub(crate) fn open_inner(
+        path: &Path,
+        opts: StoreOptions,
+        create: bool,
+        key: Option<&crate::crypto::Dek>,
+    ) -> Result<Self> {
         let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         if create {
             flags |= OpenFlags::SQLITE_OPEN_CREATE;
         }
         let mut conn = Connection::open_with_flags(path, flags)
             .with_context(|| format!("opening {}", path.display()))?;
+        if let Some(dek) = key {
+            crate::encrypted::apply_key(&conn, dek)?;
+        }
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         let mode: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -222,7 +240,17 @@ impl Store {
         conn.pragma_update(None, "cache_size", -opts.cache_kib)?;
         conn.pragma_update(None, "wal_autocheckpoint", 1000)?;
         schema::migrate(&mut conn)?;
-        Ok(Self { conn, path: path.to_path_buf(), actor: opts.actor, rebalances: 0, rows_rekeyed: 0, hint: None, jitter: None })
+        Ok(Self {
+            conn,
+            path: path.to_path_buf(),
+            actor: opts.actor.clone(),
+            rebalances: 0,
+            rows_rekeyed: 0,
+            hint: None,
+            jitter: None,
+            dek: key.cloned(),
+            opts,
+        })
     }
 
     pub fn path(&self) -> &Path {

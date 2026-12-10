@@ -158,7 +158,7 @@ pub fn attachments_dir_for(db: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-fn blob_path(dir: &Path, hash: &str) -> PathBuf {
+pub(crate) fn blob_path(dir: &Path, hash: &str) -> PathBuf {
     dir.join(&hash[0..2]).join(&hash[2..4]).join(hash)
 }
 
@@ -217,7 +217,59 @@ const INFO_COLS: &str = "hash, size, mime, ext, original_name, created_at, touch
 struct Staged {
     tmp: PathBuf,
     hash: String,
+    /// Size of the content (what the `attachments` row records).
     size: u64,
+    /// Size of the staged file on disk (differs from `size` when encrypted).
+    disk_size: u64,
+}
+
+/// Feeds a reader through a SHA-256 hasher and a byte counter.
+struct HashingReader<R> {
+    inner: R,
+    hasher: Sha256,
+    n: u64,
+}
+
+impl<R: Read> Read for HashingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let k = self.inner.read(buf)?;
+        self.hasher.update(&buf[..k]);
+        self.n += k as u64;
+        Ok(k)
+    }
+}
+
+type OpenSrc<'a> = &'a mut dyn FnMut() -> std::io::Result<Box<dyn Read + 'a>>;
+
+/// Encrypted staging: the file key depends on the content hash, so the source is
+/// read twice (hash pass, then encrypt pass; the second pass re-checks the hash).
+fn stage_encrypted(dir: &Path, dek: &crate::crypto::Dek, open: OpenSrc) -> Result<Staged> {
+    let mut hr = HashingReader { inner: open()?, hasher: Sha256::new(), n: 0 };
+    std::io::copy(&mut hr, &mut std::io::sink())?;
+    let hash_bytes: [u8; 32] = hr.hasher.finalize().into();
+    let size = hr.n;
+    let tmp_dir = dir.join(".tmp");
+    fs::create_dir_all(&tmp_dir).with_context(|| format!("creating {}", tmp_dir.display()))?;
+    let tmp = tmp_dir.join(uuid::Uuid::new_v4().simple().to_string());
+    let res = (|| -> Result<u64> {
+        let mut out = std::io::BufWriter::new(File::create(&tmp)?);
+        let mut hr = HashingReader { inner: open()?, hasher: Sha256::new(), n: 0 };
+        crate::crypto::encrypt_stream(dek, &hash_bytes, &mut hr, &mut out)?;
+        let h2: [u8; 32] = hr.hasher.finalize().into();
+        if h2 != hash_bytes || hr.n != size {
+            bail!("the file changed while it was being added");
+        }
+        out.flush()?;
+        out.get_ref().sync_all()?;
+        Ok(fs::metadata(&tmp)?.len())
+    })();
+    match res {
+        Ok(disk_size) => Ok(Staged { tmp, hash: hex(&hash_bytes), size, disk_size }),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
 fn stage(dir: &Path, mut src: impl Read) -> Result<Staged> {
@@ -242,7 +294,7 @@ fn stage(dir: &Path, mut src: impl Read) -> Result<Staged> {
         Ok((hex(&hasher.finalize()), size))
     })();
     match res {
-        Ok((hash, size)) => Ok(Staged { tmp, hash, size }),
+        Ok((hash, size)) => Ok(Staged { tmp, hash, size, disk_size: size }),
         Err(e) => {
             let _ = fs::remove_file(&tmp);
             Err(e)
@@ -256,7 +308,7 @@ fn stage(dir: &Path, mut src: impl Read) -> Result<Staged> {
 /// one is replaced, which heals it. Same-size bit rot is `verify_attachments`' job.
 fn commit_staged(dir: &Path, st: &Staged) -> Result<bool> {
     let dest = blob_path(dir, &st.hash);
-    let intact = fs::metadata(&dest).map(|m| m.len() == st.size).unwrap_or(false);
+    let intact = fs::metadata(&dest).map(|m| m.len() == st.disk_size).unwrap_or(false);
     if intact {
         let _ = fs::remove_file(&st.tmp);
         return Ok(false);
@@ -314,12 +366,15 @@ fn register(
     Ok((info, !known))
 }
 
-fn valid_hash(h: &str) -> bool {
+pub(crate) fn valid_hash(h: &str) -> bool {
     h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn hash_file(path: &Path) -> Result<(String, u64)> {
-    let mut f = File::open(path)?;
+    hash_reader(File::open(path)?)
+}
+
+pub(crate) fn hash_reader(mut f: impl Read) -> Result<(String, u64)> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; BUF_LEN];
     let mut size = 0u64;
@@ -334,7 +389,7 @@ fn hash_file(path: &Path) -> Result<(String, u64)> {
     Ok((hex(&hasher.finalize()), size))
 }
 
-fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
@@ -401,16 +456,25 @@ impl Store {
         mime: Option<&str>,
     ) -> Result<AttachmentInfo> {
         let dir = self.attachments_dir();
-        let st = stage(&dir, bytes)?;
+        let st = self.stage_src(&dir, &mut || Ok(Box::new(bytes)))?;
         self.finish_add(&dir, st, original_name, mime)
+    }
+
+    /// Stage a source: plain notebooks stream it once; encrypted ones read it
+    /// twice (see [`stage_encrypted`]) and never write plaintext to disk.
+    fn stage_src(&self, dir: &Path, open: OpenSrc) -> Result<Staged> {
+        match &self.dek {
+            None => stage(dir, open()?),
+            Some(dek) => stage_encrypted(dir, dek, open),
+        }
     }
 
     /// Store the file at `path`, streaming (the file is never read whole into
     /// memory). The original name is the file's name.
     pub fn add_attachment_file(&mut self, path: &Path) -> Result<AttachmentInfo> {
         let dir = self.attachments_dir();
-        let f = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let st = stage(&dir, f)?;
+        File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        let st = self.stage_src(&dir, &mut || Ok(Box::new(File::open(path)?)))?;
         let name = path.file_name().and_then(|n| n.to_str()).map(str::to_string);
         self.finish_add(&dir, st, name.as_deref(), None)
     }
@@ -442,7 +506,12 @@ impl Store {
     }
 
     /// Path of the blob, if the attachment is known and its file exists.
+    /// Encrypted notebooks have no usable path (the file is ciphertext): this
+    /// fails there; use [`Store::open_attachment_reader`].
     pub fn attachment_path(&self, hash: &str) -> Result<Option<PathBuf>> {
+        if self.dek.is_some() {
+            bail!("the notebook is encrypted: attachment files are ciphertext, use open_attachment_reader");
+        }
         if !valid_hash(hash) || self.attachment_info(hash)?.is_none() {
             return Ok(None);
         }
@@ -456,10 +525,22 @@ impl Store {
         Ok(File::open(p)?)
     }
 
+    /// Open the blob's content for streaming reads. Works for plain and
+    /// encrypted notebooks (the latter decrypt on the fly).
+    pub fn open_attachment_reader(&self, hash: &str) -> Result<Box<dyn Read>> {
+        let Some(dek) = &self.dek else { return Ok(Box::new(self.open_attachment(hash)?)) };
+        if !valid_hash(hash) || self.attachment_info(hash)?.is_none() {
+            bail!("attachment {hash} not found");
+        }
+        let f = File::open(blob_path(&self.attachments_dir(), hash))?;
+        let hb = crate::crypto::hash_bytes(hash).ok_or_else(|| anyhow!("bad hash"))?;
+        Ok(Box::new(crate::crypto::DecryptReader::new(f, dek, &hb)?))
+    }
+
     /// The whole blob in memory (use [`Store::open_attachment`] for big files).
     pub fn read_attachment(&self, hash: &str) -> Result<Vec<u8>> {
         let mut v = Vec::new();
-        self.open_attachment(hash)?.read_to_end(&mut v)?;
+        self.open_attachment_reader(hash)?.read_to_end(&mut v)?;
         Ok(v)
     }
 
@@ -590,7 +671,14 @@ impl Store {
                 rep.missing.push(a.hash);
                 continue;
             }
-            match hash_file(&p) {
+            let hashed = match &self.dek {
+                None => hash_file(&p),
+                Some(dek) => crate::crypto::hash_bytes(&a.hash)
+                    .ok_or_else(|| anyhow!("bad hash"))
+                    .and_then(|hb| Ok(File::open(&p)?).and_then(|f| Ok(crate::crypto::DecryptReader::new(f, dek, &hb)?)))
+                    .and_then(|r| hash_reader(r)),
+            };
+            match hashed {
                 Ok((h, size)) => {
                     rep.bytes_hashed += size;
                     if h != a.hash || size != a.size {
@@ -638,7 +726,8 @@ impl Store {
                     continue;
                 }
                 rep.files += 1;
-                match File::open(e.path()).map_err(anyhow::Error::from).and_then(|f| stage(&dir, f)) {
+                let src_path = e.path();
+                match self.stage_src(&dir, &mut || Ok(Box::new(File::open(&src_path)?))) {
                     Ok(st) => staged.push((format!("attachments/{fname}"), st, fname)),
                     Err(_) => rep.failed += 1,
                 }
@@ -744,7 +833,18 @@ impl Store {
                 missing += 1;
                 continue;
             }
-            fs::copy(&src, dest.join(&name)).with_context(|| format!("writing attachment {name}"))?;
+            match &self.dek {
+                None => {
+                    fs::copy(&src, dest.join(&name)).with_context(|| format!("writing attachment {name}"))?;
+                }
+                Some(dek) => {
+                    // v1 export of an encrypted notebook is PLAIN v1 (the old format has no encrypted form)
+                    let hb = crate::crypto::hash_bytes(&hash).ok_or_else(|| anyhow!("bad hash"))?;
+                    let mut r = crate::crypto::DecryptReader::new(File::open(&src)?, dek, &hb)?;
+                    let mut out = File::create(dest.join(&name)).with_context(|| format!("writing attachment {name}"))?;
+                    std::io::copy(&mut r, &mut out).with_context(|| format!("decrypting attachment {name}"))?;
+                }
+            }
             written += 1;
         }
         if missing > 0 {

@@ -208,6 +208,11 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
     migrate_with(conn, MIGRATIONS)
 }
 
+#[doc(hidden)]
+pub fn migrate_with_for_tests(conn: &mut Connection, migrations: &[Migration]) -> Result<()> {
+    migrate_with(conn, migrations)
+}
+
 pub(crate) fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_version (
