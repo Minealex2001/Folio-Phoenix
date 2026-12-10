@@ -1,0 +1,645 @@
+# Inventario de terceros (generado)
+
+Generado por `tools/licenses` (`./x.ps1 licenses`); no se edita a mano. Lo que se distribuye es lo que se
+compila en cada binario con las funciones activas (dependencias normales, incluidas las macros de
+procedimiento); las de compilación y las de pruebas van aparte porque no se distribuyen.
+
+Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86_64-unknown-linux-gnu.
+
+## Recuento
+
+| Binario | Windows | macOS | Linux |
+|---|---|---|---|
+| folio | 384 | 402 | 419 |
+| folio-meeting-worker | 64 | 63 | 54 |
+| total (sin repetir) | | | 487 crates |
+
+## Licencias elegidas (crates)
+
+La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
+
+| Licencia | Crates |
+|---|---|
+| Apache-2.0 | 28 |
+| BSD-2-Clause | 1 |
+| BSD-3-Clause | 12 |
+| BSD-3-Clause OR MIT | 1 |
+| CDLA-Permissive-2.0 | 1 |
+| ISC | 2 |
+| ISC AND (Apache-2.0 OR ISC) | 1 |
+| ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
+| MIT | 397 |
+| MIT OR Apache-2.0 | 17 |
+| MPL-2.0 | 1 |
+| Unicode-3.0 | 24 |
+| Unlicense | 2 |
+| Zlib | 4 |
+
+## Crates distribuidos
+
+| Crate | Versión | Licencia (SPDX) | Sistemas | Binarios | Fuente |
+|---|---|---|---|---|---|
+| accesskit | 0.24.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/AccessKit/accesskit |
+| accesskit_consumer | 0.38.0 | MIT OR Apache-2.0 | macos, windows | folio | https://github.com/AccessKit/accesskit |
+| accesskit_macos | 0.26.3 | MIT OR Apache-2.0 | macos | folio | https://github.com/AccessKit/accesskit |
+| accesskit_windows | 0.34.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/AccessKit/accesskit |
+| addr2line | 0.27.1 | Apache-2.0 OR MIT | linux, macos | folio | https://github.com/gimli-rs/addr2line |
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | todos | folio | https://github.com/oyvindln/adler2 |
+| aead | 0.6.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/traits |
+| aes | 0.8.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/block-ciphers |
+| aes | 0.9.4 | MIT OR Apache-2.0 | linux | folio | https://github.com/RustCrypto/block-ciphers |
+| aho-corasick | 1.1.5 | Unlicense OR MIT | todos | folio | https://github.com/BurntSushi/aho-corasick |
+| aliasable | 0.1.3 | MIT | todos | folio | https://github.com/avitex/rust-aliasable |
+| alloc-no-stdlib | 2.0.4 | BSD-3-Clause | todos | folio | https://github.com/dropbox/rust-alloc-no-stdlib |
+| alloc-stdlib | 0.2.4 | BSD-3-Clause | todos | folio | https://github.com/dropbox/rust-alloc-no-stdlib |
+| allsorts-subset-browser | 0.16.0 | Apache-2.0 | todos | folio | https://github.com/yeslogic/allsorts |
+| alsa | 0.11.0 | Apache-2.0 OR MIT | linux | folio, folio-meeting-worker | https://github.com/diwic/alsa-rs |
+| alsa-sys | 0.4.0 | MIT | linux | folio, folio-meeting-worker | https://github.com/diwic/alsa-sys |
+| anyhow | 1.0.105 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/anyhow |
+| argon2 | 0.6.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/password-hashes |
+| arrayref | 0.3.9 | BSD-2-Clause | todos | folio | https://github.com/droundy/arrayref |
+| arrayvec | 0.7.9 | MIT OR Apache-2.0 | todos | folio | https://github.com/bluss/arrayvec |
+| ashpd | 0.14.3 | MIT | linux | folio | https://github.com/bilelmoussaoui/ashpd |
+| async-channel | 2.5.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/smol-rs/async-channel |
+| async-executor | 1.14.1 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/async-executor |
+| async-fs | 2.3.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/async-fs |
+| async-io | 2.6.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/async-io |
+| async-lock | 3.5.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/async-lock |
+| async-net | 2.0.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/async-net |
+| async-process | 2.6.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/async-process |
+| async-signal | 0.2.15 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/async-signal |
+| async-task | 4.8.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/smol-rs/async-task |
+| async-trait | 0.1.92 | MIT OR Apache-2.0 | linux | folio | https://github.com/dtolnay/async-trait |
+| atomic-waker | 1.1.2 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/atomic-waker |
+| aws-lc-rs | 1.19.0 | ISC AND (Apache-2.0 OR ISC) | todos | folio, folio-meeting-worker | https://github.com/aws/aws-lc-rs |
+| aws-lc-sys | 0.47.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | todos | folio, folio-meeting-worker | https://github.com/aws/aws-lc-rs |
+| backtrace | 0.3.77 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/backtrace-rs |
+| base64 | 0.22.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/marshallpierce/rust-base64 |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/marshallpierce/rust-base64 |
+| base64ct | 1.8.3 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/formats |
+| bit_field | 0.10.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/phil-opp/rust-bit-field |
+| bitflags | 1.3.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/bitflags/bitflags |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/bitflags/bitflags |
+| bitreader | 0.3.11 | MIT OR Apache-2.0 | todos | folio | https://github.com/irauta/bitreader |
+| blake2 | 0.11.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/hashes |
+| block-buffer | 0.10.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/utils |
+| block-buffer | 0.12.2 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/utils |
+| block-padding | 0.3.3 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/utils |
+| block-padding | 0.4.2 | MIT OR Apache-2.0 | linux | folio | https://github.com/RustCrypto/utils |
+| block2 | 0.6.2 | MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| blocking | 1.7.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/blocking |
+| brotli-decompressor | 4.0.3 | BSD-3-Clause OR MIT | todos | folio | https://github.com/dropbox/rust-brotli-decompressor |
+| bytecount | 0.6.9 | Apache-2.0 OR MIT | todos | folio | https://github.com/llogiq/bytecount |
+| bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | todos | folio | https://github.com/Lokathor/bytemuck |
+| bytemuck_derive | 1.12.1 | Zlib OR Apache-2.0 OR MIT | todos | folio | https://github.com/Lokathor/bytemuck |
+| byteorder | 1.5.1 | Unlicense OR MIT | todos | folio | https://github.com/BurntSushi/byteorder |
+| byteorder-lite | 0.1.0 | Unlicense OR MIT | todos | folio | https://github.com/image-rs/byteorder-lite |
+| bytes | 1.12.2 | MIT | todos | folio, folio-meeting-worker | https://github.com/tokio-rs/bytes |
+| calloop | 0.14.5 | MIT | linux | folio | https://github.com/Smithay/calloop |
+| cbc | 0.1.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/block-modes |
+| cbc | 0.2.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/RustCrypto/block-modes |
+| cfg-if | 1.0.5 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/rust-lang/cfg-if |
+| chacha20 | 0.10.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/stream-ciphers |
+| chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/AEADs |
+| cipher | 0.4.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/traits |
+| cipher | 0.5.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/traits |
+| cmov | 0.5.4 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/utils |
+| color_quant | 1.1.0 | MIT | todos | folio | https://github.com/image-rs/color_quant.git |
+| concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/smol-rs/concurrent-queue |
+| const-oid | 0.10.3 | Apache-2.0 OR MIT | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/formats |
+| constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | todos | folio | https://codeberg.org/cesarb/constant_time_eq |
+| convert_case | 0.10.0 | MIT | todos | folio | https://github.com/rutrum/convert-case |
+| core-foundation | 0.10.1 | MIT OR Apache-2.0 | macos | folio | https://github.com/servo/core-foundation-rs |
+| core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | macos | folio | https://github.com/servo/core-foundation-rs |
+| core-graphics | 0.24.0 | MIT OR Apache-2.0 | macos | folio | https://github.com/servo/core-foundation-rs |
+| core-graphics-types | 0.2.0 | MIT OR Apache-2.0 | macos | folio | https://github.com/servo/core-foundation-rs |
+| core_detect | 1.0.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/thomcc/core_detect |
+| core_maths | 0.1.1 | MIT | todos | folio | https://github.com/robertbastian/core_maths |
+| coreaudio-rs | 0.14.2 | MIT OR Apache-2.0 | macos | folio, folio-meeting-worker | https://github.com/RustAudio/coreaudio-rs.git |
+| cpal | 0.18.2 | Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustAudio/cpal |
+| cpubits | 0.1.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/RustCrypto/utils |
+| cpufeatures | 0.2.17 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/utils |
+| cpufeatures | 0.3.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/utils |
+| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | todos | folio-meeting-worker | https://github.com/RustCrypto/utils |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 | todos | folio | https://github.com/srijs/rust-crc32fast |
+| crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | todos | folio | https://github.com/crossbeam-rs/crossbeam |
+| crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | todos | folio | https://github.com/crossbeam-rs/crossbeam |
+| crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | todos | folio | https://github.com/crossbeam-rs/crossbeam |
+| crypto-common | 0.1.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/traits |
+| crypto-common | 0.2.2 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/traits |
+| ctor | 1.0.14 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
+| ctutils | 0.4.9 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/utils |
+| dasp_sample | 0.11.0 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/rustaudio/sample.git |
+| data-url | 0.3.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/rust-url |
+| deranged | 0.5.9 | MIT OR Apache-2.0 | todos | folio | https://github.com/jhpratt/deranged |
+| derive_more | 2.1.1 | MIT | todos | folio | https://github.com/JelteF/derive_more |
+| derive_more-impl | 2.1.1 | MIT | todos | folio | https://github.com/JelteF/derive_more |
+| digest | 0.10.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/traits |
+| digest | 0.11.3 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/traits |
+| dirs | 6.0.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/soc/dirs-rs |
+| dirs-sys | 0.5.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/dirs-dev/dirs-sys-rs |
+| dispatch2 | 0.3.1 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| displaydoc | 0.2.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/yaahc/displaydoc |
+| dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | windows | folio | https://gitlab.com/kornelski/dunce |
+| dyn-clone | 1.0.20 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/dyn-clone |
+| either | 1.19.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rayon-rs/either |
+| encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | todos | folio | https://github.com/hsivonen/encoding_rs |
+| endi | 1.1.1 | MIT | linux | folio | https://github.com/zeenix/endi |
+| enumn | 0.1.14 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/enumn |
+| equivalent | 1.0.3 | Apache-2.0 OR MIT | todos | folio, folio-meeting-worker | https://github.com/indexmap-rs/equivalent |
+| errno | 0.3.15 | MIT OR Apache-2.0 | linux | folio | https://github.com/lambda-fairy/rust-errno |
+| etagere | 0.2.15 | MIT OR Apache-2.0 | todos | folio | https://github.com/nical/etagere |
+| euclid | 0.22.14 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/euclid |
+| event-listener | 5.4.2 | Apache-2.0 OR MIT | todos | folio | https://github.com/smol-rs/event-listener |
+| event-listener-strategy | 0.5.4 | Apache-2.0 OR MIT | todos | folio | https://github.com/smol-rs/event-listener-strategy |
+| exr | 1.74.3 | BSD-3-Clause | todos | folio | https://github.com/johannesvollmer/exrs |
+| fallible-iterator | 0.3.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/sfackler/rust-fallible-iterator |
+| fallible-streaming-iterator | 0.1.9 | MIT OR Apache-2.0 | todos | folio | https://github.com/sfackler/fallible-streaming-iterator |
+| fastrand | 2.5.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/fastrand |
+| fax | 0.2.7 | MIT | todos | folio | https://github.com/pdf-rs/fax |
+| fdeflate | 0.3.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/fdeflate |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/flate2-rs |
+| float-cmp | 0.9.0 | MIT | todos | folio | https://github.com/mikedilger/float-cmp |
+| flume | 0.12.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/zesterer/flume |
+| foldhash | 0.1.5 | Zlib | todos | folio | https://github.com/orlp/foldhash |
+| foldhash | 0.2.0 | Zlib | todos | folio, folio-meeting-worker | https://github.com/orlp/foldhash |
+| font-types | 0.11.3 | MIT OR Apache-2.0 | todos | folio | https://github.com/googlefonts/fontations |
+| font-types | 0.12.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/googlefonts/fontations |
+| fontconfig-parser | 0.5.9 | MIT | linux | folio | https://github.com/Riey/fontconfig-parser |
+| fontdb | 0.23.0 | MIT | todos | folio | https://github.com/RazrFalcon/fontdb |
+| fontdb | 0.24.0 | MIT | todos | folio | https://github.com/RazrFalcon/fontdb |
+| foreign-types | 0.5.0 | MIT OR Apache-2.0 | macos | folio | https://github.com/sfackler/foreign-types |
+| foreign-types-macros | 0.2.4 | MIT OR Apache-2.0 | macos | folio | https://github.com/sfackler/foreign-types |
+| foreign-types-shared | 0.3.1 | MIT OR Apache-2.0 | macos | folio | https://github.com/sfackler/foreign-types |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/rust-url |
+| futures | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| futures-channel | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| futures-core | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| futures-executor | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| futures-io | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| futures-lite | 2.7.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/futures-lite |
+| futures-macro | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| futures-sink | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| futures-task | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| futures-util | 0.3.34 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/futures-rs |
+| generic-array | 0.14.7 | MIT | todos | folio | https://github.com/fizyk20/generic-array.git |
+| getrandom | 0.3.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-random/getrandom |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-random/getrandom |
+| gif | 0.13.3 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image-gif |
+| gif | 0.14.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image-gif |
+| gimli | 0.34.0 | MIT OR Apache-2.0 | linux, macos | folio | https://github.com/gimli-rs/gimli |
+| glyph-names | 0.2.0 | BSD-3-Clause | todos | folio | https://github.com/yeslogic/glyph-names |
+| gpui | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui-macros | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui_derive_refineable | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui_http_client | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui_platform | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui_platform_apple | 0.3.0 | Apache-2.0 | macos | folio | https://github.com/zed-industries/gpui |
+| gpui_platform_linux | 0.3.0 | Apache-2.0 | linux | folio | https://github.com/zed-industries/gpui |
+| gpui_platform_macos | 0.3.0 | Apache-2.0 | macos | folio | https://github.com/zed-industries/gpui |
+| gpui_platform_windows | 0.3.0 | Apache-2.0 | windows | folio | https://github.com/zed-industries/gpui |
+| gpui_refineable | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui_renderer_d3d11 | 0.3.0 | Apache-2.0 | windows | folio | https://github.com/zed-industries/gpui |
+| gpui_scheduler | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui_shared_string | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui_sum_tree | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| gpui_util | 0.3.0 | Apache-2.0 | todos | folio | https://github.com/zed-industries/gpui |
+| half | 2.7.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/VoidStarKat/half-rs |
+| harfrust | 0.12.0 | MIT | todos | folio | https://github.com/harfbuzz/harfrust |
+| hash32 | 0.3.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/japaric/hash32 |
+| hashbrown | 0.15.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/hashbrown |
+| hashbrown | 0.16.1 | MIT OR Apache-2.0 | macos, windows | folio | https://github.com/rust-lang/hashbrown |
+| hashbrown | 0.17.2 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/rust-lang/hashbrown |
+| hashlink | 0.10.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/kyren/hashlink |
+| heapless | 0.9.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-embedded/heapless |
+| heck | 0.4.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/withoutboats/heck |
+| heck | 0.5.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/withoutboats/heck |
+| hex | 0.4.3 | MIT OR Apache-2.0 | linux | folio | https://github.com/KokaKiwi/rust-hex |
+| hkdf | 0.13.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/KDFs/ |
+| hmac | 0.13.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/MACs |
+| http | 1.6.0 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/hyperium/http |
+| http-body | 1.1.0 | MIT | todos | folio | https://github.com/hyperium/http-body |
+| httparse | 1.10.1 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/seanmonstar/httparse |
+| hybrid-array | 0.4.16 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/hybrid-array |
+| icu_collections | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_locale_core | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_locale_fallback | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_locale_fallback_data | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_normalizer | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_normalizer_data | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_properties | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_properties_data | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_provider | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_segmenter | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| icu_segmenter_data | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| idna | 1.1.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/rust-url/ |
+| idna_adapter | 1.2.2 | Apache-2.0 OR MIT | todos | folio | https://github.com/hsivonen/idna_adapter |
+| image | 0.25.10 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image |
+| image-webp | 0.2.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image-webp |
+| imagesize | 0.13.0 | MIT | todos | folio | https://github.com/Roughsketch/imagesize |
+| imagesize | 0.15.0 | MIT | todos | folio | https://github.com/Roughsketch/imagesize |
+| indexmap | 2.14.2 | Apache-2.0 OR MIT | todos | folio, folio-meeting-worker | https://github.com/indexmap-rs/indexmap |
+| inout | 0.1.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/utils |
+| inout | 0.2.6 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/utils |
+| inventory | 0.3.25 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/inventory |
+| itertools | 0.10.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-itertools/itertools |
+| itertools | 0.14.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-itertools/itertools |
+| itoa | 1.0.19 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/dtolnay/itoa |
+| jiff | 0.2.46 | Unlicense OR MIT | todos | folio | https://github.com/BurntSushi/jiff |
+| jiff-core | 0.1.8 | Unlicense OR MIT | todos | folio | https://github.com/BurntSushi/jiff |
+| jiff-tzdb | 0.1.10 | Unlicense OR MIT | windows | folio | https://github.com/BurntSushi/jiff |
+| jiff-tzdb-platform | 0.1.3 | Unlicense OR MIT | windows | folio | https://github.com/BurntSushi/jiff |
+| kurbo | 0.11.3 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/kurbo |
+| kurbo | 0.13.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/kurbo |
+| lazy_static | 1.5.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang-nursery/lazy-static.rs |
+| lebe | 0.5.3 | BSD-3-Clause | todos | folio | https://github.com/johannesvollmer/lebe |
+| libc | 0.2.191 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/rust-lang/libc |
+| libm | 0.2.16 | MIT | todos | folio | https://github.com/rust-lang/compiler-builtins |
+| libsqlite3-sys | 0.35.0 | MIT | todos | folio | https://github.com/rusqlite/rusqlite |
+| link-section | 0.19.4 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
+| linktime-proc-macro | 0.2.3 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
+| linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | linux | folio | https://github.com/sunfishcode/linux-raw-sys |
+| litemap | 0.8.3 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| lock_api | 0.4.14 | MIT OR Apache-2.0 | todos | folio | https://github.com/Amanieu/parking_lot |
+| log | 0.4.35 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/rust-lang/log |
+| lopdf | 0.35.0 | MIT | todos | folio | https://github.com/J-F-Liu/lopdf.git |
+| lyon_geom | 1.0.20 | MIT OR Apache-2.0 | todos | folio | https://github.com/nical/lyon |
+| lyon_path | 1.0.19 | MIT OR Apache-2.0 | todos | folio | https://github.com/nical/lyon |
+| mach2 | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | macos | folio, folio-meeting-worker | https://github.com/JohnTitor/mach2 |
+| md-5 | 0.10.6 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/hashes |
+| md-5 | 0.11.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/RustCrypto/hashes |
+| memchr | 2.8.4 | Unlicense OR MIT | todos | folio, folio-meeting-worker | https://github.com/BurntSushi/memchr |
+| memmap2 | 0.9.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/RazrFalcon/memmap2-rs |
+| minimal-lexical | 0.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/Alexhuszagh/minimal-lexical |
+| miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | todos | folio | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | todos | folio | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
+| moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | todos | folio | https://github.com/awxkee/moxcms.git |
+| multiversion | 0.8.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/calebzulawski/multiversion |
+| multiversion-macros | 0.8.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/calebzulawski/multiversion |
+| multiversion_no_op | 1.0.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/hsivonen/multiversion_no_op |
+| nix | 0.32.0 | MIT | macos | folio | https://github.com/nix-rust/nix |
+| nom | 7.1.3 | MIT | todos | folio | https://github.com/Geal/nom |
+| nom_locate | 4.2.0 | MIT | todos | folio | https://github.com/fflorent/nom_locate |
+| notify-rust | 4.19.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/hoodie/notify-rust |
+| num | 0.4.3 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-num/num |
+| num-bigint | 0.4.8 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-num/num-bigint |
+| num-bigint-dig | 0.9.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/dignifiedquire/num-bigint |
+| num-complex | 0.4.6 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-num/num-complex |
+| num-conv | 0.2.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/jhpratt/num-conv |
+| num-integer | 0.1.47 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-num/num-integer |
+| num-iter | 0.1.46 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-num/num-iter |
+| num-rational | 0.4.2 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-num/num-rational |
+| num-traits | 0.2.19 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-num/num-traits |
+| num_cpus | 1.17.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/seanmonstar/num_cpus |
+| objc-sys | 0.3.5 | MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2 | 0.5.3 | MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2 | 0.6.5 | MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| objc2-app-kit | 0.2.2 | MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-app-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-audio-toolbox | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| objc2-core-audio | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| objc2-core-audio-types | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| objc2-core-graphics | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-core-video | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-encode | 4.1.0 | MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| objc2-foundation | 0.2.2 | MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-foundation | 0.3.2 | MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| objc2-metal | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-security | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-uniform-type-identifiers | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| objc2-user-notifications | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
+| object | 0.40.0 | Apache-2.0 OR MIT | linux, macos | folio | https://github.com/gimli-rs/object |
+| once_cell | 1.21.4 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/matklad/once_cell |
+| oo7 | 0.7.3 | MIT | linux | folio | https://github.com/linux-credentials/oo7 |
+| openssl-sys | 0.9.118 | MIT | todos | folio | https://github.com/rust-openssl/rust-openssl |
+| option-ext | 0.2.0 | MPL-2.0 | todos | folio | https://github.com/soc/option-ext.git |
+| ordered-stream | 0.2.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/danieldg/ordered-stream |
+| ouroboros | 0.17.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/joshua-maros/ouroboros |
+| ouroboros_macro | 0.17.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/joshua-maros/ouroboros |
+| parking | 2.2.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/smol-rs/parking |
+| parking_lot | 0.12.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/Amanieu/parking_lot |
+| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/Amanieu/parking_lot |
+| password-hash | 0.6.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/traits |
+| pathfinder_geometry | 0.5.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/pathfinder |
+| pathfinder_simd | 0.5.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/pathfinder |
+| pbkdf2 | 0.13.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/RustCrypto/password-hashes |
+| pdf-writer | 0.12.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/typst/pdf-writer |
+| percent-encoding | 2.3.2 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/servo/rust-url/ |
+| phc | 0.6.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/formats |
+| pico-args | 0.5.0 | MIT | todos | folio | https://github.com/RazrFalcon/pico-args |
+| pin-project | 1.2.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/taiki-e/pin-project |
+| pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/taiki-e/pin-project |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | todos | folio | https://github.com/taiki-e/pin-project-lite |
+| piper | 0.2.5 | MIT OR Apache-2.0 | linux | folio | https://github.com/smol-rs/piper |
+| png | 0.17.16 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image-png |
+| png | 0.18.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image-png |
+| polling | 3.12.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/polling |
+| pollster | 0.4.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/zesterer/pollster |
+| poly1305 | 0.9.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/universal-hashes |
+| polycool | 0.4.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/linebender/kurbo |
+| potential_utf | 0.1.6 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| powerfmt | 0.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/jhpratt/powerfmt |
+| ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | todos | folio | https://github.com/cryptocorrosion/cryptocorrosion |
+| printpdf | 0.8.2 | MIT | todos | folio | https://github.com/fschutt/printpdf |
+| proc-macro-error | 1.0.4 | MIT OR Apache-2.0 | todos | folio | https://gitlab.com/CreepySkeleton/proc-macro-error |
+| proc-macro-error-attr | 1.0.4 | MIT OR Apache-2.0 | todos | folio | https://gitlab.com/CreepySkeleton/proc-macro-error |
+| proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/dtolnay/proc-macro2 |
+| profiling | 1.0.18 | MIT OR Apache-2.0 | todos | folio | https://github.com/aclysma/profiling |
+| profiling-procmacros | 1.0.18 | MIT OR Apache-2.0 | todos | folio | https://github.com/aclysma/profiling |
+| pulldown-cmark | 0.13.6 | MIT | todos | folio | https://github.com/raphlinus/pulldown-cmark |
+| pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | todos | folio | https://github.com/awxkee/pxfm |
+| qoi | 0.4.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/aldanor/qoi-rust |
+| quick-error | 2.0.1 | MIT OR Apache-2.0 | todos | folio | http://github.com/tailhook/quick-error |
+| quote | 1.0.47 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/dtolnay/quote |
+| rand | 0.9.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-random/rand |
+| rand_chacha | 0.9.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-random/rand |
+| rand_core | 0.10.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-random/rand_core |
+| rand_core | 0.9.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-random/rand |
+| rangemap | 1.9.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/jeffparsons/rangemap |
+| raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | todos | folio | https://github.com/rust-windowing/raw-window-handle |
+| rayon | 1.12.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rayon-rs/rayon |
+| rayon-core | 1.13.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rayon-rs/rayon |
+| read-fonts | 0.39.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/googlefonts/fontations |
+| read-fonts | 0.41.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/googlefonts/fontations |
+| ref-cast | 1.0.27 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/ref-cast |
+| ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/ref-cast |
+| regex | 1.13.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/regex |
+| regex-automata | 0.4.19 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/regex |
+| regex-syntax | 0.8.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/regex |
+| resvg | 0.45.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/resvg |
+| resvg | 0.49.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/resvg |
+| rgb | 0.8.53 | MIT | todos | folio | https://github.com/kornelski/rust-rgb |
+| roxmltree | 0.20.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RazrFalcon/roxmltree |
+| roxmltree | 0.21.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/RazrFalcon/roxmltree |
+| rusqlite | 0.37.0 | MIT | todos | folio | https://github.com/rusqlite/rusqlite |
+| rustc-demangle | 0.1.28 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/rustc-demangle |
+| rustc-hash | 1.1.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/rust-lang-nursery/rustc-hash |
+| rustc-hash | 2.1.4 | Apache-2.0 OR MIT | todos | folio | https://github.com/rust-lang/rustc-hash |
+| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | linux | folio | https://github.com/bytecodealliance/rustix |
+| rustls | 0.23.48 | Apache-2.0 OR MIT OR ISC | todos | folio, folio-meeting-worker | https://github.com/rustls/rustls |
+| rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/rustls/pki-types |
+| rustls-webpki | 0.103.17 | ISC | todos | folio, folio-meeting-worker | https://github.com/rustls/webpki |
+| rustybuzz | 0.20.1 | MIT | todos | folio | https://github.com/harfbuzz/rustybuzz |
+| ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | todos | folio | https://github.com/dtolnay/ryu |
+| schemars | 1.2.3 | MIT | todos | folio | https://github.com/GREsau/schemars |
+| schemars_derive | 1.2.3 | MIT | todos | folio | https://github.com/GREsau/schemars |
+| scopeguard | 1.2.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/bluss/scopeguard |
+| seahash | 4.1.0 | MIT | todos | folio | https://gitlab.redox-os.org/redox-os/seahash |
+| semver | 1.0.28 | MIT OR Apache-2.0 | macos | folio | https://github.com/dtolnay/semver |
+| serde | 1.0.230 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/serde-rs/serde |
+| serde_bytes | 0.11.19 | MIT OR Apache-2.0 | linux | folio | https://github.com/serde-rs/bytes |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/serde-rs/serde |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/serde-rs/serde |
+| serde_derive_internals | 0.30.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/serde-rs/serde |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/serde-rs/json |
+| serde_repr | 0.1.21 | MIT OR Apache-2.0 | linux | folio | https://github.com/dtolnay/serde-repr |
+| serde_urlencoded | 0.7.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/nox/serde_urlencoded |
+| sha1_smol | 1.0.1 | BSD-3-Clause | windows | folio | https://github.com/mitsuhiko/sha1-smol |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/hashes |
+| sherpa-onnx | 2.0.4 | Apache-2.0 | todos | folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
+| sherpa-onnx-sys | 2.0.4 | Apache-2.0 | todos | folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
+| signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 | linux | folio | https://github.com/vorner/signal-hook |
+| simd-adler32 | 0.3.10 | MIT | todos | folio | https://github.com/mcountryman/simd-adler32 |
+| simdutf8 | 0.1.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rusticstuff/simdutf8 |
+| simplecss | 0.2.2 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/simplecss |
+| siphasher | 1.0.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/jedisct1/rust-siphash |
+| skrifa | 0.42.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/googlefonts/fontations |
+| skrifa | 0.44.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/googlefonts/fontations |
+| slab | 0.4.12 | MIT | todos | folio | https://github.com/tokio-rs/slab |
+| slotmap | 1.1.1 | Zlib | todos | folio | https://github.com/orlp/slotmap |
+| smallvec | 1.16.6 | MIT OR Apache-2.0 | todos | folio | https://github.com/smallvec/smallvec |
+| smol | 2.0.2 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/smol |
+| smol_str | 0.3.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str |
+| socket2 | 0.6.5 | MIT OR Apache-2.0 | linux | folio | https://github.com/rust-lang/socket2 |
+| spin | 0.10.1 | MIT | todos | folio | https://github.com/mvdnes/spin-rs.git |
+| spin | 0.9.9 | MIT | todos | folio | https://github.com/mvdnes/spin-rs.git |
+| stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/storyyeller/stable_deref_trait |
+| static_assertions | 1.1.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/nvzqz/static-assertions-rs |
+| strict-num | 0.1.1 | MIT | todos | folio | https://github.com/RazrFalcon/strict-num |
+| strum | 0.28.0 | MIT | todos | folio | https://github.com/Peternator7/strum |
+| strum_macros | 0.28.0 | MIT | todos | folio | https://github.com/Peternator7/strum |
+| subsetter | 0.2.6 | MIT OR Apache-2.0 | todos | folio | https://github.com/typst/subsetter |
+| subtle | 2.6.1 | BSD-3-Clause | todos | folio, folio-meeting-worker | https://github.com/dalek-cryptography/subtle |
+| svg2pdf | 0.13.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/typst/svg2pdf |
+| svg_fmt | 0.4.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/nical/rust_debug |
+| svgtypes | 0.15.3 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/svgtypes |
+| svgtypes | 0.16.2 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/svgtypes |
+| syn | 1.0.109 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/syn |
+| syn | 2.0.119 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/dtolnay/syn |
+| syn | 3.0.10 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/dtolnay/syn |
+| synstructure | 0.14.0 | MIT | todos | folio | https://github.com/mystor/synstructure |
+| taffy | 0.16.1 | MIT | todos | folio | https://github.com/DioxusLabs/taffy |
+| target-features | 0.1.6 | MIT OR Apache-2.0 | todos | folio | https://github.com/calebzulawski/target-features |
+| thiserror | 2.0.21 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/thiserror |
+| thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/thiserror |
+| tiff | 0.11.3 | MIT | todos | folio | https://github.com/image-rs/image-tiff |
+| time | 0.3.55 | MIT OR Apache-2.0 | todos | folio | https://github.com/time-rs/time |
+| time-core | 0.1.9 | MIT OR Apache-2.0 | todos | folio | https://github.com/time-rs/time |
+| tiny-skia | 0.11.4 | BSD-3-Clause | todos | folio | https://github.com/RazrFalcon/tiny-skia |
+| tiny-skia | 0.12.0 | BSD-3-Clause | todos | folio | https://github.com/linebender/tiny-skia |
+| tiny-skia-path | 0.11.4 | BSD-3-Clause | todos | folio | https://github.com/RazrFalcon/tiny-skia/tree/master/path |
+| tiny-skia-path | 0.12.0 | BSD-3-Clause | todos | folio | https://github.com/linebender/tiny-skia/tree/master/path |
+| tinystr | 0.8.5 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | todos | folio | https://github.com/Lokathor/tinyvec |
+| tracing | 0.1.44 | MIT | linux | folio | https://github.com/tokio-rs/tracing |
+| tracing-attributes | 0.1.31 | MIT | linux | folio | https://github.com/tokio-rs/tracing |
+| tracing-core | 0.1.36 | MIT | linux | folio | https://github.com/tokio-rs/tracing |
+| ttf-parser | 0.25.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/harfbuzz/ttf-parser |
+| typed-path | 0.13.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/chipsenkbeil/typed-path |
+| typenum | 1.20.1 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/paholg/typenum |
+| ucd-trie | 0.1.8 | MIT OR Apache-2.0 | todos | folio | https://github.com/BurntSushi/ucd-generate |
+| unicase | 2.10.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/seanmonstar/unicase |
+| unicode-bidi | 0.3.18 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/unicode-bidi |
+| unicode-bidi-mirroring | 0.4.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RazrFalcon/unicode-bidi-mirroring |
+| unicode-canonical-combining-class | 0.5.0 | Apache-2.0 | todos | folio | https://github.com/yeslogic/unicode-canonical-combining-class |
+| unicode-ccc | 0.4.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RazrFalcon/unicode-ccc |
+| unicode-general-category | 0.6.0 | Apache-2.0 | todos | folio | https://github.com/yeslogic/unicode-general-category |
+| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | todos | folio, folio-meeting-worker | https://github.com/dtolnay/unicode-ident |
+| unicode-joining-type | 0.7.0 | Apache-2.0 | todos | folio | https://github.com/yeslogic/unicode-joining-type |
+| unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | todos | folio | https://github.com/unicode-rs/unicode-normalization |
+| unicode-properties | 0.1.3 | MIT OR Apache-2.0 | todos | folio | https://github.com/unicode-rs/unicode-properties |
+| unicode-script | 0.5.9 | MIT OR Apache-2.0 | todos | folio | https://github.com/unicode-rs/unicode-script |
+| unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/unicode-rs/unicode-segmentation |
+| unicode-vo | 0.1.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RazrFalcon/unicode-vo |
+| universal-hash | 0.6.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/traits |
+| untrusted | 0.9.0 | ISC | todos | folio, folio-meeting-worker | https://github.com/briansmith/untrusted |
+| ureq | 3.6.0 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/algesten/ureq |
+| ureq-proto | 0.7.2 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/algesten/ureq-proto |
+| url | 2.5.9 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/rust-url |
+| usvg | 0.45.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/resvg |
+| usvg | 0.49.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/resvg |
+| utf8-zero | 0.8.1 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/algesten/utf8-zero |
+| utf8_iter | 1.1.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/hsivonen/utf8_iter |
+| utf_types | 1.0.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/hsivonen/utf_types |
+| uuid | 1.29.3 | Apache-2.0 OR MIT | todos | folio | https://github.com/uuid-rs/uuid |
+| waker-fn | 1.2.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/smol-rs/waker-fn |
+| web-time | 1.1.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/daxpedda/web-time |
+| webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | todos | folio, folio-meeting-worker | https://github.com/rustls/webpki-roots |
+| weezl | 0.1.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/weezl |
+| which | 8.0.7 | MIT | windows | folio | https://github.com/harryfei/which-rs.git |
+| whisper-rs | 0.16.0 | Unlicense | todos | folio-meeting-worker | https://codeberg.org/tazz4843/whisper-rs |
+| whisper-rs-sys | 0.15.0 | Unlicense | todos | folio-meeting-worker | https://codeberg.org/tazz4843/whisper-rs |
+| windows | 0.62.2 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-collections | 0.3.2 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-core | 0.62.2 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-future | 0.3.2 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-implement | 0.60.2 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-interface | 0.59.3 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-link | 0.101.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
+| windows-link | 0.2.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-numerics | 0.3.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-registry | 0.6.1 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
+| windows-result | 0.4.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-strings | 0.5.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-sys | 0.101.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-threading | 0.2.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| winnow | 1.0.5 | MIT | linux | folio | https://github.com/winnow-rs/winnow |
+| write-fonts | 0.48.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/googlefonts/fontations |
+| writeable | 0.6.4 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| xmlwriter | 0.1.0 | MIT | todos | folio | https://github.com/RazrFalcon/xmlwriter |
+| yoke | 0.8.4 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| yoke-derive | 0.8.4 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| zbus | 6.6.0 | MIT | linux | folio | https://github.com/z-galaxy/zbus/ |
+| zbus_macros | 6.6.0 | MIT | linux | folio | https://github.com/z-galaxy/zbus/ |
+| zbus_utils | 6.2.0 | MIT | linux | folio | https://github.com/z-galaxy/zbus/ |
+| zcheapstr | 1.4.0 | MIT | linux | folio | https://github.com/z-galaxy/zcheapstr/ |
+| zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | todos | folio | https://github.com/google/zerocopy |
+| zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | todos | folio | https://github.com/google/zerocopy |
+| zerofrom | 0.1.8 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| zerofrom-derive | 0.1.8 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| zeroize | 1.9.2 | Apache-2.0 OR MIT | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/utils |
+| zeroize_derive | 1.5.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/utils |
+| zerotrie | 0.2.5 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| zerovec | 0.11.9 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| zerovec-derive | 0.11.7 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
+| zgvariant | 2.0.0 | MIT | linux | folio | https://github.com/z-galaxy/zgvariant/ |
+| zgvariant_derive | 2.0.0 | MIT | linux | folio | https://github.com/z-galaxy/zgvariant/ |
+| zip | 9.9.0 | MIT | todos | folio | https://github.com/zip-rs/zip2 |
+| zlib-rs | 0.6.9 | Zlib | todos | folio | https://github.com/trifectatechfoundation/zlib-rs |
+| zmij | 1.0.23 | MIT | todos | folio, folio-meeting-worker | https://github.com/dtolnay/zmij |
+| zruntime | 0.2.4 | MIT | linux | folio | https://github.com/z-galaxy/zruntime |
+| zune-core | 0.4.12 | MIT OR Apache-2.0 OR Zlib | todos | folio | https://github.com/etemesi254/zune-image/tree/dev/zune-core |
+| zune-core | 0.5.4 | MIT OR Apache-2.0 OR Zlib | todos | folio | https://github.com/etemesi254/zune-image |
+| zune-inflate | 0.2.54 | MIT OR Apache-2.0 OR Zlib | todos | folio | https://github.com/etemesi254/zune-image/tree/main/zune-inflate |
+| zune-jpeg | 0.4.21 | MIT OR Apache-2.0 OR Zlib | todos | folio | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg |
+| zune-jpeg | 0.5.15 | MIT OR Apache-2.0 OR Zlib | todos | folio | https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg |
+
+## Fuera de los crates
+
+| Componente | Versión | Tipo | Licencia | Binarios | Fuente | Nota |
+|---|---|---|---|---|---|---|
+| AWS-LC | aws-lc-sys 0.47.0 | biblioteca C/C++ compilada dentro | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | folio, folio-meeting-worker | https://github.com/aws/aws-lc | Criptografía de TLS (rustls, descargas por HTTPS). Fichero de licencia completo del proyecto. |
+| OpenSSL | 3.6.3 | biblioteca C/C++ compilada dentro | Apache-2.0 | folio | https://github.com/openssl/openssl | libcrypto, proveedor criptográfico de SQLCipher; compilado dentro de folio por openssl-src. |
+| SQLCipher | 4.6.1 community | biblioteca C/C++ compilada dentro | BSD-3-Clause | folio | https://github.com/sqlcipher/sqlcipher | Compilado dentro de folio desde el código que trae libsqlite3-sys (función bundled-sqlcipher-vendored-openssl). |
+| SQLite | 3.46.1 | biblioteca C/C++ compilada dentro | blessing | folio | https://sqlite.org/copyright.html | Dominio público. Base de SQLCipher. |
+| whisper.cpp y ggml | whisper-rs-sys 0.15.0 | biblioteca C/C++ compilada dentro | MIT | folio-meeting-worker | https://github.com/ggml-org/whisper.cpp | Motor de transcripción, compilado dentro de folio-meeting-worker. Incluye sgemm de llamafile (Mozilla Foundation, MIT) y el código YaRN (Quesnelle y Peng, MIT). |
+| darts-clone | (dentro de simple-sentencepiece 0.7) | biblioteca precompilada junto al worker | BSD-2-Clause | folio-meeting-worker | https://github.com/s-yata/darts-clone | Enlazado de forma estática dentro de sherpa-onnx. |
+| fastcluster (hclust-cpp) | 2026-02-25 | biblioteca precompilada junto al worker | BSD-2-Clause | folio-meeting-worker | https://github.com/csukuangfj/hclust-cpp | Agrupación de hablantes, enlazada de forma estática dentro de sherpa-onnx. |
+| JSON for Modern C++ (nlohmann/json) | 3.12.0 | biblioteca precompilada junto al worker | MIT | folio-meeting-worker | https://github.com/nlohmann/json | Enlazado de forma estática dentro de sherpa-onnx. |
+| kaldi-decoder | 0.6.5 | biblioteca precompilada junto al worker | Apache-2.0 | folio-meeting-worker | https://github.com/k2-fsa/kaldi-decoder | Enlazado de forma estática dentro de sherpa-onnx. |
+| kaldi-hmm-gmm | 1.4.0 | biblioteca precompilada junto al worker | Apache-2.0 | folio-meeting-worker | https://github.com/csukuangfj/kaldi-hmm-gmm | Enlazado de forma estática dentro de sherpa-onnx. |
+| kaldi-native-fbank | 1.23.3 | biblioteca precompilada junto al worker | Apache-2.0 | folio-meeting-worker | https://github.com/csukuangfj/kaldi-native-fbank | Enlazado de forma estática dentro de sherpa-onnx. |
+| kaldi_native_io | 1.23.2 | biblioteca precompilada junto al worker | Apache-2.0 | folio-meeting-worker | https://github.com/csukuangfj/kaldi_native_io | Enlazado de forma estática dentro de sherpa-onnx. |
+| kaldifst | 1.9.2 | biblioteca precompilada junto al worker | Apache-2.0 | folio-meeting-worker | https://github.com/k2-fsa/kaldifst | Enlazado de forma estática dentro de sherpa-onnx. |
+| KISS FFT | febd4ca | biblioteca precompilada junto al worker | BSD-3-Clause | folio-meeting-worker | https://github.com/mborgerding/kissfft | Lo incluye el CMake de sherpa-onnx 2.0.4; no se ve en las cadenas de la biblioteca, se lista por prudencia. |
+| ONNX Runtime | 1.28.2 | biblioteca precompilada junto al worker | MIT | folio-meeting-worker | https://github.com/microsoft/onnxruntime | Biblioteca precompilada (onnxruntime) que se distribuye junto a folio-meeting-worker, compilada por k2-fsa (csukuangfj/onnxruntime-libs v1.28.2). Avisos de terceros de la etiqueta v1.28.2 de Microsoft. Incluye Eigen (MPL-2.0): código fuente en https://gitlab.com/libeigen/eigen. |
+| OpenFst | 1.8.5 (copia de csukuangfj) | biblioteca precompilada junto al worker | Apache-2.0 | folio-meeting-worker | https://github.com/csukuangfj/openfst | Enlazado de forma estática dentro de sherpa-onnx. |
+| sherpa-onnx-c-api | 2.0.4 | biblioteca precompilada junto al worker | Apache-2.0 | folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx | Biblioteca precompilada (sherpa-onnx-c-api) que se distribuye junto a folio-meeting-worker; la descarga sherpa-onnx-sys de las versiones oficiales de k2-fsa. El archivo oficial no trae ficheros de licencia. |
+| simple-sentencepiece | 0.7 | biblioteca precompilada junto al worker | Apache-2.0 | folio-meeting-worker | https://github.com/pkufool/simple-sentencepiece | Enlazado de forma estática dentro de sherpa-onnx. |
+| utf8proc | 2.12.0 | biblioteca precompilada junto al worker | MIT AND Unicode-DFS-2015 | folio-meeting-worker | https://github.com/JuliaStrings/utf8proc | Lo incluye el CMake de sherpa-onnx 2.0.4; no se ve en las cadenas de la biblioteca, se lista por prudencia. El texto de Unicode es el de los ficheros de datos (1991-2007). |
+| Inter | 4.001 | tipografía | OFL-1.1 | folio | https://github.com/rsms/inter | Tipografía de la interfaz (InterVariable, normal y cursiva), sin modificar. Un subconjunto va incrustado en el PDF de la clave de recuperación. |
+| Source Serif 4 | 4.005 | tipografía | OFL-1.1 | folio | https://github.com/adobe-fonts/source-serif | Títulos con serifa (variable, normal y cursiva), sin modificar. Nombre de fuente reservado: «Source». Un subconjunto va incrustado en el PDF de la clave de recuperación. |
+| Lucide | subconjunto | iconos | ISC AND MIT | folio | https://github.com/lucide-icons/lucide | Iconos SVG. Parte de ellos proceden de Feather (MIT, Cole Bemis). |
+| Huella de voz (CAM++ VoxCeleb) | 3dspeaker_speech_campplus_sv_en_voxceleb_16k | modelo descargado | Apache-2.0 | descarga | https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx | Modelo de 3D-Speaker (ModelScope iic/speech_campplus_sv_en_voxceleb_16k, «Apache License 2.0») convertido a ONNX por k2-fsa. Entrenado con VoxCeleb, cuyos metadatos publica la Universidad de Oxford con CC BY-SA 4.0. |
+| Segmentación de voces (pyannote segmentation 3.0) | conversión ONNX de k2-fsa | modelo descargado | MIT | descarga | https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2 | Modelo de pyannote.audio (CNRS) convertido por k2-fsa; el texto es el LICENSE del propio archivo. El original en Hugging Face (pyannote/segmentation-3.0) pide aceptar condiciones de acceso; la conversión de k2-fsa se descarga sin ellas. |
+| Whisper Base (ggml-base-q8_0.bin) | ggml q8_0 | modelo descargado | MIT | descarga | https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q8_0.bin | Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones. |
+| Whisper Large v3 Turbo (ggml-large-v3-turbo-q8_0.bin) | ggml q8_0 | modelo descargado | MIT | descarga | https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin | Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones. |
+| Whisper Medium (ggml-medium-q8_0.bin) | ggml q8_0 | modelo descargado | MIT | descarga | https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q8_0.bin | Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones. |
+| Whisper Small (ggml-small-q5_1.bin) | ggml q5_1 | modelo descargado | MIT | descarga | https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin | Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones. |
+| Whisper Tiny (ggml-tiny.bin) | ggml | modelo descargado | MIT | descarga | https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin | Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones. |
+
+## Solo para compilar (no se distribuyen)
+
+| Binario | Crate | Versión | Licencia | Sistemas |
+|---|---|---|---|---|
+| folio | autocfg | 1.5.1 | Apache-2.0 OR MIT | todos |
+| folio | cc | 1.13.0 | MIT OR Apache-2.0 | todos |
+| folio | cfg_aliases | 0.2.2 | MIT | macos |
+| folio | cmake | 0.1.58 | MIT OR Apache-2.0 | todos |
+| folio | embed-resource | 3.0.12 | MIT | todos |
+| folio | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | todos |
+| folio | fs_extra | 1.3.0 | MIT | todos |
+| folio | jobserver | 0.1.35 | MIT OR Apache-2.0 | todos |
+| folio | openssl-src | 300.6.1+3.6.3 | MIT/Apache-2.0 | todos |
+| folio | pkg-config | 0.3.34 | MIT OR Apache-2.0 | todos |
+| folio | rustc_version | 0.4.1 | MIT OR Apache-2.0 | todos |
+| folio | rustversion | 1.0.23 | MIT OR Apache-2.0 | todos |
+| folio | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | todos |
+| folio | shlex | 2.0.1 | MIT OR Apache-2.0 | todos |
+| folio | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | todos |
+| folio | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | todos |
+| folio | toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | todos |
+| folio | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | todos |
+| folio | vcpkg | 0.2.15 | MIT/Apache-2.0 | todos |
+| folio | version_check | 0.9.5 | MIT/Apache-2.0 | todos |
+| folio | vswhom | 0.1.0 | MIT | todos |
+| folio | vswhom-sys | 0.1.3 | MIT | todos |
+| folio | winreg | 0.56.0 | MIT | todos |
+| folio-meeting-worker | bindgen | 0.72.1 | BSD-3-Clause | todos |
+| folio-meeting-worker | bumpalo | 3.20.4 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | bzip2 | 0.4.4 | MIT/Apache-2.0 | todos |
+| folio-meeting-worker | bzip2 | 0.6.1 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | bzip2-sys | 0.1.13+1.0.8 | MIT/Apache-2.0 | todos |
+| folio-meeting-worker | cc | 1.13.0 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | cexpr | 0.6.0 | Apache-2.0/MIT | todos |
+| folio-meeting-worker | clang-sys | 1.9.1 | Apache-2.0 | todos |
+| folio-meeting-worker | cmake | 0.1.58 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | deflate64 | 0.1.12 | MIT | todos |
+| folio-meeting-worker | filetime | 0.2.30 | MIT/Apache-2.0 | todos |
+| folio-meeting-worker | find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | fs_extra | 1.3.0 | MIT | todos |
+| folio-meeting-worker | getrandom | 0.2.17 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | glob | 0.3.4 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | itertools | 0.13.0 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | jobserver | 0.1.35 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | libbz2-rs-sys | 0.2.7 | bzip2-1.0.6 | todos |
+| folio-meeting-worker | libloading | 0.8.9 | ISC | todos |
+| folio-meeting-worker | lzma-rust2 | 0.25.0 | Apache-2.0 | todos |
+| folio-meeting-worker | pkg-config | 0.3.34 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | ppmd-rust | 1.5.2 | CC0-1.0 OR MIT-0 | todos |
+| folio-meeting-worker | prettyplease | 0.2.37 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | ring | 0.17.14 | Apache-2.0 AND ISC | todos |
+| folio-meeting-worker | rustversion | 1.0.23 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | sha1 | 0.11.0 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | shlex | 1.3.0 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | shlex | 2.0.1 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | tar | 0.4.46 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | ureq | 2.12.1 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | todos |
+| folio-meeting-worker | zopfli | 0.8.4 | Apache-2.0 | todos |
+| folio-meeting-worker | zstd | 0.14.5 | BSD-3-Clause | todos |
+| folio-meeting-worker | zstd-safe | 8.4.0 | BSD-3-Clause | todos |
+| folio-meeting-worker | zstd-sys | 2.2.0+zstd.1.6.0 | BSD-3-Clause AND BSD-2-Clause | todos |
+
+## Solo para pruebas o herramientas (no se distribuyen)
+
+| Binario | Crate | Versión | Licencia | Sistemas |
+|---|---|---|---|---|
+| folio | tempfile | 3.27.0 | MIT OR Apache-2.0 | todos |
+| folio-meeting-worker | tempfile | 3.27.0 | MIT OR Apache-2.0 | todos |
+
+## Dependencias opcionales que no se compilan
+
+cargo-about las ve (y comprueba su licencia), pero ninguna función activa las compila en estos sistemas.
+
+| Binario | Crate | Versión |
+|---|---|---|
+| folio | mac-notification-sys | 0.6.16 |
+| folio | memoffset | 0.9.1 |
+| folio | tauri-winrt-notification | 0.8.1 |
+| folio | tempfile | 3.27.0 |
+| folio | uds_windows | 1.2.1 |
+| folio | windows-version | 0.1.7 |

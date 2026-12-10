@@ -1,0 +1,191 @@
+{
+  "_comment": "Everything Folio ships or downloads that is not a Rust crate. Read by tools/licenses (./x.ps1 licenses). Every licence must be in about.toml `accepted` or in `accepted_assets` below. `with_crate` ties an entry to the crate that vendors or downloads it: if that crate's version changes, the generator fails until this entry is checked again. Texts: {file} (relative to this repository), or {crate, path, lines?} (a file inside that crate's source, lines inclusive).",
+  "accepted_assets": ["OFL-1.1", "blessing", "Unicode-DFS-2015"],
+  "components": [
+    {
+      "name": "SQLCipher", "version": "4.6.1 community", "kind": "c", "license": "BSD-3-Clause",
+      "url": "https://github.com/sqlcipher/sqlcipher", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "with_crate": "libsqlite3-sys 0.35.0",
+      "note": "Compilado dentro de folio desde el código que trae libsqlite3-sys (función bundled-sqlcipher-vendored-openssl).",
+      "texts": [{ "crate": "libsqlite3-sys", "path": "sqlcipher/LICENSE" }]
+    },
+    {
+      "name": "SQLite", "version": "3.46.1", "kind": "c", "license": "blessing",
+      "url": "https://sqlite.org/copyright.html", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "with_crate": "libsqlite3-sys 0.35.0",
+      "note": "Dominio público. Base de SQLCipher.",
+      "texts": [{ "crate": "libsqlite3-sys", "path": "sqlcipher/sqlite3.c", "lines": [67, 75] }]
+    },
+    {
+      "name": "OpenSSL", "version": "3.6.3", "kind": "c", "license": "Apache-2.0",
+      "url": "https://github.com/openssl/openssl", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "with_crate": "openssl-src 300.6.1+3.6.3",
+      "note": "libcrypto, proveedor criptográfico de SQLCipher; compilado dentro de folio por openssl-src.",
+      "texts": [{ "crate": "openssl-src", "path": "openssl/LICENSE.txt" }]
+    },
+    {
+      "name": "AWS-LC", "version": "aws-lc-sys 0.47.0", "kind": "c", "license": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
+      "url": "https://github.com/aws/aws-lc", "bins": ["folio", "folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "aws-lc-sys 0.47.0",
+      "note": "Criptografía de TLS (rustls, descargas por HTTPS). Fichero de licencia completo del proyecto.",
+      "texts": [{ "crate": "aws-lc-sys", "path": "LICENSE" }]
+    },
+    {
+      "name": "whisper.cpp y ggml", "version": "whisper-rs-sys 0.15.0", "kind": "c", "license": "MIT",
+      "url": "https://github.com/ggml-org/whisper.cpp", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "whisper-rs-sys 0.15.0",
+      "note": "Motor de transcripción, compilado dentro de folio-meeting-worker. Incluye sgemm de llamafile (Mozilla Foundation, MIT) y el código YaRN (Quesnelle y Peng, MIT).",
+      "texts": [
+        { "crate": "whisper-rs-sys", "path": "whisper.cpp/LICENSE" },
+        { "crate": "whisper-rs-sys", "path": "whisper.cpp/ggml/src/ggml-cpu/llamafile/sgemm.cpp", "lines": [1, 21] },
+        { "crate": "whisper-rs-sys", "path": "whisper.cpp/ggml/src/ggml-cpu/ops.cpp", "lines": [5530, 5531] }
+      ]
+    },
+    {
+      "name": "sherpa-onnx-c-api", "version": "2.0.4", "kind": "binary", "license": "Apache-2.0",
+      "url": "https://github.com/k2-fsa/sherpa-onnx", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4",
+      "note": "Biblioteca precompilada (sherpa-onnx-c-api) que se distribuye junto a folio-meeting-worker; la descarga sherpa-onnx-sys de las versiones oficiales de k2-fsa. El archivo oficial no trae ficheros de licencia.",
+      "texts": [{ "crate": "sherpa-onnx-sys", "path": "LICENSE" }]
+    },
+    {
+      "name": "ONNX Runtime", "version": "1.28.2", "kind": "binary", "license": "MIT",
+      "url": "https://github.com/microsoft/onnxruntime", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4",
+      "note": "Biblioteca precompilada (onnxruntime) que se distribuye junto a folio-meeting-worker, compilada por k2-fsa (csukuangfj/onnxruntime-libs v1.28.2). Avisos de terceros de la etiqueta v1.28.2 de Microsoft. Incluye Eigen (MPL-2.0): código fuente en https://gitlab.com/libeigen/eigen.",
+      "texts": [{ "file": "licenses/texts/onnxruntime-LICENSE.txt" }, { "file": "licenses/texts/onnxruntime-ThirdPartyNotices.txt" }]
+    },
+    {
+      "name": "kaldi-native-fbank", "version": "1.23.3", "kind": "binary", "license": "Apache-2.0",
+      "url": "https://github.com/csukuangfj/kaldi-native-fbank", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/kaldi-native-fbank-LICENSE.txt" }]
+    },
+    {
+      "name": "kaldi_native_io", "version": "1.23.2", "kind": "binary", "license": "Apache-2.0",
+      "url": "https://github.com/csukuangfj/kaldi_native_io", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/kaldi-native-io-LICENSE.txt" }]
+    },
+    {
+      "name": "kaldi-decoder", "version": "0.6.5", "kind": "binary", "license": "Apache-2.0",
+      "url": "https://github.com/k2-fsa/kaldi-decoder", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/kaldi-decoder-LICENSE.txt" }]
+    },
+    {
+      "name": "kaldi-hmm-gmm", "version": "1.4.0", "kind": "binary", "license": "Apache-2.0",
+      "url": "https://github.com/csukuangfj/kaldi-hmm-gmm", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/kaldi-hmm-gmm-LICENSE.txt" }]
+    },
+    {
+      "name": "kaldifst", "version": "1.9.2", "kind": "binary", "license": "Apache-2.0",
+      "url": "https://github.com/k2-fsa/kaldifst", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/kaldifst-LICENSE.txt" }]
+    },
+    {
+      "name": "OpenFst", "version": "1.8.5 (copia de csukuangfj)", "kind": "binary", "license": "Apache-2.0",
+      "url": "https://github.com/csukuangfj/openfst", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/openfst-COPYING.txt" }]
+    },
+    {
+      "name": "simple-sentencepiece", "version": "0.7", "kind": "binary", "license": "Apache-2.0",
+      "url": "https://github.com/pkufool/simple-sentencepiece", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/simple-sentencepiece-LICENSE.txt" }]
+    },
+    {
+      "name": "darts-clone", "version": "(dentro de simple-sentencepiece 0.7)", "kind": "binary", "license": "BSD-2-Clause",
+      "url": "https://github.com/s-yata/darts-clone", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/darts-clone-LICENSE.txt" }]
+    },
+    {
+      "name": "fastcluster (hclust-cpp)", "version": "2026-02-25", "kind": "binary", "license": "BSD-2-Clause",
+      "url": "https://github.com/csukuangfj/hclust-cpp", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Agrupación de hablantes, enlazada de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/hclust-cpp-LICENSE.txt" }]
+    },
+    {
+      "name": "JSON for Modern C++ (nlohmann/json)", "version": "3.12.0", "kind": "binary", "license": "MIT",
+      "url": "https://github.com/nlohmann/json", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Enlazado de forma estática dentro de sherpa-onnx.",
+      "texts": [{ "file": "licenses/texts/nlohmann-json-LICENSE.MIT.txt" }]
+    },
+    {
+      "name": "KISS FFT", "version": "febd4ca", "kind": "binary", "license": "BSD-3-Clause",
+      "url": "https://github.com/mborgerding/kissfft", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Lo incluye el CMake de sherpa-onnx 2.0.4; no se ve en las cadenas de la biblioteca, se lista por prudencia.",
+      "texts": [{ "file": "licenses/texts/kissfft-COPYING.txt" }, { "file": "licenses/texts/kissfft-BSD-3-Clause.txt" }]
+    },
+    {
+      "name": "utf8proc", "version": "2.12.0", "kind": "binary", "license": "MIT AND Unicode-DFS-2015",
+      "url": "https://github.com/JuliaStrings/utf8proc", "bins": ["folio-meeting-worker"], "os": ["windows", "macos", "linux"],
+      "with_crate": "sherpa-onnx-sys 2.0.4", "note": "Lo incluye el CMake de sherpa-onnx 2.0.4; no se ve en las cadenas de la biblioteca, se lista por prudencia. El texto de Unicode es el de los ficheros de datos (1991-2007).",
+      "texts": [{ "file": "licenses/texts/utf8proc-LICENSE.md" }]
+    },
+    {
+      "name": "Inter", "version": "4.001", "kind": "font", "license": "OFL-1.1",
+      "url": "https://github.com/rsms/inter", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "note": "Tipografía de la interfaz (InterVariable, normal y cursiva), sin modificar. Un subconjunto va incrustado en el PDF de la clave de recuperación.",
+      "texts": [{ "file": "crates/ui/assets/fonts/Inter-OFL.txt" }]
+    },
+    {
+      "name": "Source Serif 4", "version": "4.005", "kind": "font", "license": "OFL-1.1",
+      "url": "https://github.com/adobe-fonts/source-serif", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "note": "Títulos con serifa (variable, normal y cursiva), sin modificar. Nombre de fuente reservado: «Source». Un subconjunto va incrustado en el PDF de la clave de recuperación.",
+      "texts": [{ "file": "crates/ui/assets/fonts/SourceSerif4-OFL.txt" }]
+    },
+    {
+      "name": "Lucide", "version": "subconjunto", "kind": "icons", "license": "ISC AND MIT",
+      "url": "https://github.com/lucide-icons/lucide", "bins": ["folio"], "os": ["windows", "macos", "linux"],
+      "note": "Iconos SVG. Parte de ellos proceden de Feather (MIT, Cole Bemis).",
+      "texts": [{ "file": "crates/ui/assets/LUCIDE_LICENSE" }]
+    },
+    {
+      "name": "Whisper Tiny (ggml-tiny.bin)", "version": "ggml", "kind": "model", "license": "MIT",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones.",
+      "texts": [{ "file": "licenses/texts/openai-whisper-LICENSE.txt" }]
+    },
+    {
+      "name": "Whisper Base (ggml-base-q8_0.bin)", "version": "ggml q8_0", "kind": "model", "license": "MIT",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q8_0.bin", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones.",
+      "texts": [{ "file": "licenses/texts/openai-whisper-LICENSE.txt" }]
+    },
+    {
+      "name": "Whisper Small (ggml-small-q5_1.bin)", "version": "ggml q5_1", "kind": "model", "license": "MIT",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones.",
+      "texts": [{ "file": "licenses/texts/openai-whisper-LICENSE.txt" }]
+    },
+    {
+      "name": "Whisper Medium (ggml-medium-q8_0.bin)", "version": "ggml q8_0", "kind": "model", "license": "MIT",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q8_0.bin", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones.",
+      "texts": [{ "file": "licenses/texts/openai-whisper-LICENSE.txt" }]
+    },
+    {
+      "name": "Whisper Large v3 Turbo (ggml-large-v3-turbo-q8_0.bin)", "version": "ggml q8_0", "kind": "model", "license": "MIT",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Pesos de Whisper de OpenAI convertidos a ggml por el proyecto whisper.cpp; se descarga al elegirlo en Ajustes › Reuniones.",
+      "texts": [{ "file": "licenses/texts/openai-whisper-LICENSE.txt" }]
+    },
+    {
+      "name": "Segmentación de voces (pyannote segmentation 3.0)", "version": "conversión ONNX de k2-fsa", "kind": "model", "license": "MIT",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Modelo de pyannote.audio (CNRS) convertido por k2-fsa; el texto es el LICENSE del propio archivo. El original en Hugging Face (pyannote/segmentation-3.0) pide aceptar condiciones de acceso; la conversión de k2-fsa se descarga sin ellas.",
+      "texts": [{ "file": "licenses/texts/pyannote-segmentation-3-0-LICENSE.txt" }]
+    },
+    {
+      "name": "Huella de voz (CAM++ VoxCeleb)", "version": "3dspeaker_speech_campplus_sv_en_voxceleb_16k", "kind": "model", "license": "Apache-2.0",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Modelo de 3D-Speaker (ModelScope iic/speech_campplus_sv_en_voxceleb_16k, «Apache License 2.0») convertido a ONNX por k2-fsa. Entrenado con VoxCeleb, cuyos metadatos publica la Universidad de Oxford con CC BY-SA 4.0.",
+      "texts": [{ "file": "licenses/texts/3d-speaker-LICENSE.txt" }]
+    }
+  ]
+}

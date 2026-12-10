@@ -74,7 +74,7 @@ const CATS: [(Cat, IconName, &str, &str); 9] = [
     (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
     (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
     (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
-    (Cat::About, IconName::Info, "Acerca de", "versión licencia"),
+    (Cat::About, IconName::Info, "Acerca de", "versión licencia licencias terceros código abierto avisos"),
 ];
 
 /// Which categories match a search text (label or keywords, accents and case ignored).
@@ -111,6 +111,8 @@ pub struct SettingsView {
     pub(crate) bk_unit: usize,
     pub(crate) bk_err: Option<&'static str>,
     pub(crate) bk_shown_every: u32,
+    /// «Acerca de» and «Licencias de terceros» (see `about_view.rs`).
+    pub(crate) about: crate::about_view::AboutState,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -156,6 +158,7 @@ impl SettingsView {
             bk_unit: 2,
             bk_err: None,
             bk_shown_every: 0,
+            about: crate::about_view::AboutState::new(cx),
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -438,24 +441,13 @@ impl SettingsView {
         col.into_any_element()
     }
 
-    fn about_pane(&self, t: &folio_ui::Tokens) -> AnyElement {
-        SettingsSection::new("Acerca de")
-            .child(
-                SettingsGroup::new()
-                    .row(SettingsRow::new(crate::theme::APP_NAME).description("Notas locales, rápidas y tuyas."))
-                    .row(SettingsRow::new("Versión").control(div().text_color(t.text_muted).child(env!("CARGO_PKG_VERSION"))))
-                    .row(SettingsRow::new("Tus datos").description("Se guardan en tu equipo, en la carpeta de datos de Folio.")),
-            )
-            .into_any_element()
-    }
-
     fn pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         match self.cat {
             Cat::General => self.general_pane(t, cx),
             Cat::Appearance => self.appearance_pane(t, cx),
             Cat::Editor => self.editor_pane(cx),
             Cat::Security => self.security_pane(t, cx),
-            Cat::About => self.about_pane(t),
+            Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
             Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
             other => {

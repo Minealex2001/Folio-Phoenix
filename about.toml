@@ -1,0 +1,36 @@
+# Third-party licence policy for what Folio ships (read by cargo-about and by tools/licenses).
+# `accepted` is the allow-list: a crate whose licence expression cannot be satisfied with these fails
+# `./x.ps1 licenses` (and the CI check). Order = preference when a crate offers a choice.
+# Adding a licence here is a decision for the owner: see docs/LICENCIAS.md.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "MIT-0",
+    "0BSD",
+    "CC0-1.0",
+    "Unlicense",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+
+# Windows, macOS (Apple silicon and Intel) and Linux: crates only pulled in for other targets are ignored.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+]
+# Not distributed: build scripts' helpers and test-only crates.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Folio's own crates (license = "UNLICENSED", unpublished) are not third-party.
+private = { ignore = true }
+# ring and rustls: licence files that cargo-about knows how to read.
+workarounds = ["ring", "rustls"]

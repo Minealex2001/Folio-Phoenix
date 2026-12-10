@@ -84,11 +84,20 @@ function Invoke-WorkerBuild([string[]]$extra, [string]$crate = "meeting-worker",
 
 # Spike (not shipped): `./x.ps1 llm [cargo build args]` builds crates/llm-worker the same way, in E:\fllm.
 if ($args.Count -gt 0 -and $args[0] -eq "llm") {
-    $rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
+    $rest = @($args | Select-Object -Skip 1)
     exit (Invoke-WorkerBuild $rest "llm-worker" "\fllm")
 }
+# Third-party licences: `./x.ps1 licenses` regenerates THIRD-PARTY-NOTICES.txt, the copy embedded in the app and
+# licenses/INVENTARIO.md; `./x.ps1 licenses --check` fails if they are stale or a licence is not allowed (about.toml).
+# Needs cargo-about (`cargo install --locked cargo-about --features cli`, or its path in CARGO_ABOUT). The tool is
+# plain Rust (tools/licenses): elsewhere, `cargo run -p folio-licenses -- [--check]`.
+if ($args.Count -gt 0 -and $args[0] -eq "licenses") {
+    $rest = @($args | Select-Object -Skip 1)  # an array even with one argument (a string would splat letter by letter)
+    cargo run --locked -q -p folio-licenses -- @rest
+    exit $LASTEXITCODE
+}
 if ($args.Count -gt 0 -and $args[0] -eq "worker") {
-    $rest = if ($args.Count -gt 1) { $args[1..($args.Count - 1)] } else { @() }
+    $rest = @($args | Select-Object -Skip 1)
     exit (Invoke-WorkerBuild $rest)
 }
 if ($args.Count -gt 0 -and $args[0] -eq "run" -and ($args -join " ") -match "folio-app") {

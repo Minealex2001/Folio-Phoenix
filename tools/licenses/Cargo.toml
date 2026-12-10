@@ -1,0 +1,11 @@
+[package]
+name = "folio-licenses"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+description = "Builds and checks Folio's third-party licence inventory and notices (./x.ps1 licenses). Not shipped."
+
+[dependencies]
+serde_json.workspace = true
+anyhow.workspace = true

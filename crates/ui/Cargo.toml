@@ -2,6 +2,7 @@
 name = "folio-ui"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
 gpui = "0.3.0"

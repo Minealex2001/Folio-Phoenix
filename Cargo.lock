@@ -1640,6 +1640,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-licenses"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+]
+
+[[package]]
 name = "folio-meeting"
 version = "0.1.0"
 dependencies = [

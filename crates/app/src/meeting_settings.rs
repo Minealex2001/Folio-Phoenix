@@ -162,7 +162,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
                 ctl = ctl.child(div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, spec, cx)));
             }
             let title = format!("{}{}", spec.name, model_label(spec.name, &in_use, ready));
-            models = models.row(SettingsRow::new(SharedString::from(title)).description(SharedString::from(format!("{} · {}{}", spec.label, crate::meeting_models::size_label(spec.bytes), if chosen && !ready { " · pendiente de descarga" } else { "" }))).control(ctl));
+            models = models.row(SettingsRow::new(SharedString::from(title)).description(SharedString::from(format!("{} · {}{}{}", spec.label, crate::meeting_models::size_label(spec.bytes), if chosen && !ready { " · pendiente de descarga" } else { "" }, model_license_note(spec)))).control(ctl));
         }
         if crate::meeting_models::downloading() {
             // repaint the progress while a download runs
@@ -201,9 +201,10 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         })));
         if p.speakers {
             for m in missing {
-                g = g.row(SettingsRow::new(m.name).description(SharedString::from(format!("{} · {}", m.label, crate::meeting_models::size_label(m.bytes)))).control(div().w(px(300.)).child(crate::meetings_glue::model_download_row(t, m, cx))));
+                g = g.row(SettingsRow::new(m.name).description(SharedString::from(format!("{} · {}{}", m.label, crate::meeting_models::size_label(m.bytes), model_license_note(m)))).control(div().w(px(300.)).child(crate::meetings_glue::model_download_row(t, m, cx))));
             }
         }
+        g = g.row(SettingsRow::new("Licencias de los modelos").description(SharedString::from(SPEAKER_MODELS.iter().map(|m| format!("{}{}", m.name, model_license_note(m))).collect::<Vec<_>>().join(" · "))));
         // (the models section above already repaints while a download runs)
         col = col.child(SettingsSection::new("Hablantes").child(g));
     }
@@ -297,6 +298,10 @@ pub fn current_status(cx: &gpui::App) -> EngineStatus {
     crate::engine_worker::build_status(&meeting_prefs::choice(cx))
 }
 
+/// « · Licencia MIT · huggingface.co/ggerganov/whisper.cpp» for a model (from the embedded notices).
+fn model_license_note(m: &folio_meeting::models::ModelSpec) -> String {
+    crate::about_view::model_license(&m.url(folio_meeting::models::BASE_URL)).map(|(l, src)| format!(" · Licencia {l} · {src}")).unwrap_or_default()
+}
 #[cfg(test)]
 mod tests {
     #[test]

@@ -2,6 +2,7 @@
 name = "folio-meeting"
 version = "0.1.0"
 edition = "2024"
+publish = false
 license = "UNLICENSED"
 description = "Meetings engine without Whisper: worker protocol, capture, session files and journal, models, playback"
 

@@ -24,6 +24,7 @@ mod recovery_pdf;
 mod recovery_ui;
 mod sec_dialogs;
 mod settings_view;
+mod about_view;
 mod strength;
 mod clock;
 mod home;

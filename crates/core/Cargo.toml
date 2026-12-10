@@ -2,6 +2,7 @@
 name = "folio-core"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
 uuid = { version = "1", features = ["v4"] }

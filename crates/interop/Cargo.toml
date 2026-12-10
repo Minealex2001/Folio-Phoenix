@@ -2,6 +2,7 @@
 name = "folio-interop"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 # Import and export: Markdown (CommonMark + GFM), Notion "Markdown & CSV" ZIPs, HTML and PDF.
 # No GPUI: the app calls it from a background thread (export: a read connection; import: the writer).

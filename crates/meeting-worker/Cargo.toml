@@ -2,6 +2,7 @@
 name = "folio-meeting-worker"
 version = "0.1.0"
 edition = "2024"
+publish = false
 license = "UNLICENSED"
 description = "Folio's meeting recorder and transcriber, run as a separate process (stdio NDJSON)"
 
