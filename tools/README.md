@@ -47,3 +47,11 @@ All JSON is canonical (sorted keys, compact separators, UTF-8, no BOM, null fiel
 ## Checker
 
 `check_stress_vault.py` parses every file strictly (no duplicate keys, no NaN), checks canonical bytes, checks block structure and ids, checks the tree against `meta.parentId`, checks that every page is reachable or trashed, and checks that special-type `text` payloads are JSON. It prints counts per block type, the largest page and the total size. It exits 1 on any error. `--corrupt-tree` output is expected to fail.
+
+## Flutter (old app) backup ZIP
+
+`make_flutter_backup.py` turns a `repo/` directory into a plain backup ZIP that the old Flutter Folio app can import (Settings, "Importar copia (.zip)", which adds a NEW notebook).
+
+    python tools/make_flutter_backup.py target/stress-vault-flutter/repo target/stress-vault-flutter/folio-stress-backup.zip --verify
+
+ZIP (all entries stored): `manifest.json` (`{"formatVersion":1,"exportedAt":...,"appName":"Folio"}`), `vault.bin` (raw UTF-8 JSON of the VaultPayload, version 16), `vault.mode` (`plain`). Pages are ordered depth-first by `tree.json`, then leftovers (trashed) by id. `--verify` re-reads the ZIP and checks that a reimplementation of the app's `decompose` reproduces `repo/` byte for byte.

@@ -1,6 +1,9 @@
 //! Folio desktop (Rust rewrite of the Flutter app).
 //! The user-visible product name lives in `theme::APP_NAME`.
 //!
+// A GUI program: no console window of its own on Windows (see `attach_parent_console`).
+#![windows_subsystem = "windows"]
+
 mod app;
 mod field;
 mod keys;
@@ -144,7 +147,26 @@ fn parse_args() -> Result<Startup, String> {
     Ok(Startup { source, open_largest, data_dir })
 }
 
+/// Without a console of its own, text output would be lost when Folio is started from a
+/// terminal. Borrow the parent's console if there is one; do nothing when started from the
+/// shell or when output is already redirected to a pipe or file.
+#[cfg(windows)]
+fn attach_parent_console() {
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: plain Win32 call with no pointers; failure (no parent console) is harmless.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console() {}
+
 fn main() {
+    attach_parent_console();
     let startup = match parse_args() {
         Ok(s) => s,
         Err(e) => {
