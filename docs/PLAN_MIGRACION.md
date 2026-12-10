@@ -577,7 +577,7 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - **Kanban**: es un bloque dentro de la página, con botón «Pantalla completa» (no sustituye a la página como en la app antigua).
 - **Columnas**: un tablero nace con las tres habituales (por hacer, en progreso, hecho) y el usuario puede añadir, quitar, renombrar y personalizar columnas. Vale también para el tablero de la pantalla de Tareas.
 - **Límite de trabajo en curso**: solo avisa, no impide soltar la tarjeta.
-- **Agrupar por etiqueta**: pendiente de respuesta (tarjeta solo en su primera etiqueta o en todas).
+- **Agrupar por etiqueta**: una tarjeta con varias etiquetas aparece en la columna de cada una.
 - **Grafo general**: muestra todo por defecto, carpetas y páginas (jerarquía encendida). El grafo local de una página empieza sin jerarquía.
 - **Clic en un nodo**: abre la página en vista previa, con opción de pasarla a pantalla completa.
 - Enlaces en el editor: mientras se escribe se ven como enlace; su Markdown solo se abre con el cursor dentro. Igual para las menciones de página.
