@@ -831,7 +831,10 @@ impl PageView {
     #[cfg(debug_assertions)]
     pub(crate) fn debug_paste_hook(&mut self, cx: &mut Context<Self>) {
         let Ok(url) = std::env::var("FOLIO_TEST_PASTE_URL") else { return };
-        if self.editor_state(cx).is_some_and(|(t, _)| t == "<<paste>>") {
+        // `FOLIO_TEST_PASTE_EMPTY`: offer on a block that an edit has just emptied, which is
+        // the state a real paste finds (the offer is only made on an empty block).
+        let on_empty = std::env::var_os("FOLIO_TEST_PASTE_EMPTY").is_some();
+        if self.editor_state(cx).is_some_and(|(t, _)| t == "<<paste>>" || (on_empty && t.is_empty())) {
             self.offer_url(url, cx);
             if let Some(s) = self.ext.slash.as_mut() {
                 s.start = 0;
