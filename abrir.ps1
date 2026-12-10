@@ -1,4 +1,4 @@
-# Compila Folio (la app y el motor de audio) y lo abre. Si ya hay un Folio de desarrollo abierto, lo
+﻿# Compila Folio (la app y el motor de audio) y lo abre. Si ya hay un Folio de desarrollo abierto, lo
 # cierra antes: el ejecutable queda bloqueado mientras corre. Solo toca procesos de esta carpeta, nunca
 # la app Flutter, que también se llama folio.exe.
 #   ./abrir.ps1              compila y abre la libreta más grande
@@ -6,6 +6,10 @@
 param([switch]$SinMotor)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+# x.ps1 llama a pwsh por su nombre: que lo encuentre aunque no esté en el PATH (solo en este proceso).
+if (-not (Get-Command pwsh -ErrorAction SilentlyContinue)) {
+    $env:PATH = "$env:LOCALAPPDATA\Microsoft\WindowsApps;" + (Split-Path (Get-Process -Id $PID).Path) + ";$env:PATH"
+}
 $dir = Join-Path $PSScriptRoot 'target\debug'
 $exe = Join-Path $dir 'folio.exe'
 
