@@ -199,7 +199,7 @@ pub struct Tokens {
 impl Global for Tokens {}
 
 const SERIF: &[&str] = &["Source Serif 4", "Source Serif 4 Variable", "Literata", "Newsreader", "Charter", "Georgia", "Cambria"];
-const SANS: &[&str] = &["Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Arial"];
+const SANS: &[&str] = &["Inter Variable Text", "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Arial"];
 const MONO: &[&str] = &["JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas", "Menlo", "Courier New"];
 
 fn pick(installed: &[String], candidates: &[&str]) -> SharedString {
@@ -404,6 +404,8 @@ impl Tokens {
 
 /// Install the tokens. Call once at startup, before any window opens.
 pub fn init(cx: &mut App, appearance: Appearance) {
+    // The bundled Inter and Source Serif 4 must be known before the families are chosen.
+    crate::assets::register_fonts(cx);
     let t = Tokens::new(appearance, cx);
     cx.set_global(t);
 }

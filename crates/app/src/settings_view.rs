@@ -439,10 +439,11 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(280.))
+            .w(px(240.))
             .h_full()
             .p(t.space_4)
             .gap(t.space_3)
+            .rounded_l(t.radius_lg)
             .bg(t.bg_chrome)
             .border_r_1()
             .border_color(t.border_subtle)
@@ -475,6 +476,29 @@ impl Render for SettingsView {
                     .pb(t.space_8)
                     .child(div().w_full().max_w(px(680.)).child(pane)),
             );
+        // A dialog over the app, as Notion or Claude do it: a dimmed backdrop and a centred
+        // card. Clicking outside the card, or Esc, closes it.
+        let card = div()
+            .flex()
+            .flex_row()
+            .w(px(980.))
+            .max_w(gpui::relative(0.94))
+            .h(px(700.))
+            .max_h(gpui::relative(0.9))
+            .overflow_hidden()
+            .rounded(t.radius_lg)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.bg_content)
+            .shadow(t.shadow_raised())
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(side)
+            .child(main);
+        let card = if self.presence.is_open() {
+            folio_ui::motion::pop_in(card, replay_id("set-card-in", self.presence.epoch()), &t).into_any_element()
+        } else {
+            card.into_any_element()
+        };
         let root = div()
             .absolute()
             .top_0()
@@ -482,18 +506,19 @@ impl Render for SettingsView {
             .size_full()
             .occlude()
             .flex()
-            .flex_row()
-            .bg(t.bg_content)
+            .items_center()
+            .justify_center()
+            .bg(t.backdrop)
             .font_family(t.sans.clone())
             .text_size(t.text_md)
             .text_color(t.text)
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.close(cx)))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {
                     this.close(cx);
                 }
             }))
-            .child(side)
-            .child(main);
+            .child(card);
         if self.presence.is_open() {
             fade_in(root, replay_id("set-root-in", self.presence.epoch()), &t).into_any_element()
         } else {
