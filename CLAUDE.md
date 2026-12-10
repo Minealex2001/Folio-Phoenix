@@ -22,9 +22,17 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     «solo compila», «probado en CI» (diciendo qué se ejecutó) o «sin hacer». Nunca «funciona» por compilar.
   - Rutas con `dirs`/`std::path`, nunca `%APPDATA%` ni barras a mano; sin dar por hecho `.exe`, registro,
     `tar.exe`, PowerShell ni Vulkan (en macOS es Metal).
-  - Lo que solo existe en Windows hoy y falta en los otros: bandeja, instancia única, arranque con el
-    sistema, asociación de ficheros, captura del audio del sistema, compilación del motor de audio
-    (`x.ps1`), guiones de `tools/ui-test`. Nadie ha compilado todavía en macOS ni Linux.
+  - Estado (2026-12-10): la CI (`.github/workflows/ci.yml`, repositorio público, ejecutores gratuitos)
+    compila, prueba y arranca Folio en Windows, macOS y Linux en cada envío a `master` o `ci/**`, y deja
+    `Folio.app` (sin firmar) y el binario de Linux como artefactos. En macOS y Linux están escritos, «solo
+    compila» hasta que el dueño lo pruebe en su Mac: bandeja (`tray-icon`: barra de menús / StatusNotifierItem),
+    instancia única (socket Unix, lleva una ruta de fichero), arranque con la sesión (LaunchAgent / XDG),
+    avisos (`notify-rust`), atajos con Cmd en macOS (`keys::cmd!`: gpui 0.3.0 no acepta `secondary-` en
+    `KeyBinding::new`), audio del sistema (cpal: process tap en macOS 14.6+, PipeWire en Linux), motor de
+    reuniones con Metal y `tools/macos/bundle.sh` (`Folio.app`, Info.plist con permisos y el tipo
+    `.foliobackup`), `tools/linux/install.sh` (lanzador y tipo MIME). Sin hacer fuera de Windows:
+    minimizar a la bandeja, ocultar la ventana en Linux (se minimiza), guiones de `tools/ui-test`, firma y
+    notarización, icono de la app.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y

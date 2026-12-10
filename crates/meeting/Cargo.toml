@@ -23,6 +23,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # Off by default: the normal build neither downloads nor links sherpa-onnx. Apache-2.0.
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"], optional = true }
 
+# Linux: the PipeWire host, which can capture an output device (its monitor) as cpal does with WASAPI
+# loopback on Windows and CoreAudio process taps on macOS 14.6+. Build needs libpipewire-0.3-dev and clang.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18", features = ["pipewire"] }
+
 [target.'cfg(windows)'.dependencies]
 # Free disk space, the microphone consent key, and the Job Object that ties the worker to Folio. MIT OR Apache-2.0.
 windows-sys = { version = "0.61", features = [

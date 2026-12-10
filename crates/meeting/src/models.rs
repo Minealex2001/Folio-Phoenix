@@ -262,13 +262,21 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
     }
 }
 
-/// Take `member` out of the `.tar.bz2` `archive` as `to`, with the `tar` that comes with Windows.
+/// The system's `tar`: the one that comes with Windows (bsdtar, never another `tar.exe` on the PATH);
+/// on macOS (bsdtar) and Linux (GNU tar + bzip2) the one on the PATH.
+fn tar_exe() -> PathBuf {
+    match std::env::var_os("SystemRoot") {
+        Some(r) if cfg!(windows) => PathBuf::from(r).join("System32").join("tar.exe"),
+        _ => "tar".into(),
+    }
+}
+
+/// Take `member` out of the `.tar.bz2` `archive` as `to`, with the system's `tar`.
 fn unpack(archive: &Path, member: &str, dir: &Path, to: &Path) -> Result<(), String> {
     let tmp = dir.join(format!("{}.unpack", to.file_name().unwrap_or_default().to_string_lossy()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let tar = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32").join("tar.exe")).unwrap_or_else(|| "tar".into());
-    let mut c = std::process::Command::new(tar);
+    let mut c = std::process::Command::new(tar_exe());
     c.arg("-xjf").arg(archive).arg("-C").arg(&tmp).arg(member).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
@@ -434,15 +442,13 @@ mod tests {
         assert_eq!(on_disk(dir.path(), spec), OnDisk::Missing);
     }
 
-    #[cfg(windows)]
     #[test]
     fn an_archive_is_checked_then_only_its_member_stays() {
         let src = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(src.path().join("pkg")).unwrap();
         std::fs::write(src.path().join("pkg").join("model.onnx"), b"onnx!").unwrap();
         let arc = src.path().join("a.tar.bz2");
-        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("tar.exe");
-        assert!(std::process::Command::new(tar).arg("-cjf").arg(&arc).arg("-C").arg(src.path()).arg("pkg/model.onnx").status().unwrap().success());
+        assert!(std::process::Command::new(tar_exe()).arg("-cjf").arg(&arc).arg("-C").arg(src.path()).arg("pkg/model.onnx").status().unwrap().success());
         let body = std::fs::read(&arc).unwrap();
         let mut spec = *fake_spec(&body);
         spec.file = "m.onnx";

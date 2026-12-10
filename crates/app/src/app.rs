@@ -72,11 +72,11 @@ pub fn bind_keys(cx: &mut App) {
     crate::capture::bind_keys(cx);
     crate::lock::bind_keys(cx);
     cx.bind_keys([
-        KeyBinding::new("ctrl-n", NewPage, Some(ROOT_CONTEXT)),
-        KeyBinding::new("ctrl-shift-b", crate::meetings_glue::AddMeetingBookmark, Some(ROOT_CONTEXT)),
-        KeyBinding::new("ctrl-k", OpenSearch, Some(ROOT_CONTEXT)),
-        KeyBinding::new("ctrl-p", OpenSearch, Some(ROOT_CONTEXT)),
-        KeyBinding::new("ctrl-w", CloseTab, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("n"), NewPage, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("shift-b"), crate::meetings_glue::AddMeetingBookmark, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("k"), OpenSearch, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("p"), OpenSearch, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("w"), CloseTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-tab", NextTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PrevTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("delete", TrashSelected, Some(SIDEBAR_CONTEXT)),
@@ -550,7 +550,7 @@ impl FolioApp {
                 self.rows_changed();
                 self.push_directory(cx);
                 self.sidebar_message =
-                    if self.rows.is_empty() { Some(("Aún no hay páginas. Pulsa Ctrl+N".into(), false)) } else { None };
+                    if self.rows.is_empty() { Some((format!("Aún no hay páginas. Pulsa {}+N", crate::keys::CMD).into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
                 self.backup_notebook_opened(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
@@ -879,7 +879,7 @@ impl FolioApp {
                         }
                         this.screens_dirty(cx);
                         this.sidebar_message = if this.rows.is_empty() {
-                            Some(("Aún no hay páginas. Pulsa Ctrl+N".into(), false))
+                            Some((format!("Aún no hay páginas. Pulsa {}+N", crate::keys::CMD).into(), false))
                         } else {
                             None
                         };

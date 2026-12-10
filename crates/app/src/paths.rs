@@ -10,10 +10,13 @@ use std::path::{Path, PathBuf};
 /// The one constant that decides the data folder name.
 pub const DATA_DIR_NAME: &str = if cfg!(debug_assertions) { "FolioDev" } else { "Folio2" };
 
-/// `%LOCALAPPDATA%\<DATA_DIR_NAME>` (on other systems the XDG data dir).
+/// `%LOCALAPPDATA%\<DATA_DIR_NAME>` on Windows, `~/Library/Application Support/<DATA_DIR_NAME>` on
+/// macOS, `$XDG_DATA_HOME/<DATA_DIR_NAME>` (default `~/.local/share`) on Linux.
 pub fn data_dir() -> Result<PathBuf, String> {
     let base = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| Path::new(&h).join("Library").join("Application Support"))
     } else {
         std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)

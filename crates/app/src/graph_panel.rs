@@ -382,7 +382,7 @@ impl GraphPanel {
                 }
             }))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                if ev.modifiers().control {
+                if ev.modifiers().control || ev.modifiers().platform {
                     this.open_node(k, true, cx);
                 } else {
                     this.recentre(k, cx);

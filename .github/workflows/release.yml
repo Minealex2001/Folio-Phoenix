@@ -1,0 +1,152 @@
+name: Release
+
+# Builds the installers (Windows setup, macOS dmg, Linux AppImage) and publishes them as a GitHub
+# release. Run by hand: Actions > Release > Run workflow. "nightly" replaces the release tagged
+# `nightly`; "beta" and "stable" create v<version> (beta as a pre-release).
+# Nothing is code-signed yet: Windows warns about an unknown publisher and macOS needs the quarantine
+# flag removed (docs/INSTALAR_EN_MAC.md).
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Channel"
+        type: choice
+        options: [nightly, beta, stable]
+        default: nightly
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.channel }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Locate fxc.exe
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+      - name: Build
+        run: cargo build --release -p folio-app
+      # ponytail: no meeting worker in the Windows installer yet (it needs the Vulkan SDK on the runner);
+      # Meetings says the engine is missing. Add a worker step when that build is set up in CI.
+      - name: Installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DAppVersion=$version" "/DSourceDir=$PWD\target\release" "/DOutputName=Folio-windows-x64-setup" tools\windows\folio.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/Folio-windows-x64-setup.exe
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Folio.app (release, with the meeting worker)
+        run: PROFILE=release WORKER=1 tools/macos/bundle.sh
+      - name: Disk image
+        run: |
+          mkdir -p dist/dmg
+          cp -R target/release/Folio.app dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname Folio -srcfolder dist/dmg -ov -format UDZO dist/Folio-macos-arm64.dmg
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/Folio-macos-arm64.dmg
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev cmake \
+            libasound2-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libdbus-1-dev glslc file
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Build
+        run: cargo build --release -p folio-app
+      - name: Meeting worker (Vulkan)
+        continue-on-error: true
+        run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker
+      - name: AppImage
+        run: |
+          APPDIR=dist/Folio.AppDir
+          mkdir -p "$APPDIR/usr/bin" dist
+          cp target/release/folio "$APPDIR/usr/bin/"
+          [ -f target/worker/release/folio-meeting-worker ] && cp target/worker/release/folio-meeting-worker "$APPDIR/usr/bin/"
+          cp tools/linux/folio.desktop "$APPDIR/folio.desktop"
+          # ponytail: the leaf glyph stands in until Folio has its icon.
+          sed 's/currentColor/#8FA86B/g' crates/ui/assets/icons/leaf.svg > "$APPDIR/folio.svg"
+          cp THIRD-PARTY-NOTICES.md LICENSE "$APPDIR/"
+          printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/folio" "$@"\n' > "$APPDIR/AppRun"
+          chmod +x "$APPDIR/AppRun"
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" dist/Folio-linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/Folio-linux-x86_64.AppImage
+
+  publish:
+    needs: [windows, macos, linux]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          ls -la dist
+          [ -n "$(ls -A dist)" ] || { echo "no installers were built"; exit 1; }
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          SHORT=$(git rev-parse --short HEAD)
+          NOTE="Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
+          if [ "$CHANNEL" = nightly ]; then
+            gh release delete nightly --cleanup-tag -y || true
+            gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" \
+              --title "Folio Nightly $VERSION ($SHORT)" --notes "Compilación automática de master ($SHORT). $NOTE"
+          elif [ "$CHANNEL" = beta ]; then
+            gh release create "v$VERSION-beta" dist/* --prerelease --target "$GITHUB_SHA" --title "Folio $VERSION (Beta)" --notes "$NOTE"
+          else
+            gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Folio $VERSION" --notes "$NOTE"
+          fi

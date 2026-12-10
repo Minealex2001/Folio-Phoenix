@@ -49,9 +49,9 @@ thread_local! {
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("ctrl-z", Undo, Some(CONTEXT)),
-        KeyBinding::new("ctrl-y", Redo, Some(CONTEXT)),
-        KeyBinding::new("ctrl-shift-z", Redo, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("z"), Undo, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("y"), Redo, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("shift-z"), Redo, Some(CONTEXT)),
     ]);
     crate::selection::bind_keys(cx);
 }

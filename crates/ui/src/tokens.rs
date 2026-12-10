@@ -203,6 +203,17 @@ const SANS: &[&str] = &["Inter Variable Text", "Inter Variable", "Inter", "Segoe
 const MONO: &[&str] = &["JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas", "Menlo", "Courier New"];
 
 fn pick(installed: &[String], candidates: &[&str]) -> SharedString {
+    // The list can come back empty (seen on macOS in CI: not even the bundled fonts are listed); then
+    // take the bundled family, which is registered anyway, and the system's monospace font.
+    if installed.is_empty() {
+        let mono = if cfg!(target_os = "macos") { "Menlo" } else { "Courier New" };
+        let name = match candidates.first() {
+            Some(c) if c.starts_with("Source Serif") => "Source Serif 4 Variable",
+            Some(c) if c.starts_with("Inter") => "Inter Variable",
+            _ => mono,
+        };
+        return SharedString::from(name);
+    }
     let found = candidates.iter().find(|c| installed.iter().any(|f| f.eq_ignore_ascii_case(c)));
     SharedString::from(found.unwrap_or(candidates.last().unwrap()).to_string())
 }
@@ -224,6 +235,10 @@ impl Tokens {
 
     pub fn new(appearance: Appearance, cx: &App) -> Self {
         let installed = cx.text_system().all_font_names();
+        if std::env::var_os("FOLIO_DEBUG_FONTS").is_some() {
+            let some: Vec<&String> = installed.iter().filter(|f| ["source", "inter", "georgia", "menlo", "helvetica"].iter().any(|k| f.to_lowercase().contains(k))).collect();
+            eprintln!("[folio-ui] {} font families; matching: {some:?}", installed.len());
+        }
         let dark = appearance == Appearance::Dark;
         let p = |d: u32, l: u32| hex(if dark { d } else { l });
         let mut t = Self {

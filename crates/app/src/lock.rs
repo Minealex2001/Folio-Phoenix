@@ -39,8 +39,8 @@ actions!(folio_security, [OpenSettings, LockNow]);
 /// Key bindings of this module (root context).
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        gpui::KeyBinding::new("ctrl-,", OpenSettings, Some(ROOT_CONTEXT)),
-        gpui::KeyBinding::new("ctrl-l", LockNow, Some(ROOT_CONTEXT)),
+        gpui::KeyBinding::new(crate::keys::cmd!(","), OpenSettings, Some(ROOT_CONTEXT)),
+        gpui::KeyBinding::new(crate::keys::cmd!("l"), LockNow, Some(ROOT_CONTEXT)),
     ]);
 }
 

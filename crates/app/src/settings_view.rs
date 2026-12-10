@@ -272,7 +272,7 @@ impl SettingsView {
         SettingsSection::new("Apariencia")
             .child(
                 SettingsGroup::new()
-                    .row(SettingsRow::new("Tema").description("Sistema sigue el modo claro u oscuro de Windows.").control(theme))
+                    .row(SettingsRow::new("Tema").description(if cfg!(windows) { "Sistema sigue el modo claro u oscuro de Windows." } else { "Sistema sigue el modo claro u oscuro del sistema." }).control(theme))
                     .row(SettingsRow::new("Color de acento").description("Resalta la selección, los enlaces y los botones principales.").control(swatches))
                     .row(SettingsRow::new("Fuente de los títulos").description("Con serifa se parece a un libro; sin ella, a una app.").control(font))
                     .row(
@@ -311,7 +311,7 @@ impl SettingsView {
                             .control(close),
                     )
                     .row(SettingsRow::new("Minimizar a la bandeja").description("Al minimizar, la ventana se oculta y Folio queda en la bandeja.").control(min))
-                    .row(SettingsRow::new("Abrir Folio al iniciar Windows").description("Arranca en la bandeja, sin ventana.").control(auto)),
+                    .row(SettingsRow::new(if cfg!(windows) { "Abrir Folio al iniciar Windows" } else { "Abrir Folio al iniciar sesión" }).description("Arranca en la bandeja, sin ventana.").control(auto)),
             )
             .into_any_element()
     }
@@ -403,7 +403,7 @@ impl SettingsView {
                                 .below(div().w_full().pt(t.space_2).child(slider)),
                         )
                         .row(SettingsRow::new("Bloquear al minimizar").description("Pide la contraseña al volver a la ventana.").control(min_sw))
-                        .row(SettingsRow::new("Bloquear ahora").description("Atajo Ctrl+L").control(lock_now)),
+                        .row(SettingsRow::new("Bloquear ahora").description(format!("Atajo {}+L", crate::keys::CMD)).control(lock_now)),
                 ),
             );
             let rec = match nb.recovery_ms {

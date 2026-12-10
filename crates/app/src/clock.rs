@@ -78,8 +78,20 @@ fn local_offset_ms(now_ms: i64) -> i64 {
 }
 
 #[cfg(not(windows))]
-fn local_offset_ms(_now_ms: i64) -> i64 {
-    0
+fn local_offset_ms(now_ms: i64) -> i64 {
+    unix_offset_ms(now_ms)
+}
+
+/// The local zone's UTC offset at the UTC instant `utc_ms` (daylight saving included), from the C library.
+#[cfg(unix)]
+pub fn unix_offset_ms(utc_ms: i64) -> i64 {
+    let t = utc_ms.div_euclid(1000) as libc::time_t;
+    // SAFETY: an all-zero `tm` is valid; localtime_r only writes the `tm` it is given.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return 0;
+    }
+    tm.tm_gmtoff as i64 * 1000
 }
 
 /// Greeting for a local hour: morning 5-11, afternoon 12-19, night otherwise.

@@ -35,7 +35,6 @@ pub fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 /// Offset of local time from UTC in milliseconds at the UTC instant `utc_ms` (DST included).
-/// Zero where the platform call is not available.
 pub fn local_offset_ms(utc_ms: i64) -> i64 {
     #[cfg(windows)]
     {
@@ -86,8 +85,7 @@ pub fn local_offset_ms(utc_ms: i64) -> i64 {
     }
     #[cfg(not(windows))]
     {
-        let _ = utc_ms;
-        0
+        crate::clock::unix_offset_ms(utc_ms)
     }
 }
 

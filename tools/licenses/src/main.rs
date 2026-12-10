@@ -725,7 +725,7 @@ mod tests {
         let mit = txt.find("(MIT)").unwrap();
         assert!(apache < mit, "licences in order");
         assert_eq!(txt.matches("Copyright X\nbody").count(), 2, "each text once per licence");
-        assert!(txt[mit..].contains("  x 1 ()\n  z 1 ()"), "crates of a text listed by name");
+        assert!(txt[mit..].contains("- x 1 (<>)\n- z 1 (<>)"), "crates of a text listed by name");
         let data: Value = serde_json::from_str(&inv.data()).unwrap();
         assert_eq!(data["components"][0]["name"], "x");
         assert_eq!(data["texts"].as_array().unwrap().len(), 2);

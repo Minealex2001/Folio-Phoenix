@@ -964,6 +964,11 @@ mod tests {
         // a job that fails reports the error and later work still runs
         assert!(w.run_job("bad", |s| s.restore_snapshot(9999)).recv_timeout(Duration::from_secs(5)).unwrap().is_err());
         assert!(w.run_job("ok", |_| Ok(5)).recv_timeout(Duration::from_secs(5)).unwrap().is_ok());
+        // the job's answer can arrive a moment before the writer marks itself saved (seen on a CI runner)
+        let t0 = std::time::Instant::now();
+        while w.state() != SaveState::Saved && t0.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert_eq!(w.state(), SaveState::Saved);
     }
 

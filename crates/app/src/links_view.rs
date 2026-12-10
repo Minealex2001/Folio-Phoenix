@@ -301,7 +301,7 @@ impl LinksPanel {
     }
 
     fn open_page(&mut self, page_id: &str, block: Option<String>, ev: &ClickEvent, cx: &mut Context<Self>) {
-        let new_tab = ev.modifiers().control || ev.is_middle_click();
+        let new_tab = ev.modifiers().control || ev.modifiers().platform || ev.is_middle_click();
         cx.emit(LinksEvent::Open { page_id: page_id.to_string(), block, new_tab });
     }
 

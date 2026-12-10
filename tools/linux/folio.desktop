@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Folio
+Comment=Notas, tareas, calendario y reuniones
+Exec=folio %f
+Icon=folio
+Terminal=false
+Categories=Office;
+MimeType=application/x-foliobackup;
+StartupWMClass=folio

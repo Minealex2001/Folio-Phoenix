@@ -521,3 +521,15 @@ mod tests {
         forget(&n2.info.db);
     }
 }
+
+/// A shortcut with the system's command key: Cmd on macOS, Ctrl elsewhere (`cmd!("shift-z")`). gpui
+/// 0.3.0's `KeyBinding::new` does not accept its own `secondary-` alias, so it is chosen here.
+macro_rules! cmd {
+    ($k:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $k) } else { concat!("ctrl-", $k) }
+    };
+}
+pub(crate) use cmd;
+
+/// How the command key is written in the interface: «Cmd» on macOS, «Ctrl» elsewhere.
+pub const CMD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };

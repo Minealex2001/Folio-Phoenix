@@ -196,7 +196,7 @@ impl FolioApp {
             .actions(actions)
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                 window.focus(&this.sidebar_focus, cx);
-                let dest = if ev.modifiers().control { Dest::NewTab } else { Dest::Current };
+                let dest = if ev.modifiers().control || ev.modifiers().platform { Dest::NewTab } else { Dest::Current };
                 this.go_to(&click_id, dest, None, false, cx);
             }))
             .on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {

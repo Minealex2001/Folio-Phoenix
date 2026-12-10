@@ -253,17 +253,8 @@ fn main() {
     // Double-clicking a backup in Explorer opens Folio on it (Windows; see file_assoc.rs for the others).
     // Never during cargo test: this is the real program only.
     std::thread::spawn(file_assoc::ensure_registered);
-    let application = gpui_platform::application().with_assets(folio_ui::Assets);
-    // macOS hands a double-clicked file to the running app as an "open URLs" event.
-    application.on_open_urls(|urls| {
-        for u in urls {
-            let path = u.strip_prefix("file://").unwrap_or(&u).to_string();
-            if let Some(p) = file_assoc::backup_arg(&path) {
-                file_assoc::queue_open(p);
-            }
-        }
-    });
-    application.run(move |cx: &mut App| {
+    // shell::hooks: Dock reopen, and files macOS hands to the running app (they reach file_assoc's queue).
+    shell::hooks(gpui_platform::application().with_assets(folio_ui::Assets)).run(move |cx: &mut App| {
         // Tokens first (they register the bundled fonts); the Theme adapter follows them.
         let settings = settings_dir.as_deref().map(prefs::Settings::load).unwrap_or_default();
         folio_ui::init(cx, folio_ui::Appearance::Dark);

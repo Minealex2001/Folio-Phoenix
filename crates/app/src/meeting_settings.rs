@@ -105,7 +105,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     );
     models = models.row(
         SettingsRow::new(if installed { "Motor de audio" } else { "Motor de audio no instalado" })
-            .description(status.hardware.clone().unwrap_or_else(|| "No se encuentra folio-meeting-worker.exe junto a Folio, así que no se puede grabar ni descargar modelos.".into())),
+            .description(status.hardware.clone().unwrap_or_else(|| format!("No se encuentra {} junto a Folio, así que no se puede grabar ni descargar modelos.", crate::engine_worker::EXE))),
     );
     if installed && !crate::engine::fake_enabled() {
         // the real models: size, state, download / pause / delete, and the one in use
@@ -251,7 +251,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
                 .row(
                     SettingsRow::new("Añadir un marcador")
                         .description("Funciona mientras Folio está en primer plano. Los atajos de todo el sistema no están disponibles todavía: GPUI no ofrece atajos globales.")
-                        .control(div().flex().gap(t.space_1).child(Kbd::new("Ctrl")).child(Kbd::new("Mayús")).child(Kbd::new("B"))),
+                        .control(div().flex().gap(t.space_1).child(Kbd::new(crate::keys::CMD)).child(Kbd::new("Mayús")).child(Kbd::new("B"))),
                 ),
         ),
     );

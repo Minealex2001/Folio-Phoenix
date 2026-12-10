@@ -80,8 +80,8 @@ pub fn offset_at(utc_ms: i64) -> i64 {
 }
 
 #[cfg(not(windows))]
-pub fn offset_at(_utc_ms: i64) -> i64 {
-    0
+pub fn offset_at(utc_ms: i64) -> i64 {
+    crate::clock::unix_offset_ms(utc_ms)
 }
 
 /// Read the calendar for days `[from, to)`. Blocking: run on the background executor.
