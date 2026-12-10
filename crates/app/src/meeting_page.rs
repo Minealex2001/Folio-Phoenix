@@ -311,10 +311,11 @@ impl MeetingPage {
     }
 
     pub fn set_live(&mut self, live: Option<Live>, cx: &mut Context<Self>) {
-        let was = self.live.as_ref().map(|l| l.segments.len());
-        let changed_rows = was != live.as_ref().map(|l| l.segments.len());
+        // The rows index into `segments()` and `bookmarks()`, and both change source with the live phase
+        // (not only when a turn arrives): rebuild whenever what they return changes size.
+        let was = (self.segments().len(), self.bookmarks().len());
         self.live = live;
-        if changed_rows {
+        if was != (self.segments().len(), self.bookmarks().len()) {
             self.rebuild_rows();
             self.list.scroll_to(gpui::ListOffset { item_ix: self.rows.len(), offset_in_item: px(0.) });
         }
@@ -347,7 +348,8 @@ impl MeetingPage {
 
     fn bookmarks(&self) -> Vec<Bookmark> {
         match (&self.live, &self.meeting) {
-            (Some(l), _) if l.is_active() => l.bookmarks.clone(),
+            // same rule as `segments`: the live ones stay while processing, until the block has its own
+            (Some(l), _) if l.is_active() || self.meeting.as_ref().is_none_or(|m| m.segments.is_empty()) => l.bookmarks.clone(),
             (_, Some(m)) => m.bookmarks.clone(),
             _ => Vec::new(),
         }
@@ -871,7 +873,8 @@ impl MeetingPage {
     fn render_row(&self, ix: usize, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         match &self.rows[ix] {
             Row::Mark(bi) => {
-                let b = &self.bookmarks()[*bi];
+                let marks = self.bookmarks();
+                let Some(b) = marks.get(*bi) else { return div().into_any_element() };
                 div()
                     .w_full()
                     .px(t.space_4)
