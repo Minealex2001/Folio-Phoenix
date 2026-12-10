@@ -7,6 +7,12 @@ name: Release
 # flag removed (docs/INSTALAR_EN_MAC.md).
 
 on:
+  # Agent branches: installers as run artifacts only, never published.
+  push:
+    branches: ["cloud/**"]
+  # Nightly from master, 04:00 UTC.
+  schedule:
+    - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
       channel:
@@ -19,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.channel }}
+  group: release-${{ github.ref }}-${{ inputs.channel }}
   cancel-in-progress: true
 
 env:
@@ -120,7 +126,7 @@ jobs:
 
   publish:
     needs: [windows, macos, linux]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -133,7 +139,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ inputs.channel }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
         run: |
           ls -la dist
           [ -n "$(ls -A dist)" ] || { echo "no installers were built"; exit 1; }
