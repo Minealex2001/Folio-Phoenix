@@ -24,6 +24,7 @@ mod heights;
 mod history;
 mod history_model;
 mod history_view;
+mod links_view;
 mod maintenance;
 mod side_screens;
 mod toasts;

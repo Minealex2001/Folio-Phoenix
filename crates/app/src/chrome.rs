@@ -355,7 +355,12 @@ impl FolioApp {
 
     fn render_panel(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity();
-        let tabs = PanelTabs::new([PanelTab::new("Esquema").icon(IconName::List), PanelTab::new("Historial").icon(IconName::History)])
+        let link_count = self.links.read(cx).badge();
+        let tabs = PanelTabs::new([
+            PanelTab::new("Esquema").icon(IconName::List),
+            PanelTab::new("Historial").icon(IconName::History),
+            PanelTab::new("Enlaces").icon(IconName::Link).badge(link_count),
+        ])
             .active(self.panel_tab)
             .show_close(true)
             .on_select(move |i, _, cx| {
@@ -366,6 +371,9 @@ impl FolioApp {
         if self.panel.mounted() && self.panel_tab == crate::side_screens::TAB_HISTORY {
             let body = div().w_full().child(self.history.clone());
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-history", self.panel_tab_epoch), t));
+        } else if self.panel.mounted() && self.panel_tab == crate::links_view::TAB_LINKS {
+            let body = div().w_full().child(self.links.clone());
+            panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-links", self.panel_tab_epoch), t));
         } else if self.panel.mounted() {
             let page = self.page.read(cx);
             let outline = page.outline();
