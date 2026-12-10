@@ -41,7 +41,19 @@ pub struct Sheet {
     pub live: bool,
     pub status: EngineStatus,
     pub error: Option<EngineError>,
+    /// The list open in the sheet: the microphones, the outputs or the languages.
+    pub picker: Option<Pick>,
 }
+
+/// A choice made in the pre-flight sheet from a list that opens in place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Mic,
+    System,
+    Language,
+}
+
+const SHEET_LANGS: [(&str, &str); 3] = [("auto", "Automático"), ("es", "Español"), ("en", "English")];
 
 pub struct Meet {
     pub hub: Entity<MeetingsHub>,
@@ -415,7 +427,7 @@ impl FolioApp {
         self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
         let status = self.meet.engine.status();
         self.meet.status = status.clone();
-        self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None });
+        self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None, picker: None });
         self.meet.sheet_title.update(cx, |f, cx| f.set_value("", cx));
         if let Some(h) = self.meet.main_window {
             let f = self.meet.sheet_title.clone();
@@ -837,10 +849,99 @@ impl FolioApp {
         let st = &sheet.status;
         let installed = st.installed;
         let prefs = crate::meeting_prefs::get(cx);
+        let open_pick = sheet.picker;
+        // A field that opens its list in place: the value with a chevron, and under it one row per
+        // choice (the current one ticked). `options`: (stored value, label).
+        let picker = |pick: Pick, icon: IconName, current: String, enabled: bool, options: Vec<(String, String)>, chosen: String, cx: &mut Context<Self>| {
+            let open = open_pick == Some(pick) && enabled;
+            let key = match pick {
+                Pick::Mic => "mic",
+                Pick::System => "sys",
+                Pick::Language => "lang",
+            };
+            let field = div()
+                .id(SharedString::from(format!("sheet-pick-{key}")))
+                .flex()
+                .items_center()
+                .gap(t.space_2)
+                .px(t.space_3)
+                .h(t.control_md)
+                .rounded(t.radius_md)
+                .border_1()
+                .border_color(if open { t.accent } else { t.border })
+                .text_size(t.text_sm)
+                .text_color(if enabled { t.text } else { t.text_faint })
+                .child(Icon::new(icon).size(t.icon_sm).color(t.text_faint))
+                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(current)))
+                .when(enabled, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(t.surface_hover))
+                        .child(Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(t.icon_sm).color(t.text_faint))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(s) = this.meet.sheet.as_mut() {
+                                s.picker = if s.picker == Some(pick) { None } else { Some(pick) };
+                            }
+                            cx.notify();
+                        }))
+                });
+            let list = open.then(|| {
+                let rows = options.into_iter().enumerate().map(|(i, (value, label))| {
+                    let on = value == chosen;
+                    div()
+                        .id(SharedString::from(format!("sheet-pick-{key}-{i}")))
+                        .flex()
+                        .items_center()
+                        .gap(t.space_2)
+                        .px(t.space_3)
+                        .h(t.control_md)
+                        .rounded(t.radius_sm)
+                        .text_size(t.text_sm)
+                        .text_color(if on { t.text_strong } else { t.text })
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.surface_hover))
+                        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)))
+                        .children(on.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let v = value.clone();
+                            crate::meeting_prefs::update(cx, |p| match pick {
+                                Pick::Mic => p.mic = v,
+                                Pick::System => p.system = v,
+                                Pick::Language => p.language = v,
+                            });
+                            if let Some(s) = this.meet.sheet.as_mut() {
+                                s.picker = None;
+                            }
+                            cx.notify();
+                        }))
+                });
+                let list = div().flex().flex_col().p(t.space_1).rounded(t.radius_md).border_1().border_color(t.border).bg(t.bg_content).children(rows);
+                slide_in(list, SharedString::from(format!("sheet-pick-{key}-in")), &t, Edge::Top, t.space_1, t.motion_fast)
+            });
+            div().flex().flex_col().gap(t.space_1).child(field).children(list)
+        };
+        // the devices of a card: "" is the system default (the engine lists it first)
+        let device_options = |devices: &Vec<String>| {
+            let mut v = vec![(String::new(), match devices.first() {
+                Some(d) => format!("Predeterminado del sistema · {d}"),
+                None => "Predeterminado del sistema".to_string(),
+            })];
+            v.extend(devices.iter().map(|d| (d.clone(), d.clone())));
+            v
+        };
         let card = |id: &'static str, icon: IconName, title: &'static str, on: bool, devices: &Vec<String>, sub: &'static str, set: fn(&mut Sheet, bool), cx: &mut Context<Self>| {
-            // the device chosen in Settings when it is plugged in, else the system default (listed first)
-            let want = if id == "sheet-mic" { &prefs.mic } else { &prefs.system };
-            let device = devices.iter().find(|d| !want.is_empty() && *d == want).or(devices.first()).cloned();
+            // the device chosen here or in Settings when it is plugged in, else the system default (listed first)
+            let (pick, want) = if id == "sheet-mic" { (Pick::Mic, &prefs.mic) } else { (Pick::System, &prefs.system) };
+            let chosen = devices.iter().find(|d| !want.is_empty() && *d == want).cloned().unwrap_or_default();
+            let device = if chosen.is_empty() { devices.first().cloned() } else { Some(chosen.clone()) };
+            let field = picker(
+                pick,
+                icon,
+                device.clone().unwrap_or_else(|| "El motor de audio todavía no está instalado".into()),
+                device.is_some() && on,
+                device_options(devices),
+                chosen,
+                cx,
+            );
             div()
                 .id(id)
                 .w_full()
@@ -872,21 +973,7 @@ impl FolioApp {
                                 }),
                             ),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(t.space_2)
-                                .px(t.space_3)
-                                .h(t.control_md)
-                                .rounded(t.radius_md)
-                                .border_1()
-                                .border_color(t.border)
-                                .text_size(t.text_sm)
-                                .text_color(if device.is_some() { t.text } else { t.text_faint })
-                                .child(Icon::new(icon).size(t.icon_sm).color(t.text_faint))
-                                .child(SharedString::from(device.unwrap_or_else(|| "El motor de audio todavía no está instalado".into()))),
-                        )
+                        .child(field)
                         .child(div().flex().items_center().justify_between().child(level_bars(&t, 0., 40, Tone::Accent, px(10.))).child(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { sub } else { "sin señal" }))),
                 )
         };
@@ -947,6 +1034,18 @@ impl FolioApp {
         if let Some(e) = &sheet.error {
             problems.push(problem_card(&t, "sheet-error", e, vec![]));
         }
+        let lang_now = SHEET_LANGS.iter().find(|(k, _)| *k == prefs.language).unwrap_or(&SHEET_LANGS[0]);
+        let lang_field = picker(
+            Pick::Language,
+            IconName::Type,
+            lang_now.1.to_string(),
+            true,
+            SHEET_LANGS.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
+            lang_now.0.to_string(),
+            cx,
+        );
+        let mic_card = card("sheet-mic", IconName::Mic, "Micrófono", sheet.mic, &st.mic_devices, "Tu voz", |s, v| s.mic = v, cx);
+        let sys_card = card("sheet-sys", IconName::Volume2, "Audio del sistema", sheet.system, &st.system_devices, "La voz de los demás", |s, v| s.system = v, cx);
         let scroll = div()
             .id("meet-sheet-scroll")
             .flex_1()
@@ -970,11 +1069,11 @@ impl FolioApp {
                     .flex()
                     .gap(t.space_3)
                     .child(div().flex_1().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Página vinculada")).child(div().flex().items_center().gap(t.space_2).h(t.control_md).px(t.space_3).rounded(t.radius_md).border_1().border_color(t.border).text_size(t.text_sm).child(Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint)).child(SharedString::from(format!("Crear página nueva en «{MEETINGS_FOLDER}»")))))
-                    .child(div().flex_1().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Idioma de la transcripción")).child(div().flex().items_center().gap(t.space_2).h(t.control_md).px(t.space_3).rounded(t.radius_md).border_1().border_color(t.border).text_size(t.text_sm).child(Icon::new(IconName::Type).size(t.icon_sm).color(t.text_faint)).child("Automático"))),
+                    .child(div().flex_1().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Idioma de la transcripción")).child(lang_field)),
             )
             .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Qué se graba"))
-            .child(card("sheet-mic", IconName::Mic, "Micrófono", sheet.mic, &st.mic_devices, "Tu voz", |s, v| s.mic = v, cx))
-            .child(card("sheet-sys", IconName::Volume2, "Audio del sistema", sheet.system, &st.system_devices, "La voz de los demás", |s, v| s.system = v, cx))
+            .child(mic_card)
+            .child(sys_card)
             .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Transcripción"))
             .child(model)
             .children(problems)
@@ -1022,6 +1121,8 @@ impl FolioApp {
             .id("meet-sheet-backdrop")
             .absolute()
             .size_full()
+            // nothing behind the dialog reacts: not to clicks and not to the wheel
+            .occlude()
             .flex()
             .items_center()
             .justify_center()

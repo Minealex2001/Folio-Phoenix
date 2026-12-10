@@ -470,11 +470,14 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    // A column whose child keeps its own height: in a row the child is stretched to
+                    // the viewport and nothing overflows, so the pane could not be scrolled.
                     .flex()
-                    .justify_center()
+                    .flex_col()
+                    .items_center()
                     .px(t.space_6)
                     .pb(t.space_8)
-                    .child(div().w_full().max_w(px(680.)).child(pane)),
+                    .child(div().flex_none().w_full().max_w(px(680.)).child(pane)),
             );
         // A dialog over the app, as Notion or Claude do it: a dimmed backdrop and a centred
         // card. Clicking outside the card, or Esc, closes it.
