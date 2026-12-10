@@ -99,7 +99,18 @@ impl RenderOnce for SidebarShell {
             .border_r_1()
             .border_color(t.border_subtle)
             .text_color(t.text)
-            .when(!self.header.is_empty(), |d| d.child(column(t.space_3_5).children(self.header)))
+            // The header may shrink (and scroll) when the window is very low, so the footer
+            // (trash, preferences) always stays on screen instead of being pushed out.
+            .when(!self.header.is_empty(), |d| {
+                d.child(
+                    column(t.space_3_5)
+                        .id("sidebar-header")
+                        .flex_shrink(1.)
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .children(self.header),
+                )
+            })
             .child(match self.virtual_body {
                 Some(list) => div().flex_1().min_h_0().flex().flex_col().child(list).into_any_element(),
                 None => div()

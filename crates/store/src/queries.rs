@@ -25,6 +25,10 @@ use crate::store::Store;
 
 const DAY_MS: i64 = 86_400_000;
 
+/// Characters SQL 	rim must strip to agree with Rust's str::trim on the usual cases: tab, LF, VT,
+/// FF, CR, space, no-break space, line/paragraph separators and the ideographic space.
+const SQL_WHITESPACE: &str = "char(9,10,11,12,13,32,160,8232,8233,12288)";
+
 /// Ops that mean "the page's content or title changed".
 const EDIT_KINDS: &str =
     "'block.text','block.update','block.insert','block.delete','block.move','page.create','page.rename','history.restore'";
@@ -268,8 +272,12 @@ impl Store {
     pub fn recent_pages(&self, limit: usize) -> Result<Vec<RecentPage>> {
         let mut st = self.conn.prepare_cached(&format!(
             "SELECT p.id, p.title, p.emoji,
-                    (SELECT o.ts FROM ops o WHERE o.page_id = p.id AND o.kind IN ({EDIT_KINDS})
-                      ORDER BY o.id DESC LIMIT 1) AS last
+                    COALESCE(
+                      (SELECT o.ts FROM ops o WHERE o.page_id = p.id AND o.kind IN ({EDIT_KINDS})
+                        ORDER BY o.id DESC LIMIT 1),
+                      -- imported pages have no ops yet: fall back to the v1 meta times
+                      CAST(strftime('%s', COALESCE(json_extract(p.extra, '$.updatedAt'), json_extract(p.extra, '$.createdAt'))) AS INTEGER) * 1000
+                    ) AS last
                FROM pages p WHERE p.trashed_at IS NULL AND last IS NOT NULL
               ORDER BY last DESC LIMIT ?1"
         ))?;
@@ -382,15 +390,17 @@ impl Store {
             _ => return Ok(self.tasks(filter, today, None)?.len() as i64),
         };
         // `?1` = -1 means "either state".
-        Ok(self.conn.prepare_cached(
+        let sql = format!(
             "SELECT COUNT(*) FROM blocks b JOIN pages p ON p.id = b.page_id
-              WHERE p.trashed_at IS NULL AND (
-                (b.kind = 'todo' AND trim(b.text) <> '' AND (?1 < 0 OR COALESCE(b.checked, 0) = ?1))
+              WHERE b.kind IN ('todo','task') AND p.trashed_at IS NULL AND (
+                (b.kind = 'todo' AND trim(b.text, {WS}) <> '' AND (?1 < 0 OR COALESCE(b.checked, 0) = ?1))
                 OR (b.kind = 'task' AND json_valid(b.text)
-                    AND trim(COALESCE(json_extract(b.text, '$.title'), '')) <> ''
+                    AND trim(COALESCE(json_extract(b.text, '$.title'), ''), {WS}) <> ''
                     AND COALESCE(json_extract(b.text, '$.parentTaskId'), '') = ''
-                    AND (?1 < 0 OR (COALESCE(json_extract(b.text, '$.status'), 'todo') = 'done') = ?1)))",        )?
-        .query_row([done_flag.unwrap_or(-1)], |r| r.get(0))?)
+                    AND (?1 < 0 OR (COALESCE(json_extract(b.text, '$.status'), 'todo') = 'done') = ?1)))",
+            WS = SQL_WHITESPACE
+        );
+        Ok(self.conn.prepare_cached(&sql)?.query_row([done_flag.unwrap_or(-1)], |r| r.get(0))?)
     }
 
     // ------------------------------------------------------------ activity
@@ -403,7 +413,12 @@ impl Store {
         let mut st = self.conn.prepare_cached(
             "SELECT o.id, o.ts, o.page_id, o.block_id, o.kind,
                     CASE WHEN o.kind = 'block.update' AND json_valid(o.payload)
-                         THEN json_extract(o.payload, '$.checked') END
+                         THEN json_extract(o.payload, '$.checked')
+                         -- a rich `task` block is completed by rewriting its JSON text with status done
+                         WHEN o.kind = 'block.text' AND json_valid(o.payload)
+                              AND json_valid(json_extract(o.payload, '$.text'))
+                              AND json_extract(json_extract(o.payload, '$.text'), '$.status') = 'done'
+                         THEN 1 END
                FROM ops o
               WHERE o.page_id IS NOT NULL AND o.kind IN
                     ('block.text','block.update','block.insert','block.delete','block.move',
@@ -429,7 +444,7 @@ impl Store {
             let mk = match kind.as_str() {
                 "page.trash" => ActivityKind::PageTrashed,
                 "page.create" => ActivityKind::PageCreated,
-                "block.update" if checked == Some(1) => ActivityKind::TaskCompleted,
+                "block.update" | "block.text" if checked == Some(1) => ActivityKind::TaskCompleted,
                 _ => ActivityKind::PageEdited,
             };
             // One line per page for edits, creations and trashings.
@@ -457,7 +472,13 @@ impl Store {
                 continue;
             }
             let text = if mk == ActivityKind::TaskCompleted {
-                block.as_deref().and_then(|b| block_text.query_row([b], |r| r.get::<_, String>(0)).ok())
+                block.as_deref().and_then(|b| block_text.query_row([b], |r| r.get::<_, String>(0)).ok()).map(|t| {
+                    // A rich task stores JSON: show its title.
+                    match serde_json::from_str::<Value>(&t) {
+                        Ok(v) if v.is_object() => v.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+                        _ => t,
+                    }
+                })
             } else {
                 None
             };
@@ -596,6 +617,7 @@ mod tests {
         s.insert_block(&p.id, Some(&b0), None, &blk("t1", "todo", "Comprar **pan**", Some(false), serde_json::json!({"dueDate": "2026-12-10", "priority": "high"}))).unwrap();
         s.insert_block(&p.id, None, None, &blk("t2", "todo", "Hecha", Some(true), serde_json::json!({}))).unwrap();
         s.insert_block(&p.id, None, None, &blk("t3", "todo", "   ", Some(false), serde_json::json!({}))).unwrap();
+        s.insert_block(&p.id, None, None, &blk("t3b", "todo", "\t \n", Some(false), serde_json::json!({}))).unwrap(); // whitespace only, as Rust sees it
         s.insert_block(&p.id, None, None, &blk("t4", "paragraph", "no es tarea", None, serde_json::json!({}))).unwrap();
         let task = r#"{"dueDate":"2026-12-01T09:00:00","priority":"medium","status":"in_progress","title":"Escribir informe"}"#;
         s.insert_block(&p.id, None, None, &blk("t5", "task", task, None, serde_json::json!({}))).unwrap();
@@ -709,6 +731,32 @@ mod tests {
         );
         assert_eq!(feed[2].text.as_deref(), Some("Llamar a Ana"));
         assert_eq!(s.recent_activity(3).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn rich_task_completion_shows_in_the_feed() {
+        let (_d, mut s) = store();
+        let a = s.create_page(None, "Alfa").unwrap();
+        let open = r#"{"status":"todo","title":"Escribir informe"}"#;
+        s.insert_block(&a.id, None, None, &blk("k1", "task", open, None, serde_json::json!({}))).unwrap();
+        let done = r#"{"status":"done","title":"Escribir informe"}"#;
+        s.update_block_text(&a.id, "k1", done).unwrap();
+        let feed = s.recent_activity(10).unwrap();
+        assert_eq!(feed[0].kind, ActivityKind::TaskCompleted);
+        assert_eq!(feed[0].text.as_deref(), Some("Escribir informe"));
+    }
+
+    #[test]
+    fn recent_pages_fall_back_to_meta_times_for_imported_pages() {
+        let (_d, mut s) = store();
+        let a = s.create_page(None, "Importada").unwrap();
+        s.conn.execute("DELETE FROM ops WHERE page_id = ?1", [&a.id]).unwrap();
+        s.conn
+            .execute("UPDATE pages SET extra = '{\"updatedAt\":\"2026-03-05T10:00:00.000Z\"}' WHERE id = ?1", [&a.id])
+            .unwrap();
+        let r = s.recent_pages(5).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].last_edit_ms, days_from_civil(2026, 3, 5) * DAY_MS + 10 * 3_600_000);
     }
 
     #[test]

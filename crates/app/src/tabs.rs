@@ -36,6 +36,7 @@ impl Tabs {
         self.tabs.len()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.tabs.is_empty()
     }

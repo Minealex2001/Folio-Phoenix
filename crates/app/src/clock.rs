@@ -108,6 +108,12 @@ pub fn short_date(day: i64, this_year: i64) -> String {
     if y == this_year { format!("{d} de {}", MONTHS[m as usize - 1]) } else { format!("{d} de {} de {y}", MONTHS[m as usize - 1]) }
 }
 
+/// "14 ene" (with the year when it is not `this_year`): short enough for a card title.
+pub fn compact_date(day: i64, this_year: i64) -> String {
+    let (y, m, d) = civil_from_days(day);
+    if y == this_year { format!("{d} {}", MONTHS_SHORT[m as usize - 1]) } else { format!("{d} {} {y}", MONTHS_SHORT[m as usize - 1]) }
+}
+
 /// Days in a month (1-12).
 pub fn days_in_month(year: i32, month: u32) -> u32 {
     let first = days_from_civil(year as i64, month as i64, 1);

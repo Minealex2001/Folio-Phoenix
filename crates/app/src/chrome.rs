@@ -8,7 +8,7 @@ use folio_ui::overlays::{MenuLabel, MenuSeparator, floating_presence};
 use folio_ui::prelude::*;
 use folio_ui::{Appearance, TitleFont, Tokens, tokens};
 use gpui::{
-    AnyElement, ClickEvent, Context, ElementId, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, ClickEvent, Context, ElementId, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, SharedString, Styled, Window, canvas, div, point,
     px, uniform_list,
 };
@@ -67,7 +67,14 @@ impl FolioApp {
             let Some(target) = target else { return item.disabled(true).tooltip("Próximamente") };
             let item = item
                 .selected(self.screens.main == target || (target == MainView::Page && self.screens.main == MainView::Preview))
-                .on_click(cx.listener(move |this, _, _, cx| this.show_main(target, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_main(target, cx);
+                    // The list takes the keyboard (arrows, Space, Enter) as soon as the screen opens.
+                    if target == MainView::Tasks {
+                        let focus = this.screens.tasks.read(cx).focus_handle(cx);
+                        window.focus(&focus, cx);
+                    }
+                }));
             match self.screens.open_tasks {
                 Some(n) if target == MainView::Tasks && n > 0 => item.counter(n.to_string()),
                 _ => item,
@@ -515,6 +522,14 @@ impl FolioApp {
                         }),
                     ));
                 }
+                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Movimiento")).entry(
+                    MenuItem::new("Reducir animaciones").icon(IconName::Zap).checked(s.reduce_motion).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.close_menu(cx);
+                            this.update_settings(window, |s| s.reduce_motion = !s.reduce_motion, cx);
+                        },
+                    )),
+                );
                 menu
             }
         };
@@ -542,7 +557,12 @@ impl FolioApp {
         .on_confirm(cx.listener(|this, _, window, cx| this.do_trash(window, cx)))
         .on_cancel(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)));
         Some(
+            // Fills the window (the dialog's backdrop is sized to its parent), without taking a flex slot.
             div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
                 .key_context(CONFIRM_CONTEXT)
                 .track_focus(&self.confirm_focus)
                 .on_action(cx.listener(|this, _: &ConfirmTrash, window, cx| this.do_trash(window, cx)))
@@ -580,10 +600,7 @@ impl FolioApp {
                 },
                 cx,
             ),
-            "m" => {
-                let on = !tokens(cx).reduce_motion;
-                folio_ui::set_reduce_motion(cx, on);
-            }
+            "m" => self.update_settings(window, |s| s.reduce_motion = !s.reduce_motion, cx),
             _ => {}
         }
     }

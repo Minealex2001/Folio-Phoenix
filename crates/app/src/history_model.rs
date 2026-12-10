@@ -246,6 +246,7 @@ pub fn count_changes(changes: &[BlockChange]) -> DiffCounts {
 }
 
 /// Summary of a snapshot against its predecessor, for the list row.
+#[cfg(test)]
 pub fn diff_summary(older: &[Block], newer: &[Block]) -> DiffCounts {
     count_changes(&diff_blocks(older, newer))
 }

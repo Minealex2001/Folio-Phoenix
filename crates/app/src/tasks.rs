@@ -134,13 +134,19 @@ pub fn select(items: &[TaskItem], f: &Filters, today: &str, keep: &HashSet<&str>
 }
 
 /// Turn the selected items into headers and task rows.
-pub fn build_rows(items: &[TaskItem], idx: &[usize], group: GroupBy, today: &str) -> Vec<Row> {
+/// `leaving` holds tasks that just changed state and are fading out: they stay in the group they were
+/// in (as if not yet flipped) so the fade plays where the row was, not in the group they jump to.
+pub fn build_rows(items: &[TaskItem], idx: &[usize], group: GroupBy, today: &str, leaving: &HashSet<&str>) -> Vec<Row> {
     let mut rows = Vec::with_capacity(idx.len() + 8);
     match group {
         GroupBy::Date => {
             let mut buckets: [Vec<usize>; 5] = Default::default();
             for &i in idx {
-                buckets[date_group(&items[i], today) as usize].push(i);
+                let mut shown = items[i].clone();
+                if leaving.contains(shown.block_id.as_str()) {
+                    shown.done = !shown.done;
+                }
+                buckets[date_group(&shown, today) as usize].push(i);
             }
             for (g, b) in [DateGroup::Overdue, DateGroup::Today, DateGroup::Upcoming, DateGroup::NoDate, DateGroup::Done]
                 .into_iter()
@@ -283,7 +289,7 @@ impl TasksView {
         let keep: HashSet<&str> = self.leaving.iter().map(|(id, _)| id.as_str()).collect();
         let today = self.clock.today_iso();
         let idx = select(&self.items, &self.filters, &today, &keep);
-        self.rows = build_rows(&self.items, &idx, self.group, &today);
+        self.rows = build_rows(&self.items, &idx, self.group, &today, &keep);
         if let Some(sel) = &self.selected
             && !self.rows.iter().any(|r| matches!(r, Row::Task(i) if &self.items[*i].block_id == sel))
         {
@@ -429,7 +435,7 @@ impl TasksView {
                 let text: AnyElement = if item.done {
                     div().truncate().line_through().text_color(t.text_faint).child(plain_text(&item.text)).into_any_element()
                 } else {
-                    div().min_w_0().overflow_hidden().child(rich(&item.text).color(t.text).truncate()).into_any_element()
+                    div().w_full().min_w_0().overflow_hidden().child(rich(&item.text).color(t.text).truncate()).into_any_element()
                 };
                 let page_title: SharedString =
                     if item.page_title.trim().is_empty() { "Sin título".into() } else { item.page_title.clone().into() };
@@ -469,6 +475,8 @@ impl TasksView {
                 let el = div()
                     .id(SharedString::from(format!("{ROW_PREFIX}-{}{id}", if leaving { "out-" } else { "" })))
                     .h(height)
+                    .w_full()
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .gap(t.space_3)
@@ -485,7 +493,7 @@ impl TasksView {
                         cx.notify();
                     }))
                     .child(check)
-                    .child(div().flex_1().min_w_0().child(text))
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(text))
                     .child(page_link)
                     .children(due)
                     .children(marker);
@@ -673,7 +681,7 @@ mod tests {
         let items = sample();
         let f = Filters { preset: TaskFilter::All, ..Default::default() };
         let idx = select(&items, &f, TODAY, &HashSet::new());
-        let rows = build_rows(&items, &idx, GroupBy::Date, TODAY);
+        let rows = build_rows(&items, &idx, GroupBy::Date, TODAY, &HashSet::new());
         let heads: Vec<String> = rows.iter().filter_map(|r| if let Row::Header { label, count } = r { Some(format!("{label}:{count}")) } else { None }).collect();
         assert_eq!(heads, ["Atrasadas:1", "Hoy:1", "Próximas:1", "Sin fecha:2", "Hechas:1"]);
         // within "Sin fecha": by title, case-insensitive
@@ -686,7 +694,7 @@ mod tests {
         let items = sample();
         let f = Filters { preset: TaskFilter::Open, ..Default::default() };
         let idx = select(&items, &f, TODAY, &HashSet::new());
-        let rows = build_rows(&items, &idx, GroupBy::Page, TODAY);
+        let rows = build_rows(&items, &idx, GroupBy::Page, TODAY, &HashSet::new());
         let heads: Vec<(&str, usize)> = rows.iter().filter_map(|r| if let Row::Header { label, count } = r { Some((label.as_str(), *count)) } else { None }).collect();
         assert_eq!(heads, [("Página p1", 3), ("Página p2", 2)]);
     }
@@ -726,6 +734,22 @@ mod tests {
         let keep: HashSet<&str> = ["1"].into_iter().collect();
         assert_eq!(select(&done, &f, TODAY, &keep).len(), 5);
         assert_eq!(select(&done, &f, TODAY, &HashSet::new()).len(), 4);
+    }
+
+    #[test]
+    fn a_leaving_task_fades_in_its_old_group() {
+        let mut items = sample();
+        items[0].done = true; // just completed: its date group would be Hechas
+        let idx: Vec<usize> = (0..items.len()).collect();
+        let heads = |keep: &HashSet<&str>| -> Vec<String> {
+            build_rows(&items, &idx, GroupBy::Date, TODAY, keep)
+                .iter()
+                .filter_map(|r| if let Row::Header { label, count } = r { Some(format!("{label}:{count}")) } else { None })
+                .collect()
+        };
+        assert_eq!(heads(&HashSet::new()), ["Atrasadas:1", "Hoy:1", "Próximas:1", "Sin fecha:1", "Hechas:2"]);
+        let keep: HashSet<&str> = ["1"].into_iter().collect();
+        assert_eq!(heads(&keep), ["Atrasadas:1", "Hoy:1", "Próximas:1", "Sin fecha:2", "Hechas:1"]);
     }
 
     #[test]
