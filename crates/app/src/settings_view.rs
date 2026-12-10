@@ -378,7 +378,7 @@ impl SettingsView {
                 SettingsGroup::new()
                     .row(SettingsRow::new(crate::theme::APP_NAME).description("Notas locales, rápidas y tuyas."))
                     .row(SettingsRow::new("Versión").control(div().text_color(t.text_muted).child(env!("CARGO_PKG_VERSION"))))
-                    .row(SettingsRow::new("Tus datos").description("Se guardan en tu equipo. Folio no los envía a ningún servidor.")),
+                    .row(SettingsRow::new("Tus datos").description("Se guardan en tu equipo, en la carpeta de datos de Folio.")),
             )
             .into_any_element()
     }

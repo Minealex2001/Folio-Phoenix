@@ -880,6 +880,148 @@ impl RenderOnce for KeyGrid {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Gallery
+// ---------------------------------------------------------------------------
+
+/// Every component of this module, live, for the component gallery.
+pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
+    let t = tokens(cx).clone();
+    let slider = window.use_keyed_state("forms-gallery-slider", cx, |_, _| 15u32);
+    let seg = window.use_keyed_state("forms-gallery-seg", cx, |_, _| 0usize);
+    let radio = window.use_keyed_state("forms-gallery-radio", cx, |_, _| 0usize);
+    let check = window.use_keyed_state("forms-gallery-check", cx, |_, _| true);
+    let step = window.use_keyed_state("forms-gallery-step", cx, |_, _| 1usize);
+    let epoch = window.use_keyed_state("forms-gallery-epoch", cx, |_, _| 0usize);
+
+    let cell = |label: &str, body: AnyElement| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .w(px(420.))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(label.to_string()))
+            .child(body)
+            .into_any_element()
+    };
+
+    let st = *step.read(cx);
+    let names = ["Tu libreta", "Protección", "Contraseña", "Clave de recuperación"];
+    let items: Vec<StepperItem> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            StepperItem::new(*n, if i < st { StepState::Done } else if i == st { StepState::Current } else { StepState::Todo })
+                .subtitle("Subtítulo")
+        })
+        .collect();
+    let step_w = step.clone();
+    let stepper = Stepper::new("g-stepper", items).on_select(move |i, _, cx| step_w.update(cx, |v, _| *v = i));
+
+    let r = *radio.read(cx);
+    let (ra, rb) = (radio.clone(), radio.clone());
+    let radios = div()
+        .flex()
+        .flex_col()
+        .gap(t.space_2)
+        .child(
+            RadioCard::new("g-radio-a", IconName::Lock, "Cifrada con contraseña", "Se abre solo con tu contraseña.", r == 0)
+                .chip("Recomendada")
+                .on_select(move |_, _, cx| ra.update(cx, |v, _| *v = 0)),
+        )
+        .child(
+            RadioCard::new("g-radio-b", IconName::FileText, "Sin cifrar", "Se abre al instante.", r == 1)
+                .on_select(move |_, _, cx| rb.update(cx, |v, _| *v = 1)),
+        )
+        .into_any_element();
+
+    let strength = div()
+        .flex()
+        .flex_col()
+        .gap(t.space_2)
+        .child(StrengthMeter::new("g-str-1", 1, "Débil"))
+        .child(StrengthMeter::new("g-str-2", 2, "Aceptable"))
+        .child(StrengthMeter::new("g-str-4", 4, "Fuerte"))
+        .into_any_element();
+
+    let sv = *slider.read(cx);
+    let sl = slider.clone();
+    let slider_el = div()
+        .flex()
+        .flex_col()
+        .gap(t.space_1)
+        .child(div().text_size(t.text_sm).child(format!("{sv} min")))
+        .child(
+            Slider::new("g-slider", 1, 60, sv)
+                .scale(["1 min", "15", "30", "60 min"])
+                .on_change(move |v, _, cx| sl.update(cx, |x, _| *x = v)),
+        )
+        .into_any_element();
+
+    let sg = seg.clone();
+    let segmented = Segmented::new(
+        "g-seg",
+        vec![("Sistema".into(), Some(IconName::Monitor)), ("Oscuro".into(), Some(IconName::Moon)), ("Claro".into(), Some(IconName::Sun))],
+        *seg.read(cx),
+    )
+    .on_select(move |i, _, cx| sg.update(cx, |x, _| *x = i))
+    .into_any_element();
+
+    let ck = check.clone();
+    let check_el = CheckRow::new("g-check", *check.read(cx), "Entiendo lo que cambia")
+        .detail("Una casilla con texto de apoyo.")
+        .on_change(move |v, _, cx| ck.update(cx, |x, _| *x = v))
+        .into_any_element();
+
+    let settings = SettingsSection::new("Sección de ajustes")
+        .child(
+            SettingsGroup::new()
+                .row(SettingsRow::new("Una opción").description("Con su descripción.").control(Segmented::new(
+                    "g-set-seg",
+                    vec![("Serif".into(), None), ("Sans".into(), None)],
+                    0,
+                )))
+                .row(SettingsRow::new("Otra opción").description("Sin control a la derecha.")),
+        )
+        .into_any_element();
+    let danger = SettingsSection::new("Zona de peligro")
+        .child(
+            SettingsGroup::new()
+                .danger(true)
+                .row(SettingsRow::new("Quitar contraseña").description("Una acción destructiva.").danger(true)),
+        )
+        .into_any_element();
+
+    let ep = *epoch.read(cx);
+    let ep_w = epoch.clone();
+    let key = div()
+        .flex()
+        .flex_col()
+        .gap(t.space_2)
+        .child(KeyGrid::new(
+            "g-key",
+            ["ABCD", "EFGH", "JKMN", "PQRS", "TVWX", "YZ01", "2345", "6789"].iter().map(|g| SharedString::from(*g)).collect(),
+        )
+        .epoch(ep))
+        .child(crate::prelude::Button::new("g-key-replay", "Repetir").sm().on_click(move |_, _, cx| ep_w.update(cx, |v, _| *v += 1)))
+        .into_any_element();
+
+    div()
+        .flex()
+        .flex_wrap()
+        .gap(t.space_8)
+        .child(cell("Stepper (clic en un paso hecho)", stepper.into_any_element()))
+        .child(cell("RadioCard", radios))
+        .child(cell("StrengthMeter", strength))
+        .child(cell("Slider", slider_el))
+        .child(cell("Segmented", segmented))
+        .child(cell("CheckRow", check_el))
+        .child(cell("SettingsSection / Group / Row", settings))
+        .child(cell("Zona de peligro", danger))
+        .child(cell("KeyGrid", key))
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

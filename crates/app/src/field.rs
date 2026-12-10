@@ -212,6 +212,12 @@ impl TextField {
         cx.stop_propagation();
     }
 
+    /// What the field paints. Hidden (the default) it is only bullets: the secret never leaves the
+    /// zeroizing buffer. REVEALED (the eye button) the text has to be handed to GPUI to be drawn, so
+    /// a copy is rebuilt from the buffer on every frame, used for that frame and dropped; GPUI's
+    /// text-shaping cache may keep it a little longer and that copy is not zeroized (it is not ours
+    /// to wipe). `wipe` and locking hide the field again, so the exposure lasts only while the user
+    /// is looking at the password on purpose.
     fn shown_text(&self) -> SharedString {
         if self.secret && !self.revealed {
             "\u{2022}".repeat(self.len_chars() + self.marked.chars().count()).into()
