@@ -371,7 +371,7 @@ impl Render for TrashView {
             .items_center()
             .gap(t.space_3)
             .child(
-                div().flex_1().flex().flex_col().gap(t.space_1)
+                div().flex_1().min_w_0().flex().flex_col().gap(t.space_1)
                     .child(
                         div()
                             .font_family(t.title_family())
@@ -455,6 +455,7 @@ impl Render for TrashView {
             .relative()
             .flex_1()
             .min_h_0()
+            .min_w_0()
             .w_full()
             .flex()
             .flex_col()

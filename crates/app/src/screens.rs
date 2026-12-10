@@ -61,6 +61,8 @@ impl FolioApp {
     pub(crate) fn open_preview(&mut self, snapshot: i64, cx: &mut Context<Self>) {
         let Some(db) = self.db.clone() else { return };
         self.trash_view = None;
+        // The page is not shown while previewing: leave block editing so it can be re-entered afterwards.
+        self.page.update(cx, |p, cx| p.end_editing(None, cx));
         let writer = self.writer.clone();
         let view = cx.new(|cx| PreviewView::new(db, writer, snapshot, cx));
         self.preview_sub = Some(cx.subscribe(&view, |this, _, ev: &PreviewEvent, cx| match ev {

@@ -426,7 +426,7 @@ impl HistoryPanel {
         line1 = line1.child(actions);
         let mut hint: Vec<String> = Vec::new();
         if let Some(c) = r.counts.filter(|c| c.total() > 0) {
-            hint.push(format!("{} bloques", c.short()));
+            hint.push(format!("{} {}", c.short(), if c.total() == 1 { "bloque" } else { "bloques" }));
         } else if let Some(h) = size_hint(r.info.n_blocks, r.older_blocks) {
             hint.push(h);
         }
