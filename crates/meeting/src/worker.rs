@@ -40,13 +40,65 @@ struct Running {
     ctl: Option<Sender<Ctl>>,
     busy: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
+    monitor: Option<Monitor>,
+}
+
+fn open_source(source: &Source) -> Result<Box<dyn AudioSource>, (ProblemKind, String)> {
+    match source.clone() {
+        Source::Devices { mic, system } => crate::capture::DeviceSource::open(mic, system).map(|s| Box::new(s) as Box<dyn AudioSource>),
+        Source::Files { mic, system, speed } => FileSource::open(mic.as_deref(), system.as_deref(), speed).map(|s| Box::new(s) as Box<dyn AudioSource>).map_err(|e| (ProblemKind::Unexpected, e)),
+    }
+}
+
+/// Levels only, before recording: the audio is measured and dropped; nothing is written, kept or
+/// transcribed. Its devices are closed when it is stopped (dropped).
+struct Monitor {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Monitor {
+    fn start(source: Source, emit: Emit) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let st = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("folio-monitor".into())
+            .spawn(move || {
+                match open_source(&source) {
+                    Ok(mut src) => {
+                        let (mic, system) = src.names();
+                        emit(Event::Monitoring { mic, system });
+                        while !st.load(Ordering::SeqCst) {
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            // problems (privacy switch, lost device) are the recording's business
+                            let p = src.pull();
+                            emit(Event::MonitorLevel { mic: crate::dsp::meter(crate::dsp::rms(&p.mic)), system: crate::dsp::meter(crate::dsp::rms(&p.system)) });
+                        }
+                        drop(src);
+                    }
+                    Err((_, m)) => emit(Event::Log { message: format!("monitor: {m}") }),
+                }
+                emit(Event::Monitoring { mic: None, system: None });
+            })
+            .expect("spawn monitor");
+        Self { stop, thread: Some(thread) }
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
 }
 
 /// Serve commands until `shutdown` or the end of `input`. On the end of input a recording is finished
 /// cleanly (its audio and journal complete) before returning.
 pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
     let backend = Arc::new(backend);
-    let mut run = Running { ctl: None, busy: Arc::new(AtomicBool::new(false)), thread: None };
+    let mut run = Running { ctl: None, busy: Arc::new(AtomicBool::new(false)), thread: None, monitor: None };
     for line in input.lines() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
@@ -78,15 +130,13 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
                     emit(Event::Failed { kind: ProblemKind::ModelMissing, message: format!("Falta el modelo {}", a.model.display()) });
                     continue;
                 }
+                // the session owns the devices from here
+                run.monitor = None;
                 let (mic, system) = match &a.source {
                     Source::Devices { mic, system } => (mic.is_some(), system.is_some()),
                     Source::Files { mic, system, .. } => (mic.is_some(), system.is_some()),
                 };
-                let source: Result<Box<dyn AudioSource>, (ProblemKind, String)> = match a.source.clone() {
-                    Source::Devices { mic, system } => crate::capture::DeviceSource::open(mic, system).map(|s| Box::new(s) as Box<dyn AudioSource>),
-                    Source::Files { mic, system, speed } => FileSource::open(mic.as_deref(), system.as_deref(), speed).map(|s| Box::new(s) as Box<dyn AudioSource>).map_err(|e| (ProblemKind::Unexpected, e)),
-                };
-                let source = match source {
+                let source = match open_source(&a.source) {
                     Ok(s) => s,
                     Err((kind, message)) => {
                         emit(Event::Failed { kind, message });
@@ -139,10 +189,18 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
             Command::Bookmark { kind } => send(&run, Ctl::Bookmark(kind)),
             Command::Meta { meta } => send(&run, Ctl::Meta(meta)),
             Command::Stop => send(&run, Ctl::Stop),
+            Command::Monitor { source } => {
+                // the old one closes its devices before the new one opens them
+                run.monitor = None;
+                if let Some(s) = source {
+                    run.monitor = Some(Monitor::start(s, emit.clone()));
+                }
+            }
             Command::Shutdown => break,
         }
     }
     // end of input or shutdown: a recording stops and finishes (dropping the control channel stops it)
+    run.monitor = None;
     run.ctl = None;
     if let Some(t) = run.thread.take() {
         let _ = t.join();

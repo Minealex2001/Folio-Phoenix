@@ -50,6 +50,13 @@ pub struct FakeEngine {
     problem_sent: bool,
     recover_demo: bool,
     tick: u64,
+    /// The pre-flight levels monitor: which sources are switched on.
+    monitor: Option<(bool, bool)>,
+}
+
+/// The scripted meter: a level that moves every 100 ms of `k`.
+fn wave(k: f32) -> (f32, f32) {
+    (0.35 + 0.55 * (k * 0.9).sin().abs(), 0.2 + 0.5 * (k * 0.47).cos().abs())
 }
 
 impl FakeEngine {
@@ -79,6 +86,7 @@ impl FakeEngine {
             problem_sent: false,
             recover_demo: std::env::var("FOLIO_FAKE_MEETING_RECOVER").as_deref() == Ok("1"),
             tick: 0,
+            monitor: None,
         }
     }
 
@@ -131,6 +139,7 @@ impl MeetingEngine for FakeEngine {
         if let Some(p @ EngineError::MicPermission) = &self.problem {
             return Err(p.clone());
         }
+        self.monitor = None;
         self.banked = 0;
         self.run_from = self.wall();
         self.running = true;
@@ -204,8 +213,8 @@ impl MeetingEngine for FakeEngine {
         }
         let t = self.elapsed_ms();
         self.tick += 1;
-        let k = self.tick as f32;
-        out.push(EngineEvent::Level { mic: 0.35 + 0.55 * (k * 0.9).sin().abs(), system: 0.2 + 0.5 * (k * 0.47).cos().abs() });
+        let (mic, system) = wave(self.tick as f32);
+        out.push(EngineEvent::Level { mic, system });
         if let Some(p) = self.problem.clone()
             && !self.problem_sent
             && t >= 3_000
@@ -256,6 +265,16 @@ impl MeetingEngine for FakeEngine {
     fn discard(&mut self, _session_id: &str) {
         self.recover_demo = false;
     }
+
+    fn set_monitor(&mut self, on: Option<(bool, bool)>) {
+        self.monitor = on.filter(|(m, s)| *m || *s);
+    }
+
+    fn monitor_levels(&mut self) -> Option<(f32, f32)> {
+        let (m, s) = self.monitor?;
+        let (mic, system) = wave((self.wall() / 100) as f32);
+        Some((if m { mic } else { 0. }, if s { system } else { 0. }))
+    }
 }
 
 #[cfg(test)]
@@ -303,6 +322,27 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(e.poll().is_empty());
+    }
+
+    #[test]
+    fn the_monitor_moves_follows_the_switches_and_stops_with_start() {
+        let mut e = FakeEngine::manual();
+        assert_eq!(e.monitor_levels(), None);
+        e.set_monitor(Some((true, true)));
+        let a = e.monitor_levels().unwrap();
+        e.advance(100);
+        let b = e.monitor_levels().unwrap();
+        assert!(a.0 > 0. && a.1 > 0. && a != b, "{a:?} {b:?}");
+        e.set_monitor(Some((false, true)));
+        assert!(e.monitor_levels().is_some_and(|(m, s)| m == 0. && s > 0.));
+        e.set_monitor(Some((false, false)));
+        assert_eq!(e.monitor_levels(), None);
+        e.set_monitor(Some((true, false)));
+        e.start(&cfg()).unwrap();
+        assert_eq!(e.monitor_levels(), None, "the recording owns the devices");
+        e.set_monitor(Some((true, true)));
+        e.set_monitor(None);
+        assert_eq!(e.monitor_levels(), None);
     }
 
     #[test]

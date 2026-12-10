@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use folio_core::Block;
 use folio_store::BlockPatch;
-use folio_ui::motion::{Edge, fade_in, slide_in};
+use folio_ui::motion::{Edge, fade_in, leave, replay_id, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::tokens;
 use gpui::{
-    AnyElement, AnyWindowHandle, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Subscription, Task, WindowHandle, div,
-    prelude::*, px,
+    AnyElement, AnyWindowHandle, Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle, SharedString, Styled, Subscription, Task,
+    WindowHandle, deferred, div, prelude::*, px,
 };
 
 use crate::app::{Dest, FolioApp, OpenAfter};
@@ -43,6 +43,62 @@ pub struct Sheet {
     pub error: Option<EngineError>,
     /// The list open in the sheet: the microphones, the outputs or the languages.
     pub picker: Option<Pick>,
+    /// The input levels (mic, system) measured before recording; `None` until the first measurement.
+    pub levels: Option<(f32, f32)>,
+    /// A list that was just closed, drawn until its leave animation ends.
+    pub leaving: Option<(Pick, std::time::Instant)>,
+    /// Counts every open/close of a list, so the entry and exit animations replay.
+    pub pick_epoch: usize,
+    /// The existing page the meeting is attached to (id, title); `None` makes a new page in "Reuniones".
+    pub page: Option<(String, String)>,
+    /// The pages of the notebook (read when the sheet opens); `None` until read.
+    pub pages: Option<Vec<PagePick>>,
+    /// The highlighted row of the page list (0 is "new page").
+    pub page_hi: usize,
+}
+
+/// A page the meeting can be attached to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PagePick {
+    pub id: String,
+    pub title: String,
+    pub edited_ms: Option<i64>,
+    /// It already holds a meeting (the first `meeting_note` block of a page is "the" meeting): not selectable.
+    pub has_meeting: bool,
+}
+
+/// The pages whose title contains `query` (case and accents ignored): the selectable ones first, newest
+/// edit first, then the ones that already hold a meeting.
+pub fn filter_pages<'a>(pages: &'a [PagePick], query: &str) -> Vec<&'a PagePick> {
+    let q = crate::graph_model::fold(query.trim());
+    let mut v: Vec<&PagePick> = pages.iter().filter(|p| q.is_empty() || crate::graph_model::fold(&p.title).contains(&q)).collect();
+    v.sort_by_key(|p| (p.has_meeting, std::cmp::Reverse(p.edited_ms.unwrap_or(i64::MIN))));
+    v
+}
+
+/// The next selectable row from `cur` going `down` or up (stays when there is none); `ok[i]` is whether row i can be chosen.
+pub fn step_row(ok: &[bool], cur: usize, down: bool) -> usize {
+    let n = ok.len();
+    let mut i = cur;
+    loop {
+        i = if down { i + 1 } else if i == 0 { return cur } else { i - 1 };
+        if i >= n {
+            return cur;
+        }
+        if ok[i] {
+            return i;
+        }
+    }
+}
+
+/// Why "Empezar a grabar" cannot be used yet, when the sheet itself is to blame: nothing is switched on.
+pub fn sources_hint(mic: bool, system: bool) -> Option<&'static str> {
+    (!mic && !system).then_some("Elige al menos una fuente")
+}
+
+/// "Empezar a grabar" can be pressed: the engine is there, its model is on disk and a source is on.
+pub fn start_enabled(installed: bool, model_ready: bool, mic: bool, system: bool) -> bool {
+    installed && model_ready && sources_hint(mic, system).is_none()
 }
 
 /// A choice made in the pre-flight sheet from a list that opens in place.
@@ -51,6 +107,7 @@ pub enum Pick {
     Mic,
     System,
     Language,
+    Page,
 }
 
 const SHEET_LANGS: [(&str, &str); 3] = [("auto", "Automático"), ("es", "Español"), ("en", "English")];
@@ -62,6 +119,9 @@ pub struct Meet {
     pub live: Option<Live>,
     pub sheet: Option<Sheet>,
     pub sheet_title: Entity<TextField>,
+    /// The search field of the page list.
+    sheet_search: Entity<TextField>,
+    sheet_page_scroll: ScrollHandle,
     status: EngineStatus,
     poll: Option<Task<()>>,
     load: Option<Task<()>>,
@@ -87,17 +147,24 @@ impl Meet {
         let page = cx.new(MeetingPage::new);
         page.update(cx, |p, _| p.set_editor(editor));
         let sheet_title = cx.new(|cx| TextField::plain("sheet-title", "Título de la reunión", cx).max_chars(120));
+        let sheet_search = cx.new(|cx| TextField::plain("sheet-page-search", "Buscar página…", cx).max_chars(120));
         let subs = vec![
             cx.subscribe(&hub, |this, _, ev: &HubEvent, cx| this.meet_hub_event(ev, cx)),
             cx.subscribe(&page, |this, _, ev: &MeetingEvent, cx| this.meet_page_event(ev, cx)),
-            cx.subscribe(&sheet_title, |this, _, ev: &FieldEvent, cx| {
-                if matches!(ev, FieldEvent::Submit) {
-                    this.meet_start(cx);
+            cx.subscribe(&sheet_title, |this, _, ev: &FieldEvent, cx| match ev {
+                // Enter with a list open only closes it
+                FieldEvent::Submit if this.meet.sheet.as_ref().is_some_and(|s| s.picker.is_some()) => this.meet_set_picker(None, cx),
+                FieldEvent::Submit => this.meet_start(cx),
+                FieldEvent::Escape => this.meet_sheet_escape(cx),
+                FieldEvent::Changed => {}
+            }),
+            cx.subscribe(&sheet_search, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Changed => this.meet_page_reset_hi(cx),
+                FieldEvent::Submit => {
+                    let hi = this.meet.sheet.as_ref().map_or(0, |s| s.page_hi);
+                    this.meet_choose_page(hi, cx);
                 }
-                if matches!(ev, FieldEvent::Escape) {
-                    this.meet.sheet = None;
-                    cx.notify();
-                }
+                FieldEvent::Escape => this.meet_sheet_escape(cx),
             }),
         ];
         // The data folder (where meetings.json is) holds the models and the recordings in progress.
@@ -115,6 +182,8 @@ impl Meet {
             live: None,
             sheet: None,
             sheet_title,
+            sheet_search,
+            sheet_page_scroll: ScrollHandle::new(),
             status,
             poll: None,
             load: None,
@@ -162,6 +231,28 @@ fn make_meeting_page(writer: &crate::writer::WriterHandle, db: &std::path::Path,
     );
     writer.flush(Duration::from_secs(10));
     Ok((meta.id, b0))
+}
+
+/// Attach a meeting to an existing page: an empty `meeting_note` block and a paragraph for notes are
+/// added at the end of the page, which keeps everything it had: (page id, block id). Blocking.
+fn append_meeting_to_page(writer: &crate::writer::WriterHandle, db: &std::path::Path, page_id: &str, title: &str, started: i64) -> Result<(String, String), String> {
+    let blocks = open_reader(db).and_then(|s| s.load_blocks(page_id)).map_err(|e| format!("{e:#}"))?;
+    if blocks.iter().any(|b| b.kind == "meeting_note") {
+        return Err("la página ya tiene una reunión".into());
+    }
+    let b0 = format!("{page_id}_{}", crate::ids::uuid_v4());
+    let mut blk = meeting::new_block(b0.clone(), title, None);
+    blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    let notes = Block { id: format!("{page_id}_{}", crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
+    writer.send_ops(
+        page_id,
+        vec![
+            BlockOp::Insert { prev: blocks.last().map(|b| b.id.clone()), next: None, block: blk },
+            BlockOp::Insert { prev: Some(b0.clone()), next: None, block: notes },
+        ],
+    );
+    writer.flush(Duration::from_secs(10));
+    Ok((page_id.to_string(), b0))
 }
 
 fn now_ms() -> i64 {
@@ -440,7 +531,9 @@ impl FolioApp {
         self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
         let status = self.meet.engine.status();
         self.meet.status = status.clone();
-        self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None, picker: None });
+        self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None, picker: None, levels: None, leaving: None, pick_epoch: 0, page: None, pages: None, page_hi: 0 });
+        self.meet_load_pages(cx);
+        self.meet.engine.set_monitor(Some((true, true)));
         self.meet.sheet_title.update(cx, |f, cx| f.set_value("", cx));
         if let Some(h) = self.meet.main_window {
             let f = self.meet.sheet_title.clone();
@@ -449,16 +542,33 @@ impl FolioApp {
             })
             .detach();
         }
-        // Devices, the model and its download change while the sheet is open: look again now and then.
+        // The levels move at ~10 Hz; devices, the model and its download change while the sheet is open:
+        // those are looked at again every fourth tick (the status can be slow).
         self.meet.sheet_tick = Some(cx.spawn(async move |this, cx| {
+            let mut n = 0u32;
             loop {
-                cx.background_executor().timer(Duration::from_millis(400)).await;
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                n += 1;
                 let open = this
                     .update(cx, |this, cx| {
-                        if this.meet.sheet.is_none() {
+                        // closed by Esc or by starting: the devices are let go
+                        let Some((mic, system)) = this.meet.sheet.as_ref().map(|s| (s.mic, s.system)) else {
+                            this.meet.engine.set_monitor(None);
                             return false;
-                        }
+                        };
+                        // the switches and the devices picked follow the monitor
                         this.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
+                        this.meet.engine.set_monitor(Some((mic, system)));
+                        let levels = this.meet.engine.monitor_levels();
+                        if let Some(s) = this.meet.sheet.as_mut()
+                            && s.levels != levels
+                        {
+                            s.levels = levels;
+                            cx.notify();
+                        }
+                        if n % 4 != 0 {
+                            return true;
+                        }
                         let st = this.meet.engine.status();
                         if let Some(s) = this.meet.sheet.as_mut()
                             && s.status != st
@@ -480,16 +590,128 @@ impl FolioApp {
         cx.notify();
     }
 
+    /// Read the notebook's pages (off the UI thread) for the page list.
+    fn meet_load_pages(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        cx.spawn(async move |this, cx| {
+            let rows = cx.background_spawn(async move { open_reader(&db).and_then(|s| s.pages_for_meeting_pick()) }).await;
+            this.update(cx, |this, cx| {
+                let Some(s) = this.meet.sheet.as_mut() else { return };
+                match rows {
+                    Ok(v) => s.pages = Some(v.into_iter().map(|p| PagePick { id: p.id, title: p.title, edited_ms: p.edited_ms, has_meeting: p.has_meeting }).collect()),
+                    Err(e) => {
+                        eprintln!("[folio] could not list the pages for a meeting: {e:#}");
+                        s.pages = Some(Vec::new());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Put the keyboard focus in one of the sheet's fields.
+    fn meet_focus_field(&mut self, f: Entity<TextField>, cx: &mut Context<Self>) {
+        if let Some(h) = self.meet.main_window {
+            cx.spawn(async move |_, cx| {
+                h.update(cx, |_, window, cx| f.update(cx, |f, cx| f.focus(window, cx))).ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Open one of the sheet's lists (or close the open one with `None`); the one that closes plays its leave animation.
+    fn meet_set_picker(&mut self, to: Option<Pick>, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        let Some(s) = self.meet.sheet.as_mut() else { return };
+        let prev = s.picker;
+        if prev == to {
+            return;
+        }
+        if let Some(p) = prev {
+            s.leaving = Some((p, std::time::Instant::now() + hold));
+        }
+        s.picker = to;
+        s.pick_epoch += 1;
+        if to == Some(Pick::Page) {
+            s.page_hi = 0;
+            let search = self.meet.sheet_search.clone();
+            search.update(cx, |f, cx| f.set_value("", cx));
+            self.meet_load_pages(cx);
+            self.meet_focus_field(search, cx);
+        } else if prev == Some(Pick::Page) {
+            let title = self.meet.sheet_title.clone();
+            self.meet_focus_field(title, cx);
+        }
+        if prev.is_some() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(hold + Duration::from_millis(30)).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// Esc in the sheet: closes the open list first; a second one closes the sheet.
+    fn meet_sheet_escape(&mut self, cx: &mut Context<Self>) {
+        match self.meet.sheet.as_ref() {
+            Some(s) if s.picker.is_some() => self.meet_set_picker(None, cx),
+            Some(_) => self.meet_close_sheet(cx),
+            None => {}
+        }
+    }
+
+    /// The rows of the page list now: (page, selectable), after the first "new page" row.
+    fn meet_page_rows(&self, cx: &Context<Self>) -> Vec<PagePick> {
+        let q = self.meet.sheet_search.read(cx).value().to_string();
+        self.meet.sheet.as_ref().and_then(|s| s.pages.as_ref()).map(|p| filter_pages(p, &q).into_iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// The query changed: highlight the first page that matches (or "new page" when nothing is typed).
+    fn meet_page_reset_hi(&mut self, cx: &mut Context<Self>) {
+        let q = self.meet.sheet_search.read(cx).value().to_string();
+        let rows = self.meet_page_rows(cx);
+        if let Some(s) = self.meet.sheet.as_mut() {
+            s.page_hi = if q.trim().is_empty() { 0 } else { rows.iter().position(|p| !p.has_meeting).map_or(0, |i| i + 1) };
+        }
+        self.meet.sheet_page_scroll.scroll_to_item(0);
+        cx.notify();
+    }
+
+    fn meet_page_step(&mut self, down: bool, cx: &mut Context<Self>) {
+        let rows = self.meet_page_rows(cx);
+        let ok: Vec<bool> = std::iter::once(true).chain(rows.iter().map(|p| !p.has_meeting)).collect();
+        if let Some(s) = self.meet.sheet.as_mut() {
+            s.page_hi = step_row(&ok, s.page_hi.min(ok.len() - 1), down);
+            self.meet.sheet_page_scroll.scroll_to_item(s.page_hi);
+        }
+        cx.notify();
+    }
+
+    /// Choose row `ix` of the page list (0: a new page) and close the list.
+    fn meet_choose_page(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let rows = self.meet_page_rows(cx);
+        let chosen = if ix == 0 { Some(None) } else { rows.get(ix - 1).filter(|p| !p.has_meeting).map(|p| Some((p.id.clone(), p.title.clone()))) };
+        let Some(chosen) = chosen else { return };
+        if let Some(s) = self.meet.sheet.as_mut() {
+            s.page = chosen;
+        }
+        self.meet_set_picker(None, cx);
+    }
+
     fn meet_close_sheet(&mut self, cx: &mut Context<Self>) {
         self.meet.sheet = None;
         self.meet.sheet_tick = None;
+        self.meet.engine.set_monitor(None);
         cx.notify();
     }
 
     /// "Empezar a grabar": make the page and the block, start the engine.
     pub(crate) fn meet_start(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = self.meet.sheet.as_ref() else { return };
-        if !sheet.status.installed || self.meet.busy() || sheet.status.model.as_ref().is_some_and(|m| !m.ready) {
+        if self.meet.busy() || !start_enabled(sheet.status.installed, sheet.status.model.as_ref().is_none_or(|m| m.ready), sheet.mic, sheet.system) {
             return;
         }
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
@@ -504,6 +726,8 @@ impl FolioApp {
             system: sheet.system,
             live_transcript: sheet.live,
         };
+        // the recording takes the devices (if it fails, the sheet's next tick opens the monitor again)
+        self.meet.engine.set_monitor(None);
         if let Err(e) = self.meet.engine.start(&cfg) {
             if let Some(s) = self.meet.sheet.as_mut() {
                 s.error = Some(e);
@@ -512,10 +736,18 @@ impl FolioApp {
             return;
         }
         let started = now_ms();
+        let existing = sheet.page.clone();
         self.meet.sheet = None;
         cx.spawn(async move |this, cx| {
             let t2 = title.clone();
-            let made: Result<(String, String), String> = cx.background_spawn(async move { make_meeting_page(&writer, &db, &t2, started) }).await;
+            let made: Result<(String, String), String> = cx
+                .background_spawn(async move {
+                    match existing {
+                        Some((page_id, _)) => append_meeting_to_page(&writer, &db, &page_id, &t2, started),
+                        None => make_meeting_page(&writer, &db, &t2, started),
+                    }
+                })
+                .await;
             this.update(cx, |this, cx| match made {
                 Ok((page_id, block_id)) => {
                     // kept in the recording's journal: a crash is recovered into this page
@@ -682,6 +914,7 @@ impl FolioApp {
 
     /// Push the live state to every place that shows it.
     fn meet_sync_views(&mut self, cx: &mut Context<Self>) {
+        crate::meeting_settings::set_recording_model(if self.meet.busy() { self.meet.engine.model_name() } else { None });
         let live = self.meet.live.clone();
         let info = live.as_ref().filter(|l| l.is_active() || l.phase == Phase::Processing).map(|l| LiveInfo {
             title: l.title.clone(),
@@ -863,14 +1096,34 @@ impl FolioApp {
         let installed = st.installed;
         let prefs = crate::meeting_prefs::get(cx);
         let open_pick = sheet.picker;
+        let epoch = sheet.pick_epoch;
+        // a list closed a moment ago is still drawn, leaving
+        let leaving_pick = sheet.leaving.filter(|(_, until)| std::time::Instant::now() < *until).map(|(p, _)| p).filter(|p| open_pick != Some(*p));
+        // A list floats over the content under its field: opaque, above everything, out of the layout.
+        let float = {
+            let t = t.clone();
+            move |key: &'static str, pick: Pick, list: gpui::Div| -> Option<AnyElement> {
+                let list = list.occlude().p(t.space_1).rounded(t.radius_md).border_1().border_color(t.border).bg(t.surface_raised).shadow_lg();
+                let anim: AnyElement = if open_pick == Some(pick) {
+                    slide_in(list, replay_id(format!("sheet-pick-{key}-in"), epoch), &t, Edge::Top, t.space_1, t.motion_fast).into_any_element()
+                } else if leaving_pick == Some(pick) {
+                    leave(list, replay_id(format!("sheet-pick-{key}-out"), epoch), &t, Edge::Top, t.space_1).into_any_element()
+                } else {
+                    return None;
+                };
+                Some(deferred(div().absolute().top_full().left_0().w_full().mt(t.space_1).child(anim)).with_priority(2).into_any_element())
+            }
+        };
         // A field that opens its list in place: the value with a chevron, and under it one row per
         // choice (the current one ticked). `options`: (stored value, label).
         let picker = |pick: Pick, icon: IconName, current: String, enabled: bool, options: Vec<(String, String)>, chosen: String, cx: &mut Context<Self>| {
             let open = open_pick == Some(pick) && enabled;
+            let showing = enabled && (open || leaving_pick == Some(pick));
             let key = match pick {
                 Pick::Mic => "mic",
                 Pick::System => "sys",
                 Pick::Language => "lang",
+                Pick::Page => "page",
             };
             let field = div()
                 .id(SharedString::from(format!("sheet-pick-{key}")))
@@ -891,13 +1144,11 @@ impl FolioApp {
                         .hover(|s| s.bg(t.surface_hover))
                         .child(Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(t.icon_sm).color(t.text_faint))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(s) = this.meet.sheet.as_mut() {
-                                s.picker = if s.picker == Some(pick) { None } else { Some(pick) };
-                            }
-                            cx.notify();
+                            let now = this.meet.sheet.as_ref().and_then(|s| s.picker);
+                            this.meet_set_picker(if now == Some(pick) { None } else { Some(pick) }, cx);
                         }))
                 });
-            let list = open.then(|| {
+            let list = showing.then(|| {
                 let rows = options.into_iter().enumerate().map(|(i, (value, label))| {
                     let on = value == chosen;
                     div()
@@ -920,17 +1171,14 @@ impl FolioApp {
                                 Pick::Mic => p.mic = v,
                                 Pick::System => p.system = v,
                                 Pick::Language => p.language = v,
+                                Pick::Page => {}
                             });
-                            if let Some(s) = this.meet.sheet.as_mut() {
-                                s.picker = None;
-                            }
-                            cx.notify();
+                            this.meet_set_picker(None, cx);
                         }))
                 });
-                let list = div().flex().flex_col().p(t.space_1).rounded(t.radius_md).border_1().border_color(t.border).bg(t.bg_content).children(rows);
-                slide_in(list, SharedString::from(format!("sheet-pick-{key}-in")), &t, Edge::Top, t.space_1, t.motion_fast)
+                float(key, pick, div().flex().flex_col().children(rows)).unwrap_or_else(|| div().into_any_element())
             });
-            div().flex().flex_col().gap(t.space_1).child(field).children(list)
+            div().relative().child(field).children(list)
         };
         // the devices of a card: "" is the system default (the engine lists it first)
         let device_options = |devices: &Vec<String>| {
@@ -941,7 +1189,9 @@ impl FolioApp {
             v.extend(devices.iter().map(|d| (d.clone(), d.clone())));
             v
         };
-        let card = |id: &'static str, icon: IconName, title: &'static str, on: bool, devices: &Vec<String>, sub: &'static str, set: fn(&mut Sheet, bool), cx: &mut Context<Self>| {
+        // a source switched off, or not measured yet, rests (as the live bars do, a plain meter in reduced motion too)
+        let card = |id: &'static str, icon: IconName, title: &'static str, on: bool, level: f32, devices: &Vec<String>, sub: &'static str, set: fn(&mut Sheet, bool), cx: &mut Context<Self>| {
+            let level = if on { level } else { 0. };
             // the device chosen here or in Settings when it is plugged in, else the system default (listed first)
             let (pick, want) = if id == "sheet-mic" { (Pick::Mic, &prefs.mic) } else { (Pick::System, &prefs.system) };
             let chosen = devices.iter().find(|d| !want.is_empty() && *d == want).cloned().unwrap_or_default();
@@ -987,7 +1237,7 @@ impl FolioApp {
                             ),
                         )
                         .child(field)
-                        .child(div().flex().items_center().justify_between().child(level_bars(&t, 0., 40, Tone::Accent, px(10.))).child(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { sub } else { "sin señal" }))),
+                        .child(div().flex().items_center().justify_between().child(level_bars(&t, level, 40, Tone::Accent, px(10.))).child(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { sub } else { "sin señal" }))),
                 )
         };
         let model: AnyElement = {
@@ -1057,8 +1307,90 @@ impl FolioApp {
             lang_now.0.to_string(),
             cx,
         );
-        let mic_card = card("sheet-mic", IconName::Mic, "Micrófono", sheet.mic, &st.mic_devices, "Tu voz", |s, v| s.mic = v, cx);
-        let sys_card = card("sheet-sys", IconName::Volume2, "Audio del sistema", sheet.system, &st.system_devices, "La voz de los demás", |s, v| s.system = v, cx);
+        let page_field = {
+            let open = open_pick == Some(Pick::Page);
+            let showing = open || leaving_pick == Some(Pick::Page);
+            let label = match &sheet.page {
+                Some((_, title)) if title.trim().is_empty() => "Sin título".to_string(),
+                Some((_, title)) => title.clone(),
+                None => format!("Crear página nueva en «{MEETINGS_FOLDER}»"),
+            };
+            let field = div()
+                .id("sheet-pick-page")
+                .flex()
+                .items_center()
+                .gap(t.space_2)
+                .px(t.space_3)
+                .h(t.control_md)
+                .rounded(t.radius_md)
+                .border_1()
+                .border_color(if open { t.accent } else { t.border })
+                .text_size(t.text_sm)
+                .text_color(t.text)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.surface_hover))
+                .child(Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint))
+                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)))
+                .child(Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(t.icon_sm).color(t.text_faint))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let now = this.meet.sheet.as_ref().and_then(|s| s.picker);
+                    this.meet_set_picker(if now == Some(Pick::Page) { None } else { Some(Pick::Page) }, cx);
+                }));
+            let list = showing.then(|| {
+                let pages = self.meet_page_rows(cx);
+                let loaded = sheet.pages.is_some();
+                let hi = sheet.page_hi;
+                let on_id = sheet.page.as_ref().map(|(id, _)| id.clone());
+                let row = |ix: usize, label: String, note: Option<&'static str>, enabled: bool, on: bool, cx: &mut Context<Self>| {
+                    div()
+                        .id(SharedString::from(format!("sheet-page-{ix}")))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(t.space_2)
+                        .px(t.space_3)
+                        .h(t.control_md)
+                        .rounded(t.radius_sm)
+                        .text_size(t.text_sm)
+                        .text_color(if !enabled { t.text_faint } else if on { t.text_strong } else { t.text })
+                        .when(hi == ix && enabled, |d| d.bg(t.accent_soft))
+                        .when(enabled, |d| {
+                            d.cursor_pointer().hover(|s| s.bg(t.surface_hover)).on_click(cx.listener(move |this, _, _, cx| this.meet_choose_page(ix, cx)))
+                        })
+                        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)))
+                        .children(note.map(|n| div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(n)))
+                        .children(on.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)))
+                };
+                let mut rows = vec![row(0, format!("Crear página nueva en «{MEETINGS_FOLDER}»"), None, true, sheet.page.is_none(), cx)];
+                for (i, p) in pages.iter().enumerate() {
+                    let title = if p.title.trim().is_empty() { "Sin título".to_string() } else { p.title.clone() };
+                    rows.push(row(i + 1, title, p.has_meeting.then_some("Ya tiene una reunión"), !p.has_meeting, on_id.as_deref() == Some(p.id.as_str()), cx));
+                }
+                let empty = (pages.is_empty())
+                    .then(|| div().px(t.space_3).py(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child(if loaded { "Ninguna página coincide" } else { "Cargando páginas…" }));
+                let list = div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_1)
+                    .child(div().flex_none().child(self.meet.sheet_search.clone()))
+                    .child(
+                        div()
+                            .id("sheet-page-rows")
+                            .flex()
+                            .flex_col()
+                            .max_h(px(220.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.meet.sheet_page_scroll)
+                            .children(rows)
+                            .children(empty),
+                    );
+                float("page", Pick::Page, list).unwrap_or_else(|| div().into_any_element())
+            });
+            div().relative().child(field).children(list)
+        };
+        let (mic_level, sys_level) = sheet.levels.unwrap_or_default();
+        let mic_card = card("sheet-mic", IconName::Mic, "Micrófono", sheet.mic, mic_level, &st.mic_devices, "Tu voz", |s, v| s.mic = v, cx);
+        let sys_card = card("sheet-sys", IconName::Volume2, "Audio del sistema", sheet.system, sys_level, &st.system_devices, "La voz de los demás", |s, v| s.system = v, cx);
         let scroll = div()
             .id("meet-sheet-scroll")
             .flex_1()
@@ -1081,10 +1413,19 @@ impl FolioApp {
                 div()
                     .flex()
                     .gap(t.space_3)
-                    .child(div().flex_1().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Página vinculada")).child(div().flex().items_center().gap(t.space_2).h(t.control_md).px(t.space_3).rounded(t.radius_md).border_1().border_color(t.border).text_size(t.text_sm).child(Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_faint)).child(SharedString::from(format!("Crear página nueva en «{MEETINGS_FOLDER}»")))))
-                    .child(div().flex_1().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Idioma de la transcripción")).child(lang_field)),
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Página vinculada")).child(page_field))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Idioma de la transcripción")).child(lang_field)),
             )
-            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Qué se graba"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Qué se graba"))
+                    .children(sources_hint(sheet.mic, sheet.system).map(|h| {
+                        div().flex().items_center().gap(t.space_1_5).text_size(t.text_sm).text_color(t.danger_text).child(Icon::new(IconName::CircleAlert).size(t.icon_sm).color(t.danger_text)).child(h)
+                    })),
+            )
             .child(mic_card)
             .child(sys_card)
             .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Transcripción"))
@@ -1114,12 +1455,15 @@ impl FolioApp {
                             .flex()
                             .gap(t.space_2)
                             .child(Button::new("sheet-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.meet_close_sheet(cx))))
-                            .child(Button::new("sheet-go", "Empezar a grabar").primary().icon(IconName::Circle).disabled(!installed || st.model.as_ref().is_some_and(|m| !m.ready)).on_click(cx.listener(|this, _, _, cx| this.meet_start(cx)))),
+                            .child(Button::new("sheet-go", "Empezar a grabar").primary().icon(IconName::Circle).disabled(!start_enabled(installed, st.model.as_ref().is_none_or(|m| m.ready), sheet.mic, sheet.system)).on_click(cx.listener(|this, _, _, cx| this.meet_start(cx)))),
                     );
+        // The sheet never outgrows the window: its height is capped by the backdrop's (less a margin) and
+        // only the body scrolls, so the title and the footer stay in reach.
         let body = div()
             .id("meet-sheet")
             .w(px(640.))
-            .max_h(px(740.))
+            .max_w_full()
+            .max_h_full()
             .flex()
             .flex_col()
             .rounded(t.radius_lg)
@@ -1128,8 +1472,33 @@ impl FolioApp {
             .bg(t.surface_raised)
             .shadow_lg()
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                let paging = this.meet.sheet.as_ref().is_some_and(|s| s.picker == Some(Pick::Page));
+                match ev.keystroke.key.as_str() {
+                    "escape" => this.meet_sheet_escape(cx),
+                    "down" if paging => this.meet_page_step(true, cx),
+                    "up" if paging => this.meet_page_step(false, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
             .child(scroll)
             .child(div().flex_none().px(t.space_5).py(t.space_3).border_t_1().border_color(t.border).child(footer));
+        // A press outside the open list closes it and goes no further (not to the controls under it).
+        let catcher = open_pick.map(|_| {
+            deferred(
+                div()
+                    .id("sheet-pick-catcher")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.meet_set_picker(None, cx))),
+            )
+            .with_priority(1)
+        });
         let backdrop = div()
             .id("meet-sheet-backdrop")
             .absolute()
@@ -1139,9 +1508,11 @@ impl FolioApp {
             .flex()
             .items_center()
             .justify_center()
+            .p(t.space_6)
             .bg(t.backdrop)
             .on_click(cx.listener(|this, _, _, cx| this.meet_close_sheet(cx)))
-            .child(div().id("meet-sheet-wrap").on_click(|_, _, cx| cx.stop_propagation()).child(slide_in(body, SharedString::from("meet-sheet-in"), &t, Edge::Bottom, t.space_4, t.motion_slow)));
+            .child(slide_in(body, SharedString::from("meet-sheet-in"), &t, Edge::Bottom, t.space_4, t.motion_slow))
+            .children(catcher);
         vec![fade_in(backdrop, "meet-sheet-fade", &t).into_any_element()]
     }
 
@@ -1301,8 +1672,45 @@ pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn pg(id: &str, title: &str, edited: Option<i64>, has: bool) -> PagePick {
+        PagePick { id: id.into(), title: title.into(), edited_ms: edited, has_meeting: has }
+    }
+
     #[test]
     fn meetings_folder_is_the_one_in_the_mockup() {
-        assert_eq!(super::MEETINGS_FOLDER, "Reuniones");
+        assert_eq!(MEETINGS_FOLDER, "Reuniones");
+    }
+
+    #[test]
+    fn pages_are_filtered_by_title_and_ordered_newest_first_with_taken_ones_last() {
+        let pages = vec![pg("a", "Plan de migración", Some(10), false), pg("b", "Reunión lunes", Some(50), true), pg("c", "Planificación", Some(30), false), pg("d", "Sin fecha", None, false)];
+        let all: Vec<&str> = filter_pages(&pages, "").iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(all, ["c", "a", "d", "b"]);
+        // accents and case are ignored
+        let q: Vec<&str> = filter_pages(&pages, "  MIGRACION ").iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(q, ["a"]);
+        assert!(filter_pages(&pages, "zzz").is_empty());
+    }
+
+    #[test]
+    fn the_highlight_skips_rows_that_cannot_be_chosen() {
+        let ok = [true, true, false, true];
+        assert_eq!(step_row(&ok, 1, true), 3);
+        assert_eq!(step_row(&ok, 3, true), 3);
+        assert_eq!(step_row(&ok, 3, false), 1);
+        assert_eq!(step_row(&ok, 0, false), 0);
+    }
+
+    #[test]
+    fn recording_needs_a_source_a_model_and_the_engine() {
+        assert!(start_enabled(true, true, true, false));
+        assert!(start_enabled(true, true, false, true));
+        assert!(!start_enabled(true, true, false, false));
+        assert_eq!(sources_hint(false, false), Some("Elige al menos una fuente"));
+        assert_eq!(sources_hint(true, false), None);
+        assert!(!start_enabled(false, true, true, true));
+        assert!(!start_enabled(true, false, true, true));
     }
 }

@@ -42,4 +42,30 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// Every live page with the time of its last edit and whether it already holds a `meeting_note`
+    /// block, newest edit first (the pages a new meeting can be attached to).
+    pub fn pages_for_meeting_pick(&self) -> Result<Vec<PickPage>> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT p.id, p.title,
+                    COALESCE((SELECT MAX(o.ts) FROM ops o WHERE o.page_id = p.id),
+                             CAST(strftime('%s', json_extract(p.extra, '$.updatedAt')) AS INTEGER) * 1000) AS edited,
+                    EXISTS(SELECT 1 FROM blocks b WHERE b.page_id = p.id AND b.kind = 'meeting_note')
+               FROM pages p WHERE p.trashed_at IS NULL
+              ORDER BY edited IS NULL, edited DESC, p.title COLLATE NOCASE",
+        )?;
+        let rows = st.query_map([], |r| Ok(PickPage { id: r.get(0)?, title: r.get(1)?, edited_ms: r.get(2)?, has_meeting: r.get(3)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+/// A live page offered as the home of a new meeting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickPage {
+    pub id: String,
+    pub title: String,
+    /// Unix ms of the newest edit, when known.
+    pub edited_ms: Option<i64>,
+    /// The page already holds a meeting (the app treats the first `meeting_note` block as "the" meeting).
+    pub has_meeting: bool,
 }

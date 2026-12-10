@@ -100,6 +100,44 @@ fn fake_model(dir: &Path) -> PathBuf {
 }
 
 #[test]
+fn the_monitor_measures_levels_retargets_writes_nothing_and_yields_to_start() {
+    let d = tempfile::tempdir().unwrap();
+    let model = fake_model(d.path());
+    let loud = file(d.path(), "loud.wav", 20_000, &[(0, 20_000)]);
+    let files = |mic: Option<PathBuf>, system: Option<PathBuf>| Some(Source::Files { mic, system, speed: 1.0 });
+    let before: Vec<_> = std::fs::read_dir(d.path()).unwrap().collect();
+    let mut h = Harness::new();
+    h.send(&Command::Monitor { source: files(Some(loud.clone()), None) });
+    assert!(matches!(h.until(5, |e| matches!(e, Event::Monitoring { .. })), Event::Monitoring { mic: Some(_), system: None }));
+    let Event::MonitorLevel { mic, system } = h.until(5, |e| matches!(e, Event::MonitorLevel { mic, .. } if *mic > 0.)) else { unreachable!() };
+    assert!(mic > 0.5 && system == 0.0, "{mic} {system}");
+    // re-target: the tone moves to the other track; the old source is closed first
+    h.send(&Command::Monitor { source: files(None, Some(loud.clone())) });
+    assert!(matches!(h.until(5, |e| matches!(e, Event::Monitoring { .. })), Event::Monitoring { mic: None, system: None }));
+    assert!(matches!(h.until(5, |e| matches!(e, Event::Monitoring { .. })), Event::Monitoring { mic: None, system: Some(_) }));
+    h.until(5, |e| matches!(e, Event::MonitorLevel { mic, system } if *mic == 0. && *system > 0.5));
+    // the monitor writes nothing anywhere
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), before.len());
+    // a recording takes the devices: the monitor closes, the session starts
+    h.send(&start(&d.path().join("s"), Some(loud), None, 0.0, &model));
+    h.until(5, |e| matches!(e, Event::Monitoring { mic: None, system: None }));
+    h.until(5, |e| matches!(e, Event::Started { .. }));
+    h.send(&Command::Stop);
+    h.until(30, |e| matches!(e, Event::Finished { .. }));
+    // no level from the monitor after it closed
+    let n = h.seen.iter().rposition(|e| matches!(e, Event::Monitoring { mic: None, system: None })).unwrap();
+    assert!(!h.seen[n..].iter().any(|e| matches!(e, Event::MonitorLevel { .. })));
+    // `None` stops it; a monitor running at shutdown is closed too
+    h.send(&Command::Monitor { source: files(Some(d.path().join("loud.wav")), None) });
+    h.until(5, |e| matches!(e, Event::Monitoring { mic: Some(_), .. }));
+    h.send(&Command::Monitor { source: None });
+    h.until(5, |e| matches!(e, Event::Monitoring { mic: None, system: None }));
+    h.send(&Command::Monitor { source: files(Some(d.path().join("loud.wav")), None) });
+    h.until(5, |e| matches!(e, Event::Monitoring { mic: Some(_), .. }));
+    h.close();
+}
+
+#[test]
 fn two_tracks_become_tu_and_otros_lines_with_times_audio_and_a_journal() {
     let d = tempfile::tempdir().unwrap();
     let model = fake_model(d.path());
@@ -108,7 +146,7 @@ fn two_tracks_become_tu_and_otros_lines_with_times_audio_and_a_journal() {
     let sess = d.path().join("s1");
     let mut h = Harness::new();
     h.send(&Command::Hello);
-    assert!(matches!(h.until(5, |e| matches!(e, Event::Hello { .. })), Event::Hello { protocol: 1, .. }));
+    assert!(matches!(h.until(5, |e| matches!(e, Event::Hello { .. })), Event::Hello { protocol: crate::proto::PROTOCOL, .. }));
     h.send(&start(&sess, Some(mic), Some(sys), 0.0, &model));
     let fin = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. }));
     let Event::Finished { lines, audio, duration_ms, model } = fin else { panic!("{fin:?}") };

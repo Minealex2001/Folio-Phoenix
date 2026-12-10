@@ -192,6 +192,9 @@ pub struct WorkerEngine {
     held: Vec<Event>,
     /// The last device lost was the microphone (for the "it records again" card).
     lost_mic: bool,
+    /// What the levels monitor was last asked to open (`None`: closed).
+    monitor: Option<Source>,
+    monitor_levels: Option<(f32, f32)>,
 }
 
 impl WorkerEngine {
@@ -210,6 +213,8 @@ impl WorkerEngine {
             status_asked: None,
             held: Vec::new(),
             lost_mic: true,
+            monitor: None,
+            monitor_levels: None,
         }
     }
 
@@ -268,6 +273,8 @@ impl WorkerEngine {
         }
         if ended {
             self.proc = None;
+            // a dead worker measures nothing; it is not reopened until the sheet asks for other devices
+            self.monitor_levels = None;
             self.crashed();
         }
     }
@@ -361,6 +368,18 @@ impl WorkerEngine {
                 }
             }
             Event::Log { message } => eprintln!("[folio] meeting worker: {message}"),
+            Event::Monitoring { mic, system } => {
+                if mic.is_none() && system.is_none() {
+                    eprintln!("[folio] meeting monitor: devices closed");
+                } else {
+                    eprintln!("[folio] meeting monitor: open ({} / {})", mic.unwrap_or_else(|| "-".into()), system.unwrap_or_else(|| "-".into()));
+                }
+            }
+            Event::MonitorLevel { mic, system } => {
+                if self.monitor.is_some() {
+                    self.monitor_levels = Some((mic, system));
+                }
+            }
         }
     }
 
@@ -480,6 +499,31 @@ impl MeetingEngine for WorkerEngine {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
+
+    fn set_monitor(&mut self, on: Option<(bool, bool)>) {
+        let want = monitor_source(on.filter(|_| self.session.is_none()), &self.choice);
+        if want == self.monitor {
+            return;
+        }
+        // no worker is started just to say "off"
+        if want.is_some() || self.proc.is_some() {
+            self.send(&Cmd::Monitor { source: want.clone() });
+        }
+        self.monitor = want;
+        self.monitor_levels = None;
+    }
+
+    fn monitor_levels(&mut self) -> Option<(f32, f32)> {
+        self.pump();
+        self.monitor.as_ref().and(self.monitor_levels)
+    }
+}
+
+/// The devices the monitor opens: those switched on, as chosen in Settings (`""` = the system
+/// default). `None` when nothing is on.
+fn monitor_source(on: Option<(bool, bool)>, choice: &EngineChoice) -> Option<Source> {
+    let (mic, system) = on.filter(|(m, s)| *m || *s)?;
+    Some(Source::Devices { mic: mic.then(|| choice.mic.clone()), system: system.then(|| choice.system.clone()) })
 }
 
 /// The engine's state as the sheet and Settings show it, from what the worker last said and the
@@ -536,6 +580,9 @@ impl WorkerEngine {
         }
         let (m, model) = self.model_args()?;
         let gpu = self.uses_gpu();
+        // the worker closes the monitor itself before it opens the devices for the session
+        self.monitor = None;
+        self.monitor_levels = None;
         let id = format!("{}-{}", chrono_stamp(), &crate::ids::uuid_v4()[..8]);
         let dir = self.sessions.join(&id);
         let dev = |on: bool, want: &str| on.then(|| want.to_string());
@@ -760,6 +807,15 @@ mod tests {
         e.release();
         assert!(!dir.exists(), "the plaintext copy is deleted once stored");
         assert!(e.recoverable().is_empty());
+    }
+
+    #[test]
+    fn the_monitor_opens_only_the_sources_switched_on_with_the_chosen_devices() {
+        let c = EngineChoice { mic: "Yeti".into(), ..Default::default() };
+        assert_eq!(monitor_source(Some((true, false)), &c), Some(Source::Devices { mic: Some("Yeti".into()), system: None }));
+        assert_eq!(monitor_source(Some((false, true)), &c), Some(Source::Devices { mic: None, system: Some(String::new()) }));
+        assert_eq!(monitor_source(Some((false, false)), &c), None);
+        assert_eq!(monitor_source(None, &c), None);
     }
 
     #[test]

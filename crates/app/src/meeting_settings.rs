@@ -19,6 +19,26 @@ pub const MODELS: [(&str, u32, &str); 5] = [
     ("Whisper Large v3 Turbo", 834, "Máxima calidad"),
 ];
 
+/// The model the recording in progress (or being processed) uses: it cannot be deleted meanwhile.
+static RECORDING_MODEL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// The model whose "Borrar" is waiting for a confirmation (its id).
+static CONFIRM_DELETE: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Tell Settings which model a recording is using now (`None` when nothing records).
+pub fn set_recording_model(name: Option<String>) {
+    *RECORDING_MODEL.lock().unwrap() = name;
+}
+
+/// How a model reads in the list: "en uso" only once it is on disk; a model chosen but not downloaded
+/// is "elegido" and waiting for its download.
+pub fn model_label(name: &str, chosen: &str, on_disk: bool) -> &'static str {
+    match (name == chosen, on_disk) {
+        (true, true) => " · en uso",
+        (true, false) => " · elegido",
+        _ => "",
+    }
+}
+
 const LANGS: [(&str, &str); 3] = [("auto", "Automático"), ("es", "Español"), ("en", "English")];
 
 /// A callback that edits the saved preferences and repaints.
@@ -90,33 +110,59 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     if installed && !crate::engine::fake_enabled() {
         // the real models: size, state, download / pause / delete, and the one in use
         let in_use = status.model.as_ref().map(|m| m.name.clone()).unwrap_or_default();
+        let recording = RECORDING_MODEL.lock().unwrap().clone();
+        let confirming = *CONFIRM_DELETE.lock().unwrap();
         for spec in folio_meeting::models::CATALOG.iter() {
             let st = crate::meeting_models::state(spec);
-            let used = spec.name == in_use;
+            let ready = st == crate::meeting_models::ModelState::Ready;
+            // chosen (by hand or automatically) is not the same as in use: that needs the file on disk
+            let chosen = spec.name == in_use;
             let mut ctl = div().flex().items_center().gap(t.space_2);
-            if st == crate::meeting_models::ModelState::Ready {
-                if used {
+            if ready {
+                if chosen {
                     ctl = ctl.child(Chip::new("En uso"));
                 } else if !p.auto_model {
                     let id = spec.id;
                     ctl = ctl.child(Button::new(SharedString::from(format!("mt-use-{id}")), "Usar").outline().sm().on_click(edit_click(cx, move |p| p.model = id.to_string())));
                 }
                 let me = cx.entity();
-                ctl = ctl.child(Button::new(SharedString::from(format!("mt-del-{}", spec.id)), "Borrar").ghost().sm().icon(IconName::Trash2).on_click(move |_, _, app| {
-                    if let Err(e) = crate::meeting_models::delete(spec) {
-                        eprintln!("[folio] could not delete the model: {e}");
-                    }
-                    me.update(app, |_, cx| cx.notify());
-                }));
+                if recording.as_deref() == Some(spec.name) {
+                    ctl = ctl
+                        .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Grabando con él"))
+                        .child(Button::new(SharedString::from(format!("mt-del-{}", spec.id)), "Borrar").ghost().sm().icon(IconName::Trash2).disabled(true));
+                } else if confirming == Some(spec.id) {
+                    let (me2, id) = (me.clone(), spec.id);
+                    ctl = ctl
+                        .child(div().text_size(t.text_xs).text_color(t.danger_text).child(SharedString::from(format!("¿Borrar {}?", crate::meeting_models::size_label(spec.bytes)))))
+                        .child(Button::new(SharedString::from(format!("mt-delno-{id}")), "Cancelar").ghost().sm().on_click(move |_, _, app| {
+                            *CONFIRM_DELETE.lock().unwrap() = None;
+                            me2.update(app, |_, cx| cx.notify());
+                        }))
+                        .child(Button::new(SharedString::from(format!("mt-delyes-{id}")), "Borrar").danger().sm().icon(IconName::Trash2).on_click(move |_, _, app| {
+                            *CONFIRM_DELETE.lock().unwrap() = None;
+                            if RECORDING_MODEL.lock().unwrap().as_deref() != Some(spec.name)
+                                && let Err(e) = crate::meeting_models::delete(spec)
+                            {
+                                eprintln!("[folio] could not delete the model: {e}");
+                            }
+                            me.update(app, |_, cx| cx.notify());
+                        }));
+                } else {
+                    let id = spec.id;
+                    ctl = ctl.child(Button::new(SharedString::from(format!("mt-del-{id}")), "Borrar").ghost().sm().icon(IconName::Trash2).on_click(move |_, _, app| {
+                        *CONFIRM_DELETE.lock().unwrap() = Some(id);
+                        me.update(app, |_, cx| cx.notify());
+                    }));
+                }
             } else {
-                if !p.auto_model && !used {
+                if !chosen && !p.auto_model {
                     let id = spec.id;
                     ctl = ctl.child(Button::new(SharedString::from(format!("mt-use-{id}")), "Elegir").ghost().sm().on_click(edit_click(cx, move |p| p.model = id.to_string())));
                 }
                 ctl = ctl.child(div().w(gpui::px(300.)).child(crate::meetings_glue::model_download_row(t, spec, cx)));
             }
-            let title = format!("{}{}", spec.name, if used { " · en uso" } else { "" });
-            models = models.row(SettingsRow::new(SharedString::from(title)).description(SharedString::from(format!("{} · {}", spec.label, crate::meeting_models::size_label(spec.bytes)))).control(ctl));
+            let title = format!("{}{}", spec.name, model_label(spec.name, &in_use, ready));
+            models = models.row(SettingsRow::new(SharedString::from(title)).description(SharedString::from(format!("{} · {}{}", spec.label, crate::meeting_models::size_label(spec.bytes), if chosen && !ready { " · pendiente de descarga" } else { "" }))).control(ctl));
         }
         if crate::meeting_models::downloading() {
             // repaint the progress while a download runs
@@ -222,4 +268,14 @@ pub fn current_status(cx: &gpui::App) -> EngineStatus {
     }
     crate::engine_worker::probe_status(exe);
     crate::engine_worker::build_status(&meeting_prefs::choice(cx))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_model_is_in_use_only_when_it_is_on_disk() {
+        assert_eq!(super::model_label("A", "A", true), " · en uso");
+        assert_eq!(super::model_label("A", "A", false), " · elegido");
+        assert_eq!(super::model_label("A", "B", true), "");
+    }
 }

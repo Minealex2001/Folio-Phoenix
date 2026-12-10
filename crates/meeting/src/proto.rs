@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Bumped when a command or event changes shape.
-pub const PROTOCOL: u32 = 1;
+/// 2: `monitor` / `monitor_level` / `monitoring` (levels before recording). An older worker answers
+/// `monitor` with a `log` line and nothing else: the levels just stay at rest.
+pub const PROTOCOL: u32 = 2;
 
 /// Which track a line or a level comes from. The microphone is "Tú", the system output "Otros".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -99,6 +101,10 @@ pub enum Command {
     Stop,
     /// Finish a session from its journal (after a crash): transcribe what is missing, then `finished`.
     Recover(RecoverArgs),
+    /// Levels only, before recording (the "Nueva reunión" sheet): open these devices and send
+    /// `monitor_level` ~10 times a second; every buffer is dropped once measured. `None` closes them.
+    /// Sending it again re-targets; `start` closes it first.
+    Monitor { source: Option<Source> },
     Ping,
     Shutdown,
 }
@@ -187,6 +193,10 @@ pub enum Event {
     Failed { kind: ProblemKind, message: String },
     Pong,
     Log { message: String },
+    /// The monitor's devices: opened (their names) or, with both `None`, closed and released.
+    Monitoring { mic: Option<String>, system: Option<String> },
+    /// ~10 per second while monitoring. Levels 0..=1 on the same scale as `level`.
+    MonitorLevel { mic: f32, system: f32 },
 }
 
 impl Event {
@@ -226,5 +236,18 @@ mod tests {
             Command::Start(a) => assert!(a.live && !a.resume && a.language.is_none()),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn monitor_round_trips() {
+        for c in [Command::Monitor { source: Some(Source::Devices { mic: Some(String::new()), system: None }) }, Command::Monitor { source: None }] {
+            let s = serde_json::to_string(&c).unwrap();
+            assert!(s.contains(r#""cmd":"monitor""#), "{s}");
+            assert_eq!(serde_json::from_str::<Command>(&s).unwrap(), c);
+        }
+        for e in [Event::MonitorLevel { mic: 0.5, system: 0.0 }, Event::Monitoring { mic: Some("Yeti".into()), system: None }] {
+            assert_eq!(serde_json::from_str::<Event>(&e.to_line()).unwrap(), e);
+        }
+        assert!(Event::MonitorLevel { mic: 0.5, system: 0.0 }.to_line().contains(r#""ev":"monitor_level""#));
     }
 }

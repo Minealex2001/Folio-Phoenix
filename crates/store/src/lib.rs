@@ -26,7 +26,7 @@ pub use crypto::{
     CryptoError, Dek, KdfParams, LockoutPolicy, LockoutState, LockoutStore, NotebookKind, RecoveryKey, SlotInfo, SlotKind,
 };
 pub use encrypted::{InjectedFailure, recover_conversion};
-pub use meetings::MeetingRow;
+pub use meetings::{MeetingRow, PickPage};
 pub use search::{SearchHit, fts_query};
 pub use store::{BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
 pub use history::{

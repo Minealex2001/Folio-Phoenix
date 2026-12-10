@@ -175,6 +175,15 @@ pub trait MeetingEngine {
     }
     /// The finished recording's audio is stored in the notebook: drop the engine's own copy.
     fn release(&mut self) {}
+    /// Levels only, before recording (the pre-flight sheet): `Some((mic, system))` opens (or re-targets)
+    /// the devices of the current [`EngineChoice`] that are switched on; `None` closes them. Nothing is
+    /// recorded, kept or transcribed. Cheap to call again with the same value.
+    fn set_monitor(&mut self, _on: Option<(bool, bool)>) {}
+    /// The latest (mic, system) levels 0..=1 of the monitor; `None` while not monitoring or before the
+    /// first measurement.
+    fn monitor_levels(&mut self) -> Option<(f32, f32)> {
+        None
+    }
 }
 
 /// The engine of every normal run: nothing is installed.

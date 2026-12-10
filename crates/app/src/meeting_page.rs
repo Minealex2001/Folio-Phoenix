@@ -640,7 +640,11 @@ impl MeetingPage {
             t,
             SharedString::from(id),
             ms,
-            target.map(|i| Box::new(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.focus_segment(i, cx))) as Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>),
+            target.map(|i| Box::new(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                // a minute is a place in the recording: the player goes there too (nothing happens without audio)
+                this.seek(ms, cx);
+                this.focus_segment(i, cx);
+            })) as Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>),
         )
     }
 
@@ -875,7 +879,11 @@ impl MeetingPage {
             Row::Mark(bi) => {
                 let marks = self.bookmarks();
                 let Some(b) = marks.get(*bi) else { return div().into_any_element() };
+                let at = b.at_ms;
                 div()
+                    .id(("mark-row", *bi))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.seek(at, cx)))
                     .w_full()
                     .px(t.space_4)
                     .py(t.space_1_5)
