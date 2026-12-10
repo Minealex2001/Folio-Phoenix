@@ -23,7 +23,8 @@ use gpui::{
 };
 
 use crate::code::{self, Tok, Token};
-use crate::markup::{self, Parsed, Seg};
+use crate::fold::Fold;
+use crate::markup::{self, LinkSpan, Parsed, Seg};
 use crate::text;
 use crate::theme::Theme;
 
@@ -148,6 +149,8 @@ pub enum EditorEvent {
     SelectBlocks { up: bool },
     /// Ctrl+V with the blocks copied inside Folio on the clipboard.
     PasteBlocks,
+    /// Ctrl+click on a folded link or page mention: its address, as written (cleaned).
+    OpenLink { url: String },
 }
 
 /// Keys the editor hands to the page while a menu is open instead of acting on them.
@@ -177,19 +180,36 @@ struct PendingCursor {
     bottom: bool,
 }
 
-/// Shaped text of the last paint, used for hit-testing and IME bounds.
+/// Shaped text of the last paint, used for hit-testing and IME bounds. What is shaped is the
+/// *display* text (the source without the folded parts of links, see `fold`): `lines`, `starts`
+/// and the offsets inside them are display offsets; every method taking or returning a byte
+/// offset speaks source offsets and maps through `fold`.
 struct TextLayout {
     lines: Vec<WrappedLine>,
-    /// Byte offset where each hard line starts.
+    /// Display offset where each hard line starts.
     starts: Vec<usize>,
     /// Y offset of each hard line relative to the element's top.
     tops: Vec<Pixels>,
     line_height: Pixels,
     bounds: Bounds<Pixels>,
+    /// Length of the source text.
     text_len: usize,
+    fold: Fold,
 }
 
 impl TextLayout {
+    fn empty(line_height: Pixels, bounds: Bounds<Pixels>) -> Self {
+        TextLayout {
+            lines: Vec::new(),
+            starts: Vec::new(),
+            tops: Vec::new(),
+            line_height,
+            bounds,
+            text_len: 0,
+            fold: Fold::default(),
+        }
+    }
+
     fn hard_line_for_index(&self, index: usize) -> usize {
         match self.starts.binary_search(&index) {
             Ok(k) => k,
@@ -204,11 +224,12 @@ impl TextLayout {
         }
     }
 
-    /// Position of `index`, relative to the element origin.
+    /// Position of the source offset `index`, relative to the element origin.
     fn position_for_index(&self, index: usize) -> Point<Pixels> {
         if self.lines.is_empty() {
             return point(Pixels::ZERO, Pixels::ZERO);
         }
+        let index = self.fold.src_to_disp(index);
         let k = self.hard_line_for_index(index);
         let local = index.saturating_sub(self.starts[k]);
         let p = self.lines[k]
@@ -217,27 +238,50 @@ impl TextLayout {
         point(p.x, p.y + self.tops[k])
     }
 
-    /// Closest byte index for a point relative to the element origin.
+    /// Closest source byte index for a point relative to the element origin. Next to a folded
+    /// link this is one of its outer edges; inside its label, the spot in the label.
     fn index_for_point(&self, p: Point<Pixels>) -> usize {
-        if p.y < Pixels::ZERO || self.lines.is_empty() {
-            return 0;
-        }
+        self.fold.disp_to_src(self.disp_index_for_point(p))
+    }
+
+    /// The hard line under `p` and `p.y` relative to its top.
+    fn line_at(&self, p: Point<Pixels>) -> (usize, Pixels) {
         let mut k = 0;
         for (i, top) in self.tops.iter().enumerate() {
             if p.y >= *top {
                 k = i;
             }
         }
-        let line = &self.lines[k];
-        let line_h = line.size(self.line_height).height;
-        if p.y >= self.tops[k] + line_h && k + 1 == self.lines.len() {
-            return self.text_len;
+        let line_h = self.lines[k].size(self.line_height).height;
+        (k, (p.y - self.tops[k]).min(line_h - px(1.)))
+    }
+
+    fn disp_index_for_point(&self, p: Point<Pixels>) -> usize {
+        let disp_len = self.fold.display_len(self.text_len);
+        if p.y < Pixels::ZERO || self.lines.is_empty() {
+            return 0;
         }
-        let local_y = (p.y - self.tops[k]).min(line_h - px(1.));
-        let local = match line.closest_index_for_position(point(p.x, local_y), self.line_height) {
+        let (k, local_y) = self.line_at(p);
+        let line_h = self.lines[k].size(self.line_height).height;
+        if p.y >= self.tops[k] + line_h && k + 1 == self.lines.len() {
+            return disp_len;
+        }
+        let local = match self.lines[k].closest_index_for_position(point(p.x, local_y), self.line_height) {
             Ok(i) | Err(i) => i,
         };
-        (self.starts[k] + local).min(self.text_len)
+        (self.starts[k] + local).min(disp_len)
+    }
+
+    /// The folded link or mention whose label is exactly under `p` (relative to the origin).
+    fn link_at(&self, p: Point<Pixels>) -> Option<&LinkSpan> {
+        if self.fold.is_empty() || p.y < Pixels::ZERO || self.lines.is_empty() {
+            return None;
+        }
+        let (k, local_y) = self.line_at(p);
+        match self.lines[k].index_for_position(point(p.x, local_y), self.line_height) {
+            Ok(i) => self.fold.label_at(self.starts[k] + i),
+            Err(_) => None,
+        }
     }
 }
 
@@ -337,6 +381,29 @@ impl TextEditor {
         let layout = self.layout.as_ref()?;
         let at = layout.position_for_index(self.cursor_offset());
         Some(Bounds::new(layout.bounds.origin + at, size(px(1.), layout.line_height)))
+    }
+
+    /// Which links are folded for the current selection: all but those with the caret, a selection
+    /// end or the composition strictly inside. Block text only (not titles, not code).
+    fn fold(&self) -> Fold {
+        if !self.smart_paste || self.code.is_some() || self.parsed.links.is_empty() {
+            return Fold::default();
+        }
+        let mut anchors = vec![self.selected_range.start, self.selected_range.end];
+        if let Some(m) = &self.marked_range {
+            anchors.extend([m.start, m.end]);
+        }
+        Fold::new(&self.parsed.links, &anchors)
+    }
+
+    fn display(&self) -> Display {
+        let fold = self.fold();
+        Display {
+            text: fold.display_text(&self.content).into_owned(),
+            segs: fold.display_segs(&self.parsed.segs),
+            marked: self.marked_range.as_ref().map(|r| fold.map_range(r)),
+            fold,
+        }
     }
 
     pub fn selection(&self) -> Range<usize> {
@@ -475,7 +542,12 @@ impl TextEditor {
                 cx.emit(EditorEvent::Nav(Nav::Left));
                 return;
             }
-            self.move_to(text::prev_grapheme(&self.content, c), window, cx);
+            // Just after a folded link: enter it at the end of its label (it unfolds).
+            let to = match self.fold().ending_at(c) {
+                Some(l) => l.close.start,
+                None => text::prev_grapheme(&self.content, c),
+            };
+            self.move_to(to, window, cx);
         } else {
             self.move_to(self.selected_range.start, window, cx);
         }
@@ -489,7 +561,12 @@ impl TextEditor {
                 cx.emit(EditorEvent::Nav(Nav::Right));
                 return;
             }
-            self.move_to(text::next_grapheme(&self.content, c), window, cx);
+            // Just before a folded link: enter it at the start of its label (it unfolds).
+            let to = match self.fold().starting_at(c) {
+                Some(l) => l.open.end,
+                None => text::next_grapheme(&self.content, c),
+            };
+            self.move_to(to, window, cx);
         } else {
             self.move_to(self.selected_range.end, window, cx);
         }
@@ -525,12 +602,23 @@ impl TextEditor {
     }
 
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(text::prev_grapheme(&self.content, self.cursor_offset()), window, cx);
+        // A folded link is one unit: its whole source is selected, it stays folded.
+        let head = self.cursor_offset();
+        let to = match self.fold().ending_at(head) {
+            Some(l) => l.full.start,
+            None => text::prev_grapheme(&self.content, head),
+        };
+        self.select_to(to, window, cx);
         self.moved(cx);
     }
 
     fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(text::next_grapheme(&self.content, self.cursor_offset()), window, cx);
+        let head = self.cursor_offset();
+        let to = match self.fold().starting_at(head) {
+            Some(l) => l.full.end,
+            None => text::next_grapheme(&self.content, head),
+        };
+        self.select_to(to, window, cx);
         self.moved(cx);
     }
 
@@ -556,18 +644,26 @@ impl TextEditor {
         self.moved(cx);
     }
 
+    /// Where Ctrl+Left / Ctrl+Right go: a folded link counts as one word, so the caret never
+    /// stops inside its hidden source.
+    fn word_target(&self, left: bool) -> usize {
+        let c = self.cursor_offset();
+        let to = if left { text::word_left(&self.content, c) } else { text::word_right(&self.content, c) };
+        self.fold().snap_out(to, if left { -1 } else { 1 })
+    }
+
     fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(text::word_left(&self.content, self.cursor_offset()), window, cx);
+        self.move_to(self.word_target(true), window, cx);
         self.moved(cx);
     }
 
     fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(text::word_right(&self.content, self.cursor_offset()), window, cx);
+        self.move_to(self.word_target(false), window, cx);
         self.moved(cx);
     }
 
     fn select_word_left(&mut self, _: &SelectWordLeft, window: &mut Window, cx: &mut Context<Self>) {
-        self.select_to(text::word_left(&self.content, self.cursor_offset()), window, cx);
+        self.select_to(self.word_target(true), window, cx);
         self.moved(cx);
     }
 
@@ -577,7 +673,7 @@ impl TextEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_to(text::word_right(&self.content, self.cursor_offset()), window, cx);
+        self.select_to(self.word_target(false), window, cx);
         self.moved(cx);
     }
 
@@ -609,9 +705,23 @@ impl TextEditor {
                 cx.emit(EditorEvent::BackspaceAtStart);
                 return;
             }
+            // Just after a folded link: the first Backspace selects the whole link (still folded,
+            // highlighted); the next one deletes it. Nothing hidden is deleted by surprise.
+            if let Some(l) = self.fold().ending_at(c) {
+                self.select_range(l.full.clone(), window, cx);
+                self.moved(cx);
+                return;
+            }
             self.select_to(text::prev_grapheme(&self.content, c), window, cx);
         }
         self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn select_range(&mut self, r: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected_range = r;
+        self.selection_reversed = false;
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
@@ -619,6 +729,11 @@ impl TextEditor {
             let c = self.cursor_offset();
             if c >= self.content.len() {
                 cx.emit(EditorEvent::DeleteAtEnd);
+                return;
+            }
+            if let Some(l) = self.fold().starting_at(c) {
+                self.select_range(l.full.clone(), window, cx);
+                self.moved(cx);
                 return;
             }
             self.select_to(text::next_grapheme(&self.content, c), window, cx);
@@ -801,6 +916,16 @@ impl TextEditor {
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        // Ctrl+click on a folded link or mention opens it instead of placing the caret.
+        if ev.click_count <= 1
+            && (ev.modifiers.control || ev.modifiers.platform)
+            && let Some(l) = self.valid_layout().and_then(|l| l.link_at(ev.position - l.bounds.origin))
+            && let Some(raw) = self.content.get(l.url.clone())
+        {
+            let url = markup::link_target(raw);
+            cx.emit(EditorEvent::OpenLink { url });
+            return;
+        }
         let ix = self.index_for_mouse(ev.position);
         match ev.click_count {
             0 | 1 => {
@@ -1089,6 +1214,15 @@ impl Render for TextEditor {
     }
 }
 
+/// What is shaped for the editor's current state: the display text (links folded), its
+/// segments and composition range in display offsets, and the fold that produced them.
+struct Display {
+    fold: Fold,
+    text: String,
+    segs: Vec<Seg>,
+    marked: Option<Range<usize>>,
+}
+
 /// Everything needed to turn the preview segments into `TextRun`s.
 #[derive(Clone)]
 struct RunStyle {
@@ -1155,7 +1289,11 @@ impl RunStyle {
                     font.family = self.mono.clone();
                     background_color = Some(self.code_bg);
                 }
-                if seg.link {
+                if seg.chip {
+                    // A folded page mention: a tinted chip, no underline.
+                    color = self.link;
+                    background_color = Some(self.code_bg);
+                } else if seg.link {
                     color = self.link;
                     underline = Some(UnderlineStyle {
                         thickness: px(1.),
@@ -1344,11 +1482,9 @@ impl Element for EditorElement {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         let editor = self.editor.read(cx);
-        let text = editor.content.clone();
-        let segs = editor.parsed.segs.clone();
+        let Display { text, segs, marked, .. } = editor.display();
         let code = editor.code.as_ref().map(|c| (c.wrap, c.tokens.clone()));
         let no_wrap = code.as_ref().is_some_and(|c| !c.0);
-        let marked = editor.marked_range.clone();
         let style = RunStyle::new(window, cx.global::<Theme>());
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
@@ -1394,42 +1530,45 @@ impl Element for EditorElement {
     ) -> Prepaint {
         let editor = self.editor.read(cx);
         let theme = cx.global::<Theme>();
-        let text = editor.content.clone();
-        let segs = editor.parsed.segs.clone();
+        let mut display = editor.display();
         let code = editor.code.as_ref().map(|c| (c.wrap, c.tokens.clone()));
         let h_scroll = editor.code.as_ref().filter(|c| !c.wrap).and_then(|c| c.scroll.clone());
         let no_wrap = code.as_ref().is_some_and(|c| !c.0);
-        let marked = editor.marked_range.clone();
         let pending = editor.pending;
+        let src_len = editor.content.len();
         let style = RunStyle::new(window, theme);
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
 
-        let runs_for = |r: Range<usize>| match &code {
-            Some((_, tokens)) => code_line_runs(tokens, r, marked.as_ref(), &style),
-            None => line_runs(&segs, r, marked.as_ref(), &style),
+        let build = |window: &Window, d: &Display| {
+            let runs_for = |r: Range<usize>| match &code {
+                Some((_, tokens)) => code_line_runs(tokens, r, d.marked.as_ref(), &style),
+                None => line_runs(&d.segs, r, d.marked.as_ref(), &style),
+            };
+            let (lines, starts) = shape_lines(
+                &d.text,
+                window,
+                font_size,
+                &runs_for,
+                if no_wrap { None } else { Some(bounds.size.width) },
+            );
+            let mut tops = Vec::with_capacity(lines.len());
+            let mut y = Pixels::ZERO;
+            for l in &lines {
+                tops.push(y);
+                y += l.size(line_height).height;
+            }
+            TextLayout {
+                lines,
+                starts,
+                tops,
+                line_height,
+                bounds,
+                text_len: src_len,
+                fold: d.fold.clone(),
+            }
         };
-        let (lines, starts) = shape_lines(
-            &text,
-            window,
-            font_size,
-            &runs_for,
-            if no_wrap { None } else { Some(bounds.size.width) },
-        );
-        let mut tops = Vec::with_capacity(lines.len());
-        let mut y = Pixels::ZERO;
-        for l in &lines {
-            tops.push(y);
-            y += l.size(line_height).height;
-        }
-        let layout = TextLayout {
-            lines,
-            starts,
-            tops,
-            line_height,
-            bounds,
-            text_len: text.len(),
-        };
+        let mut layout = build(window, &display);
 
         // A caret placement requested while this block was not laid out yet
         // (Up/Down from a neighbouring block) resolves now.
@@ -1440,7 +1579,7 @@ impl Element for EditorElement {
                 line_height * 0.5
             };
             let ix = text::snap_nearest(
-                &text,
+                &self.editor.read(cx).content,
                 layout.index_for_point(point(p.x - bounds.origin.x, y)),
             );
             self.editor.update(cx, |e, _| {
@@ -1448,6 +1587,13 @@ impl Element for EditorElement {
                 e.selected_range = ix..ix;
                 e.selection_reversed = false;
             });
+            // The caret may have landed inside a link: that unfolds it, so shape again.
+            let now = self.editor.read(cx).display();
+            if now.fold != display.fold {
+                display = now;
+                layout = build(window, &display);
+                self.editor.update(cx, |_, cx| cx.notify());
+            }
         }
         let editor = self.editor.read(cx);
         let selected = editor.selected_range.clone();
@@ -1589,14 +1735,7 @@ impl Element for EditorElement {
         }
         let layout = std::mem::replace(
             &mut prepaint.layout,
-            TextLayout {
-                lines: Vec::new(),
-                starts: Vec::new(),
-                tops: Vec::new(),
-                line_height: lh,
-                bounds,
-                text_len: 0,
-            },
+            TextLayout::empty(lh, bounds),
         );
         self.editor.update(cx, |e, _| e.layout = Some(layout));
     }
@@ -1678,6 +1817,30 @@ mod tests {
         let runs = code_line_runs(&tokens, 0..15, Some(&marked), &style());
         assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), 15);
         assert_eq!(runs.iter().filter(|r| r.underline.is_some()).map(|r| r.len).sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn folded_link_and_mention_labels_are_styled_like_the_read_only_text() {
+        let src = "a [x](u) [@P](folio://open/i) **b**";
+        let parsed = markup::parse(src);
+        let fold = Fold::new(&parsed.links, &[0]);
+        let text = fold.display_text(src).into_owned();
+        assert_eq!(text, "a x @P **b**");
+        let segs = fold.display_segs(&parsed.segs);
+        let runs = line_runs(&segs, 0..text.len(), None, &style());
+        assert_eq!(runs.iter().map(|r| r.len).sum::<usize>(), text.len());
+        let at = |t: &str| {
+            let mut pos = 0;
+            let ix = text.find(t).unwrap();
+            runs.iter().find(|r| { let hit = pos <= ix && ix < pos + r.len; pos += r.len; hit }).unwrap()
+        };
+        // Link: link colour and underline. Mention: chip tint, no underline. Bold markers stay dimmed.
+        assert_eq!(at("x").color, gpui::red());
+        assert!(at("x").underline.is_some());
+        assert_eq!(at("@P").color, gpui::red());
+        assert!(at("@P").underline.is_none());
+        assert_eq!(at("@P").background_color, Some(gpui::blue()));
+        assert_eq!(at("**b").color, gpui::white());
     }
 
     #[test]

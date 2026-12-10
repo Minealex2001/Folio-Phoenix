@@ -26,6 +26,24 @@ pub struct Seg {
     pub link: bool,
     /// A Markdown marker (`**`, `` ` ``, `](url)`, ...): shown dimmed.
     pub marker: bool,
+    /// The label of a page mention drawn folded (set by `fold::Fold`, never by `parse`).
+    pub chip: bool,
+}
+
+/// A link `[text](url)` or page mention `[@Title](folio://open/id)` of the source, with the two
+/// marker ranges that fold away (the editor draws just the label while the caret is elsewhere).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkSpan {
+    /// The whole link, `[` to `)`.
+    pub full: Range<usize>,
+    /// `[` (or `[](` for an empty label, whose address is then the label).
+    pub open: Range<usize>,
+    /// `](url)` (or `)`).
+    pub close: Range<usize>,
+    /// The address as written.
+    pub url: Range<usize>,
+    /// The address is `folio://open/<id>`.
+    pub mention: bool,
 }
 
 /// A paired construct (emphasis, strike, underline, code) with its markers.
@@ -40,6 +58,8 @@ pub struct Parsed {
     /// Contiguous, in order, covering the whole source.
     pub segs: Vec<Seg>,
     pub constructs: Vec<Construct>,
+    /// Links and mentions with an address, in source order, none spanning a line break.
+    pub links: Vec<LinkSpan>,
 }
 
 struct Parser<'a> {
@@ -48,6 +68,7 @@ struct Parser<'a> {
     offs: Vec<usize>,
     segs: Vec<Seg>,
     constructs: Vec<Construct>,
+    links: Vec<LinkSpan>,
     _text: &'a str,
 }
 
@@ -66,6 +87,7 @@ pub fn parse(text: &str) -> Parsed {
         offs,
         segs: Vec::new(),
         constructs: Vec::new(),
+        links: Vec::new(),
         _text: text,
     };
     p.range(0, n, Marks::default(), false, 0);
@@ -86,6 +108,7 @@ pub fn parse(text: &str) -> Parsed {
     Parsed {
         segs,
         constructs: p.constructs,
+        links: p.links,
     }
 }
 
@@ -297,6 +320,7 @@ impl Parser<'_> {
                 marks,
                 link,
                 marker,
+                chip: false,
             });
         }
     }
@@ -427,7 +451,18 @@ impl Parser<'_> {
                 '[' if !link => {
                     if let Some((le, us, ue, after)) = find_link(&self.chars, i, end) {
                         self.emit(lit, i, marks, link, false);
-                        let has_target = !clean_url(&self.chars[us..ue]).is_empty();
+                        let target = clean_url(&self.chars[us..ue]);
+                        let has_target = !target.is_empty();
+                        if has_target && !self.chars[i..after].contains(&'\n') {
+                            let (open_end, close_start) = if le == i + 1 { (us, ue) } else { (i + 1, le) };
+                            self.links.push(LinkSpan {
+                                full: self.offs[i]..self.offs[after],
+                                open: self.offs[i]..self.offs[open_end],
+                                close: self.offs[close_start]..self.offs[after],
+                                url: self.offs[us]..self.offs[ue],
+                                mention: crate::mention::page_id_of(&target).is_some(),
+                            });
+                        }
                         if le == i + 1 {
                             // `[](url)`: the url itself is the visible label.
                             self.emit(i, us, marks, false, true);
@@ -449,6 +484,11 @@ impl Parser<'_> {
         }
         self.emit(lit, end, marks, link, false);
     }
+}
+
+/// The address of a link as the stored text writes it (`<..>` and titles removed, escapes undone).
+pub fn link_target(raw: &str) -> String {
+    clean_url(&raw.chars().collect::<Vec<_>>())
 }
 
 /// Source offset for a *display* offset (marker-free text), used to turn a

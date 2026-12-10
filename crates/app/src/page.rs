@@ -1273,6 +1273,7 @@ impl PageView {
             EditorEvent::PasteBlocks => {
                 self.paste_blocks(window, cx);
             }
+            EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
             EditorEvent::Enter => self.on_enter(window, cx),
             EditorEvent::BackspaceAtStart => self.on_backspace_at_start(window, cx),
             EditorEvent::DeleteAtEnd => self.on_delete_at_end(window, cx),

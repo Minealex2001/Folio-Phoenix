@@ -45,6 +45,7 @@ mod blocks;
 mod doc;
 mod edit;
 mod editor;
+mod fold;
 mod heights;
 mod history;
 mod history_model;

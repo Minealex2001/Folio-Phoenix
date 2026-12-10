@@ -364,6 +364,7 @@ impl PageView {
             | EditorEvent::PasteUrl { .. }
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::PasteBlocks => {}
+            EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
         }
     }
 
@@ -804,6 +805,16 @@ impl PageView {
     /// A chip was clicked.
     pub(crate) fn open_mention(&mut self, page_id: String, new_tab: bool, cx: &mut Context<Self>) {
         cx.emit(if new_tab { PageEvent::OpenPageInNewTab { page_id } } else { PageEvent::OpenPage { page_id } });
+    }
+
+    /// Ctrl+click on a folded link of the block being edited: a mention opens its page in a new
+    /// tab; a web or mail address opens in the system's handler.
+    pub(crate) fn open_edited_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        if let Some(id) = mention::page_id_of(url) {
+            self.open_mention(id, true, cx);
+        } else if ["http://", "https://", "mailto:"].iter().any(|p| url.to_ascii_lowercase().starts_with(p)) {
+            cx.open_url(url);
+        }
     }
 
     // -- the slash menu ------------------------------------------------------------
