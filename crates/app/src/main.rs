@@ -2,6 +2,17 @@
 //! The user-visible product name lives in `theme::APP_NAME`.
 //!
 mod app;
+mod field;
+mod keys;
+mod lock;
+mod lock_app;
+mod nbmeta;
+mod onboarding;
+mod recovery_pdf;
+mod recovery_ui;
+mod sec_dialogs;
+mod settings_view;
+mod strength;
 mod clock;
 mod home;
 mod overview;

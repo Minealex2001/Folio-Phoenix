@@ -1,0 +1,518 @@
+//! Ajustes: a full-window overlay with a searchable category list on the left and the pane of the
+//! chosen category on the right. Apariencia, Editor, Libreta y seguridad and Acerca de are real;
+//! the other categories of the design exist in the list and say honestly that they are coming
+//! ("Próximamente") instead of showing controls that do nothing.
+//!
+//! Every change is applied at once (no Save button) by emitting `SettingsEvent::Changed`; the app
+//! installs the tokens and writes the preferences file.
+
+use std::time::Duration;
+
+use folio_ui::Appearance;
+use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection, Slider};
+use folio_ui::motion::{Presence, fade_in, replay_id};
+use folio_ui::prelude::*;
+use folio_ui::primitives::{Button, Switch};
+use folio_ui::surfaces::{CalloutTone, EmptyState};
+use folio_ui::tokens;
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task, Window, div, px};
+
+use crate::field::{FieldEvent, TextField};
+use crate::prefs::{Accent, AppearancePref, DEFAULT_AUTO_LOCK_MINUTES, Settings};
+use crate::recovery_pdf::spanish_date;
+use crate::sec_dialogs::DialogKind;
+use folio_ui::TitleFont;
+
+/// What Ajustes needs to know about the open notebook.
+#[derive(Clone, Debug)]
+pub struct NotebookSecurity {
+    pub encrypted: bool,
+    pub recovery_ms: Option<i64>,
+    pub icon: &'static str,
+    pub name: String,
+    pub has_notebook: bool,
+    pub panel_open: bool,
+}
+
+/// What Ajustes asks of the app.
+pub enum SettingsEvent {
+    /// Preferences changed (new value, system appearance to resolve "Sistema" against).
+    Changed(Settings, Appearance),
+    /// "Bloquear ahora".
+    LockNow,
+    /// Open a password dialog.
+    Dialog(DialogKind),
+    /// The "Panel lateral" switch.
+    PanelOpen(bool),
+    /// Ajustes is gone.
+    Closed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Cat {
+    General,
+    Appearance,
+    Editor,
+    Security,
+    Backups,
+    Quill,
+    Meetings,
+    Shortcuts,
+    About,
+}
+
+const CATS: [(Cat, IconName, &str, &str); 9] = [
+    (Cat::General, IconName::SlidersHorizontal, "General", "idioma inicio"),
+    (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
+    (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
+    (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
+    (Cat::Backups, IconName::Cloud, "Copias y sincronización", "copia respaldo nube"),
+    (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
+    (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
+    (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
+    (Cat::About, IconName::Info, "Acerca de", "versión licencia"),
+];
+
+/// Which categories match a search text (label or keywords, accents and case ignored).
+pub fn filter_categories(query: &str) -> Vec<usize> {
+    let q = fold(query);
+    CATS.iter()
+        .enumerate()
+        .filter(|(_, (_, _, label, kw))| q.is_empty() || fold(label).contains(&q) || fold(kw).contains(&q))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn fold(s: &str) -> String {
+    s.to_lowercase().chars().map(|c| match c { 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ñ' => 'n', _ => c }).collect()
+}
+
+/// The overlay.
+pub struct SettingsView {
+    settings: Settings,
+    nb: NotebookSecurity,
+    system: Appearance,
+    cat: Cat,
+    cat_epoch: usize,
+    query: Entity<TextField>,
+    presence: Presence,
+    focus_request: bool,
+    task: Option<Task<()>>,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<SettingsEvent> for SettingsView {}
+
+impl SettingsView {
+    /// Ajustes with the current preferences, opened on "Libreta y seguridad" when it matters most
+    /// is not assumed: it opens on Apariencia, the first real category.
+    pub fn new(settings: Settings, nb: NotebookSecurity, cx: &mut Context<Self>) -> Self {
+        let query = cx.new(|cx| TextField::plain("set-search", "Buscar en Ajustes", cx));
+        let sub = cx.subscribe(&query, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Escape => this.close(cx),
+            FieldEvent::Changed => {
+                let hits = filter_categories(this.query.read(cx).value());
+                if let Some(&first) = hits.first() {
+                    if !hits.iter().any(|&i| CATS[i].0 == this.cat) {
+                        this.select(CATS[first].0, cx);
+                    }
+                }
+                cx.notify();
+            }
+            FieldEvent::Submit => {}
+        });
+        let mut me = Self {
+            settings,
+            nb,
+            system: Appearance::Light,
+            cat: Cat::Appearance,
+            cat_epoch: 0,
+            query,
+            presence: Presence::new(false),
+            focus_request: true,
+            task: None,
+            _subs: vec![sub],
+        };
+        let hold = tokens(cx).motion_base;
+        me.presence.set(true, hold, cx);
+        me
+    }
+
+    /// Show it again (it was already open or leaving).
+    pub fn reopen(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.presence.set(true, hold, cx);
+        self.focus_request = true;
+        cx.notify();
+    }
+
+    /// The open notebook changed (recovery key made, notebook encrypted...).
+    pub fn set_notebook(&mut self, nb: NotebookSecurity, cx: &mut Context<Self>) {
+        self.nb = nb;
+        cx.notify();
+    }
+
+    fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
+        if self.cat != c {
+            self.cat = c;
+            self.cat_epoch += 1;
+            cx.notify();
+        }
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.presence.set(false, hold, cx);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(hold + Duration::from_millis(40)).await;
+            this.update(cx, |_, cx| cx.emit(SettingsEvent::Closed)).ok();
+        }));
+    }
+
+    fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        f(&mut self.settings);
+        cx.emit(SettingsEvent::Changed(self.settings.clone(), self.system));
+        cx.notify();
+    }
+
+    /// A callback for the stateless builders that edits this view.
+    fn bind<T: 'static>(
+        cx: &Context<Self>,
+        f: impl Fn(&mut Self, T, &mut Context<Self>) + 'static,
+    ) -> impl Fn(T, &mut Window, &mut App) + 'static {
+        let me = cx.entity();
+        move |v, _, app| me.update(app, |this, cx| f(this, v, cx))
+    }
+
+    // -- panes ---------------------------------------------------------------------------------
+
+    fn appearance_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.settings;
+        let mode = match s.appearance {
+            AppearancePref::System => 0,
+            AppearancePref::Dark => 1,
+            AppearancePref::Light => 2,
+        };
+        let theme = Segmented::new(
+            "set-theme",
+            vec![("Sistema".into(), Some(IconName::Monitor)), ("Oscuro".into(), Some(IconName::Moon)), ("Claro".into(), Some(IconName::Sun))],
+            mode,
+        )
+        .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+            this.change(|s| s.appearance = [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light][i], cx)
+        }));
+        let mut swatches = div().flex().items_center().gap(t.space_2);
+        for a in Accent::ALL {
+            let on = s.accent == a;
+            let color = a.color(t);
+            swatches = swatches.child(
+                div()
+                    .id(SharedString::from(format!("set-accent-{}", a.label())))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .rounded(t.radius_full)
+                    .border_2()
+                    .border_color(if on { t.text_strong } else { gpui::transparent_black() })
+                    .cursor_pointer()
+                    .child(div().size(px(18.)).rounded(t.radius_full).bg(color))
+                    .on_click(cx.listener(move |this, _, _, cx| this.change(|s| s.accent = a, cx))),
+            );
+        }
+        let font = Segmented::new(
+            "set-font",
+            vec![("Serif".into(), None), ("Sans".into(), None)],
+            if s.title_font == TitleFont::Serif { 0 } else { 1 },
+        )
+        .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+            this.change(|s| s.title_font = if i == 0 { TitleFont::Serif } else { TitleFont::Sans }, cx)
+        }));
+        let motion = Switch::new("set-motion", s.reduce_motion)
+            .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.reduce_motion = v, cx)));
+        SettingsSection::new("Apariencia")
+            .child(
+                SettingsGroup::new()
+                    .row(SettingsRow::new("Tema").description("Sistema sigue el modo claro u oscuro de Windows.").control(theme))
+                    .row(SettingsRow::new("Color de acento").description("Resalta la selección, los enlaces y los botones principales.").control(swatches))
+                    .row(SettingsRow::new("Fuente de los títulos").description("Con serifa se parece a un libro; sin ella, a una app.").control(font))
+                    .row(
+                        SettingsRow::new("Reducir movimiento")
+                            .description("Quita los deslizamientos y las animaciones; los cambios son inmediatos.")
+                            .control(motion),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.nb.panel_open;
+        let sw = Switch::new("set-panel", on).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
+            this.nb.panel_open = v;
+            cx.emit(SettingsEvent::PanelOpen(v));
+            cx.notify();
+        }));
+        SettingsSection::new("Editor")
+            .child(SettingsGroup::new().row(
+                SettingsRow::new("Panel lateral").description("Enlaces, esquema e historial de la página, a la derecha del texto.").control(sw),
+            ))
+            .into_any_element()
+    }
+
+    fn security_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let nb = self.nb.clone();
+        let s = self.settings.clone();
+        if !nb.has_notebook {
+            return EmptyState::new(IconName::ShieldCheck, "No hay una libreta abierta")
+                .description("Abre una libreta para ver su protección.")
+                .into_any_element();
+        }
+        let dialog = |kind: DialogKind| {
+            Self::bind(cx, move |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::Dialog(kind)))
+        };
+        let open = |kind: DialogKind, id: &'static str, label: &'static str, danger: bool| {
+            let f = dialog(kind);
+            let b = Button::new(id, label).on_click(move |_, w, cx| f((), w, cx));
+            if danger { b.danger() } else { b }
+        };
+        let mut col = div().flex().flex_col().gap(t.space_6);
+
+        // Status card.
+        let (tone, icon, title, text) = if nb.encrypted {
+            (CalloutTone::Accent, IconName::ShieldCheck, "Libreta cifrada", "Las páginas y los adjuntos se guardan ilegibles en el disco.")
+        } else {
+            (CalloutTone::Warning, IconName::TriangleAlert, "Libreta sin cifrar", "Su contenido es legible para quien tenga acceso a tu carpeta de datos.")
+        };
+        col = col.child(
+            Callout::new().tone(tone).icon(icon).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(format!("{title}: {}", nb.name)))
+                    .child(div().text_color(t.text_muted).child(text)),
+            ),
+        );
+
+        if !nb.encrypted {
+            col = col.child(
+                SettingsSection::new("Protección").child(
+                    SettingsGroup::new().row(
+                        SettingsRow::new("Cifrar esta libreta")
+                            .description("Elige una contraseña; se cifran la base de datos y los adjuntos. Puede tardar en libretas grandes.")
+                            .control(open(DialogKind::Encrypt, "set-encrypt", "Cifrar…", false).primary()),
+                    ),
+                ),
+            );
+        } else {
+            let minutes = s.auto_lock_minutes;
+            let slider = Slider::new("set-lock-min", 1, 60, minutes.unwrap_or(DEFAULT_AUTO_LOCK_MINUTES))
+                .scale(["1 min", "15", "30", "60 min"])
+                .disabled(minutes.is_none())
+                .on_change(Self::bind(cx, |this: &mut Self, v: u32, cx| this.change(|s| s.auto_lock_minutes = Some(v), cx)));
+            let never = Switch::new("set-lock-never", minutes.is_none()).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
+                this.change(|s| s.auto_lock_minutes = if v { None } else { Some(DEFAULT_AUTO_LOCK_MINUTES) }, cx)
+            }));
+            let min_sw = Switch::new("set-lock-min-sw", s.lock_on_minimize)
+                .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.lock_on_minimize = v, cx)));
+            let lock_now = {
+                let f = Self::bind(cx, |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::LockNow));
+                Button::new("set-lock-now", "Bloquear ahora").icon(IconName::Lock).on_click(move |_, w, cx| f((), w, cx))
+            };
+            col = col.child(
+                SettingsSection::new("Contraseña y bloqueo").child(
+                    SettingsGroup::new()
+                        .row(SettingsRow::new("Cambiar contraseña").description("Es inmediato; no se vuelve a cifrar nada.").control(open(DialogKind::ChangePassword, "set-change", "Cambiar…", false)))
+                        .row(
+                            SettingsRow::new("Bloquear tras inactividad")
+                                .description(match minutes {
+                                    Some(m) => format!("Se bloquea tras {m} min sin usar Folio."),
+                                    None => "No se bloquea por inactividad.".to_string(),
+                                })
+                                .control(never)
+                                .below(div().w_full().pt(t.space_2).child(slider)),
+                        )
+                        .row(SettingsRow::new("Bloquear al minimizar").description("Pide la contraseña al volver a la ventana.").control(min_sw))
+                        .row(SettingsRow::new("Bloquear ahora").description("Atajo Ctrl+L").control(lock_now)),
+                ),
+            );
+            let rec = match nb.recovery_ms {
+                Some(ms) => SettingsRow::new("Clave de recuperación")
+                    .description(format!("Creada el {}. Si generas otra, esta deja de valer.", spanish_date(ms)))
+                    .control(open(DialogKind::NewRecoveryKey, "set-newkey", "Generar una nueva…", false)),
+                None => SettingsRow::new("Clave de recuperación")
+                    .description("No tienes una. Sin ella, olvidar la contraseña significa perder la libreta.")
+                    .control(open(DialogKind::NewRecoveryKey, "set-newkey", "Crear clave…", false).primary()),
+            };
+            col = col.child(SettingsSection::new("Recuperación").child(SettingsGroup::new().row(rec)));
+        }
+
+        let remote = Switch::new("set-remote", s.remote_images)
+            .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.remote_images = v, cx)));
+        col = col.child(
+            SettingsSection::new("Privacidad").child(SettingsGroup::new().row(
+                SettingsRow::new("Cargar imágenes remotas automáticamente")
+                    .description("Apagado por defecto: una imagen de internet puede avisar al sitio de que abriste la página.")
+                    .control(remote),
+            )),
+        );
+
+        if nb.encrypted {
+            col = col.child(
+                SettingsSection::new("Zona de peligro").child(
+                    SettingsGroup::new().danger(true).row(
+                        SettingsRow::new("Quitar contraseña")
+                            .danger(true)
+                            .description("Descifra la libreta en el disco. Cualquiera con acceso a la carpeta podrá leerla.")
+                            .control(open(DialogKind::RemovePassword, "set-remove", "Quitar contraseña…", true)),
+                    ),
+                ),
+            );
+        }
+        col.into_any_element()
+    }
+
+    fn about_pane(&self, t: &folio_ui::Tokens) -> AnyElement {
+        SettingsSection::new("Acerca de")
+            .child(
+                SettingsGroup::new()
+                    .row(SettingsRow::new(crate::theme::APP_NAME).description("Notas locales, rápidas y tuyas."))
+                    .row(SettingsRow::new("Versión").control(div().text_color(t.text_muted).child(env!("CARGO_PKG_VERSION"))))
+                    .row(SettingsRow::new("Tus datos").description("Se guardan en tu equipo. Folio no los envía a ningún servidor.")),
+            )
+            .into_any_element()
+    }
+
+    fn pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        match self.cat {
+            Cat::Appearance => self.appearance_pane(t, cx),
+            Cat::Editor => self.editor_pane(cx),
+            Cat::Security => self.security_pane(t, cx),
+            Cat::About => self.about_pane(t),
+            other => {
+                let (_, icon, label, _) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
+                EmptyState::new(icon, label).description("Próximamente. Todavía no hay nada que ajustar aquí.").into_any_element()
+            }
+        }
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        if !self.presence.mounted() {
+            return div().into_any_element();
+        }
+        self.system = crate::prefs::system_appearance(window.appearance());
+        if self.focus_request {
+            self.focus_request = false;
+            self.query.update(cx, |f, cx| f.focus(window, cx));
+        }
+        let hits = filter_categories(self.query.read(cx).value());
+        let mut list = div().flex().flex_col().gap(t.space_0_5);
+        for &i in &hits {
+            let (c, icon, label, _) = CATS[i];
+            let on = c == self.cat;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("set-cat-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2_5)
+                    .h(t.control_lg)
+                    .px(t.space_2_5)
+                    .rounded(t.radius_md)
+                    .cursor_pointer()
+                    .text_size(t.text_md)
+                    .bg(if on { t.accent_soft } else { gpui::transparent_black() })
+                    .text_color(if on { t.accent_text } else { t.text })
+                    .hover(|s| if on { s } else { s.bg(t.surface_hover) })
+                    .child(Icon::new(icon).size(t.icon_md).color(if on { t.accent_text } else { t.text_muted }))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.select(c, cx))),
+            );
+        }
+        if hits.is_empty() {
+            list = list.child(div().px(t.space_2_5).py(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child("Sin resultados"));
+        }
+        let side = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(280.))
+            .h_full()
+            .p(t.space_4)
+            .gap(t.space_3)
+            .bg(t.bg_chrome)
+            .border_r_1()
+            .border_color(t.border_subtle)
+            .child(div().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Ajustes"))
+            .child(self.query.clone())
+            .child(list);
+
+        let pane = self.pane(&t, cx);
+        let pane = fade_in(div().w_full().child(pane), replay_id("set-pane", self.cat_epoch), &t);
+        let main = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                div().flex().items_center().justify_end().h(px(48.)).px(t.space_4).child(
+                    IconButton::new("set-close", IconName::X).tooltip("Cerrar (Esc)").on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                ),
+            )
+            .child(
+                div()
+                    .id("set-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .justify_center()
+                    .px(t.space_6)
+                    .pb(t.space_8)
+                    .child(div().w_full().max_w(px(680.)).child(pane)),
+            );
+        let root = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .flex_row()
+            .bg(t.bg_content)
+            .font_family(t.sans.clone())
+            .text_size(t.text_md)
+            .text_color(t.text)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    this.close(cx);
+                }
+            }))
+            .child(side)
+            .child(main);
+        if self.presence.is_open() {
+            fade_in(root, replay_id("set-root-in", self.presence.epoch()), &t).into_any_element()
+        } else {
+            root.opacity(0.).into_any_element()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_matches_labels_and_keywords_without_accents() {
+        assert_eq!(filter_categories("").len(), CATS.len());
+        let hits = filter_categories("contrasena");
+        assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::Security]);
+        let hits = filter_categories("MOVIMIENTO");
+        assert_eq!(CATS[hits[0]].0, Cat::Appearance);
+        assert!(filter_categories("zzz").is_empty());
+    }
+}

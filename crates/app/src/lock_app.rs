@@ -1,0 +1,419 @@
+//! The app side of security: window-level state (`Security`), locking and unlocking the open
+//! notebook, auto-lock and lock-on-minimise, and showing the settings, dialogs and create flow.
+//! The views themselves live in `lock.rs`, `settings_view.rs`, `sec_dialogs.rs` and `onboarding.rs`.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Entity, IntoElement, Subscription, Window};
+
+use crate::app::FolioApp;
+use crate::keys;
+use crate::lock::{self, IdleTracker, LockEvent, LockNow, LockView, OpenOutcome, OpenSettings, timeout_from_minutes};
+use crate::notebooks::{self, NotebookInfo};
+use crate::onboarding::{Onboarding, OnboardingEvent};
+use crate::opener::{OpenedNotebook, Source, Startup};
+use crate::sec_dialogs::{DialogEvent, DialogKind, SecDialog};
+use crate::settings_view::{NotebookSecurity, SettingsEvent, SettingsView};
+use crate::tabs::Tabs;
+
+/// The pages open when the notebook was locked, so unlocking brings them back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedSession {
+    pub tabs: Vec<String>,
+    pub active: Option<usize>,
+}
+
+impl SavedSession {
+    /// Remember the tabs (page ids only: titles are read again after unlocking).
+    pub fn of(tabs: &Tabs) -> Self {
+        Self { tabs: tabs.iter().map(|t| t.page_id.clone()).collect(), active: tabs.active_index() }
+    }
+}
+
+/// Security-related state of the window.
+pub struct Security {
+    pub lock: Option<Entity<LockView>>,
+    lock_sub: Option<Subscription>,
+    pub idle: IdleTracker,
+    pub saved: Option<SavedSession>,
+    pub settings: Option<Entity<SettingsView>>,
+    settings_sub: Option<Subscription>,
+    pub dialog: Option<Entity<SecDialog>>,
+    dialog_sub: Option<Subscription>,
+    pub onboarding: Option<Entity<Onboarding>>,
+    onboarding_sub: Option<Subscription>,
+    vis_registered: bool,
+    /// A conversion or a similar long job runs: never lock under it.
+    pub busy: bool,
+}
+
+impl Security {
+    /// Fresh state: auto-lock after the default 15 minutes.
+    pub fn new() -> Self {
+        Self {
+            lock: None,
+            lock_sub: None,
+            idle: IdleTracker::new(timeout_from_minutes(Some(15)), Instant::now()),
+            saved: None,
+            settings: None,
+            settings_sub: None,
+            dialog: None,
+            dialog_sub: None,
+            onboarding: None,
+            onboarding_sub: None,
+            vis_registered: false,
+            busy: false,
+        }
+    }
+
+    /// Input happened now.
+    pub fn touch(&mut self) {
+        self.idle.touch(Instant::now());
+    }
+}
+
+impl Default for Security {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FolioApp {
+    /// Whether the open notebook is encrypted (so locking means something).
+    pub(crate) fn current_is_encrypted(&self) -> bool {
+        !self.in_memory && self.db.as_deref().is_some_and(keys::is_encrypted)
+    }
+
+    /// Whether the unlock screen covers the window.
+    pub(crate) fn is_locked(&self) -> bool {
+        self.sec.lock.is_some()
+    }
+
+    fn info_for_db(&self, db: &std::path::Path) -> Option<NotebookInfo> {
+        notebooks::list(&self.data_dir_for_menu()?).into_iter().find(|n| n.db == db)
+    }
+
+    /// Handle the outcome of opening a notebook (startup, switcher, `--notebook` flags).
+    pub(crate) fn notebook_open_result(&mut self, opened: Result<OpenedNotebook, OpenOutcome>, cx: &mut Context<Self>) {
+        match opened {
+            Ok(n) => {
+                self.drop_lock_view(cx);
+                self.notebook_opened(Ok(n), cx);
+                self.restore_session(cx);
+                self.apply_lock_prefs(cx);
+                self.refresh_settings_view(cx);
+            }
+            Err(OpenOutcome::NeedsPassword(info)) => self.show_lock(info, cx),
+            Err(OpenOutcome::NoNotebooks) => {
+                self.sidebar_message = None;
+                self.show_onboarding(true, cx);
+            }
+            Err(OpenOutcome::Failed(e)) => {
+                self.drop_lock_view(cx);
+                self.notebook_opened(Err(e), cx);
+            }
+        }
+    }
+
+    fn drop_lock_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(l) = self.sec.lock.take() {
+            l.update(cx, |l, cx| l.wipe(cx));
+        }
+        self.sec.lock_sub = None;
+    }
+
+    /// Show the unlock screen for `info` over the window.
+    pub(crate) fn show_lock(&mut self, info: NotebookInfo, cx: &mut Context<Self>) {
+        self.drop_lock_view(cx);
+        let others: Vec<(String, String)> = self
+            .data_dir_for_menu()
+            .map(|d| notebooks::list(&d))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|n| n.id != info.id)
+            .map(|n| (n.id, n.name))
+            .collect();
+        let view = cx.new(|cx| LockView::new(&info, others, cx));
+        self.sec.lock_sub = Some(cx.subscribe(&view, |this, _, ev: &LockEvent, cx| match ev {
+            LockEvent::Unlocked => this.unlock_finished(cx),
+            LockEvent::SwitchNotebook(id) => {
+                let id = id.clone();
+                this.switch_notebook(&id, cx);
+            }
+            LockEvent::NewNotebook => this.show_onboarding(false, cx),
+        }));
+        self.sec.lock = Some(view);
+        self.notebook_name = info.name.clone().into();
+        self.sidebar_message = None;
+        self.close_settings_and_dialogs(cx);
+        cx.notify();
+    }
+
+    /// The key is registered: open the notebook for real (the unlock screen leaves when it is open).
+    fn unlock_finished(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self.sec.lock.as_ref().map(|l| l.read(cx).db().to_path_buf()) else { return };
+        let Some(info) = self.info_for_db(&db) else { return };
+        let startup = Startup { source: Source::Notebook(info.id), open_largest: false, data_dir: self.data_dir.clone() };
+        self.start_notebook(startup, cx);
+    }
+
+    /// Lock now ("Bloquear ahora", Ctrl+L, auto-lock, minimise): write what is pending, close every
+    /// connection, forget the key, empty the window, and ask for the password again.
+    pub(crate) fn lock_now(&mut self, cx: &mut Context<Self>) {
+        if self.is_locked() || self.sec.busy || !self.current_is_encrypted() {
+            return;
+        }
+        let Some(db) = self.db.clone() else { return };
+        let Some(info) = self.info_for_db(&db) else { return };
+        self.sec.saved = Some(SavedSession::of(&self.tabs));
+        // Pending edits are on disk before the connection closes.
+        self.release_connections(cx);
+        self.close_settings_and_dialogs(cx);
+        self.leave_screens(cx);
+        self.trash_count = 0;
+        self.rows.clear();
+        self.expanded.clear();
+        self.selected = None;
+        self.tabs.clear();
+        self.notebook_id = None;
+        self.db = None;
+        self.search = None;
+        self.screens_reset(cx);
+        self.page.update(cx, |p, cx| {
+            p.set_loading("".into(), None, None, cx);
+            p.set_empty("", cx);
+        });
+        self.rows_changed();
+        keys::forget(&db);
+        self.show_lock(info, cx);
+    }
+
+    /// Write everything queued, then close the writer and the read connection (the key stays).
+    pub(crate) fn release_connections(&mut self, cx: &mut Context<Self>) {
+        if let Some(w) = self.writer_global.borrow_mut().take() {
+            w.shutdown(Duration::from_secs(15));
+        }
+        self.history.update(cx, |h, cx| {
+            h.set_context(None, None);
+            h.show_page(None, cx);
+        });
+        self.writer = None;
+        self.reader = None;
+        self.load_task = None;
+        self.op_task = None;
+        self.page.update(cx, |p, _| p.set_writer(None));
+    }
+
+    /// After unlocking: bring the pages that were open back.
+    fn restore_session(&mut self, cx: &mut Context<Self>) {
+        let Some(saved) = self.sec.saved.take() else { return };
+        let ids: Vec<String> = saved.tabs.iter().filter(|id| self.rows.iter().any(|r| &r.id == *id)).cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let active_id = saved.active.and_then(|i| saved.tabs.get(i)).cloned();
+        self.tabs.clear();
+        for id in &ids {
+            let title = self.rows.iter().find(|r| &r.id == id).map(|r| r.display_title()).unwrap_or_default();
+            self.tabs.open_new(id, &title);
+        }
+        let ix = active_id.and_then(|a| ids.iter().position(|i| *i == a)).unwrap_or(0);
+        self.tabs.activate(ix);
+        self.show_active_tab(cx);
+    }
+
+    /// Re-read what the settings say about locking and put it to work.
+    pub(crate) fn apply_lock_prefs(&mut self, _cx: &mut Context<Self>) {
+        let timeout = timeout_from_minutes(self.settings.auto_lock_minutes);
+        self.sec.idle.set_timeout(timeout);
+        self.sec.touch();
+    }
+
+    /// Every 120 ms: lock when the idle time ran out.
+    pub(crate) fn security_tick(&mut self, cx: &mut Context<Self>) {
+        if self.current_is_encrypted() && !self.is_locked() && self.sec.idle.is_due(Instant::now()) {
+            lock::trace_lock("idle");
+            self.lock_now(cx);
+        }
+    }
+
+    /// The window was minimised, hidden or moved off-screen.
+    pub(crate) fn window_hidden(&mut self, cx: &mut Context<Self>) {
+        if self.settings.lock_on_minimize {
+            self.lock_now(cx);
+        }
+    }
+
+    /// Register window-level hooks once (needs the window).
+    pub(crate) fn register_window_hooks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sec.vis_registered {
+            return;
+        }
+        self.sec.vis_registered = true;
+        let me = cx.entity();
+        window
+            .observe_window_visibility(move |vis, _, cx| {
+                if !vis.is_visible() {
+                    me.update(cx, |this, cx| this.window_hidden(cx));
+                }
+            })
+            .detach();
+    }
+
+    // -- the other security screens ---------------------------------------------------------------
+
+    fn close_settings_and_dialogs(&mut self, _cx: &mut Context<Self>) {
+        self.sec.settings = None;
+        self.sec.settings_sub = None;
+        self.sec.dialog = None;
+        self.sec.dialog_sub = None;
+    }
+
+    /// What Ajustes shows about the open notebook.
+    fn notebook_security(&self) -> NotebookSecurity {
+        let db = self.db.clone();
+        let info = db.as_deref().and_then(|d| self.info_for_db(d));
+        NotebookSecurity {
+            encrypted: self.current_is_encrypted(),
+            recovery_ms: db.as_deref().and_then(keys::recovery_created_ms),
+            icon: info.as_ref().map(|i| crate::nbmeta::icon(&i.dir)).unwrap_or(crate::nbmeta::DEFAULT_ICON),
+            name: self.notebook_name.to_string(),
+            has_notebook: db.is_some() && !self.in_memory,
+            panel_open: self.panel.is_open(),
+        }
+    }
+
+    pub(crate) fn refresh_settings_view(&mut self, cx: &mut Context<Self>) {
+        let nb = self.notebook_security();
+        if let Some(v) = self.sec.settings.clone() {
+            v.update(cx, |v, cx| v.set_notebook(nb, cx));
+        }
+    }
+
+    /// Open Ajustes (sidebar foot, Ctrl+,).
+    pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        if self.is_locked() || self.sec.onboarding.is_some() {
+            return;
+        }
+        if let Some(v) = self.sec.settings.clone() {
+            v.update(cx, |v, cx| v.reopen(cx));
+            return;
+        }
+        let (settings, nb) = (self.settings.clone(), self.notebook_security());
+        let view = cx.new(|cx| SettingsView::new(settings, nb, cx));
+        self.sec.settings_sub = Some(cx.subscribe(&view, |this, _, ev: &SettingsEvent, cx| match ev {
+            SettingsEvent::Changed(s, sys) => this.settings_changed(s.clone(), *sys, cx),
+            SettingsEvent::LockNow => this.lock_now(cx),
+            SettingsEvent::Dialog(kind) => this.open_dialog(*kind, cx),
+            SettingsEvent::PanelOpen(open) => this.set_panel(*open, cx),
+            SettingsEvent::Closed => {
+                this.sec.settings = None;
+                this.sec.settings_sub = None;
+                cx.notify();
+            }
+        }));
+        self.sec.settings = Some(view);
+        cx.notify();
+    }
+
+    fn settings_changed(&mut self, s: crate::prefs::Settings, system: folio_ui::Appearance, cx: &mut Context<Self>) {
+        self.apply_settings(s, system, cx);
+        self.apply_lock_prefs(cx);
+    }
+
+    /// Open one of the password dialogs.
+    pub(crate) fn open_dialog(&mut self, kind: DialogKind, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        let name = self.notebook_name.to_string();
+        let dir = self.info_for_db(&db).map(|i| i.dir);
+        let view = cx.new(|cx| SecDialog::new(kind, db, name, dir, cx));
+        self.sec.dialog_sub = Some(cx.subscribe(&view, |this, dlg, ev: &DialogEvent, cx| match ev {
+            DialogEvent::ReleaseConnections => {
+                this.sec.busy = true;
+                this.release_connections(cx);
+                dlg.update(cx, |d, cx| d.run_exclusive(cx));
+            }
+            DialogEvent::Reopen => {
+                // The notebook changed on disk (encrypted or decrypted): open it again, same pages.
+                this.sec.saved = Some(SavedSession::of(&this.tabs));
+                this.sec.busy = false;
+                this.reopen_converted(cx);
+            }
+            DialogEvent::Changed => this.refresh_settings_view(cx),
+            DialogEvent::OpenDialog(k) => {
+                let k = *k;
+                this.sec.dialog = None;
+                this.sec.dialog_sub = None;
+                this.open_dialog(k, cx);
+            }
+            DialogEvent::Closed => {
+                this.sec.busy = false;
+                this.sec.dialog = None;
+                this.sec.dialog_sub = None;
+                this.refresh_settings_view(cx);
+                cx.notify();
+            }
+        }));
+        self.sec.dialog = Some(view);
+        cx.notify();
+    }
+
+    /// Open the current notebook again from disk (after an in-place conversion).
+    fn reopen_converted(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.notebook_id.clone() else { return };
+        self.notebook_id = None;
+        self.switch_notebook(&id, cx);
+    }
+
+    /// Show the create-notebook flow. `first_run`: nothing exists yet, so it cannot be cancelled.
+    pub(crate) fn show_onboarding(&mut self, first_run: bool, cx: &mut Context<Self>) {
+        if self.sec.onboarding.is_some() {
+            return;
+        }
+        let Some(data) = self.data_dir_for_menu() else { return };
+        let view = cx.new(|cx| Onboarding::new(first_run, data, cx));
+        self.sec.onboarding_sub = Some(cx.subscribe(&view, |this, _, ev: &OnboardingEvent, cx| match ev {
+            OnboardingEvent::Closed => {
+                this.sec.onboarding = None;
+                this.sec.onboarding_sub = None;
+                cx.notify();
+            }
+            OnboardingEvent::Open(id) => {
+                let id = id.clone();
+                this.notebook_id = None;
+                this.drop_lock_view(cx);
+                this.switch_notebook(&id, cx);
+            }
+        }));
+        self.sec.onboarding = Some(view);
+        cx.notify();
+    }
+
+    /// The security overlays, bottom to top (each draws itself over the whole window).
+    pub(crate) fn security_overlays(&self) -> Vec<AnyElement> {
+        let mut out: Vec<AnyElement> = Vec::new();
+        if let Some(v) = &self.sec.settings {
+            out.push(v.clone().into_any_element());
+        }
+        if let Some(v) = &self.sec.dialog {
+            out.push(v.clone().into_any_element());
+        }
+        if let Some(v) = &self.sec.onboarding {
+            out.push(v.clone().into_any_element());
+        }
+        if let Some(v) = &self.sec.lock {
+            out.push(v.clone().into_any_element());
+        }
+        out
+    }
+
+    pub(crate) fn lock_action(&mut self, _: &LockNow, cx: &mut Context<Self>) {
+        self.lock_now(cx);
+    }
+
+    pub(crate) fn settings_action(&mut self, _: &OpenSettings, cx: &mut Context<Self>) {
+        self.open_settings(cx);
+    }
+}

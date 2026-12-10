@@ -55,7 +55,97 @@ pub struct OpenedNotebook {
 
 /// Open the store at `db` for reading (a separate connection from the writer's).
 pub fn open_reader(db: &Path) -> Result<Store> {
-    Store::open(db, StoreOptions { synchronous: Synchronous::Normal, actor: "folio-reader".into(), cache_kib: 16 * 1024 })
+    crate::keys::open_store(db, StoreOptions { synchronous: Synchronous::Normal, actor: "folio-reader".into(), cache_kib: 16 * 1024 })
+}
+
+/// The notebook is encrypted and has no key yet: the app shows the unlock screen for it.
+#[derive(Debug, Clone)]
+pub struct NeedsPassword {
+    pub info: NotebookInfo,
+}
+
+impl std::fmt::Display for NeedsPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the notebook \"{}\" is locked", self.info.name)
+    }
+}
+
+impl std::error::Error for NeedsPassword {}
+
+/// There is no notebook yet (first run): the app shows the create-notebook flow.
+#[derive(Debug, Clone, Copy)]
+pub struct NoNotebooks;
+
+impl std::fmt::Display for NoNotebooks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "there are no notebooks yet")
+    }
+}
+
+impl std::error::Error for NoNotebooks {}
+
+/// A notebook just made by [`create_notebook`].
+pub struct CreatedNotebook {
+    pub info: NotebookInfo,
+    /// The recovery key, shown to the user once (None: plain notebook or not requested).
+    pub recovery: Option<folio_store::RecoveryKey>,
+}
+
+/// Create a notebook with one first page. `password`: encrypted (Argon2 parameters calibrated for
+/// this machine) or plain. `want_recovery`: also make a recovery key (encrypted only). An encrypted
+/// notebook is left unlocked (its key is remembered) so it can be opened straight away.
+pub fn create_notebook(data: &Path, name: &str, icon: &str, password: Option<&str>, want_recovery: bool) -> Result<CreatedNotebook> {
+    create_notebook_impl(data, name, icon, password.map(|p| (p, None)), want_recovery)
+}
+
+/// [`create_notebook`] with explicit KDF parameters (tests use the fast ones).
+pub fn create_notebook_with(
+    data: &Path,
+    name: &str,
+    icon: &str,
+    password: Option<(&str, folio_store::KdfParams)>,
+    want_recovery: bool,
+) -> Result<CreatedNotebook> {
+    create_notebook_impl(data, name, icon, password.map(|(p, k)| (p, Some(k))), want_recovery)
+}
+
+fn create_notebook_impl(
+    data: &Path,
+    name: &str,
+    icon: &str,
+    password: Option<(&str, Option<folio_store::KdfParams>)>,
+    want_recovery: bool,
+) -> Result<CreatedNotebook> {
+    paths::guard_not_old_app_data(data).map_err(|e| anyhow!(e))?;
+    std::fs::create_dir_all(data)?;
+    let info = notebooks::create(data, name.trim())?;
+    let result = (|| -> Result<Option<folio_store::RecoveryKey>> {
+        let opts = StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
+        let mut store = match password {
+            None => Store::create(&info.db, opts)?,
+            Some((pw, None)) => Store::create_encrypted(&info.db, opts, pw)?,
+            Some((pw, Some(kdf))) => Store::create_encrypted_with(&info.db, opts, pw, kdf)?,
+        };
+        store.create_page(None, "Bienvenida")?;
+        store.checkpoint()?;
+        if password.is_some() {
+            crate::keys::remember(&info.db, store.data_key()?);
+        }
+        let recovery = if password.is_some() && want_recovery { Some(store.add_recovery_key()?) } else { None };
+        Ok(recovery)
+    })();
+    match result {
+        Ok(recovery) => {
+            crate::nbmeta::set_icon(&info.dir, icon);
+            Ok(CreatedNotebook { info, recovery })
+        }
+        Err(e) => {
+            // Only ever remove the folder this call just created inside our own data dir.
+            crate::keys::forget(&info.db);
+            let _ = std::fs::remove_dir_all(&info.dir);
+            Err(e)
+        }
+    }
 }
 
 fn new_store(db: &Path) -> Result<Store> {
@@ -165,7 +255,10 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
         Source::Stress(_) => bail!("stress mode has no notebook"),
         Source::MostRecent => match existing.first() {
             Some(n) => n.clone(),
-            None => empty_notebook(&data)?,
+            // First run: the app shows the create-notebook flow (the old behaviour of silently
+            // making a notebook stays available for scripts and tests through the environment).
+            None if std::env::var_os("FOLIO_AUTO_NOTEBOOK").is_some() => empty_notebook(&data)?,
+            None => return Err(NoNotebooks.into()),
         },
         Source::Notebook(key) => notebooks::find(&existing, key)
             .cloned()
@@ -184,6 +277,10 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
             synthetic_notebook(&data, *pages, *blocks_per_page, *huge_page)?
         }
     };
+    // An encrypted notebook without a key: the app shows the unlock screen (never a failure).
+    if crate::keys::is_encrypted(&info.db) && !crate::keys::is_unlocked(&info.db) {
+        return Err(NeedsPassword { info }.into());
+    }
     notebooks::touch(&info);
 
     let t1 = Instant::now();
@@ -216,8 +313,17 @@ mod tests {
     }
 
     #[test]
-    fn first_run_creates_an_empty_notebook_then_reuses_it() {
+    fn first_run_asks_for_the_create_flow() {
         let d = TempDir::new().unwrap();
+        let e = open_notebook(&startup(d.path(), Source::MostRecent)).err().expect("no notebook yet");
+        assert!(e.downcast_ref::<NoNotebooks>().is_some(), "{e:#}");
+        assert!(notebooks::list(d.path()).is_empty());
+    }
+
+    #[test]
+    fn a_created_notebook_opens_and_is_reused() {
+        let d = TempDir::new().unwrap();
+        create_notebook(d.path(), "Mi libreta", "leaf", None, false).unwrap();
         let a = open_notebook(&startup(d.path(), Source::MostRecent)).unwrap();
         assert_eq!(a.tree.len(), 1);
         let b = open_notebook(&startup(d.path(), Source::MostRecent)).unwrap();
@@ -286,6 +392,7 @@ mod tests {
     #[test]
     fn named_notebook_lookup() {
         let d = TempDir::new().unwrap();
+        create_notebook(d.path(), "My notebook", "leaf", None, false).unwrap();
         let a = open_notebook(&startup(d.path(), Source::MostRecent)).unwrap();
         let b = open_notebook(&startup(d.path(), Source::Notebook("my NOTEBOOK".into()))).unwrap();
         assert_eq!(a.info.id, b.info.id);

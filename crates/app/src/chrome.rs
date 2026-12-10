@@ -106,10 +106,7 @@ impl FolioApp {
             .justify_between()
             .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Preferencias"))
             .child(IconButton::new("settings", IconName::Settings).on_click(cx.listener(
-                |this, ev: &ClickEvent, _, cx| {
-                    let at = point(ev.position().x - px(12.), ev.position().y - px(8.));
-                    this.open_menu(MenuKind::Settings, at, cx);
-                },
+                |this, _: &ClickEvent, _, cx| this.open_settings(cx),
             )));
         let footer = div().flex().flex_col().gap(t.space_1).child(trash).child(footer_row);
         let shell = SidebarShell::new()
@@ -424,7 +421,7 @@ impl FolioApp {
                     menu = menu.entry(
                         MenuItem::new(nb.name.clone())
                             .id(SharedString::from(format!("nb-{}", nb.id)))
-                            .icon(IconName::BookOpen)
+                            .icon(if crate::keys::is_encrypted(&nb.db) { IconName::Lock } else { IconName::BookOpen })
                             .checked(current)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.close_menu(cx);
@@ -432,6 +429,12 @@ impl FolioApp {
                             })),
                     );
                 }
+                menu = menu.entry(MenuSeparator).entry(MenuItem::new("Nueva libreta").icon(IconName::Plus).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.show_onboarding(false, cx);
+                    },
+                )));
                 menu
             }
             MenuKind::Tree(page_id) => {
@@ -479,41 +482,6 @@ impl FolioApp {
                             }
                         },
                     )));
-                }
-                menu
-            }
-            MenuKind::Settings => {
-                let s = &self.settings;
-                let mut menu = Menu::new().width(t.menu_width).entry(MenuLabel::new("Apariencia"));
-                for (pref, label, icon) in [
-                    (AppearancePref::System, "Según el sistema", IconName::Monitor),
-                    (AppearancePref::Dark, "Oscuro", IconName::Moon),
-                    (AppearancePref::Light, "Claro", IconName::Sun),
-                ] {
-                    menu = menu.entry(MenuItem::new(label).icon(icon).checked(s.appearance == pref).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.close_menu(cx);
-                            this.update_settings(window, |s| s.appearance = pref, cx);
-                        },
-                    )));
-                }
-                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Color de acento"));
-                for accent in Accent::ALL {
-                    menu = menu.entry(MenuItem::new(accent.label()).icon(IconName::Circle).checked(s.accent == accent).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.close_menu(cx);
-                            this.update_settings(window, |s| s.accent = accent, cx);
-                        }),
-                    ));
-                }
-                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Fuente de los títulos"));
-                for (font, label) in [(TitleFont::Serif, "Serif (Source Serif 4)"), (TitleFont::Sans, "Sans (Inter)")] {
-                    menu = menu.entry(MenuItem::new(label).icon(IconName::Type).checked(s.title_font == font).on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.close_menu(cx);
-                            this.update_settings(window, |s| s.title_font = font, cx);
-                        }),
-                    ));
                 }
                 menu
             }
@@ -628,6 +596,13 @@ impl Render for FolioApp {
             }))
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.cycle_tab(-1, cx)))
+            .on_action(cx.listener(|this, a: &crate::lock::LockNow, _, cx| this.lock_action(a, cx)))
+            .on_action(cx.listener(|this, a: &crate::lock::OpenSettings, _, cx| this.settings_action(a, cx)))
+            // Any input counts as activity for the auto-lock timer.
+            .capture_key_down(cx.listener(|this, _, _, _| this.sec.touch()))
+            .on_mouse_move(cx.listener(|this, _, _, _| this.sec.touch()))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.sec.touch()))
+            .on_scroll(cx.listener(|this, _, _, _| this.sec.touch()))
             .size_full()
             .relative()
             .flex()
@@ -653,6 +628,10 @@ impl Render for FolioApp {
         }
         if let Some(toasts) = self.render_toasts(cx) {
             root = root.child(toasts);
+        }
+        self.register_window_hooks(window, cx);
+        for overlay in self.security_overlays() {
+            root = root.child(overlay);
         }
         // Painted last: marks the end of the frame's CPU work.
         root.child(canvas(|_, _, _| (), move |_, _, _, _| perf.borrow_mut().end_frame()).absolute().size_0())

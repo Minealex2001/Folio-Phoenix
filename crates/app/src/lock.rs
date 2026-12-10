@@ -1,0 +1,709 @@
+//! Locking: the unlock screen, the idle policy, and what the app does to lock and unlock.
+//!
+//! An encrypted notebook is unlocked by [`LockView`] (password, recovery key, forced new
+//! password after a recovery). Argon2 and the store run on the background executor; the screen shows
+//! "Abriendo…" meanwhile. Wrong attempts are throttled by the store's `LockoutStore` and the wait is
+//! shown as a live countdown. Nothing typed is ever logged or put in a window title.
+//!
+//! Locking ([`FolioApp::lock_now`]) writes what is pending, closes the writer and read connection,
+//! forgets the key, empties the page view, the tree and the tabs (remembering which pages were open)
+//! and covers the window with the unlock screen. Unlocking reopens the notebook and restores the tabs.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use folio_store::CryptoError;
+use folio_ui::motion::{Edge, Presence, fade_in, replay_id, slide_in};
+use folio_ui::overlays::{Menu, MenuItem};
+use folio_ui::prelude::*;
+use folio_ui::primitives::{Button, ButtonVariant, ControlSize};
+use folio_ui::forms::StrengthMeter;
+use folio_ui::tokens;
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task,
+    Window, actions, div, px,
+};
+use zeroize::Zeroizing;
+
+use crate::app::{FolioApp, ROOT_CONTEXT};
+use crate::field::{FieldEvent, TextField};
+use crate::keys;
+use crate::notebooks::{self, NotebookInfo};
+use crate::opener::{self, NeedsPassword, NoNotebooks, OpenedNotebook, Startup};
+use crate::strength::{self, requirements, strength};
+
+actions!(folio_security, [OpenSettings, LockNow]);
+
+/// Key bindings of this module (root context).
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("ctrl-,", OpenSettings, Some(ROOT_CONTEXT)),
+        gpui::KeyBinding::new("ctrl-l", LockNow, Some(ROOT_CONTEXT)),
+    ]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Idle policy (pure)
+// ---------------------------------------------------------------------------------------------
+
+/// Decides when the app must lock because nobody used it. The clock is injected: every method
+/// takes `now`, so tests do not wait.
+#[derive(Debug, Clone)]
+pub struct IdleTracker {
+    timeout: Option<Duration>,
+    last_activity: Instant,
+}
+
+impl IdleTracker {
+    /// A tracker that locks after `timeout` without activity (`None`: never).
+    pub fn new(timeout: Option<Duration>, now: Instant) -> Self {
+        Self { timeout, last_activity: now }
+    }
+
+    /// Input happened at `now`.
+    pub fn touch(&mut self, now: Instant) {
+        if now > self.last_activity {
+            self.last_activity = now;
+        }
+    }
+
+    /// Change the timeout (counted from the last activity).
+    pub fn set_timeout(&mut self, timeout: Option<Duration>) {
+        self.timeout = timeout;
+    }
+
+    /// The timeout in force.
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout
+    }
+
+    /// Whether the idle time has run out at `now`.
+    pub fn is_due(&self, now: Instant) -> bool {
+        match self.timeout {
+            Some(t) => now.saturating_duration_since(self.last_activity) >= t,
+            None => false,
+        }
+    }
+
+    /// Time left before locking (None: never locks).
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.timeout.map(|t| t.saturating_sub(now.saturating_duration_since(self.last_activity)))
+    }
+}
+
+/// The auto-lock preference as a duration (`minutes` 1..=60; `None` = "Nunca").
+pub fn timeout_from_minutes(minutes: Option<u32>) -> Option<Duration> {
+    minutes.map(|m| Duration::from_secs(60 * m.clamp(1, 60) as u64))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Opening, with the lock screen as an outcome instead of an error
+// ---------------------------------------------------------------------------------------------
+
+/// What opening a notebook came to.
+pub enum OpenOutcome {
+    /// The notebook is encrypted and locked.
+    NeedsPassword(NotebookInfo),
+    /// First run: there is nothing to open.
+    NoNotebooks,
+    /// A real failure, as text for the user.
+    Failed(String),
+}
+
+/// `open_notebook` with panics and the two expected "errors" turned into [`OpenOutcome`]s.
+pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
+    match catch_unwind(AssertUnwindSafe(|| opener::open_notebook(startup))) {
+        Ok(Ok(n)) => Ok(n),
+        Ok(Err(e)) => {
+            if let Some(np) = e.downcast_ref::<NeedsPassword>() {
+                Err(OpenOutcome::NeedsPassword(np.info.clone()))
+            } else if e.downcast_ref::<NoNotebooks>().is_some() {
+                Err(OpenOutcome::NoNotebooks)
+            } else if keys::needs_password(&e) {
+                // Should not happen (the opener checks first), but never show it as a failure.
+                Err(OpenOutcome::Failed("La libreta está bloqueada.".into()))
+            } else {
+                Err(OpenOutcome::Failed(format!("{e:#}")))
+            }
+        }
+        Err(_) => Err(OpenOutcome::Failed("internal error while opening the notebook".into())),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The unlock screen
+// ---------------------------------------------------------------------------------------------
+
+/// What the unlock screen asks of the app.
+pub enum LockEvent {
+    /// The notebook is open for reading (its key is registered): load it.
+    Unlocked,
+    /// The user picked another notebook in "Cambiar de libreta".
+    SwitchNotebook(String),
+    /// "Nueva libreta" in the same menu.
+    NewNotebook,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Password,
+    Recovery,
+    NewPassword,
+}
+
+/// The unlock screen for one notebook.
+pub struct LockView {
+    db: PathBuf,
+    name: SharedString,
+    icon: &'static str,
+    others: Vec<(String, String)>,
+    mode: Mode,
+    mode_epoch: usize,
+    busy: bool,
+    error: Option<SharedString>,
+    /// Wall-clock end of a throttling wait, and how long it was in total.
+    wait_until_ms: Option<i64>,
+    wait_total_ms: i64,
+    pw: Entity<TextField>,
+    rec: Entity<TextField>,
+    np1: Entity<TextField>,
+    np2: Entity<TextField>,
+    menu_open: bool,
+    focus_request: Option<Mode>,
+    task: Option<Task<()>>,
+    ticker: Option<Task<()>>,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<LockEvent> for LockView {}
+
+impl LockView {
+    /// The screen for `info`; `others` are the other notebooks (id, name) for the switcher.
+    pub fn new(info: &NotebookInfo, others: Vec<(String, String)>, cx: &mut Context<Self>) -> Self {
+        let pw = cx.new(|cx| TextField::secret("unlock-pw", "Escribe tu contraseña", cx));
+        let rec = cx.new(|cx| TextField::plain("unlock-rec", "XXXX-XXXX-XXXX-XXXX-…", cx).key_style());
+        let np1 = cx.new(|cx| TextField::secret("unlock-np1", "Al menos 10 caracteres", cx));
+        let np2 = cx.new(|cx| TextField::secret("unlock-np2", "Repite la contraseña", cx));
+        let mut subs = Vec::new();
+        for (f, which) in [(&pw, 0u8), (&rec, 1), (&np1, 2), (&np2, 2)] {
+            subs.push(cx.subscribe(f, move |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => match which {
+                    0 => this.submit_password(cx),
+                    1 => this.submit_recovery(cx),
+                    _ => this.submit_new_password(cx),
+                },
+                FieldEvent::Escape if this.mode != Mode::Password => this.show_mode(Mode::Password, cx),
+                FieldEvent::Changed => cx.notify(),
+                FieldEvent::Escape => {}
+            }));
+        }
+        let mut me = Self {
+            db: info.db.clone(),
+            name: info.name.clone().into(),
+            icon: crate::nbmeta::icon(&info.dir),
+            others,
+            mode: Mode::Password,
+            mode_epoch: 0,
+            busy: false,
+            error: None,
+            wait_until_ms: None,
+            wait_total_ms: 0,
+            pw,
+            rec,
+            np1,
+            np2,
+            menu_open: false,
+            focus_request: None,
+            task: None,
+            ticker: None,
+            _subs: subs,
+        };
+        me.check_wait(cx);
+        me.focus_request = Some(Mode::Password);
+        me
+    }
+
+    /// The notebook this screen unlocks.
+    pub fn db(&self) -> &std::path::Path {
+        &self.db
+    }
+
+    /// Wipe everything typed.
+    pub fn wipe(&mut self, cx: &mut Context<Self>) {
+        for f in [&self.pw, &self.rec, &self.np1, &self.np2] {
+            f.update(cx, |f, cx| f.clear(cx));
+        }
+    }
+
+    fn remaining_ms(&self) -> i64 {
+        self.wait_until_ms.map(|u| (u - keys::now_ms()).max(0)).unwrap_or(0)
+    }
+
+    fn waiting(&self) -> bool {
+        self.remaining_ms() > 0
+    }
+
+    /// Start (or end) the throttling wait from what the store recorded.
+    fn check_wait(&mut self, cx: &mut Context<Self>) {
+        let ms = keys::lockout_remaining_ms(&self.db) as i64;
+        if ms > 0 {
+            self.wait_total_ms = ms;
+            self.wait_until_ms = Some(keys::now_ms() + ms);
+            self.error = None;
+            if self.ticker.is_none() {
+                self.ticker = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_millis(200)).await;
+                        let keep = this
+                            .update(cx, |this, cx| {
+                                let waiting = this.waiting();
+                                if !waiting {
+                                    this.wait_until_ms = None;
+                                    this.ticker = None;
+                                }
+                                cx.notify();
+                                waiting
+                            })
+                            .unwrap_or(false);
+                        if !keep {
+                            break;
+                        }
+                    }
+                }));
+            }
+        }
+    }
+
+    fn show_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if mode == Mode::Password && self.mode == Mode::NewPassword {
+            // Giving up the forced new password: the recovery unlock is undone.
+            keys::forget(&self.db);
+        }
+        self.mode = mode;
+        self.mode_epoch += 1;
+        self.error = None;
+        self.wipe(cx);
+        self.focus_request = Some(mode);
+        cx.notify();
+    }
+
+    fn take(field: &Entity<TextField>, cx: &mut Context<Self>) -> Zeroizing<String> {
+        let v = Zeroizing::new(field.read(cx).value().to_string());
+        field.update(cx, |f, cx| f.clear(cx));
+        v
+    }
+
+    fn submit_password(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.waiting() || self.pw.read(cx).is_empty() {
+            return;
+        }
+        let secret = Self::take(&self.pw, cx);
+        let db = self.db.clone();
+        self.begin(cx);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { keys::unlock_with_password(&db, &secret) }).await;
+            this.update(cx, |this, cx| this.finished(res, false, cx)).ok();
+        }));
+    }
+
+    fn submit_recovery(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.waiting() || self.rec.read(cx).is_empty() {
+            return;
+        }
+        let secret = Self::take(&self.rec, cx);
+        let db = self.db.clone();
+        self.begin(cx);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { keys::unlock_with_recovery(&db, &secret) }).await;
+            this.update(cx, |this, cx| this.finished(res, true, cx)).ok();
+        }));
+    }
+
+    fn submit_new_password(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let ok = requirements(self.np1.read(cx).value(), self.np2.read(cx).value()).ok();
+        if !ok {
+            return;
+        }
+        let secret = Self::take(&self.np1, cx);
+        self.np2.update(cx, |f, cx| f.clear(cx));
+        let db = self.db.clone();
+        self.begin(cx);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { keys::reset_password(&db, &secret) }).await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                match res {
+                    Ok(()) => cx.emit(LockEvent::Unlocked),
+                    Err(e) => this.error = Some(format!("No se pudo guardar la contraseña nueva: {e:#}").into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        self.busy = true;
+        self.error = None;
+        for f in [&self.pw, &self.rec] {
+            f.update(cx, |f, cx| f.set_disabled(true, cx));
+        }
+        cx.notify();
+    }
+
+    fn finished(&mut self, res: anyhow::Result<()>, recovery: bool, cx: &mut Context<Self>) {
+        self.busy = false;
+        for f in [&self.pw, &self.rec] {
+            f.update(cx, |f, cx| f.set_disabled(false, cx));
+        }
+        match res {
+            Ok(()) if recovery => {
+                self.mode = Mode::NewPassword;
+                self.mode_epoch += 1;
+                self.error = None;
+            }
+            Ok(()) => cx.emit(LockEvent::Unlocked),
+            Err(e) => {
+                let field = if recovery { &self.rec } else { &self.pw };
+                match e.downcast_ref::<CryptoError>() {
+                    Some(CryptoError::WrongPassword) => {
+                        self.error = Some("Contraseña incorrecta.".into());
+                        field.update(cx, |f, cx| f.fail(cx));
+                    }
+                    Some(CryptoError::WrongRecoveryKey) => {
+                        self.error = Some("Esa clave no abre esta libreta.".into());
+                        field.update(cx, |f, cx| f.fail(cx));
+                    }
+                    Some(CryptoError::RecoveryKeyMalformed) => {
+                        self.error = Some("La clave no está bien escrita. Revisa los 8 grupos de 4 caracteres.".into());
+                        field.update(cx, |f, cx| f.fail(cx));
+                    }
+                    Some(CryptoError::LockedOut { .. }) => {}
+                    Some(CryptoError::HeaderMissing | CryptoError::HeaderCorrupt(_)) => {
+                        self.error = Some("Falta el archivo de claves de esta libreta o está dañado. No se puede abrir.".into());
+                    }
+                    _ => self.error = Some(format!("No se pudo abrir la libreta: {e:#}").into()),
+                }
+                self.check_wait(cx);
+            }
+        }
+        cx.notify();
+    }
+
+}
+
+impl Render for LockView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        if let Some(mode) = self.focus_request.take() {
+            let f = match mode {
+                Mode::Password => &self.pw,
+                Mode::Recovery => &self.rec,
+                Mode::NewPassword => &self.np1,
+            };
+            f.update(cx, |f, cx| f.focus(window, cx));
+        }
+        let waiting = self.waiting();
+        let busy = self.busy;
+
+        // -- top bar --------------------------------------------------------------------
+        let switcher = Button::new("lock-switch", "Cambiar de libreta")
+            .ghost()
+            .sm()
+            .trailing_icon(IconName::ChevronDown)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.menu_open = !this.menu_open;
+                cx.notify();
+            }));
+        let top = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .px(t.space_6)
+            .pt(t.space_5)
+            .child(BrandRow::new(crate::theme::APP_NAME))
+            .child(switcher);
+
+        // -- the card -------------------------------------------------------------------
+        let tile = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(60.))
+            .rounded(t.radius_lg)
+            .bg(t.accent_soft)
+            .child(Icon::new(IconName::Lock).size(px(28.)).color(t.accent_text));
+        let head = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(t.space_2)
+            .child(tile)
+            .child(
+                div()
+                    .font_family(t.title_family())
+                    .text_size(t.text_h2 * 1.1)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.text_strong)
+                    .child(self.name.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .text_size(t.text_sm)
+                    .text_color(t.text_muted)
+                    .child(Icon::new(IconName::Lock).size(t.icon_sm).color(t.text_faint))
+                    .child("Libreta cifrada"),
+            );
+
+        let label = |s: &'static str| div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(s);
+        let error_row = |msg: SharedString| {
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .text_size(t.text_sm)
+                .text_color(t.danger_text)
+                .child(Icon::new(IconName::CircleAlert).size(t.icon_sm).color(t.danger))
+                .child(msg)
+        };
+        let primary = |id: &'static str, text: &'static str, enabled: bool, f: fn(&mut LockView, &mut Context<LockView>)| {
+            Button::new(id, if busy { "Abriendo…" } else { text })
+                .primary()
+                .size(ControlSize::Lg)
+                .disabled(!enabled || busy)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| f(this, cx)))
+        };
+
+        let body: AnyElement = match self.mode {
+            Mode::Password => {
+                let mut col = div().flex().flex_col().gap(t.space_3).w_full().child(label("Contraseña")).child(self.pw.clone());
+                if let Some(e) = self.error.clone().filter(|_| !waiting) {
+                    col = col.child(error_row(e));
+                }
+                if waiting {
+                    let secs = keys::countdown_secs(self.remaining_ms() as u64);
+                    let frac = (self.remaining_ms() as f32 / self.wait_total_ms.max(1) as f32).clamp(0., 1.);
+                    col = col.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space_2)
+                            .p(t.space_3)
+                            .rounded(t.radius_md)
+                            .bg(t.warning_soft)
+                            .border_1()
+                            .border_color(t.warning_border)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(t.space_2)
+                                    .text_size(t.text_sm)
+                                    .text_color(t.text)
+                                    .child(Icon::new(IconName::Clock).size(t.icon_sm).color(t.warning))
+                                    .child(format!("Demasiados intentos. Inténtalo de nuevo en {secs} s.")),
+                            )
+                            .child(ProgressBar::new(frac).tone(Tone::Warning)),
+                    );
+                }
+                col = col
+                    .child(primary("unlock-go", "Desbloquear", !self.pw.read(cx).is_empty() && !waiting, Self::submit_password))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_3)
+                            .child(div().flex_1().h_px().bg(t.border_subtle))
+                            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("o"))
+                            .child(div().flex_1().h_px().bg(t.border_subtle)),
+                    )
+                    .child(
+                        Button::new("unlock-to-recovery", "Usar clave de recuperación")
+                            .outline()
+                            .icon(IconName::KeyRound)
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.show_mode(Mode::Recovery, cx))),
+                    );
+                col.into_any_element()
+            }
+            Mode::Recovery => {
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_3)
+                    .w_full()
+                    .child(
+                        div()
+                            .text_size(t.text_md)
+                            .line_height(gpui::relative(t.line_relaxed))
+                            .text_color(t.text_muted)
+                            .child("Escribe la clave de 8 grupos que guardaste al crear la contraseña. Con ella abrirás la libreta y elegirás una contraseña nueva."),
+                    )
+                    .child(label("Clave de recuperación"))
+                    .child(self.rec.clone());
+                if let Some(e) = self.error.clone().filter(|_| !waiting) {
+                    col = col.child(error_row(e));
+                }
+                if waiting {
+                    let secs = keys::countdown_secs(self.remaining_ms() as u64);
+                    col = col.child(error_row(format!("Demasiados intentos. Inténtalo de nuevo en {secs} s.").into()));
+                }
+                col = col
+                    .child(primary("rec-go", "Desbloquear con la clave", !self.rec.read(cx).is_empty() && !waiting, Self::submit_recovery))
+                    .child(
+                        Button::new("rec-back", "Volver a la contraseña")
+                            .ghost()
+                            .icon(IconName::ArrowLeft)
+                            .on_click(cx.listener(|this, _, _, cx| this.show_mode(Mode::Password, cx))),
+                    );
+                col.into_any_element()
+            }
+            Mode::NewPassword => {
+                let (p1, p2) = (self.np1.read(cx).value().to_string(), self.np2.read(cx).value().to_string());
+                let p1 = Zeroizing::new(p1);
+                let p2 = Zeroizing::new(p2);
+                let s = strength(&p1);
+                let req = requirements(&p1, &p2);
+                let mut col = div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_3)
+                    .w_full()
+                    .child(
+                        div()
+                            .text_size(t.text_md)
+                            .line_height(gpui::relative(t.line_relaxed))
+                            .text_color(t.text_muted)
+                            .child("La clave de recuperación ha abierto la libreta. Elige ahora una contraseña nueva: la anterior dejará de valer."),
+                    )
+                    .child(label("Contraseña nueva"))
+                    .child(self.np1.clone())
+                    .child(StrengthMeter::new("lock-meter", s.level(), s.label()))
+                    .child(label("Repite la contraseña"))
+                    .child(self.np2.clone());
+                for (ok, text) in [
+                    (req.long_enough, "10 caracteres como mínimo"),
+                    (req.good_enough, "Nivel «Buena» o superior"),
+                    (req.matches, "Las dos contraseñas coinciden"),
+                ] {
+                    col = col.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_2)
+                            .text_size(t.text_sm)
+                            .text_color(if ok { t.text } else { t.text_faint })
+                            .child(Icon::new(IconName::Check).size(t.icon_xs).color(if ok { t.accent } else { t.border_strong }))
+                            .child(text),
+                    );
+                }
+                if let Some(e) = self.error.clone() {
+                    col = col.child(error_row(e));
+                }
+                col = col
+                    .child(primary("np-go", "Guardar y abrir", req.ok(), Self::submit_new_password))
+                    .child(
+                        Button::new("np-cancel", "Cancelar")
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| this.show_mode(Mode::Password, cx))),
+                    );
+                col.into_any_element()
+            }
+        };
+        let body = slide_in(
+            div().w_full().child(body),
+            replay_id("lock-mode", self.mode_epoch),
+            &t,
+            Edge::Bottom,
+            px(6.),
+            t.motion_slow,
+        );
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_5)
+            .w(px(408.))
+            .max_w(gpui::relative(0.94))
+            .p(t.space_6)
+            .rounded(t.radius_lg)
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.shadow_raised())
+            .child(head)
+            .child(body)
+            .child(
+                div()
+                    .text_size(t.text_xs)
+                    .text_color(t.text_faint)
+                    .text_center()
+                    .child("Los datos solo se descifran en memoria y se olvidan al bloquear."),
+            );
+        let card = fade_in(card, "lock-card", &t);
+
+        let mut root = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .flex_col()
+            .bg(t.bg_window)
+            .font_family(t.sans.clone())
+            .text_size(t.text_md)
+            .text_color(t.text)
+            .child(top)
+            .child(div().flex_1().flex().items_center().justify_center().child(card));
+        let _ = window;
+        if self.menu_open {
+            let mut menu = Menu::new().width(t.menu_width);
+            for (id, name) in self.others.iter().cloned() {
+                menu = menu.entry(
+                    MenuItem::new(name)
+                        .id(SharedString::from(format!("lock-nb-{id}")))
+                        .icon(IconName::BookOpen)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu_open = false;
+                            cx.emit(LockEvent::SwitchNotebook(id.clone()));
+                            cx.notify();
+                        })),
+                );
+            }
+            menu = menu.entry(MenuItem::new("Nueva libreta").id("lock-nb-new").icon(IconName::Plus).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.menu_open = false;
+                    cx.emit(LockEvent::NewNotebook);
+                    cx.notify();
+                },
+            )));
+            let at = gpui::point(window.viewport_size().width - t.menu_width - px(24.), px(64.));
+            let me = cx.entity();
+            root = root.child(folio_ui::overlays::floating(at, menu, move |_, cx| {
+                me.update(cx, |this, cx| {
+                    this.menu_open = false;
+                    cx.notify();
+                });
+            }, cx));
+        }
+        root
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The app side: locking and unlocking
+// ---------------------------------------------------------------------------------------------
+
+/// Developer trace of a lock event (reason only, never anything typed).
+pub fn trace_lock(reason: &str) {
+    crate::trace!("lock: {reason}");
+}

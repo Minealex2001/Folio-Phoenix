@@ -14,6 +14,10 @@ folio-ui = { path = "../ui" }
 anyhow.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1"
+# Wipes passwords and keys held by the lock screen and dialogs (already used by folio-store).
+zeroize = "1"
+# Recovery-key sheet (pure Rust, embeds a subset of the bundled fonts).
+printpdf = { version = "0.8", default-features = false }
 gpui = "0.3.0"
 gpui_platform = "0.3.0"
 

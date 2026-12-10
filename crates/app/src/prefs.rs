@@ -73,11 +73,31 @@ pub struct Settings {
     pub appearance: AppearancePref,
     pub accent: Accent,
     pub title_font: TitleFont,
+    /// Remove slides and animations (key `reduce_motion`).
+    pub reduce_motion: bool,
+    /// Load remote images automatically (key `remote_images`, default off). Only the stored
+    /// preference lives here; whoever loads images reads it.
+    pub remote_images: bool,
+    /// Minutes of inactivity before an encrypted notebook locks (1..=60); `None` is "Nunca".
+    pub auto_lock_minutes: Option<u32>,
+    /// Lock an encrypted notebook when the window is minimised.
+    pub lock_on_minimize: bool,
 }
+
+/// Default minutes before auto-lock.
+pub const DEFAULT_AUTO_LOCK_MINUTES: u32 = 15;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { appearance: AppearancePref::System, accent: Accent::Green, title_font: TitleFont::Serif }
+        Self {
+            appearance: AppearancePref::System,
+            accent: Accent::Green,
+            title_font: TitleFont::Serif,
+            reduce_motion: false,
+            remote_images: false,
+            auto_lock_minutes: Some(DEFAULT_AUTO_LOCK_MINUTES),
+            lock_on_minimize: false,
+        }
     }
 }
 
@@ -91,6 +111,11 @@ impl Settings {
             },
             "accent": self.accent.key(),
             "titleFont": match self.title_font { TitleFont::Serif => "serif", TitleFont::Sans => "sans" },
+            "reduce_motion": self.reduce_motion,
+            "remote_images": self.remote_images,
+            // 0 means "Nunca".
+            "auto_lock_minutes": self.auto_lock_minutes.unwrap_or(0),
+            "lock_on_minimize": self.lock_on_minimize,
         })
     }
 
@@ -107,6 +132,18 @@ impl Settings {
         }
         if v.get("titleFont").and_then(Value::as_str) == Some("sans") {
             s.title_font = TitleFont::Sans;
+        }
+        if let Some(b) = v.get("reduce_motion").and_then(Value::as_bool) {
+            s.reduce_motion = b;
+        }
+        if let Some(b) = v.get("remote_images").and_then(Value::as_bool) {
+            s.remote_images = b;
+        }
+        if let Some(n) = v.get("auto_lock_minutes").and_then(Value::as_u64) {
+            s.auto_lock_minutes = if n == 0 { None } else { Some((n as u32).clamp(1, 60)) };
+        }
+        if let Some(b) = v.get("lock_on_minimize").and_then(Value::as_bool) {
+            s.lock_on_minimize = b;
         }
         s
     }
@@ -143,7 +180,7 @@ impl Settings {
 
     /// Install matching tokens (the theme adapter follows) and repaint every window.
     pub fn apply(&self, system: Appearance, cx: &mut App) {
-        let reduce_motion = cx.try_global::<Tokens>().map(|t| t.reduce_motion).unwrap_or(false);
+        let reduce_motion = self.reduce_motion;
         let mut t = Tokens::new(self.resolved(system), cx);
         t.title_font = self.title_font;
         t.reduce_motion = reduce_motion;
@@ -181,7 +218,7 @@ mod tests {
         for appearance in [AppearancePref::System, AppearancePref::Dark, AppearancePref::Light] {
             for accent in Accent::ALL {
                 for title_font in [TitleFont::Serif, TitleFont::Sans] {
-                    let s = Settings { appearance, accent, title_font };
+                    let s = Settings { appearance, accent, title_font, ..Settings::default() };
                     assert_eq!(Settings::from_json(&s.to_json()), s);
                 }
             }
@@ -192,7 +229,7 @@ mod tests {
     fn file_round_trip_and_damaged_files() {
         let d = TempDir::new().unwrap();
         assert_eq!(Settings::load(d.path()), Settings::default());
-        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans };
+        let s = Settings { appearance: AppearancePref::Light, accent: Accent::Violet, title_font: TitleFont::Sans, ..Settings::default() };
         s.save(d.path()).unwrap();
         assert_eq!(Settings::load(d.path()), s);
         assert!(!d.path().join("settings.json.tmp").exists());
@@ -202,6 +239,25 @@ mod tests {
         let l = Settings::load(d.path());
         assert_eq!(l.appearance, AppearancePref::Dark);
         assert_eq!(l.accent, Accent::Green);
+    }
+
+    #[test]
+    fn security_and_privacy_preferences_round_trip() {
+        let d = TempDir::new().unwrap();
+        let def = Settings::default();
+        assert!(!def.remote_images && !def.reduce_motion && !def.lock_on_minimize);
+        assert_eq!(def.auto_lock_minutes, Some(15));
+        let s = Settings { remote_images: true, reduce_motion: true, lock_on_minimize: true, auto_lock_minutes: None, ..def.clone() };
+        s.save(d.path()).unwrap();
+        assert_eq!(Settings::load(d.path()), s);
+        let raw: Value = serde_json::from_slice(&std::fs::read(Settings::path(d.path())).unwrap()).unwrap();
+        assert_eq!(raw["remote_images"], true);
+        assert_eq!(raw["reduce_motion"], true);
+        // out-of-range minutes are clamped, junk keeps the default
+        let v = json!({"auto_lock_minutes": 500, "remote_images": "yes"});
+        let l = Settings::from_json(&v);
+        assert_eq!(l.auto_lock_minutes, Some(60));
+        assert!(!l.remote_images);
     }
 
     #[test]

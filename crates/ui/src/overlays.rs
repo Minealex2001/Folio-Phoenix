@@ -1031,6 +1031,8 @@ impl RenderOnce for DialogButton {
 #[derive(IntoElement)]
 pub struct Dialog {
     title: SharedString,
+    subtitle: Option<SharedString>,
+    icon: Option<(IconName, bool)>,
     width: Option<Pixels>,
     layer: bool,
     leaving: bool,
@@ -1045,6 +1047,8 @@ impl Dialog {
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
+            subtitle: None,
+            icon: None,
             width: None,
             layer: false,
             leaving: false,
@@ -1057,6 +1061,16 @@ impl Dialog {
     /// Card width (default: `dialog_width`).
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
+        self
+    }
+    /// Explanatory line under the title.
+    pub fn subtitle(mut self, text: impl Into<SharedString>) -> Self {
+        self.subtitle = Some(text.into());
+        self
+    }
+    /// A tinted icon tile before the title (`danger`: red instead of the accent).
+    pub fn icon(mut self, icon: IconName, danger: bool) -> Self {
+        self.icon = Some((icon, danger));
         self
     }
     /// Draw above everything else (deferred); the parent must be a full-size root.
@@ -1119,13 +1133,45 @@ impl RenderOnce for Dialog {
             .flex_col()
             .gap(t.space_3)
             .text_color(t.text)
-            .child(
-                div()
-                    .text_size(t.text_xl)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_strong)
-                    .child(self.title),
-            )
+            .child({
+                let heading = div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_1)
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_family(if self.icon.is_some() { t.title_family() } else { t.sans.clone() })
+                            .text_size(t.text_xl)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_strong)
+                            .child(self.title),
+                    )
+                    .children(self.subtitle.map(|s| {
+                        div().text_size(t.text_md).line_height(relative(t.line_relaxed)).text_color(t.text_muted).child(s)
+                    }));
+                match self.icon {
+                    Some((icon, danger)) => div()
+                        .flex()
+                        .items_start()
+                        .gap(t.space_3)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size(px(38.))
+                                .rounded(t.radius_md)
+                                .bg(if danger { t.danger_soft } else { t.accent_soft })
+                                .child(Icon::new(icon).size(t.icon_xl).color(if danger { t.danger } else { t.accent_text })),
+                        )
+                        .child(heading)
+                        .into_any_element(),
+                    None => heading.into_any_element(),
+                }
+            })
             .child(
                 div()
                     .flex()
