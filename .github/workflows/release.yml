@@ -10,6 +10,9 @@ on:
   # Agent branches: installers as run artifacts only, never published.
   push:
     branches: ["cloud/**"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   # Nightly from master, 04:00 UTC.
   schedule:
     - cron: "0 4 * * *"
