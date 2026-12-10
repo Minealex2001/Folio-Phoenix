@@ -65,7 +65,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 - **Subagentes:** delegar la implementación en modelos más baratos. **Nunca Fable en un subagente**: pasar
   siempre `model` explícito, `sonnet` por defecto y `opus` como máximo. Paralelizar por módulo; tú defines
   antes las interfaces y a quién pertenece cada fichero; cada agente compila pronto y a menudo. Pedir
-  estado a los agentes en marcha en vez de decir que no se ve. Pueden usar internet para documentación
+  estado a los agentes en marcha en vez de decir que no se ve. El dueño dio permiso expreso (2026-12-10) para que los agentes y tú leáis documentación en internet, y lo prefiere a que algo salga mal por no consultarla: antes de fiarse de la memoria para una API, un formato o un sistema que no se puede probar aquí, leer la fuente oficial y citarla. Sin enviar nada del dueño en las peticiones. Pueden usar internet para documentación
   oficial. Los arreglos pequeños y de calidad los haces tú directamente.
 - **Mira primero la app antigua.** Antes de un mockup, una decisión o un encargo sobre un área, leer cómo
   lo hace Flutter: `FolioApp/docs/FEATURES.md` (unas 3.100 líneas, secciones numeradas; algunas duplicadas
