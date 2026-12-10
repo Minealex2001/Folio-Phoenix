@@ -14,8 +14,12 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   - Nada de API de Windows fuera de un módulo con `#[cfg(windows)]` detrás de una interfaz propia (como
     `tray.rs`, `instance.rs`, `autostart.rs`, `crates/meeting/src/sys.rs`). El resto del código no sabe en
     qué sistema está.
-  - Cada función de sistema nueva llega con su interfaz y dice qué haría en macOS y Linux; si no se
-    implementa, compila y degrada con elegancia (la opción no aparece), nunca un `todo!()`.
+  - **Tiene que funcionar todo en los tres sistemas** (dueño, 2026-12-10, tajante: ocultar una opción en
+    macOS porque no está hecha no vale). Cada función de sistema se implementa en Windows, macOS y Linux
+    detrás de su interfaz. Si una no está hecha todavía en un sistema, se dice como pendiente, no se
+    presenta como diseño. Nunca `todo!()` ni paneles que revientan.
+  - No hay Mac ni Linux para probar: de lo de esos sistemas se informa siempre con una de tres etiquetas,
+    «solo compila», «probado en CI» (diciendo qué se ejecutó) o «sin hacer». Nunca «funciona» por compilar.
   - Rutas con `dirs`/`std::path`, nunca `%APPDATA%` ni barras a mano; sin dar por hecho `.exe`, registro,
     `tar.exe`, PowerShell ni Vulkan (en macOS es Metal).
   - Lo que solo existe en Windows hoy y falta en los otros: bandeja, instancia única, arranque con el
