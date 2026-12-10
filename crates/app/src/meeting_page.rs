@@ -320,12 +320,19 @@ impl MeetingPage {
         let now = self.playing_segment();
         if now != self.last_played {
             self.last_played = now;
-            if self.follow_play
-                && let Some(i) = now
-                && let Some(r) = self.rows.iter().position(|r| matches!(r, Row::Seg(s) if *s == i))
-            {
-                self.list.scroll_to_reveal_item(r);
+            if self.follow_play {
+                self.reveal_playing();
             }
+        }
+    }
+
+    /// Bring the line being played into view, with the next two under it so it is not glued to the edge.
+    fn reveal_playing(&mut self) {
+        if let Some(i) = self.last_played.or_else(|| self.playing_segment())
+            && let Some(r) = self.rows.iter().position(|r| matches!(r, Row::Seg(s) if *s == i))
+        {
+            self.list.scroll_to_reveal_item((r + 2).min(self.rows.len().saturating_sub(1)));
+            self.list.scroll_to_reveal_item(r);
         }
     }
 
@@ -1189,6 +1196,9 @@ impl MeetingPage {
                     div().flex_none().flex().items_center().gap(t.space_1_5).px(t.space_2).py(px(1.)).rounded(t.radius_full).bg(t.danger_soft).text_size(t.text_xs).text_color(t.danger_text).child(StatusDot::new(Tone::Danger).pulsing(true)).child("En directo")
                 })),
         );
+        if live.is_some() && speakers_after_stop(cx) {
+            head = head.child(div().w_full().text_size(t.text_xs).text_color(t.text_faint).child("Las voces de la llamada se separan por hablante al detener la grabación."));
+        }
         if live.is_none() {
             head = head.child(div().w_full().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(match model {
                 Some(m) => format!("{n} intervenciones · {m}"),
@@ -1282,11 +1292,30 @@ impl MeetingPage {
                     ),
                 )
             });
+            let playing = self.player.as_ref().is_some_and(|p| p.is_playing());
+            let back_to_play = (live.is_none() && playing && !self.follow_play).then(|| {
+                div().absolute().bottom(t.space_3).left_0().right_0().flex().justify_center().child(slide_in(
+                    div().rounded(t.radius_full).bg(t.bg_content).shadow_md().child(Button::new("tr-to-play", "Seguir la reproducción").outline().sm().icon(IconName::ArrowDown).on_click(cx.listener(|this, _, _, cx| {
+                        this.follow_play = true;
+                        this.reveal_playing();
+                        cx.notify();
+                    }))),
+                    "tr-to-play-in",
+                    t,
+                    Edge::Bottom,
+                    t.space_2,
+                    t.motion_base,
+                ))
+            });
             div()
                 .id("transcript-list")
                 .relative()
                 // scrolling by hand: playback stops dragging the view back to the playing line
-                .on_scroll(cx.listener(|this, _, _, _| this.follow_play = false))
+                .on_scroll(cx.listener(|this, _, _, cx| {
+                    if std::mem::take(&mut this.follow_play) {
+                        cx.notify();
+                    }
+                }))
                 .flex_1()
                 .min_h_0()
                 // a click on the background (not on a line) lets the selected line go
@@ -1297,6 +1326,7 @@ impl MeetingPage {
                 }))
                 .child(rows)
                 .children(back_to_end)
+                .children(back_to_play)
                 .into_any_element()
         };
         div()
@@ -1639,6 +1669,14 @@ impl Render for MeetingPage {
     }
 }
 
+
+/// Whether the voices of the system track will be told apart when this recording stops (the switch is
+/// on and its models are here). The fake engine says yes so the notice can be seen in tests.
+fn speakers_after_stop(cx: &gpui::App) -> bool {
+    use folio_meeting::models::SPEAKER_MODELS;
+    crate::engine::fake_enabled()
+        || (crate::meeting_prefs::get(cx).speakers && SPEAKER_MODELS.iter().all(|m| crate::meeting_models::state(m) == crate::meeting_models::ModelState::Ready))
+}
 
 #[cfg(test)]
 mod tests {
