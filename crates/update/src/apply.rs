@@ -431,6 +431,8 @@ mod tests {
         z.finish().unwrap();
     }
 
+    // The swap is macOS (renamex_np) and Linux (renameat2, so it runs in CI here); Windows has no .app.
+    #[cfg(unix)]
     #[test]
     fn a_new_app_bundle_replaces_the_old_one_in_one_step() {
         let d = tempfile::tempdir().unwrap();
