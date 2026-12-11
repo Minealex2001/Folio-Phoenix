@@ -146,9 +146,10 @@ Decidido por el dueño (2026-12-10):
   datos. Bajar de canal no retrocede versión: se espera a que el canal alcance la versión instalada.
 - Antes de cada cambio de formato de la libreta, copia de seguridad automática.
 - Actualizador (PR #1, `cloud/actualizador`): `crates/update` (`folio-update`), `tools/folio-sign`,
-  `crates/app/src/updates.rs` y `update_ui.rs`; todo en `docs/ACTUALIZACIONES.md`. La clave pública real
-  (`RELEASE_PUBLIC_KEY`) y el secreto `FOLIO_UPDATE_SIGNING_KEY` los pone el dueño; hasta entonces la app
-  dice que no puede actualizarse sola. Nightly es otra identidad de compilación (`FOLIO_CHANNEL=nightly`:
+  `crates/app/src/updates.rs` y `update_ui.rs`; todo en `docs/ACTUALIZACIONES.md`. Clave de firma creada el
+  2026-12-11 (pública en `RELEASE_PUBLIC_KEY`, id `d3de65aed1688543`; la privada solo en el secreto de
+  Actions `FOLIO_UPDATE_SIGNING_KEY`, nunca en el repositorio). Una versión sin clave dice que no se
+  actualiza sola y abre la página de versiones. Nightly es otra identidad de compilación (`FOLIO_CHANNEL=nightly`:
   «Folio Nightly», `app.folio.nightly`, datos en `FolioNightly`).
 - Las actualizaciones van firmadas con una clave propia, independiente de los certificados de Windows y
   Apple; la app no instala nada que no verifique.
