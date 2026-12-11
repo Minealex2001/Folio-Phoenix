@@ -106,6 +106,8 @@ struct Drag {
 
 #[path = "cal_own.rs"]
 mod own;
+#[path = "cal_edit.rs"]
+mod edit;
 
 pub struct CalendarScreen {
     db: PathBuf,
@@ -158,6 +160,8 @@ pub struct CalendarScreen {
     _tick: Option<Task<()>>,
     /// The «Propios» section: create, rename, colour, delete (`cal_own.rs`).
     own: own::Own,
+    /// The event sheet and the series scope question (`cal_edit.rs`).
+    edit: edit::Edit,
     _subs: Vec<Subscription>,
 }
 
@@ -198,6 +202,7 @@ impl CalendarScreen {
             connect: None,
             connect_presence: Presence::new(false),
             own: Default::default(),
+            edit: Default::default(),
             connect_subs: Vec::new(),
             drag: None,
             grid: Rc::new(Cell::new(Bounds::default())),
@@ -457,7 +462,7 @@ impl CalendarScreen {
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = ev.keystroke.key.as_str();
-        if k == "escape" && self.own_escape(window, cx) {
+        if k == "escape" && (self.edit_escape(cx) || self.own_escape(window, cx)) {
             return;
         }
         if k == "escape" {
@@ -471,7 +476,7 @@ impl CalendarScreen {
             }
             return;
         }
-        if self.composer_presence.is_open() || self.connect_presence.is_open() || self.own.busy() {
+        if self.composer_presence.is_open() || self.connect_presence.is_open() || self.own.busy() || self.edit.busy() {
             return;
         }
         let m = &ev.keystroke.modifiers;
@@ -516,6 +521,11 @@ impl CalendarScreen {
             ComposerEvent::Update(id, d) => {
                 this.update_event(id.clone(), d.clone(), cx);
                 this.close_composer(cx);
+            }
+            ComposerEvent::More(d) => {
+                let data = folio_core::calendar::ItemData::new(d.title.clone(), d.start, d.end);
+                this.edit.queued = Some((data, d.calendar_id.clone()));
+                cx.notify();
             }
             ComposerEvent::CreateTask(t) => {
                 // The app writes it and reloads the calendar once it is stored.
@@ -844,11 +854,14 @@ impl CalendarScreen {
         }
     }
 
-    fn drag_end(&mut self, ev: &MouseUpEvent, cx: &mut Context<Self>) {
+    fn drag_end(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.drag.take() else { return };
         cx.notify();
         if !d.moved {
-            if d.kind == DragKind::Move {
+            if d.kind == DragKind::Move && ev.click_count >= 2 && d.item.origin == Origin::Event && d.item.editable {
+                // Double click: the whole sheet.
+                self.open_sheet_for(&d.item, window, cx);
+            } else if d.kind == DragKind::Move {
                 self.open_detail(d.item, ev.position, cx);
             }
             return;
@@ -1089,7 +1102,10 @@ impl CalendarScreen {
                             .whitespace_nowrap()
                             .gap(t.space_2)
                             .child(div().font_family(t.serif.clone()).text_size(if compact { t.text_xl } else { t.text_h2 }).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(main))
-                            .when(!self.narrow, |d| d.child(div().font_family(t.serif.clone()).text_size(t.text_md).text_color(t.text_faint).child(small))),
+                            // The year after a week's long title does not fit beside the controls in a smaller window.
+                            .when(!self.narrow && !(compact && self.side_open && self.eff_view() != View::Month), |d| {
+                                d.child(div().font_family(t.serif.clone()).text_size(t.text_md).text_color(t.text_faint).child(small))
+                            }),
                     )
                     .children(self.counts_line().filter(|_| !compact).map(|c| div().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(c))),
             )
@@ -1868,7 +1884,6 @@ impl CalendarScreen {
             Origin::External => self.data.as_ref().and_then(|d| d.sources.iter().find(|s| s.id == it.group)).map(|s| format!("{} · solo lectura", s.name)).unwrap_or_default(),
         };
         let mut actions = div().flex().items_center().gap(t.space_2).pt(t.space_1);
-        let id = it.id.clone();
         match it.origin {
             Origin::Task => {
                 let (a, b) = (it.clone(), it.clone());
@@ -1885,20 +1900,16 @@ impl CalendarScreen {
                     })));
             }
             Origin::Event if !self.locked => {
-                let (a, b) = (it.clone(), id.clone());
+                let (a, b) = (it.clone(), it.clone());
                 actions = actions
-                    .child(Button::new("cd-edit", "Editar").outline().sm().on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_detail(cx);
-                        let calendars = this.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default();
-                        let day = a.start.day;
-                        let (title, cal, len, id) = (a.title.clone(), a.group.clone(), a.grid_minutes(), a.id.clone());
-                        let slot = (!a.all_day).then_some(a.start.min);
-                        this.composer_pos = this.detail_pos;
-                        let c = cx.new(|cx| Composer::new(day, slot, calendars, Mode::Event, cx).editing(&id, &title, &cal, len, cx));
-                        let _ = window;
-                        this.attach_composer(c, cx);
-                    })))
-                    .child(Button::new("cd-del", "Eliminar").danger().sm().on_click(cx.listener(move |this, _, _, cx| this.delete_event(b.clone(), cx))));
+                    .child(Button::new("cd-edit", "Editar").outline().sm().on_click(cx.listener(move |this, _, window, cx| this.open_sheet_for(&a, window, cx))))
+                    .child(Button::new("cd-del", "Eliminar").danger().sm().on_click(cx.listener(move |this, _, _, cx| {
+                        if b.recurring {
+                            this.delete_occurrence(&b, cx);
+                        } else {
+                            this.delete_event(b.id.clone(), cx);
+                        }
+                    })));
             }
             _ => {}
         }
@@ -2134,7 +2145,7 @@ impl Render for CalendarScreen {
                 self.reload(cx);
             }
         }
-        if !self.focus.contains_focused(window, cx) && !self.composer_presence.is_open() && !self.connect_presence.is_open() && window.focused(cx).is_none() {
+        if !self.focus.contains_focused(window, cx) && !self.composer_presence.is_open() && !self.connect_presence.is_open() && !self.edit.busy() && window.focused(cx).is_none() {
             // Nothing has the keyboard: the calendar takes it, so its shortcuts work from the first moment.
             window.focus(&self.focus, cx);
         }
@@ -2145,6 +2156,12 @@ impl Render for CalendarScreen {
         let detail = self.render_detail(&t, cx);
         let composer = self.render_composer(cx);
         let connect = self.render_connect();
+        if let Some((data, cal)) = self.edit.queued.take() {
+            // «Más opciones» from the composer (it has no window to open the sheet with).
+            self.open_new_sheet(data, Some(cal), window, cx);
+        }
+        let sheet = self.render_sheet();
+        let scope = self.render_scope(&t, cx);
         let cal_menu = self.render_cal_menu(&t, cx);
         let cal_delete = self.render_cal_delete(&t, cx);
         div()
@@ -2155,7 +2172,7 @@ impl Render for CalendarScreen {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key_down(ev, window, cx)))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| this.drag_move(ev, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, _, cx| this.drag_end(ev, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.drag_end(ev, window, cx)))
             .children(side)
             .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(body))
             .children(detail)
@@ -2163,5 +2180,7 @@ impl Render for CalendarScreen {
             .children(connect)
             .children(cal_menu)
             .children(cal_delete)
+            .children(sheet)
+            .children(scope)
     }
 }

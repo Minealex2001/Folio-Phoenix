@@ -182,6 +182,33 @@ pub fn change_event(writer: &WriterHandle, id: String, f: impl FnOnce(&OwnEvent)
     })
 }
 
+/// Change a series on the writer thread: `f` gets its data and calendar and returns what to store
+/// (`folio_core::calendar::series`), the series' calendar and the new event's. The new event, if any,
+/// gets `new_id`. Returns how to undo it.
+pub fn apply_series(
+    writer: &WriterHandle,
+    id: String,
+    new_id: String,
+    f: impl FnOnce(&ItemData, &str) -> (folio_core::calendar::series::SeriesEdit, String, String) + Send + 'static,
+) -> Result<Option<crate::calendar_view::CalUndo>> {
+    run(writer, move |s| {
+        let Some(before) = s.cal_get_event(&id)? else { return Ok(None) };
+        let (edit, master_cal, extra_cal) = f(&before.data, &before.calendar_id);
+        match edit.master {
+            Some(data) => s.cal_put_event(&OwnEvent { id: id.clone(), calendar_id: master_cal, data })?,
+            None => {
+                s.cal_delete_event(&id)?;
+            }
+        }
+        let mut remove = Vec::new();
+        if let Some(data) = edit.extra {
+            s.cal_put_event(&OwnEvent { id: new_id.clone(), calendar_id: extra_cal, data })?;
+            remove.push(new_id);
+        }
+        Ok(Some(crate::calendar_view::CalUndo::Events { put: vec![before], remove }))
+    })
+}
+
 pub fn put_calendar(writer: &WriterHandle, c: Calendar) -> Result<()> {
     run(writer, move |s| s.cal_put_calendar(&c))
 }

@@ -54,6 +54,8 @@ pub struct SheetInput {
     pub calendars: Vec<Calendar>,
     /// The event already has meeting notes (the action reads «Abrir notas de la reunión»).
     pub has_meeting: bool,
+    /// Meetings can be created from the calendar (phase 3): until then the action is not shown.
+    pub offer_meeting: bool,
 }
 
 /// What the sheet asks of the calendar screen.
@@ -1345,15 +1347,21 @@ impl EventSheet {
                 );
             }
             Ends::Count(c) => {
-                end_row = end_row
-                    .child(stepper("fs-count", c, t, Self::cb(cx, |this, d: i32, _, cx| {
-                        this.edit_custom(cx, |r, _| {
-                            if let Ends::Count(c) = r.ends {
-                                r.ends = Ends::Count((c as i32 + d).clamp(1, 99) as u32);
-                            }
-                        })
-                    })))
-                    .child(div().text_size(t.text_sm).text_color(t.text_faint).child(if c == 1 { "vez" } else { "veces" }));
+                // The stepper and its word stay together when the row wraps.
+                end_row = end_row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space_2)
+                        .child(stepper("fs-count", c, t, Self::cb(cx, |this, d: i32, _, cx| {
+                            this.edit_custom(cx, |r, _| {
+                                if let Ends::Count(c) = r.ends {
+                                    r.ends = Ends::Count((c as i32 + d).clamp(1, 99) as u32);
+                                }
+                            })
+                        })))
+                        .child(div().text_size(t.text_sm).text_color(t.text_faint).child(if c == 1 { "vez" } else { "veces" })),
+                );
             }
             Ends::Never => {}
         }
@@ -1817,7 +1825,7 @@ impl Render for EventSheet {
             .child(form_row("Notas", &t, div().text_size(t.text_md).child(self.notes.clone())))
             .child(form_row("Calendario", &t, self.render_calendars(&t, cx)));
 
-        let body = div().flex().flex_col().flex_none().gap(t.space_4).pb(t.space_2).child(title).child(grid).child(self.render_meeting(&t, cx));
+        let body = div().flex().flex_col().flex_none().gap(t.space_4).pb(t.space_2).child(title).child(grid).when(self.input.offer_meeting, |d| d.child(self.render_meeting(&t, cx)));
         // The card has no scroll of its own: the body scrolls inside a height that fits the window.
         let max_h = (f32::from(window.viewport_size().height) - 230.).max(220.);
         let scroll = div()
