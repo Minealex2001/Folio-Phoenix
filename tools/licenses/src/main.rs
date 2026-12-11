@@ -106,7 +106,8 @@ fn run(check: bool) -> Result<()> {
         inv.absorb_about(bin.name, &about, &shipped_all)?;
         inv.locks.insert(bin.name.to_string(), lock_packages(&std::fs::read_to_string(root.join(bin.lock)).context(bin.lock)?));
     }
-    inv.add_notice_files()?;
+    let crate_texts: Value = serde_json::from_str(&std::fs::read_to_string(root.join("licenses/crate-texts.json")).context("licenses/crate-texts.json")?)?;
+    inv.add_notice_files(&root, &crate_texts)?;
     inv.add_extras(&root, &extra, &allowed)?;
 
     let outputs = [(OUT_NOTICES, inv.notices()), (OUT_DATA, inv.data()), (OUT_INVENTORY, inv.inventory(&targets))];
@@ -371,7 +372,15 @@ impl Inventory {
     /// A crate's NOTICE file (Apache-2.0 §4(d)) and its third-party licence file (code it took from other
     /// projects: svg2pdf's NOTICE, for one, says some of its functions are MPL-2.0) go along, whatever
     /// licence was chosen for the crate itself: they cover code its own licence does not.
-    fn add_notice_files(&mut self) -> Result<()> {
+    fn add_notice_files(&mut self, root: &Path, crate_texts: &Value) -> Result<()> {
+        // licenses/crate-texts.json: the real copyright line of crates whose package has no licence file (checked
+        // against upstream, kept in licenses/texts/crates). Entries are per name and version and must still be
+        // needed, so a crate that gets its own file or changes version makes the generator say so.
+        let mut wanted: BTreeMap<(String, String), &Value> = BTreeMap::new();
+        for e in crate_texts["crates"].as_array().context("crate-texts.json crates")? {
+            let (n, v) = (e["crate"].as_str().context("crate")?, e["version"].as_str().context("version")?);
+            wanted.insert((n.to_string(), v.to_string()), e);
+        }
         let keys: Vec<_> = self.comps.keys().cloned().collect();
         for k in keys {
             let c = &self.comps[&k];
@@ -402,7 +411,38 @@ impl Inventory {
                 let pick = if named.is_empty() { own } else { named };
                 let comp = self.comps.get_mut(&k).unwrap();
                 if pick.is_empty() {
-                    comp.note = "El paquete no trae fichero de licencia: texto genérico de SPDX, sin línea de copyright".into();
+                    if let Some(e) = wanted.remove(&k) {
+                        let license = e["license"].as_str().context("crate-texts.json: license")?.to_string();
+                        let mut set = Vec::new();
+                        for f in e["files"].as_array().context("crate-texts.json: files")? {
+                            // a file name (the entry's licence applies) or {file, license} for another licence
+                            let (f, lic) = match f.as_str() {
+                                Some(f) => (f, license.as_str()),
+                                None => (f["file"].as_str().context("file")?, f["license"].as_str().context("license")?),
+                            };
+                            let body = std::fs::read_to_string(root.join("licenses/texts/crates").join(f)).with_context(|| format!("crate-texts.json: {} {}: {f}", k.0, k.1))?;
+                            if is_template(&body) {
+                                bail!("crate-texts.json: {} {}: {f} still has the bare SPDX placeholder, not a real copyright line", k.0, k.1);
+                            }
+                            set.push((lic.to_string(), f.to_string(), body));
+                        }
+                        let templates: Vec<usize> = self.comps[&k].texts.iter().copied().filter(|i| is_template(&self.texts[*i].body)).collect();
+                        for i in templates {
+                            self.comps.get_mut(&k).unwrap().texts.remove(&i);
+                        }
+                        for (lic, f, body) in set {
+                            // the licence's own name (as cargo-about titles it) so a group is not headed by one crate's file
+                            let title = match lic.as_str() {
+                                "MIT" => "MIT License".to_string(),
+                                "BSD-3-Clause" => "BSD 3-Clause \"New\" or \"Revised\" License".to_string(),
+                                _ => format!("{f} ({} {})", k.0, k.1),
+                            };
+                            let i = self.text(&lic, &title, &body);
+                            self.comps.get_mut(&k).unwrap().texts.insert(i);
+                        }
+                    } else {
+                        comp.note = "El paquete no trae fichero de licencia: texto genérico de SPDX, sin línea de copyright".into();
+                    }
                 } else {
                     let templates: Vec<usize> = comp.texts.iter().copied().filter(|i| is_template(&self.texts[*i].body)).collect();
                     for i in templates {
@@ -418,6 +458,9 @@ impl Inventory {
                 let i = self.text("NOTICE", &format!("{n} ({} {})", k.0, k.1), &body);
                 self.comps.get_mut(&k).unwrap().texts.insert(i);
             }
+        }
+        if let Some(((n, v), _)) = wanted.into_iter().next() {
+            bail!("licenses/crate-texts.json: {n} {v} no longer needs an entry (version changed, not compiled, or its package now has a licence file): update or remove it");
         }
         Ok(())
     }
