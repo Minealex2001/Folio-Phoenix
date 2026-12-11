@@ -1,0 +1,17 @@
+[package]
+name = "folio-icons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Turns Folio's one icon source (assets/icon/folio.svg) into .ico, the macOS iconset and PNG sizes"
+
+# Build tool only (crates/app/build.rs and the packaging scripts): nothing of it ships inside Folio.
+# resvg and tiny-skia are the versions gpui already brings in (Cargo.lock), without text or system fonts.
+[dependencies]
+resvg = { version = "0.49", default-features = false }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "png-format"] }
+
+[[bin]]
+name = "folio-icons"
+path = "src/main.rs"

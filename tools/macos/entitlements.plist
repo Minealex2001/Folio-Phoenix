@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Hardened runtime entitlements for a Developer ID build (tools/macos/bundle.sh with MACOS_SIGN_IDENTITY).
+     Meetings record the microphone: with the hardened runtime that needs the audio-input entitlement, or
+     macOS refuses it without asking.
+     https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.audio-input
+     The system-audio tap is covered by NSAudioCaptureUsageDescription in Info.plist (no entitlement). -->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+</dict>
+</plist>

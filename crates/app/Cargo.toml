@@ -79,3 +79,10 @@ notify-rust = "4"
 [dev-dependencies]
 tempfile = "3"
 
+
+# build.rs: on Windows, folio.exe gets the app icon (resource 1, which GPUI also loads for its windows) and
+# its version information. embed-resource is the one gpui already uses for its manifest; folio-icons is
+# Folio's own build tool. Neither ships inside Folio.
+[build-dependencies]
+embed-resource = "3"
+folio-icons = { path = "../../tools/folio-icons" }
