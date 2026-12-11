@@ -432,6 +432,8 @@ pub fn parse(text: &str) -> Result<IcsDoc, IcsError> {
                 rrule,
                 exdates,
                 url,
+                // Reminders of a subscribed calendar are its owner's, not ours.
+                alarms: Vec::new(),
             },
             editable: false,
             sync: SyncStatus::Synced,

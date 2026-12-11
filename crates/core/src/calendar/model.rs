@@ -131,12 +131,15 @@ pub struct ItemData {
     /// A link back to the item in its source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Reminders, in minutes before the start (0 = at the start). Sorted, no repeats.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alarms: Vec<u32>,
 }
 
 impl ItemData {
     /// A simple timed or all-day item.
     pub fn new(title: impl Into<String>, start: When, end: Option<When>) -> Self {
-        Self { title: title.into(), notes: String::new(), location: String::new(), start, end, rrule: None, exdates: Vec::new(), url: None }
+        Self { title: title.into(), notes: String::new(), location: String::new(), start, end, rrule: None, exdates: Vec::new(), url: None, alarms: Vec::new() }
     }
 
     pub fn all_day(&self) -> bool {

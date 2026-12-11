@@ -111,3 +111,9 @@ mod tests {
         assert_eq!(civil_from_days(nth_weekday(2026, 10, 6, -1).unwrap()), (2026, 10, 25));
     }
 }
+
+/// The first day of the week that holds `day`, for a week that starts on weekday `first`
+/// (Monday = 0 … Sunday = 6).
+pub fn week_start_of(day: i64, first: u32) -> i64 {
+    day - i64::from((weekday(day) + 7 - first % 7) % 7)
+}

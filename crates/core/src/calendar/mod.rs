@@ -7,6 +7,8 @@ pub mod ics;
 pub mod model;
 pub mod provider;
 pub mod recur;
+pub mod repeat;
+pub mod series;
 pub mod tz;
 
 pub use expand::{Occurrence, expand};
