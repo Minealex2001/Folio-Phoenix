@@ -543,7 +543,7 @@ impl Focusable for EventSheet {
 
 impl EventSheet {
     pub fn new(input: SheetInput, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let offset = crate::clock::unix_offset_ms;
+        let offset = crate::cal_data::offset_at;
         let span = Span::from_data(&input.data, &offset);
         let rep = Rep::of(input.data.rrule.as_deref(), span.start_day);
         let alarms = if input.id.is_none() && input.data.alarms.is_empty() && !span.all_day {
