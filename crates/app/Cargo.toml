@@ -16,6 +16,8 @@ folio-ui = { path = "../ui" }
 folio-meeting = { path = "../meeting" }
 # Import and export (Markdown, HTML, PDF, Notion ZIP).
 folio-interop = { path = "../interop" }
+# Build-time identity (Folio / Folio Nightly / Folio (desarrollo)) and updates.
+folio-update = { path = "../update" }
 anyhow.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1"

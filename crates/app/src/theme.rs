@@ -17,6 +17,18 @@ pub const APP_NAME: &str = "Folio";
 /// for the real app (they also use a different data folder, see `paths`).
 pub const WINDOW_TITLE: &str = if cfg!(debug_assertions) { "Folio (dev)" } else { "Folio" };
 
+/// The app's name for this build's identity: «Folio Nightly» in a Nightly, «Folio» otherwise (a
+/// development build keeps showing «Folio»; only its window title and data folder tell it apart).
+pub fn app_name() -> &'static str {
+    if folio_update::identity().edition == folio_update::Edition::Nightly { folio_update::identity().display_name } else { APP_NAME }
+}
+
+/// Title of the main window (see [`WINDOW_TITLE`]; a Nightly says «Folio Nightly»).
+#[allow(dead_code)] // until main.rs uses it instead of WINDOW_TITLE
+pub fn window_title() -> &'static str {
+    if folio_update::identity().edition == folio_update::Edition::Nightly { folio_update::identity().display_name } else { WINDOW_TITLE }
+}
+
 pub struct Theme {
     // Surfaces
     pub bg: Hsla,

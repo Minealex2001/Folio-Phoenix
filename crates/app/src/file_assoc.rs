@@ -34,15 +34,33 @@ pub fn extension() -> String {
 pub fn prog_id() -> String {
     if std::env::var_os("FOLIO_TEST_ASSOC_EXT").is_some() {
         "Folio.Backup.Test".into()
-    } else if cfg!(debug_assertions) {
-        DEV_PROG_ID.into()
     } else {
-        RELEASE_PROG_ID.into()
+        folio_update::identity().prog_id.into()
     }
 }
 
-const RELEASE_PROG_ID: &str = "Folio.Backup";
-const DEV_PROG_ID: &str = "Folio.Backup.Dev";
+use folio_update::channel::identity_of;
+use folio_update::Edition;
+
+/// The edition a ProgID belongs to (the test one belongs to none).
+fn edition_of(prog_id: &str) -> Option<Edition> {
+    [Edition::Main, Edition::Nightly, Edition::Dev].into_iter().find(|e| identity_of(*e).prog_id == prog_id)
+}
+
+/// Who may take the association from whom: Folio over Nightly over development builds.
+fn rank(prog_id: &str) -> u8 {
+    match edition_of(prog_id) {
+        Some(Edition::Main) => 3,
+        Some(Edition::Nightly) => 2,
+        Some(Edition::Dev) => 1,
+        None => 0,
+    }
+}
+
+/// The app's display name for a ProgID («Folio», «Folio Nightly», «Folio (desarrollo)»).
+fn app_name_of(prog_id: &str) -> &'static str {
+    identity_of(edition_of(prog_id).unwrap_or(Edition::Dev)).display_name
+}
 
 /// Whether a command-line argument is a backup to open (by extension: the real one or the test one).
 pub fn backup_arg(arg: &str) -> Option<PathBuf> {
@@ -83,7 +101,7 @@ pub fn explorer_command(exe: &Path) -> String {
 /// Registry values to write: (subkey under `Software\Classes`, value name (`""` = the default value), data).
 /// As Microsoft's «File Types» page asks, the ProgID is also listed under the extension's `OpenWithProgids`.
 pub fn registry_values(ext: &str, prog_id: &str, exe: &Path) -> Vec<(String, String, String)> {
-    let name = if prog_id == DEV_PROG_ID { "Copia de seguridad de Folio (desarrollo)" } else { "Copia de seguridad de Folio" };
+    let name = format!("Copia de seguridad de {}", app_name_of(prog_id));
     vec![
         (ext.to_string(), String::new(), prog_id.to_string()),
         (format!("{ext}\\OpenWithProgids"), prog_id.to_string(), String::new()),
@@ -114,9 +132,10 @@ pub struct Current {
 /// Whether this build should (re)write the association.
 ///
 /// Rule: take it when nobody has it, or when the one who has it points to an executable that no longer
-/// exists. Never take it from another Folio executable that still exists, with one exception: a release
-/// build takes it from a development build (the installed app is what a double-click should open; a dev
-/// build is a working copy). A dev build never takes it from a release one.
+/// exists. Never take it from another Folio executable that still exists, with one exception: a more
+/// important edition takes it from a less important one (Folio over Folio Nightly over a development
+/// build: the installed app is what a double-click should open). Nightly and dev builds never take it
+/// from Folio, and a dev build never from Nightly.
 pub fn decide(cur: &Current, ours: &str, our_cmd: &str, exists: impl Fn(&Path) -> bool) -> bool {
     let Some(pid) = cur.prog_id.as_deref().filter(|p| !p.is_empty()) else { return true };
     let target_alive = cur.command.as_deref().and_then(exe_of_command).is_some_and(|e| exists(&e));
@@ -127,7 +146,7 @@ pub fn decide(cur: &Current, ours: &str, our_cmd: &str, exists: impl Fn(&Path) -
     if !target_alive {
         return true;
     }
-    ours == RELEASE_PROG_ID && pid == DEV_PROG_ID
+    edition_of(pid).is_some() && rank(ours) > rank(pid)
 }
 
 /// Register at startup when needed. Never fails loudly: an association is a convenience.
@@ -243,7 +262,7 @@ mod sys {
         let packages = mime.join("packages");
         std::fs::create_dir_all(&apps).and_then(|_| std::fs::create_dir_all(&packages)).map_err(|e| e.to_string())?;
         let mt = linux::mime_type(ext);
-        let app_name = if pid == super::RELEASE_PROG_ID { "Folio" } else { "Folio (desarrollo)" };
+        let app_name = super::app_name_of(pid);
         std::fs::write(apps.join(linux::desktop_id(pid)), linux::desktop_entry(app_name, cmd, &mt)).map_err(|e| e.to_string())?;
         std::fs::write(packages.join(linux::mime_package(pid)), linux::mime_xml(ext, &mt, name)).map_err(|e| e.to_string())?;
         // Both tools come with the desktop (shared-mime-info, desktop-file-utils); without them the files
@@ -278,7 +297,7 @@ use sys::exe as program_path;
 pub mod linux {
     use std::path::PathBuf;
 
-    /// `Folio.Backup` → `folio.desktop`; `Folio.Backup.Dev` → `folio-dev.desktop`; the test ProgID →
+    /// `Folio.Backup` → `folio.desktop`; `Folio.Backup.Nightly` → `folio-nightly.desktop`; `Folio.Backup.Dev` → `folio-dev.desktop`; the test ProgID →
     /// `folio-test.desktop`. The release name is the one `tools/linux/install.sh` uses.
     pub fn desktop_id(prog_id: &str) -> String {
         format!("{}.desktop", stem(prog_id))
@@ -358,6 +377,8 @@ pub mod tests {
     fn the_desktop_entry_and_mime_type_open_backups_with_this_program() {
         assert_eq!(linux::desktop_id("Folio.Backup"), "folio.desktop", "the name tools/linux/install.sh uses");
         assert_eq!(linux::desktop_id("Folio.Backup.Dev"), "folio-dev.desktop");
+        assert_eq!(linux::desktop_id("Folio.Backup.Nightly"), "folio-nightly.desktop");
+        assert_eq!(linux::mime_package("Folio.Backup.Nightly"), "folio-nightly.xml");
         assert_eq!(linux::desktop_id("Folio.Backup.Test"), "folio-test.desktop");
         assert_eq!(linux::mime_type(".foliobackup"), "application/x-foliobackup");
         let exe = PathBuf::from("/home/ana/Descargas/Folio x86_64.AppImage");
@@ -425,10 +446,19 @@ pub mod tests {
         assert!(!decide(&cur(Some("Folio.Backup"), Some(ours)), "Folio.Backup", ours, alive), "already ours");
         assert!(decide(&cur(Some("Folio.Backup"), Some(r#""C:\gone\folio.exe" "%1""#)), "Folio.Backup", ours, alive), "broken: repaired");
         assert!(!decide(&cur(Some("Folio.Backup"), Some(r#""C:\alive\folio.exe" "%1""#)), "Folio.Backup", ours, alive), "another copy that exists keeps it");
-        assert!(!decide(&cur(Some("Folio.Backup"), Some(r#""C:\alive\folio.exe" "%1""#)), DEV_PROG_ID, ours, alive), "dev never takes it from release");
-        assert!(decide(&cur(Some(DEV_PROG_ID), Some(r#""C:\alive\folio.exe" "%1""#)), "Folio.Backup", ours, alive), "release takes it from dev");
-        assert!(decide(&cur(Some("Other.App"), Some(r#""C:\gone\x.exe" "%1""#)), DEV_PROG_ID, ours, alive));
-        assert!(!decide(&cur(Some("Other.App"), Some(r#""C:\alive\x.exe" "%1""#)), DEV_PROG_ID, ours, alive));
+        assert!(!decide(&cur(Some("Folio.Backup"), Some(r#""C:\alive\folio.exe" "%1""#)), "Folio.Backup.Dev", ours, alive), "dev never takes it from release");
+        assert!(decide(&cur(Some("Folio.Backup.Dev"), Some(r#""C:\alive\folio.exe" "%1""#)), "Folio.Backup", ours, alive), "release takes it from dev");
+        let (main, nightly) = ("Folio.Backup", "Folio.Backup.Nightly");
+        let alive_cmd = r#""C:\alive\folio.exe" "%1""#;
+        assert!(!decide(&cur(Some(main), Some(alive_cmd)), nightly, ours, alive), "nightly never takes it from Folio");
+        assert!(decide(&cur(Some(nightly), Some(alive_cmd)), main, ours, alive), "Folio takes it from nightly");
+        assert!(decide(&cur(Some("Folio.Backup.Dev"), Some(alive_cmd)), nightly, ours, alive), "nightly takes it from dev");
+        assert!(!decide(&cur(Some(nightly), Some(alive_cmd)), "Folio.Backup.Dev", ours, alive), "dev never takes it from nightly");
+        assert!(decide(&cur(Some(main), Some(r#""C:\gone\folio.exe" "%1""#)), nightly, ours, alive), "Folio's is broken: nightly may take it");
+        assert_eq!(registry_values(".foliobackup", nightly, Path::new("C:\\n.exe"))[2].2, "Copia de seguridad de Folio Nightly");
+        assert_eq!(registry_values(".foliobackup", "Folio.Backup.Dev", Path::new("C:\\n.exe"))[2].2, "Copia de seguridad de Folio (desarrollo)");
+        assert!(decide(&cur(Some("Other.App"), Some(r#""C:\gone\x.exe" "%1""#)), "Folio.Backup.Dev", ours, alive));
+        assert!(!decide(&cur(Some("Other.App"), Some(r#""C:\alive\x.exe" "%1""#)), "Folio.Backup.Dev", ours, alive));
     }
 
     #[test]
