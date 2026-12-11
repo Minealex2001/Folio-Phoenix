@@ -500,10 +500,7 @@ impl FolioApp {
             OnboardingEvent::RestoreBackup => this.pick_backup_file(cx),
             OnboardingEvent::NotebookTrash => this.open_notebook_trash(cx),
             OnboardingEvent::Import => this.open_import_new(cx),
-            OnboardingEvent::ImportOld(repo) => {
-                let startup = Startup { source: Source::Import(repo.clone()), open_largest: false, data_dir: this.data_dir.clone() };
-                this.start_notebook(startup, cx);
-            }
+            OnboardingEvent::ImportOld { dirs, select } => this.open_import_old(dirs.clone(), select.clone(), cx),
             OnboardingEvent::Settings(s) => {
                 let system = view.read(cx).system;
                 this.settings_changed(s.clone(), system, cx);

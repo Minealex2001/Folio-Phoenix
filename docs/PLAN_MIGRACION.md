@@ -596,3 +596,15 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - Arreglos de calidad de Reuniones tras la revisión del dueño: selector real de micrófono, salida e idioma (en la hoja y en Ajustes), Ajustes con scroll, la hoja de nueva reunión bloquea el fondo, ventana flotante rehecha.
 - Pendiente inmediato: pasada de calidad completa a Reuniones, control por control, antes de abrir nada nuevo.
 - La memoria de trabajo del proyecto (reglas, forma de trabajar, trampas de GPUI, pendientes detallados) vive en `CLAUDE.md`, en la raíz de `Octavo`. Los guiones de prueba de la app están en `tools/ui-test/`.
+
+## Entrega del 2026-12-11: libretas del Folio anterior, también cifradas (rama `cloud/folio-anterior`, PR #4)
+
+- `folio-store::oldvault` lee las libretas de la app Flutter sin tocarlas: formato 0 (`vault.bin`) y 1 (`repo/`),
+  cifradas o no, con los tres perfiles de Argon2id. Contraseña incorrecta = fallo de autenticación de AES-GCM.
+- La migración guiada está en el diálogo de importar (lista, contraseña, progreso, resumen). El primer uso
+  («Traer lo que ya tengo» › «Folio anterior») ya no importa por su cuenta: abre ese mismo diálogo con la
+  libreta elegida, así que pide la contraseña de las cifradas y acepta el formato antiguo.
+- Carpetas del Folio anterior: Windows `%APPDATA%\Folio`; macOS el contenedor de `com.minealexgames.folio.macos`;
+  Linux `~/.local/share/com.example.folio` (comprobado en el código de la app antigua). macOS y Linux: solo compila
+  hasta que la CI lo confirme; nadie lo ha visto con una libreta real. En macOS los nombres de las libretas salen
+  de `Library/Preferences/com.minealexgames.folio.macos.plist` (preferencias de la app antigua, solo lectura).

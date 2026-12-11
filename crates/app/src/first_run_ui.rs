@@ -201,7 +201,7 @@ impl Onboarding {
             },
         );
         for (i, v) in self.old_vaults.iter().enumerate() {
-            let repo = v.repo.clone();
+            let dir = v.dir.clone();
             old = old.child(
                 div()
                     .flex()
@@ -211,9 +211,10 @@ impl Onboarding {
                     .py(t.space_2)
                     .rounded(t.radius_md)
                     .bg(t.bg_content)
-                    .child(Icon::new(IconName::BookOpen).size(t.icon_sm).color(t.text_muted))
-                    .child(div().flex_1().min_w_0().truncate().text_color(t.text_strong).child(v.name.clone()))
-                    .child(Button::new(SharedString::from(format!("onb-old-{i}")), "Traer").outline().sm().disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.import_old(repo.clone(), cx)))),
+                    .child(Icon::new(if v.encrypted { IconName::Lock } else { IconName::BookOpen }).size(t.icon_sm).color(t.text_muted))
+                    .child(div().flex_1().min_w_0().truncate().text_color(t.text_strong).child(v.label()))
+                    .children(v.encrypted.then(|| div().text_size(t.text_xs).text_color(t.text_faint).child("Cifrada")))
+                    .child(Button::new(SharedString::from(format!("onb-old-{i}")), "Traer").outline().sm().disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.import_old(None, Some(dir.clone()), cx)))),
             );
         }
         old = old
@@ -228,7 +229,7 @@ impl Onboarding {
             "Una carpeta de archivos .md con sus subcarpetas, enlaces [[ ]] e imágenes, o el ZIP de «Exportar» de Notion en formato Markdown y CSV.".into(),
         )
         .child(div().flex().child(Button::new("onb-imp-files", "Elegir…").outline().sm().disabled(busy).on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::Import)))));
-        let mut col = div()
+        let col = div()
             .flex()
             .flex_col()
             .gap(t.space_4)
@@ -237,31 +238,21 @@ impl Onboarding {
             .child(old)
             .child(backup)
             .child(files);
-        if busy {
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(t.space_2)
-                    .text_size(t.text_sm)
-                    .text_color(t.text_muted)
-                    .child(Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.accent_text).spin(true))
-                    .child("Importando el Folio anterior… La libreta se abrirá al terminar."),
-            );
-        }
         col.into_any_element()
     }
 
-    fn import_old(&mut self, repo: std::path::PathBuf, cx: &mut Context<Self>) {
-        self.busy = true;
+    /// The guided migration of the import dialog, which asks for the password of an encrypted
+    /// notebook and shows the progress and the summary. `dirs`: where to look (None: this computer).
+    fn import_old(&mut self, dirs: Option<Vec<std::path::PathBuf>>, select: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         self.error = None;
-        cx.emit(OnboardingEvent::ImportOld(repo));
+        let dirs = dirs.unwrap_or_else(first_run::old_app_dirs);
+        cx.emit(OnboardingEvent::ImportOld { dirs, select });
         cx.notify();
     }
 
     fn pick_old(&mut self, cx: &mut Context<Self>) {
         let forced = first_run::test_pick("FOLIO_TEST_PICK_OLD");
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Traer esta libreta".into()) }));
+        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Buscar aquí".into()) }));
         self.task = Some(cx.spawn(async move |this, cx| {
             let picked = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -269,15 +260,12 @@ impl Onboarding {
                 _ => None,
             };
             let Some(dir) = picked else { return };
-            // The notebook's own folder or its `repo` folder.
-            let repo = if dir.join("tree.json").is_file() { dir } else { dir.join("repo") };
+            // The old app's folder, its `folio_vaults`, one notebook's folder or its `repo` folder: the
+            // dialog lists what it finds there (or says it found nothing).
+            let dir = if dir.file_name().is_some_and(|n| n == "repo") && dir.join("tree.json").is_file() { dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
             this.update(cx, |this, cx| {
-                if repo.join("tree.json").is_file() {
-                    this.import_old(repo, cx);
-                } else {
-                    this.error = Some("Esa carpeta no es una libreta del Folio anterior (le falta tree.json).".into());
-                    cx.notify();
-                }
+                let one = folio_store::oldvault::probe_old_vault(&dir).is_ok().then(|| dir.clone());
+                this.import_old(Some(vec![dir]), one, cx);
             })
             .ok();
         }));
