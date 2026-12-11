@@ -18,7 +18,7 @@ use crate::clock::Clock;
 use crate::edit::BlockOp;
 use crate::graph_panel::{GraphPanel, GraphPanelEvent};
 use crate::graph_view::{GraphEvent, GraphScreen};
-use crate::calendar_view::{CalEvent, CalendarScreen};
+use crate::calendar_view::{CalEvent, CalUndo, CalendarScreen};
 use crate::home::{HomeEvent, HomeView};
 use crate::opener::open_reader;
 use crate::overview::{self, Overview, Request};
@@ -246,6 +246,13 @@ impl FolioApp {
                 .background_spawn(async move { overview::load(&db_bg, &req).map_err(|e| format!("{e:#}")) })
                 .await;
             this.update(cx, |this, cx| {
+                // The calendar reads tasks too: whatever made the other screens reload (a task written
+                // and flushed, an edit elsewhere) is new for it as well.
+                if this.db.as_ref() == Some(&db)
+                    && let Some(c) = this.screens.calendar.clone()
+                {
+                    c.update(cx, |c, cx| c.reload(cx));
+                }
                 if this.db.as_ref() != Some(&db) || this.screens.local_gen != gen_at_start {
                     return;
                 }
@@ -332,31 +339,61 @@ impl FolioApp {
         match ev {
             CalEvent::OpenPage { page_id, block_id } => self.go_to(page_id, Dest::Current, Some(block_id.clone()), false, cx),
             CalEvent::ToggleTask(item) => self.toggle_task(item, cx),
-            CalEvent::TaskText { page_id, block_id, text } => {
-                if let Some(w) = self.writer.clone() {
-                    w.send_ops(page_id, vec![BlockOp::Text { id: block_id.clone(), text: text.clone() }]);
-                    self.screens.local_gen += 1;
-                }
-            }
+            CalEvent::TaskTexts(list) => self.write_task_texts(list.clone(), cx),
             CalEvent::CreateTask(t) => self.quick_add_task(t.clone(), cx),
             CalEvent::Info(m) => self.toast_info(m.clone(), cx),
             CalEvent::Error(m) => self.toast_error(m.clone(), cx),
-            CalEvent::Deleted { message, event } => {
-                let event = event.clone();
+            CalEvent::Undoable { message, undo } => {
+                let undo = undo.clone();
                 self.toast(
                     message.clone(),
                     folio_ui::overlays::ToastTone::Neutral,
-                    Some((
-                        "Deshacer",
-                        std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| {
-                            if let Some(c) = app.screens.calendar.clone() {
-                                let e = event.clone();
-                                c.update(cx, |c, cx| c.restore_event(e, cx));
-                            }
-                        }),
-                    )),
+                    Some(("Deshacer", std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.undo_calendar(undo.clone(), cx)))),
                     cx,
                 );
+            }
+        }
+    }
+
+    /// New texts for task blocks (page, block, text), written and flushed; the screens reload after.
+    fn write_task_texts(&mut self, list: Vec<(String, String, String)>, cx: &mut Context<Self>) {
+        let Some(writer) = self.writer.clone() else { return };
+        if list.is_empty() {
+            return;
+        }
+        for (page, block, text) in list {
+            writer.send_ops(&page, vec![BlockOp::Text { id: block, text }]);
+        }
+        self.screens.local_gen += 1;
+        let rx = writer.flush_async();
+        self.screens.refresh = Some(cx.spawn(async move |this, cx| {
+            cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(10)).ok() }).await;
+            this.update(cx, |this, cx| this.refresh_screens(Duration::from_millis(60), cx)).ok();
+        }));
+    }
+
+    /// Undo a change made on the calendar (the toast's «Deshacer»). Works whether or not the calendar is
+    /// still open.
+    pub(crate) fn undo_calendar(&mut self, undo: CalUndo, cx: &mut Context<Self>) {
+        match undo {
+            CalUndo::Tasks(list) => self.write_task_texts(list, cx),
+            CalUndo::Toggle(item) => self.toggle_task(&item, cx),
+            CalUndo::Events { put, remove } => {
+                let Some(writer) = self.writer.clone() else { return };
+                let task = cx.background_spawn(async move { crate::cal_data::restore_events(&writer, put, remove) });
+                cx.spawn(async move |this, cx| {
+                    let res = task.await;
+                    this.update(cx, |this, cx| {
+                        if let Err(e) = res {
+                            this.toast_error(format!("No se pudo deshacer: {e:#}"), cx);
+                        }
+                        if let Some(c) = this.screens.calendar.clone() {
+                            c.update(cx, |c, cx| c.reload(cx));
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
             }
         }
     }

@@ -155,6 +155,33 @@ pub fn delete_event(writer: &WriterHandle, id: String) -> Result<()> {
     run(writer, move |s| s.cal_delete_event(&id).map(|_| ()))
 }
 
+/// Put events back as they were and remove others (the calendar's «Deshacer»), in one job.
+pub fn restore_events(writer: &WriterHandle, put: Vec<OwnEvent>, remove: Vec<String>) -> Result<()> {
+    run(writer, move |s| {
+        for id in &remove {
+            s.cal_delete_event(id)?;
+        }
+        for e in &put {
+            s.cal_put_event(e)?;
+        }
+        Ok(())
+    })
+}
+
+/// Change an own event on the writer thread and return how it was before (for «Deshacer»).
+/// `f` returns `None` when it has nothing to change.
+pub fn change_event(writer: &WriterHandle, id: String, f: impl FnOnce(&OwnEvent) -> Option<OwnEvent> + Send + 'static) -> Result<Option<OwnEvent>> {
+    run(writer, move |s| {
+        let Some(before) = s.cal_get_event(&id)? else { return Ok(None) };
+        let Some(after) = f(&before) else { return Ok(None) };
+        if after == before {
+            return Ok(None);
+        }
+        s.cal_put_event(&after)?;
+        Ok(Some(before))
+    })
+}
+
 pub fn put_calendar(writer: &WriterHandle, c: Calendar) -> Result<()> {
     run(writer, move |s| s.cal_put_calendar(&c))
 }
@@ -207,6 +234,26 @@ pub fn task_with_due(raw: &str, day: i64, min: Option<u32>) -> Option<String> {
     serde_json::to_string(&v).ok()
 }
 
+
+/// The texts that move every open overdue task in `items` to `today` (keeping a time of day if it had
+/// one), as (page, block, new text, old text). Tasks without their JSON (to-dos) are left out.
+pub fn reschedule_to(items: &[CalItem], today: i64) -> Vec<(String, String, String, String)> {
+    items
+        .iter()
+        .filter(|i| i.overdue && !i.done)
+        .filter_map(|i| {
+            let t = i.task.as_ref()?;
+            let raw = t.raw.as_deref()?;
+            let time = (!i.all_day).then_some(i.start.min);
+            Some((t.page_id.clone(), t.block_id.clone(), task_with_due(raw, today, time)?, raw.to_string()))
+        })
+        .collect()
+}
+
+/// Where the export dialog starts: the user's documents folder, else their home, else the current one.
+pub fn export_dir() -> std::path::PathBuf {
+    dirs::document_dir().filter(|p| p.is_dir()).or_else(dirs::home_dir).unwrap_or_else(|| std::path::PathBuf::from("."))
+}
 
 // ------------------------------------------------------------------ moving own events
 
