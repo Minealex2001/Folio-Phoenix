@@ -514,7 +514,12 @@ pub fn first_weekday(year: i32, month: u32) -> u32 {
 
 /// Month as weeks of seven cells, Monday first; `None` pads days outside the month.
 pub fn month_grid(year: i32, month: u32) -> Vec<[Option<u32>; 7]> {
-    let offset = first_weekday(year, month) as usize;
+    month_grid_from(year, month, 0)
+}
+
+/// Month as weeks of seven cells, the week starting on `first` (0 Monday, 5 Saturday, 6 Sunday).
+pub fn month_grid_from(year: i32, month: u32, first: u32) -> Vec<[Option<u32>; 7]> {
+    let offset = ((first_weekday(year, month) + 7 - first % 7) % 7) as usize;
     let days = days_in_month(year, month) as usize;
     let rows = (offset + days).div_ceil(7);
     let mut grid = vec![[None; 7]; rows];
@@ -546,6 +551,11 @@ pub fn month_name_es(month: u32) -> &'static str {
 
 const WEEKDAY_INITIALS: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
 
+/// The weekday initial in column `col` of a week that starts on `first` (0 Monday, 5 Saturday, 6 Sunday).
+fn weekday_initial(col: usize, first: u32) -> &'static str {
+    WEEKDAY_INITIALS[(col + (first % 7) as usize) % 7]
+}
+
 /// Month grid with Spanish header, previous/next buttons and event dots.
 #[derive(IntoElement)]
 pub struct MiniCalendar {
@@ -555,6 +565,7 @@ pub struct MiniCalendar {
     selected: Option<u32>,
     today: Option<u32>,
     event_days: Vec<u32>,
+    week_start: u32,
     on_prev: Option<ClickHandler>,
     on_next: Option<ClickHandler>,
     on_select: Option<DayHandler>,
@@ -570,10 +581,16 @@ impl MiniCalendar {
             selected: None,
             today: None,
             event_days: Vec::new(),
+            week_start: 0,
             on_prev: None,
             on_next: None,
             on_select: None,
         }
+    }
+    /// Weekday the week starts on: 0 Monday (default), 5 Saturday, 6 Sunday.
+    pub fn week_start(mut self, first: u32) -> Self {
+        self.week_start = first % 7;
+        self
     }
     /// Selected day of the month (accent fill).
     pub fn selected(mut self, day: Option<u32>) -> Self {
@@ -625,7 +642,7 @@ impl RenderOnce for MiniCalendar {
             .child(icon_button(sub(&self.id, "prev"), IconName::ChevronLeft, &self.on_prev))
             .child(icon_button(sub(&self.id, "next"), IconName::ChevronRight, &self.on_next));
 
-        let weekdays = div().flex().children(WEEKDAY_INITIALS.iter().map(|w| {
+        let weekdays = div().flex().children((0..7).map(|col| weekday_initial(col, self.week_start)).map(|w| {
             div()
                 .flex_1()
                 .h(t.control_sm)
@@ -634,10 +651,10 @@ impl RenderOnce for MiniCalendar {
                 .justify_center()
                 .text_size(t.text_xs)
                 .text_color(t.text_faint)
-                .child(*w)
+                .child(w)
         }));
 
-        let rows = month_grid(self.year, self.month).into_iter().map(|week| {
+        let rows = month_grid_from(self.year, self.month, self.week_start).into_iter().map(|week| {
             div().flex().children(week.into_iter().map(|cell| {
                 let slot = div().flex_1().h(t.control_md).flex().items_center().justify_center();
                 let Some(day) = cell else { return slot.into_any_element() };
@@ -1503,6 +1520,26 @@ mod tests {
         assert_eq!(g[4][5], None);
         let days: usize = month_grid(2024, 2).iter().flatten().flatten().count();
         assert_eq!(days, 29);
+    }
+
+    #[test]
+    fn grid_with_another_week_start() {
+        // 1 Jan 2025 is a Wednesday.
+        let sun = month_grid_from(2025, 1, 6);
+        assert_eq!(sun[0], [None, None, None, Some(1), Some(2), Some(3), Some(4)]);
+        let sat = month_grid_from(2025, 1, 5);
+        assert_eq!(sat[0], [None, None, None, None, Some(1), Some(2), Some(3)]);
+        assert_eq!(month_grid_from(2025, 1, 0), month_grid(2025, 1));
+        // 1 Feb 2026 is a Sunday: first cell of a Sunday-first grid.
+        assert_eq!(month_grid_from(2026, 2, 6)[0][0], Some(1));
+        for first in [0, 5, 6] {
+            assert_eq!(month_grid_from(2024, 2, first).iter().flatten().flatten().count(), 29);
+        }
+        assert_eq!(weekday_initial(0, 6), "D");
+        assert_eq!(weekday_initial(1, 6), "L");
+        assert_eq!(weekday_initial(0, 5), "S");
+        assert_eq!(weekday_initial(6, 5), "V");
+        assert_eq!(weekday_initial(6, 0), "D");
     }
 
     #[test]

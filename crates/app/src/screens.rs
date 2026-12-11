@@ -73,8 +73,9 @@ pub struct Screens {
 }
 
 impl Screens {
-    pub fn new(cx: &mut Context<FolioApp>) -> Self {
+    pub fn new(cx: &mut Context<FolioApp>, week_start: u32) -> Self {
         let home = cx.new(HomeView::new);
+        home.update(cx, |h, _| h.start_week_on(week_start));
         let tasks = cx.new(TasksView::new);
         let graph_panel = cx.new(GraphPanel::new);
         // `FOLIO_START_VIEW=home|tasks` opens that screen first (handy for tests).
@@ -110,6 +111,14 @@ pub fn task_json_with_status(raw: &str, done: bool) -> Option<String> {
 }
 
 impl FolioApp {
+    /// «La semana empieza en» changed: Home's minicalendar and the open calendar follow.
+    pub(crate) fn push_week_start(&mut self, first: u32, cx: &mut Context<Self>) {
+        self.screens.home.update(cx, |h, cx| h.set_week_start(first, cx));
+        if let Some(c) = &self.screens.calendar {
+            c.update(cx, |c, cx| c.set_week_start(first, cx));
+        }
+    }
+
     // -- which screen ----------------------------------------------------------------------
 
     pub(crate) fn show_main(&mut self, view: MainView, cx: &mut Context<Self>) {
@@ -318,7 +327,9 @@ impl FolioApp {
             self.screens.main = MainView::Page;
             return;
         };
+        let week_start = self.settings.week_start;
         let mut view = cx.new(|cx| CalendarScreen::new(db, writer, cx));
+        view.update(cx, |c, cx| c.set_week_start(week_start, cx));
         if let Ok(v) = std::env::var("FOLIO_CAL_VIEW") {
             let v = match v.as_str() {
                 "week" => Some(crate::cal_model::View::Week),

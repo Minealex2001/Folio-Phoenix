@@ -33,6 +33,12 @@ use crate::cal_model::{
     self as m, AgendaRow, CalItem, MIN_EVENT_MIN, Origin, SNAP_MIN, View, WEEKDAYS_SHORT, age_text, agenda_rows, bucket_days, busy_view,
     day_short, day_title, hm, month_overflow, now_next, place_columns, range_of, resize_end, snap, step_anchor, title,
 };
+/// Most lanes of multi-day bars a month row or the all-day strip draws; the rest count in "+N más".
+const MAX_LANES: usize = 3;
+/// Height of a multi-day bar and the pitch of the lanes.
+const BAR_H: f32 = 20.;
+const LANE_PX: f32 = 22.;
+
 use crate::capture::NewTask;
 use crate::clock::Clock;
 
@@ -115,6 +121,8 @@ pub struct CalendarScreen {
     registry: Arc<folio_core::calendar::Registry>,
     view: View,
     anchor: i64,
+    /// Weekday the weeks start on (0 Monday, 5 Saturday, 6 Sunday): the «La semana empieza en» setting.
+    week_start: u32,
     data: Option<CalData>,
     error: Option<String>,
     loading: bool,
@@ -182,6 +190,7 @@ impl CalendarScreen {
             registry: Arc::new(cal_data::registry()),
             view: View::Month,
             anchor: today,
+            week_start: 0,
             data: None,
             error: None,
             loading: true,
@@ -272,6 +281,16 @@ impl CalendarScreen {
         self
     }
 
+    /// «La semana empieza en» changed (or is being set at opening): the periods move with it.
+    pub fn set_week_start(&mut self, first: u32, cx: &mut Context<Self>) {
+        if self.week_start != first {
+            self.week_start = first;
+            self.bump(0);
+            self.reload(cx);
+            cx.notify();
+        }
+    }
+
     pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
         if self.locked != locked {
             self.locked = locked;
@@ -282,7 +301,7 @@ impl CalendarScreen {
     // ---------------------------------------------------------------- loading
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let (from, to) = range_of(self.eff_view(), self.anchor);
+        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
         self.rev += 1;
         let rev = self.rev;
         self.loading = true;
@@ -389,7 +408,7 @@ impl CalendarScreen {
 
     fn today_clicked(&mut self, cx: &mut Context<Self>) {
         let today = Clock::now().today();
-        let (from, to) = range_of(self.eff_view(), self.anchor);
+        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
         let dir = if today < from { -1 } else if today >= to { 1 } else { 0 };
         self.anchor = today;
         self.agenda_sel = today;
@@ -414,7 +433,7 @@ impl CalendarScreen {
     fn set_view_force(&mut self, v: View, cx: &mut Context<Self>) {
         // The agenda is "what comes next": it starts today when today was on screen.
         let today = Clock::now().today();
-        let (from, to) = range_of(self.eff_view(), self.anchor);
+        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
         if v == View::Agenda && (from..to).contains(&today) {
             self.anchor = today;
             self.agenda_sel = today;
@@ -427,7 +446,7 @@ impl CalendarScreen {
 
     /// Show `day` (the mini calendar): the period changes only if the day is outside it.
     fn jump_to(&mut self, day: i64, cx: &mut Context<Self>) {
-        let (from, to) = range_of(self.eff_view(), self.anchor);
+        let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
         self.agenda_sel = day;
         // The agenda's period starts at its anchor: inside it, only the chosen day changes.
         if self.eff_view() != View::Agenda || day < from || day >= to {
@@ -446,7 +465,7 @@ impl CalendarScreen {
         let v = self.eff_view();
         let cur = if v == View::Agenda { self.agenda_sel } else { self.anchor };
         let day = cur + delta;
-        let (from, to) = range_of(v, self.anchor);
+        let (from, to) = range_of(v, self.anchor, self.week_start);
         self.agenda_sel = day;
         if day < from || day >= to {
             self.anchor = day;
@@ -838,7 +857,7 @@ impl CalendarScreen {
         let y = f32::from(p.y - b.origin.y);
         match self.eff_view() {
             View::Month => {
-                let (from, to) = range_of(View::Month, self.anchor);
+                let (from, to) = range_of(View::Month, self.anchor, self.week_start);
                 let rows = ((to - from) / 7).max(1) as f32;
                 let col = (x / (f32::from(b.size.width) / 7.)) as i64;
                 let row = (y.clamp(0., f32::from(b.size.height) - 1.) / (f32::from(b.size.height) / rows)) as i64;
@@ -1038,6 +1057,65 @@ impl CalendarScreen {
         }
     }
 
+    /// The bars of one row of `cols` days from `from` (month row or all-day strip), each placed over
+    /// its columns: `top` is where lane 0 starts. Bars past `MAX_LANES` are left to the "+N más" count.
+    fn bar_layer(&self, items: &[CalItem], bars: &[m::Bar], from: i64, cols: usize, top: Pixels, t: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        for b in bars.iter().filter(|b| b.lane < MAX_LANES) {
+            let it = &items[b.idx];
+            let col = self.item_color(t, it);
+            let first_day = from + b.col as i64;
+            let item = it.clone();
+            let time = if it.all_day {
+                None
+            } else if !b.cut_left && b.cut_right {
+                Some(hm(it.start.min))
+            } else if b.cut_left && !b.cut_right {
+                Some(format!("hasta {}", hm(it.end.min)))
+            } else if !b.cut_left && !b.cut_right {
+                Some(format!("{} → {}", hm(it.start.min), hm(it.end.min)))
+            } else {
+                None
+            };
+            let el = div()
+                .id(SharedString::from(format!("cb-{}-{from}", it.key)))
+                .flex()
+                .items_center()
+                .gap(t.space_1)
+                .size_full()
+                .px(t.space_1_5)
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(t.text_xs)
+                .text_color(t.text_strong)
+                .bg(mix(col, t.surface, 0.3))
+                .when(!b.cut_left, |d| d.rounded_l(t.radius_xs).border_l_2().border_color(col))
+                .when(!b.cut_right, |d| d.rounded_r(t.radius_xs))
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.85))
+                .when(b.cut_left, |d| d.child(Icon::new(IconName::ChevronLeft).size(t.icon_xs).color(t.text_muted)))
+                .child(div().flex_1().min_w_0().overflow_hidden().child(it.title.clone()))
+                .when_some(time, |d, tm| d.child(div().flex_none().text_color(t.text_muted).child(tm)))
+                .when(b.cut_right, |d| d.child(Icon::new(IconName::ChevronRight).size(t.icon_xs).color(t.text_muted)))
+                // A press must not reach the cell below (it would open the composer).
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_detail(item.clone(), ev.position(), cx)));
+            let el = self.settling(el, it, first_day, t);
+            out.push(
+                div()
+                    .absolute()
+                    .top(top + px(LANE_PX * b.lane as f32))
+                    .left(relative_pct(b.col as f32 / cols as f32))
+                    .w(relative_pct(b.span as f32 / cols as f32))
+                    .h(px(BAR_H))
+                    .px(px(2.))
+                    .child(el)
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
     /// "50 citas · 22 tareas pendientes" for the loaded period.
     fn counts_line(&self) -> Option<String> {
         let d = self.data.as_ref()?;
@@ -1049,7 +1127,7 @@ impl CalendarScreen {
     }
 
     fn render_header(&self, t: &Tokens, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (main, small) = title(self.eff_view(), self.anchor);
+        let (main, small) = title(self.eff_view(), self.anchor, self.week_start);
         // Narrow, the folded month says what it is in one short word.
         let main = if self.narrow && self.eff_view() == View::Agenda { "Agenda".to_string() } else { main };
         let sel = match self.view {
@@ -1209,6 +1287,7 @@ impl CalendarScreen {
             .pt(t.space_1)
             .child(
                 MiniCalendar::new("cal-mini", y as i32, mo)
+                    .week_start(self.week_start)
                     .selected(Some(ad))
                     .today((ty == y && tm == mo).then(|| folio_core::calendar::date::civil_from_days(today).2))
                     .event_days(busy)
@@ -1315,7 +1394,7 @@ impl CalendarScreen {
     // ------------------------------------------------------------ month
 
     fn render_month(&self, items: &[CalItem], t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let (from, to) = range_of(View::Month, self.anchor);
+        let (from, to) = range_of(View::Month, self.anchor, self.week_start);
         let rows = ((to - from) / 7).max(1);
         let (ay, am) = m::ym_of(self.anchor);
         let today = Clock::now().today();
@@ -1335,19 +1414,27 @@ impl CalendarScreen {
                 .text_size(t.text_xs)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t.text_faint)
-                .child(WEEKDAYS_SHORT[i].to_uppercase())
+                .child(WEEKDAYS_SHORT[m::column_weekday(i, self.week_start)].to_uppercase())
         }));
+        let spans: Vec<(i64, i64)> = items.iter().map(|it| if m::is_multiday(it) { it.days() } else { (1, 0) }).collect();
 
         let mut body = div().relative().flex_1().min_h_0().flex().flex_col();
         for r in 0..rows {
-            let mut row = div().flex().flex_1().min_h_0();
+            let mut row = div().relative().flex().flex_1().min_h_0();
+            // Bars of events that span days: they cross the cells of this row, above the one-day chips.
+            let bars = m::layout_bars(&spans, from + r * 7, 7);
+            let lanes = m::lane_count(&bars).min(MAX_LANES);
+            let hidden = m::hidden_bars(&bars, MAX_LANES, 7);
             for c in 0..7 {
                 let day = from + r * 7 + c;
                 let (y, mo, dd) = folio_core::calendar::date::civil_from_days(day);
                 let _ = y;
                 let in_month = (y, mo) == (ay, am);
-                let list = buckets.get(&day).cloned().unwrap_or_default();
-                let (shown, more) = month_overflow(list.len(), fit);
+                let list: Vec<usize> = buckets.get(&day).map(|v| v.iter().copied().filter(|&i| !m::is_multiday(&items[i])).collect()).unwrap_or_default();
+                let hb = hidden[c as usize];
+                let (shown, _) = month_overflow(list.len() + hb, fit.saturating_sub(lanes));
+                let shown = shown.min(list.len());
+                let more = list.len() + hb - shown;
                 let is_today = day == today;
                 let notes = self.show_notes && self.data.as_ref().is_some_and(|d| d.note_days.contains_key(&day));
                 let target = drop_day == Some(day);
@@ -1385,7 +1472,8 @@ impl CalendarScreen {
                     .overflow_hidden()
                     .when(!in_month, |d| d.bg(mix(t.surface_sunken, t.surface, 0.5)))
                     .when(target, |d| d.bg(t.accent_faint))
-                    .child(num);
+                    .child(num)
+                    .when(lanes > 0, |d| d.child(div().flex_none().h(px(LANE_PX * lanes as f32 - 2.))));
                 for &i in list.iter().take(shown) {
                     cell = cell.child(self.chip(&items[i], day, t, cx));
                 }
@@ -1412,6 +1500,9 @@ impl CalendarScreen {
                     }
                 }));
                 row = row.child(cell);
+            }
+            for bar in self.bar_layer(items, &bars, from + r * 7, 7, t.space_1 + px(24.), t, cx) {
+                row = row.child(bar);
             }
             body = body.child(row);
         }
@@ -1472,19 +1563,37 @@ impl CalendarScreen {
             let lists: Vec<Vec<usize>> = (0..n)
                 .map(|i| {
                     let day = from + i as i64;
-                    buckets.get(&day).map(|v| v.iter().copied().filter(|&k| items[k].all_day && items[k].is_task() == tasks).collect()).unwrap_or_default()
+                    buckets
+                        .get(&day)
+                        .map(|v| v.iter().copied().filter(|&k| items[k].all_day && items[k].is_task() == tasks && !m::is_strip_bar(&items[k])).collect())
+                        .unwrap_or_default()
                 })
                 .collect();
-            if lists.iter().all(|l| l.is_empty()) {
+            // Events over several days are bars across the columns, in lanes above the one-day chips.
+            let spans: Vec<(i64, i64)> = items.iter().map(|it| if !tasks && m::is_strip_bar(it) { it.days() } else { (1, 0) }).collect();
+            let bars = m::layout_bars(&spans, from, n);
+            let lanes = m::lane_count(&bars).min(MAX_LANES);
+            let hidden = m::hidden_bars(&bars, MAX_LANES, n);
+            if lists.iter().all(|l| l.is_empty()) && bars.is_empty() {
                 return None;
             }
-            let mut row = div().flex().flex_none().border_b_1().border_color(t.border_subtle).child(
-                div().flex_none().w(gutter).pr(t.space_2).pt(px(5.)).flex().justify_end().text_size(t.text_2xs).text_color(t.text_faint).whitespace_nowrap().child(label),
-            );
+            let mut cells = div().relative().flex_1().min_w_0().flex();
             for (i, list) in lists.into_iter().enumerate() {
                 let day = from + i as i64;
-                let mut c = div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).p(px(2.)).min_h(px(26.)).border_l_1().border_color(t.border_subtle);
-                let (shown, more) = month_overflow(list.len(), 3);
+                let mut c = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .p(px(2.))
+                    .pt(px(2. + LANE_PX * lanes as f32))
+                    .min_h(px(26.))
+                    .border_l_1()
+                    .border_color(t.border_subtle);
+                let (shown, _) = month_overflow(list.len() + hidden[i], 3usize.saturating_sub(lanes).max(1));
+                let shown = shown.min(list.len());
+                let more = list.len() + hidden[i] - shown;
                 for &k in list.iter().take(shown) {
                     c = c.child(this.chip(&items[k], day, t, cx));
                 }
@@ -1501,8 +1610,18 @@ impl CalendarScreen {
                             .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx))),
                     );
                 }
-                row = row.child(c);
+                cells = cells.child(c);
             }
+            for bar in this.bar_layer(items, &bars, from, n, px(2.), t, cx) {
+                cells = cells.child(bar);
+            }
+            let row = div()
+                .flex()
+                .flex_none()
+                .border_b_1()
+                .border_color(t.border_subtle)
+                .child(div().flex_none().w(gutter).pr(t.space_2).pt(px(5.)).flex().justify_end().text_size(t.text_2xs).text_color(t.text_faint).whitespace_nowrap().child(label))
+                .child(cells);
             Some(row.into_any_element())
         };
         let strip = strip_of("Todo el día", "cal-strip-more", false, self, cx);
@@ -1529,7 +1648,7 @@ impl CalendarScreen {
         }
         for i in 0..n {
             let day = from + i as i64;
-            let list: Vec<usize> = buckets.get(&day).map(|v| v.iter().copied().filter(|&k| !items[k].all_day).collect()).unwrap_or_default();
+            let list: Vec<usize> = buckets.get(&day).map(|v| v.iter().copied().filter(|&k| !items[k].all_day && !m::is_strip_bar(&items[k])).collect()).unwrap_or_default();
             let spans: Vec<(i64, i64)> = list
                 .iter()
                 .map(|&k| {
@@ -1711,7 +1830,7 @@ impl CalendarScreen {
     // ------------------------------------------------------------ agenda
 
     fn render_agenda(&self, items: &[CalItem], split: bool, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let (from, to) = range_of(View::Agenda, self.anchor);
+        let (from, to) = range_of(View::Agenda, self.anchor, self.week_start);
         let clock = Clock::now();
         let today = clock.today();
         let buckets = bucket_days(items, from, to);
@@ -1749,7 +1868,7 @@ impl CalendarScreen {
             const FEW: usize = 6;
             let shown = if self.overdue_all { n } else { n.min(FEW) };
             for (k, &i) in od.iter().take(shown).enumerate() {
-                let row = self.agenda_row(&items[i], None, t, cx);
+                let row = self.agenda_row(&items[i], None, None, t, cx);
                 sec = sec.child(slide_in(div().child(row), replay_id(SharedString::from(format!("od-{k}")), self.epoch), t, Edge::Bottom, px(4.), t.motion_base));
             }
             if n > FEW {
@@ -1818,7 +1937,7 @@ impl CalendarScreen {
                         } else {
                             None
                         };
-                        sec = sec.child(self.agenda_row(it, tag, t, cx));
+                        sec = sec.child(self.agenda_row(it, tag, Some(d), t, cx));
                     }
                     list = list.child(sec);
                 }
@@ -1838,10 +1957,24 @@ impl CalendarScreen {
             .into_any_element()
     }
 
-    fn agenda_row(&self, it: &CalItem, tag: Option<&'static str>, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    /// `day`: the day of the agenda the row sits under (an event over several days has a row per day).
+    fn agenda_row(&self, it: &CalItem, tag: Option<&'static str>, day: Option<i64>, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let col = self.item_color(t, it);
         let item = it.clone();
-        let when = if it.all_day { "Todo el día".to_string() } else { format!("{} – {}", hm(it.start.min), hm(it.end.min)) };
+        let span_day = day.and_then(|d| m::day_of_span(it, d));
+        let (first_day, last_day) = it.days();
+        let when = if it.all_day {
+            "Todo el día".to_string()
+        } else {
+            match day {
+                // A timed event over several days: starts on the first, ends on the last, whole days between.
+                Some(d) if span_day.is_some() && d == first_day => format!("desde {}", hm(it.start.min)),
+                Some(d) if span_day.is_some() && d == last_day => format!("hasta {}", hm(it.end.min)),
+                Some(_) if span_day.is_some() => "Todo el día".to_string(),
+                _ => format!("{} – {}", hm(it.start.min), hm(it.end.min)),
+            }
+        };
+        let sub = [span_day, (!it.sub.is_empty()).then(|| it.sub.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let hover = t.surface_hover;
         div()
             .id(SharedString::from(format!("ar-{}", it.key)))
@@ -1860,7 +1993,7 @@ impl CalendarScreen {
                     .flex_1()
                     .min_w_0()
                     .child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_md).text_color(if it.done { t.text_faint } else { t.text_strong }).when(it.done, |d| d.line_through()).child(it.title.clone()))
-                    .when(!it.sub.is_empty(), |d| d.child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(it.sub.clone()))),
+                    .when(!sub.is_empty(), |d| d.child(div().overflow_hidden().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(sub))),
             )
             .children(tag.map(|s| StatusChip::new(s).tone(if s == "Ahora" { Tone::Accent } else { Tone::Neutral })))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_detail(item.clone(), ev.position(), cx)))
@@ -1990,7 +2123,7 @@ impl CalendarScreen {
         let body = match v {
             View::Month => self.render_month(&items, t, cx),
             View::Week | View::Day => {
-                let (from, to) = range_of(v, self.anchor);
+                let (from, to) = range_of(v, self.anchor, self.week_start);
                 self.render_time_grid(&items, from, to, t, cx)
             }
             View::Agenda if wide && !self.locked => {
