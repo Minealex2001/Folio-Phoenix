@@ -635,3 +635,23 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - `tools/folio-sign` y la publicación del índice en la versión `update-index` (secreto
   `FOLIO_UPDATE_SIGNING_KEY`). Ajustes › Actualizaciones e indicador en la barra de estado.
 - Detalle y pasos del dueño: `docs/ACTUALIZACIONES.md`.
+
+## Entrega del 2026-12-11: distribución, instaladores completos y comprobados (PR #2)
+
+- `release.yml`: el instalador de Windows lleva el trabajador de reuniones (Vulkan; el SDK de LunarG solo se
+  instala en el ejecutor para compilar) y las dos DLL de sherpa-onnx. Cada instalador se comprueba en su
+  ejecutor: Windows instala en silencio, Folio arranca y sigue vivo 20 s, el trabajador responde
+  `--status` con Vulkan y la desinstalación no deja carpeta, accesos, entrada de Aplicaciones, tipo
+  `.foliobackup` ni autoarranque (las libretas se quedan, a propósito); el dmg se monta y la app de dentro
+  arranca, trabajador con Metal; el AppImage arranca bajo xvfb, trabajador con Vulkan. LICENSE y
+  THIRD-PARTY-NOTICES.md van en los tres.
+- Icono provisional desde una sola fuente, `assets/icon/folio.svg`, con `tools/folio-icons` (Rust, resvg):
+  `.ico` dentro de `folio.exe` (`crates/app/build.rs`, recurso 1: también el de la ventana y el de los
+  `.foliobackup`), del instalador, `folio.icns` en `Folio.app` (iconutil) y PNG del AppImage.
+- Versión desde el `Cargo.toml` del espacio de trabajo: nombres de los instaladores
+  (`Folio[-Nightly]-<versión>-…`), Info.plist, recurso de versión de `folio.exe` y de Setup, título de la
+  versión. `SHA256SUMS` en cada ejecución y notas con los commits desde la versión anterior del canal.
+- Firma de código preparada y sin hacer: `docs/FIRMA.md`, `tools/windows/sign.ps1` (certificado .pfx o
+  Azure Artifact Signing), `tools/macos/entitlements.plist`, firma y notarización en `bundle.sh` y en el
+  flujo; sin secretos se salta con un aviso.
+- Caché: rust-cache por trabajo con los dos destinos (app y trabajador) y el instalador del SDK de Vulkan.
