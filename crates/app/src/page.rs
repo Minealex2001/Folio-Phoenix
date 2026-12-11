@@ -1277,6 +1277,7 @@ impl PageView {
             EditorEvent::PasteUrl { url } => self.offer_url(url.clone(), cx),
             EditorEvent::SelectAllBlocks => self.select_all_blocks(window, cx),
             EditorEvent::SelectBlocks { up } => self.select_from_edge(*up, window, cx),
+            EditorEvent::DragOutOfText(pos) => self.drag_out_of_text(*pos, window, cx),
             EditorEvent::PasteBlocks => {
                 self.paste_blocks(window, cx);
             }

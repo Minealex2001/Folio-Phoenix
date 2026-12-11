@@ -363,6 +363,7 @@ impl PageView {
             | EditorEvent::PasteImage { .. }
             | EditorEvent::PasteUrl { .. }
             | EditorEvent::SelectBlocks { .. }
+            | EditorEvent::DragOutOfText(_)
             | EditorEvent::PasteBlocks => {}
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
         }
