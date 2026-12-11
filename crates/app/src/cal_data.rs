@@ -477,6 +477,22 @@ mod tests {
     }
 
     #[test]
+    fn reschedule_moves_only_open_overdue_tasks_and_keeps_their_time() {
+        let today = day(12, 12);
+        let timed = task_item("p", "b1", "Con hora", r#"{"title":"x","dueDate":"2026-12-10T09:30"}"#, false);
+        let plain = task_item("p", "b2", "Sin hora", r#"{"title":"x","dueDate":"2026-12-10"}"#, false);
+        let done = task_item("p", "b3", "Hecha", r#"{"title":"x","dueDate":"2026-12-10"}"#, true);
+        let items: Vec<CalItem> = [timed, plain, done].iter().filter_map(|t| m::task_item(t, today)).collect();
+        let out = reschedule_to(&items, today);
+        assert_eq!(out.len(), 2, "{out:?}");
+        let due = |i: usize| serde_json::from_str::<Value>(&out[i].2).unwrap()["dueDate"].as_str().unwrap().to_string();
+        assert_eq!(due(0), "2026-12-12T09:30");
+        assert_eq!(due(1), "2026-12-12");
+        // the old text comes along, for «Deshacer»
+        assert!(out[0].3.contains("2026-12-10T09:30"));
+    }
+
+    #[test]
     fn task_due_rewrite_keeps_other_fields() {
         let raw = r#"{"v":4,"title":"x","status":"todo","dueDate":"2026-12-10T09:00","tags":["a"],"futureField":{"k":1}}"#;
         let a = task_with_due(raw, day(12, 12), Some(615)).unwrap();

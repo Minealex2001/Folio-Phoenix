@@ -1449,6 +1449,8 @@ impl RenderOnce for Toast {
             IconButton::new(ElementId::Name(SharedString::from(format!("toast-dismiss-{key}"))), IconName::X).sm().on_click(move |e, w, cx| h(e, w, cx))
         });
         let toast = div()
+            // A click on a toast (its «Deshacer» included) must not reach what is under it.
+            .occlude()
             .w(t.toast_width)
             .flex()
             .items_center()

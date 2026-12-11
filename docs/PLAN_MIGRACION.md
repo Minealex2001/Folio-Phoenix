@@ -660,3 +660,33 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
   Nightly). La barra de estado abre «Acerca de» y el buscador de Ajustes la encuentra por «actualizar»,
   «canal», «nightly»… Probado en la app (Linux, pantalla virtual): canal, interruptor, scroll, licencias y
   buscador.
+
+## Calendario: revisión y fase 1 (2026-12-11, `cloud/calendario`)
+
+El dueño pidió revisar el calendario («muy básico»). Diagnóstico: el núcleo (ICS, repeticiones, zonas)
+era sólido; la pantalla cubría solo parte del mockup aprobado y faltaba lo básico de cualquier calendario.
+Plan acordado con el dueño, por fases:
+
+- **Fase 0, mockup (para validar):** secciones 7–10 en `crates/ui/mockup/calendario/index.html`: ficha de
+  evento completa (fin, todo el día, repetición con selector amable y «Personalizada…» sin RRULE a la
+  vista, varios avisos, ubicación, notas, calendario, «Crear reunión desde este evento»), series («Solo
+  este / Este y los siguientes / Todos»), calendarios propios (crear, renombrar, color, eliminar moviendo
+  o borrando sus eventos; primer día de la semana lunes/domingo/sábado) y eventos de varios días como
+  barra continua. Pendiente del visto bueno del dueño.
+- **Fase 1, hecha:** deshacer en todos los cambios (`CalUndo`, lo aplica la app aunque el calendario ya
+  esté cerrado); recarga cuando la escritura de tareas es firme (sin temporizadores); transición al cambiar
+  de vista o periodo y asentado del elemento movido; franja «Tareas» en la semana y tareas con hora con
+  borde discontinuo; agenda con «Reprogramar a hoy», todas las vencidas y el día elegido en cuadrícula al
+  lado (desde 1180 px); el mes se pliega en agenda por debajo de 900 px; esqueleto de carga y barra de
+  primera sincronización; ↑/↓ por días y Esc por capas; la línea de ahora y las suscripciones se
+  actualizan con la pantalla abierta; la semana abre a las 07:00 o un poco antes de ahora (arregla la
+  apertura a la 01:00); exportar usa `dirs` (antes `USERPROFILE`, solo Windows); diálogo «Calendarios»
+  nuevo (`cal_connect.rs`): comprobar antes de guardar, nombre, color, frecuencia, renombrar, ocultar,
+  quitar con confirmación, errores con copia conservada. Los avisos (toasts) ya no dejan pasar el clic.
+  Probado en Linux (pantalla virtual) usando cada control; Windows y macOS: solo compila hasta la CI.
+- **Fase 2:** ficha y series según el mockup, varios días, calendarios propios, primer día de la semana.
+- **Fase 3:** reuniones en el calendario, notas diarias (decisión pendiente del dueño), búsqueda, Inicio.
+- **Fase 4:** avisos del sistema para eventos y tareas con hora.
+
+Visto en la revisión y sin arreglar: `CalendarScreen::set_locked` no lo llama nadie, así que la vista
+«libre/ocupado» de libreta bloqueada no se activa nunca.

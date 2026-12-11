@@ -276,7 +276,7 @@ Sin verificar o verde:
   cuatro personas, grabación en vivo, el icono y el menú de la bandeja con ratón de verdad, «Bloquear
   ahora» desde la bandeja y el arranque real con Windows. El icono de la bandeja es provisional.
   Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
-  tarjetas corta la última; la vista de semana del calendario se abre a la 01:00.
+  tarjetas corta la última. (La semana del calendario que abría a la 01:00 se arregló en `cloud/calendario`.)
 - **Copias de seguridad** (entregadas el 2026-12-10): `crates/store/src/backup.rs` (un `.foliobackup`, ZIP
   con manifiesto y SHA-256, instantánea coherente, la cifrada sigue cifrada), `backups.rs`, `backup_ui.rs`,
   `file_assoc.rs`. Automáticas por libreta (activadas, intervalo que elige el usuario, guarda 10), restaurar
@@ -298,7 +298,8 @@ Sin verificar o verde:
   Tareas (agrupar por página es solo lectura, sin reordenar ni añadir), título de tablero fijo, recurrencia
   personalizada como RRULE en crudo, recurrencia/inicio/recordatorio y reordenar o borrar subtareas sin
   probar en la app.
-- **Calendario:** borrar/editar/completar desde la tarjeta sin probar, vista bloqueada con candado simple,
+- **Calendario:** revisión y fase 1 en `cloud/calendario` (2026-12-11, ver el plan); mockup de la fase 2
+  (secciones 7–10) pendiente del visto bueno del dueño. Antes: borrar/editar/completar desde la tarjeta sin probar, vista bloqueada con candado simple,
   arrastrar un evento recurrente mueve la serie, las tareas simples no se arrastran.
 - **Grafo:** estados de error, vacío y bloqueo.
 
