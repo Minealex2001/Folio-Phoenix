@@ -57,6 +57,7 @@ mod cal_connect;
 mod cal_data;
 mod calendar_view;
 mod cal_model;
+mod cal_sheet;
 mod dateparse;
 #[cfg(test)]
 mod demo_seed;
