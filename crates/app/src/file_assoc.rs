@@ -375,11 +375,14 @@ pub mod tests {
         assert_eq!(exe_of_command(&linux::exec_of(shipped).unwrap()), Some(PathBuf::from("folio")));
         let xml = linux::mime_xml(".foliobackup", "application/x-foliobackup", "Copia de seguridad de Folio");
         assert!(xml.contains(r#"<mime-type type="application/x-foliobackup">"#) && xml.contains(r#"<glob pattern="*.foliobackup"/>"#));
-        // from an AppImage, the AppImage is the program; otherwise this executable
-        let me = PathBuf::from("/opt/folio/folio");
-        assert_eq!(linux::program(Some(exe.clone()), Some(me.clone())), Some(exe));
-        assert_eq!(linux::program(Some("rel.AppImage".into()), Some(me.clone())), Some(me.clone()));
-        assert_eq!(linux::program(None, Some(me.clone())), Some(me));
+        // from an AppImage, the AppImage is the program; otherwise this executable (Unix paths:
+        // on Windows "/home/..." is not absolute, so this part only runs on Unix)
+        if cfg!(unix) {
+            let me = PathBuf::from("/opt/folio/folio");
+            assert_eq!(linux::program(Some(exe.clone()), Some(me.clone())), Some(exe));
+            assert_eq!(linux::program(Some("rel.AppImage".into()), Some(me.clone())), Some(me.clone()));
+            assert_eq!(linux::program(None, Some(me.clone())), Some(me));
+        }
     }
 
     /// Linux: the association is written under `XDG_DATA_HOME` and read back as ours; a second run
