@@ -34,10 +34,41 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Baked into the binaries (crates/update/src/channel.rs): nightly is a separate app with its own data.
+  # Schedule and cloud/** pushes have no input, so they are nightly.
+  FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
 
 jobs:
+  # Names and version shared by the three builds and the publish job, computed once.
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      title: ${{ steps.meta.outputs.title }}
+      prefix: ${{ steps.meta.outputs.prefix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: meta
+        run: |
+          WS=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$FOLIO_CHANNEL" = nightly ]; then
+            # The commit's own time (UTC), so every job and every re-run of this commit agree.
+            STAMP=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
+            echo "version=$WS-nightly.$STAMP" >> "$GITHUB_OUTPUT"
+            echo "title=Folio Nightly" >> "$GITHUB_OUTPUT"
+            echo "prefix=Folio-Nightly" >> "$GITHUB_OUTPUT"
+          else
+            # Beta and stable use the workspace version as it is (FOLIO_VERSION stays empty).
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "title=Folio" >> "$GITHUB_OUTPUT"
+            echo "prefix=Folio" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
+    needs: meta
     runs-on: windows-latest
+    env:
+      FOLIO_VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -57,17 +88,23 @@ jobs:
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($env:FOLIO_VERSION) { $version = $env:FOLIO_VERSION }
+          $name = "${{ needs.meta.outputs.prefix }}-windows-x64-setup"
+          $channel = if ($env:FOLIO_CHANNEL -eq "nightly") { "nightly" } else { "main" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
-          & $iscc "/DAppVersion=$version" "/DSourceDir=$PWD\target\release" "/DOutputName=Folio-windows-x64-setup" tools\windows\folio.iss
+          & $iscc "/DAppVersion=$version" "/DSourceDir=$PWD\target\release" "/DChannel=$channel" "/DOutputName=$name" tools\windows\folio.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: dist/Folio-windows-x64-setup.exe
+          path: dist/${{ needs.meta.outputs.prefix }}-windows-x64-setup.exe
 
   macos:
+    needs: meta
     runs-on: macos-latest
+    env:
+      FOLIO_VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -75,20 +112,32 @@ jobs:
         with:
           key: release
       - name: Folio.app (release, with the meeting worker)
-        run: PROFILE=release WORKER=1 tools/macos/bundle.sh
-      - name: Disk image
+        run: |
+          if [ "$FOLIO_CHANNEL" = nightly ]; then export CHANNEL=nightly; fi
+          PROFILE=release WORKER=1 tools/macos/bundle.sh
+      - name: Disk image and update ZIP
+        env:
+          TITLE: ${{ needs.meta.outputs.title }}
+          PREFIX: ${{ needs.meta.outputs.prefix }}
         run: |
           mkdir -p dist/dmg
-          cp -R target/release/Folio.app dist/dmg/
+          cp -R "target/release/$TITLE.app" dist/dmg/
           ln -s /Applications dist/dmg/Applications
-          hdiutil create -volname Folio -srcfolder dist/dmg -ov -format UDZO dist/Folio-macos-arm64.dmg
+          hdiutil create -volname "$TITLE" -srcfolder dist/dmg -ov -format UDZO "dist/$PREFIX-macos-arm64.dmg"
+          # What the in-app updater downloads (crates/update/src/apply.rs): the .app as the top-level entry.
+          ditto -c -k --keepParent "target/release/$TITLE.app" "dist/$PREFIX-macos-arm64.app.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: macos
-          path: dist/Folio-macos-arm64.dmg
+          path: |
+            dist/${{ needs.meta.outputs.prefix }}-macos-arm64.dmg
+            dist/${{ needs.meta.outputs.prefix }}-macos-arm64.app.zip
 
   linux:
+    needs: meta
     runs-on: ubuntu-latest
+    env:
+      FOLIO_VERSION: ${{ needs.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - name: System packages
@@ -114,6 +163,7 @@ jobs:
           cp target/release/folio "$APPDIR/usr/bin/"
           [ -f target/worker/release/folio-meeting-worker ] && cp target/worker/release/folio-meeting-worker "$APPDIR/usr/bin/"
           cp tools/linux/folio.desktop "$APPDIR/folio.desktop"
+          [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's/^Name=Folio$/Name=Folio Nightly/' "$APPDIR/folio.desktop"
           # ponytail: the leaf glyph stands in until Folio has its icon.
           sed 's/currentColor/#8FA86B/g' crates/ui/assets/icons/leaf.svg > "$APPDIR/folio.svg"
           cp THIRD-PARTY-NOTICES.md LICENSE "$APPDIR/"
@@ -121,14 +171,14 @@ jobs:
           chmod +x "$APPDIR/AppRun"
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" dist/Folio-linux-x86_64.AppImage
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "dist/${{ needs.meta.outputs.prefix }}-linux-x86_64.AppImage"
       - uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: dist/Folio-linux-x86_64.AppImage
+          path: dist/${{ needs.meta.outputs.prefix }}-linux-x86_64.AppImage
 
   publish:
-    needs: [windows, macos, linux]
+    needs: [meta, windows, macos, linux]
     if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     permissions:
@@ -148,6 +198,7 @@ jobs:
           [ -n "$(ls -A dist)" ] || { echo "no installers were built"; exit 1; }
           (cd dist && sha256sum * > SHA256SUMS.txt)
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$CHANNEL" = nightly ]; then TAG=nightly; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
           SHORT=$(git rev-parse --short HEAD)
           NOTE="Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
           if [ "$CHANNEL" = nightly ]; then
@@ -159,3 +210,43 @@ jobs:
           else
             gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Folio $VERSION" --notes "$NOTE"
           fi
+      # The signed index the apps read (crates/update, docs/ACTUALIZACIONES.md). Without the secret the
+      # release is still published; installed apps just are not told about it.
+      # Secrets in Actions: https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions
+      - name: Sign and publish the update index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          PREFIX: ${{ needs.meta.outputs.prefix }}
+          NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          if [ -z "$FOLIO_UPDATE_SIGNING_KEY" ]; then
+            echo "::notice::Secret FOLIO_UPDATE_SIGNING_KEY is not set: the release is published but no update index is signed, so installed Folios will not see it."
+            exit 0
+          fi
+          set -eu
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$CHANNEL" = nightly ]; then TAG=nightly; VERSION="$NIGHTLY_VERSION"; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          cargo build --release -p folio-sign
+          SIGN=target/release/folio-sign
+          NOTES="$RUNNER_TEMP/notes.txt"
+          printf '%s\n' "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md." > "$NOTES"
+          ASSETS=""
+          add() { # platform file
+            if [ -f "dist/$2" ]; then ASSETS="$ASSETS --asset $1=dist/$2=$BASE/$2"; else echo "::warning::$2 is missing: no $1 update in the index"; fi
+          }
+          add windows-x86_64 "$PREFIX-windows-x64-setup.exe"
+          add macos-aarch64 "$PREFIX-macos-arm64.app.zip"
+          add linux-x86_64 "$PREFIX-linux-x86_64.AppImage"
+          # shellcheck disable=SC2086
+          "$SIGN" index --channel "$CHANNEL" --version "$VERSION" --notes-file "$NOTES" \
+            --published-ms "$(date -u +%s)000" --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" $ASSETS --out "$RUNNER_TEMP/index.json"
+          mkdir -p index
+          "$SIGN" sign --index "$RUNNER_TEMP/index.json" --out "index/folio-update-$CHANNEL.json"
+          # One pre-release holds the three index files. https://cli.github.com/manual/gh_release_create
+          gh release view update-index >/dev/null 2>&1 || gh release create update-index --prerelease --target "$GITHUB_SHA" \
+            --title "Índices de actualización" --notes "Listas firmadas que leen las apps para buscar actualizaciones. No son versiones: no instalar nada de aquí."
+          # https://cli.github.com/manual/gh_release_upload
+          gh release upload update-index "index/folio-update-$CHANNEL.json" --clobber

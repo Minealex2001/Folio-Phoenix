@@ -469,7 +469,7 @@ impl Render for LockView {
             .w_full()
             .px(t.space_6)
             .pt(t.space_5)
-            .child(BrandRow::new(crate::theme::APP_NAME))
+            .child(BrandRow::new(crate::theme::app_name()))
             .child(switcher);
 
         // -- the card -------------------------------------------------------------------

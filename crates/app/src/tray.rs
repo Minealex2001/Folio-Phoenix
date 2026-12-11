@@ -80,7 +80,13 @@ pub fn menu_items(s: State) -> Vec<Option<(usize, &'static str, bool)>> {
 
 /// The tooltip for a state.
 pub fn tooltip(s: State) -> &'static str {
-    if s.recording { "Folio · Grabando una reunión" } else { "Folio" }
+    let nightly = folio_update::identity().edition == folio_update::Edition::Nightly;
+    match (s.recording, nightly) {
+        (true, false) => "Folio · Grabando una reunión",
+        (false, false) => "Folio",
+        (true, true) => "Folio Nightly · Grabando una reunión",
+        (false, true) => "Folio Nightly",
+    }
 }
 
 /// Tests set `FOLIO_TEST_NO_FOREGROUND=1` so a test window never takes the foreground from the person
@@ -344,7 +350,7 @@ mod win {
     /// Create the hidden window and the icon. Call once, on the UI thread.
     pub fn create(class: &str) -> Option<UnboundedReceiver<Cmd>> {
         let class_w = wide(class);
-        let title = wide("Folio");
+        let title = wide(crate::theme::app_name());
         // SAFETY: registering a class whose name and procedure outlive the window; creating a never-shown
         // top-level window of it.
         let hwnd = unsafe {
@@ -450,7 +456,7 @@ mod win {
     pub fn ask(text: String) -> futures::channel::oneshot::Receiver<bool> {
         let (tx, rx) = futures::channel::oneshot::channel();
         std::thread::spawn(move || {
-            let (t, c) = (wide(&text), wide("Folio"));
+            let (t, c) = (wide(&text), wide(crate::theme::app_name()));
             // SAFETY: null-terminated strings; no owner (the main window may be hidden).
             let r = unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) };
             tx.send(r == IDYES).ok();
@@ -771,7 +777,7 @@ mod other {
     pub fn notify(title: &str, body: &str) {
         let (t, b) = (title.to_string(), body.to_string());
         std::thread::spawn(move || {
-            if let Err(e) = notify_rust::Notification::new().summary(&t).body(&b).appname("Folio").show() {
+            if let Err(e) = notify_rust::Notification::new().summary(&t).body(&b).appname(crate::theme::app_name()).show() {
                 eprintln!("[folio] notification not shown: {e}");
             }
         });
@@ -806,6 +812,7 @@ mod tests {
         assert!(items.iter().flatten().filter(|i| i.0 == ID_SEARCH || i.0 == ID_MEETING).all(|i| !i.2));
         assert_eq!(tooltip(rec), "Folio · Grabando una reunión");
         assert_eq!(tooltip(idle), "Folio");
+        assert!(tooltip(rec).starts_with(crate::theme::app_name()) && tooltip(idle).starts_with(crate::theme::app_name()));
     }
 
     #[test]

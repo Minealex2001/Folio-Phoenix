@@ -141,6 +141,11 @@ Decidido por el dueño (2026-12-10):
 - **Nightly se instala aparte**, con otro nombre e icono y **sus propios datos**; Beta y Estable comparten
   datos. Bajar de canal no retrocede versión: se espera a que el canal alcance la versión instalada.
 - Antes de cada cambio de formato de la libreta, copia de seguridad automática.
+- Actualizador (PR #1, `cloud/actualizador`): `crates/update` (`folio-update`), `tools/folio-sign`,
+  `crates/app/src/updates.rs` y `update_ui.rs`; todo en `docs/ACTUALIZACIONES.md`. La clave pública real
+  (`RELEASE_PUBLIC_KEY`) y el secreto `FOLIO_UPDATE_SIGNING_KEY` los pone el dueño; hasta entonces la app
+  dice que no puede actualizarse sola. Nightly es otra identidad de compilación (`FOLIO_CHANNEL=nightly`:
+  «Folio Nightly», `app.folio.nightly`, datos en `FolioNightly`).
 - Las actualizaciones van firmadas con una clave propia, independiente de los certificados de Windows y
   Apple; la app no instala nada que no verifique.
 - Firma de código: todo preparado y documentado, sin certificados todavía (los compra el dueño).
@@ -202,7 +207,10 @@ del evento externo y su proveedor.
   grabación recuperable y con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo), `FOLIO_MEETING_FILES`,
   `FOLIO_MODELS_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
-  `FOLIO_TEST_NO_CLIPBOARD=1`.
+  `FOLIO_TEST_NO_CLIPBOARD=1`, y el actualizador contra un servidor local (solo debug):
+  `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
+  `FOLIO_UPDATE_TEST_VERSION`, `FOLIO_UPDATE_TEST_EDITION=nightly`, `FOLIO_UPDATE_TEST_INSTALL=<fichero falso>`
+  (se sustituye como un AppImage); índices hechos con `folio-sign index` + `sign` y una clave temporal.
 
 ## Trampas conocidas de GPUI 0.3.0
 

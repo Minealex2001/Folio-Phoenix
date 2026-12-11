@@ -7,6 +7,8 @@
 mod app;
 mod backups;
 mod backup_ui;
+mod updates;
+mod update_ui;
 mod file_assoc;
 mod autostart;
 mod wording;
@@ -186,6 +188,8 @@ fn parse_args() -> Result<(Startup, Option<PathBuf>), String> {
             }
             // Read by `main` (`background`): starts without showing the window.
             "--background" => {}
+            // Passed by the relauncher after an update (macOS and Linux); the start itself tells.
+            "--updated" => {}
             "--data-dir" => data_dir = Some(PathBuf::from(args.next().ok_or("--data-dir needs a directory")?)),
             "-h" | "--help" => return Err(USAGE.into()),
             // A backup file (double-clicked in the file manager, or given by hand): the restore flow opens.
@@ -310,7 +314,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(theme::WINDOW_TITLE.into()),
+                    title: Some(theme::window_title().into()),
                     ..Default::default()
                 }),
                 focus: !background,

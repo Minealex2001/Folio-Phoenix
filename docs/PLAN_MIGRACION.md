@@ -622,3 +622,16 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - Pedido por el dueño en el mismo PR: `TextField` con cursor y selección (ratón y teclado, Ctrl+A, copiar,
   cortar), arrastre de texto que pasa a seleccionar bloques al salir del bloque, y resaltado de los términos
   en el buscador.
+
+## Entrega del 2026-12-11: actualizador con canales y firma propia (rama `cloud/actualizador`, PR #1)
+
+- `crates/update` (`folio-update`, sin interfaz): índice por canal firmado con Ed25519 (clave propia; la real
+  la pone el dueño, mientras sea el marcador la app no se actualiza), reglas de canal (nunca retrocede; Beta
+  toma Estable), descarga solo HTTPS a los hosts de GitHub con reanudación, tamaño y SHA-256, estado en
+  `<datos>/updates/state.json`, copia de todas las libretas antes de un formato nuevo (las cifradas cerradas,
+  selladas), y aplicar: Inno Setup en silencio (Windows), cambio atómico de `Folio.app` (macOS) y del AppImage.
+- Nightly aparte: identidad de compilación (`FOLIO_CHANNEL=nightly`) con nombre, bundle id, carpeta de datos,
+  arranque y asociación propios.
+- `tools/folio-sign` y la publicación del índice en la versión `update-index` (secreto
+  `FOLIO_UPDATE_SIGNING_KEY`). Ajustes › Actualizaciones e indicador en la barra de estado.
+- Detalle y pasos del dueño: `docs/ACTUALIZACIONES.md`.

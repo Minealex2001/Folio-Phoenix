@@ -1,0 +1,34 @@
+[package]
+name = "folio-update"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Folio's updater without UI: signed release index, channel rules, verified download, applying."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+# Backups before a newer notebook format (crates/store/src/backup.rs) and the current schema version.
+folio-store = { path = "../store" }
+# Ed25519 signatures of the release index (verify_strict). BSD-3-Clause.
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+# The signature and the index travel as base64 inside the signed file (already in the tree). MIT OR Apache-2.0.
+base64 = "0.22"
+# SHA-256 of downloads (the same sha2 folio-store uses).
+sha2 = "0.11"
+# Version order with pre-releases (0.2.0-beta.1 < 0.2.0; already in the tree). MIT OR Apache-2.0.
+semver = "1"
+# HTTPS client with rustls (the same ureq folio-app uses); redirects are followed by hand.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Random bytes for new key pairs (the same getrandom folio-store uses).
+getrandom = "0.4"
+zeroize = "1"
+# Folio.app arrives as a ZIP on macOS (the same zip folio-store uses).
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

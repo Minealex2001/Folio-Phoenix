@@ -63,7 +63,7 @@ jobs:
           cargo build -p folio-app
       - name: Tests (pure crates and the app's system pieces)
         run: |
-          cargo test -p folio-core -p folio-store
+          cargo test -p folio-core -p folio-store -p folio-update -p folio-sign
           cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS
       - name: Folio.app (debug, without the worker)
         run: |
@@ -101,7 +101,7 @@ jobs:
           cargo build -p folio-app
       - name: Tests (pure crates and the app's system pieces)
         run: |
-          cargo test -p folio-core -p folio-store
+          cargo test -p folio-core -p folio-store -p folio-update -p folio-sign
           cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS
       # On a virtual X display (software Vulkan): as on macOS, plus --background really withdraws the window
       # and a second launch maps it again (tools/ci/smoke.sh).

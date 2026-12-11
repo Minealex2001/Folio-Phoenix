@@ -76,6 +76,11 @@ impl FolioApp {
         }
     }
 
+    /// An import or export is running (an update waits for it).
+    pub(crate) fn impex_running(&self, cx: &gpui::App) -> bool {
+        self.impex.view.as_ref().is_some_and(|(v, _)| v.read(cx).is_running())
+    }
+
     /// The last import or export summary, if there is one.
     pub(crate) fn impex_summary_available(&self, cx: &gpui::App) -> bool {
         self.impex.view.as_ref().is_some_and(|(v, _)| v.read(cx).has_summary() && !v.read(cx).is_open())

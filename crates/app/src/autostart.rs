@@ -2,7 +2,7 @@
 //! that starts this executable hidden in the tray (`--background`). The switch shows what the registry
 //! really says: missing, or pointing at another executable or data folder, reads as off.
 //!
-//! Debug and release builds use different value names, and `FOLIO_AUTOSTART_NAME` overrides the name
+//! Each edition (Folio, Folio Nightly, development) has its own name from the build identity, and `FOLIO_AUTOSTART_NAME` overrides the name
 //! (tests use it so they never touch the real entry).
 
 use std::path::Path;
@@ -15,7 +15,7 @@ pub fn value_name() -> String {
     std::env::var("FOLIO_AUTOSTART_NAME")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| if cfg!(debug_assertions) { "Folio (desarrollo)".into() } else { "Folio".into() })
+        .unwrap_or_else(|| folio_update::identity().autostart_name.to_string())
 }
 
 /// The command written to the registry: the executable, `--background`, and the data folder when
@@ -296,14 +296,20 @@ mod tests {
     }
 
     #[test]
-    fn debug_and_release_never_share_the_value_name() {
+    fn editions_never_share_the_value_name_nor_the_entry_files() {
+        use folio_update::channel::identity_of;
+        use folio_update::Edition;
+        let names: Vec<&str> = [Edition::Main, Edition::Nightly, Edition::Dev].iter().map(|e| identity_of(*e).autostart_name).collect();
+        let slugs: std::collections::HashSet<String> = names.iter().map(|n| slug(n)).collect();
+        assert_eq!(slugs.len(), 3, "LaunchAgent labels and XDG file names differ: {names:?}");
+        assert_eq!(slug("Folio Nightly"), "folio-nightly");
+        assert_eq!(slug("Folio"), "folio");
         // SAFETY of the env read: tests in this module never set the variable.
         if std::env::var("FOLIO_AUTOSTART_NAME").is_err() {
             let n = value_name();
+            assert_eq!(n, folio_update::identity().autostart_name);
             if cfg!(debug_assertions) {
                 assert_ne!(n, "Folio");
-            } else {
-                assert_eq!(n, "Folio");
             }
         }
     }
