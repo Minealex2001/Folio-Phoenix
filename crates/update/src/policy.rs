@@ -24,6 +24,8 @@ pub struct Offer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
     UpToDate,
+    /// The channel followed has no release published yet (e.g. Estable during early access).
+    NothingPublished,
     Available(Offer),
     /// The channel followed is behind the installed version (after moving to a lower channel):
     /// nothing is installed until it catches up.
@@ -39,7 +41,7 @@ pub fn decide(installed: &Version, edition: Edition, followed: Channel, indexes:
         .filter(|i| followed.sources().contains(&i.channel))
         .filter_map(|i| i.parsed_version().ok().map(|v| (v, i)))
         .max_by(|a, b| a.0.cmp(&b.0));
-    let Some((version, index)) = best else { return Decision::UpToDate };
+    let Some((version, index)) = best else { return Decision::NothingPublished };
     let side_install = followed.edition() != edition;
     if !side_install {
         if version < *installed {
@@ -115,6 +117,12 @@ mod tests {
         // A Nightly following Nightly updates itself.
         let d = decide(&v("0.1.0-nightly.202612100400"), Edition::Nightly, Channel::Nightly, &idx, &p);
         assert!(matches!(d, Decision::Available(ref o) if !o.side_install));
+    }
+
+    #[test]
+    fn a_channel_with_nothing_published_says_so() {
+        let idx = [sample(Channel::Beta, "0.2.0-beta.1", 1)];
+        assert_eq!(decide(&v("0.1.0"), Edition::Main, Channel::Stable, &idx, &current_platform()), Decision::NothingPublished);
     }
 
     #[test]

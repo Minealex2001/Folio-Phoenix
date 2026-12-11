@@ -166,11 +166,17 @@ pub fn bytes_progress(done: u64, total: u64) -> String {
     format!("{} de {} · {} %", crate::backups::size_label(done.min(total)), crate::backups::size_label(total), percent(done, total))
 }
 
-/// «Folio 0.1.0 · Beta», «Folio 0.2.0 · Estable», «Folio Nightly 0.1.0-nightly.…», «Folio (desarrollo) 0.1.0».
-pub fn version_title(display_name: &str, edition: Edition, version: &str) -> String {
+/// «Folio 0.1.0 · Beta» (the channel this Folio follows), «Folio Nightly 0.1.0-nightly.…»,
+/// «Folio (desarrollo) 0.1.0». While Folio follows Nightly (which installs apart), the channel of
+/// this copy is told by its version: a pre-release is a Beta.
+pub fn version_title(display_name: &str, edition: Edition, version: &str, followed: Channel) -> String {
     match edition {
         Edition::Main => {
-            let kind = if version.contains('-') { "Beta" } else { "Estable" };
+            let kind = match followed {
+                Channel::Stable | Channel::Beta => followed.label(),
+                Channel::Nightly if version.contains('-') => "Beta",
+                Channel::Nightly => "Estable",
+            };
             format!("{display_name} {version} · {kind}")
         }
         Edition::Nightly | Edition::Dev => format!("{display_name} {version}"),
@@ -194,6 +200,7 @@ pub fn channel_note(edition: Edition, channel: Channel) -> Option<&'static str> 
 pub fn decision_text(d: &Decision, channel: Channel) -> Option<String> {
     match d {
         Decision::UpToDate => Some(format!("Tienes la última versión del canal {}.", channel.label())),
+        Decision::NothingPublished => Some(format!("El canal {} todavía no tiene ninguna versión publicada.", channel.label())),
         Decision::WaitForChannel { installed, channel_latest } => Some(format!(
             "Tienes la {installed}; {ch} está en {channel_latest}. Folio esperará a que {ch} llegue a tu versión; no se instala una más antigua.",
             ch = channel.label()
@@ -521,7 +528,7 @@ impl FolioApp {
         let channel = self.upd.pending_channel.unwrap_or_else(|| u.channel());
         let offset = Clock::now().offset_ms;
         Some(UpdatePane {
-            title: version_title(u.identity().display_name, u.identity().edition, &u.installed().to_string()),
+            title: version_title(u.identity().display_name, u.identity().edition, &u.installed().to_string(), u.channel()),
             edition: u.identity().edition,
             channel,
             auto_check: st.auto_check,
@@ -627,6 +634,7 @@ impl FolioApp {
                     Ok(d) => {
                         eprintln!("[folio] update check: {}", match &d {
                             Decision::UpToDate => "up to date".to_string(),
+                            Decision::NothingPublished => "nothing published on this channel".to_string(),
                             Decision::Available(o) => format!("{} available{}", o.version, if o.side_install { " (installs apart)" } else { "" }),
                             Decision::WaitForChannel { .. } => "waiting for the channel to catch up".to_string(),
                             Decision::NoAssetForPlatform { version } => format!("{version} has nothing for this system"),
@@ -886,9 +894,11 @@ mod tests {
 
     #[test]
     fn titles_and_channel_notes() {
-        assert_eq!(version_title("Folio", Edition::Main, "0.1.0"), "Folio 0.1.0 · Estable");
-        assert_eq!(version_title("Folio", Edition::Main, "0.3.0-beta.2"), "Folio 0.3.0-beta.2 · Beta");
-        assert_eq!(version_title("Folio Nightly", Edition::Nightly, "0.1.0-nightly.1"), "Folio Nightly 0.1.0-nightly.1");
+        // The channel followed, not a guess from the version (0.1.0 on Beta is a Beta).
+        assert_eq!(version_title("Folio", Edition::Main, "0.1.0", Channel::Beta), "Folio 0.1.0 · Beta");
+        assert_eq!(version_title("Folio", Edition::Main, "0.2.0", Channel::Stable), "Folio 0.2.0 · Estable");
+        assert_eq!(version_title("Folio", Edition::Main, "0.3.0-beta.2", Channel::Nightly), "Folio 0.3.0-beta.2 · Beta");
+        assert_eq!(version_title("Folio Nightly", Edition::Nightly, "0.1.0-nightly.1", Channel::Nightly), "Folio Nightly 0.1.0-nightly.1");
         assert!(channel_note(Edition::Main, Channel::Nightly).unwrap().contains("Folio Nightly"));
         assert!(channel_note(Edition::Nightly, Channel::Beta).unwrap().contains("aparte"));
         assert_eq!(channel_note(Edition::Main, Channel::Beta), None);
@@ -1007,9 +1017,10 @@ mod tests {
         let stage = stage_of(&st.phase, Some(&d), None, None, false);
         assert!(matches!(stage, Stage::Downloading { running: false, total: 10, .. }), "{stage:?}");
         assert_eq!(status_kind(&stage, true), Some(StatusKind::Error));
-        // Following Nightly from Folio offers the other app apart: nothing published there → up to date.
+        // Following Nightly from Folio offers the other app apart: nothing published there, and it says so.
         u.set_channel(Channel::Nightly);
-        assert_eq!(u.check(3).unwrap(), Decision::UpToDate);
+        assert_eq!(u.check(3).unwrap(), Decision::NothingPublished);
+        assert!(decision_text(&Decision::NothingPublished, Channel::Nightly).unwrap().contains("ninguna versión publicada"));
         assert!(matches!(u.state().phase, Phase::Idle), "the Beta download is dropped");
     }
 
