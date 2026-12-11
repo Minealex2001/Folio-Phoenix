@@ -10,3 +10,7 @@ anyhow.workspace = true
 
 [dev-dependencies]
 gpui_platform = "0.3.0"
+
+# Without `font-kit` GPUI draws no text on macOS (NoopTextSystem); see crates/app/Cargo.toml.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
