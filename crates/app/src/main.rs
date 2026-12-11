@@ -50,6 +50,7 @@ mod meeting_models;
 mod meetings_glue;
 mod capture;
 mod cal_composer;
+mod cal_connect;
 mod cal_data;
 mod calendar_view;
 mod cal_model;

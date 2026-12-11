@@ -15,7 +15,7 @@ use std::sync::Arc;
 use folio_core::calendar::{Calendar, OwnEvent, Source, Wall, When};
 use folio_store::TaskItem;
 use folio_ui::motion::{Edge, Presence, fade_in, replay_id, slide_in, tween};
-use folio_ui::overlays::{Dialog, floating_presence};
+use folio_ui::overlays::floating_presence;
 use folio_ui::prelude::*;
 use folio_ui::forms::Segmented;
 use folio_ui::surfaces::EmptyState;
@@ -26,6 +26,7 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, size,
 };
 
+use crate::cal_connect::{ConnectDialog, ConnectEvent};
 use crate::cal_composer::{Composer, ComposerEvent, EventDraft, Mode};
 use crate::cal_data::{self, CalData};
 use crate::cal_model::{
@@ -34,7 +35,6 @@ use crate::cal_model::{
 };
 use crate::capture::NewTask;
 use crate::clock::Clock;
-use crate::field::{FieldEvent, TextField};
 
 /// Height of one hour in the time grid.
 const HOUR_PX: f32 = 48.;
@@ -86,13 +86,6 @@ struct Drag {
     grab_min: i64,
 }
 
-struct Connect {
-    url: Entity<TextField>,
-    name: Entity<TextField>,
-    error: Option<String>,
-    busy: bool,
-}
-
 pub struct CalendarScreen {
     db: PathBuf,
     writer: crate::writer::WriterHandle,
@@ -116,7 +109,7 @@ pub struct CalendarScreen {
     detail: Option<CalItem>,
     detail_pos: Point<Pixels>,
     detail_presence: Presence,
-    connect: Option<Connect>,
+    connect: Option<Entity<ConnectDialog>>,
     connect_presence: Presence,
     connect_subs: Vec<Subscription>,
     drag: Option<Drag>,
@@ -226,6 +219,7 @@ impl CalendarScreen {
                 if first {
                     this.refresh_sources(None, cx);
                 }
+                this.sync_connect(cx);
                 cx.notify();
             })
             .ok();
@@ -403,29 +397,34 @@ impl CalendarScreen {
     }
 
     fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let url = cx.new(|cx| TextField::plain("cal-url", "https://…/calendario.ics", cx).max_chars(600));
-        let name = cx.new(|cx| TextField::plain("cal-name", "Nombre (opcional)", cx).max_chars(60));
-        self.connect_subs = vec![
-            cx.subscribe(&url, |this, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Submit => this.connect_submit(cx),
-                FieldEvent::Escape => this.close_connect(cx),
-                FieldEvent::Changed => {
-                    if let Some(c) = &mut this.connect {
-                        c.error = None;
-                        cx.notify();
-                    }
-                }
-            }),
-            cx.subscribe(&name, |this, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Submit => this.connect_submit(cx),
-                FieldEvent::Escape => this.close_connect(cx),
-                FieldEvent::Changed => {}
-            }),
-        ];
-        url.update(cx, |f, cx| f.focus(window, cx));
-        self.connect = Some(Connect { url, name, error: None, busy: false });
+        let d = cx.new(|cx| ConnectDialog::new(self.writer.clone(), self.registry.clone(), window, cx));
+        self.connect_subs = vec![cx.subscribe(&d, |this, _, ev: &ConnectEvent, cx| match ev {
+            ConnectEvent::Close => this.close_connect(cx),
+            ConnectEvent::Changed => this.reload(cx),
+            ConnectEvent::Refresh(id) => this.refresh_sources(Some(id.clone()), cx),
+            ConnectEvent::Export { tasks } => this.export(*tasks, cx),
+            ConnectEvent::Info(m) => cx.emit(CalEvent::Info(m.clone())),
+            ConnectEvent::Error(m) => cx.emit(CalEvent::Error(m.clone())),
+        })];
+        self.connect = Some(d);
+        self.sync_connect(cx);
         let hold = tokens(cx).motion_base;
         self.connect_presence.set(true, hold, cx);
+        self.sync_connect(cx);
+    }
+
+    /// Hand the dialog the loaded sources and where its animation stands.
+    fn sync_connect(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.connect.clone() else { return };
+        let (leaving, epoch) = (!self.connect_presence.is_open(), self.connect_presence.epoch());
+        let loaded = self.data.as_ref().map(|c| (c.sources.clone(), c.source_counts.clone()));
+        let refreshing = self.refreshing.clone();
+        d.update(cx, |d, cx| {
+            if let Some((sources, counts)) = loaded {
+                d.set_sources(sources, counts, refreshing, cx);
+            }
+            d.set_presence(leaving, epoch, cx);
+        });
     }
 
     /// Save the own events (`tasks == false`) or the dated tasks as an `.ics` file. Debug builds write to
@@ -473,84 +472,7 @@ impl CalendarScreen {
     fn close_connect(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_base;
         self.connect_presence.set(false, hold, cx);
-    }
-
-    fn connect_submit(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = &mut self.connect else { return };
-        if c.busy {
-            return;
-        }
-        let raw = c.url.read(cx).value().to_string();
-        let name = c.name.read(cx).value().trim().to_string();
-        let Some(provider) = self.registry.get("ics") else { return };
-        let url = match folio_core::calendar::provider::normalize_url(&raw) {
-            Ok(u) => u,
-            Err(e) => {
-                c.error = Some(e.message);
-                cx.notify();
-                return;
-            }
-        };
-        let config = serde_json::json!({ "url": url });
-        if let Err(e) = provider.validate(&config) {
-            c.error = Some(e.message);
-            cx.notify();
-            return;
-        }
-        c.busy = true;
-        let sort = self.data.as_ref().map(|d| d.sources.len() as i64).unwrap_or(0);
-        let color = folio_core::calendar::model::PALETTE[(sort as usize) % folio_core::calendar::model::PALETTE.len()];
-        let named = !name.is_empty();
-        let label = if named { name } else { host_of(&url) };
-        let src = cal_data::new_source("ics", &label, config, color, 60, sort);
-        let (reg, writer) = (self.registry.clone(), self.writer.clone());
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_spawn(async move {
-                    cal_data::put_source(&writer, src.clone()).map_err(|e| folio_core::calendar::FetchError::new(folio_core::calendar::FetchErrorKind::Other, format!("{e:#}")))?;
-                    let r = cal_data::refresh_source(&reg, &writer, &src, Clock::now().now_ms);
-                    if r.is_err() {
-                        // A subscription that cannot be read at all is not kept.
-                        let _ = cal_data::delete_source(&writer, src.id.clone());
-                    }
-                    r.map(|fetched| {
-                        // Without a name typed, the calendar's own name wins over the address.
-                        match fetched {
-                            Some(n) if !named => {
-                                let mut renamed = src.clone();
-                                renamed.name = n.clone();
-                                let _ = cal_data::put_source(&writer, renamed);
-                                n
-                            }
-                            _ => src.name.clone(),
-                        }
-                    })
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                match res {
-                    Ok(name) => {
-                        cx.emit(CalEvent::Info(format!("«{name}» conectado")));
-                        if let Some(c) = &mut this.connect {
-                            c.url.update(cx, |f, cx| f.clear(cx));
-                            c.name.update(cx, |f, cx| f.clear(cx));
-                            c.busy = false;
-                        }
-                        this.reload(cx);
-                    }
-                    Err(e) => {
-                        if let Some(c) = &mut this.connect {
-                            c.busy = false;
-                            c.error = Some(e.message);
-                        }
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
+        self.sync_connect(cx);
     }
 
     // ---------------------------------------------------------------- own events
@@ -829,10 +751,6 @@ fn source_status(s: &Source, count: i64, now: i64) -> (String, bool) {
         (None, Some(ok)) => (format!("{count} elementos · {}", age_text(now - ok)), false),
         (None, None) => ("Sin sincronizar".to_string(), false),
     }
-}
-
-fn host_of(url: &str) -> String {
-    url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).filter(|h| !h.is_empty()).unwrap_or("Calendario").to_string()
 }
 
 // ------------------------------------------------------------------------------------- rendering
@@ -1720,83 +1638,12 @@ impl CalendarScreen {
         floating_presence(self.composer_pos, card, &self.composer_presence, { let me = cx.entity(); move |_, cx| me.update(cx, |this, cx| this.close_composer(cx)) }, cx)
     }
 
-    fn render_connect(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_connect(&self) -> Option<AnyElement> {
         if !self.connect_presence.mounted() {
             return None;
         }
-        let c = self.connect.as_ref()?;
-        let label = |s: &'static str| div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(s);
-        let mut dlg = Dialog::new("Conectar calendarios")
-            .subtitle("Suscríbete a un calendario por su dirección .ics. Folio solo lo lee: nunca lo modifica.")
-            .icon(IconName::Link, false)
-            .layer(true)
-            .leaving(!self.connect_presence.is_open())
-            .epoch(self.connect_presence.epoch())
-            .width(t.dialog_width + px(80.))
-            .on_backdrop_click(cx.listener(|this, _, _, cx| this.close_connect(cx)))
-            .child(label("Dirección del calendario (ICS)"))
-            .child(c.url.clone())
-            .child(label("Nombre"))
-            .child(c.name.clone());
-        if let Some(e) = &c.error {
-            dlg = dlg.child(
-                div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.danger_text).child(Icon::new(IconName::Info).size(t.icon_xs).color(t.danger)).child(e.clone()),
-            );
-        }
-        if let Some(d) = &self.data {
-            if !d.sources.is_empty() {
-                dlg = dlg.child(label("Conectados"));
-                let now = Clock::now().now_ms;
-                for s in &d.sources {
-                    let (rid, did) = (s.id.clone(), s.id.clone());
-                    let status = source_status(s, d.source_counts.get(&s.id).copied().unwrap_or(0), now).0;
-                    let bad = s.last_error.is_some();
-                    dlg = dlg.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space_2)
-                            .child(div().flex_none().size(px(10.)).rounded(t.radius_full).bg(cal_color(t, &s.color)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(div().text_size(t.text_sm).text_color(t.text_strong).child(s.name.clone()))
-                                    .child(div().text_size(t.text_xs).text_color(if bad { t.danger_text } else { t.text_faint }).child(status)),
-                            )
-                            .child(
-                                IconButton::new(SharedString::from(format!("cx-r-{}", s.id)), IconName::RefreshCw)
-                                    .sm()
-                                    .tooltip("Actualizar ahora")
-                                    .on_click(cx.listener(move |this, _, _, cx| this.refresh_sources(Some(rid.clone()), cx))),
-                            )
-                            .child(
-                                IconButton::new(SharedString::from(format!("cx-d-{}", s.id)), IconName::Trash2)
-                                    .sm()
-                                    .tooltip("Quitar")
-                                    .on_click(cx.listener(move |this, _, _, cx| this.remove_source(did.clone(), cx))),
-                            ),
-                    );
-                }
-            }
-        }
-        dlg = dlg
-            .child(label("Exportar"))
-            .child(
-                div()
-                    .flex()
-                    .gap(t.space_2)
-                    .child(Button::new("cx-exp-ev", "Mis eventos (.ics)").outline().sm().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.export(false, cx))))
-                    .child(Button::new("cx-exp-tk", "Tareas con fecha (.ics)").outline().sm().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.export(true, cx)))),
-            )
-            .action(Button::new("cx-close", "Cerrar").outline().on_click(cx.listener(|this, _, _, cx| this.close_connect(cx))))
-            .action(
-                Button::new("cx-go", if c.busy { "Conectando…" } else { "Conectar" })
-                    .primary()
-                    .disabled(c.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.connect_submit(cx))),
-            );
-        Some(div().absolute().top_0().left_0().size_full().child(dlg).into_any_element())
+        let d = self.connect.clone()?;
+        Some(div().absolute().top_0().left_0().size_full().child(d).into_any_element())
     }
 
     fn render_body(&self, t: &Tokens, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1877,7 +1724,7 @@ impl Render for CalendarScreen {
         let body = self.render_body(&t, window, cx);
         let detail = self.render_detail(&t, cx);
         let composer = self.render_composer(cx);
-        let connect = self.render_connect(&t, cx);
+        let connect = self.render_connect();
         div()
             .id("calendar-screen")
             .relative()
