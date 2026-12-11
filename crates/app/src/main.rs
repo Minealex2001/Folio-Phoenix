@@ -5,6 +5,9 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod crash;
+mod crash_ui;
+mod diag;
 mod backups;
 mod backup_ui;
 mod updates;
@@ -283,6 +286,10 @@ fn main() {
         Some(instance::Claim::First(g)) => Some(g),
         None => None,
     };
+    // The log, the clean-exit marker and the panic hook belong to the one Folio of this data folder.
+    if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
+        crash::init(dir);
+    }
     if let Some(p) = open_backup {
         file_assoc::queue_open(p);
     }
@@ -329,6 +336,7 @@ fn main() {
                 // The notebook opens on the background executor once the app
                 // exists; warm the text system while that runs.
                 // Follow the system look (when the settings say so) now and whenever it changes.
+                crash::set_gpu(window.gpu_specs());
                 let sys = prefs::system_appearance(window.appearance());
                 cx.global::<prefs::PrefsGlobal>().0.clone().apply(sys, cx);
                 window
@@ -371,6 +379,14 @@ fn main() {
                 if background && cfg!(target_os = "linux") {
                     shell::hide_main(cx);
                 }
+                // Debug builds: FOLIO_DEBUG_PANIC=<ms> crashes the UI thread on purpose (tools/ci/smoke.sh).
+                if let Some(after) = crash::debug_panic_after() {
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(after).await;
+                        cx.update(|_| panic!("FOLIO_DEBUG_PANIC: fallo provocado a propósito para probar los informes"));
+                    })
+                    .detach();
+                }
             }),
         })
         .detach();
@@ -380,6 +396,7 @@ fn main() {
                 if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                     g.shutdown();
                 }
+                crash::clean_exit();
                 cx.quit();
             }
         })
@@ -389,6 +406,7 @@ fn main() {
             if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                 g.shutdown();
             }
+            crash::clean_exit();
             async {}
         })
         .detach();

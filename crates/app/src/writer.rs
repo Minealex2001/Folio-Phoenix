@@ -158,6 +158,35 @@ struct Inner {
     stopped: AtomicBool,
 }
 
+/// Every writer still running, for [`emergency_flush`] (weak: this list never keeps one alive).
+fn live_writers() -> &'static Mutex<Vec<std::sync::Weak<Inner>>> {
+    static L: std::sync::OnceLock<Mutex<Vec<std::sync::Weak<Inner>>>> = std::sync::OnceLock::new();
+    L.get_or_init(Default::default)
+}
+
+/// The panic hook calls this: every running writer writes what it has queued (typing still waiting out
+/// its debounce included) before the process goes away. True when all of them answered within `timeout`.
+/// Must not be called from a writer thread (it would wait for itself).
+pub fn emergency_flush(timeout: Duration) -> bool {
+    let writers: Vec<Arc<Inner>> = match live_writers().try_lock() {
+        Ok(l) => l.iter().filter_map(|w| w.upgrade()).collect(),
+        Err(_) => return false,
+    };
+    let deadline = Instant::now() + timeout;
+    let mut ok = true;
+    for inner in writers {
+        if inner.stopped.load(Ordering::SeqCst) {
+            continue;
+        }
+        let (reply, rx) = channel();
+        if inner.tx.send(Cmd::Flush(reply)).is_err() {
+            continue;
+        }
+        ok &= rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_ok();
+    }
+    ok
+}
+
 /// Cloneable handle to the writer thread.
 #[derive(Clone)]
 pub struct WriterHandle {
@@ -178,9 +207,12 @@ impl WriterHandle {
         let join = std::thread::Builder::new()
             .name("folio-writer".into())
             .spawn(move || run(rx, store, sh, opts))?;
-        Ok(Self {
-            inner: Arc::new(Inner { tx, shared, join: Mutex::new(Some(join)), stopped: AtomicBool::new(false) }),
-        })
+        let inner = Arc::new(Inner { tx, shared, join: Mutex::new(Some(join)), stopped: AtomicBool::new(false) });
+        if let Ok(mut live) = live_writers().lock() {
+            live.retain(|w| w.strong_count() > 0);
+            live.push(Arc::downgrade(&inner));
+        }
+        Ok(Self { inner })
     }
 
     fn send(&self, cmd: Cmd, count: u64) -> bool {
@@ -796,6 +828,22 @@ mod tests {
         assert_eq!(texts(&s, &page), vec!["zero", "first", "second"]);
         assert!(s.check_consistency().unwrap().is_empty());
         // ... and the unacknowledged edit is simply not there (never half-applied)
+    }
+
+    #[test]
+    fn a_panic_elsewhere_still_writes_the_typing_that_was_waiting() {
+        let (_d, path, page) = setup();
+        let b0 = format!("{page}_b0");
+        let w = WriterHandle::spawn(
+            &path,
+            WriterOptions { debounce: Duration::from_secs(30), max_delay: Duration::from_secs(60), ..fast() },
+        )
+        .unwrap();
+        // Typing still waiting out a 30 s debounce when the UI thread panics: the hook flushes every writer.
+        w.send_ops(&page, vec![BlockOp::Text { id: b0.clone(), text: "kept".into() }]);
+        assert!(emergency_flush(Duration::from_secs(5)));
+        w.abort(); // the process dies after the hook
+        assert_eq!(texts(&open(&path), &page), vec!["kept"]);
     }
 
     #[test]

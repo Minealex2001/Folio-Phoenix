@@ -215,6 +215,9 @@ del evento externo y su proveedor.
   `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
   `FOLIO_UPDATE_TEST_VERSION`, `FOLIO_UPDATE_TEST_EDITION=nightly`, `FOLIO_UPDATE_TEST_INSTALL=<fichero falso>`
   (se sustituye como un AppImage); índices hechos con `folio-sign index` + `sign` y una clave temporal.
+  Avisos de fallo (solo debug): `FOLIO_DEBUG_PANIC=<ms>` hace que el hilo de la interfaz entre en pánico
+  ese tiempo después de abrir la ventana; `FOLIO_TEST_SAVE_REPORT=<fichero>` sustituye el «Guardar como…»
+  del informe.
 
 ## Trampas conocidas de GPUI 0.3.0
 
@@ -241,6 +244,9 @@ del evento externo y su proveedor.
   tarjetas son los bloques `task` de la página; en una página con tablero no se muestran como filas.
 - Calendario: `calendar_view.rs`, `cal_data.rs`, `cal_composer.rs`; núcleo en `folio-core::calendar`;
   tablas `cal_calendars`, `cal_events`, `cal_sources`, `cal_source_items` (migración 6).
+- Registro y avisos de fallo: `diag.rs` (registro en `<datos>/logs`, limpieza de datos privados: todo lo
+  que se escriba al registro pasa por aquí, nunca texto libre), `crash.rs` (marca de sesión, gancho de
+  pánico, informes en `<datos>/informes`), `crash_ui.rs` (diálogo y sección de Ajustes › General).
 - Reuniones: `meeting.rs`, `engine.rs` (`MeetingEngine`), `engine_worker.rs`, `meeting_models.rs`,
   `meetings_hub.rs`, `meetings_glue.rs` (hoja de nueva reunión), `meetings_ui.rs`, `meeting_page.rs`,
   `meeting_live.rs`, `meeting_popup.rs` (ventana flotante), `meeting_settings.rs`, `meeting_prefs.rs`,
@@ -291,6 +297,11 @@ Sin verificar o verde:
   una exportación real de Notion (solo un ejemplo hecho a mano), cancelar una exportación, una libreta
   cifrada de verdad, los selectores de fichero nativos. El PDF no lleva enlaces entre páginas, no parte
   palabras y una fila larga de tabla no se divide.
+- **Avisos de fallo** (PR #6, `cloud/avisos-de-fallo`): registro local sin datos privados, informe tras un
+  pánico (el escritor vacía su cola desde el gancho: antes se perdía hasta 2 s de texto), ofrecido una vez
+  al volver a abrir si «Informes de fallo» está encendido (apagado por defecto; sin servidor, nada se
+  envía), plantillas de avisos en `.github/ISSUE_TEMPLATE`. Probado bajo Xvfb y en la prueba de humo de
+  Linux y macOS; sin ver en Windows ni en un Mac, ni con «Reducir movimiento», ni con una libreta cifrada.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de

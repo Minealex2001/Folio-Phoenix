@@ -634,6 +634,13 @@ impl Onboarding {
                 cx.notify();
             })
         });
+        let me = cx.entity();
+        let crash = Switch::new("onb-crash", self.settings.crash_reports).on_change(move |v, _, app| {
+            me.update(app, |this, cx| {
+                this.settings.crash_reports = v;
+                this.push_settings(cx);
+            })
+        });
         col = col
             .child(
                 SettingsSection::new("Folio en segundo plano").child(
@@ -648,6 +655,10 @@ impl Onboarding {
                         SettingsRow::new("Nada sale de este equipo")
                             .description("Ni tus notas, ni sus títulos, ni tus contraseñas, ni el audio de las reuniones. Folio no tiene cuenta ni estadísticas de uso.")
                             .control(Icon::new(IconName::ShieldCheck).size(t.icon_lg).color(t.accent_text)),
+                    ).row(
+                        SettingsRow::new("Informes de fallo")
+                            .description("Si Folio se cierra por un error, al volver a abrirlo te enseña el informe y decides si lo compartes. Apagado, se guarda solo en tu equipo.")
+                            .control(crash),
                     ),
                 ),
             )

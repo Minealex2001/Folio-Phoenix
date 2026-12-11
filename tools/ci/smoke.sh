@@ -6,7 +6,9 @@
 #   4. the «abrir al iniciar sesión» entry is written, read back and removed (FOLIO_AUTOSTART_NAME, so it
 #      is never the real one);
 #   5. Linux (X11): started with --background the window is withdrawn (unmapped), and a second launch
-#      maps it again.
+#      maps it again;
+#   6. a crash (debug builds: FOLIO_DEBUG_PANIC) leaves a report without any path under the home folder, the
+#      next start offers it once («Informes de fallo» on), and the start after that does not.
 # Usage: tools/ci/smoke.sh path/to/folio      (on Linux, run with DISPLAY set to a virtual X server)
 set -eu
 BIN="$1"
@@ -90,3 +92,50 @@ echo "ok: the backup reached the running Folio's restore flow"
 kill "$PID"
 echo "--- log of the first Folio ---"; cat "$LOG"
 ls -la "$D"
+
+# -- 6. a crash leaves a report, offered once on the next start -------------------------------------------
+C="$T/crash"
+mkdir -p "$C"
+echo '{"crashReports": true}' > "$C/settings.json"
+CL="$T/crash1.log"
+set +e
+FOLIO_AUTO_NOTEBOOK=1 FOLIO_DEBUG_PANIC=8000 "$BIN" --data-dir "$C" > "$CL" 2>&1 &
+CP=$!
+for _ in $(seq 1 60); do kill -0 "$CP" 2>/dev/null || break; sleep 1; done
+if kill -0 "$CP" 2>/dev/null; then kill "$CP"; LOG="$CL"; fail "Folio did not stop on FOLIO_DEBUG_PANIC"; fi
+wait "$CP"; CODE=$?
+set -e
+echo "exit code after the provoked panic: $CODE"
+LOG="$CL"
+[ "$CODE" -ne 0 ] || fail "Folio exited cleanly after a panic"
+R="$(ls "$C"/informes/fallo-*.txt 2>/dev/null | head -n 1)"
+[ -n "$R" ] || fail "no crash report was written"
+[ -f "$C/logs/sesion.json" ] || fail "the session marker was removed by a crash"
+echo "--- crash report ---"; cat "$R"
+grep -q "FOLIO_DEBUG_PANIC" "$R" || fail "the report does not carry the panic message"
+grep -q "^Versión: " "$R" || fail "the report has no version"
+grep -q "^Sistema: " "$R" || fail "the report has no system"
+grep -q "Traza:" "$R" || fail "the report has no backtrace"
+if grep -qF "$HOME" "$R" "$C"/logs/folio.log*; then fail "a path under the home folder reached the report or the log"; fi
+grep -q "cambios pendientes escritos ok=true" "$C/logs/folio.log" || fail "the writer did not write its queue from the panic hook"
+echo "ok: the crash left a scrubbed report"
+offered() {
+  # $1: log file. Starts Folio on the crashed data folder, waits for the start-up, quits it.
+  FOLIO_AUTO_NOTEBOOK=1 "$BIN" --data-dir "$C" > "$1" 2>&1 &
+  P=$!
+  # «updater:» is printed while the app is built, right before the report is offered (or not).
+  for _ in $(seq 1 60); do grep -q "updater:" "$1" 2>/dev/null && break; sleep 1; done
+  grep -q "updater:" "$1" || { LOG="$1"; fail "Folio did not start on the crashed data folder"; }
+  sleep 2
+  kill "$P" 2>/dev/null || true
+  wait "$P" 2>/dev/null || true
+}
+offered "$T/crash2.log"
+LOG="$T/crash2.log"
+grep -q "crash report offered: $(basename "$R" .txt)" "$T/crash2.log" || fail "the report was not offered on the next start"
+echo "ok: the next start offered the report"
+offered "$T/crash3.log"
+LOG="$T/crash3.log"
+if grep -q "crash report offered" "$T/crash3.log"; then fail "the same report was offered twice"; fi
+echo "ok: it is not offered a second time"
+LOG="$T/first.log"
