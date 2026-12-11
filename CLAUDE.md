@@ -302,8 +302,10 @@ Sin verificar o verde:
 - **Avisos de fallo** (PR #6, `cloud/avisos-de-fallo`): registro local sin datos privados, informe tras un
   pánico (el escritor vacía su cola desde el gancho: antes se perdía hasta 2 s de texto), ofrecido una vez
   al volver a abrir, y aviso al momento de los errores que no cierran Folio, si «Informes de fallo» está
-  encendido (apagado por defecto; sin servidor, nada se envía), plantillas de avisos en `.github/ISSUE_TEMPLATE`. Probado bajo Xvfb y en la prueba de humo de
-  Linux y macOS; sin ver en Windows ni en un Mac, ni con «Reducir movimiento», ni con una libreta cifrada.
+  encendido (apagado por defecto; sin servidor, nada se envía), plantillas de avisos en
+  `.github/ISSUE_TEMPLATE`. Probado a mano bajo Xvfb; probado en CI: prueba de humo (pánico y error en
+  vivo) en Linux y macOS, pruebas unitarias en los tres. Sin ver en Windows ni en un Mac, ni con «Reducir
+  movimiento», ni con una libreta cifrada. El dueño tiene que crear las etiquetas `fallo` y `petición`.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de
