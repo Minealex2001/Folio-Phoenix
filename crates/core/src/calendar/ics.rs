@@ -494,6 +494,8 @@ pub struct ExportEvent {
     pub status: Option<&'static str>,
     /// A display alarm nine hours before the start (the old export's reminder).
     pub alarm: bool,
+    /// Display alarms of an own event, in minutes before the start (0 = at the start); one `VALARM` each.
+    pub alarms: Vec<u32>,
 }
 
 /// Fold a content line to 75 octets, continuation lines starting with a space.
@@ -565,6 +567,13 @@ pub fn write_calendar(prodid: &str, events: &[ExportEvent], now_ms: i64) -> Stri
             lines.push("BEGIN:VALARM".into());
             lines.push("TRIGGER:-PT9H".into());
             lines.push("ACTION:DISPLAY".into());
+            lines.push(format!("DESCRIPTION:{}", escape(&e.title)));
+            lines.push("END:VALARM".into());
+        }
+        for m in &e.alarms {
+            lines.push("BEGIN:VALARM".into());
+            lines.push("ACTION:DISPLAY".into());
+            lines.push(if *m == 0 { "TRIGGER:-PT0S".into() } else { format!("TRIGGER:-PT{m}M") });
             lines.push(format!("DESCRIPTION:{}", escape(&e.title)));
             lines.push("END:VALARM".into());
         }
@@ -752,6 +761,7 @@ mod tests {
             rrule: Some("FREQ=WEEKLY".into()),
             status: Some("CONFIRMED"),
             alarm: true,
+            alarms: vec![],
         };
         let out = write_calendar("-//Folio//Test//EN", &[ev.clone()], utc_ms(2026, 12, 10, 8, 0));
         assert!(out.starts_with("BEGIN:VCALENDAR\r\n") && out.ends_with("END:VCALENDAR\r\n"));
@@ -767,6 +777,38 @@ mod tests {
     }
 
     #[test]
+    fn own_event_alarms_are_written_and_the_file_reads_back() {
+        let ev = ExportEvent {
+            uid: "folio-event-1@folio.local".into(),
+            title: "Reunión; de equipo".into(),
+            notes: "Notas".into(),
+            location: "Sala 2".into(),
+            start: When::Floating(Wall::new(day(2026, 12, 10), 600)),
+            end: Some(When::Floating(Wall::new(day(2026, 12, 10), 660))),
+            rrule: Some("FREQ=WEEKLY".into()),
+            status: Some("CONFIRMED"),
+            alarm: false,
+            alarms: vec![0, 10, 1440],
+        };
+        let out = write_calendar("-//Folio//Test//EN", &[ev.clone()], 0);
+        assert_eq!(out.matches("BEGIN:VALARM\r\n").count(), 3);
+        assert_eq!(out.matches("END:VALARM\r\n").count(), 3);
+        assert_eq!(out.matches("ACTION:DISPLAY\r\n").count(), 3);
+        for t in ["TRIGGER:-PT0S", "TRIGGER:-PT10M", "TRIGGER:-PT1440M"] {
+            assert!(out.contains(&format!("{t}\r\n")), "{t}");
+        }
+        assert!(out.contains("DESCRIPTION:Reunión\\; de equipo\r\n"));
+        let back = parse(&out).unwrap();
+        assert_eq!(back.items.len(), 1, "{:?}", back.warnings);
+        let d = &back.items[0].data;
+        assert_eq!((d.title.as_str(), d.notes.as_str(), d.location.as_str()), ("Reunión; de equipo", "Notas", "Sala 2"));
+        assert_eq!((d.start, d.end, d.rrule.as_deref()), (ev.start, ev.end, Some("FREQ=WEEKLY")));
+        // no alarms: no VALARM at all
+        let none = write_calendar("p", &[ExportEvent { alarms: vec![], ..ev }], 0);
+        assert!(!none.contains("VALARM"));
+    }
+
+    #[test]
     fn writing_does_not_allow_line_injection() {
         let ev = ExportEvent {
             uid: "u\r\nEND:VEVENT".into(),
@@ -778,6 +820,7 @@ mod tests {
             rrule: Some("FREQ=DAILY\r\nEND:VEVENT".into()),
             status: None,
             alarm: false,
+            alarms: vec![],
         };
         let out = write_calendar("p", &[ev], 0);
         let lines: Vec<&str> = out.split("\r\n").collect();

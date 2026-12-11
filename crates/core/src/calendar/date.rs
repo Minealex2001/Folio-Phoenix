@@ -117,3 +117,17 @@ mod tests {
 pub fn week_start_of(day: i64, first: u32) -> i64 {
     day - i64::from((weekday(day) + 7 - first % 7) % 7)
 }
+
+/// Which occurrence of its weekday `day` is within its month: 1..=4, or `-1` when it falls in the
+/// last seven days of the month (so a fifth Thursday, or a fourth one that is also the last, is `-1`).
+pub fn weekday_ordinal(day: i64) -> i32 {
+    let (y, m, d) = civil_from_days(day);
+    if d + 7 > days_in_month(y, m) { -1 } else { ((d - 1) / 7 + 1) as i32 }
+}
+
+/// Spanish weekday names, Monday = 0.
+pub const WEEKDAYS_ES: [&str; 7] = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+
+/// Spanish month names, January = index 0.
+pub const MONTHS_ES: [&str; 12] =
+    ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];

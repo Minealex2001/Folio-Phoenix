@@ -365,6 +365,7 @@ pub fn export_tasks(tasks: &[TaskItem], now_ms: i64) -> String {
             rrule: (!rule.is_empty()).then_some(rule),
             status: Some(status),
             alarm: v.get("reminderEnabled").and_then(Value::as_bool) == Some(true),
+            alarms: Vec::new(),
         });
     }
     write_calendar("-//Folio//Task Export//EN", &events, now_ms)
@@ -386,6 +387,7 @@ pub fn export_events(events: &[OwnEvent], calendars: &[Calendar], now_ms: i64) -
                 rrule: e.data.rrule.clone(),
                 status: Some("CONFIRMED"),
                 alarm: false,
+                alarms: e.data.alarms.clone(),
             }
         })
         .collect();
