@@ -608,3 +608,17 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
   Linux `~/.local/share/com.example.folio` (comprobado en el código de la app antigua). macOS y Linux: solo compila
   hasta que la CI lo confirme; nadie lo ha visto con una libreta real. En macOS los nombres de las libretas salen
   de `Library/Preferences/com.minealexgames.folio.macos.plist` (preferencias de la app antigua, solo lectura).
+
+## Entrega del 2026-12-11: macOS y Linux sin huecos, y campos de texto (rama `cloud/plataformas`, PR #3)
+
+- Bandeja: ocultar de verdad en macOS (`orderOut:`) y Linux/X11 (retirada ICCCM §4.1.4); Wayland minimiza
+  (xdg-shell no permite ocultar). `--background` ya no deja ventana en Linux (GPUI ignoraba `show: false`).
+- Textos por sistema en `crates/app/src/wording.rs`, con prueba que lee los literales de la app.
+- Worker: GPU de Metal desde el registro de dispositivos de ggml.
+- `.foliobackup`: en Linux la entrada de escritorio y el tipo MIME se registran al arrancar (AppImage); los
+  ficheros abiertos por el sistema o una segunda instancia van a la cola de restauración.
+- `folio --autostart on|off|status`; `tools/ci/smoke.sh` en macOS y Linux.
+- Licencias: línea de copyright real para los 47 crates sin fichero (`licenses/crate-texts.json`).
+- Pedido por el dueño en el mismo PR: `TextField` con cursor y selección (ratón y teclado, Ctrl+A, copiar,
+  cortar), arrastre de texto que pasa a seleccionar bloques al salir del bloque, y resaltado de los términos
+  en el buscador.

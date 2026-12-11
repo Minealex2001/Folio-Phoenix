@@ -195,6 +195,12 @@ impl TextField {
         cx.notify();
     }
 
+    /// Select the whole text (typing then replaces it).
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.caret = Caret { anchor: 0, head: self.value.len() };
+        cx.notify();
+    }
+
     /// Empty the field, wiping the buffer, and hide the text again.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.value.clear();

@@ -917,9 +917,11 @@ impl MeetingPage {
                 div().relative().child(
                     speaker_chip(t, s, colors[k]).id(SharedString::from(format!("spk-{k}"))).cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                         this.pop = if this.pop == Pop::Speaker(name.clone()) { Pop::None } else { Pop::Speaker(name.clone()) };
-                        // Empty: the field has no selection, so a prefilled name would be typed after, not over. The
-                        // old name is in the label above it.
-                        this.rename.update(cx, |f, cx| f.set_value("", cx));
+                        // The current name, selected: typing replaces it, an arrow keeps it to edit.
+                        this.rename.update(cx, |f, cx| {
+                            f.set_value(&name, cx);
+                            f.select_all(cx);
+                        });
                         if this.pop != Pop::None {
                             this.rename.update(cx, |f, cx| f.focus(window, cx));
                         }
