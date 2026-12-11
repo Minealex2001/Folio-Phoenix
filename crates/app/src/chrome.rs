@@ -120,14 +120,14 @@ impl FolioApp {
             )));
         let footer = div().flex().flex_col().gap(t.space_1).child(trash).child(footer_row);
         let shell = SidebarShell::new()
-            .header(BrandRow::new(crate::theme::APP_NAME))
+            .header(BrandRow::new(crate::theme::app_name()))
             .header(NotebookSwitcher::new("notebook", name)
                 .icon(if self.current_is_encrypted() { IconName::Lock } else { IconName::BookOpen })
                 .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
                 let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
                 this.open_menu(MenuKind::Notebooks, at, cx);
             })))
-            .header(SearchButton::new("search", "Buscar o crear…").hint("Ctrl K").on_click(cx.listener(
+            .header(SearchButton::new("search", "Buscar o crear…").hint(crate::wording::shortcut("Mod+K")).on_click(cx.listener(
                 |this, _, window, cx| this.open_search(window, cx),
             )))
             .header(nav)
@@ -390,6 +390,9 @@ impl FolioApp {
             bar = bar.right(StatusItem::new(if words == 1 { "1 palabra".to_string() } else { format!("{words} palabras") }));
         }
         for item in self.backup_status_items(t, cx) {
+            bar = bar.right(item);
+        }
+        for item in self.update_status_items(t, cx) {
             bar = bar.right(item);
         }
         if !self.notebook_name.is_empty() {

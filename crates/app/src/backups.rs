@@ -125,13 +125,14 @@ impl BackupPrefs {
     }
 }
 
-/// `Documents/Folio/Copias de seguridad` (the real Documents folder of the system), or
-/// `FOLIO_BACKUP_DIR` (tests: never the owner's Documents).
+/// `Documents/Folio/Copias de seguridad` (`Documents/Folio Nightly/…` for Folio Nightly, which keeps
+/// everything apart from Folio) in the real Documents folder of the system, or `FOLIO_BACKUP_DIR`
+/// (tests: never the owner's Documents).
 pub fn default_folder() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("FOLIO_BACKUP_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(d));
     }
-    dirs::document_dir().map(|d| d.join("Folio").join("Copias de seguridad"))
+    dirs::document_dir().map(|d| d.join(crate::theme::app_name()).join("Copias de seguridad"))
 }
 
 /// An automatic backup is due: on, and either none yet, or the interval has passed AND something changed.
@@ -483,6 +484,8 @@ impl FolioApp {
                 for f in files {
                     crate::file_assoc::queue_open(f);
                 }
+                // The CI smoke tests look for this line (no path: logs may be shared).
+                eprintln!("[folio] restore flow opened for a backup file");
                 self.start_restore(first, cx);
             }
         }

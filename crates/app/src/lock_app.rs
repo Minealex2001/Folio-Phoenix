@@ -11,7 +11,9 @@ use crate::app::FolioApp;
 use crate::keys;
 use crate::lock::{self, IdleTracker, LockEvent, LockNow, LockView, OpenOutcome, OpenSettings, timeout_from_minutes};
 use crate::notebooks::{self, NotebookInfo};
-use crate::onboarding::{Onboarding, OnboardingEvent};
+use crate::first_run::{Resume, Start};
+use crate::onboarding::{Mode, Onboarding, OnboardingEvent};
+use crate::prefs::FirstRunMark;
 use crate::opener::{OpenedNotebook, Source, Startup};
 use crate::sec_dialogs::{DialogEvent, DialogKind, SecDialog};
 use crate::settings_view::{NotebookSecurity, SettingsEvent, SettingsView};
@@ -43,6 +45,8 @@ pub struct Security {
     dialog_sub: Option<Subscription>,
     pub onboarding: Option<Entity<Onboarding>>,
     onboarding_sub: Option<Subscription>,
+    /// «Primera semana» (see `first_week.rs`).
+    pub first_week: crate::first_week::FirstWeek,
     vis_registered: bool,
     /// A conversion or a similar long job runs: never lock under it.
     pub busy: bool,
@@ -62,6 +66,7 @@ impl Security {
             dialog_sub: None,
             onboarding: None,
             onboarding_sub: None,
+            first_week: Default::default(),
             vis_registered: false,
             busy: false,
         }
@@ -98,6 +103,45 @@ impl FolioApp {
     pub(crate) fn notebook_open_result(&mut self, opened: Result<OpenedNotebook, OpenOutcome>, cx: &mut Context<Self>) {
         // From now on a backup file given at start may show its restore flow (never over the unlock screen).
         self.bk.settled = true;
+        // The first use is on screen: what opens comes from it (an import or a restore made there).
+        if let Some(view) = self.first_run_view(cx) {
+            match opened {
+                Ok(n) => {
+                    let info = n.info.clone();
+                    self.drop_lock_view(cx);
+                    self.notebook_opened(Ok(n), cx);
+                    self.apply_lock_prefs(cx);
+                    view.update(cx, |v, cx| v.notebook_ready(info, cx));
+                }
+                // No unlock screen over the first use: it asks when entering Folio.
+                Err(OpenOutcome::NeedsPassword(info)) => view.update(cx, |v, cx| v.notebook_ready(info, cx)),
+                Err(OpenOutcome::NoNotebooks) => {}
+                Err(OpenOutcome::Failed(e)) => view.update(cx, |v, cx| v.show_error(e, cx)),
+            }
+            return;
+        }
+        // Which moment this is: a mark per installation, never whether notebooks exist (first_run.rs).
+        let mark = self.settings.first_run.clone();
+        let has = !matches!(opened, Err(OpenOutcome::NoNotebooks));
+        let mark_nb = self.data_dir_for_menu().and_then(|d| crate::onboarding::mark_notebook(&d, mark.as_ref()));
+        match crate::first_run::decide(mark.as_ref(), has, mark_nb.is_some()) {
+            Start::Legacy => {
+                // Installed before the first use existed: never show it to this person.
+                self.settings.first_run = Some(FirstRunMark { done: true, step: "done".into(), at_ms: keys::now_ms(), ..Default::default() });
+                self.save_settings_file();
+            }
+            Start::FirstRun(resume) => {
+                self.notebook_name = "".into();
+                self.sidebar_message = None;
+                self.show_first_run(mark, resume, cx);
+                if let Ok(n) = opened {
+                    // Open underneath (a plain notebook): Folio is there when the first use ends.
+                    self.notebook_opened(Ok(n), cx);
+                }
+                return;
+            }
+            Start::Normal | Start::NewNotebook => {}
+        }
         match opened {
             Ok(n) => {
                 self.drop_lock_view(cx);
@@ -242,6 +286,7 @@ impl FolioApp {
 
     /// Every 120 ms: lock when the idle time ran out.
     pub(crate) fn security_tick(&mut self, cx: &mut Context<Self>) {
+        self.first_week_tick(cx);
         // A meeting being recorded or processed is stored in this notebook when it ends: locking under it would lose it.
         if self.current_is_encrypted() && !self.is_locked() && !self.meet.busy() && self.sec.idle.is_due(Instant::now()) {
             lock::trace_lock("idle");
@@ -328,6 +373,12 @@ impl FolioApp {
             SettingsEvent::Dialog(kind) => this.open_dialog(*kind, cx),
             SettingsEvent::PanelOpen(open) => this.set_panel(*open, cx),
             SettingsEvent::Backup(a) => this.backup_action(a.clone(), cx),
+            SettingsEvent::Update(a) => this.update_action(a.clone(), cx),
+            SettingsEvent::ReplayWelcome => {
+                this.sec.settings = None;
+                this.sec.settings_sub = None;
+                this.show_flow(Mode::Replay, true, cx);
+            }
             SettingsEvent::Closed => {
                 this.sec.settings = None;
                 this.sec.settings_sub = None;
@@ -336,6 +387,7 @@ impl FolioApp {
         }));
         self.sec.settings = Some(view);
         self.push_backup_pane(cx);
+        self.push_update_pane(cx);
         cx.notify();
     }
 
@@ -392,12 +444,43 @@ impl FolioApp {
 
     /// Show the create-notebook flow. `first_run`: nothing exists yet, so it cannot be cancelled.
     pub(crate) fn show_onboarding(&mut self, first_run: bool, cx: &mut Context<Self>) {
+        self.show_flow(Mode::NewNotebook, !first_run, cx);
+    }
+
+    /// The first use of this installation, from the start or resumed from its mark.
+    fn show_first_run(&mut self, mark: Option<FirstRunMark>, resume: Option<Resume>, cx: &mut Context<Self>) {
+        self.show_flow(Mode::FirstRun, false, cx);
+        if let (Some(v), Some(m)) = (self.sec.onboarding.clone(), mark) {
+            v.update(cx, |v, cx| v.resume_from(&m, resume, cx));
+        }
+    }
+
+    /// The first use while it is on screen (not while it leaves).
+    fn first_run_view(&self, cx: &gpui::App) -> Option<Entity<Onboarding>> {
+        self.sec.onboarding.clone().filter(|v| v.read(cx).mode() == Mode::FirstRun && v.read(cx).is_live())
+    }
+
+    fn save_settings_file(&self) {
+        if let Some(dir) = &self.settings_dir
+            && let Err(e) = self.settings.save(dir)
+        {
+            eprintln!("[folio] could not save the settings: {e}");
+        }
+    }
+
+    fn show_flow(&mut self, mode: Mode, can_cancel: bool, cx: &mut Context<Self>) {
         if self.sec.onboarding.is_some() {
             return;
         }
         let Some(data) = self.data_dir_for_menu() else { return };
-        let view = cx.new(|cx| Onboarding::new(first_run, data, cx));
-        self.sec.onboarding_sub = Some(cx.subscribe(&view, |this, _, ev: &OnboardingEvent, cx| match ev {
+        let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
+        let settings = self.settings.clone();
+        let view = cx.new(|cx| Onboarding::new(mode, can_cancel, data, settings, autostart, cx));
+        if mode == Mode::Replay {
+            let info = self.db.clone().filter(|_| !self.in_memory).and_then(|db| self.info_for_db(&db));
+            view.update(cx, |v, _| v.for_notebook(info));
+        }
+        self.sec.onboarding_sub = Some(cx.subscribe(&view, |this, view, ev: &OnboardingEvent, cx| match ev {
             OnboardingEvent::Closed => {
                 this.sec.onboarding = None;
                 this.sec.onboarding_sub = None;
@@ -409,16 +492,41 @@ impl FolioApp {
                 this.drop_lock_view(cx);
                 this.switch_notebook(&id, cx);
             }
+            OnboardingEvent::Enter(id) => {
+                // The hand-off: the flow fades out over Folio, which opens this notebook (unlocked
+                // already when it was made here; a restored encrypted one asks for its password).
+                let id = id.clone();
+                this.drop_lock_view(cx);
+                this.switch_notebook(&id, cx);
+            }
             OnboardingEvent::RestoreBackup => this.pick_backup_file(cx),
             OnboardingEvent::NotebookTrash => this.open_notebook_trash(cx),
             OnboardingEvent::Import => this.open_import_new(cx),
+            OnboardingEvent::ImportOld { dirs, select } => this.open_import_old(dirs.clone(), select.clone(), cx),
+            OnboardingEvent::Settings(s) => {
+                let system = view.read(cx).system;
+                this.settings_changed(s.clone(), system, cx);
+            }
+            OnboardingEvent::Autostart(on) => {
+                let now = crate::autostart::set_enabled(*on, this.data_dir.as_deref());
+                view.update(cx, |v, cx| v.set_autostart(now, cx));
+            }
+            OnboardingEvent::BackupChanged => {
+                if this.bk.prefs.is_some() {
+                    this.backup_notebook_opened(cx);
+                }
+            }
         }));
         self.sec.onboarding = Some(view);
         cx.notify();
     }
 
-    /// Close the create-notebook flow (a restored or recovered notebook opens instead).
+    /// Close the create-notebook flow (a restored or recovered notebook opens instead). The first
+    /// use stays: the notebook that opens is handed to it and it goes on to its settings screens.
     pub(crate) fn leave_create_flow(&mut self, cx: &mut Context<Self>) {
+        if self.first_run_view(cx).is_some() {
+            return;
+        }
         self.sec.onboarding = None;
         self.sec.onboarding_sub = None;
         cx.notify();
@@ -428,6 +536,7 @@ impl FolioApp {
     /// notebook-trash dialogs sit above Ajustes and the create flow, but under the unlock screen.
     pub(crate) fn security_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
+        out.extend(self.first_week_card(cx));
         if let Some(v) = &self.sec.settings {
             out.push(v.clone().into_any_element());
         }

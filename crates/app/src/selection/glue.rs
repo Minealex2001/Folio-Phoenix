@@ -731,6 +731,17 @@ impl PageView {
         }
     }
 
+    /// A text drag left the block being edited (`EditorEvent::DragOutOfText`): stop editing and
+    /// go on as a block drag from that block, so the blocks the pointer crosses get selected.
+    pub(crate) fn drag_out_of_text(&mut self, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(origin) = self.editing_ix() else { return };
+        self.on_background_click(window, cx);
+        let y = f32::from(pos.y);
+        self.sel.drag = Some(RangeDrag { y0: y, origin: Some(origin), moved: true });
+        self.range_drag_move(pos, window, cx);
+        cx.notify();
+    }
+
     fn range_drag_end(&mut self) {
         self.sel.drag = None;
     }

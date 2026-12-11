@@ -48,6 +48,10 @@ pub enum SettingsEvent {
     Autostart(bool),
     /// Something of «Copias de seguridad» (see `backups.rs`).
     Backup(crate::backups::BackupAction),
+    /// Something of «Actualizaciones» (see `updates.rs`).
+    Update(crate::updates::UpdateAction),
+    /// «Volver a ver la bienvenida»: the three settings screens of the first use.
+    ReplayWelcome,
     /// Ajustes is gone.
     Closed,
 }
@@ -59,18 +63,20 @@ enum Cat {
     Editor,
     Security,
     Backups,
+    Updates,
     Quill,
     Meetings,
     Shortcuts,
     About,
 }
 
-const CATS: [(Cat, IconName, &str, &str); 9] = [
-    (Cat::General, IconName::SlidersHorizontal, "General", "bandeja segundo plano cerrar minimizar iniciar windows arranque"),
+const CATS: [(Cat, IconName, &str, &str); 10] = [
+    (Cat::General, IconName::SlidersHorizontal, "General", crate::wording::general_search_words()),
     (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
     (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
     (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
     (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
+    (Cat::Updates, IconName::RefreshCw, "Actualizaciones", "actualizar versión canal nightly beta estable novedades"),
     (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
     (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
     (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
@@ -113,6 +119,8 @@ pub struct SettingsView {
     pub(crate) bk_shown_every: u32,
     /// «Acerca de» and «Licencias de terceros» (see `about_view.rs`).
     pub(crate) about: crate::about_view::AboutState,
+    /// «Actualizaciones»: what the app says (see `update_ui.rs`).
+    pub(crate) upd: Option<crate::updates::UpdatePane>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -159,6 +167,7 @@ impl SettingsView {
             bk_err: None,
             bk_shown_every: 0,
             about: crate::about_view::AboutState::new(cx),
+            upd: None,
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -188,6 +197,11 @@ impl SettingsView {
     /// Show «Copias de seguridad» (from the status bar after a failed backup).
     pub fn open_backups(&mut self, cx: &mut Context<Self>) {
         self.select(Cat::Backups, cx);
+    }
+
+    /// Show «Actualizaciones» (from the status bar).
+    pub(crate) fn open_updates(&mut self, cx: &mut Context<Self>) {
+        self.select(Cat::Updates, cx);
     }
 
     fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
@@ -272,7 +286,7 @@ impl SettingsView {
         SettingsSection::new("Apariencia")
             .child(
                 SettingsGroup::new()
-                    .row(SettingsRow::new("Tema").description(if cfg!(windows) { "Sistema sigue el modo claro u oscuro de Windows." } else { "Sistema sigue el modo claro u oscuro del sistema." }).control(theme))
+                    .row(SettingsRow::new("Tema").description(crate::wording::theme_setting_note()).control(theme))
                     .row(SettingsRow::new("Color de acento").description("Resalta la selección, los enlaces y los botones principales.").control(swatches))
                     .row(SettingsRow::new("Fuente de los títulos").description("Con serifa se parece a un libro; sin ella, a una app.").control(font))
                     .row(
@@ -295,25 +309,31 @@ impl SettingsView {
             cx.emit(SettingsEvent::Autostart(v));
             cx.notify();
         }));
-        SettingsSection::new("Segundo plano")
+        let bg = SettingsSection::new("Segundo plano")
             .child(
                 div()
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .pb(t.space_2)
-                    .child("Folio puede seguir disponible con la ventana cerrada: el icono de la bandeja abre la búsqueda, empieza una reunión o la detiene."),
+                    .child(crate::wording::tray_intro()),
             )
             .child(
                 SettingsGroup::new()
                     .row(
-                        SettingsRow::new("Seguir en la bandeja al cerrar la ventana")
-                            .description("Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja.")
+                        SettingsRow::new(crate::wording::tray_close_title())
+                            .description(crate::wording::tray_close_detail())
                             .control(close),
                     )
-                    .row(SettingsRow::new("Minimizar a la bandeja").description("Al minimizar, la ventana se oculta y Folio queda en la bandeja.").control(min))
-                    .row(SettingsRow::new(if cfg!(windows) { "Abrir Folio al iniciar Windows" } else { "Abrir Folio al iniciar sesión" }).description("Arranca en la bandeja, sin ventana.").control(auto)),
-            )
-            .into_any_element()
+                    .row(SettingsRow::new(crate::wording::minimize_title()).description(crate::wording::minimize_detail()).control(min))
+                    .row(SettingsRow::new(crate::wording::autostart_title()).description(crate::wording::autostart_detail()).control(auto)),
+            );
+        let replay = Self::bind(cx, |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::ReplayWelcome));
+        let welcome = SettingsSection::new("Bienvenida").child(SettingsGroup::new().row(
+            SettingsRow::new("Volver a ver la bienvenida")
+                .description("Repasa el aspecto, las copias, el segundo plano y los extras, como el primer día.")
+                .control(Button::new("set-replay", "Ver").outline().sm().on_click(move |_, w, cx| replay((), w, cx))),
+        ));
+        div().flex().flex_col().gap(t.space_6).child(bg).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -403,7 +423,7 @@ impl SettingsView {
                                 .below(div().w_full().pt(t.space_2).child(slider)),
                         )
                         .row(SettingsRow::new("Bloquear al minimizar").description("Pide la contraseña al volver a la ventana.").control(min_sw))
-                        .row(SettingsRow::new("Bloquear ahora").description(format!("Atajo {}+L", crate::keys::CMD)).control(lock_now)),
+                        .row(SettingsRow::new("Bloquear ahora").description(format!("Atajo {}", crate::wording::shortcut("Mod+L"))).control(lock_now)),
                 ),
             );
             let rec = match nb.recovery_ms {
@@ -450,6 +470,7 @@ impl SettingsView {
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
+            Cat::Updates => self.updates_pane(t, cx),
             Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
             other => {
                 let (_, icon, label, _) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
@@ -606,5 +627,7 @@ mod tests {
         let hits = filter_categories("MOVIMIENTO");
         assert_eq!(CATS[hits[0]].0, Cat::Appearance);
         assert!(filter_categories("zzz").is_empty());
+        let hits = filter_categories("nightly");
+        assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::Updates]);
     }
 }

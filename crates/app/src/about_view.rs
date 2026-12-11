@@ -235,7 +235,7 @@ impl SettingsView {
         let open_src = Button::new("about-src", "Abrir en el navegador").outline().icon(IconName::ExternalLink).on_click(|_, _, cx| crate::kinds::open_url(cx, SOURCE_URL));
         let about = SettingsSection::new("Acerca de Folio").child(
             SettingsGroup::new()
-                .row(SettingsRow::new(crate::theme::APP_NAME).description("Notas locales, rápidas y tuyas."))
+                .row(SettingsRow::new(crate::theme::app_name()).description("Notas locales, rápidas y tuyas."))
                 .row(SettingsRow::new("Versión").control(div().text_color(t.text_muted).child(env!("CARGO_PKG_VERSION"))))
                 .row(SettingsRow::new("Compilación").control(div().text_color(t.text_muted).child(build)))
                 .row(SettingsRow::new("Código fuente").description(SOURCE_URL).control(open_src))

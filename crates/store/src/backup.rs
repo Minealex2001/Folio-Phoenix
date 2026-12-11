@@ -249,6 +249,33 @@ fn snapshot_db(db: &Path, dek: Option<&Dek>, dst: &Path) -> Result<i64> {
     Ok(copy.query_row("SELECT IFNULL(MAX(rowid), 0) FROM ops", [], |r| r.get(0)).unwrap_or(0))
 }
 
+/// Byte-for-byte copy of a closed encrypted notebook whose key is not in memory (the backup before an
+/// update covers every notebook, locked ones too). It stays encrypted. Without the key it cannot run
+/// `integrity_check`, so it refuses a database that is open or was not closed cleanly (a non-empty
+/// `-wal` or a `-journal` beside it): the copy would not be consistent. Returns change marker 0.
+fn snapshot_sealed(db: &Path, dst: &Path, cancel: &AtomicBool) -> Result<i64> {
+    if !db.is_file() {
+        bail!("{} does not exist", db.display());
+    }
+    let wal = sfx(db, "-wal");
+    if fs::metadata(&wal).is_ok_and(|m| m.len() > 0) || sfx(db, "-journal").exists() {
+        bail!("the encrypted notebook is open or was not closed cleanly; unlock it once and try again");
+    }
+    let mut from = File::open(db)?;
+    let mut to = File::create(dst)?;
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        cancelled(cancel)?;
+        let n = from.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        to.write_all(&buf[..n])?;
+    }
+    to.sync_all()?;
+    Ok(0)
+}
+
 fn sfx(p: &Path, s: &str) -> PathBuf {
     let mut o = p.as_os_str().to_owned();
     o.push(s);
@@ -301,9 +328,8 @@ fn options(size: u64) -> zip::write::SimpleFileOptions {
 /// Make a backup of `src` in `out_dir` (which must exist). `stamp` goes into the file name.
 pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp: &str, progress: Progress, cancel: &AtomicBool) -> Result<BackupDone> {
     let encrypted = crypto::detect(src.db) != crypto::NotebookKind::Plain;
-    if encrypted && src.dek.is_none() {
-        bail!("an encrypted notebook needs its key to be backed up");
-    }
+    // An encrypted notebook without its key (closed and locked) is copied sealed: see `snapshot_sealed`.
+    let sealed = encrypted && src.dek.is_none();
     if !out_dir.is_dir() {
         bail!("the folder {} is not available", out_dir.display());
     }
@@ -311,7 +337,7 @@ pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp:
     let partial = sfx(&final_path, ".partial");
     let snap = sfx(&final_path, ".db.partial");
     let r = (|| -> Result<BackupDone> {
-        let marker = snapshot_db(src.db, src.dek, &snap)?;
+        let marker = if sealed { snapshot_sealed(src.db, &snap, cancel)? } else { snapshot_db(src.db, src.dek, &snap)? };
         cancelled(cancel)?;
         let keys = if encrypted { Some(fs::read(header_path_for(src.db)).context("reading the key header")?) } else { None };
         let blobs = attachment_blobs(src.db);
@@ -702,6 +728,34 @@ mod tests {
         }
         // restoring onto something that exists is refused
         assert!(restore_backup(&done.path, &dest, &none, &AtomicBool::new(false)).is_err());
+    }
+
+    #[test]
+    fn a_locked_encrypted_notebook_is_backed_up_sealed_and_restores() {
+        let d = TempDir::new().unwrap();
+        let (db, dek) = make(d.path(), true);
+        assert!(dek.is_some());
+        let out = d.path().join("out");
+        fs::create_dir_all(&out).unwrap();
+        // No key in memory: the notebook is closed and locked.
+        let done = create_backup(&src(&db, None), &out, 1, "sellada", &none, &AtomicBool::new(false)).unwrap();
+        assert!(done.manifest.encrypted);
+        let raw = fs::read(&done.path).unwrap();
+        assert!(!raw.windows(MARKER.len()).any(|w| w == MARKER.as_bytes()), "still encrypted");
+        let dest = d.path().join("restored").join("nb.db");
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        restore_backup(&done.path, &dest, &none, &AtomicBool::new(false)).unwrap();
+        let r = Store::open_with_password(&dest, opts(), "correct horse battery").unwrap();
+        assert!(r.page_tree().unwrap().iter().any(|p| p.meta.title == "Primera"));
+        assert_eq!(r.list_attachments().unwrap().len(), 2);
+        // A notebook left open (non-empty WAL) is refused rather than copied inconsistently.
+        let s = open(&db, dek.as_ref());
+        let mut s = s;
+        s.create_page(None, "abierta").unwrap();
+        if fs::metadata(sfx(&db, "-wal")).is_ok_and(|m| m.len() > 0) {
+            assert!(create_backup(&src(&db, None), &out, 2, "abierta", &none, &AtomicBool::new(false)).is_err());
+        }
+        drop(s);
     }
 
     #[test]

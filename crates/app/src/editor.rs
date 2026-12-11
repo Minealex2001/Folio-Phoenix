@@ -147,6 +147,9 @@ pub enum EditorEvent {
     /// Shift+Up / Shift+Down at the first / last line with the text selected up to the edge:
     /// leave the text and select blocks.
     SelectBlocks { up: bool },
+    /// A drag that began in this text left it above or below (window position): the page
+    /// carries on selecting whole blocks, as a drag from the margin does.
+    DragOutOfText(Point<Pixels>),
     /// Ctrl+V with the blocks copied inside Folio on the clipboard.
     PasteBlocks,
     /// Ctrl+click on a folded link or page mention: its address, as written (cleaned).
@@ -1707,6 +1710,15 @@ impl Element for EditorElement {
                     }
                     if ev.pressed_button != Some(MouseButton::Left) {
                         e.is_selecting = false;
+                        return;
+                    }
+                    // Out of the text's own lines (a few pixels of slack): hand over to the page,
+                    // which selects blocks from here on.
+                    if let Some(b) = e.valid_layout().map(|l| l.bounds)
+                        && (ev.position.y < b.top() - px(6.) || ev.position.y > b.bottom() + px(6.))
+                    {
+                        e.is_selecting = false;
+                        cx.emit(EditorEvent::DragOutOfText(ev.position));
                         return;
                     }
                     let ix = e.index_for_mouse(ev.position);

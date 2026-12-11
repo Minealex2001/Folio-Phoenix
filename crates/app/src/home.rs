@@ -386,7 +386,7 @@ impl HomeView {
                     .flex_col()
                     .gap(t.space_1)
                     .child(editor.clone())
-                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Enter la añade a «Bandeja de entrada» · Esc cierra · {}+Mayús+T abre Tareas", crate::keys::CMD))),
+                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Enter la añade a «Bandeja de entrada» · Esc cierra · {} abre Tareas", crate::wording::shortcut("Mod+Mayús+T")))),
             );
         }
         div()

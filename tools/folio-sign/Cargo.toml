@@ -1,0 +1,16 @@
+[package]
+name = "folio-sign"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "UNLICENSED"
+description = "Release tool: generates the update signing key, builds and signs the release index (docs/ACTUALIZACIONES.md). Not shipped."
+
+[dependencies]
+folio-update = { path = "../../crates/update" }
+folio-store = { path = "../../crates/store" }
+serde_json.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

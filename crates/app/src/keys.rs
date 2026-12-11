@@ -530,6 +530,3 @@ macro_rules! cmd {
     };
 }
 pub(crate) use cmd;
-
-/// How the command key is written in the interface: «Cmd» on macOS, «Ctrl» elsewhere.
-pub const CMD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };

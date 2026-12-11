@@ -194,6 +194,57 @@ fn import_into_new_notebook(data: &Path, repo: &Path, name_hint: Option<String>)
     Ok(info)
 }
 
+/// The guided migration from the old app («Folio anterior»): a NEW notebook made from the old
+/// notebook `old` (left untouched). `key`: from `folio_store::oldvault::unlock_old_vault` (needed
+/// if `old.encrypted`; check the password with it first, so a wrong one creates nothing).
+/// `new_password`: encrypt the new notebook with it (Argon2 calibrated for this machine), else it
+/// is plain. Cancel or failure removes the half-made notebook. An encrypted one is left unlocked.
+pub fn import_old_notebook(
+    data: &Path,
+    old: &folio_store::oldvault::OldVault,
+    key: Option<&folio_store::oldvault::OldKey>,
+    new_password: Option<&str>,
+    progress: folio_store::oldvault::OldProgress,
+) -> Result<(NotebookInfo, folio_store::ImportReport)> {
+    import_old_notebook_with(data, old, key, new_password.map(|p| (p, None)), progress)
+}
+
+/// [`import_old_notebook`] with explicit KDF parameters for the new notebook (tests).
+pub fn import_old_notebook_with(
+    data: &Path,
+    old: &folio_store::oldvault::OldVault,
+    key: Option<&folio_store::oldvault::OldKey>,
+    new_password: Option<(&str, Option<folio_store::KdfParams>)>,
+    progress: folio_store::oldvault::OldProgress,
+) -> Result<(NotebookInfo, folio_store::ImportReport)> {
+    paths::guard_not_old_app_data(data).map_err(|e| anyhow!(e))?;
+    std::fs::create_dir_all(data)?;
+    let info = notebooks::create(data, &old.label())?;
+    let result = (|| -> Result<folio_store::ImportReport> {
+        let opts = StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
+        let mut store = match new_password {
+            None => Store::create(&info.db, opts)?,
+            Some((pw, None)) => Store::create_encrypted(&info.db, opts, pw)?,
+            Some((pw, Some(k))) => Store::create_encrypted_with(&info.db, opts, pw, k)?,
+        };
+        let rep = store.import_old_vault(old, key, progress)?;
+        store.checkpoint()?;
+        if new_password.is_some() {
+            crate::keys::remember(&info.db, store.data_key()?);
+        }
+        Ok(rep)
+    })();
+    match result {
+        Ok(rep) => Ok((info, rep)),
+        Err(e) => {
+            // Only ever remove the folder this call just created inside our own data dir.
+            crate::keys::forget(&info.db);
+            let _ = std::fs::remove_dir_all(&info.dir);
+            Err(e)
+        }
+    }
+}
+
 fn synthetic_notebook(data: &Path, pages: usize, blocks_per_page: usize, huge: Option<usize>) -> Result<NotebookInfo> {
     let label = match huge {
         Some(n) => format!("Synthetic {pages}p x {blocks_per_page}b + {n}-block page"),
@@ -391,6 +442,27 @@ mod tests {
         assert!(open_notebook(&startup(d.path(), Source::Import(d.path().join("missing")))).is_err());
         // failed import leaves no half-made notebook behind
         assert_eq!(notebooks::list(d.path()).len(), 2);
+    }
+
+    #[test]
+    fn old_encrypted_notebook_becomes_a_new_encrypted_one_and_cancel_leaves_nothing() {
+        use folio_store::oldvault::{OldStage, find_old_vaults, unlock_old_vault};
+        let fx = Path::new(env!("CARGO_MANIFEST_DIR")).join("../store/tests/fixtures/old_vaults");
+        let old = find_old_vaults(&fx).into_iter().find(|v| v.id == "v1-hardened").unwrap();
+        let pw = "Contraseña de prueba ñandú 🦜 42";
+        let key = unlock_old_vault(&old, pw).unwrap();
+        let d = TempDir::new().unwrap();
+        let fast = Some(folio_store::KdfParams::insecure_fast_for_tests());
+        // cancelled while the pages go in: no notebook is left
+        let e = import_old_notebook_with(d.path(), &old, Some(&key), Some((pw, fast)), &mut |st, _, _| st != OldStage::Pages).err().unwrap();
+        assert!(e.is::<folio_store::Cancelled>(), "{e:#}");
+        assert!(notebooks::list(d.path()).is_empty());
+        let (info, rep) = import_old_notebook_with(d.path(), &old, Some(&key), Some((pw, fast)), &mut |_, _, _| true).unwrap();
+        assert_eq!((rep.pages, info.name.as_str()), (6, "Migrada al árbol"));
+        assert!(crate::keys::is_encrypted(&info.db));
+        let n = open_notebook(&startup(d.path(), Source::Notebook(info.id.clone()))).unwrap();
+        assert_eq!(n.tree.len(), 5);
+        crate::keys::forget(&info.db);
     }
 
     #[test]

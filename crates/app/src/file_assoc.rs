@@ -8,9 +8,14 @@
 //! - macOS: nothing to do at run time. The bundle's `Info.plist` must declare the type
 //!   (`CFBundleDocumentTypes` + an exported UTI for `foliobackup`); the OS then delivers the file as an
 //!   "open URLs" event, which `main.rs` already forwards (`Application::on_open_urls`).
-//! - Linux: nothing to do at run time. The package must install a `.desktop` file with
-//!   `MimeType=application/x-folio-backup;` and `Exec=folio %f`, plus a shared-mime-info XML that maps
-//!   `*.foliobackup` to that type. The path then arrives on the command line.
+//! - Linux: a desktop entry (`Exec="<exe>" %f`, `MimeType=application/x-foliobackup;`) in
+//!   `$XDG_DATA_HOME/applications` and a shared-mime-info package mapping `*.foliobackup` to that type in
+//!   `$XDG_DATA_HOME/mime/packages`, then `update-mime-database` and `update-desktop-database` when
+//!   installed (freedesktop Desktop Entry Specification 1.5, «The Exec key»; Shared MIME-info Database
+//!   0.21). `tools/linux/install.sh` writes the same files; doing it here too is what makes the AppImage
+//!   work, which installs nothing (inside one, the program to name is `$APPIMAGE`, not the mounted
+//!   executable). The file manager starts Folio with the path; a running Folio receives it through
+//!   `instance.rs`'s socket.
 //!
 //! Tests set `FOLIO_TEST_ASSOC_EXT` (e.g. `.foliobackuptest`): every name changes, so the real
 //! association is never touched.
@@ -29,15 +34,33 @@ pub fn extension() -> String {
 pub fn prog_id() -> String {
     if std::env::var_os("FOLIO_TEST_ASSOC_EXT").is_some() {
         "Folio.Backup.Test".into()
-    } else if cfg!(debug_assertions) {
-        DEV_PROG_ID.into()
     } else {
-        RELEASE_PROG_ID.into()
+        folio_update::identity().prog_id.into()
     }
 }
 
-const RELEASE_PROG_ID: &str = "Folio.Backup";
-const DEV_PROG_ID: &str = "Folio.Backup.Dev";
+use folio_update::channel::identity_of;
+use folio_update::Edition;
+
+/// The edition a ProgID belongs to (the test one belongs to none).
+fn edition_of(prog_id: &str) -> Option<Edition> {
+    [Edition::Main, Edition::Nightly, Edition::Dev].into_iter().find(|e| identity_of(*e).prog_id == prog_id)
+}
+
+/// Who may take the association from whom: Folio over Nightly over development builds.
+fn rank(prog_id: &str) -> u8 {
+    match edition_of(prog_id) {
+        Some(Edition::Main) => 3,
+        Some(Edition::Nightly) => 2,
+        Some(Edition::Dev) => 1,
+        None => 0,
+    }
+}
+
+/// The app's display name for a ProgID («Folio», «Folio Nightly», «Folio (desarrollo)»).
+fn app_name_of(prog_id: &str) -> &'static str {
+    identity_of(edition_of(prog_id).unwrap_or(Edition::Dev)).display_name
+}
 
 /// Whether a command-line argument is a backup to open (by extension: the real one or the test one).
 pub fn backup_arg(arg: &str) -> Option<PathBuf> {
@@ -65,15 +88,20 @@ pub fn has_pending() -> bool {
     !PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
-/// The command Explorer runs.
+/// The command the file manager runs: `"<exe>" "%1"` for Explorer, `"<exe>" %f` in a desktop entry.
 pub fn open_command(exe: &Path) -> String {
+    if cfg!(any(windows, target_os = "macos")) { explorer_command(exe) } else { linux::exec(exe) }
+}
+
+/// Explorer's form of the open command.
+pub fn explorer_command(exe: &Path) -> String {
     format!("\"{}\" \"%1\"", exe.display())
 }
 
 /// Registry values to write: (subkey under `Software\Classes`, value name (`""` = the default value), data).
 /// As Microsoft's «File Types» page asks, the ProgID is also listed under the extension's `OpenWithProgids`.
 pub fn registry_values(ext: &str, prog_id: &str, exe: &Path) -> Vec<(String, String, String)> {
-    let name = if prog_id == DEV_PROG_ID { "Copia de seguridad de Folio (desarrollo)" } else { "Copia de seguridad de Folio" };
+    let name = format!("Copia de seguridad de {}", app_name_of(prog_id));
     vec![
         (ext.to_string(), String::new(), prog_id.to_string()),
         (format!("{ext}\\OpenWithProgids"), prog_id.to_string(), String::new()),
@@ -104,9 +132,10 @@ pub struct Current {
 /// Whether this build should (re)write the association.
 ///
 /// Rule: take it when nobody has it, or when the one who has it points to an executable that no longer
-/// exists. Never take it from another Folio executable that still exists, with one exception: a release
-/// build takes it from a development build (the installed app is what a double-click should open; a dev
-/// build is a working copy). A dev build never takes it from a release one.
+/// exists. Never take it from another Folio executable that still exists, with one exception: a more
+/// important edition takes it from a less important one (Folio over Folio Nightly over a development
+/// build: the installed app is what a double-click should open). Nightly and dev builds never take it
+/// from Folio, and a dev build never from Nightly.
 pub fn decide(cur: &Current, ours: &str, our_cmd: &str, exists: impl Fn(&Path) -> bool) -> bool {
     let Some(pid) = cur.prog_id.as_deref().filter(|p| !p.is_empty()) else { return true };
     let target_alive = cur.command.as_deref().and_then(exe_of_command).is_some_and(|e| exists(&e));
@@ -117,19 +146,19 @@ pub fn decide(cur: &Current, ours: &str, our_cmd: &str, exists: impl Fn(&Path) -
     if !target_alive {
         return true;
     }
-    ours == RELEASE_PROG_ID && pid == DEV_PROG_ID
+    edition_of(pid).is_some() && rank(ours) > rank(pid)
 }
 
 /// Register at startup when needed. Never fails loudly: an association is a convenience.
 pub fn ensure_registered() {
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(exe) = program_path() else { return };
     let (ext, pid) = (extension(), prog_id());
     let cur = sys::read(&ext);
-    let cmd = open_command(&exe);
-    if !decide(&cur, &pid, &cmd, |p| p.is_file()) {
+    let values = registry_values(&ext, &pid, &exe);
+    if !decide(&cur, &pid, &values[3].2, |p| p.is_file()) {
         return;
     }
-    match sys::write(&registry_values(&ext, &pid, &exe)) {
+    match sys::write(&values) {
         Ok(()) => eprintln!("[folio] {ext} files now open with {}", exe.display()),
         Err(e) => eprintln!("[folio] could not associate {ext} files: {e}"),
     }
@@ -191,20 +220,143 @@ mod sys {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 mod sys {
     use super::Current;
-    // macOS and Linux register file types at install time (see the module docs).
+    // The bundle's Info.plist declares the type; Launch Services reads it (see the module docs).
     pub fn read(_: &str) -> Current {
         Current { prog_id: Some("installed-by-package".into()), command: None }
     }
     pub fn write(_: &[(String, String, String)]) -> Result<(), String> {
         Ok(())
     }
+    pub fn exe() -> Option<std::path::PathBuf> {
+        std::env::current_exe().ok()
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod sys {
+    use super::{Current, linux};
+    use std::path::PathBuf;
+
+    fn data_home() -> Option<PathBuf> {
+        std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".local").join("share")))
+    }
+
+    /// The desktop entry this build owns (its name is the «ProgID»).
+    pub fn read(ext: &str) -> Current {
+        let id = linux::desktop_id(&super::prog_id());
+        let Some(path) = data_home().map(|d| d.join("applications").join(&id)) else { return Current { prog_id: None, command: None } };
+        match std::fs::read_to_string(&path) {
+            Ok(text) if linux::handles(&text, &linux::mime_type(ext)) => Current { prog_id: Some(super::prog_id()), command: linux::exec_of(&text) },
+            _ => Current { prog_id: None, command: None },
+        }
+    }
+
+    /// `values` are `registry_values`: the extension, the ProgID, its name and its open command.
+    pub fn write(values: &[(String, String, String)]) -> Result<(), String> {
+        let (ext, pid, name, cmd) = (&values[0].0, &values[2].0, &values[2].2, &values[3].2);
+        let data = data_home().ok_or("no home folder")?;
+        let (apps, mime) = (data.join("applications"), data.join("mime"));
+        let packages = mime.join("packages");
+        std::fs::create_dir_all(&apps).and_then(|_| std::fs::create_dir_all(&packages)).map_err(|e| e.to_string())?;
+        let mt = linux::mime_type(ext);
+        let app_name = super::app_name_of(pid);
+        std::fs::write(apps.join(linux::desktop_id(pid)), linux::desktop_entry(app_name, cmd, &mt)).map_err(|e| e.to_string())?;
+        std::fs::write(packages.join(linux::mime_package(pid)), linux::mime_xml(ext, &mt, name)).map_err(|e| e.to_string())?;
+        // Both tools come with the desktop (shared-mime-info, desktop-file-utils); without them the files
+        // still count the next time the caches are rebuilt.
+        let run = |cmd: &str, dir: &std::path::Path| {
+            let _ = std::process::Command::new(cmd).arg(dir).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        };
+        run("update-mime-database", &mime);
+        run("update-desktop-database", &apps);
+        Ok(())
+    }
+
+    /// The program a double-click should start: the AppImage itself when running from one.
+    pub fn exe() -> Option<PathBuf> {
+        linux::program(std::env::var_os("APPIMAGE").map(PathBuf::from), std::env::current_exe().ok())
+    }
+}
+
+#[cfg(windows)]
+mod sys_exe {
+    pub fn exe() -> Option<std::path::PathBuf> {
+        std::env::current_exe().ok()
+    }
+}
+#[cfg(windows)]
+use sys_exe::exe as program_path;
+#[cfg(not(windows))]
+use sys::exe as program_path;
+
+/// The freedesktop files (Linux and other freedesktop systems). Pure text: tested everywhere.
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+pub mod linux {
+    use std::path::PathBuf;
+
+    /// `Folio.Backup` → `folio.desktop`; `Folio.Backup.Nightly` → `folio-nightly.desktop`; `Folio.Backup.Dev` → `folio-dev.desktop`; the test ProgID →
+    /// `folio-test.desktop`. The release name is the one `tools/linux/install.sh` uses.
+    pub fn desktop_id(prog_id: &str) -> String {
+        format!("{}.desktop", stem(prog_id))
+    }
+
+    pub fn mime_package(prog_id: &str) -> String {
+        format!("{}.xml", stem(prog_id))
+    }
+
+    fn stem(prog_id: &str) -> String {
+        match prog_id.strip_prefix("Folio.Backup").unwrap_or(prog_id) {
+            "" => "folio".into(),
+            rest => format!("folio-{}", rest.trim_start_matches('.').to_ascii_lowercase()),
+        }
+    }
+
+    /// `.foliobackup` → `application/x-foliobackup` (the type `tools/linux/folio-mime.xml` declares).
+    pub fn mime_type(ext: &str) -> String {
+        format!("application/x-{}", ext.trim_start_matches('.').to_ascii_lowercase())
+    }
+
+    /// The Exec value: the program quoted (spaces in the AppImage's folder), `%f` for one file.
+    pub fn exec(exe: &std::path::Path) -> String {
+        let p = exe.to_string_lossy();
+        let q: String = p.chars().flat_map(|c| if matches!(c, '"' | '`' | '$' | '\\') { vec!['\\', c] } else { vec![c] }).collect();
+        format!("\"{q}\" %f")
+    }
+
+    /// The launcher (the same as `tools/linux/folio.desktop`, with this program in `Exec`).
+    pub fn desktop_entry(app_name: &str, exec: &str, mime: &str) -> String {
+        format!(
+            "[Desktop Entry]\nType=Application\nName={app_name}\nComment=Notas, tareas, calendario y reuniones\nExec={exec}\nIcon=folio\nTerminal=false\nCategories=Office;\nMimeType={mime};\nStartupWMClass=folio\n"
+        )
+    }
+
+    pub fn mime_xml(ext: &str, mime: &str, name: &str) -> String {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n  <mime-type type=\"{mime}\">\n    <comment>{name}</comment>\n    <glob pattern=\"*{ext}\"/>\n  </mime-type>\n</mime-info>\n"
+        )
+    }
+
+    /// The Exec line of an entry, as written (`"<exe>" %f` or `<exe> %f`).
+    pub fn exec_of(entry: &str) -> Option<String> {
+        entry.lines().find_map(|l| l.strip_prefix("Exec=")).map(|s| s.trim().to_string())
+    }
+
+    /// Whether an entry declares `mime`.
+    pub fn handles(entry: &str, mime: &str) -> bool {
+        entry.lines().filter_map(|l| l.strip_prefix("MimeType=")).any(|v| v.split(';').any(|m| m.trim() == mime))
+    }
+
+    /// The AppImage when Folio runs from one (`$APPIMAGE`, set by its runtime), else this executable.
+    pub fn program(appimage: Option<PathBuf>, exe: Option<PathBuf>) -> Option<PathBuf> {
+        appimage.filter(|p| p.is_absolute() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("appimage"))).or(exe)
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -215,10 +367,75 @@ mod tests {
         assert_eq!(v[0], s(".foliobackup", "", "Folio.Backup"));
         assert_eq!(v[1], s(".foliobackup\\OpenWithProgids", "Folio.Backup", ""));
         assert_eq!(v[2], s("Folio.Backup", "", "Copia de seguridad de Folio"));
-        assert_eq!(v[3], s("Folio.Backup\\shell\\open\\command", "", r#""C:\Program Files\Folio\folio.exe" "%1""#));
-        assert_eq!(exe_of_command(&v[3].2), Some(exe));
+        assert_eq!(v[3], s("Folio.Backup\\shell\\open\\command", "", &open_command(&exe)));
+        assert_eq!(explorer_command(&exe), r#""C:\Program Files\Folio\folio.exe" "%1""#);
+        assert_eq!(exe_of_command(&explorer_command(&exe)), Some(exe.clone()));
         assert_eq!(exe_of_command("C:\\a.exe %1"), Some(PathBuf::from("C:\\a.exe")));
     }
+
+    #[test]
+    fn the_desktop_entry_and_mime_type_open_backups_with_this_program() {
+        assert_eq!(linux::desktop_id("Folio.Backup"), "folio.desktop", "the name tools/linux/install.sh uses");
+        assert_eq!(linux::desktop_id("Folio.Backup.Dev"), "folio-dev.desktop");
+        assert_eq!(linux::desktop_id("Folio.Backup.Nightly"), "folio-nightly.desktop");
+        assert_eq!(linux::mime_package("Folio.Backup.Nightly"), "folio-nightly.xml");
+        assert_eq!(linux::desktop_id("Folio.Backup.Test"), "folio-test.desktop");
+        assert_eq!(linux::mime_type(".foliobackup"), "application/x-foliobackup");
+        let exe = PathBuf::from("/home/ana/Descargas/Folio x86_64.AppImage");
+        let exec = linux::exec(&exe);
+        assert_eq!(exec, r#""/home/ana/Descargas/Folio x86_64.AppImage" %f"#);
+        assert_eq!(linux::exec(Path::new("/tmp/a$b")), r#""/tmp/a\$b" %f"#);
+        let entry = linux::desktop_entry("Folio", &exec, "application/x-foliobackup");
+        assert!(linux::handles(&entry, "application/x-foliobackup"));
+        assert!(!linux::handles(&entry, "application/zip"));
+        assert_eq!(linux::exec_of(&entry).as_deref(), Some(exec.as_str()));
+        assert_eq!(exe_of_command(&exec), Some(exe.clone()));
+        // the file installed by the package reads the same way
+        let shipped = include_str!("../../../tools/linux/folio.desktop");
+        assert!(linux::handles(shipped, "application/x-foliobackup"));
+        assert_eq!(exe_of_command(&linux::exec_of(shipped).unwrap()), Some(PathBuf::from("folio")));
+        let xml = linux::mime_xml(".foliobackup", "application/x-foliobackup", "Copia de seguridad de Folio");
+        assert!(xml.contains(r#"<mime-type type="application/x-foliobackup">"#) && xml.contains(r#"<glob pattern="*.foliobackup"/>"#));
+        // from an AppImage, the AppImage is the program; otherwise this executable (Unix paths:
+        // on Windows "/home/..." is not absolute, so this part only runs on Unix)
+        if cfg!(unix) {
+            let me = PathBuf::from("/opt/folio/folio");
+            assert_eq!(linux::program(Some(exe.clone()), Some(me.clone())), Some(exe));
+            assert_eq!(linux::program(Some("rel.AppImage".into()), Some(me.clone())), Some(me.clone()));
+            assert_eq!(linux::program(None, Some(me.clone())), Some(me));
+        }
+    }
+
+    /// Linux: the association is written under `XDG_DATA_HOME` and read back as ours; a second run
+    /// leaves it alone. Uses the test extension and a temporary data home: nothing real is touched.
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn linux_registration_writes_the_entry_once() {
+        let _g = crate::file_assoc::tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: tests that read these variables hold ENV.
+        unsafe {
+            std::env::set_var("XDG_DATA_HOME", dir.path());
+            std::env::set_var("FOLIO_TEST_ASSOC_EXT", ".foliobackuptest");
+        }
+        assert_eq!(sys::read(&extension()).prog_id, None);
+        ensure_registered();
+        let entry = std::fs::read_to_string(dir.path().join("applications/folio-test.desktop")).unwrap();
+        assert!(linux::handles(&entry, "application/x-foliobackuptest"));
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(linux::exec_of(&entry), Some(linux::exec(&exe)));
+        assert!(std::fs::read_to_string(dir.path().join("mime/packages/folio-test.xml")).unwrap().contains("*.foliobackuptest"));
+        let cur = sys::read(&extension());
+        assert_eq!(cur.prog_id.as_deref(), Some("Folio.Backup.Test"));
+        assert!(!decide(&cur, &prog_id(), &open_command(&exe), |p| p.is_file()), "already ours: not written again");
+        unsafe {
+            std::env::remove_var("XDG_DATA_HOME");
+            std::env::remove_var("FOLIO_TEST_ASSOC_EXT");
+        }
+    }
+
+    /// Serialises the tests that change process environment variables.
+    pub static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn who_gets_the_association() {
@@ -229,10 +446,19 @@ mod tests {
         assert!(!decide(&cur(Some("Folio.Backup"), Some(ours)), "Folio.Backup", ours, alive), "already ours");
         assert!(decide(&cur(Some("Folio.Backup"), Some(r#""C:\gone\folio.exe" "%1""#)), "Folio.Backup", ours, alive), "broken: repaired");
         assert!(!decide(&cur(Some("Folio.Backup"), Some(r#""C:\alive\folio.exe" "%1""#)), "Folio.Backup", ours, alive), "another copy that exists keeps it");
-        assert!(!decide(&cur(Some("Folio.Backup"), Some(r#""C:\alive\folio.exe" "%1""#)), DEV_PROG_ID, ours, alive), "dev never takes it from release");
-        assert!(decide(&cur(Some(DEV_PROG_ID), Some(r#""C:\alive\folio.exe" "%1""#)), "Folio.Backup", ours, alive), "release takes it from dev");
-        assert!(decide(&cur(Some("Other.App"), Some(r#""C:\gone\x.exe" "%1""#)), DEV_PROG_ID, ours, alive));
-        assert!(!decide(&cur(Some("Other.App"), Some(r#""C:\alive\x.exe" "%1""#)), DEV_PROG_ID, ours, alive));
+        assert!(!decide(&cur(Some("Folio.Backup"), Some(r#""C:\alive\folio.exe" "%1""#)), "Folio.Backup.Dev", ours, alive), "dev never takes it from release");
+        assert!(decide(&cur(Some("Folio.Backup.Dev"), Some(r#""C:\alive\folio.exe" "%1""#)), "Folio.Backup", ours, alive), "release takes it from dev");
+        let (main, nightly) = ("Folio.Backup", "Folio.Backup.Nightly");
+        let alive_cmd = r#""C:\alive\folio.exe" "%1""#;
+        assert!(!decide(&cur(Some(main), Some(alive_cmd)), nightly, ours, alive), "nightly never takes it from Folio");
+        assert!(decide(&cur(Some(nightly), Some(alive_cmd)), main, ours, alive), "Folio takes it from nightly");
+        assert!(decide(&cur(Some("Folio.Backup.Dev"), Some(alive_cmd)), nightly, ours, alive), "nightly takes it from dev");
+        assert!(!decide(&cur(Some(nightly), Some(alive_cmd)), "Folio.Backup.Dev", ours, alive), "dev never takes it from nightly");
+        assert!(decide(&cur(Some(main), Some(r#""C:\gone\folio.exe" "%1""#)), nightly, ours, alive), "Folio's is broken: nightly may take it");
+        assert_eq!(registry_values(".foliobackup", nightly, Path::new("C:\\n.exe"))[2].2, "Copia de seguridad de Folio Nightly");
+        assert_eq!(registry_values(".foliobackup", "Folio.Backup.Dev", Path::new("C:\\n.exe"))[2].2, "Copia de seguridad de Folio (desarrollo)");
+        assert!(decide(&cur(Some("Other.App"), Some(r#""C:\gone\x.exe" "%1""#)), "Folio.Backup.Dev", ours, alive));
+        assert!(!decide(&cur(Some("Other.App"), Some(r#""C:\alive\x.exe" "%1""#)), "Folio.Backup.Dev", ours, alive));
     }
 
     #[test]

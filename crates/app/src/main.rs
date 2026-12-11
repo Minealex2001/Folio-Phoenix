@@ -7,8 +7,11 @@
 mod app;
 mod backups;
 mod backup_ui;
+mod updates;
+mod update_ui;
 mod file_assoc;
 mod autostart;
+mod wording;
 mod instance;
 mod shell;
 mod tray;
@@ -18,6 +21,9 @@ mod lock;
 mod lock_app;
 mod nbmeta;
 mod onboarding;
+mod first_run;
+mod first_run_ui;
+mod first_week;
 mod impex_glue;
 mod impex_ui;
 mod recovery_pdf;
@@ -137,6 +143,8 @@ const USAGE: &str = "usage: folio [--notebook ID_OR_NAME] [--open-largest] [--da
   folio --stress N                       in-memory synthetic page, nothing is stored
   folio --open-largest                   also open the page with the most blocks
   folio BACKUP.foliobackup               open Folio on the restore flow for that backup
+  folio --autostart on|off|status        start Folio with the session or not (as in Ajustes), print the
+                                         state and quit (exit code 1 if it is not what was asked)
   folio --bench-open [N]                 in-memory synthetic page of N blocks (default 10000): print load and
                                          first-frame times (`bench-open:` line on stderr) and quit";
 
@@ -180,6 +188,8 @@ fn parse_args() -> Result<(Startup, Option<PathBuf>), String> {
             }
             // Read by `main` (`background`): starts without showing the window.
             "--background" => {}
+            // Passed by the relauncher after an update (macOS and Linux); the start itself tells.
+            "--updated" => {}
             "--data-dir" => data_dir = Some(PathBuf::from(args.next().ok_or("--data-dir needs a directory")?)),
             "-h" | "--help" => return Err(USAGE.into()),
             // A backup file (double-clicked in the file manager, or given by hand): the restore flow opens.
@@ -224,8 +234,34 @@ fn attach_parent_console() {
 #[cfg(not(windows))]
 fn attach_parent_console() {}
 
+/// `folio --autostart on|off|status [--data-dir DIR]`: the same switch as Ajustes › General, without a
+/// window (the CI smoke tests use it with `FOLIO_AUTOSTART_NAME`). `None` when not asked.
+fn autostart_command() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let i = args.iter().position(|a| a == "--autostart")?;
+    let dir = args.iter().position(|a| a == "--data-dir").and_then(|j| args.get(j + 1)).map(PathBuf::from);
+    let want = match args.get(i + 1).map(String::as_str) {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        Some("status") => None,
+        _ => {
+            eprintln!("--autostart needs on, off or status\n{USAGE}");
+            return Some(2);
+        }
+    };
+    let now = match want {
+        Some(on) => autostart::set_enabled(on, dir.as_deref()),
+        None => autostart::is_enabled(dir.as_deref()),
+    };
+    println!("autostart: {}", if now { "on" } else { "off" });
+    Some(if want.is_some_and(|w| w != now) { 1 } else { 0 })
+}
+
 fn main() {
     attach_parent_console();
+    if let Some(code) = autostart_command() {
+        std::process::exit(code);
+    }
     let (startup, open_backup) = match parse_args() {
         Ok(s) => s,
         Err(e) => {
@@ -278,7 +314,7 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(theme::WINDOW_TITLE.into()),
+                    title: Some(theme::window_title().into()),
                     ..Default::default()
                 }),
                 focus: !background,
@@ -331,6 +367,10 @@ fn main() {
                 // The tray window carries the instance's class name, so a second start can find it.
                 let rx = tray::create(tray_class.as_deref().unwrap_or("Folio.Tray"));
                 shell::install(main, hwnd, rx, cx);
+                // gpui ignores `show: false` on Linux (it maps every window it opens): hide it now.
+                if background && cfg!(target_os = "linux") {
+                    shell::hide_main(cx);
+                }
             }),
         })
         .detach();

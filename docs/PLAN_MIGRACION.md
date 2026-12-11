@@ -596,3 +596,42 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - Arreglos de calidad de Reuniones tras la revisión del dueño: selector real de micrófono, salida e idioma (en la hoja y en Ajustes), Ajustes con scroll, la hoja de nueva reunión bloquea el fondo, ventana flotante rehecha.
 - Pendiente inmediato: pasada de calidad completa a Reuniones, control por control, antes de abrir nada nuevo.
 - La memoria de trabajo del proyecto (reglas, forma de trabajar, trampas de GPUI, pendientes detallados) vive en `CLAUDE.md`, en la raíz de `Octavo`. Los guiones de prueba de la app están en `tools/ui-test/`.
+
+## Entrega del 2026-12-11: libretas del Folio anterior, también cifradas (rama `cloud/folio-anterior`, PR #4)
+
+- `folio-store::oldvault` lee las libretas de la app Flutter sin tocarlas: formato 0 (`vault.bin`) y 1 (`repo/`),
+  cifradas o no, con los tres perfiles de Argon2id. Contraseña incorrecta = fallo de autenticación de AES-GCM.
+- La migración guiada está en el diálogo de importar (lista, contraseña, progreso, resumen). El primer uso
+  («Traer lo que ya tengo» › «Folio anterior») ya no importa por su cuenta: abre ese mismo diálogo con la
+  libreta elegida, así que pide la contraseña de las cifradas y acepta el formato antiguo.
+- Carpetas del Folio anterior: Windows `%APPDATA%\Folio`; macOS el contenedor de `com.minealexgames.folio.macos`;
+  Linux `~/.local/share/com.example.folio` (comprobado en el código de la app antigua). macOS y Linux: solo compila
+  hasta que la CI lo confirme; nadie lo ha visto con una libreta real. En macOS los nombres de las libretas salen
+  de `Library/Preferences/com.minealexgames.folio.macos.plist` (preferencias de la app antigua, solo lectura).
+
+## Entrega del 2026-12-11: macOS y Linux sin huecos, y campos de texto (rama `cloud/plataformas`, PR #3)
+
+- Bandeja: ocultar de verdad en macOS (`orderOut:`) y Linux/X11 (retirada ICCCM §4.1.4); Wayland minimiza
+  (xdg-shell no permite ocultar). `--background` ya no deja ventana en Linux (GPUI ignoraba `show: false`).
+- Textos por sistema en `crates/app/src/wording.rs`, con prueba que lee los literales de la app.
+- Worker: GPU de Metal desde el registro de dispositivos de ggml.
+- `.foliobackup`: en Linux la entrada de escritorio y el tipo MIME se registran al arrancar (AppImage); los
+  ficheros abiertos por el sistema o una segunda instancia van a la cola de restauración.
+- `folio --autostart on|off|status`; `tools/ci/smoke.sh` en macOS y Linux.
+- Licencias: línea de copyright real para los 47 crates sin fichero (`licenses/crate-texts.json`).
+- Pedido por el dueño en el mismo PR: `TextField` con cursor y selección (ratón y teclado, Ctrl+A, copiar,
+  cortar), arrastre de texto que pasa a seleccionar bloques al salir del bloque, y resaltado de los términos
+  en el buscador.
+
+## Entrega del 2026-12-11: actualizador con canales y firma propia (rama `cloud/actualizador`, PR #1)
+
+- `crates/update` (`folio-update`, sin interfaz): índice por canal firmado con Ed25519 (clave propia; la real
+  la pone el dueño, mientras sea el marcador la app no se actualiza), reglas de canal (nunca retrocede; Beta
+  toma Estable), descarga solo HTTPS a los hosts de GitHub con reanudación, tamaño y SHA-256, estado en
+  `<datos>/updates/state.json`, copia de todas las libretas antes de un formato nuevo (las cifradas cerradas,
+  selladas), y aplicar: Inno Setup en silencio (Windows), cambio atómico de `Folio.app` (macOS) y del AppImage.
+- Nightly aparte: identidad de compilación (`FOLIO_CHANNEL=nightly`) con nombre, bundle id, carpeta de datos,
+  arranque y asociación propios.
+- `tools/folio-sign` y la publicación del índice en la versión `update-index` (secreto
+  `FOLIO_UPDATE_SIGNING_KEY`). Ajustes › Actualizaciones e indicador en la barra de estado.
+- Detalle y pasos del dueño: `docs/ACTUALIZACIONES.md`.
