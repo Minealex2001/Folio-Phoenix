@@ -47,6 +47,8 @@ pub struct Security {
     onboarding_sub: Option<Subscription>,
     /// «Primera semana» (see `first_week.rs`).
     pub first_week: crate::first_week::FirstWeek,
+    /// Event reminders (see `cal_alarms.rs`).
+    pub alarms: crate::cal_alarms::Alarms,
     vis_registered: bool,
     /// A conversion or a similar long job runs: never lock under it.
     pub busy: bool,
@@ -67,6 +69,7 @@ impl Security {
             onboarding: None,
             onboarding_sub: None,
             first_week: Default::default(),
+            alarms: Default::default(),
             vis_registered: false,
             busy: false,
         }
@@ -287,6 +290,7 @@ impl FolioApp {
     /// Every 120 ms: lock when the idle time ran out.
     pub(crate) fn security_tick(&mut self, cx: &mut Context<Self>) {
         self.first_week_tick(cx);
+        self.alarms_tick(cx);
         // A meeting being recorded or processed is stored in this notebook when it ends: locking under it would lose it.
         if self.current_is_encrypted() && !self.is_locked() && !self.meet.busy() && self.sec.idle.is_due(Instant::now()) {
             lock::trace_lock("idle");

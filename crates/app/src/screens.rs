@@ -375,12 +375,18 @@ impl FolioApp {
     /// Undo a change made on the calendar (the toast's «Deshacer»). Works whether or not the calendar is
     /// still open.
     pub(crate) fn undo_calendar(&mut self, undo: CalUndo, cx: &mut Context<Self>) {
-        match undo {
+        match undo.clone() {
             CalUndo::Tasks(list) => self.write_task_texts(list, cx),
             CalUndo::Toggle(item) => self.toggle_task(&item, cx),
-            CalUndo::Events { put, remove } => {
+            CalUndo::Events { .. } | CalUndo::Calendars { .. } => {
                 let Some(writer) = self.writer.clone() else { return };
-                let task = cx.background_spawn(async move { crate::cal_data::restore_events(&writer, put, remove) });
+                let task = cx.background_spawn(async move {
+                    match undo {
+                        CalUndo::Events { put, remove } => crate::cal_data::restore_events(&writer, put, remove),
+                        CalUndo::Calendars { put, events, remove } => crate::cal_data::restore_calendars(&writer, put, events, remove),
+                        _ => Ok(()),
+                    }
+                });
                 cx.spawn(async move |this, cx| {
                     let res = task.await;
                     this.update(cx, |this, cx| {

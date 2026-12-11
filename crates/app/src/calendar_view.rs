@@ -71,6 +71,8 @@ pub enum CalUndo {
     Tasks(Vec<(String, String, String)>),
     /// Toggle this task again (its `done` is the state to store).
     Toggle(TaskItem),
+    /// Put own calendars (and their events) back as they were; remove this calendar (a creation).
+    Calendars { put: Vec<Calendar>, events: Vec<OwnEvent>, remove: Option<String> },
 }
 
 /// The colour of a palette key.
@@ -101,6 +103,9 @@ struct Drag {
     /// Minutes between the item's start and where it was grabbed (time grid).
     grab_min: i64,
 }
+
+#[path = "cal_own.rs"]
+mod own;
 
 pub struct CalendarScreen {
     db: PathBuf,
@@ -151,6 +156,8 @@ pub struct CalendarScreen {
     overdue_all: bool,
     /// Minute the "now" line was last drawn at: a tick redraws it.
     _tick: Option<Task<()>>,
+    /// The «Propios» section: create, rename, colour, delete (`cal_own.rs`).
+    own: own::Own,
     _subs: Vec<Subscription>,
 }
 
@@ -190,6 +197,7 @@ impl CalendarScreen {
             detail_presence: Presence::new(false),
             connect: None,
             connect_presence: Presence::new(false),
+            own: Default::default(),
             connect_subs: Vec::new(),
             drag: None,
             grid: Rc::new(Cell::new(Bounds::default())),
@@ -447,8 +455,11 @@ impl CalendarScreen {
         }
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = ev.keystroke.key.as_str();
+        if k == "escape" && self.own_escape(window, cx) {
+            return;
+        }
         if k == "escape" {
             // One thing at a time, the innermost first.
             if self.drag.take().is_some() {
@@ -460,7 +471,7 @@ impl CalendarScreen {
             }
             return;
         }
-        if self.composer_presence.is_open() || self.connect_presence.is_open() {
+        if self.composer_presence.is_open() || self.connect_presence.is_open() || self.own.busy() {
             return;
         }
         let m = &ev.keystroke.modifiers;
@@ -1245,14 +1256,7 @@ impl CalendarScreen {
                     cx.notify();
                 })),
             );
-            col = col.child(head("Propios"));
-            for c in &d.calendars {
-                let id = c.id.clone();
-                col = col.child(
-                    self.side_row(SharedString::from(format!("sc-{}", c.id)), cal_color(t, &c.color), c.name.clone(), c.visible, None, Some(count_of(&c.id)), t)
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_calendar(&id, cx))),
-                );
-            }
+            col = col.children(self.own_section(t, &count_of, cx));
             if !d.sources.is_empty() {
                 col = col.child(head("Suscritos (solo lectura)"));
                 let now = Clock::now().now_ms;
@@ -2141,13 +2145,15 @@ impl Render for CalendarScreen {
         let detail = self.render_detail(&t, cx);
         let composer = self.render_composer(cx);
         let connect = self.render_connect();
+        let cal_menu = self.render_cal_menu(&t, cx);
+        let cal_delete = self.render_cal_delete(&t, cx);
         div()
             .id("calendar-screen")
             .relative()
             .size_full()
             .flex()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key_down(ev, cx)))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key_down(ev, window, cx)))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| this.drag_move(ev, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, _, cx| this.drag_end(ev, cx)))
             .children(side)
@@ -2155,5 +2161,7 @@ impl Render for CalendarScreen {
             .children(detail)
             .children(composer)
             .children(connect)
+            .children(cal_menu)
+            .children(cal_delete)
     }
 }

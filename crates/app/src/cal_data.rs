@@ -186,6 +186,38 @@ pub fn put_calendar(writer: &WriterHandle, c: Calendar) -> Result<()> {
     run(writer, move |s| s.cal_put_calendar(&c))
 }
 
+/// Delete an own calendar; its events go to `move_to` or are deleted with it. Returns the calendar
+/// and its events as they were (for «Deshacer»).
+pub fn delete_calendar(writer: &WriterHandle, id: String, move_to: Option<String>) -> Result<(Calendar, Vec<OwnEvent>)> {
+    run(writer, move |s| {
+        let cal = s.cal_calendars()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("ese calendario ya no existe"))?;
+        let events: Vec<OwnEvent> = s.cal_all_events()?.into_iter().filter(|e| e.calendar_id == id).collect();
+        if let Some(to) = &move_to {
+            for e in &events {
+                s.cal_put_event(&OwnEvent { calendar_id: to.clone(), ..e.clone() })?;
+            }
+        }
+        s.cal_delete_calendar(&id)?;
+        Ok((cal, events))
+    })
+}
+
+/// Put calendars (and events) back as they were and remove a calendar (an undone creation), in one job.
+pub fn restore_calendars(writer: &WriterHandle, put: Vec<Calendar>, events: Vec<OwnEvent>, remove: Option<String>) -> Result<()> {
+    run(writer, move |s| {
+        if let Some(id) = &remove {
+            s.cal_delete_calendar(id)?;
+        }
+        for c in &put {
+            s.cal_put_calendar(c)?;
+        }
+        for e in &events {
+            s.cal_put_event(e)?;
+        }
+        Ok(())
+    })
+}
+
 pub fn put_source(writer: &WriterHandle, src: Source) -> Result<()> {
     run(writer, move |s| s.cal_put_source(&src))
 }
