@@ -10,9 +10,9 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 390 | 421 | 550 |
+| folio | 392 | 423 | 552 |
 | folio-meeting-worker | 64 | 63 | 62 |
-| total (sin repetir) | | | 618 crates |
+| total (sin repetir) | | | 620 crates |
 
 ## Licencias elegidas (crates)
 
@@ -30,7 +30,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 3 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 518 |
+| MIT | 520 |
 | MIT OR Apache-2.0 | 17 |
 | MPL-2.0 | 1 |
 | Unicode-3.0 | 24 |
@@ -405,6 +405,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | piper | 0.2.5 | MIT OR Apache-2.0 | linux | folio | https://github.com/smol-rs/piper |
 | pipewire | 0.10.1 | MIT | linux | folio, folio-meeting-worker | https://gitlab.freedesktop.org/pipewire/pipewire-rs |
 | pipewire-sys | 0.10.1 | MIT | linux | folio, folio-meeting-worker | https://gitlab.freedesktop.org/pipewire/pipewire-rs |
+| plist | 1.10.5 | MIT | todos | folio | https://github.com/ebarnard/rust-plist/ |
 | png | 0.17.16 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image-png |
 | png | 0.18.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image-png |
 | polling | 3.12.0 | Apache-2.0 OR MIT | linux | folio | https://github.com/smol-rs/polling |
@@ -428,6 +429,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | qoi | 0.4.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/aldanor/qoi-rust |
 | quick-error | 2.0.1 | MIT OR Apache-2.0 | todos | folio | http://github.com/tailhook/quick-error |
 | quick-xml | 0.41.0 | MIT | linux | folio | https://github.com/tafia/quick-xml |
+| quick-xml | 0.42.0 | MIT | todos | folio | https://github.com/tafia/quick-xml |
 | quote | 1.0.47 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/dtolnay/quote |
 | rand | 0.9.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-random/rand |
 | rand_chacha | 0.9.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-random/rand |

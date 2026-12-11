@@ -606,4 +606,5 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
   libreta elegida, así que pide la contraseña de las cifradas y acepta el formato antiguo.
 - Carpetas del Folio anterior: Windows `%APPDATA%\Folio`; macOS el contenedor de `com.minealexgames.folio.macos`;
   Linux `~/.local/share/com.example.folio` (comprobado en el código de la app antigua). macOS y Linux: solo compila
-  hasta que la CI lo confirme; nadie lo ha visto con una libreta real.
+  hasta que la CI lo confirme; nadie lo ha visto con una libreta real. En macOS los nombres de las libretas salen
+  de `Library/Preferences/com.minealexgames.folio.macos.plist` (preferencias de la app antigua, solo lectura).

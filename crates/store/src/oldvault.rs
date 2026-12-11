@@ -8,8 +8,8 @@
 //!   `~/Library/Containers/com.minealexgames.folio.macos/Data/Library/Application Support/
 //!   com.minealexgames.folio.macos` (sandboxed) or `~/Library/Application Support/<bundle id>`.
 //!   Very old installs kept one notebook in `<support>/folio_vault/`. Display names live in the
-//!   app's preferences (`shared_preferences.json`, key `flutter.folio_vault_registry_v1`; macOS
-//!   keeps them in its defaults database, not read here).
+//!   app's preferences (`shared_preferences.json`, key `flutter.folio_vault_registry_v1`; on macOS
+//!   the same key in its defaults file `<Library>/Preferences/<bundle id>.plist`).
 //! * `vault.mode`: `plain` or `encrypted` (missing = encrypted; `VaultRepository.isPlaintextVault`).
 //! * `vault.keys` (`VaultCrypto.wrapDek`, `lib/crypto/vault_crypto.dart`): the 32-byte data key
 //!   (DEK) wrapped with a password key: `[version 1][salt 16][nonce 12][AES-256-GCM(DEK) 32][tag 16]`
@@ -186,13 +186,18 @@ fn is_vault_dir(d: &Path) -> bool {
     d.join("vault.bin").is_file() || d.join("vault.keys").is_file() || d.join("repo").join("tree.json").is_file()
 }
 
-/// `id -> display name` from the old app's preferences file, if readable.
+/// The old app's preferences key that lists its notebooks (`VaultRegistry._vaultsJsonKey` with the
+/// `flutter.` prefix the legacy `SharedPreferences` adds).
+const REGISTRY_KEY: &str = "flutter.folio_vault_registry_v1";
+
+/// `id -> display name` from the old app's preferences, if readable: `shared_preferences.json` in
+/// its support folder (Windows, Linux), or on macOS its defaults `.plist`
+/// (`UserDefaults.standard`: `<Library>/Preferences/<bundle id>.plist`, the support folder being
+/// `<Library>/Application Support/<bundle id>`, inside the app's container when sandboxed).
 fn registry_names(support: &Path) -> HashMap<String, String> {
+    let list = registry_json(support).or_else(|| registry_plist(support));
     let mut out = HashMap::new();
-    let Ok(bytes) = fs::read(support.join("shared_preferences.json")) else { return out };
-    let Ok(Value::Object(prefs)) = serde_json::from_slice::<Value>(&bytes) else { return out };
-    let Some(Value::String(list)) = prefs.get("flutter.folio_vault_registry_v1") else { return out };
-    if let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(list) {
+    if let Some(Ok(Value::Array(entries))) = list.map(|l| serde_json::from_str::<Value>(&l)) {
         for e in entries {
             if let (Some(id), Some(name)) = (e.get("id").and_then(Value::as_str), e.get("displayName").and_then(Value::as_str)) {
                 // a notebook moved to the old app's bin is still listed, with its name
@@ -201,6 +206,26 @@ fn registry_names(support: &Path) -> HashMap<String, String> {
         }
     }
     out
+}
+
+fn registry_json(support: &Path) -> Option<String> {
+    let bytes = fs::read(support.join("shared_preferences.json")).ok()?;
+    let Ok(Value::Object(prefs)) = serde_json::from_slice::<Value>(&bytes) else { return None };
+    prefs.get(REGISTRY_KEY)?.as_str().map(str::to_string)
+}
+
+/// macOS may hold recent changes in memory for a few seconds before writing the file; a missing
+/// or unreadable one only means the neutral names.
+fn registry_plist(support: &Path) -> Option<String> {
+    let id = support.file_name()?.to_str()?;
+    let file = support.parent()?.parent()?.join("Preferences").join(format!("{id}.plist"));
+    let md = fs::metadata(&file).ok()?;
+    // a preferences file is small; refuse anything absurd before parsing it
+    if !md.is_file() || md.len() > 16 * 1024 * 1024 {
+        return None;
+    }
+    let v = plist::Value::from_file(&file).ok()?;
+    v.as_dictionary()?.get(REGISTRY_KEY)?.as_string().map(str::to_string)
 }
 
 /// Look at one old notebook folder without its password.

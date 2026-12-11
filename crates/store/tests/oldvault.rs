@@ -245,3 +245,45 @@ fn large_notebook() {
         std::thread::sleep(std::time::Duration::from_millis(ms.to_string_lossy().parse().unwrap_or(0)));
     }
 }
+
+/// macOS keeps the old app's notebook names in its defaults `.plist` (`UserDefaults.standard`), not in
+/// `shared_preferences.json`: `<Library>/Preferences/<bundle id>.plist` next to
+/// `<Library>/Application Support/<bundle id>`. Invented content; both plist encodings.
+#[test]
+fn macos_names_come_from_the_defaults_plist() {
+    let id = "com.minealexgames.folio.macos";
+    let list = r#"[{"id":"v0-plain","displayName":"Diario del Mac","createdAtMs":1767225600000}]"#;
+    for binary in [true, false] {
+        let home = TempDir::new().unwrap();
+        // the sandboxed layout: ~/Library/Containers/<id>/Data/Library/…
+        let lib = home.path().join("Library/Containers").join(id).join("Data/Library");
+        let support = lib.join("Application Support").join(id);
+        let nb = support.join("folio_vaults/v0-plain");
+        fs::create_dir_all(&nb).unwrap();
+        for e in fs::read_dir(fixtures().join("folio_vaults/v0-plain")).unwrap().flatten() {
+            if e.path().is_file() {
+                fs::copy(e.path(), nb.join(e.file_name())).unwrap();
+            }
+        }
+        // without the plist: the neutral name
+        assert_eq!(find_old_vaults(&support)[0].label(), "Libreta v0-plain");
+        let mut dict = plist::Dictionary::new();
+        dict.insert("flutter.folio_vault_registry_v1".into(), plist::Value::String(list.into()));
+        dict.insert("flutter.otra_cosa".into(), plist::Value::Boolean(true));
+        fs::create_dir_all(lib.join("Preferences")).unwrap();
+        let file = lib.join("Preferences").join(format!("{id}.plist"));
+        if binary {
+            plist::Value::Dictionary(dict).to_file_binary(&file).unwrap();
+        } else {
+            plist::Value::Dictionary(dict).to_file_xml(&file).unwrap();
+        }
+        let before = hashes(home.path());
+        let vs = find_old_vaults(&support);
+        assert_eq!(vs.len(), 1);
+        assert_eq!(vs[0].label(), "Diario del Mac", "binary plist: {binary}");
+        assert_eq!(hashes(home.path()), before, "nothing written");
+        // a damaged plist only means the neutral name
+        fs::write(&file, b"bplist00 not really").unwrap();
+        assert_eq!(find_old_vaults(&support)[0].label(), "Libreta v0-plain");
+    }
+}
