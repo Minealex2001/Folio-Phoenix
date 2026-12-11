@@ -293,6 +293,75 @@ pub fn search_task() -> &'static str {
     }
 }
 
+// -- Desbloqueo rápido (quick_unlock.rs): the words depend on what protects the key, not only on the system.
+
+use crate::quick_unlock::Method;
+
+/// The method as a title: «Windows Hello», «Touch ID», «Contraseña del Mac», «Llavero del sistema».
+pub fn quick_title(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Windows Hello",
+        Method::TouchId => "Touch ID",
+        Method::MacPassword => "Contraseña del Mac",
+        Method::Keyring => "Llavero del sistema",
+    }
+}
+
+/// The unlock screen's button.
+pub fn quick_button(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Usar Windows Hello",
+        Method::TouchId => "Usar Touch ID",
+        Method::MacPassword => "Usar la contraseña del Mac",
+        Method::Keyring => "Abrir con el llavero",
+    }
+}
+
+/// What the row in Ajustes says when the method is available.
+pub fn quick_detail(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Abre esta libreta con tu huella, tu rostro o tu PIN de Windows. La contraseña sigue funcionando.",
+        Method::TouchId => "Abre esta libreta con Touch ID o con la contraseña de tu Mac. La contraseña de la libreta sigue funcionando.",
+        Method::MacPassword => "Abre esta libreta con la contraseña de tu Mac (este Mac no tiene Touch ID). La contraseña de la libreta sigue funcionando.",
+        Method::Keyring => "Linux no ofrece huella: la libreta se abre con el llavero de tu sesión, sin preguntarte mientras la sesión esté abierta. Un programa que se ejecute con tu usuario podría leer esa llave. La contraseña sigue funcionando.",
+    }
+}
+
+/// While the system's dialog is open.
+pub fn quick_waiting(m: Method) -> String {
+    match m {
+        Method::WindowsHello => "Esperando a Windows Hello…".into(),
+        Method::TouchId | Method::MacPassword => "Esperando a que macOS compruebe que eres tú…".into(),
+        Method::Keyring => "Pidiendo la llave al llavero del sistema…".into(),
+    }
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_no_keyring() -> &'static str {
+    "No hay ningún llavero en marcha (Secret Service: GNOME Keyring, KWallet o KeePassXC). Instala o abre uno para usarlo."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_mac_no_password() -> &'static str {
+    "Este Mac no tiene contraseña de inicio de sesión ni Touch ID, así que macOS no puede comprobar que eres tú."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_missing() -> &'static str {
+    "Windows Hello no está configurado en este equipo. Configúralo en Configuración › Cuentas › Opciones de inicio de sesión."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_locked() -> &'static str {
+    "Windows Hello está bloqueado por demasiados intentos. Desbloquéalo con tu PIN y vuelve a probar."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_error() -> &'static str {
+    "Windows Hello no pudo completar la operación"
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;

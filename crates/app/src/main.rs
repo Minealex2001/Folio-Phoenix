@@ -17,6 +17,7 @@ mod shell;
 mod tray;
 mod field;
 mod keys;
+mod quick_unlock;
 mod lock;
 mod lock_app;
 mod nbmeta;

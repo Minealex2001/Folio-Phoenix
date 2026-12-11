@@ -284,6 +284,11 @@ Sin verificar o verde:
   ruta pasada a la instancia abierta. Pruebas con `FOLIO_BACKUP_DIR` y `FOLIO_TEST_ASSOC_EXT`. Sin
   verificar: cancelar una copia en curso en la app, una cifrada de verdad por la interfaz, la copia al
   bloquear, que la ventana suba al frente al recibir un fichero.
+- **Desbloqueo rápido** (PR #12, `cloud/desbloqueo-rapido`; diseño en `docs/DESBLOQUEO_RAPIDO.md`):
+  `quick_unlock.rs` + `quick_unlock/{windows,macos,linux,none}.rs`. Una clave del sistema envuelve la DEK en
+  una ranura externa; la DEK nunca se guarda fuera. Cambiar la contraseña lo apaga; papelera y borrado borran la
+  entrada; nada en las copias. Linux probado en CI (gnome-keyring, Xvfb) y a mano; macOS: llavero probado en CI,
+  Touch ID solo compila; Windows Hello solo compila: los pasos para el dueño están en el documento.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
