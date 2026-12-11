@@ -657,7 +657,7 @@ impl Onboarding {
                             .control(Icon::new(IconName::ShieldCheck).size(t.icon_lg).color(t.accent_text)),
                     ).row(
                         SettingsRow::new("Informes de fallo")
-                            .description("Si Folio se cierra por un error, al volver a abrirlo te enseña el informe y decides si lo compartes. Apagado, se guarda solo en tu equipo.")
+                            .description("Si Folio tiene un error te enseña el informe, al momento o al volver a abrirlo, y decides si lo compartes. Apagado, se guarda solo en tu equipo.")
                             .control(crash),
                     ),
                 ),

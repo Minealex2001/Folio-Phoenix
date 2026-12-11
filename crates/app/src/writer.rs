@@ -651,6 +651,10 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
         }
         Err(msg) => {
             eprintln!("[folio] writer: change dropped after {attempt} attempts: {msg}");
+            // A panic already left its own report (the hook); anything else is reported here.
+            if !msg.starts_with("internal error") {
+                crate::crash::record_error("No se pudo guardar un cambio en la libreta", msg);
+            }
             sh.errors.fetch_add(1, Ordering::SeqCst);
             *sh.last_error.lock().unwrap() = Some(msg.clone());
         }

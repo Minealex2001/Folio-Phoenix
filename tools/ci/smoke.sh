@@ -9,6 +9,8 @@
 #      maps it again;
 #   6. a crash (debug builds: FOLIO_DEBUG_PANIC) leaves a report without any path under the home folder, the
 #      next start offers it once («Informes de fallo» on), and the start after that does not.
+#   7. an error Folio survives (FOLIO_DEBUG_ERROR: a background thread panics) is offered while it runs, Folio
+#      keeps running, and the next start does not offer it again.
 # Usage: tools/ci/smoke.sh path/to/folio      (on Linux, run with DISPLAY set to a virtual X server)
 set -eu
 BIN="$1"
@@ -138,4 +140,31 @@ offered "$T/crash3.log"
 LOG="$T/crash3.log"
 if grep -q "crash report offered" "$T/crash3.log"; then fail "the same report was offered twice"; fi
 echo "ok: it is not offered a second time"
+LOG="$T/first.log"
+
+# -- 7. an error Folio survives is offered while it runs, once ---------------------------------------------
+E7="$T/error"
+mkdir -p "$E7"
+echo '{"crashReports": true}' > "$E7/settings.json"
+EL="$T/error1.log"
+LOG="$EL"
+FOLIO_AUTO_NOTEBOOK=1 FOLIO_DEBUG_ERROR=5000 "$BIN" --data-dir "$E7" > "$EL" 2>&1 &
+EP=$!
+for _ in $(seq 1 60); do grep -q "offered while running" "$EL" && break; sleep 1; done
+grep -q "error report offered while running: fallo-" "$EL" || { kill "$EP" 2>/dev/null; fail "the error was not offered while Folio ran"; }
+sleep 2
+kill -0 "$EP" 2>/dev/null || fail "Folio did not survive an error on a background thread"
+ls "$E7"/informes/fallo-*.txt >/dev/null 2>&1 || fail "the error left no report"
+if grep -qF "$HOME" "$E7"/informes/fallo-*.txt; then fail "a path under the home folder reached the error report"; fi
+kill "$EP"; wait "$EP" 2>/dev/null || true
+echo "ok: an error Folio survives was offered while it ran"
+E2L="$T/error2.log"
+LOG="$E2L"
+FOLIO_AUTO_NOTEBOOK=1 "$BIN" --data-dir "$E7" > "$E2L" 2>&1 &
+EP=$!
+for _ in $(seq 1 60); do grep -q "updater:" "$E2L" && break; sleep 1; done
+sleep 2
+kill "$EP" 2>/dev/null || true; wait "$EP" 2>/dev/null || true
+if grep -q "crash report offered" "$E2L"; then fail "an error already offered was offered again on the next start"; fi
+echo "ok: it is not offered again on the next start"
 LOG="$T/first.log"

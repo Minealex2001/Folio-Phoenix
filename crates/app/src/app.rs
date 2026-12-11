@@ -460,7 +460,39 @@ impl FolioApp {
         }
         eprintln!("[folio] crash report offered: {}", report.id);
         crate::diag::info("informe de fallo ofrecido", &[]);
-        let view = cx.new(|cx| crate::crash_ui::CrashDialog::new(report, cx));
+        self.show_crash_report(report, false, cx);
+    }
+
+    /// Errors written during this run (Folio kept going): with «Informes de fallo» on, a toast whose
+    /// «Ver informe» opens the report. Each one is marked as seen, so the next start never offers it again.
+    fn crash_tick(&mut self, cx: &mut Context<Self>) {
+        let live = crate::crash::take_live();
+        let Some(last) = live.last().cloned() else { return };
+        if let Some(d) = crate::crash::data_dir() {
+            for r in &live {
+                crate::crash::mark_seen(&d, &r.id);
+            }
+        }
+        if !self.settings.crash_reports {
+            eprintln!("[folio] error report kept, not offered (Informes de fallo is off): {}", last.id);
+            return;
+        }
+        eprintln!("[folio] error report offered while running: {}", last.id);
+        crate::diag::info("informe de error ofrecido", &[("cuantos", live.len().into())]);
+        let message = if live.len() == 1 {
+            "Folio ha tenido un error, pero sigue abierto.".to_string()
+        } else {
+            format!("Folio ha tenido {} errores, pero sigue abierto.", live.len())
+        };
+        let open: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| {
+            this.show_crash_report(last.clone(), true, cx);
+        });
+        self.toast(message, folio_ui::overlays::ToastTone::Danger, Some(("Ver informe", open)), cx);
+    }
+
+    /// The report dialog (`live`: Folio is still running, as opposed to the start after a crash).
+    pub(crate) fn show_crash_report(&mut self, report: crate::crash::Report, live: bool, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| crate::crash_ui::CrashDialog::new(report, live, cx));
         let sub = cx.subscribe(&view, |this, _, ev: &crate::crash_ui::CrashEvent, cx| match ev {
             crate::crash_ui::CrashEvent::Closed => {
                 this.crash = None;
@@ -481,6 +513,7 @@ impl FolioApp {
         self.graph_panel_tick(cx);
         self.backup_tick(cx);
         self.update_tick(cx);
+        self.crash_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }

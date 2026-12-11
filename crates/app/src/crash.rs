@@ -5,7 +5,12 @@
 //! * The panic hook writes a report file (`informes/fallo-<fecha>.txt`) with the version, channel, system,
 //!   GPU, the panic message and backtrace and the last lines of the log, all scrubbed ([`crate::diag::scrub`]),
 //!   and first asks the notebook writer to write what it still had queued ([`crate::writer::emergency_flush`]).
-//! * The meeting worker stopping on its own ([`worker_crashed`]) also leaves a report.
+//! * The meeting worker stopping on its own ([`worker_crashed`]) also leaves a report, and so does an error
+//!   Folio survives ([`record_error`]: a change the writer could not save).
+//! * Errors while Folio keeps running: every report written during this run (a panic on a thread that is
+//!   not the UI, a caught panic, a save that failed, the worker) is handed to the app ([`take_live`]), which
+//!   offers it there and then with «Informes de fallo» on. The same error (same kind, message and place) is
+//!   written once per run, and at most [`MAX_LIVE`] reports per run.
 //! * On the next start, [`Startup::offer`] is the report of a panic that ended the previous run, once: it is
 //!   marked as seen (`informes/vistos.json`) as soon as it is offered or the user chose not to be asked.
 //!   A run that ended without a panic (killed, a native crash, the system shutting down) leaves a report too
@@ -42,6 +47,8 @@ pub enum Kind {
     Unclean,
     /// The meeting worker (a separate process) stopped by itself.
     Worker,
+    /// Something failed and Folio went on (a change that could not be saved).
+    Error,
 }
 
 impl Kind {
@@ -50,13 +57,16 @@ impl Kind {
             Kind::Panic => "fallo",
             Kind::Unclean => "cierre",
             Kind::Worker => "reuniones",
+            Kind::Error => "error",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Panic => "Folio se cerró por un error interno",
+            // Written when it happens, before anyone knows whether Folio survives it.
+            Kind::Panic => "Error interno de Folio",
             Kind::Unclean => "Folio no se cerró bien la última vez",
             Kind::Worker => "El motor de reuniones se cerró solo",
+            Kind::Error => "Folio tuvo un error y siguió abierto",
         }
     }
 }
@@ -233,7 +243,57 @@ pub fn worker_crashed(times: usize, gpu_backend: Option<String>) {
     diag::error("el motor de reuniones se cerró", &[("veces", times.into()), ("gpu", gpu_backend.is_some().into())]);
     let extra = format!("Veces en dos minutos: {times}\nMotor de reuniones: {}", gpu_backend.as_deref().unwrap_or("CPU"));
     let text = compose(&facts(), &current_gpu(), Kind::Worker, diag::now_ms(), Some(&extra), &diag::tail(TAIL_LINES));
-    let _ = write_report(&s.data, Kind::Worker, diag::now_ms(), &text);
+    let _ = write_live(&s.data, Kind::Worker, "worker", &text);
+}
+
+/// An error Folio survives (`what`: a fixed sentence; `detail`: the error text, scrubbed like the rest).
+pub fn record_error(what: &'static str, detail: &str) {
+    let Some(s) = state().get() else { return };
+    diag::error("error", &[("que", what.into())]);
+    let detail = diag::scrub(detail);
+    let extra = format!("Qué falló: {what}\nDetalle: {detail}");
+    let text = compose(&facts(), &current_gpu(), Kind::Error, diag::now_ms(), Some(&extra), &diag::tail(TAIL_LINES));
+    let _ = write_live(&s.data, Kind::Error, &format!("{what}|{detail}"), &text);
+}
+
+/// At most this many reports are written while one run goes on.
+pub const MAX_LIVE: usize = 10;
+
+struct Live {
+    /// Signatures already written this run.
+    seen: Vec<String>,
+    /// Written and not yet taken by the app.
+    queue: Vec<Report>,
+}
+
+fn live() -> &'static Mutex<Live> {
+    static L: OnceLock<Mutex<Live>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(Live { seen: Vec::new(), queue: Vec::new() }))
+}
+
+/// Write a report of this run unless the same one (`signature`) was already written, or too many were.
+/// Never waits (the panic hook calls it).
+fn write_live(data: &Path, kind: Kind, signature: &str, text: &str) -> Option<PathBuf> {
+    let Ok(mut l) = live().try_lock() else { return None };
+    let sig = format!("{}|{signature}", kind.key());
+    if l.seen.contains(&sig) {
+        diag::log_now(Level::Warn, "error repetido, sin informe nuevo", &[]);
+        return None;
+    }
+    if l.seen.len() >= MAX_LIVE {
+        return None;
+    }
+    l.seen.push(sig);
+    let at = diag::now_ms();
+    let path = write_report(data, kind, at, text).ok()?;
+    let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    l.queue.push(Report { id, path: path.clone(), kind, text: text.to_string() });
+    Some(path)
+}
+
+/// The reports written during this run since the last call (the app offers them while it runs).
+pub fn take_live() -> Vec<Report> {
+    live().try_lock().map(|mut l| std::mem::take(&mut l.queue)).unwrap_or_default()
 }
 
 fn current_gpu() -> String {
@@ -283,9 +343,10 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
     let Some(s) = state().get() else { return };
     let extra = format!("Hilo: {thread_name}\nMensaje: {message}\nLugar: {location}\n\nTraza:\n{backtrace}");
     let text = compose(&facts(), &current_gpu(), Kind::Panic, diag::now_ms(), Some(&extra), &diag::tail(TAIL_LINES));
-    match write_report(&s.data, Kind::Panic, diag::now_ms(), &text) {
-        Ok(p) => eprintln!("[folio] crash report written: {}", diag::scrub(&p.to_string_lossy())),
-        Err(e) => eprintln!("[folio] the crash report could not be written: {e}"),
+    // The same panic again (a retried change, a loop) leaves no second report.
+    let signature = diag::scrub(&format!("{message}|{location}"));
+    if let Some(p) = write_live(&s.data, Kind::Panic, &signature, &text) {
+        eprintln!("[folio] crash report written: {}", diag::scrub(&p.to_string_lossy()));
     }
 }
 
@@ -354,7 +415,7 @@ fn write_report(data: &Path, kind: Kind, at_ms: i64, text: &str) -> std::io::Res
 }
 
 fn kind_of(name: &str) -> Option<Kind> {
-    [Kind::Panic, Kind::Unclean, Kind::Worker].into_iter().find(|k| name.starts_with(&format!("{}-", k.key())))
+    [Kind::Panic, Kind::Unclean, Kind::Worker, Kind::Error].into_iter().find(|k| name.starts_with(&format!("{}-", k.key())))
 }
 
 /// `YYYY-MM-DDTHH-MM-SS-mmmZ` back to milliseconds.
@@ -497,6 +558,15 @@ fn os_version() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// A debug build only: `FOLIO_DEBUG_ERROR=<ms>` makes a background thread panic that long after the window
+/// opened: an error Folio survives, offered while it runs (`tools/ci/smoke.sh`).
+pub fn debug_error_after() -> Option<std::time::Duration> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var("FOLIO_DEBUG_ERROR").ok()?.trim().parse::<u64>().ok().map(std::time::Duration::from_millis)
+}
+
 /// A debug build only: `FOLIO_DEBUG_PANIC=<ms>` makes the UI thread panic that long after the window
 /// opened, so the whole path (hook, report, writer, next start) is tested in CI (`tools/ci/smoke.sh`).
 pub fn debug_panic_after() -> Option<std::time::Duration> {
@@ -522,7 +592,7 @@ mod tests {
             "Mensaje: no se pudo abrir \"Mi nota secreta\" en {home}/datos/Cuaderno de Lucía.db\nTraza:\n   0: folio::page at {home}/.cargo/registry/src/x.rs:1"
         );
         let text = compose(&facts(), "wgpu (GPUI)", Kind::Panic, 0, Some(&extra), &["línea 1".into(), "línea 2".into()]);
-        assert!(text.starts_with("Informe de fallo de Folio\nQué pasó: Folio se cerró por un error interno\n"), "{text}");
+        assert!(text.starts_with("Informe de fallo de Folio\nQué pasó: Error interno de Folio\n"), "{text}");
         for want in ["Versión: 0.3.0 (Folio)", "Canal: Beta", "Sistema: Linux Ubuntu 24.04 · x86_64", "GPU: wgpu (GPUI)", "línea 2"] {
             assert!(text.contains(want), "{want} missing in {text}");
         }
@@ -556,6 +626,22 @@ mod tests {
         assert_eq!(seen_ids(data), [r[1].id.clone()]);
         clear_all(data).unwrap();
         assert!(list(data).is_empty());
+    }
+
+    #[test]
+    fn errors_while_running_are_written_once_and_handed_to_the_app() {
+        let d = tempfile::TempDir::new().unwrap();
+        let a = write_live(d.path(), Kind::Error, "guardar|disco lleno", "uno").unwrap();
+        assert!(write_live(d.path(), Kind::Error, "guardar|disco lleno", "otra vez").is_none(), "the same error twice");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let b = write_live(d.path(), Kind::Panic, "otro|x.rs:1:1", "dos").unwrap();
+        let taken = take_live();
+        let mine: Vec<_> = taken.iter().filter(|r| r.path == a || r.path == b).collect();
+        assert_eq!(mine.len(), 2);
+        assert_eq!(mine[0].kind, Kind::Error);
+        assert_eq!(mine[0].text, "uno");
+        assert!(take_live().iter().all(|r| r.path != a), "taken once");
+        assert_eq!(list(d.path()).len(), 2);
     }
 
     #[test]

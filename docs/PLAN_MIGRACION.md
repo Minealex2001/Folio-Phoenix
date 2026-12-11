@@ -685,6 +685,13 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
   formulario `fallo.yml` toma los `id` de sus campos) y «Cerrar»; se marca como visto al ofrecerse, así
   que nunca se repite. Ajustes › General › «Registro e informes de fallo» y el interruptor también en la
   pantalla de privacidad del primer uso.
+- Pedido por el dueño en el mismo PR: también los errores que **no** cierran Folio (un pánico en otro hilo o
+  capturado, un cambio que el escritor no pudo guardar, el motor de reuniones que se cae) dejan informe y,
+  con el interruptor encendido, se avisan al momento con un aviso abajo («Folio ha tenido un error, pero
+  sigue abierto» · «Ver informe», que abre el mismo diálogo). El mismo error se escribe una vez por
+  ejecución y como mucho 10 informes por ejecución; lo que se avisó no se vuelve a ofrecer al arrancar.
+  No entran los fallos de las copias de seguridad (ya tienen su aviso en la barra de estado) ni del
+  mantenimiento automático. Prueba: `FOLIO_DEBUG_ERROR=<ms>` y paso 7 de `smoke.sh`.
 - `.github/ISSUE_TEMPLATE/`: «Avisar de un fallo» y «Pedir algo», en español.
 - `FOLIO_DEBUG_PANIC=<ms>` (solo debug) y paso 6 de `tools/ci/smoke.sh`: provoca el fallo, comprueba el
   informe (sin rutas bajo `$HOME`), que se ofrece en el siguiente arranque y no en el otro.

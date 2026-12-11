@@ -28,6 +28,8 @@ pub enum CrashEvent {
 /// The dialog «Folio se cerró por un error interno».
 pub struct CrashDialog {
     report: Report,
+    /// Folio is still running (an error it survived), not the start after a crash.
+    live: bool,
     presence: Presence,
     focus: FocusHandle,
     focused: bool,
@@ -40,8 +42,8 @@ pub struct CrashDialog {
 impl EventEmitter<CrashEvent> for CrashDialog {}
 
 impl CrashDialog {
-    pub fn new(report: Report, cx: &mut Context<Self>) -> Self {
-        let mut me = Self { report, presence: Presence::new(false), focus: cx.focus_handle(), focused: false, note: None, note_epoch: 0, task: None };
+    pub fn new(report: Report, live: bool, cx: &mut Context<Self>) -> Self {
+        let mut me = Self { report, live, presence: Presence::new(false), focus: cx.focus_handle(), focused: false, note: None, note_epoch: 0, task: None };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
         me
@@ -121,7 +123,12 @@ impl Render for CrashDialog {
                 t.motion_base,
             )
         });
-        let dlg = Dialog::new(self.report.kind.label())
+        let title = match (self.report.kind, self.live) {
+            (crash::Kind::Panic, false) => "Folio se cerró por un error interno",
+            (crash::Kind::Panic, true) => "Folio ha tenido un error, pero sigue abierto",
+            (k, _) => k.label(),
+        };
+        let dlg = Dialog::new(title)
             .subtitle("Este es el informe tal como está guardado en tu equipo. Folio no lo envía: puedes copiarlo, guardarlo o abrir un aviso en GitHub y pegarlo allí.")
             .icon(IconName::TriangleAlert, true)
             .width(px(680.))
@@ -283,9 +290,9 @@ impl SettingsView {
                     .row(
                         SettingsRow::new("Informes de fallo")
                             .description(if on {
-                                "Si Folio se cierra por un error, al volver a abrirlo te enseña el informe para que decidas si lo compartes."
+                                "Si Folio tiene un error te enseña el informe, al momento o al volver a abrirlo si se cerró, para que decidas si lo compartes."
                             } else {
-                                "Apagado: los informes se guardan igual en tu equipo, pero Folio no te los ofrece al volver a abrir."
+                                "Apagado: los informes se guardan igual en tu equipo, pero Folio no te los ofrece."
                             })
                             .control(switch),
                     )

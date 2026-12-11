@@ -379,6 +379,16 @@ fn main() {
                 if background && cfg!(target_os = "linux") {
                     shell::hide_main(cx);
                 }
+                // Debug builds: FOLIO_DEBUG_ERROR=<ms> panics on a background thread, an error Folio survives.
+                if let Some(after) = crash::debug_error_after() {
+                    std::thread::Builder::new()
+                        .name("folio-debug-error".into())
+                        .spawn(move || {
+                            std::thread::sleep(after);
+                            panic!("FOLIO_DEBUG_ERROR: error provocado a propósito en segundo plano");
+                        })
+                        .ok();
+                }
                 // Debug builds: FOLIO_DEBUG_PANIC=<ms> crashes the UI thread on purpose (tools/ci/smoke.sh).
                 if let Some(after) = crash::debug_panic_after() {
                     cx.spawn(async move |cx| {

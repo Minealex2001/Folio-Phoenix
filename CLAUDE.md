@@ -216,7 +216,8 @@ del evento externo y su proveedor.
   `FOLIO_UPDATE_TEST_VERSION`, `FOLIO_UPDATE_TEST_EDITION=nightly`, `FOLIO_UPDATE_TEST_INSTALL=<fichero falso>`
   (se sustituye como un AppImage); índices hechos con `folio-sign index` + `sign` y una clave temporal.
   Avisos de fallo (solo debug): `FOLIO_DEBUG_PANIC=<ms>` hace que el hilo de la interfaz entre en pánico
-  ese tiempo después de abrir la ventana; `FOLIO_TEST_SAVE_REPORT=<fichero>` sustituye el «Guardar como…»
+  ese tiempo después de abrir la ventana; `FOLIO_DEBUG_ERROR=<ms>`, un pánico en un hilo de fondo (error
+  que no cierra Folio y se avisa al momento); `FOLIO_TEST_SAVE_REPORT=<fichero>` sustituye el «Guardar como…»
   del informe.
 
 ## Trampas conocidas de GPUI 0.3.0
@@ -299,8 +300,8 @@ Sin verificar o verde:
   palabras y una fila larga de tabla no se divide.
 - **Avisos de fallo** (PR #6, `cloud/avisos-de-fallo`): registro local sin datos privados, informe tras un
   pánico (el escritor vacía su cola desde el gancho: antes se perdía hasta 2 s de texto), ofrecido una vez
-  al volver a abrir si «Informes de fallo» está encendido (apagado por defecto; sin servidor, nada se
-  envía), plantillas de avisos en `.github/ISSUE_TEMPLATE`. Probado bajo Xvfb y en la prueba de humo de
+  al volver a abrir, y aviso al momento de los errores que no cierran Folio, si «Informes de fallo» está
+  encendido (apagado por defecto; sin servidor, nada se envía), plantillas de avisos en `.github/ISSUE_TEMPLATE`. Probado bajo Xvfb y en la prueba de humo de
   Linux y macOS; sin ver en Windows ni en un Mac, ni con «Reducir movimiento», ni con una libreta cifrada.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
