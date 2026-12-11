@@ -54,8 +54,10 @@ pub enum OnboardingEvent {
     NotebookTrash,
     /// «Markdown, Obsidian o Notion»: the import dialog, making a new notebook.
     Import,
-    /// A notebook of the old Folio (its repo folder), imported into a new notebook.
-    ImportOld(PathBuf),
+    /// «Folio anterior»: the guided migration (the import dialog: list, password, progress, summary)
+    /// over the notebooks in `dirs`, with `select` (a notebook folder) already chosen. Each old
+    /// notebook, encrypted or not, becomes a new notebook; the old one is only read.
+    ImportOld { dirs: Vec<PathBuf>, select: Option<PathBuf> },
     /// First use and replay: the preferences changed (look, tray, the first-run mark). Applied at once.
     Settings(Settings),
     /// «Abrir Folio al iniciar…» (the app writes it and answers with `set_autostart`).

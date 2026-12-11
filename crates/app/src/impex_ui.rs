@@ -112,6 +112,8 @@ pub struct ImpexView {
     old_encrypt: bool,
     old_error: Option<String>,
     old_run: Option<Arc<OldRun>>,
+    /// Focus the password field when next drawn.
+    focus_pw: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -169,6 +171,7 @@ impl ImpexView {
             old_encrypt: true,
             old_error: None,
             old_run: None,
+            focus_pw: false,
             _subs: subs,
             job,
             phase: Phase::Choose,
@@ -210,8 +213,9 @@ impl ImpexView {
         self.phase == Phase::Done
     }
 
+    /// An import or export, or an old-notebook migration, is under way.
     pub fn is_running(&self) -> bool {
-        self.phase == Phase::Running
+        self.phase == Phase::Running || self.old_run.is_some()
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -513,11 +517,22 @@ impl ImpexView {
 
     fn open_old(&mut self, cx: &mut Context<Self>) {
         // Debug builds can point at a fixture folder instead of the real one.
-        let dirs = match env_path("FOLIO_OLD_APP_DIR") {
-            Some(d) => vec![PathBuf::from(d)],
-            None => folio_store::oldvault::old_app_dirs(),
-        };
+        self.show_old(crate::first_run::old_app_dirs(), cx);
+    }
+
+    /// Start on «Folio anterior» (the first use's «Traer»): the notebooks in `dirs`, and, when
+    /// `select` is one of them, straight to its password step (back goes to the list).
+    pub fn open_old_at(&mut self, dirs: Vec<PathBuf>, select: Option<PathBuf>, cx: &mut Context<Self>) {
         self.show_old(dirs, cx);
+        if let Some(i) = select.and_then(|d| self.old.iter().position(|v| v.dir == d)) {
+            self.old_sel = i;
+            self.phase = Phase::OldUnlock;
+            self.old_encrypt = true;
+            self.old_pw.update(cx, |f, cx| f.clear(cx));
+            // focused on the next frame (no window here)
+            self.focus_pw = true;
+        }
+        cx.notify();
     }
 
     fn pick_old_folder(&mut self, cx: &mut Context<Self>) {
@@ -977,10 +992,13 @@ impl ImpexView {
 }
 
 impl Render for ImpexView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         if !self.presence.mounted() {
             return div().into_any_element();
+        }
+        if std::mem::take(&mut self.focus_pw) && self.phase == Phase::OldUnlock {
+            self.old_pw.update(cx, |f, cx| f.focus(window, cx));
         }
         let export = matches!(self.job, Job::Export { .. });
         let (title, sub, icon, danger) = match (self.phase, &self.summary) {

@@ -65,6 +65,17 @@ impl FolioApp {
         self.start_impex(Job::ImportNew { data }, cx);
     }
 
+    /// «Folio anterior» from the first use: the guided migration, on the notebook the user chose.
+    pub(crate) fn open_import_old(&mut self, dirs: Vec<std::path::PathBuf>, select: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let Some(data) = self.data_dir_for_menu() else { return };
+        self.start_impex(Job::ImportNew { data }, cx);
+        if let Some((v, _)) = &self.impex.view
+            && !v.read(cx).is_running()
+        {
+            v.update(cx, |v, cx| v.open_old_at(dirs, select, cx));
+        }
+    }
+
     /// The last import or export summary, if there is one.
     pub(crate) fn impex_summary_available(&self, cx: &gpui::App) -> bool {
         self.impex.view.as_ref().is_some_and(|(v, _)| v.read(cx).has_summary() && !v.read(cx).is_open())

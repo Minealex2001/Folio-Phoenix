@@ -8,6 +8,7 @@
 //! never by whether notebooks exist.
 
 use std::path::PathBuf;
+pub use folio_store::oldvault::OldVault;
 
 use crate::prefs::FirstRunMark;
 
@@ -122,29 +123,37 @@ pub fn system_audio_note() -> &'static str {
 
 // -- the old Folio --------------------------------------------------------------------------------
 
-/// A notebook of the old (Flutter) Folio found on this computer. Only read, never written.
-#[derive(Clone, Debug)]
-pub struct OldVault {
-    pub repo: PathBuf,
-    pub name: String,
+/// Where to look for the old (Flutter) Folio: its support folders on this computer
+/// (`folio_store::oldvault::old_app_dirs`, per system). Debug builds read `FOLIO_OLD_APP_DIR` (or the
+/// older name `FOLIO_OLD_VAULTS_DIR`) instead, so tests never look at the real ones.
+pub fn old_app_dirs() -> Vec<PathBuf> {
+    if cfg!(debug_assertions) {
+        for var in ["FOLIO_OLD_APP_DIR", "FOLIO_OLD_VAULTS_DIR"] {
+            if let Some(d) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+                return vec![PathBuf::from(d)];
+            }
+        }
+    }
+    folio_store::oldvault::old_app_dirs()
 }
 
-/// The old Folio's notebooks on this computer. Debug builds read `FOLIO_OLD_VAULTS_DIR` instead (tests
-/// never look at the real ones).
+/// The old Folio's notebooks in `dirs`, encrypted or not, in either of its formats. Only file names,
+/// sizes and headers are read (no password, no content); the folders are never written.
+pub fn old_vaults_in(dirs: &[PathBuf]) -> Vec<OldVault> {
+    let mut found: Vec<OldVault> = Vec::new();
+    for d in dirs {
+        for v in folio_store::oldvault::find_old_vaults(d) {
+            if !found.iter().any(|f| f.dir == v.dir) {
+                found.push(v);
+            }
+        }
+    }
+    found
+}
+
+/// The old Folio's notebooks on this computer.
 pub fn old_vaults() -> Vec<OldVault> {
-    let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_OLD_VAULTS_DIR").filter(|v| !v.is_empty()).map(PathBuf::from) } else { None };
-    let Some(dir) = forced.or_else(folio_core::default_vaults_dir) else { return Vec::new() };
-    folio_core::discover_vaults(&dir)
-        .into_iter()
-        .map(|repo| {
-            let name = folio_core::Vault::open(&repo)
-                .ok()
-                .and_then(|v| v.display_name())
-                .or_else(|| repo.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()))
-                .unwrap_or_else(|| "Libreta".into());
-            OldVault { repo, name }
-        })
-        .collect()
+    old_vaults_in(&old_app_dirs())
 }
 
 /// Debug builds: a path given by the environment instead of the native picker (automated runs).
@@ -208,4 +217,20 @@ mod tests {
         }
         assert!(!mic_permission().is_empty() && !system_audio_note().is_empty());
     }
+
+    #[test]
+    fn the_first_use_lists_old_notebooks_of_every_format_encrypted_or_not() {
+        let fx = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../store/tests/fixtures/old_vaults");
+        // the same folder given twice (as the old app's folder and as its folio_vaults) lists each once
+        let found = old_vaults_in(&[fx.clone(), fx.join("folio_vaults")]);
+        let mut ids: Vec<&str> = found.iter().map(|v| v.id.as_str()).collect();
+        ids.sort();
+        let mut unique = ids.clone();
+        unique.dedup();
+        assert_eq!(ids, unique);
+        assert!(found.iter().any(|v| v.encrypted && v.format == folio_store::oldvault::OldFormat::Monolithic), "{ids:?}");
+        assert!(found.iter().any(|v| v.encrypted && v.format == folio_store::oldvault::OldFormat::Tree), "{ids:?}");
+        assert!(found.iter().all(|v| !v.label().is_empty()));
+    }
+
 }
