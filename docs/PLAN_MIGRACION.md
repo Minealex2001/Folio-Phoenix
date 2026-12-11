@@ -655,3 +655,8 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
   Azure Artifact Signing), `tools/macos/entitlements.plist`, firma y notarización en `bundle.sh` y en el
   flujo; sin secretos se salta con un aviso.
 - Caché: rust-cache por trabajo con los dos destinos (app y trabajador) y el instalador del SDK de Vulkan.
+- Pedido por el dueño en el mismo PR: «Actualizaciones» deja de ser una categoría de Ajustes y pasa a
+  «Acerca de», debajo de «Acerca de Folio» (la fila «Versión» enseña la versión real, también la de
+  Nightly). La barra de estado abre «Acerca de» y el buscador de Ajustes la encuentra por «actualizar»,
+  «canal», «nightly»… Probado en la app (Linux, pantalla virtual): canal, interruptor, scroll, licencias y
+  buscador.

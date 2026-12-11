@@ -236,7 +236,7 @@ impl SettingsView {
         let about = SettingsSection::new("Acerca de Folio").child(
             SettingsGroup::new()
                 .row(SettingsRow::new(crate::theme::app_name()).description("Notas locales, rápidas y tuyas."))
-                .row(SettingsRow::new("Versión").control(div().text_color(t.text_muted).child(env!("CARGO_PKG_VERSION"))))
+                .row(SettingsRow::new("Versión").control(div().text_color(t.text_muted).child(folio_update::version::current_version_text())))
                 .row(SettingsRow::new("Compilación").control(div().text_color(t.text_muted).child(build)))
                 .row(SettingsRow::new("Código fuente").description(SOURCE_URL).control(open_src))
                 .row(SettingsRow::new("Tus datos").description("Se guardan en tu equipo, en la carpeta de datos de Folio."))
@@ -249,7 +249,8 @@ impl SettingsView {
                         }))),
                 ),
         );
-        about.into_any_element()
+        // «Actualizaciones» lives here, under the version (the owner asked for it on 2026-12-11).
+        div().flex().flex_col().gap(t.space_6).child(about).child(self.updates_section(t, cx)).into_any_element()
     }
 
     /// The licences page. It fills the pane and scrolls by itself: `SettingsView` does not scroll
