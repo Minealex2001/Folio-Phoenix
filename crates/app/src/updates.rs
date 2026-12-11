@@ -443,6 +443,8 @@ pub struct UpdatePane {
     pub auto_check: bool,
     /// Why this build cannot update itself (the check is disabled).
     pub blocker: Option<String>,
+    /// Offer «Abrir la página de descargas» (a release build that cannot update itself).
+    pub download_page: bool,
     pub checking: bool,
     /// «10 dic 2026, 14:30».
     pub last_check: Option<String>,
@@ -545,6 +547,7 @@ impl FolioApp {
             },
             busy_reason: self.update_busy(cx).reason(),
             just_updated: self.upd.just_updated.clone(),
+            download_page: matches!(u.blocker(), Some(UpdateError::NoReleaseKey)),
             blocker,
         })
     }
