@@ -108,7 +108,7 @@ impl CalendarScreen {
 
     fn show_sheet(&mut self, id: Option<String>, calendar_id: String, data: ItemData, occurrence: Option<Wall>, window: &mut Window, cx: &mut Context<Self>) {
         let calendars = self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default();
-        let input = SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting: false, offer_meeting: false };
+        let input = SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting: false, offer_meeting: false, week_start: self.week_start };
         let sheet = cx.new(|cx| EventSheet::new(input, window, cx));
         self.edit.subs = vec![cx.subscribe_in(&sheet, window, |this, _, ev: &SheetEvent, window, cx| this.on_sheet(ev, window, cx))];
         self.edit.sheet = Some(sheet);

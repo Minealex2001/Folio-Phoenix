@@ -700,7 +700,14 @@ Plan acordado con el dueño, por fases:
       30 s. No lee nada con la libreta bloqueada. Los de todo el día cuentan desde las 09:00. Los que
       cayeron con Folio cerrado no salen, salvo en los 5 minutos de margen. El `.ics` exportado lleva
       `VALARM`.
-  - Varios días e inicio de semana: en un agente.
+  - Varios días e inicio de semana, probados en la app:
+    - En el mes, barras que cruzan días y se parten por semanas.
+    - En la semana van a la franja «Todo el día».
+    - En la agenda salen como «Día 2 de 5».
+    - El clic abre la tarjeta.
+    - «La semana empieza en» (Lunes, Sábado o Domingo) está en Ajustes › General y se aplica en vivo al
+      mes, la semana, los minicalendarios, Inicio y la ficha.
+    - Sin hacer: arrastrar una barra o estirar su borde.
   - «Crear reunión desde este evento» queda oculto hasta la fase 3, porque no hay unión con Reuniones.
   - Diferencias con el mockup:
     - Notas de una línea, porque `TextField` no tiene varias líneas.

@@ -56,6 +56,8 @@ pub struct SheetInput {
     pub has_meeting: bool,
     /// Meetings can be created from the calendar (phase 3): until then the action is not shown.
     pub offer_meeting: bool,
+    /// First day of the week (0 Monday, 5 Saturday, 6 Sunday), for the month and the weekday chips.
+    pub week_start: u32,
 }
 
 /// What the sheet asks of the calendar screen.
@@ -1268,7 +1270,8 @@ impl EventSheet {
         match r.freq {
             Freq::Weekly => {
                 const LETTERS: [&str; 7] = ["L", "M", "X", "J", "V", "S", "D"];
-                let chips = div().flex().gap(px(5.)).children((0..7u32).map(|wd| {
+                let first = self.input.week_start % 7;
+                let chips = div().flex().gap(px(5.)).children((0..7u32).map(move |i| (i + first) % 7).map(|wd| {
                     let on = r.weekdays.contains(&wd);
                     let hover = t.border_strong;
                     div()
@@ -1663,6 +1666,7 @@ impl EventSheet {
         };
         let kind = pop.kind;
         let cal = MiniCalendar::new("fs-mini", y as i32, m)
+            .week_start(self.input.week_start)
             .selected(in_month(selected))
             .today(in_month(today))
             .on_prev(cx.listener(|this, _: &ClickEvent, _, cx| this.shift_view(-1, cx)))

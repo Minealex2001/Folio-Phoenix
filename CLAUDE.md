@@ -298,9 +298,19 @@ Sin verificar o verde:
   Tareas (agrupar por página es solo lectura, sin reordenar ni añadir), título de tablero fijo, recurrencia
   personalizada como RRULE en crudo, recurrencia/inicio/recordatorio y reordenar o borrar subtareas sin
   probar en la app.
-- **Calendario:** revisión y fase 1 en `cloud/calendario` (2026-12-11, ver el plan); mockup de la fase 2
-  (secciones 7–10) pendiente del visto bueno del dueño. Antes: borrar/editar/completar desde la tarjeta sin probar, vista bloqueada con candado simple,
-  arrastrar un evento recurrente mueve la serie, las tareas simples no se arrastran.
+- **Calendario:** fases 1 y 2 en `cloud/calendario` (PR #19, ver el plan).
+  - Ficha de evento: `cal_sheet.rs` y `cal_edit.rs`.
+  - Series: `folio-core::calendar::repeat` y `series`.
+  - Calendarios propios: `cal_own.rs`.
+  - Avisos de eventos: `cal_alarms.rs`.
+  - Varios días e inicio de semana.
+  - Cuentas Google/Microsoft/CalDAV: investigación en `docs/INVESTIGACION_CALENDARIOS_CUENTAS.md`, con
+    decisiones del dueño pendientes.
+  - Pendientes:
+    - Arrastrar una vez de una serie mueve toda la serie.
+    - Las barras de varios días no se arrastran.
+    - La vista bloqueada (`set_locked`) no la activa nadie.
+    - «Notas diarias» espera decisión del dueño.
 - **Grafo:** estados de error, vacío y bloqueo.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes
