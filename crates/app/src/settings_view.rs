@@ -335,7 +335,18 @@ impl SettingsView {
                 .description("Repasa el aspecto, las copias, el segundo plano y los extras, como el primer día.")
                 .control(Button::new("set-replay", "Ver").outline().sm().on_click(move |_, w, cx| replay((), w, cx))),
         ));
-        div().flex().flex_col().gap(t.space_6).child(bg).child(welcome).into_any_element()
+        let week = Segmented::new(
+            "set-week-start",
+            crate::prefs::WEEK_STARTS.iter().map(|(_, label)| ((*label).into(), None)).collect(),
+            crate::prefs::WEEK_STARTS.iter().position(|(w, _)| *w == s.week_start).unwrap_or(0),
+        )
+        .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+            this.change(|s| s.week_start = crate::prefs::WEEK_STARTS[i.min(2)].0, cx)
+        }));
+        let calendar = SettingsSection::new("Calendario").child(SettingsGroup::new().row(
+            SettingsRow::new("La semana empieza en").description("Vale para el mes, la semana y los minicalendarios.").control(week),
+        ));
+        div().flex().flex_col().gap(t.space_6).child(bg).child(calendar).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {

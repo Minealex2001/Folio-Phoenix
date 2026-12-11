@@ -89,7 +89,12 @@ pub struct Settings {
     pub tray_notice_shown: bool,
     /// First use of this installation (`onboarding` in the file): None until it starts.
     pub first_run: Option<FirstRunMark>,
+    /// Weekday the week starts on in the calendar views: 0 Monday (default), 5 Saturday, 6 Sunday.
+    pub week_start: u32,
 }
+
+/// The week starts the user can pick, as weekday numbers (Monday = 0).
+pub const WEEK_STARTS: [(u32, &str); 3] = [(0, "Lunes"), (5, "Sábado"), (6, "Domingo")];
 
 /// Where the first use of this installation got to (see `first_run.rs`). Never holds a password.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -146,6 +151,7 @@ impl Default for Settings {
             minimize_to_tray: false,
             tray_notice_shown: false,
             first_run: None,
+            week_start: 0,
         }
     }
 }
@@ -168,6 +174,7 @@ impl Settings {
             "closeToTray": self.close_to_tray,
             "minimizeToTray": self.minimize_to_tray,
             "trayNoticeShown": self.tray_notice_shown,
+            "weekStart": self.week_start,
             "onboarding": self.first_run.as_ref().map(FirstRunMark::to_json),
         })
     }
@@ -198,6 +205,9 @@ impl Settings {
             if let Some(b) = v.get(key).and_then(Value::as_bool) {
                 *field = b;
             }
+        }
+        if let Some(n) = v.get("weekStart").and_then(Value::as_u64).map(|n| n as u32).filter(|n| WEEK_STARTS.iter().any(|(w, _)| w == n)) {
+            s.week_start = n;
         }
         s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
         s
@@ -316,6 +326,17 @@ mod tests {
         let l = Settings::from_json(&v);
         assert_eq!(l.auto_lock_minutes, Some(60));
         assert!(!l.remote_images);
+    }
+
+    #[test]
+    fn week_start_defaults_to_monday_and_ignores_junk() {
+        assert_eq!(Settings::default().week_start, 0);
+        for w in [0, 5, 6] {
+            let s = Settings { week_start: w, ..Settings::default() };
+            assert_eq!(Settings::from_json(&s.to_json()).week_start, w);
+        }
+        assert_eq!(Settings::from_json(&json!({"weekStart": 3})).week_start, 0);
+        assert_eq!(Settings::from_json(&json!({})).week_start, 0);
     }
 
     #[test]
