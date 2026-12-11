@@ -211,6 +211,9 @@ del evento externo y su proveedor.
   intenta actualizar esa misma ventana, falla. Diferir con `cx.defer` (ver `meeting_popup.rs`).
 - **Ventanas sin marco:** no pintar esquinas redondeadas propias con fondo opaco (salen blancas); llenar la
   ventana y pedir el redondeo a Windows (`round_corners` en `meeting_popup.rs`).
+- **Sin texto en macOS:** `gpui_platform` necesita la función `font-kit` en macOS (está en
+  `crates/app/Cargo.toml`); sin ella usa `NoopTextSystem` y la ventana sale sin ningún texto. La prueba de
+  humo de macOS en CI falla si vuelve a pasar.
 - `WindowKind::PopUp` es siempre encima y no se puede cambiar en caliente. No hay atajos globales.
 
 ## Dónde está cada cosa (`crates/app/src`)

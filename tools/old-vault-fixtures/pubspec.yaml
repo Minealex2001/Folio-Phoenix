@@ -1,0 +1,9 @@
+name: folio
+publish_to: none
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+dependencies:
+  cryptography: 2.9.0
+  path: 1.9.1
+  flutter:
+    path: ./flutter_stub

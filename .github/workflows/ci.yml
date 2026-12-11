@@ -80,6 +80,10 @@ jobs:
           ls -la "$D" || true
           kill -0 $PID
           kill $PID
+          # Without gpui's `font-kit` feature the window shows no text at all (NoopTextSystem).
+          if grep -q "without the \`font-kit\` feature\| 0 font families" "$RUNNER_TEMP/smoke.log"; then
+            echo "::error::GPUI has no text system on macOS: no text would be drawn"; exit 1
+          fi
       # Unsigned, debug, without the meeting worker: for trying it on a Mac, and for a release job to reuse.
       - uses: actions/upload-artifact@v7
         with:

@@ -27,6 +27,13 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.poly1305]
 opt-level = 3
+# AES-GCM of old Flutter notebooks (vault.bin can be tens of MB).
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.ghash]
+opt-level = 3
+[profile.dev.package.polyval]
+opt-level = 3
 
 [profile.release]
 lto = "thin"
