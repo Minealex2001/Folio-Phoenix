@@ -24,7 +24,6 @@ pub fn app_name() -> &'static str {
 }
 
 /// Title of the main window (see [`WINDOW_TITLE`]; a Nightly says «Folio Nightly»).
-#[allow(dead_code)] // until main.rs uses it instead of WINDOW_TITLE
 pub fn window_title() -> &'static str {
     if folio_update::identity().edition == folio_update::Edition::Nightly { folio_update::identity().display_name } else { WINDOW_TITLE }
 }

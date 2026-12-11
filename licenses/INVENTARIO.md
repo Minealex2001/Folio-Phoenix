@@ -10,9 +10,9 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 392 | 423 | 552 |
+| folio | 398 | 428 | 558 |
 | folio-meeting-worker | 64 | 63 | 62 |
-| total (sin repetir) | | | 620 crates |
+| total (sin repetir) | | | 625 crates |
 
 ## Licencias elegidas (crates)
 
@@ -23,14 +23,14 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | Apache-2.0 | 35 |
 | Apache-2.0 AND MIT | 1 |
 | BSD-2-Clause | 1 |
-| BSD-3-Clause | 12 |
+| BSD-3-Clause | 14 |
 | BSD-3-Clause OR MIT | 1 |
 | CC0-1.0 | 1 |
 | CDLA-Permissive-2.0 | 1 |
 | ISC | 3 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 520 |
+| MIT | 523 |
 | MIT OR Apache-2.0 | 17 |
 | MPL-2.0 | 1 |
 | Unicode-3.0 | 24 |
@@ -158,6 +158,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ctor | 1.0.14 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
 | ctr | 0.10.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/block-modes |
 | ctutils | 0.4.9 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/utils |
+| curve25519-dalek | 5.1.0 | BSD-3-Clause | todos | folio | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek |
+| curve25519-dalek-derive | 0.1.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/dalek-cryptography/curve25519-dalek |
 | dasp_sample | 0.11.0 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/rustaudio/sample.git |
 | data-url | 0.3.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/rust-url |
 | deranged | 0.5.9 | MIT OR Apache-2.0 | todos | folio | https://github.com/jhpratt/deranged |
@@ -175,6 +177,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | dpi | 0.1.2 | Apache-2.0 AND MIT | linux, macos | folio | https://github.com/rust-windowing/winit |
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | windows | folio | https://gitlab.com/kornelski/dunce |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/dyn-clone |
+| ed25519 | 3.0.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/signatures |
+| ed25519-dalek | 3.0.0 | BSD-3-Clause | todos | folio | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek |
 | either | 1.19.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rayon-rs/either |
 | encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | todos | folio | https://github.com/hsivonen/encoding_rs |
 | endi | 1.1.1 | MIT | linux | folio | https://github.com/zeenix/endi |
@@ -471,7 +475,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/bluss/scopeguard |
 | seahash | 4.1.0 | MIT | todos | folio | https://gitlab.redox-os.org/redox-os/seahash |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | linux | folio | https://github.com/Voultapher/self_cell |
-| semver | 1.0.28 | MIT OR Apache-2.0 | macos | folio | https://github.com/dtolnay/semver |
+| semver | 1.0.28 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/semver |
 | serde | 1.0.230 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/serde-rs/serde |
 | serde_bytes | 0.11.19 | MIT OR Apache-2.0 | linux | folio | https://github.com/serde-rs/bytes |
 | serde_core | 1.0.230 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/serde-rs/serde |
@@ -485,6 +489,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | sherpa-onnx | 2.0.4 | Apache-2.0 | todos | folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
 | sherpa-onnx-sys | 2.0.4 | Apache-2.0 | todos | folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
 | signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 | linux | folio | https://github.com/vorner/signal-hook |
+| signature | 3.0.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/traits |
 | simd-adler32 | 0.3.10 | MIT | todos | folio | https://github.com/mcountryman/simd-adler32 |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/rusticstuff/simdutf8 |
 | simplecss | 0.2.2 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/simplecss |

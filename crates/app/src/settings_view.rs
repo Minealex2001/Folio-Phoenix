@@ -48,6 +48,8 @@ pub enum SettingsEvent {
     Autostart(bool),
     /// Something of «Copias de seguridad» (see `backups.rs`).
     Backup(crate::backups::BackupAction),
+    /// Something of «Actualizaciones» (see `updates.rs`).
+    Update(crate::updates::UpdateAction),
     /// «Volver a ver la bienvenida»: the three settings screens of the first use.
     ReplayWelcome,
     /// Ajustes is gone.
@@ -61,18 +63,20 @@ enum Cat {
     Editor,
     Security,
     Backups,
+    Updates,
     Quill,
     Meetings,
     Shortcuts,
     About,
 }
 
-const CATS: [(Cat, IconName, &str, &str); 9] = [
+const CATS: [(Cat, IconName, &str, &str); 10] = [
     (Cat::General, IconName::SlidersHorizontal, "General", crate::wording::general_search_words()),
     (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
     (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
     (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
     (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
+    (Cat::Updates, IconName::RefreshCw, "Actualizaciones", "actualizar versión canal nightly beta estable novedades"),
     (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
     (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
     (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
@@ -115,6 +119,8 @@ pub struct SettingsView {
     pub(crate) bk_shown_every: u32,
     /// «Acerca de» and «Licencias de terceros» (see `about_view.rs`).
     pub(crate) about: crate::about_view::AboutState,
+    /// «Actualizaciones»: what the app says (see `update_ui.rs`).
+    pub(crate) upd: Option<crate::updates::UpdatePane>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -161,6 +167,7 @@ impl SettingsView {
             bk_err: None,
             bk_shown_every: 0,
             about: crate::about_view::AboutState::new(cx),
+            upd: None,
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -190,6 +197,11 @@ impl SettingsView {
     /// Show «Copias de seguridad» (from the status bar after a failed backup).
     pub fn open_backups(&mut self, cx: &mut Context<Self>) {
         self.select(Cat::Backups, cx);
+    }
+
+    /// Show «Actualizaciones» (from the status bar).
+    pub(crate) fn open_updates(&mut self, cx: &mut Context<Self>) {
+        self.select(Cat::Updates, cx);
     }
 
     fn select(&mut self, c: Cat, cx: &mut Context<Self>) {
@@ -458,6 +470,7 @@ impl SettingsView {
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
+            Cat::Updates => self.updates_pane(t, cx),
             Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
             other => {
                 let (_, icon, label, _) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
@@ -614,5 +627,7 @@ mod tests {
         let hits = filter_categories("MOVIMIENTO");
         assert_eq!(CATS[hits[0]].0, Cat::Appearance);
         assert!(filter_categories("zzz").is_empty());
+        let hits = filter_categories("nightly");
+        assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::Updates]);
     }
 }

@@ -246,7 +246,8 @@ pub fn request_quit(cx: &mut App) {
     .detach();
 }
 
-fn quit_now(cx: &mut App) {
+/// Quit at once (no question, never to the tray): also when an update takes over.
+pub(crate) fn quit_now(cx: &mut App) {
     if cx.has_global::<Shell>() {
         cx.global_mut::<Shell>().quitting = true;
     }

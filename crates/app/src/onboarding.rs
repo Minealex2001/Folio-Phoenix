@@ -1145,7 +1145,7 @@ impl Render for Onboarding {
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .child(div().flex().items_center().h(px(56.)).px(t.space_6).child(BrandRow::new(crate::theme::APP_NAME)))
+                .child(div().flex().items_center().h(px(56.)).px(t.space_6).child(BrandRow::new(crate::theme::app_name())))
                 .child(
                     div()
                         .id("onb-stage")
@@ -1208,7 +1208,7 @@ impl Render for Onboarding {
                 .bg(t.bg_chrome)
                 .border_r_1()
                 .border_color(t.border_subtle)
-                .child(BrandRow::new(crate::theme::APP_NAME))
+                .child(BrandRow::new(crate::theme::app_name()))
                 .child(div().text_size(t.text_caption).text_color(t.text_faint).child(caption))
                 .child(stepper)
                 .child(div().flex_1())

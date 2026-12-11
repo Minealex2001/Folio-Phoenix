@@ -226,6 +226,8 @@ pub struct FolioApp {
     pub(crate) bk: crate::backups::BackupState,
     /// The import/export dialog (`impex_glue.rs`).
     pub(crate) impex: crate::impex_glue::Impex,
+    /// Updates: the updater, checks, downloads, applying (`updates.rs`).
+    pub(crate) upd: crate::updates::UpdateGlue,
     pub(crate) save_state: SaveState,
     pub(crate) perf: Rc<RefCell<Perf>>,
     /// Stress mode: nothing is stored.
@@ -360,6 +362,7 @@ impl FolioApp {
         let screens = Screens::new(cx);
         crate::meeting_prefs::init(settings_dir.clone(), cx);
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
+        let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());
         let mut this = Self {
             screens,
             meet,
@@ -410,6 +413,7 @@ impl FolioApp {
             sec: crate::lock_app::Security::new(),
             bk: Default::default(),
             impex: Default::default(),
+            upd,
             save_state: SaveState::Saved,
             perf,
             in_memory: false,
@@ -426,6 +430,7 @@ impl FolioApp {
             Source::Stress(n) => this.start_stress(n, cx),
             _ => this.start_notebook(startup, cx),
         }
+        this.update_started(cx);
         this._status_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
@@ -446,6 +451,7 @@ impl FolioApp {
         self.links_tick(cx);
         self.graph_panel_tick(cx);
         self.backup_tick(cx);
+        self.update_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }

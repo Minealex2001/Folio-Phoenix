@@ -98,8 +98,9 @@ impl ReleaseIndex {
             if a.size == 0 {
                 return Err(UpdateError::BadIndex(format!("tamaño de {platform}")));
             }
-            // Unit tests serve files from 127.0.0.1 over plain HTTP; the app only ever accepts HTTPS.
-            let test_loopback = cfg!(test) && a.url.starts_with("http://127.0.0.1:");
+            // Tests (and the debug-only test hook of the app) serve files from 127.0.0.1 over plain HTTP; a release
+            // build only ever accepts HTTPS. Debug builds never update themselves (`UpdateError::DevBuild`).
+            let test_loopback = (cfg!(test) || cfg!(debug_assertions)) && a.url.starts_with("http://127.0.0.1:");
             if !a.url.starts_with("https://") && !test_loopback {
                 return Err(UpdateError::ForbiddenUrl(a.url.clone()));
             }

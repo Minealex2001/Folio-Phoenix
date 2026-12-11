@@ -373,6 +373,7 @@ impl FolioApp {
             SettingsEvent::Dialog(kind) => this.open_dialog(*kind, cx),
             SettingsEvent::PanelOpen(open) => this.set_panel(*open, cx),
             SettingsEvent::Backup(a) => this.backup_action(a.clone(), cx),
+            SettingsEvent::Update(a) => this.update_action(a.clone(), cx),
             SettingsEvent::ReplayWelcome => {
                 this.sec.settings = None;
                 this.sec.settings_sub = None;
@@ -386,6 +387,7 @@ impl FolioApp {
         }));
         self.sec.settings = Some(view);
         self.push_backup_pane(cx);
+        self.push_update_pane(cx);
         cx.notify();
     }
 
