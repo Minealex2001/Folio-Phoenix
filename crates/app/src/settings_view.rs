@@ -68,7 +68,7 @@ enum Cat {
 }
 
 const CATS: [(Cat, IconName, &str, &str); 9] = [
-    (Cat::General, IconName::SlidersHorizontal, "General", "bandeja segundo plano cerrar minimizar iniciar windows arranque"),
+    (Cat::General, IconName::SlidersHorizontal, "General", crate::wording::general_search_words()),
     (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
     (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
     (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
@@ -274,7 +274,7 @@ impl SettingsView {
         SettingsSection::new("Apariencia")
             .child(
                 SettingsGroup::new()
-                    .row(SettingsRow::new("Tema").description(if cfg!(windows) { "Sistema sigue el modo claro u oscuro de Windows." } else { "Sistema sigue el modo claro u oscuro del sistema." }).control(theme))
+                    .row(SettingsRow::new("Tema").description(crate::wording::theme_setting_note()).control(theme))
                     .row(SettingsRow::new("Color de acento").description("Resalta la selección, los enlaces y los botones principales.").control(swatches))
                     .row(SettingsRow::new("Fuente de los títulos").description("Con serifa se parece a un libro; sin ella, a una app.").control(font))
                     .row(
@@ -303,17 +303,17 @@ impl SettingsView {
                     .text_size(t.text_sm)
                     .text_color(t.text_muted)
                     .pb(t.space_2)
-                    .child("Folio puede seguir disponible con la ventana cerrada: el icono de la bandeja abre la búsqueda, empieza una reunión o la detiene."),
+                    .child(crate::wording::tray_intro()),
             )
             .child(
                 SettingsGroup::new()
                     .row(
-                        SettingsRow::new("Seguir en la bandeja al cerrar la ventana")
-                            .description("Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja.")
+                        SettingsRow::new(crate::wording::tray_close_title())
+                            .description(crate::wording::tray_close_detail())
                             .control(close),
                     )
-                    .row(SettingsRow::new("Minimizar a la bandeja").description("Al minimizar, la ventana se oculta y Folio queda en la bandeja.").control(min))
-                    .row(SettingsRow::new(if cfg!(windows) { "Abrir Folio al iniciar Windows" } else { "Abrir Folio al iniciar sesión" }).description("Arranca en la bandeja, sin ventana.").control(auto)),
+                    .row(SettingsRow::new(crate::wording::minimize_title()).description(crate::wording::minimize_detail()).control(min))
+                    .row(SettingsRow::new(crate::wording::autostart_title()).description(crate::wording::autostart_detail()).control(auto)),
             );
         let replay = Self::bind(cx, |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::ReplayWelcome));
         let welcome = SettingsSection::new("Bienvenida").child(SettingsGroup::new().row(
@@ -411,7 +411,7 @@ impl SettingsView {
                                 .below(div().w_full().pt(t.space_2).child(slider)),
                         )
                         .row(SettingsRow::new("Bloquear al minimizar").description("Pide la contraseña al volver a la ventana.").control(min_sw))
-                        .row(SettingsRow::new("Bloquear ahora").description(format!("Atajo {}+L", crate::keys::CMD)).control(lock_now)),
+                        .row(SettingsRow::new("Bloquear ahora").description(format!("Atajo {}", crate::wording::shortcut("Mod+L"))).control(lock_now)),
                 ),
             );
             let rec = match nb.recovery_ms {

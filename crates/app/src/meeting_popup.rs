@@ -291,6 +291,15 @@ fn round_corners(window: &Window) {
     }
 }
 
+/// Nothing to ask elsewhere: the system already draws the window as a card.
+/// - macOS: gpui opens every window with `NSWindowStyleMask::Titled` (with `FullSizeContentView`, since
+///   the title bar `appears_transparent`), and AppKit rounds the corners of titled windows and gives them
+///   their edge and shadow itself (gpui_platform_macos 0.3.0, `MacWindow::open`).
+/// - Linux: the frame belongs to the window manager or compositor. Under X11 gpui asks for server-side
+///   decorations (`_MOTIF_WM_HINTS`), so the window manager draws its frame, corners and shadow as for any
+///   other window; under Wayland, with server-side decorations (KDE, wlroots) the compositor does it, and
+///   where there are none (GNOME) the window is a plain rectangle like every undecorated one there.
+///   There is no portable request for rounded corners on either.
 #[cfg(not(windows))]
 fn round_corners(_: &Window) {}
 

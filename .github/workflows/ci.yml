@@ -31,7 +31,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   # Unit tests of the system pieces whose logic needs no desktop (entry files, socket, paths, URLs, time).
-  APP_UNIT_TESTS: "autostart:: instance:: shell:: paths:: tray:: clock::"
+  APP_UNIT_TESTS: "autostart:: instance:: shell:: paths:: tray:: clock:: wording:: file_assoc::"
 
 jobs:
   windows:
@@ -69,21 +69,10 @@ jobs:
         run: |
           PROFILE=debug WORKER=0 tools/macos/bundle.sh
           ditto -c -k --keepParent target/debug/Folio.app "$RUNNER_TEMP/Folio-macos-debug.zip"
-      # Starts the bundled app with an empty data folder and checks it is still running 20 s later.
+      # The bundled app: starts and keeps running, a second launch finds it, a backup on the command line
+      # reaches its restore flow, the LaunchAgent is written, valid and removed (tools/ci/smoke.sh).
       - name: Smoke test
-        run: |
-          D="$RUNNER_TEMP/folio-smoke"
-          FOLIO_DEBUG_FONTS=1 FOLIO_AUTO_NOTEBOOK=1 target/debug/Folio.app/Contents/MacOS/folio --data-dir "$D" > "$RUNNER_TEMP/smoke.log" 2>&1 &
-          PID=$!
-          sleep 20
-          cat "$RUNNER_TEMP/smoke.log"
-          ls -la "$D" || true
-          kill -0 $PID
-          kill $PID
-          # Without gpui's `font-kit` feature the window shows no text at all (NoopTextSystem).
-          if grep -q "without the \`font-kit\` feature\| 0 font families" "$RUNNER_TEMP/smoke.log"; then
-            echo "::error::GPUI has no text system on macOS: no text would be drawn"; exit 1
-          fi
+        run: tools/ci/smoke.sh target/debug/Folio.app/Contents/MacOS/folio
       # Unsigned, debug, without the meeting worker: for trying it on a Mac, and for a release job to reuse.
       - uses: actions/upload-artifact@v7
         with:
@@ -103,7 +92,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev \
             libasound2-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
-            libvulkan-dev libdbus-1-dev xvfb mesa-vulkan-drivers
+            libvulkan-dev libdbus-1-dev xvfb mesa-vulkan-drivers x11-utils desktop-file-utils shared-mime-info
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build (app and every test target)
@@ -114,16 +103,13 @@ jobs:
         run: |
           cargo test -p folio-core -p folio-store
           cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS
-      # Starts Folio on a virtual X display (software Vulkan) and checks it is still running 20 s later.
+      # On a virtual X display (software Vulkan): as on macOS, plus --background really withdraws the window
+      # and a second launch maps it again (tools/ci/smoke.sh).
       - name: Smoke test
         run: |
-          D="$RUNNER_TEMP/folio-smoke"
-          FOLIO_DEBUG_FONTS=1 FOLIO_AUTO_NOTEBOOK=1 xvfb-run -a target/debug/folio --data-dir "$D" > "$RUNNER_TEMP/smoke.log" 2>&1 &
-          sleep 20
-          cat "$RUNNER_TEMP/smoke.log"
-          ls -la "$D" || true
-          pgrep -x folio
-          pkill -x folio
+          Xvfb :99 -screen 0 1600x1000x24 &
+          sleep 2
+          DISPLAY=:99 tools/ci/smoke.sh target/debug/folio
       - uses: actions/upload-artifact@v7
         with:
           name: Folio-linux-x86_64-debug
@@ -140,6 +126,11 @@ jobs:
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --no-default-features --features metal --target-dir target/worker
       - name: It answers --status
         run: target/worker/release/folio-meeting-worker --status
+      # «Automático» picks the large model only when the worker lists a GPU (Metal).
+      - name: It lists the Apple GPU
+        run: |
+          target/worker/release/folio-meeting-worker --gpus | tee "$RUNNER_TEMP/gpus.txt"
+          test -s "$RUNNER_TEMP/gpus.txt"
 
   worker-linux:
     if: github.event_name == 'workflow_dispatch' && inputs.worker

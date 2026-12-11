@@ -62,7 +62,7 @@ fn edit_click(cx: &Context<SettingsView>, f: impl Fn(&mut meeting_prefs::Meeting
 /// One row per device, the chosen one ticked; the first row is the system default (stored as "").
 fn device_list(t: &folio_ui::Tokens, id: &'static str, cur: &str, list: &[String], installed: bool, cx: &Context<SettingsView>, set: fn(&mut meeting_prefs::MeetingPrefs, String)) -> AnyElement {
     if list.is_empty() {
-        let text = if installed { "Windows no encuentra ninguno" } else { "Sin motor de audio" };
+        let text = if installed { crate::wording::no_devices() } else { "Sin motor de audio".into() };
         return div().text_size(t.text_sm).text_color(t.text_faint).child(text).into_any_element();
     }
     let chosen = if list.iter().any(|d| d == cur) { cur.to_string() } else { String::new() };
@@ -251,7 +251,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
                 .row(
                     SettingsRow::new("Añadir un marcador")
                         .description("Funciona mientras Folio está en primer plano. Los atajos de todo el sistema no están disponibles todavía: GPUI no ofrece atajos globales.")
-                        .control(div().flex().gap(t.space_1).child(Kbd::new(crate::keys::CMD)).child(Kbd::new("Mayús")).child(Kbd::new("B"))),
+                        .control(div().flex().gap(t.space_1).children(crate::wording::key_caps("Mod+Mayús+B").into_iter().map(Kbd::new))),
                 ),
         ),
     );

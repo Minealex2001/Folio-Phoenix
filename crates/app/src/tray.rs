@@ -462,9 +462,19 @@ mod win {
 #[cfg(windows)]
 pub use win::{create, notify, remove, set_state};
 
-/// The main window, by system: on Windows through its handle (`hwnd`); elsewhere with gpui (`hwnd` is 0):
-/// on macOS hiding is the app's «Hide» (Dock or menu-bar item bring it back), on Linux there is no way to
-/// hide a window through gpui, so it is minimised.
+/// The main window, by system. `native` is what `shell::native_of` read from the window: the `HWND` on
+/// Windows, the X11 window id on Linux under X11, the `NSView` on macOS, 0 under Wayland.
+///
+/// - Windows: `ShowWindow(SW_HIDE)` / `SW_RESTORE` on the handle.
+/// - macOS: `-[NSWindow orderOut:]` takes the window off screen (and out of the Window menu and the
+///   Dock's window list) without hiding the rest of Folio, so the floating meeting window stays;
+///   gpui's `activate_window` (`makeKeyAndOrderFront:`) brings it back. A miniaturised window is first
+///   brought out of the Dock (`deminiaturize:`), so «minimizar a la barra de menús» leaves no Dock tile.
+/// - Linux under X11: the window is withdrawn as ICCCM §4.1.4 says (unmap it, then a synthetic
+///   `UnmapNotify` to the root window), which takes it off the taskbar; mapping it again shows it.
+///   gpui maps every window it opens, so this is also what keeps `--background` without a window.
+/// - Linux under Wayland: xdg-shell has no request that hides a toplevel while keeping it (only
+///   destroying it), so the window is minimised instead.
 pub mod window {
     use gpui::{AnyWindowHandle, App};
 
@@ -472,72 +482,91 @@ pub mod window {
         static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
-    pub fn show(hwnd: isize, main: AnyWindowHandle, cx: &mut App) {
+    pub fn show(native: isize, main: AnyWindowHandle, cx: &mut App) {
         #[cfg(windows)]
         {
             let _ = (main, cx);
-            super::win::show_window(hwnd);
+            super::win::show_window(native);
         }
         #[cfg(not(windows))]
         {
-            let _ = hwnd;
             HIDDEN.with(|h| h.set(false));
+            #[cfg(target_os = "linux")]
+            if native != 0 {
+                x11::map(native as u32);
+            }
+            #[cfg(target_os = "macos")]
+            let _ = native;
             cx.activate(true);
             main.update(cx, |_, w, _| w.activate_window()).ok();
         }
     }
 
-    pub fn hide(hwnd: isize, main: AnyWindowHandle, cx: &mut App) {
+    pub fn hide(native: isize, main: AnyWindowHandle, cx: &mut App) {
         #[cfg(windows)]
         {
             let _ = (main, cx);
-            super::win::hide_window(hwnd);
+            super::win::hide_window(native);
         }
         #[cfg(not(windows))]
         {
-            let _ = hwnd;
             HIDDEN.with(|h| h.set(true));
-            if cfg!(target_os = "macos") {
-                cx.hide();
-            } else {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = cx;
+                if !mac::order_out(native) {
+                    main.update(cx, |_, w, _| w.minimize_window()).ok();
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                #[cfg(target_os = "linux")]
+                if native != 0 && x11::withdraw(native as u32) {
+                    return;
+                }
                 main.update(cx, |_, w, _| w.minimize_window()).ok();
             }
         }
     }
 
-    pub fn is_minimized(hwnd: isize) -> bool {
+    /// Whether the window is minimised (iconic): «minimizar a la bandeja» hides it then.
+    pub fn is_minimized(native: isize) -> bool {
         #[cfg(windows)]
-        return super::win::is_minimized(hwnd);
-        // ponytail: gpui does not report minimised elsewhere, so «minimise to tray» acts only on Windows.
-        #[cfg(not(windows))]
+        return super::win::is_minimized(native);
+        #[cfg(target_os = "macos")]
+        return mac::is_miniaturized(native);
+        #[cfg(target_os = "linux")]
+        return native != 0 && x11::is_iconic(native as u32);
+        // Wayland (native 0) and other systems cannot tell: minimised stays minimised.
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
-            let _ = hwnd;
+            let _ = native;
             false
         }
     }
 
-    pub fn is_visible(hwnd: isize) -> bool {
+    pub fn is_visible(native: isize) -> bool {
         #[cfg(windows)]
-        return super::win::is_visible(hwnd);
+        return super::win::is_visible(native);
         #[cfg(not(windows))]
         {
-            let _ = hwnd;
+            let _ = native;
             !HIDDEN.with(|h| h.get())
         }
     }
 
     /// A yes/no question («Sí» is `true`): a Windows message box (the window may be hidden); elsewhere
     /// the system dialog of the main window, shown first.
-    pub fn ask(text: String, hwnd: isize, main: AnyWindowHandle, cx: &mut App) -> futures::channel::oneshot::Receiver<bool> {
+    pub fn ask(text: String, native: isize, main: AnyWindowHandle, cx: &mut App) -> futures::channel::oneshot::Receiver<bool> {
         #[cfg(windows)]
         {
-            let _ = (hwnd, main, cx);
+            let _ = (native, main, cx);
             super::win::ask(text)
         }
         #[cfg(not(windows))]
         {
             let (tx, rx) = futures::channel::oneshot::channel();
-            show(hwnd, main, cx);
+            show(native, main, cx);
             let answer = main.update(cx, |_, w, cx| w.prompt(gpui::PromptLevel::Warning, &text, None, &["Sí", "No"], cx)).ok();
             cx.spawn(async move |_| {
                 let yes = match answer {
@@ -548,6 +577,105 @@ pub mod window {
             })
             .detach();
             rx
+        }
+    }
+
+    /// AppKit calls on the main window's `NSWindow` (from its content `NSView`). Apple's reference:
+    /// NSWindow `orderOut(_:)`, `isMiniaturized`, `deminiaturize(_:)`; NSView `window`.
+    #[cfg(target_os = "macos")]
+    mod mac {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+
+        fn ns_window(view: isize) -> Option<*mut AnyObject> {
+            let view = view as *mut AnyObject;
+            if view.is_null() {
+                return None;
+            }
+            // SAFETY: `view` is the live content view gpui gave through raw-window-handle, used on the
+            // main thread; `-[NSView window]` returns its window (or nil).
+            let w: *mut AnyObject = unsafe { msg_send![view, window] };
+            (!w.is_null()).then_some(w)
+        }
+
+        pub fn order_out(view: isize) -> bool {
+            let Some(w) = ns_window(view) else { return false };
+            // SAFETY: a live NSWindow on the main thread; both messages take a nullable sender.
+            unsafe {
+                let mini: bool = msg_send![w, isMiniaturized];
+                if mini {
+                    let _: () = msg_send![w, deminiaturize: std::ptr::null_mut::<AnyObject>()];
+                }
+                let _: () = msg_send![w, orderOut: std::ptr::null_mut::<AnyObject>()];
+            }
+            true
+        }
+
+        pub fn is_miniaturized(view: isize) -> bool {
+            // SAFETY: as above.
+            ns_window(view).is_some_and(|w| unsafe { msg_send![w, isMiniaturized] })
+        }
+    }
+
+    /// A connection of Folio's own to the X server (window ids are server-wide, so gpui's window can be
+    /// withdrawn and mapped from it). Opened on first use, on the UI thread.
+    #[cfg(target_os = "linux")]
+    mod x11 {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{Atom, ConnectionExt as _, EventMask, UNMAP_NOTIFY_EVENT, UnmapNotifyEvent, Window};
+        use x11rb::rust_connection::RustConnection;
+
+        struct X {
+            conn: RustConnection,
+            root: Window,
+            wm_state: Atom,
+        }
+
+        thread_local! {
+            static X11: std::cell::OnceCell<Option<X>> = const { std::cell::OnceCell::new() };
+        }
+
+        fn with<R>(f: impl FnOnce(&X) -> Option<R>) -> Option<R> {
+            X11.with(|c| {
+                c.get_or_init(|| {
+                    let (conn, screen) = x11rb::connect(None).map_err(|e| eprintln!("[folio] X11 connection for the tray: {e}")).ok()?;
+                    let root = conn.setup().roots.get(screen)?.root;
+                    let wm_state = conn.intern_atom(false, b"WM_STATE").ok()?.reply().ok()?.atom;
+                    Some(X { conn, root, wm_state })
+                })
+                .as_ref()
+                .and_then(f)
+            })
+        }
+
+        /// ICCCM §4.1.4 «Changing Window State»: Normal → Withdrawn is an unmap followed by a synthetic
+        /// `UnmapNotify` on the root with SubstructureRedirect|SubstructureNotify.
+        pub fn withdraw(win: u32) -> bool {
+            with(|x| {
+                x.conn.unmap_window(win).ok()?;
+                let ev = UnmapNotifyEvent { response_type: UNMAP_NOTIFY_EVENT, sequence: 0, event: x.root, window: win, from_configure: false };
+                x.conn.send_event(false, x.root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev).ok()?;
+                x.conn.flush().ok()
+            })
+            .is_some()
+        }
+
+        /// Withdrawn → Normal: map it again (ICCCM §4.1.4).
+        pub fn map(win: u32) {
+            with(|x| {
+                x.conn.map_window(win).ok()?;
+                x.conn.flush().ok()
+            });
+        }
+
+        /// `WM_STATE` (set by the window manager, ICCCM §4.1.3.1) says IconicState (3).
+        pub fn is_iconic(win: u32) -> bool {
+            with(|x| {
+                let r = x.conn.get_property(false, win, x.wm_state, x.wm_state, 0, 2).ok()?.reply().ok()?;
+                let state = r.value32()?.next()?;
+                Some(state == 3)
+            })
+            .unwrap_or(false)
         }
     }
 }

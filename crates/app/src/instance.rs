@@ -3,9 +3,10 @@
 //! Different `--data-dir` values give different names, so they run side by side (tests rely on it;
 //! debug and release builds also use different default folders).
 //!
-//! The arguments of the second launch are not forwarded: it only brings the running Folio forward
-//! (or, with `--background`, does nothing at all). Opening another notebook from the command line
-//! while Folio runs is done from the running window.
+//! The arguments of the second launch are not forwarded, except a backup file to open (a double-click
+//! on a `.foliobackup` while Folio runs): it reaches the running Folio's restore queue
+//! (`file_assoc::queue_open`). Otherwise the second launch only brings the running Folio forward (or,
+//! with `--background`, does nothing at all).
 
 use std::path::Path;
 
@@ -73,7 +74,7 @@ pub fn claim(key: &str, show: bool, open: Option<&Path>) -> Claim {
 
 /// macOS and Linux: a Unix socket named after the key. A second launch that can connect writes `show`
 /// (or nothing with `--background`), or `open <path>` with [`claim`], and exits; the first one
-/// listens on a thread, keeps the path for [`take_open_requests`] and queues
+/// listens on a thread, queues the path for the restore flow ([`push_open_request`]) and queues
 /// [`crate::tray::Cmd::Show`]. A socket left by a crashed run refuses connections and is replaced.
 /// (A bundled Folio on macOS is also kept single by the system, which sends `reopen` instead.)
 #[cfg(unix)]
@@ -112,7 +113,7 @@ pub fn claim(key: &str, show: bool, open: Option<&Path>) -> Claim {
 
 /// One message from a second launch (see [`claim`]).
 #[cfg(unix)]
-fn handle(msg: &str) {
+pub(crate) fn handle(msg: &str) {
     if let Some(p) = msg.strip_prefix("open ") {
         push_open_request(std::path::PathBuf::from(p));
     } else if msg == "show" {
@@ -120,25 +121,20 @@ fn handle(msg: &str) {
     }
 }
 
-static OPEN_REQUESTS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-/// A file the system or a second launch asked this Folio to open (macOS's open-file event arrives
-/// through `shell::hooks`); the window is asked to show. Read them with [`take_open_requests`].
-#[cfg_attr(not(unix), allow(dead_code))]
-pub fn push_open_request(p: std::path::PathBuf) {
-    // A backup goes to the same queue the Windows path uses, which the app already drains.
-    if let Some(b) = p.to_str().and_then(crate::file_assoc::backup_arg) {
-        crate::file_assoc::queue_open(b);
-    }
-    OPEN_REQUESTS.lock().unwrap().push(p);
+/// A file the system or a second launch asked this Folio to open: macOS's open-file event (through
+/// `shell::hooks`) or the socket message above. A backup goes to the restore queue the app drains
+/// (`file_assoc::take_pending`, read by `backups.rs`), the same queue the command line and Windows'
+/// `WM_COPYDATA` use; anything else is ignored. The window is asked to show.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn push_open_request(p: std::path::PathBuf) -> bool {
+    let Some(b) = p.to_str().and_then(crate::file_assoc::backup_arg) else {
+        eprintln!("[folio] asked to open a file that is not a backup; ignored");
+        return false;
+    };
+    crate::file_assoc::queue_open(b);
     #[cfg(not(windows))]
     crate::tray::post(crate::tray::Cmd::Show);
-}
-
-/// The files asked to be opened since the last call, oldest first.
-#[allow(dead_code)]
-pub fn take_open_requests() -> Vec<std::path::PathBuf> {
-    std::mem::take(&mut *OPEN_REQUESTS.lock().unwrap())
+    true
 }
 
 /// The socket: in `$XDG_RUNTIME_DIR` (Linux, private to the user) or the user's temporary folder
@@ -150,6 +146,7 @@ pub fn socket_path(key: &str) -> std::path::PathBuf {
 }
 
 /// `dwData` of the WM_COPYDATA that carries a backup path (UTF-16, no terminator) to the running Folio.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const COPYDATA_OPEN_BACKUP: usize = 0xF011_0B4C;
 
 /// Find the running instance's tray window (it may still be starting) and ask it to show itself,
@@ -219,23 +216,54 @@ mod tests {
         assert!(tray_class(&dev).starts_with("Folio.Tray."));
     }
 
+    /// Waits for `want` to reach the restore queue (other tests may queue files too: only ours count).
+    #[cfg(unix)]
+    fn wait_queued(want: &Path) -> bool {
+        let t0 = std::time::Instant::now();
+        while t0.elapsed().as_secs() < 5 {
+            let got = crate::file_assoc::take_pending();
+            let hit = got.iter().any(|p| p == want);
+            for p in got.into_iter().filter(|p| p != want) {
+                crate::file_assoc::queue_open(p);
+            }
+            if hit {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+
     #[test]
     #[cfg(unix)]
-    fn a_second_launch_finds_the_first() {
+    fn a_second_launch_finds_the_first_and_hands_over_the_backup() {
         let key = key_for_text(&format!("/tmp/folio-instance-test-{}", std::process::id()));
         let first = claim(&key, true, None);
         assert!(matches!(first, Claim::First(_)));
         assert!(matches!(claim(&key, false, None), Claim::Second), "the socket answers while the first runs");
-        let file = Path::new("/tmp/copia de prueba.foliobackup");
-        assert!(matches!(claim(&key, true, Some(file)), Claim::Second));
-        let t0 = std::time::Instant::now();
-        let mut got = Vec::new();
-        while got.is_empty() && t0.elapsed().as_secs() < 5 {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            got = take_open_requests();
-        }
-        assert_eq!(got, [file.to_path_buf()], "the path reaches the running instance");
+        let file = std::env::temp_dir().join(format!("copia de prueba {}.foliobackup", std::process::id()));
+        assert!(matches!(claim(&key, true, Some(&file)), Claim::Second));
+        assert!(wait_queued(&file), "the path reaches the running instance's restore queue");
         let _ = std::fs::remove_file(socket_path(&key));
+    }
+
+    /// The paths a file manager hands over: macOS's `file://` URL and the socket message both end in
+    /// the restore queue; a file that is not a backup does not.
+    #[test]
+    #[cfg(unix)]
+    fn opened_files_reach_the_restore_queue() {
+        let p = std::env::temp_dir().join(format!("año {}.foliobackup", std::process::id()));
+        handle(&format!("open {}", p.display()));
+        assert!(wait_queued(&p), "socket message");
+        let url = format!("file://{}", p.display()).replace(' ', "%20").replace('ñ', "%C3%B1");
+        let from_url = crate::shell::file_url_path(&url).unwrap();
+        assert_eq!(from_url, p);
+        assert!(push_open_request(from_url));
+        assert!(wait_queued(&p), "Finder's open event");
+        let other = std::env::temp_dir().join("notas.zip");
+        assert!(!push_open_request(other.clone()));
+        handle(&format!("open {}", other.display()));
+        assert!(!wait_queued(&other));
     }
 
     #[test]

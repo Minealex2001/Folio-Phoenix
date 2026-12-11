@@ -182,7 +182,7 @@ pub fn problem_text(e: &EngineError) -> ProblemText {
         EngineError::MicPermission => ProblemText {
             title: "Micrófono",
             badge: "Sin permiso",
-            body: "Windows no deja que Folio use el micrófono. Nada se ha grabado.".into(),
+            body: crate::wording::mic_refused(),
             tone: Tone::Danger,
             icon: IconName::Mic,
         },
@@ -221,7 +221,7 @@ pub fn problem_text(e: &EngineError) -> ProblemText {
         EngineError::NoMic => ProblemText {
             title: "Micrófono",
             badge: "No hay ninguno",
-            body: "Windows no encuentra ningún micrófono. Conecta uno, o graba solo el audio del sistema.".into(),
+            body: crate::wording::no_mic(),
             tone: Tone::Danger,
             icon: IconName::Mic,
         },
