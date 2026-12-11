@@ -16,7 +16,8 @@ default = ["vulkan"]
 # Vendor-neutral GPU (NVIDIA, AMD, Intel). Build needs the Vulkan SDK; the user's PC only the driver's vulkan-1.dll.
 vulkan = ["whisper-rs/vulkan"]
 # Apple GPU (macOS): `--no-default-features --features metal`.
-metal = ["whisper-rs/metal"]
+# `raw-api` re-exports whisper-rs-sys: the GPU list reads ggml's device registry (no new crate).
+metal = ["whisper-rs/metal", "whisper-rs/raw-api"]
 
 [dependencies]
 folio-meeting = { path = "../meeting" }

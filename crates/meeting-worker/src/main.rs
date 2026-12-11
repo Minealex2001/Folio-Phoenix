@@ -77,8 +77,45 @@ fn gpus() -> Vec<Gpu> {
         logcap::install();
         whisper_rs::vulkan::list_devices().into_iter().map(|d| Gpu { name: d.name, vram_mb: (d.vram.total / 1_048_576) as u64 }).collect()
     }
-    #[cfg(not(feature = "vulkan"))]
+    // Metal (macOS): ggml registers one device per Apple GPU; its memory is Metal's
+    // `recommendedMaxWorkingSetSize` (ggml-metal-device.m, `ggml_metal_device_get_memory`), which on
+    // Apple silicon is the share of unified memory the GPU may use. Read through ggml's generic device
+    // registry (ggml-backend.h), so «automático» sees the GPU as on Windows and Linux.
+    #[cfg(all(feature = "metal", not(feature = "vulkan")))]
+    {
+        logcap::install();
+        ggml_gpus()
+    }
+    #[cfg(not(any(feature = "vulkan", feature = "metal")))]
     Vec::new()
+}
+
+/// Every GPU in ggml's device registry (dedicated or integrated), with its usable memory.
+#[cfg(all(feature = "metal", not(feature = "vulkan")))]
+fn ggml_gpus() -> Vec<Gpu> {
+    use whisper_rs::whisper_rs_sys as sys;
+    let mut out = Vec::new();
+    // SAFETY: ggml's registry is built once on first use and lives for the whole process; each index
+    // below `ggml_backend_dev_count()` names a device, whose name and description are C strings it owns.
+    unsafe {
+        for i in 0..sys::ggml_backend_dev_count() {
+            let dev = sys::ggml_backend_dev_get(i);
+            if dev.is_null() {
+                continue;
+            }
+            let ty = sys::ggml_backend_dev_type(dev);
+            if ty != sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU && ty != sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_IGPU {
+                continue;
+            }
+            let (mut free, mut total) = (0usize, 0usize);
+            sys::ggml_backend_dev_memory(dev, &mut free, &mut total);
+            let text = |p: *const std::os::raw::c_char| if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() };
+            let desc = text(sys::ggml_backend_dev_description(dev));
+            let name = if desc.trim().is_empty() { text(sys::ggml_backend_dev_name(dev)) } else { desc };
+            out.push(Gpu { name, vram_mb: (total / 1_048_576) as u64 });
+        }
+    }
+    out
 }
 
 fn threads() -> usize {

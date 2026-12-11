@@ -483,6 +483,8 @@ impl FolioApp {
                 for f in files {
                     crate::file_assoc::queue_open(f);
                 }
+                // The CI smoke tests look for this line (no path: logs may be shared).
+                eprintln!("[folio] restore flow opened for a backup file");
                 self.start_restore(first, cx);
             }
         }

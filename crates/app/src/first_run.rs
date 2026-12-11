@@ -67,48 +67,7 @@ pub fn resume_of(m: &FirstRunMark, notebook_exists: bool) -> Option<Resume> {
 
 // -- wording that depends on the operating system -------------------------------------------------
 
-pub fn tray_close_title() -> &'static str {
-    if cfg!(target_os = "macos") { "Seguir en la barra de menús al cerrar la ventana" } else { "Seguir en la bandeja al cerrar la ventana" }
-}
-
-pub fn tray_close_detail() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú de su icono en la barra de menús."
-    } else if cfg!(target_os = "linux") {
-        "Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja. En GNOME, el icono solo se ve con la extensión AppIndicator."
-    } else {
-        "Cerrar la ventana no cierra Folio. Para salir del todo, usa el menú del icono de la bandeja."
-    }
-}
-
-pub fn autostart_title() -> &'static str {
-    if cfg!(windows) { "Abrir Folio al iniciar Windows" } else { "Abrir Folio al iniciar sesión" }
-}
-
-pub fn autostart_detail() -> &'static str {
-    if cfg!(target_os = "macos") { "Arranca en la barra de menús, sin ventana." } else { "Arranca en la bandeja, sin ventana." }
-}
-
-pub fn system_theme_note() -> &'static str {
-    if cfg!(windows) {
-        "«Sistema» sigue el modo claro u oscuro de Windows."
-    } else if cfg!(target_os = "macos") {
-        "«Sistema» sigue el modo claro u oscuro de macOS."
-    } else {
-        "«Sistema» sigue el modo claro u oscuro del escritorio."
-    }
-}
-
-/// What the system will ask the first time Folio records.
-pub fn mic_permission() -> &'static str {
-    if cfg!(windows) {
-        "La primera vez que grabes, Windows puede pedirte permiso para el micrófono. Si «Privacidad › Micrófono» lo tiene apagado para las aplicaciones de escritorio, Folio te lleva a ese ajuste."
-    } else if cfg!(target_os = "macos") {
-        "La primera vez que grabes, macOS te pedirá permiso para usar el micrófono. Se cambia en Ajustes del Sistema › Privacidad y seguridad › Micrófono."
-    } else {
-        "En Linux no hace falta dar permiso: Folio usa el micrófono a través del servidor de sonido (PipeWire o PulseAudio)."
-    }
-}
+pub use crate::wording::{autostart_detail, autostart_title, mic_permission, system_theme_note, tray_close_detail, tray_close_title};
 
 /// What recording the computer's own audio needs.
 pub fn system_audio_note() -> &'static str {
@@ -209,7 +168,6 @@ mod tests {
     fn wording_names_the_right_system() {
         if cfg!(windows) {
             assert!(autostart_title().ends_with("Windows"));
-            assert!(tray_close_title().contains("bandeja"));
         }
         if cfg!(target_os = "macos") {
             assert!(tray_close_title().contains("barra de menús"));

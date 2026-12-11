@@ -32,7 +32,7 @@ fn starter(encrypted: bool) -> Vec<Block> {
     let mut done = blk("todo", "Crear mi libreta");
     done.checked = Some(true);
     v.push(done);
-    for t in ["Escribir la primera nota de verdad", "Probar Ctrl K para buscar"] {
+    for t in ["Escribir la primera nota de verdad", crate::wording::search_task()] {
         let mut b = blk("todo", t);
         b.checked = Some(false);
         v.push(b);
@@ -84,7 +84,7 @@ pub struct Item {
 }
 
 fn search_label() -> &'static str {
-    if cfg!(target_os = "macos") { "Buscar con ⌘ K" } else { "Buscar con Ctrl K" }
+    crate::wording::search_hint()
 }
 
 /// What the notebook says (read on the background executor).

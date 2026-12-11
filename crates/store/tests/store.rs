@@ -602,8 +602,14 @@ fn search_accents_case_trash_and_titles() {
     let hits = s.search("cafe", 50).unwrap();
     assert_eq!(hits[0].page_id, p1);
     assert_eq!(hits[0].block_id, None);
-    assert!(hits[0].snippet.contains('['));
-    assert!(hits.iter().any(|h| h.block_id.as_deref() == Some("t1") && h.snippet.contains("[CAFÉ]")));
+    assert!(hits[0].snippet.contains(folio_store::search::HIT_START));
+    assert!(hits.iter().any(|h| h.block_id.as_deref() == Some("t1") && h.snippet.contains("\u{E000}CAFÉ\u{E001}")));
+    // the markers come off for display, leaving the ranges of the matched words
+    let t1 = hits.iter().find(|h| h.block_id.as_deref() == Some("t1")).unwrap();
+    let (plain, ranges) = folio_store::search::split_hits(&t1.snippet);
+    assert!(!plain.contains(['\u{E000}', '\u{E001}']));
+    assert!(ranges.iter().any(|r| &plain[r.clone()] == "CAFÉ"));
+    assert_eq!(folio_store::search::split_hits("[link](x) \u{E000}hit\u{E001}"), ("[link](x) hit".to_string(), vec![10..13]));
 
     // edit is reflected
     s.update_block_text(&p2, "t3", "now about tea").unwrap();

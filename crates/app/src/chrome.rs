@@ -127,7 +127,7 @@ impl FolioApp {
                 let at = point(ev.position().x - px(24.), ev.position().y + px(16.));
                 this.open_menu(MenuKind::Notebooks, at, cx);
             })))
-            .header(SearchButton::new("search", "Buscar o crear…").hint("Ctrl K").on_click(cx.listener(
+            .header(SearchButton::new("search", "Buscar o crear…").hint(crate::wording::shortcut("Mod+K")).on_click(cx.listener(
                 |this, _, window, cx| this.open_search(window, cx),
             )))
             .header(nav)
