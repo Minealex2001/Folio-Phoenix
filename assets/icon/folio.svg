@@ -1,0 +1,11 @@
+<!-- PROVISIONAL: Folio has no real icon yet. This is the «leaf» glyph of the interface (lucide-static
+     v0.544.0, ISC; crates/ui/assets/icons/leaf.svg) in the moss accent on a dark rounded square.
+     The only source of the app icon: tools/folio-icons turns it into .ico, .icns and PNG at build time. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#1b1c19"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="none" stroke="#33342f" stroke-width="8"/>
+  <g transform="translate(208 208) scale(25.333)" fill="none" stroke="#a9c06a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+    <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+  </g>
+</svg>

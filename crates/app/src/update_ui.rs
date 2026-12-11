@@ -1,11 +1,11 @@
-//! What updates show: the «Actualizaciones» pane of Ajustes and the status-bar entry. The logic is
+//! What updates show: the «Actualizaciones» section of Ajustes › Acerca de and the status-bar entry. The logic is
 //! in `updates.rs`.
 
 use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::primitives::{Button, ProgressBar, Switch};
-use folio_ui::surfaces::{CalloutTone, EmptyState};
+use folio_ui::surfaces::CalloutTone;
 use folio_ui::Tokens;
 use folio_update::Channel;
 use gpui::prelude::*;
@@ -15,7 +15,7 @@ use crate::app::FolioApp;
 use crate::settings_view::{SettingsEvent, SettingsView};
 use crate::updates::{self, Stage, StatusKind, UpdateAction, UpdatePane};
 
-// ------------------------------------------------------------------ Ajustes › Actualizaciones
+// ------------------------------------------------------------------ Ajustes › Acerca de › Actualizaciones
 
 impl SettingsView {
     /// The app's current update state (also every 120 ms while downloading or applying).
@@ -29,10 +29,13 @@ impl SettingsView {
         move |_, w, cx| f((), w, cx)
     }
 
-    pub(crate) fn updates_pane(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    /// The «Actualizaciones» section, shown under «Acerca de Folio».
+    pub(crate) fn updates_section(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let Some(p) = self.upd.clone() else {
-            return EmptyState::new(IconName::RefreshCw, "Actualizaciones")
-                .description("No se encuentra la carpeta de datos de Folio, así que no hay dónde guardar las actualizaciones.")
+            return SettingsSection::new("Actualizaciones")
+                .child(SettingsGroup::new().row(
+                    SettingsRow::new("No disponibles").description("No se encuentra la carpeta de datos de Folio, así que no hay dónde guardar las actualizaciones."),
+                ))
                 .into_any_element();
         };
         let red = |s: String| div().pt(t.space_1).text_size(t.text_sm).text_color(t.danger).child(s);
@@ -111,10 +114,10 @@ impl SettingsView {
         if let Some(e) = &p.last_error {
             check_row = check_row.below(fade_in(red(format!("Último error: {e}")), replay_id("upd-error", e.len()), t));
         }
+        // The version itself is the «Versión» row of «Acerca de Folio», just above.
         col = col.child(
-            SettingsSection::new("Versión").child(
+            div().w_full().child(
                 SettingsGroup::new()
-                    .row(SettingsRow::new(p.title.clone()).description("La versión de Folio que estás usando."))
                     .row(channel_row)
                     .row(
                         SettingsRow::new("Buscar actualizaciones automáticamente")

@@ -11,6 +11,12 @@ install -m 755 "$BIN" "$HOME/.local/bin/folio"
 [ -f "$(dirname "$BIN")/folio-meeting-worker" ] && install -m 755 "$(dirname "$BIN")/folio-meeting-worker" "$HOME/.local/bin/"
 sed "s|^Exec=folio|Exec=$HOME/.local/bin/folio|" tools/linux/folio.desktop > "$DATA/applications/folio.desktop"
 cp tools/linux/folio-mime.xml "$DATA/mime/packages/folio.xml"
+# The icon (Icon=folio in the launcher), rendered from assets/icon/folio.svg when cargo is at hand.
+if command -v cargo >/dev/null && cargo run -q -p folio-icons -- target/icons; then
+    mkdir -p "$DATA/icons"
+    cp -R target/icons/hicolor "$DATA/icons/"
+    command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$DATA/icons/hicolor" || true
+fi
 command -v update-mime-database >/dev/null && update-mime-database "$DATA/mime"
 command -v update-desktop-database >/dev/null && update-desktop-database "$DATA/applications"
 echo "Folio installed in $HOME/.local/bin/folio"

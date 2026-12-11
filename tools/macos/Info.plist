@@ -8,6 +8,8 @@
     <string>@APP_NAME@</string>
     <key>CFBundleIdentifier</key>
     <string>@BUNDLE_ID@</string>
+    <key>CFBundleIconFile</key>
+    <string>folio</string>
     <key>CFBundleExecutable</key>
     <string>folio</string>
     <key>CFBundlePackageType</key>

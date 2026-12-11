@@ -2,8 +2,8 @@
 //! so double-clicking a backup opens Folio on the restore flow for it.
 //!
 //! - Windows: per user under `HKCU\Software\Classes` (no elevation): `<ext>` → ProgID →
-//!   `shell\open\command` = `"<exe>" "%1"`, type name «Copia de seguridad de Folio». No `DefaultIcon`:
-//!   the executable carries no icon resource yet. Done at startup when missing or broken (see
+//!   `shell\open\command` = `"<exe>" "%1"`, type name «Copia de seguridad de Folio», and `DefaultIcon` =
+//!   the executable's first icon (`crates/app/build.rs`). Done at startup when missing or broken (see
 //!   [`decide`]), then `SHChangeNotify` tells Explorer.
 //! - macOS: nothing to do at run time. The bundle's `Info.plist` must declare the type
 //!   (`CFBundleDocumentTypes` + an exported UTI for `foliobackup`); the OS then delivers the file as an
@@ -107,6 +107,8 @@ pub fn registry_values(ext: &str, prog_id: &str, exe: &Path) -> Vec<(String, Str
         (format!("{ext}\\OpenWithProgids"), prog_id.to_string(), String::new()),
         (prog_id.to_string(), String::new(), name.to_string()),
         (format!("{prog_id}\\shell\\open\\command"), String::new(), open_command(exe)),
+        // The executable's icon resource 1 (crates/app/build.rs), «path,index» (unquoted, as in Microsoft's «DefaultIcon» examples).
+        (format!("{prog_id}\\DefaultIcon"), String::new(), format!("{},0", exe.display())),
     ]
 }
 
@@ -368,6 +370,7 @@ pub mod tests {
         assert_eq!(v[1], s(".foliobackup\\OpenWithProgids", "Folio.Backup", ""));
         assert_eq!(v[2], s("Folio.Backup", "", "Copia de seguridad de Folio"));
         assert_eq!(v[3], s("Folio.Backup\\shell\\open\\command", "", &open_command(&exe)));
+        assert_eq!(v[4], s("Folio.Backup\\DefaultIcon", "", r"C:\Program Files\Folio\folio.exe,0"));
         assert_eq!(explorer_command(&exe), r#""C:\Program Files\Folio\folio.exe" "%1""#);
         assert_eq!(exe_of_command(&explorer_command(&exe)), Some(exe.clone()));
         assert_eq!(exe_of_command("C:\\a.exe %1"), Some(PathBuf::from("C:\\a.exe")));

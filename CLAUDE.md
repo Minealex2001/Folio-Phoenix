@@ -36,7 +36,11 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     escribe «bandeja», «Windows», «Explorador» o «Ctrl» a mano), GPU Metal en el worker, asociación de
     `.foliobackup` registrada al arrancar en Linux (AppImage) y `tools/ci/smoke.sh` (segunda instancia,
     autoarranque, copia hasta el flujo de restaurar y, en X11, ventana oculta y vuelta a mostrar). Sin hacer
-    fuera de Windows: guiones de `tools/ui-test`, firma y notarización, icono de la app.
+    fuera de Windows: guiones de `tools/ui-test`. Firma y notarización: preparadas, sin certificados
+    (`docs/FIRMA.md`). PR #2 (`cloud/distribucion`): los tres instaladores se instalan y arrancan en CI
+    (`release.yml`), el de Windows con el trabajador de reuniones; icono provisional de una sola fuente
+    (`assets/icon/folio.svg`, `tools/folio-icons`); versión del `Cargo.toml` del espacio de trabajo en
+    nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y

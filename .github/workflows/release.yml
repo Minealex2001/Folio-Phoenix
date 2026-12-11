@@ -1,10 +1,14 @@
 name: Release
 
-# Builds the installers (Windows setup, macOS dmg, Linux AppImage) and publishes them as a GitHub
-# release. Run by hand: Actions > Release > Run workflow. "nightly" replaces the release tagged
-# `nightly`; "beta" and "stable" create v<version> (beta as a pre-release).
-# Nothing is code-signed yet: Windows warns about an unknown publisher and macOS needs the quarantine
-# flag removed (docs/INSTALAR_EN_MAC.md).
+# Builds the installers (Windows setup, macOS dmg, Linux AppImage), checks that each one installs and
+# starts on its runner, and publishes them as a GitHub release. Run by hand: Actions > Release > Run
+# workflow. "nightly" replaces the release tagged `nightly`; "beta" and "stable" create v<version> (beta as
+# a pre-release). Pushes to cloud/** build and check the installers as run artifacts, never published.
+#
+# The version comes from one place, the workspace Cargo.toml: installer file names, the release title,
+# Info.plist, folio.exe's version resource (crates/app/build.rs) and Setup's own version.
+# Code signing (docs/FIRMA.md) runs only when its secrets exist; without them every signing step says so
+# and is skipped, and the installers come out unsigned as before.
 
 on:
   # Agent branches: installers as run artifacts only, never published.
@@ -44,37 +48,65 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      shown: ${{ steps.meta.outputs.shown }}
+      numeric: ${{ steps.meta.outputs.numeric }}
       title: ${{ steps.meta.outputs.title }}
       prefix: ${{ steps.meta.outputs.prefix }}
+      base: ${{ steps.meta.outputs.base }}
     steps:
       - uses: actions/checkout@v7
       - id: meta
         run: |
           WS=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          echo "numeric=${WS%%[-+]*}" >> "$GITHUB_OUTPUT"
           if [ "$FOLIO_CHANNEL" = nightly ]; then
             # The commit's own time (UTC), so every job and every re-run of this commit agree.
             STAMP=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
-            echo "version=$WS-nightly.$STAMP" >> "$GITHUB_OUTPUT"
+            V="$WS-nightly.$STAMP"
+            echo "version=$V" >> "$GITHUB_OUTPUT"
+            echo "shown=$V" >> "$GITHUB_OUTPUT"
             echo "title=Folio Nightly" >> "$GITHUB_OUTPUT"
             echo "prefix=Folio-Nightly" >> "$GITHUB_OUTPUT"
+            echo "base=Folio-Nightly-$V" >> "$GITHUB_OUTPUT"
           else
             # Beta and stable use the workspace version as it is (FOLIO_VERSION stays empty).
             echo "version=" >> "$GITHUB_OUTPUT"
+            echo "shown=$WS" >> "$GITHUB_OUTPUT"
             echo "title=Folio" >> "$GITHUB_OUTPUT"
             echo "prefix=Folio" >> "$GITHUB_OUTPUT"
+            echo "base=Folio-$WS" >> "$GITHUB_OUTPUT"
           fi
+          cat "$GITHUB_OUTPUT"
 
   windows:
     needs: meta
     runs-on: windows-latest
     env:
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
+      BASE: ${{ needs.meta.outputs.base }}
+      TITLE: ${{ needs.meta.outputs.title }}
+      # Build-time only (whisper.cpp's Vulkan backend); users need just their GPU driver's vulkan-1.dll.
+      VULKAN_VERSION: "1.4.363.1"
+      # Short: the Vulkan shader sub-build fails in long paths (MSBuild FileTracker); see x.ps1.
+      FOLIO_WORKER_TARGET: C:\fmw
+      # Signing (docs/FIRMA.md). Empty unless the owner adds the secrets.
+      WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+      ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+      ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      # The app's target dir; the worker's (C:\fmw, outside the checkout) as an extra directory.
+      # https://github.com/Swatinem/rust-cache#inputs
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
+          cache-directories: C:\fmw
       - name: Locate fxc.exe
         shell: pwsh
         run: |
@@ -82,62 +114,256 @@ jobs:
           "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
       - name: Build
         run: cargo build --release -p folio-app
-      # ponytail: no meeting worker in the Windows installer yet (it needs the Vulkan SDK on the runner);
-      # Meetings says the engine is missing. Add a worker step when that build is set up in CI.
+      - name: Icons
+        run: cargo run --release -p folio-icons -- dist/icons
+      # The installer is cached (300 MB); installing takes a minute. Silent install options:
+      # https://vulkan.lunarg.com/doc/view/latest/windows/getting_started.html
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\vulkansdk
+          key: vulkansdk-windows-${{ env.VULKAN_VERSION }}
+      - name: Vulkan SDK
+        shell: pwsh
+        run: |
+          $dir = "$env:RUNNER_TEMP\vulkansdk"
+          $exe = "$dir\vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          if (-not (Test-Path $exe)) {
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe" -OutFile $exe
+          }
+          $root = "C:\VulkanSDK\$env:VULKAN_VERSION"
+          $p = Start-Process $exe -ArgumentList "--root", $root, "--accept-licenses", "--default-answer", "--confirm-command", "install" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "Vulkan SDK install failed ($($p.ExitCode))"; exit 1 }
+          "VULKAN_SDK=$root" >> $env:GITHUB_ENV
+          "$root\Bin" >> $env:GITHUB_PATH
+      # The owner's own recipe (x.ps1 worker): MSVC flags, AVX2, libclang, then folio-meeting-worker.exe and
+      # sherpa-onnx's DLLs copied next to target\release\folio.exe.
+      - name: Meeting worker (Vulkan)
+        shell: pwsh
+        run: |
+          ./x.ps1 worker
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Stage what the installer ships
+        shell: pwsh
+        run: |
+          $stage = "dist\stage"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          foreach ($f in "folio.exe", "folio-meeting-worker.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll") {
+            if (-not (Test-Path "target\release\$f")) { Write-Error "missing target\release\$f"; exit 1 }
+            Copy-Item "target\release\$f" $stage
+          }
+          Get-ChildItem $stage | Format-Table Name, Length
+      - name: Sign the programs
+        if: env.WINDOWS_CERT_PFX != '' || env.AZURE_CLIENT_SECRET != ''
+        shell: pwsh
+        run: pwsh -NoProfile -File tools\windows\sign.ps1 (Get-ChildItem dist\stage\*.exe, dist\stage\*.dll | ForEach-Object FullName)
       - name: Installer
         shell: pwsh
         run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($env:FOLIO_VERSION) { $version = $env:FOLIO_VERSION }
-          $name = "${{ needs.meta.outputs.prefix }}-windows-x64-setup"
+          $version = "${{ needs.meta.outputs.shown }}"
           $channel = if ($env:FOLIO_CHANNEL -eq "nightly") { "nightly" } else { "main" }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
-          & $iscc "/DAppVersion=$version" "/DSourceDir=$PWD\target\release" "/DChannel=$channel" "/DOutputName=$name" tools\windows\folio.iss
+          $defs = @("/DAppVersion=$version", "/DFileVersion=${{ needs.meta.outputs.numeric }}", "/DSourceDir=$PWD\dist\stage",
+                    "/DIconFile=$PWD\dist\icons\folio.ico", "/DChannel=$channel", "/DOutputName=$env:BASE-windows-x64-setup")
+          # Sign tool "folio" for Setup and its uninstaller: https://jrsoftware.org/ishelp/topic_setup_signtool.htm
+          if ($env:WINDOWS_CERT_PFX -or $env:AZURE_CLIENT_SECRET) {
+            $defs += "/DSign"
+            $defs += "/Sfolio=pwsh -NoProfile -File `$q$PWD\tools\windows\sign.ps1`$q `$f"
+          } else {
+            Write-Host "::notice::No Windows signing secret: Setup and folio.exe are not signed (docs/FIRMA.md)."
+          }
+          & $iscc @defs tools\windows\folio.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      # Install as a user would (silently), start Folio, then uninstall and check nothing is left.
+      # Setup and uninstaller options: https://jrsoftware.org/ishelp/topic_setupcmdline.htm and
+      # https://jrsoftware.org/ishelp/topic_uninstcmdline.htm
+      - name: Check the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Fail($m) { Write-Host "::error::$m"; exit 1 }
+          $setup = "dist\$env:BASE-windows-x64-setup.exe"
+          $guid = if ($env:FOLIO_CHANNEL -eq "nightly") { "{6F0B1C6E-3C1B-4B7B-9E5E-F0110B4C0002}" } else { "{6F0B1C6E-3C1B-4B7B-9E5E-F0110B4C0001}" }
+          $progId = if ($env:FOLIO_CHANNEL -eq "nightly") { "Folio.Backup.Nightly" } else { "Folio.Backup" }
+          $dir = "$env:LOCALAPPDATA\Programs\$env:TITLE"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$env:TITLE"
+          $uninstKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\${guid}_is1"
+          $runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+
+          # -- install --
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$env:RUNNER_TEMP\setup.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup.log"; Fail "Setup exited with $($p.ExitCode)" }
+          foreach ($f in "folio.exe", "folio-meeting-worker.exe", "sherpa-onnx-c-api.dll", "onnxruntime.dll", "LICENSE.txt", "THIRD-PARTY-NOTICES.md", "unins000.exe") {
+            if (-not (Test-Path "$dir\$f")) { Fail "not installed: $f" }
+          }
+          if (-not (Test-Path "$menu\$env:TITLE.lnk")) { Fail "no Start menu shortcut" }
+          if (-not (Test-Path $uninstKey)) { Fail "not listed in Apps (no uninstall entry)" }
+          Get-ChildItem $dir | Format-Table Name, Length
+          echo "ok: installed in $dir"
+
+          # -- version and icon of folio.exe (crates/app/build.rs) --
+          $vi = (Get-Item "$dir\folio.exe").VersionInfo
+          $vi | Format-List ProductName, ProductVersion, FileVersion, FileDescription
+          if ($vi.ProductVersion -ne "${{ needs.meta.outputs.shown }}") { Fail "folio.exe says version $($vi.ProductVersion)" }
+          if ($vi.ProductName -ne $env:TITLE) { Fail "folio.exe says product $($vi.ProductName)" }
+          Add-Type -Namespace Folio -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconExW(string file, int index, System.IntPtr[] large, System.IntPtr[] small, uint count);'
+          $icons = [Folio.Shell]::ExtractIconExW("$dir\folio.exe", -1, $null, $null, 0)
+          if ($icons -lt 1) { Fail "folio.exe has no icon" }
+          echo "ok: folio.exe $($vi.ProductVersion), $icons icon(s)"
+
+          # -- the meeting worker answers, built with Vulkan --
+          $status = & "$dir\folio-meeting-worker.exe" --status
+          if ($LASTEXITCODE -ne 0) { Fail "the worker did not answer --status ($LASTEXITCODE)" }
+          echo $status
+          if ($status -notmatch '"gpu_backend":"vulkan"') { Fail "the worker was not built with Vulkan" }
+
+          # -- Folio starts and keeps running for 20 s --
+          $data = "$env:RUNNER_TEMP\folio-data"
+          $env:FOLIO_AUTO_NOTEBOOK = "1"
+          $app = Start-Process "$dir\folio.exe" -ArgumentList "--data-dir", "`"$data`"" -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { Fail "Folio exited after start (code $($app.ExitCode))" }
+          echo "ok: Folio runs (pid $($app.Id))"
+          # It registered .foliobackup on start, and «Abrir al iniciar» on writes the Run value: both must go.
+          Start-Process "$dir\folio.exe" -ArgumentList "--autostart", "on", "--data-dir", "`"$data`"" -Wait
+          if (-not (Test-Path "HKCU:\Software\Classes\$progId\shell\open\command")) { Fail "Folio did not register .foliobackup" }
+          if (-not (Get-ItemProperty $runKey -Name $env:TITLE -ErrorAction SilentlyContinue)) { Fail "autostart on did not write the Run value" }
+          Stop-Process -Id $app.Id -Force
+          $app.WaitForExit()
+
+          # -- uninstall: the uninstaller re-runs itself from TEMP, so wait for the folder to go --
+          Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
+          $left = @()
+          if (Test-Path $dir) { $left += "install folder: $(Get-ChildItem -Recurse $dir | ForEach-Object FullName)" }
+          if (Test-Path $menu) { $left += "Start menu folder" }
+          if (Test-Path $uninstKey) { $left += "uninstall entry" }
+          if (Test-Path "HKCU:\Software\Classes\$progId") { $left += "HKCU\Software\Classes\$progId" }
+          $ext = Get-ItemProperty "HKCU:\Software\Classes\.foliobackup" -ErrorAction SilentlyContinue
+          if ($ext -and $ext.'(default)' -eq $progId) { $left += ".foliobackup still opens with $progId" }
+          if (Get-ItemProperty $runKey -Name $env:TITLE -ErrorAction SilentlyContinue) { $left += "Run value $env:TITLE" }
+          if ($left.Count -gt 0) { Fail "left behind after uninstall: $($left -join '; ')" }
+          # The notebooks are the user's and stay (here they are in the --data-dir folder).
+          echo "ok: uninstalled, nothing left (program files, shortcuts, uninstall entry, file type, autostart)"
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: dist/${{ needs.meta.outputs.prefix }}-windows-x64-setup.exe
+          path: dist/${{ needs.meta.outputs.base }}-windows-x64-setup.exe
 
   macos:
     needs: meta
     runs-on: macos-latest
     env:
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
+      TITLE: ${{ needs.meta.outputs.title }}
+      BASE: ${{ needs.meta.outputs.base }}
+      # Signing and notarisation (docs/FIRMA.md). Empty unless the owner adds the secrets.
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      # The app's target dir and the worker's (target/worker, relative to its own workspace).
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
+          workspaces: |
+            . -> target
+            crates/meeting-worker -> ../../target/worker
+      # A temporary keychain with the Developer ID certificate, as GitHub documents:
+      # https://docs.github.com/en/actions/use-cases-and-examples/deploying/installing-an-apple-certificate-on-macos-runners-for-xcode-development
+      - name: Signing certificate
+        if: env.MACOS_CERT_P12 != ''
+        run: |
+          KC="$RUNNER_TEMP/folio-signing.keychain-db"
+          KCPASS=$(openssl rand -base64 24)
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCPASS" "$KC"
+          security list-keychain -d user -s "$KC"
+          rm "$RUNNER_TEMP/cert.p12"
+      - name: No signing certificate
+        if: env.MACOS_CERT_P12 == ''
+        run: |
+          echo "::notice::No macOS signing secret: Folio.app is signed ad hoc and not notarised (docs/FIRMA.md, docs/INSTALAR_EN_MAC.md)."
+          echo "MACOS_SIGN_IDENTITY=" >> "$GITHUB_ENV"
       - name: Folio.app (release, with the meeting worker)
         run: |
           if [ "$FOLIO_CHANNEL" = nightly ]; then export CHANNEL=nightly; fi
           PROFILE=release WORKER=1 tools/macos/bundle.sh
+      # notarytool and stapler: https://developer.apple.com/documentation/security/customizing-the-notarization-workflow
+      - name: Notarise Folio.app
+        if: env.MACOS_SIGN_IDENTITY != '' && env.APPLE_APP_PASSWORD != ''
+        run: |
+          ditto -c -k --keepParent "target/release/$TITLE.app" "$RUNNER_TEMP/notarise.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple "target/release/$TITLE.app"
       - name: Disk image and update ZIP
-        env:
-          TITLE: ${{ needs.meta.outputs.title }}
-          PREFIX: ${{ needs.meta.outputs.prefix }}
         run: |
           mkdir -p dist/dmg
           cp -R "target/release/$TITLE.app" dist/dmg/
+          cp LICENSE THIRD-PARTY-NOTICES.md dist/dmg/
           ln -s /Applications dist/dmg/Applications
-          hdiutil create -volname "$TITLE" -srcfolder dist/dmg -ov -format UDZO "dist/$PREFIX-macos-arm64.dmg"
+          hdiutil create -volname "$TITLE" -srcfolder dist/dmg -ov -format UDZO "dist/$BASE-macos-arm64.dmg"
           # What the in-app updater downloads (crates/update/src/apply.rs): the .app as the top-level entry.
-          ditto -c -k --keepParent "target/release/$TITLE.app" "dist/$PREFIX-macos-arm64.app.zip"
+          ditto -c -k --keepParent "target/release/$TITLE.app" "dist/$BASE-macos-arm64.app.zip"
+      - name: Sign and notarise the disk image
+        if: env.MACOS_SIGN_IDENTITY != ''
+        run: |
+          codesign --force --timestamp --sign "$MACOS_SIGN_IDENTITY" "dist/$BASE-macos-arm64.dmg"
+          if [ -n "$APPLE_APP_PASSWORD" ]; then
+            xcrun notarytool submit "dist/$BASE-macos-arm64.dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+            xcrun stapler staple "dist/$BASE-macos-arm64.dmg"
+          else
+            echo "::notice::No notarisation secret (APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD): signed but not notarised."
+          fi
+      # Open the disk image as a user would and start the app inside it.
+      - name: Check the disk image
+        run: |
+          fail() { echo "::error::$1"; [ -f "$RUNNER_TEMP/folio.log" ] && cat "$RUNNER_TEMP/folio.log"; hdiutil detach "$MNT" -quiet || true; exit 1; }
+          MNT="$RUNNER_TEMP/dmg"
+          hdiutil attach "dist/$BASE-macos-arm64.dmg" -nobrowse -readonly -mountpoint "$MNT"
+          APP="$MNT/$TITLE.app"
+          ls -la "$MNT" "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          for f in "$MNT/LICENSE" "$MNT/THIRD-PARTY-NOTICES.md" "$APP/Contents/Resources/LICENSE" "$APP/Contents/Resources/THIRD-PARTY-NOTICES.md" \
+                   "$APP/Contents/Resources/folio.icns" "$APP/Contents/MacOS/folio" "$APP/Contents/MacOS/folio-meeting-worker"; do
+            [ -f "$f" ] || fail "missing $f"
+          done
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "${{ needs.meta.outputs.numeric }}" ] || fail "Info.plist has another version"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$APP/Contents/Info.plist")" = folio ] || fail "Info.plist names no icon"
+          codesign --verify --strict --verbose=2 "$APP" || fail "the app's signature does not verify"
+          "$APP/Contents/MacOS/folio-meeting-worker" --status | tee "$RUNNER_TEMP/status.json"
+          grep -q '"gpu_backend":"metal"' "$RUNNER_TEMP/status.json" || fail "the worker was not built with Metal"
+          FOLIO_DEBUG_FONTS=1 FOLIO_AUTO_NOTEBOOK=1 "$APP/Contents/MacOS/folio" --data-dir "$RUNNER_TEMP/folio-data" > "$RUNNER_TEMP/folio.log" 2>&1 &
+          PID=$!
+          sleep 20
+          kill -0 "$PID" 2>/dev/null || fail "Folio did not keep running"
+          if grep -q "without the \`font-kit\` feature\| 0 font families" "$RUNNER_TEMP/folio.log"; then fail "GPUI has no text system"; fi
+          kill "$PID"; wait "$PID" || true
+          hdiutil detach "$MNT"
+          echo "ok: the disk image mounts, its app starts, the worker answers"
       - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
-            dist/${{ needs.meta.outputs.prefix }}-macos-arm64.dmg
-            dist/${{ needs.meta.outputs.prefix }}-macos-arm64.app.zip
+            dist/${{ needs.meta.outputs.base }}-macos-arm64.dmg
+            dist/${{ needs.meta.outputs.base }}-macos-arm64.app.zip
 
   linux:
     needs: meta
     runs-on: ubuntu-latest
     env:
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
+      TITLE: ${{ needs.meta.outputs.title }}
+      BASE: ${{ needs.meta.outputs.base }}
     steps:
       - uses: actions/checkout@v7
       - name: System packages
@@ -146,69 +372,144 @@ jobs:
           sudo apt-get install -y --no-install-recommends pkg-config clang libclang-dev cmake \
             libasound2-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
-            libvulkan-dev libdbus-1-dev glslc file
+            libvulkan-dev libdbus-1-dev glslc file xvfb mesa-vulkan-drivers
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
+          workspaces: |
+            . -> target
+            crates/meeting-worker -> ../../target/worker
       - name: Build
         run: cargo build --release -p folio-app
       - name: Meeting worker (Vulkan)
-        continue-on-error: true
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker
+      - name: Icons
+        run: cargo run --release -p folio-icons -- dist/icons
+      # AppDir layout: https://docs.appimage.org/reference/appdir.html
       - name: AppImage
         run: |
           APPDIR=dist/Folio.AppDir
-          mkdir -p "$APPDIR/usr/bin" dist
-          cp target/release/folio "$APPDIR/usr/bin/"
-          [ -f target/worker/release/folio-meeting-worker ] && cp target/worker/release/folio-meeting-worker "$APPDIR/usr/bin/"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons"
+          cp target/release/folio target/worker/release/folio-meeting-worker "$APPDIR/usr/bin/"
           cp tools/linux/folio.desktop "$APPDIR/folio.desktop"
           [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's/^Name=Folio$/Name=Folio Nightly/' "$APPDIR/folio.desktop"
-          # ponytail: the leaf glyph stands in until Folio has its icon.
-          sed 's/currentColor/#8FA86B/g' crates/ui/assets/icons/leaf.svg > "$APPDIR/folio.svg"
+          cp "$APPDIR/folio.desktop" "$APPDIR/usr/share/applications/"
+          cp dist/icons/folio.png "$APPDIR/folio.png"
+          cp -R dist/icons/hicolor "$APPDIR/usr/share/icons/"
           cp THIRD-PARTY-NOTICES.md LICENSE "$APPDIR/"
           printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/folio" "$@"\n' > "$APPDIR/AppRun"
           chmod +x "$APPDIR/AppRun"
           curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "dist/${{ needs.meta.outputs.prefix }}-linux-x86_64.AppImage"
+          ARCH=x86_64 VERSION="${{ needs.meta.outputs.shown }}" ./appimagetool --appimage-extract-and-run "$APPDIR" "dist/$BASE-linux-x86_64.AppImage"
+      # Start the AppImage as a user would, on a virtual X display (no FUSE on the runner, so the runtime
+      # extracts itself: APPIMAGE_EXTRACT_AND_RUN, https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
+      - name: Check the AppImage
+        run: |
+          fail() { echo "::error::$1"; [ -f "$T/folio.log" ] && cat "$T/folio.log"; exit 1; }
+          A="$PWD/dist/$BASE-linux-x86_64.AppImage"
+          T="$RUNNER_TEMP/appimage"
+          mkdir -p "$T"
+          (cd "$T" && "$A" --appimage-extract > /dev/null)
+          R="$T/squashfs-root"
+          for f in LICENSE THIRD-PARTY-NOTICES.md folio.png folio.desktop usr/bin/folio usr/bin/folio-meeting-worker usr/share/icons/hicolor/256x256/apps/folio.png; do
+            [ -e "$R/$f" ] || fail "missing $f in the AppImage"
+          done
+          "$R/usr/bin/folio-meeting-worker" --status | tee "$T/status.json"
+          grep -q '"gpu_backend":"vulkan"' "$T/status.json" || fail "the worker was not built with Vulkan"
+          echo "--- libraries the AppImage expects from the system ---"
+          ldd "$R/usr/bin/folio" "$R/usr/bin/folio-meeting-worker" | awk '/=>/ {print $1}' | sort -u | tr '\n' ' '; echo
+          Xvfb :99 -screen 0 1600x1000x24 &
+          sleep 2
+          APPIMAGE_EXTRACT_AND_RUN=1 DISPLAY=:99 FOLIO_AUTO_NOTEBOOK=1 "$A" --data-dir "$T/data" > "$T/folio.log" 2>&1 &
+          PID=$!
+          sleep 20
+          kill -0 "$PID" 2>/dev/null || fail "Folio did not keep running"
+          kill "$PID"; wait "$PID" || true
+          echo "ok: the AppImage starts and keeps running, the worker answers"
       - uses: actions/upload-artifact@v7
         with:
           name: linux
-          path: dist/${{ needs.meta.outputs.prefix }}-linux-x86_64.AppImage
+          path: dist/${{ needs.meta.outputs.base }}-linux-x86_64.AppImage
 
-  publish:
+  # SHA256SUMS of every installer, for every run (published with the release).
+  checksums:
     needs: [meta, windows, macos, linux]
-    if: ${{ !cancelled() && github.event_name != 'push' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
+      - name: SHA256SUMS
+        run: |
+          [ -n "$(ls -A dist 2>/dev/null)" ] || { echo "::error::no installers were built"; exit 1; }
+          cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS && sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: checksums
+          path: dist/SHA256SUMS
+
+  publish:
+    needs: [meta, windows, macos, linux, checksums]
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.checksums.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Full history and tags: the notes list the commits since the previous release of the channel.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes
+        env:
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$CHANNEL" = nightly ]; then
+            PREV=$(git rev-list -n 1 nightly 2>/dev/null || true)
+          else
+            # The newest earlier v* tag behind this commit (beta or stable).
+            PREV=$(git tag --list 'v*' --merged HEAD --sort=-v:refname | grep -vx "v$VERSION\(-beta\)\?" | head -n 1 || true)
+          fi
+          N="$RUNNER_TEMP/notes.md"
+          {
+            echo "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
+            echo "Comprueba las descargas con \`SHA256SUMS\`."
+            echo
+            if [ -n "$PREV" ]; then
+              echo "## Cambios desde $(git describe --tags --always "$PREV" 2>/dev/null || echo "$PREV")"
+              git log --no-merges --pretty='- %s (%h)' "$PREV..HEAD"
+            else
+              echo "## Cambios (últimos 50)"
+              git log --no-merges --pretty='- %s (%h)' -n 50
+            fi
+          } > "$N"
+          cat "$N"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ inputs.channel || 'nightly' }}
+          SHOWN: ${{ needs.meta.outputs.shown }}
         run: |
           ls -la dist
-          [ -n "$(ls -A dist)" ] || { echo "no installers were built"; exit 1; }
-          (cd dist && sha256sum * > SHA256SUMS.txt)
+          (cd dist && sha256sum -c SHA256SUMS)
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          if [ "$CHANNEL" = nightly ]; then TAG=nightly; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
           SHORT=$(git rev-parse --short HEAD)
-          NOTE="Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
+          N="$RUNNER_TEMP/notes.md"
           if [ "$CHANNEL" = nightly ]; then
             gh release delete nightly --cleanup-tag -y || true
-            gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" \
-              --title "Folio Nightly $VERSION ($SHORT)" --notes "Compilación automática de master ($SHORT). $NOTE"
+            gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" --title "Folio Nightly $SHOWN ($SHORT)" --notes-file "$N"
           elif [ "$CHANNEL" = beta ]; then
-            gh release create "v$VERSION-beta" dist/* --prerelease --target "$GITHUB_SHA" --title "Folio $VERSION (Beta)" --notes "$NOTE"
+            gh release create "v$VERSION-beta" dist/* --prerelease --target "$GITHUB_SHA" --title "Folio $VERSION (Beta)" --notes-file "$N"
           else
-            gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Folio $VERSION" --notes "$NOTE"
+            gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Folio $VERSION" --notes-file "$N"
           fi
       # The signed index the apps read (crates/update, docs/ACTUALIZACIONES.md). Without the secret the
       # release is still published; installed apps just are not told about it.
@@ -218,7 +519,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
           CHANNEL: ${{ inputs.channel || 'nightly' }}
-          PREFIX: ${{ needs.meta.outputs.prefix }}
+          BASE: ${{ needs.meta.outputs.base }}
           NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
         run: |
           if [ -z "$FOLIO_UPDATE_SIGNING_KEY" ]; then
@@ -228,18 +529,18 @@ jobs:
           set -eu
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if [ "$CHANNEL" = nightly ]; then TAG=nightly; VERSION="$NIGHTLY_VERSION"; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
-          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          BASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
           cargo build --release -p folio-sign
           SIGN=target/release/folio-sign
           NOTES="$RUNNER_TEMP/notes.txt"
           printf '%s\n' "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md." > "$NOTES"
           ASSETS=""
           add() { # platform file
-            if [ -f "dist/$2" ]; then ASSETS="$ASSETS --asset $1=dist/$2=$BASE/$2"; else echo "::warning::$2 is missing: no $1 update in the index"; fi
+            if [ -f "dist/$2" ]; then ASSETS="$ASSETS --asset $1=dist/$2=$BASE_URL/$2"; else echo "::warning::$2 is missing: no $1 update in the index"; fi
           }
-          add windows-x86_64 "$PREFIX-windows-x64-setup.exe"
-          add macos-aarch64 "$PREFIX-macos-arm64.app.zip"
-          add linux-x86_64 "$PREFIX-linux-x86_64.AppImage"
+          add windows-x86_64 "$BASE-windows-x64-setup.exe"
+          add macos-aarch64 "$BASE-macos-arm64.app.zip"
+          add linux-x86_64 "$BASE-linux-x86_64.AppImage"
           # shellcheck disable=SC2086
           "$SIGN" index --channel "$CHANNEL" --version "$VERSION" --notes-file "$NOTES" \
             --published-ms "$(date -u +%s)000" --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" $ASSETS --out "$RUNNER_TEMP/index.json"

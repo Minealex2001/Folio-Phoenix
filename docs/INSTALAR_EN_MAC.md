@@ -9,7 +9,8 @@ macOS 14.6 o posterior.
 ## 1. Descargar
 
 En <https://github.com/Minealex2001/Folio-Phoenix/releases>, abre la versión más reciente (la
-**Nightly** es la de cada día) y descarga `Folio-macos-arm64.dmg`.
+**Nightly** es la de cada día) y descarga el `.dmg` (`Folio-<versión>-macos-arm64.dmg`, o
+`Folio-Nightly-<versión>-macos-arm64.dmg`). `SHA256SUMS`, en la misma página, sirve para comprobar la descarga.
 
 ## 2. Instalar
 
