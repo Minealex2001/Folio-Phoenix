@@ -684,7 +684,40 @@ Plan acordado con el dueño, por fases:
   nuevo (`cal_connect.rs`): comprobar antes de guardar, nombre, color, frecuencia, renombrar, ocultar,
   quitar con confirmación, errores con copia conservada. Los avisos (toasts) ya no dejan pasar el clic.
   Probado en Linux (pantalla virtual) usando cada control; Windows y macOS: solo compila hasta la CI.
-- **Fase 2:** ficha y series según el mockup, varios días, calendarios propios, primer día de la semana.
+- **Fase 2 (en curso, 2026-12-11):** el dueño dio luz verde («abre el PR y empieza la fase 2»), así que se
+  sigue el mockup (secciones 7–10) sin más validación.
+  - Hecho y probado en Linux usando cada control:
+    - Ficha de evento (`cal_sheet.rs`, integrada con `cal_edit.rs`): se abre con «Editar», doble clic o
+      «Más opciones» del cuadro rápido. Tiene título, todo el día, inicio y fin con minicalendario y
+      lista de horas (el fin conserva la duración), repetición con los preajustes y «Personalizada…» sin
+      RRULE a la vista, avisos, ubicación, notas y calendario. Pregunta «¿Descartar los cambios?».
+    - Series (`folio-core::calendar::repeat` y `series`): «Solo este / Este y los siguientes / Todos» al
+      guardar o eliminar una vez de una serie. Si cambió la regla no ofrece «Solo este». Todo con
+      «Deshacer».
+    - Calendarios propios (`cal_own.rs`): crear con nombre y color, renombrar, color, «Mostrar solo
+      este» y eliminar moviendo sus eventos a otro o borrándolos. Siempre queda uno. Todo con «Deshacer».
+    - Avisos de eventos (`cal_alarms.rs`): notificación del sistema `n` minutos antes, comprobada cada
+      30 s. No lee nada con la libreta bloqueada. Los de todo el día cuentan desde las 09:00. Los que
+      cayeron con Folio cerrado no salen, salvo en los 5 minutos de margen. El `.ics` exportado lleva
+      `VALARM`.
+  - Varios días e inicio de semana: en un agente.
+  - «Crear reunión desde este evento» queda oculto hasta la fase 3, porque no hay unión con Reuniones.
+  - Diferencias con el mockup:
+    - Notas de una línea, porque `TextField` no tiene varias líneas.
+    - Sin «×» en la cabecera de la ficha.
+    - La pregunta de alcance es un diálogo, no un globo junto al puntero.
+    - Arrastrar una vez de una serie sigue moviendo toda la serie.
+  - Avisos fuera de Linux: Windows y macOS «solo compila». En Linux, el aviso se lanzó a su hora y llegó
+    a `notify-rust`, pero el contenedor no tiene bus de sesión y no se pudo ver en pantalla.
+- **Cuentas (Google, Microsoft/Exchange, iCloud/CalDAV):** el dueño lo pidió el 2026-12-11. Investigación
+  con fuentes en `docs/INVESTIGACION_CALENDARIOS_CUENTAS.md`.
+  - Orden recomendado: CalDAV/iCloud, que no necesita registro; después Microsoft Graph, con cliente
+    público gratis, sin secreto y sin administrador para `Calendars.ReadWrite`; y Google al final, que
+    exige dominio, política de privacidad y verificación. Sin verificar, Google limita a 100 usuarios y,
+    en pruebas, los tokens duran 7 días.
+  - EWS se bloquea en Exchange Online desde el 1-oct-2026. Exchange local queda como «sin hacer», con
+    ICS mientras tanto.
+  - Decisiones del dueño pendientes (§7.5 del documento).
 - **Fase 3:** reuniones en el calendario, notas diarias (decisión pendiente del dueño), búsqueda, Inicio.
 - **Fase 4:** avisos del sistema para eventos y tareas con hora.
 
