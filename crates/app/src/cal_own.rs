@@ -317,7 +317,10 @@ impl CalendarScreen {
                 .text_size(t.text_sm)
                 .text_color(if danger { t.danger_text } else { t.text })
                 .hover(move |s| s.bg(hover))
-                .children(icon.map(|i| Icon::new(i).size(t.icon_md).color(if danger { t.danger } else { t.text_secondary })))
+                .children(icon.map(|i| Icon::new(i).size(t.icon_md).color(if danger { t.danger } else { t.text_secondary }).into_any_element()))
+                .when(icon.is_none(), |d| {
+                    d.child(div().flex_none().size(t.icon_md).flex().items_center().justify_center().child(div().size(px(10.)).rounded(t.radius_full).bg(cal_color(t, &cal.color))))
+                })
                 .child(div().flex_1().truncate().child(label))
                 .children(right)
         };
@@ -470,6 +473,7 @@ impl CalendarScreen {
             Dialog::new(format!("No se puede eliminar «{}»", cal.name))
                 .subtitle("Es tu único calendario propio.")
                 .icon(IconName::Info, false)
+                .width(px(500.))
                 .child(div().text_size(t.text_sm).text_color(t.text_muted).child(
                     "Siempre tiene que quedar al menos un calendario propio: es donde se guardan los eventos que creas. Crea otro primero y luego podrás eliminar este.",
                 ))
@@ -516,7 +520,7 @@ impl CalendarScreen {
                             .justify_center()
                             .when(on, |d| d.child(div().size(px(6.)).rounded(t.radius_full).bg(t.accent))),
                     )
-                    .child(div().flex_1().flex().flex_col().gap(t.space_1).child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text).child(title)).child(body))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1).child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text).child(title)).child(body))
             };
             let pills = div().flex().flex_wrap().gap(t.space_1_5).children(others.iter().map(|o| {
                 let on = d.move_to.as_deref() == Some(o.id.as_str());
@@ -586,8 +590,9 @@ impl CalendarScreen {
             Dialog::new(format!("Eliminar «{}»", cal.name))
                 .subtitle(sub)
                 .icon(IconName::Trash2, true)
+                .width(px(500.))
                 .child(body)
-                .action(div().flex_1().text_size(t.text_xs).text_color(t.text_faint).child("Las tareas y las reuniones no se tocan."))
+                .child(div().pt(t.space_1).text_size(t.text_xs).text_color(t.text_faint).child("Las tareas y las reuniones no se tocan."))
                 .action(Button::new("cdel-cancel", "Cancelar").outline().on_click(close))
                 .action(ok.disabled(d.count.is_none()).on_click(cx.listener(|this, _, _, cx| this.confirm_cal_delete(cx))))
         };
@@ -633,6 +638,8 @@ impl CalendarScreen {
                     .justify_center()
                     .cursor_pointer()
                     .child(div().size(px(12.)).rounded(t.radius_full).bg(cal_color(t, k)))
+                    // The name field keeps the keyboard (Intro still creates).
+                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(c) = &mut this.own.creating {
                             c.color = k.to_string();
