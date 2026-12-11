@@ -68,8 +68,8 @@ impl Fetcher {
         let host = uri.host().unwrap_or("").to_ascii_lowercase();
         let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1");
         let ok = match uri.scheme_str() {
-            Some("https") => self.hosts.iter().any(|h| *h == host),
-            Some("http") => self.allow_http_loopback && loopback && self.hosts.iter().any(|h| *h == host),
+            Some("https") => self.hosts.contains(&host),
+            Some("http") => self.allow_http_loopback && loopback && self.hosts.contains(&host),
             _ => false,
         };
         if ok && uri.authority().is_some_and(|a| !a.as_str().contains('@')) { Ok(()) } else { Err(UpdateError::ForbiddenUrl(url.into())) }

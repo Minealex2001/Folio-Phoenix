@@ -264,10 +264,11 @@ impl Updater {
             return self.record(Err(b));
         }
         let file = self.dir.join(file_name_for(&target));
-        // Already downloaded and still intact?
-        if let Phase::Ready { target: t, file: f } = &self.state.lock().unwrap().phase
-            && *t == target
-            && let Ok(v) = download::reverify(f, t.asset.size, &t.asset.sha256)
+        // Already downloaded and still intact? (Hashed without holding the state lock.)
+        let phase = self.state.lock().unwrap().phase.clone();
+        if let Phase::Ready { target: t, file: f } = phase
+            && t == target
+            && let Ok(v) = download::reverify(&f, t.asset.size, &t.asset.sha256)
         {
             return Ok(v);
         }

@@ -1980,6 +1980,7 @@ dependencies = [
  "folio-meeting",
  "folio-store",
  "folio-ui",
+ "folio-update",
  "futures",
  "gpui",
  "gpui_platform",
@@ -2045,6 +2046,17 @@ dependencies = [
  "tempfile",
  "ureq 3.6.0",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "folio-sign"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "folio-store",
+ "folio-update",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
