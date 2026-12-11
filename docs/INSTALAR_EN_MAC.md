@@ -56,15 +56,19 @@ Esto dejará de hacer falta cuando Folio esté firmado y notarizado.
 | Copias | Doble clic en un `.foliobackup` en el Finder | Folio ofrece restaurarla |
 | Reuniones | Grabar una llamada corta | Pide permisos, transcribe y separa hablantes |
 
-De todo esto, en GitHub solo se ha comprobado el arranque. Lo demás solo compila.
+En GitHub se comprueba en cada envío (Folio.app de depuración, sin ventana visible): el arranque, que una
+segunda copia encuentra la primera y se cierra, que un `.foliobackup` pasado a esa segunda copia llega al
+flujo de restaurar de la primera, y que la entrada de «Abrir al iniciar sesión» se escribe (es un `plist`
+válido) y se borra. Lo demás (barra de menús, Dock, Finder, Reuniones) solo compila.
 
 ## 7. Lo que se sabe que falta en macOS
 
 - Firma y notarización (por eso el paso 3).
 - Icono de la aplicación.
-- Minimizar a la barra de menús.
-- El motor de transcripción no detecta la tarjeta gráfica: en «automático» elige el modelo pequeño.
-- Algunos textos dicen «bandeja» en vez de «barra de menús».
+
+Hechos en el PR #3, sin probar todavía en un Mac de verdad: minimizar a la barra de menús (y cerrar la
+ventana ya no oculta la ventana flotante de una reunión), la tarjeta gráfica en el motor de transcripción
+(«automático» elige el modelo grande con 3 GB o más para la GPU) y los textos con «barra de menús» y ⌘.
 
 ## 8. Desinstalar
 

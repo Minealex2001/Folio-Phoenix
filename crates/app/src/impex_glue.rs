@@ -24,7 +24,9 @@ impl FolioApp {
         if db.as_os_str().is_empty() && !matches!(job, Job::ImportNew { .. }) {
             return;
         }
-        let view = cx.new(|cx| ImpexView::new(job, db, self.writer.clone(), self.notebook_name.to_string(), cx));
+        // Imports may make a new notebook («Folio anterior»): it goes to this data folder.
+        let data = (!matches!(job, Job::Export { .. })).then(|| self.data_dir_for_menu()).flatten();
+        let view = cx.new(|cx| ImpexView::new(job, db, self.writer.clone(), self.notebook_name.to_string(), cx).with_data(data));
         let sub = cx.subscribe(&view, |this, _, ev: &ImpexEvent, cx| match ev {
             ImpexEvent::Imported(open) => {
                 let then = open.clone().map(|id| OpenAfter { id, dest: Dest::Current, block: None, edit_title: false });
@@ -61,6 +63,17 @@ impl FolioApp {
     pub(crate) fn open_import_new(&mut self, cx: &mut Context<Self>) {
         let Some(data) = self.data_dir_for_menu() else { return };
         self.start_impex(Job::ImportNew { data }, cx);
+    }
+
+    /// «Folio anterior» from the first use: the guided migration, on the notebook the user chose.
+    pub(crate) fn open_import_old(&mut self, dirs: Vec<std::path::PathBuf>, select: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let Some(data) = self.data_dir_for_menu() else { return };
+        self.start_impex(Job::ImportNew { data }, cx);
+        if let Some((v, _)) = &self.impex.view
+            && !v.read(cx).is_running()
+        {
+            v.update(cx, |v, cx| v.open_old_at(dirs, select, cx));
+        }
     }
 
     /// The last import or export summary, if there is one.

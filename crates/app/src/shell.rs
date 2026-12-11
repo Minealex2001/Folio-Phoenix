@@ -24,18 +24,22 @@ pub struct Shell {
 
 impl Global for Shell {}
 
-/// The native handle of a window (0 when there is none).
+/// The native handle of a window that `tray::window` works with: the `HWND` on Windows, the X11 window
+/// id on Linux under X11, the `NSView` on macOS; 0 when there is none (Wayland).
 pub fn hwnd_of(window: &Window) -> isize {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
         Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        Ok(RawWindowHandle::Xcb(h)) => h.window.get() as isize,
+        Ok(RawWindowHandle::Xlib(h)) => h.window as isize,
+        Ok(RawWindowHandle::AppKit(h)) => h.ns_view.as_ptr() as isize,
         _ => 0,
     }
 }
 
 /// Application-level events: on macOS, clicking the Dock icon or opening Folio again while it runs
 /// (`reopen`) shows the window that «close to tray» hid; a file opened with Folio from Finder arrives as
-/// a `file://` URL and is queued for `instance::take_open_requests`.
+/// a `file://` URL and goes to the restore queue (`instance::push_open_request`).
 pub fn hooks(app: gpui::Application) -> gpui::Application {
     app.on_reopen(show_main);
     app.on_open_urls(|urls| {
@@ -113,6 +117,14 @@ pub fn show_main(cx: &mut App) {
     }
 }
 
+/// Hide the main window to the tray (`--background` on Linux, where gpui maps every window it opens).
+pub fn hide_main(cx: &mut App) {
+    if let Some(s) = cx.try_global::<Shell>() {
+        let (native, main) = (s.hwnd, s.main.into());
+        tray::window::hide(native, main, cx);
+    }
+}
+
 /// The main window became active while hidden in the tray: show it.
 pub fn show_if_hidden(cx: &mut App) {
     if let Some(s) = cx.try_global::<Shell>()
@@ -155,7 +167,8 @@ pub fn should_close(cx: &mut App) -> bool {
     if prefs.close_to_tray && tray::SUPPORTED {
         tray::window::hide(hwnd, main, cx);
         if !prefs.tray_notice_shown {
-            tray::notify("Folio sigue en la bandeja", "Cerrar la ventana no cierra Folio. Para salir del todo, usa «Salir de Folio» en el menú de este icono.");
+            let (title, body) = crate::wording::tray_notice();
+            tray::notify(&title, &body);
             // Not from inside the window's own close handling (see CLAUDE.md, «Actualizar una ventana desde su propio clic»).
             cx.defer(|cx| {
                 let Some(main) = cx.try_global::<Shell>().map(|s| s.main) else { return };

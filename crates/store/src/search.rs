@@ -12,6 +12,8 @@ pub struct SearchHit {
     /// `None` = the page title matched.
     pub block_id: Option<String>,
     /// Matched terms wrapped in `[` `]`.
+    /// The matched text around the hit; each matched term sits between [`HIT_START`] and
+    /// [`HIT_END`] (private-use characters, so `[` and `]` in the notes are never mistaken for them).
     pub snippet: String,
 }
 
@@ -47,6 +49,28 @@ pub fn fts_query(q: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// Opens a matched term in [`SearchHit::snippet`] (U+E000).
+pub const HIT_START: char = '\u{E000}';
+/// Closes a matched term in [`SearchHit::snippet`] (U+E001).
+pub const HIT_END: char = '\u{E001}';
+
+/// A snippet without its markers, and the byte ranges of the matched terms in it.
+pub fn split_hits(snippet: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let (mut out, mut hits, mut start) = (String::with_capacity(snippet.len()), Vec::new(), None);
+    for c in snippet.chars() {
+        match c {
+            HIT_START => start = Some(out.len()),
+            HIT_END => {
+                if let Some(s) = start.take().filter(|&s| s < out.len()) {
+                    hits.push(s..out.len());
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    (out, hits)
+}
+
 impl Store {
     /// Title hits first, then block hits, best bm25 first; trashed pages excluded.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
@@ -54,7 +78,7 @@ impl Store {
         let mut hits: Vec<SearchHit> = Vec::new();
 
         let mut st = self.conn.prepare_cached(
-            "SELECT p.id, snippet(pages_fts, 0, '[', ']', '…', 12)
+            "SELECT p.id, snippet(pages_fts, 0, char(57344), char(57345), '…', 12)
              FROM pages_fts JOIN pages p ON p.seq = pages_fts.rowid
              WHERE pages_fts MATCH ?1 AND p.trashed_at IS NULL
              ORDER BY pages_fts.rank LIMIT ?2",
@@ -82,7 +106,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         // Step 2: snippet for the survivors only.
         let mut sn = self.conn.prepare_cached(
-            "SELECT snippet(blocks_fts, 0, '[', ']', '…', 12) FROM blocks_fts
+            "SELECT snippet(blocks_fts, 0, char(57344), char(57345), '…', 12) FROM blocks_fts
              WHERE blocks_fts MATCH ?1 AND rowid = ?2",
         )?;
         for (rowid, page_id, block_id) in top {

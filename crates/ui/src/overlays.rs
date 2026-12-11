@@ -1522,6 +1522,8 @@ pub struct PaletteItem {
     icon: IconName,
     title: SharedString,
     detail: Option<SharedString>,
+    /// Byte ranges of `detail` drawn stronger (search hits).
+    detail_hits: Vec<std::ops::Range<usize>>,
     shortcut: Option<SharedString>,
     selected: bool,
     on_click: Option<ClickHandler>,
@@ -1530,11 +1532,18 @@ pub struct PaletteItem {
 impl PaletteItem {
     /// A result with an icon and a title.
     pub fn new(icon: IconName, title: impl Into<SharedString>) -> Self {
-        Self { icon, title: title.into(), detail: None, shortcut: None, selected: false, on_click: None }
+        Self { icon, title: title.into(), detail: None, detail_hits: Vec::new(), shortcut: None, selected: false, on_click: None }
     }
     /// Secondary text (path, notebook) after the title.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+    /// Secondary text with some ranges (bytes) emphasised: the words a search matched.
+    pub fn detail_hits(mut self, detail: impl Into<SharedString>, hits: Vec<std::ops::Range<usize>>) -> Self {
+        let d: SharedString = detail.into();
+        self.detail_hits = hits.into_iter().filter(|r| r.start < r.end && r.end <= d.len() && d.is_char_boundary(r.start) && d.is_char_boundary(r.end)).collect();
+        self.detail = Some(d);
         self
     }
     /// Shortcut hint chip at the right.
@@ -1643,7 +1652,9 @@ impl RenderOnce for CommandPalette {
                                 .child(item.title),
                         )
                         .children(item.detail.map(|d| {
-                            div().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(d)
+                            let hit = gpui::HighlightStyle { color: Some(t.text_strong), font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
+                            let text = gpui::StyledText::new(d).with_highlights(item.detail_hits.into_iter().map(|r| (r, hit)));
+                            div().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(text)
                         })),
                 )
                 .children(item.shortcut.map(Kbd::new));

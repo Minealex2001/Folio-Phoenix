@@ -550,7 +550,7 @@ impl FolioApp {
                 self.rows_changed();
                 self.push_directory(cx);
                 self.sidebar_message =
-                    if self.rows.is_empty() { Some((format!("Aún no hay páginas. Pulsa {}+N", crate::keys::CMD).into(), false)) } else { None };
+                    if self.rows.is_empty() { Some((format!("Aún no hay páginas. Pulsa {}", crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
                 self.backup_notebook_opened(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
@@ -879,7 +879,7 @@ impl FolioApp {
                         }
                         this.screens_dirty(cx);
                         this.sidebar_message = if this.rows.is_empty() {
-                            Some((format!("Aún no hay páginas. Pulsa {}+N", crate::keys::CMD).into(), false))
+                            Some((format!("Aún no hay páginas. Pulsa {}", crate::wording::shortcut("Mod+N")).into(), false))
                         } else {
                             None
                         };

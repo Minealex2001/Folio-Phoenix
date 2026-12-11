@@ -191,7 +191,7 @@ impl Render for SearchView {
         if !empty_query {
             for (i, h) in self.hits.iter().enumerate() {
                 let i = i + off;
-                let detail = if h.block_id.is_some() { h.snippet.replace('\n', " ") } else { String::new() };
+                let (detail, hits) = if h.block_id.is_some() { folio_store::search::split_hits(&h.snippet.replace('\n', " ")) } else { (String::new(), Vec::new()) };
                 let mut item = PaletteItem::new(
                     if h.block_id.is_some() { IconName::Type } else { IconName::FileText },
                     SharedString::from(h.title.clone()),
@@ -202,7 +202,7 @@ impl Render for SearchView {
                     this.open_selected(cx);
                 }));
                 if !detail.is_empty() {
-                    item = item.detail(detail);
+                    item = item.detail_hits(detail, hits);
                 }
                 palette = palette.item(item);
             }

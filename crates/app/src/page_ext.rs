@@ -363,6 +363,7 @@ impl PageView {
             | EditorEvent::PasteImage { .. }
             | EditorEvent::PasteUrl { .. }
             | EditorEvent::SelectBlocks { .. }
+            | EditorEvent::DragOutOfText(_)
             | EditorEvent::PasteBlocks => {}
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
         }
@@ -500,7 +501,7 @@ impl PageView {
                     ("Duplicar".to_string(), "Eliminar".to_string())
                 };
                 menu = menu.entry(MenuLabel::new("Bloque")).entry(
-                    folio_ui::overlays::MenuItem::new(dup).icon(IconName::Copy).shortcut(format!("{}+D", crate::keys::CMD)).on_click(cx.listener(
+                    folio_ui::overlays::MenuItem::new(dup).icon(IconName::Copy).shortcut(crate::wording::shortcut("Mod+D")).on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.close_block_menu(cx);
                             if group {

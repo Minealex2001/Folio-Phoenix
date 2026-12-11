@@ -30,9 +30,13 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     avisos (`notify-rust`), atajos con Cmd en macOS (`keys::cmd!`: gpui 0.3.0 no acepta `secondary-` en
     `KeyBinding::new`), audio del sistema (cpal: process tap en macOS 14.6+, PipeWire en Linux), motor de
     reuniones con Metal y `tools/macos/bundle.sh` (`Folio.app`, Info.plist con permisos y el tipo
-    `.foliobackup`), `tools/linux/install.sh` (lanzador y tipo MIME). Sin hacer fuera de Windows:
-    minimizar a la bandeja, ocultar la ventana en Linux (se minimiza), guiones de `tools/ui-test`, firma y
-    notarización, icono de la app.
+    `.foliobackup`), `tools/linux/install.sh` (lanzador y tipo MIME). Desde el PR #3 (`cloud/plataformas`):
+    ocultar y minimizar a la bandeja/barra de menús (macOS `orderOut:`, X11 retirada ICCCM; en Wayland se
+    minimiza porque xdg-shell no oculta), textos por sistema en `wording.rs` (una prueba falla si un texto
+    escribe «bandeja», «Windows», «Explorador» o «Ctrl» a mano), GPU Metal en el worker, asociación de
+    `.foliobackup` registrada al arrancar en Linux (AppImage) y `tools/ci/smoke.sh` (segunda instancia,
+    autoarranque, copia hasta el flujo de restaurar y, en X11, ventana oculta y vuelta a mostrar). Sin hacer
+    fuera de Windows: guiones de `tools/ui-test`, firma y notarización, icono de la app.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
@@ -211,6 +215,9 @@ del evento externo y su proveedor.
   intenta actualizar esa misma ventana, falla. Diferir con `cx.defer` (ver `meeting_popup.rs`).
 - **Ventanas sin marco:** no pintar esquinas redondeadas propias con fondo opaco (salen blancas); llenar la
   ventana y pedir el redondeo a Windows (`round_corners` en `meeting_popup.rs`).
+- **Sin texto en macOS:** `gpui_platform` necesita la función `font-kit` en macOS (está en
+  `crates/app/Cargo.toml`); sin ella usa `NoopTextSystem` y la ventana sale sin ningún texto. La prueba de
+  humo de macOS en CI falla si vuelve a pasar.
 - `WindowKind::PopUp` es siempre encima y no se puede cambiar en caliente. No hay atajos globales.
 
 ## Dónde está cada cosa (`crates/app/src`)
@@ -242,8 +249,7 @@ Sin verificar o verde:
   probar el dueño); nivel del audio del sistema a cero en algunas pruebas con las dos fuentes; recuperar
   una grabación interrumpida con el motor real sin ver en la app; esquinas de la ventana flotante en
   pantalla; precisión con voz real; sin atajo global; en libretas cifradas el audio se descifra entero en
-  memoria (falta un lector cifrado con salto en `folio-store`); renombrar hablante abre el campo vacío
-  porque `TextField` no tiene selección; el botón «Ver» de la píldora de procesado no hace nada desde
+  memoria (falta un lector cifrado con salto en `folio-store`); el botón «Ver» de la píldora de procesado no hace nada desde
   Inicio; «Reducir movimiento» y tema claro sin repasar en lo nuevo; `E:\fmw` en la raíz del disco (las
   rutas largas rompen la compilación de Vulkan). «Al resumir» en la retención se queda visible por decisión
   del dueño aunque no borre hasta que exista Quill. «Sin página» del mockup no se hace: una reunión vive

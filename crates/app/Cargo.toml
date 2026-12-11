@@ -50,6 +50,18 @@ windows-sys = { version = "0.61", features = [
 # GPUI's Linux backend comes without a display server unless the app asks for one.
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
+# Hiding the main window for real under X11 (withdraw/map from a connection of Folio's own). The same
+# x11rb gpui already uses for X11; pure Rust (RustConnection). MIT OR Apache-2.0.
+x11rb = { version = "0.13", default-features = false }
+
+# On macOS GPUI only draws text with its `font-kit` feature: without it gpui_platform_macos falls back to
+# NoopTextSystem and the window shows no text at all (seen on the owner's Mac on 2026-12-11).
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+
+# AppKit messages to the main window (orderOut:, isMiniaturized): the objc2 gpui already uses. MIT.
+[target.'cfg(target_os = "macos")'.dependencies.objc2]
+version = "0.6"
 
 # Local time zone offset (localtime_r) on macOS and Linux (already in the tree).
 [target.'cfg(unix)'.dependencies]

@@ -203,8 +203,9 @@ const SANS: &[&str] = &["Inter Variable Text", "Inter Variable", "Inter", "Segoe
 const MONO: &[&str] = &["JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas", "Menlo", "Courier New"];
 
 fn pick(installed: &[String], candidates: &[&str]) -> SharedString {
-    // The list can come back empty (seen on macOS in CI: not even the bundled fonts are listed); then
-    // take the bundled family, which is registered anyway, and the system's monospace font.
+    // An empty list means there is no real text system (on macOS, gpui_platform built without its
+    // `font-kit` feature; nothing is drawn then). Name the bundled family anyway, and the system's
+    // monospace font.
     if installed.is_empty() {
         let mono = if cfg!(target_os = "macos") { "Menlo" } else { "Courier New" };
         let name = match candidates.first() {

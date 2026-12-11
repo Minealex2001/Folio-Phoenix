@@ -35,8 +35,60 @@ pub struct ImportReport {
     pub duplicate_block_ids_across_pages: usize,
     /// `tree.json` was missing/unparseable, so sibling order fell back to id order.
     pub tree_json_unreadable: bool,
+    /// The vault's attachments (None: the vault had none, or reading them failed; see kv
+    /// `v1_attachment_import`).
+    pub attachments: Option<crate::V1AttachmentReport>,
+    /// What the vault holds that the import does not carry over (label, count), e.g. comments.
+    pub left_behind: Vec<(&'static str, usize)>,
     pub elapsed: Duration,
 }
+
+/// Where `import_v1` reads a vault from: the `repo/` tree on disk, or an old monolithic
+/// `vault.bin` decrypted in memory (`oldvault`).
+pub(crate) trait V1Source {
+    /// Every page's meta (any order).
+    fn metas(&self) -> Vec<PageMeta>;
+    /// Sibling order: parent id ("" = root) -> page id -> position; false if unreadable.
+    fn tree_order(&self) -> (HashMap<String, HashMap<String, usize>>, bool);
+    fn blocks(&self, page_id: &str) -> Result<Vec<Block>>;
+    /// The vault-level `vault/meta.json`, kept for export.
+    fn vault_meta_json(&self) -> Option<Vec<u8>>;
+}
+
+struct RepoSource<'a> {
+    repo: &'a Path,
+    vault: Vault,
+}
+
+impl V1Source for RepoSource<'_> {
+    fn metas(&self) -> Vec<PageMeta> {
+        self.vault.all_page_metas()
+    }
+    fn tree_order(&self) -> (HashMap<String, HashMap<String, usize>>, bool) {
+        read_tree_order(self.repo)
+    }
+    fn blocks(&self, page_id: &str) -> Result<Vec<Block>> {
+        self.vault.load_blocks(page_id)
+    }
+    fn vault_meta_json(&self) -> Option<Vec<u8>> {
+        fs::read(self.repo.join("vault").join("meta.json")).ok()
+    }
+}
+
+/// The import was cancelled through its progress callback; nothing was committed.
+#[derive(Debug, Clone, Copy)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("import cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// Progress of an import: (pages done, pages total); return false to cancel.
+pub type PageProgress<'a> = &'a mut dyn FnMut(usize, usize) -> bool;
 
 #[derive(Debug, Clone)]
 pub struct ExportReport {
@@ -110,15 +162,51 @@ impl Store {
     /// source is opened read-only through folio-core. FTS triggers are dropped
     /// for the load and the index is rebuilt in a single pass at the end.
     pub fn import_v1(&mut self, repo: &Path) -> Result<ImportReport> {
+        self.import_v1_with(repo, &mut |_, _| true)
+    }
+
+    /// [`Self::import_v1`] with progress and cancel (a cancel rolls the pages back and
+    /// returns [`Cancelled`]; attachments are imported after the pages' commit).
+    pub fn import_v1_with(&mut self, repo: &Path, progress: PageProgress) -> Result<ImportReport> {
+        let t0 = Instant::now();
+        let src = RepoSource { repo, vault: Vault::open(repo)? };
+        let mut rep = self.import_from(&src, progress)?;
+        rep.left_behind = left_behind_in_repo(repo);
+        self.finish_v1_attachments(repo, &mut rep);
+        rep.elapsed = t0.elapsed();
+        Ok(rep)
+    }
+
+    /// Attachments of a v1 vault (`<vault>/attachments`, see `attachments::v1_source_dirs`),
+    /// best effort: the pages are already committed.
+    pub(crate) fn finish_v1_attachments(&mut self, repo: &Path, rep: &mut ImportReport) {
+        // The summary (or the error) is kept in kv `v1_attachment_import`; the call can be repeated.
+        let summary = match self.import_v1_attachments(repo) {
+            Ok(r) if r.files == 0 && r.missing_files == 0 => None,
+            Ok(r) => {
+                rep.attachments = Some(r.clone());
+                Some(format!("{r:?}"))
+            }
+            Err(e) => Some(format!("error: {e:#}")),
+        };
+        if let Some(sm) = summary {
+            let _ = self.kv_set("v1_attachment_import", sm.as_bytes());
+        }
+    }
+
+    /// Pages and blocks of `src` into this (empty) store in ONE transaction.
+    pub(crate) fn import_from(&mut self, src: &dyn V1Source, progress: PageProgress) -> Result<ImportReport> {
         let t0 = Instant::now();
         let existing: i64 = self.conn.query_row("SELECT COUNT(*) FROM pages", [], |r| r.get(0))?;
         if existing > 0 {
             bail!("import_v1 needs an empty store");
         }
-        let vault = Vault::open(repo)?;
-        let mut metas = vault.all_page_metas();
+        let mut metas = src.metas();
         metas.sort_by(|a, b| a.id.cmp(&b.id));
-        let (tree, tree_ok) = read_tree_order(repo);
+        let (tree, tree_ok) = src.tree_order();
+        if !progress(0, metas.len()) {
+            return Err(Cancelled.into());
+        }
 
         // sibling keys: group by tree_key, order by (position in tree.json, id)
         let by_id: HashMap<&str, &PageMeta> = metas.iter().map(|m| (m.id.as_str(), m)).collect();
@@ -151,7 +239,10 @@ impl Store {
                 "INSERT INTO ops(ts, actor, page_id, block_id, kind, payload) VALUES (?1,?2,?3,NULL,'page.import',?4)",
             )?;
             for (page_no, m) in metas.iter().enumerate() {
-                let blocks = match vault.load_blocks(&m.id) {
+                if page_no % 64 == 0 && !progress(page_no, metas.len()) {
+                    return Err(Cancelled.into());
+                }
+                let blocks = match src.blocks(&m.id) {
                     Ok(b) => b,
                     Err(_) => {
                         failed += 1;
@@ -202,24 +293,17 @@ impl Store {
                 ins_op.execute(params![ts, actor, m.id, format!("{{\"blocks\":{}}}", blocks.len())])?;
             }
         }
-        if let Ok(bytes) = fs::read(repo.join("vault").join("meta.json")) {
+        if let Some(bytes) = src.vault_meta_json() {
             tx.execute("INSERT OR REPLACE INTO kv(key, value) VALUES ('vault_meta_json', ?1)", [bytes])?;
+        }
+        if !progress(metas.len(), metas.len()) {
+            return Err(Cancelled.into());
         }
         tx.execute("INSERT INTO pages_fts(pages_fts) VALUES('rebuild')", [])?;
         tx.execute("INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')", [])?;
         tx.execute_batch(FTS_TRIGGERS)?;
         log_op(&tx, &actor, None, None, "vault.import", Some(&serde_json::json!({"pages": metas.len(), "blocks": blocks_total, "ids_replaced": n_empty + n_dup_page + n_dup_other}).to_string()))?;
         tx.commit()?;
-        // v1 attachments (`<vault>/attachments`): best effort, the pages are already committed.
-        // The summary (or the error) is kept in kv `v1_attachment_import`; the call can be repeated.
-        let summary = match self.import_v1_attachments(repo) {
-            Ok(r) if r.files == 0 && r.missing_files == 0 => None,
-            Ok(r) => Some(format!("{r:?}")),
-            Err(e) => Some(format!("error: {e:#}")),
-        };
-        if let Some(sm) = summary {
-            let _ = self.kv_set("v1_attachment_import", sm.as_bytes());
-        }
         Ok(ImportReport {
             pages: metas.len(),
             blocks: blocks_total,
@@ -229,6 +313,8 @@ impl Store {
             duplicate_block_ids_in_page: n_dup_page,
             duplicate_block_ids_across_pages: n_dup_other,
             tree_json_unreadable: !tree_ok,
+            attachments: None,
+            left_behind: Vec::new(),
             elapsed: t0.elapsed(),
         })
     }
@@ -328,6 +414,49 @@ impl Store {
         self.export_v1_attachments(dest_repo)?;
         Ok(ExportReport { pages: metas.len(), blocks: blocks_total, elapsed: t0.elapsed() })
     }
+}
+
+/// Labels of what an old vault can hold that the import does not carry over yet.
+pub const LEFT_COMMENTS: &str = "comentarios de página";
+pub const LEFT_TEMPLATES: &str = "plantillas de página";
+pub const LEFT_AI_CHATS: &str = "conversaciones con Quill";
+pub const LEFT_INTEGRATIONS: &str = "conexiones de integraciones (Jira, Slack…)";
+pub const LEFT_HISTORY: &str = "versiones anteriores del historial";
+pub const LEFT_PROFILES: &str = "perfiles locales";
+
+/// Counts of what `repo/` (and its vault folder) holds that is not imported.
+fn left_behind_in_repo(repo: &Path) -> Vec<(&'static str, usize)> {
+    let count_json = |d: &Path| {
+        fs::read_dir(d).map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).count()).unwrap_or(0)
+    };
+    let mut comments = 0;
+    if let Ok(shards) = fs::read_dir(repo.join("pages")) {
+        for shard in shards.flatten() {
+            for page in fs::read_dir(shard.path()).into_iter().flatten().flatten() {
+                if let Ok(s) = fs::read_to_string(page.path().join("comments.jsonl")) {
+                    comments += s.lines().filter(|l| !l.trim().is_empty()).count();
+                }
+            }
+        }
+    }
+    let v = repo.join("vault");
+    let history = repo.parent().map(|p| count_files_named(&p.join("versions"))).unwrap_or(0);
+    [
+        (LEFT_COMMENTS, comments),
+        (LEFT_TEMPLATES, count_json(&v.join("templates"))),
+        (LEFT_AI_CHATS, count_json(&v.join("ai_chats"))),
+        (LEFT_INTEGRATIONS, count_json(&v.join("integrations"))),
+        (LEFT_PROFILES, count_json(&v.join("profiles"))),
+        (LEFT_HISTORY, history),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .collect()
+}
+
+/// Snapshot files under the old app's `versions/` (one per saved version).
+fn count_files_named(dir: &Path) -> usize {
+    fs::read_dir(dir).map(|rd| rd.flatten().filter(|e| e.path().is_file()).count()).unwrap_or(0)
 }
 
 /// Fractional keys for every page, ordered within its sibling group by

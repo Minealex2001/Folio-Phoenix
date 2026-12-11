@@ -25,6 +25,12 @@ hmac = "0.13"                 # header authentication
 zeroize = "1"                 # wipe keys and passwords from memory
 getrandom = "0.4"             # OS random numbers
 unicode-normalization = "0.1" # NFKC normalisation of passwords
+# Old Flutter notebooks (src/oldvault.rs): AES-256-GCM as the old app used it. Apache-2.0 OR MIT.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+# The old app's data folder on each system. MIT OR Apache-2.0.
+dirs = "6"
+# The old app's notebook names on macOS (its preferences .plist, binary or XML). MIT.
+plist = { version = "1", default-features = false }
 # Backups are one ZIP file (entries stored, not compressed: attachments are mostly compressed or encrypted already). MIT.
 zip = { version = "9", default-features = false }
 

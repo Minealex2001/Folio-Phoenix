@@ -87,6 +87,46 @@ pub struct Settings {
     pub minimize_to_tray: bool,
     /// The one-time notice «Folio sigue en la bandeja» was shown.
     pub tray_notice_shown: bool,
+    /// First use of this installation (`onboarding` in the file): None until it starts.
+    pub first_run: Option<FirstRunMark>,
+}
+
+/// Where the first use of this installation got to (see `first_run.rs`). Never holds a password.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct FirstRunMark {
+    pub done: bool,
+    /// welcome, name, protection, password, key, look, device, extras.
+    pub step: String,
+    /// The notebook made by the flow, once it exists (id).
+    pub notebook: Option<String>,
+    pub name: String,
+    pub icon: String,
+    pub encrypted: bool,
+    pub at_ms: i64,
+}
+
+/// Version of the first-use flow written in the mark.
+pub const FIRST_RUN_VERSION: u64 = 1;
+
+impl FirstRunMark {
+    fn to_json(&self) -> Value {
+        json!({"done": self.done, "version": FIRST_RUN_VERSION, "step": self.step, "notebook": self.notebook,
+               "name": self.name, "icon": self.icon, "encrypted": self.encrypted, "at": self.at_ms})
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        let s = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        Some(Self {
+            done: o.get("done").and_then(Value::as_bool).unwrap_or(false),
+            step: s("step"),
+            notebook: o.get("notebook").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string),
+            name: s("name"),
+            icon: s("icon"),
+            encrypted: o.get("encrypted").and_then(Value::as_bool).unwrap_or(true),
+            at_ms: o.get("at").and_then(Value::as_i64).unwrap_or(0),
+        })
+    }
 }
 
 /// Default minutes before auto-lock.
@@ -105,6 +145,7 @@ impl Default for Settings {
             close_to_tray: true,
             minimize_to_tray: false,
             tray_notice_shown: false,
+            first_run: None,
         }
     }
 }
@@ -127,6 +168,7 @@ impl Settings {
             "closeToTray": self.close_to_tray,
             "minimizeToTray": self.minimize_to_tray,
             "trayNoticeShown": self.tray_notice_shown,
+            "onboarding": self.first_run.as_ref().map(FirstRunMark::to_json),
         })
     }
 
@@ -157,6 +199,7 @@ impl Settings {
                 *field = b;
             }
         }
+        s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
         s
     }
 
@@ -282,6 +325,19 @@ mod tests {
         let s = Settings { close_to_tray: false, minimize_to_tray: true, tray_notice_shown: true, ..def };
         assert_eq!(Settings::from_json(&s.to_json()), s);
         assert!(Settings::from_json(&json!({})).close_to_tray, "a file from before the setting keeps it on");
+    }
+
+    #[test]
+    fn the_first_run_mark_round_trips_and_is_absent_by_default() {
+        assert_eq!(Settings::default().first_run, None);
+        assert!(Settings::default().to_json()["onboarding"].is_null());
+        let m = FirstRunMark { done: false, step: "look".into(), notebook: Some("nb1".into()), name: "Diario".into(), icon: "star".into(), encrypted: true, at_ms: 5 };
+        let s = Settings { first_run: Some(m.clone()), ..Settings::default() };
+        assert_eq!(Settings::from_json(&s.to_json()).first_run, Some(m));
+        assert_eq!(s.to_json()["onboarding"]["version"], FIRST_RUN_VERSION);
+        assert!(s.to_json()["onboarding"].get("password").is_none());
+        // junk is ignored
+        assert_eq!(Settings::from_json(&json!({"onboarding": 3})).first_run, None);
     }
 
     #[test]
