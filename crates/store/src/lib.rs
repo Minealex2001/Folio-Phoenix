@@ -18,6 +18,7 @@ pub mod synth;
 
 mod encrypted;
 mod meetings;
+mod secrets;
 mod store;
 mod trash;
 mod trashops;
