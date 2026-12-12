@@ -445,6 +445,8 @@ jobs:
           merge-multiple: true
       - name: SHA256SUMS
         run: |
+          # A re-run also downloads the SHA256SUMS of the earlier attempt: it must not be summed.
+          rm -f dist/SHA256SUMS
           [ -n "$(ls -A dist 2>/dev/null)" ] || { echo "::error::no installers were built"; exit 1; }
           cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS && sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v7
