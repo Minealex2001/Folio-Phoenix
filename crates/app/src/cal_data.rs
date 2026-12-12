@@ -37,6 +37,9 @@ pub struct CalData {
     pub items: Vec<CalItem>,
     pub open_tasks: i64,
     pub loaded_ms: i64,
+    /// The accounts of the notebook, in order, with the ids of their calendars (the side list groups
+    /// them under the account; sources not listed here are subscriptions).
+    pub accounts: Vec<(String, Vec<String>)>,
     /// Changes to accounts' events that the server refused.
     pub conflicts: Vec<crate::calendar_view::conflict::Conflict>,
 }
@@ -130,7 +133,24 @@ pub fn load(db: &Path, from: i64, to: i64, clock: &Clock, offset: &dyn Fn(i64) -
         }
     }
     let conflicts = crate::calendar_view::conflict::load(&store)?;
-    Ok(CalData { from, to, today, calendars, sources, source_counts, items, open_tasks, loaded_ms: clock.now_ms, conflicts })
+    let mut accounts = Vec::new();
+    for a in store.cal_accounts()? {
+        let ids = store.cal_account_sources(&a.account.id)?.into_iter().map(|(s, _)| s.id).collect();
+        accounts.push((account_heading(&a.account.provider, &a.account.display), ids));
+    }
+    Ok(CalData { from, to, today, calendars, sources, source_counts, items, open_tasks, loaded_ms: clock.now_ms, accounts, conflicts })
+}
+
+/// How the side list names an account: «ana@icloud.com · iCloud».
+pub fn account_heading(provider: &str, display: &str) -> String {
+    let service = match provider {
+        "icloud" => "iCloud",
+        "caldav" => "CalDAV",
+        "microsoft" => "Microsoft",
+        "google" => "Google",
+        other => other,
+    };
+    format!("{display} · {service}")
 }
 
 // ------------------------------------------------------------------ writes (on the writer thread)

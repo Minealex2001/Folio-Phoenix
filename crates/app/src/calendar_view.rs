@@ -430,7 +430,17 @@ impl CalendarScreen {
     pub(super) fn target_calendars(&self) -> Vec<Calendar> {
         let Some(d) = &self.data else { return Vec::new() };
         let mut out = d.calendars.clone();
-        out.extend(d.sources.iter().filter(|s| crate::cal_accounts::writable(s)).map(source_as_calendar));
+        let writable: Vec<&Source> = d.sources.iter().filter(|s| crate::cal_accounts::writable(s)).collect();
+        for s in &writable {
+            let mut c = source_as_calendar(s);
+            // Two «Trabajo» (an own one and the account's) are told apart by the account.
+            let clash = d.calendars.iter().any(|o| o.name == s.name) || writable.iter().any(|o| o.id != s.id && o.name == s.name);
+            if clash && let Some((head, _)) = d.accounts.iter().find(|(_, ids)| ids.contains(&s.id)) {
+                let account = head.split(" · ").next().unwrap_or(head);
+                c.name = format!("{} ({account})", s.name);
+            }
+            out.push(c);
+        }
         out
     }
 
@@ -1084,7 +1094,7 @@ fn min_of(w: When) -> Option<u32> {
 }
 
 /// Second line of a subscription: what it holds and how fresh it is, or why it failed (and what stays).
-fn source_status(s: &Source, count: i64, now: i64) -> (String, bool) {
+fn source_status(s: &Source, count: i64, now: i64, account: bool) -> (String, bool) {
     match (&s.last_error, s.last_ok_ms) {
         (Some(e), ok) => {
             let msg = m::unpack_error(e).1.to_string();
@@ -1093,7 +1103,8 @@ fn source_status(s: &Source, count: i64, now: i64) -> (String, bool) {
                 None => (msg, true),
             }
         }
-        (None, Some(ok)) => (format!("{count} elementos · {}", age_text(now - ok)), false),
+        (None, Some(ok)) if account => (format!("Sincronizado {}", age_text(now - ok)), false),
+        (None, Some(ok)) => (format!("{} · {}", if count == 1 { "1 elemento".to_string() } else { format!("{count} elementos") }, age_text(now - ok)), false),
         (None, None) => ("Sin sincronizar".to_string(), false),
     }
 }
@@ -1431,6 +1442,11 @@ impl CalendarScreen {
 
     fn render_side(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let head = |s: &'static str| div().px(t.space_2).pt(t.space_3).pb(t.space_1).text_size(t.text_2xs).font_weight(FontWeight::MEDIUM).text_color(t.text_faint).child(s.to_uppercase());
+        // An account keeps its own spelling (an address is not shouted).
+        let head_owned = |s: String| {
+            let text = if s.starts_with("Suscritos") { s.to_uppercase() } else { s };
+            div().px(t.space_2).pt(t.space_3).pb(t.space_1).text_size(t.text_2xs).font_weight(FontWeight::MEDIUM).text_color(t.text_faint).child(text)
+        };
         let count_of = |g: &str| self.data.as_ref().map(|d| d.items.iter().filter(|i| !i.is_task() && i.group == g).count()).unwrap_or(0);
         let mut col = div().flex().flex_col().gap(t.space_0_5);
         if self.locked {
@@ -1450,14 +1466,28 @@ impl CalendarScreen {
                 ),
             );
             col = col.children(self.own_section(t, &count_of, cx));
-            if !d.sources.is_empty() {
-                col = col.child(head("Suscritos (solo lectura)"));
-                let now = Clock::now().now_ms;
-                for s in &d.sources {
+            let in_account: HashSet<&str> = d.accounts.iter().flat_map(|(_, ids)| ids.iter().map(|s| s.as_str())).collect();
+            let now = Clock::now().now_ms;
+            let mut groups: Vec<(String, Vec<&Source>)> = d
+                .accounts
+                .iter()
+                .map(|(name, ids)| (name.clone(), ids.iter().filter_map(|id| d.sources.iter().find(|s| &s.id == id)).collect()))
+                .collect();
+            let subs: Vec<&Source> = d.sources.iter().filter(|s| !in_account.contains(s.id.as_str())).collect();
+            if !subs.is_empty() {
+                groups.push(("Suscritos (solo lectura)".to_string(), subs));
+            }
+            for (name, list) in groups {
+                if list.is_empty() {
+                    continue;
+                }
+                col = col.child(head_owned(name.clone()));
+                let account = !name.starts_with("Suscritos");
+                for s in list {
                     let id = s.id.clone();
-                    let sub = source_status(s, d.source_counts.get(&s.id).copied().unwrap_or(0), now);
+                    let sub = source_status(s, d.source_counts.get(&s.id).copied().unwrap_or(0), now, account);
                     let busy = self.refreshing.contains(&s.id);
-                    let sub = if busy { ("Actualizando…".to_string(), false) } else { sub };
+                    let sub = if busy { (if account { "Sincronizando…" } else { "Actualizando…" }.to_string(), false) } else { sub };
                     col = col.child(
                         self.side_row(SharedString::from(format!("ss-{}", s.id)), cal_color(t, &s.color), s.name.clone(), s.visible, Some(sub), Some(count_of(&s.id)), t)
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&id, cx))),
@@ -2111,7 +2141,10 @@ impl CalendarScreen {
             Origin::Task => "Tarea de una página".to_string(),
             Origin::Event => self.data.as_ref().and_then(|d| d.calendars.iter().find(|c| c.id == it.group)).map(|c| c.name.clone()).unwrap_or_default(),
             Origin::External => {
-                let name = self.data.as_ref().and_then(|d| d.sources.iter().find(|s| s.id == it.group)).map(|s| s.name.clone()).unwrap_or_default();
+                let mut name = self.data.as_ref().and_then(|d| d.sources.iter().find(|s| s.id == it.group)).map(|s| s.name.clone()).unwrap_or_default();
+                if let Some((head, _)) = self.data.as_ref().and_then(|d| d.accounts.iter().find(|(_, ids)| ids.contains(&it.group))) {
+                    name = format!("{name} · {head}");
+                }
                 match &it.sync {
                     _ if !it.editable => format!("{name} · solo lectura"),
                     folio_core::calendar::SyncStatus::Pending => format!("{name} · sin enviar todavía"),

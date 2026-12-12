@@ -52,6 +52,14 @@ pub fn service_name(provider: &str, display: &str) -> String {
     }
 }
 
+/// «de iCloud», «del servidor».
+pub fn of_service(service: &str) -> String {
+    match service.strip_prefix("el ") {
+        Some(rest) => format!("del {rest}"),
+        None => format!("de {service}"),
+    }
+}
+
 /// The conflicts of the notebook, oldest first (read on the background executor).
 pub fn load(store: &folio_store::Store) -> anyhow::Result<Vec<Conflict>> {
     let mut out = Vec::new();
@@ -165,7 +173,7 @@ impl CalendarScreen {
                         cx.emit(CalEvent::Info(format!("Tu cambio en «{title}» se vuelve a aplicar en {}.", c.service)));
                         this.sync_now(src, cx);
                     }
-                    Ok(()) => cx.emit(CalEvent::Info(format!("Te quedas con la versión de {}.", c.service))),
+                    Ok(()) => cx.emit(CalEvent::Info(format!("Te quedas con la versión {}.", of_service(&c.service)))),
                     Err(e) => cx.emit(CalEvent::Error(format!("No se pudo: {e}"))),
                 }
                 this.reload(cx);
@@ -218,7 +226,7 @@ impl CalendarScreen {
                 })),
             )
             .child(Button::new("cf-recover", recover_label).sm().primary().disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.conflict_answer(c1.clone(), true, cx))))
-            .child(IconButton::new("cf-dismiss", IconName::X).sm().tooltip(format!("Quedarme con la versión de {}", c.service)).disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.conflict_answer(c2.clone(), false, cx))));
+            .child(IconButton::new("cf-dismiss", IconName::X).sm().tooltip(format!("Quedarme con la versión {}", of_service(&c.service))).disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.conflict_answer(c2.clone(), false, cx))));
         let compare = self.conflicts.compare.then(|| {
             let side = |label: String, value: String, strong: bool| {
                 div()
@@ -249,8 +257,8 @@ impl CalendarScreen {
                         .child(side(format!("En {} ahora", c3.service), version_text(c3.server.as_ref(), c3.mine.as_ref()), true)),
                 )
                 .child(div().text_size(t.text_xs).text_color(t.text_muted).child(format!(
-                    "Gana la versión de {}: Folio no pisa lo que alguien cambió antes que tú.{}",
-                    c3.service,
+                    "Gana la versión {}: Folio no pisa lo que alguien cambió antes que tú.{}",
+                    of_service(&c3.service),
                     if c3.where_.is_empty() { String::new() } else { format!(" Calendario: {}.", c3.where_) }
                 )));
             folio_ui::motion::slide_in(card, folio_ui::motion::replay_id("cf-cmp", c3.seq as usize), t, Edge::Top, px(4.), t.motion_base)
@@ -270,6 +278,8 @@ mod tests {
         assert_eq!(service_name("icloud", "ana@icloud.com"), "iCloud");
         assert_eq!(service_name("caldav", "ana@cal.example.org"), "cal.example.org");
         assert_eq!(service_name("caldav", "ana"), "el servidor");
+        assert_eq!(of_service("el servidor"), "del servidor");
+        assert_eq!(of_service("iCloud"), "de iCloud");
         let a = ItemData::new("Revisión", When::Floating(Wall::new(100, 960)), Some(When::Floating(Wall::new(100, 1020))));
         let mut b = a.clone();
         b.start = When::Floating(Wall::new(100, 900));
