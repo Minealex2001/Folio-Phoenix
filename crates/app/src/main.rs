@@ -55,6 +55,7 @@ mod meeting_settings;
 mod meeting_models;
 mod meetings_glue;
 mod capture;
+mod acct_secrets;
 mod cal_alarms;
 mod cal_composer;
 mod cal_connect;

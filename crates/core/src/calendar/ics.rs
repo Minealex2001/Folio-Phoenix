@@ -37,14 +37,14 @@ pub struct IcsDoc {
 }
 
 #[derive(Debug, Clone)]
-struct Line {
-    name: String,
-    params: Vec<(String, String)>,
-    value: String,
+pub(crate) struct Line {
+    pub(crate) name: String,
+    pub(crate) params: Vec<(String, String)>,
+    pub(crate) value: String,
 }
 
 impl Line {
-    fn param(&self, k: &str) -> Option<&str> {
+    pub(crate) fn param(&self, k: &str) -> Option<&str> {
         self.params.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
     }
 }
@@ -119,7 +119,7 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-fn parse_line(l: &str) -> Option<Line> {
+pub(crate) fn parse_line(l: &str) -> Option<Line> {
     // The name and parameters end at the first `:` that is not inside quotes.
     let mut in_q = false;
     let mut colon = None;
@@ -270,7 +270,7 @@ fn parse_when(l: &Line, zones: &Zones, warn: &mut Vec<String>) -> Option<When> {
 }
 
 /// `P1DT2H30M`, `PT45M`, `P2W` to minutes.
-fn parse_duration_min(s: &str) -> Option<i64> {
+pub(crate) fn parse_duration_min(s: &str) -> Option<i64> {
     let s = s.trim();
     let (neg, s) = match s.as_bytes().first()? {
         b'-' => (true, &s[1..]),
@@ -434,6 +434,7 @@ pub fn parse(text: &str) -> Result<IcsDoc, IcsError> {
                 url,
                 // Reminders of a subscribed calendar are its owner's, not ours.
                 alarms: Vec::new(),
+                raw: None,
             },
             editable: false,
             sync: SyncStatus::Synced,
@@ -514,12 +515,12 @@ pub fn fold_line(line: &str) -> String {
     out
 }
 
-fn stamp(ms: i64) -> String {
+pub(crate) fn stamp(ms: i64) -> String {
     let w = Wall::from_ms(ms);
     format!("{}Z", w.ics())
 }
 
-fn when_line(name: &str, w: When) -> String {
+pub(crate) fn when_line(name: &str, w: When) -> String {
     match w {
         When::Date(d) => {
             let (y, m, day) = super::date::civil_from_days(d);

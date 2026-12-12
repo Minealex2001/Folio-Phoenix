@@ -153,6 +153,42 @@ pub fn builtin_offset(name: &str, w: Wall) -> Option<i32> {
     Some(if utc_std >= start && utc_std < end { std + 3600 } else { std })
 }
 
+/// A `VTIMEZONE` block (unfolded lines, `BEGIN` to `END`) describing a built-in zone with today's
+/// rules, for writing times with `TZID=name` (RFC 5545 §3.6.5: every `TZID` used needs one).
+pub fn builtin_vtimezone(name: &str) -> Option<Vec<String>> {
+    let (std, dst) = builtin(name)?;
+    let off = |s: i32| format!("{}{:02}{:02}", if s < 0 { '-' } else { '+' }, s.abs() / 3600, (s.abs() % 3600) / 60);
+    let tzid = name.replace(['\r', '\n', ';', ':', '"'], "");
+    let mut l = vec!["BEGIN:VTIMEZONE".to_string(), format!("TZID:{tzid}")];
+    let mut comp = |kind: &str, start: String, rule: Option<&str>, from: i32, to: i32| {
+        l.push(format!("BEGIN:{kind}"));
+        l.push(format!("DTSTART:{start}"));
+        if let Some(r) = rule {
+            l.push(format!("RRULE:{r}"));
+        }
+        l.push(format!("TZOFFSETFROM:{}", off(from)));
+        l.push(format!("TZOFFSETTO:{}", off(to)));
+        l.push(format!("END:{kind}"));
+    };
+    match dst {
+        Dst::None => comp("STANDARD", "19700101T000000".into(), None, std, std),
+        // EU: last Sunday of March and of October at 01:00 UTC (local wall time of the change).
+        Dst::Eu => {
+            let h_on = (3600 + std) / 3600;
+            let h_off = (3600 + std + 3600) / 3600;
+            comp("DAYLIGHT", format!("19700329T{h_on:02}0000"), Some("FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU"), std, std + 3600);
+            comp("STANDARD", format!("19701025T{h_off:02}0000"), Some("FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU"), std + 3600, std);
+        }
+        // US: second Sunday of March and first Sunday of November at 02:00 local.
+        Dst::Us => {
+            comp("DAYLIGHT", "19700308T020000".into(), Some("FREQ=YEARLY;BYMONTH=3;BYDAY=2SU"), std, std + 3600);
+            comp("STANDARD", "19701101T020000".into(), Some("FREQ=YEARLY;BYMONTH=11;BYDAY=1SU"), std + 3600, std);
+        }
+    }
+    l.push("END:VTIMEZONE".into());
+    Some(l)
+}
+
 /// Epoch-day of a civil date (re-exported for the parser's tests).
 pub fn day_of(y: i64, m: i64, d: i64) -> i64 {
     days_from_civil(y, m, d)

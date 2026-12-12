@@ -6,7 +6,7 @@ use super::model::{ItemData, Wall, When};
 use super::recur::{occurrences, parse_rrule};
 
 /// Which part of a series a change applies to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Scope {
     /// Only the occurrence acted on: it leaves the series (an `EXDATE`) and becomes its own event.
     One,

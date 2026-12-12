@@ -619,7 +619,10 @@ pub fn pack_error(kind: fc::FetchErrorKind, message: &str) -> String {
         fc::FetchErrorKind::Auth => "auth",
         fc::FetchErrorKind::BadData => "baddata",
         fc::FetchErrorKind::Config => "config",
-        fc::FetchErrorKind::Other => "other",
+        fc::FetchErrorKind::Other | fc::FetchErrorKind::SyncTokenInvalid => "other",
+        fc::FetchErrorKind::AuthExpired => "reauth",
+        fc::FetchErrorKind::Conflict => "conflict",
+        fc::FetchErrorKind::Throttled { .. } => "throttled",
     };
     format!("{code}|{message}")
 }

@@ -1991,6 +1991,7 @@ dependencies = [
  "folio-icons",
  "folio-interop",
  "folio-meeting",
+ "folio-secrets",
  "folio-store",
  "folio-ui",
  "folio-update",
@@ -2017,9 +2018,11 @@ name = "folio-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "quick-xml 0.42.0",
  "serde",
  "serde_json",
  "tempfile",
+ "ureq 3.6.0",
  "uuid",
 ]
 

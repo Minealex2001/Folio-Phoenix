@@ -8,11 +8,28 @@
 //! [`Registry`].
 //!
 //! Providers do blocking work (network): the app runs them off the UI thread.
+//!
+//! ## Accounts (CalDAV, iCloud; later Microsoft, Google)
+//!
+//! A provider that signs in ([`CalendarProvider::sign_in`] is not [`SignIn::None`]) works on an
+//! [`Account`]: one sign-in, many calendars ([`RemoteCalendar`]), each stored as one [`Source`] linked
+//! to the account (`cal_sources.account_id` / `remote_id`). Such providers implement
+//! [`discover`](CalendarProvider::discover), [`list_calendars`](CalendarProvider::list_calendars),
+//! [`sync`](CalendarProvider::sync) (incremental, with an opaque [`SyncState`]) and
+//! [`write`](CalendarProvider::write). The secret (password, app-specific password, later a token)
+//! is never stored by a provider nor kept in `config`: the app reads it from its secrets API and
+//! passes it as [`Credentials`] to each call.
+//!
+//! ICS subscriptions keep using [`CalendarProvider::fetch`]; every new method has a default, so
+//! existing providers and callers behave exactly as before.
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use super::ics;
-use super::model::{ExternalItem, Source};
+use super::model::{ExternalItem, ItemData, Source, SyncStatus};
+use super::series::Scope;
 
 /// Why a fetch failed, in terms the screen can word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +46,18 @@ pub enum FetchErrorKind {
     Config,
     /// Anything else.
     Other,
+    /// The account's sign-in is no longer valid (password changed, app-specific password revoked,
+    /// token expired): the user must sign in again. Do not retry automatically.
+    AuthExpired,
+    /// A write was refused because the item changed on the server since we read it (HTTP 412 on
+    /// `If-Match` / `If-None-Match`). The server's version wins; see the store's outbox.
+    Conflict,
+    /// The server asks us to slow down (HTTP 429, or 503 with `Retry-After`). Retry no sooner than
+    /// `retry_after_s` seconds (when the server said).
+    Throttled { retry_after_s: Option<u64> },
+    /// The stored incremental-sync token is no longer valid (CalDAV `DAV:valid-sync-token`,
+    /// RFC 6578 §3.2; Google 410): sync again from scratch with `SyncState(None)`.
+    SyncTokenInvalid,
 }
 
 /// A failed fetch.
@@ -60,6 +89,263 @@ pub struct Fetched {
     pub warnings: Vec<String>,
 }
 
+// ------------------------------------------------------------------ accounts
+
+/// A signed-in account of a provider (CalDAV server, iCloud...). `config` is provider specific and
+/// never holds a secret (CalDAV: `{"url": "...", "user": "...", "principal": "...", "home": "..."}`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    /// The provider's [`CalendarProvider::id`] (`"caldav"`, `"icloud"`).
+    pub provider: String,
+    /// What the user recognises the account by (an e-mail address, `user@server`).
+    pub display: String,
+    pub config: serde_json::Value,
+}
+
+/// The secret of an account, passed to each call; providers never store it. The app reads it from
+/// the system keyring (or the encrypted notebook) right before the call and drops it after.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credentials {
+    pub user: String,
+    /// A password or app-specific password (later: an OAuth access token).
+    pub password: String,
+}
+
+impl Credentials {
+    pub fn new(user: impl Into<String>, password: impl Into<String>) -> Self {
+        Self { user: user.into(), password: password.into() }
+    }
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never print the secret (logs, panics).
+        f.debug_struct("Credentials").field("user", &self.user).field("password", &"<hidden>").finish()
+    }
+}
+
+/// How the app signs in to a provider. The app runs the interactive part; providers never open a
+/// browser or ask anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignIn {
+    /// No sign-in (an ICS address).
+    None,
+    /// A user name and a password (an app-specific one where the service has them).
+    Password {
+        /// The fixed server, when the provider has one (iCloud); `None`: the user types its address.
+        server: Option<&'static str>,
+        /// A short hint for the sign-in sheet (Spanish, shown as is).
+        help: &'static str,
+    },
+}
+
+/// Where an account stands (stored in `cal_accounts.status`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AccountStatus {
+    Ok,
+    /// Sign in again ([`FetchErrorKind::AuthExpired`]); the account is not synced until then.
+    Reauth,
+    /// The last sync failed for another reason (see the account's last error).
+    Error,
+}
+
+impl AccountStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AccountStatus::Ok => "ok",
+            AccountStatus::Reauth => "reauth",
+            AccountStatus::Error => "error",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "reauth" => AccountStatus::Reauth,
+            "error" => AccountStatus::Error,
+            _ => AccountStatus::Ok,
+        }
+    }
+}
+
+/// One calendar of an account, as the server lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteCalendar {
+    /// The provider's id of the calendar (CalDAV: the collection's absolute URL). Stored as the
+    /// source's `remote_id`.
+    pub id: String,
+    pub name: String,
+    /// The server's colour (`#RRGGBB` or `#RRGGBBAA`), if it has one. The app maps it to a palette key.
+    pub color: Option<String>,
+    /// Whether the signed-in user may create, change and delete events in it.
+    pub writable: bool,
+    /// The account's main calendar, when the server says (CalDAV does not: always false).
+    pub is_primary: bool,
+    /// A cheap change marker of the whole calendar (CalDAV `DAV:sync-token` or `CS:getctag`): if it
+    /// equals the one seen at the last sync, nothing changed. Informative only.
+    pub change_tag: Option<String>,
+}
+
+/// Opaque incremental-sync state of one calendar (CalDAV sync-token, Graph deltaLink...). `None`:
+/// never synced, or start again from scratch. Stored in `cal_sources.sync_state` in the same
+/// transaction as the changes it describes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncState(pub Option<String>);
+
+/// One change reported by a sync.
+///
+/// Item ids of one server object: an object may become several items (a recurring series and its
+/// overridden occurrences). Their ids are `<object id>` and `<object id>#<suffix>`; a
+/// [`Change::Remove`] of `<object id>` removes them all. A provider that reports a changed object
+/// sends a `Remove` of its id first and then an `Upsert` of each of its items, so items that no
+/// longer exist in the object go away.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // short-lived, in a Vec of one sync
+pub enum Change {
+    /// New or changed item, with the server's version tag of its object (CalDAV ETag).
+    Upsert { item: ExternalItem, etag: Option<String> },
+    /// The object and every item of it were removed on the server.
+    Remove { external_id: String },
+}
+
+/// What a sync returned.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Delta {
+    pub changes: Vec<Change>,
+    /// Store it with the changes, in the same transaction.
+    pub next: SyncState,
+    /// `true`: `changes` are the whole calendar (first sync, or the token was invalid): everything
+    /// cached that is not in it goes (except items still waiting in the outbox to be created).
+    pub full: bool,
+    /// Things approximated or skipped (shown to the user, not errors).
+    pub warnings: Vec<String>,
+}
+
+/// What a provider can do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Caps {
+    /// Create, change and delete items ([`CalendarProvider::write`]).
+    pub write: bool,
+    /// Items carry attendees.
+    pub attendees: bool,
+    /// Can answer invitations.
+    pub respond: bool,
+    /// [`CalendarProvider::sync`] returns only what changed.
+    pub incremental: bool,
+    /// Has tasks as well as events.
+    pub tasks: bool,
+    /// Several calendars per account ([`CalendarProvider::list_calendars`]).
+    pub accounts: bool,
+}
+
+/// A change made in Folio to send to the server. Stored as JSON in the outbox (`cal_outbox.op`).
+///
+/// `id` is the item's external id. For `Create` it is a fresh id chosen by the app (a UUID: CalDAV
+/// uses it as the file name and `UID`); the server may answer with another one
+/// ([`Written::external_id`]) and the store renames the cached item.
+///
+/// `scope`: what part of a recurring series the change covers. Providers that only know whole
+/// objects (CalDAV) accept [`Scope::All`] only: the app turns «only this» / «this and following»
+/// into whole-series operations with `series.rs` (an `Update` of the series with an exclusion, plus
+/// a `Create` of the detached occurrence or of the new series).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WriteOp {
+    Create { id: String, data: ItemData },
+    /// `etag`: the version the user edited (`None`: unknown, overwrite without checking).
+    Update { id: String, etag: Option<String>, data: ItemData, scope: Scope },
+    Delete { id: String, etag: Option<String>, scope: Scope },
+}
+
+impl WriteOp {
+    pub fn id(&self) -> &str {
+        match self {
+            WriteOp::Create { id, .. } | WriteOp::Update { id, .. } | WriteOp::Delete { id, .. } => id,
+        }
+    }
+    /// The data the change leaves (none for a delete).
+    pub fn data(&self) -> Option<&ItemData> {
+        match self {
+            WriteOp::Create { data, .. } | WriteOp::Update { data, .. } => Some(data),
+            WriteOp::Delete { .. } => None,
+        }
+    }
+}
+
+/// What a successful write left on the server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// The item's id on the server (may differ from the one of a `Create`).
+    pub external_id: String,
+    /// The object's new version tag; `None` when the server changed what we sent (RFC 4791 §5.3.4)
+    /// or did not say: the next sync brings the server's copy.
+    pub etag: Option<String>,
+    pub sync: SyncStatus,
+}
+
+// ------------------------------------------------------------------ HTTP
+
+/// An HTTP request, any method (`GET`, `PUT`, `DELETE`, `PROPFIND`, `REPORT`...).
+#[derive(Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub method: String,
+    /// Absolute `http(s)://` URL.
+    pub url: String,
+    /// Header names as written (compare without case).
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Authorization is never printed.
+        let headers: Vec<_> = self
+            .headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), if k.eq_ignore_ascii_case("authorization") { "<hidden>" } else { v.as_str() }))
+            .collect();
+        f.debug_struct("HttpRequest").field("method", &self.method).field("url", &self.url).field("headers", &headers).field("body_len", &self.body.len()).finish()
+    }
+}
+
+/// An HTTP response of any status (a 4xx/5xx is a response, not an error).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl HttpResponse {
+    /// The first header named `name` (any case).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+}
+
+/// How account providers talk HTTP. The app implements it (ureq); tests use a fake.
+///
+/// Contract for implementations:
+/// - Send the request as given (any method, the headers and body as they are) and return **every**
+///   status as an `Ok(HttpResponse)`; `Err` only when no answer arrived: [`FetchErrorKind::Offline`]
+///   for DNS, connection, TLS or time-out failures.
+/// - **Do not follow redirects.** Return 3xx responses as they are: the CalDAV code follows them
+///   itself (iCloud sends discovery to a `pNN-caldav.icloud.com` partition; `/.well-known/caldav`
+///   is a redirect by design, RFC 6764 §5), keeping the method and body, and sends the
+///   `Authorization` header again only when the redirect stays on the same scheme, host and port.
+///   An implementation that followed redirects on its own would have to apply that same rule.
+/// - Enforce a time-out and a response size cap (a calendar can be several MB; 50 MB is plenty).
+/// - Never log bodies or the `Authorization` header (they hold the user's data and secret).
+/// - Verify TLS certificates; do not downgrade `https` to `http`.
+pub trait HttpClient: Send + Sync {
+    fn send(&self, req: HttpRequest) -> Result<HttpResponse, FetchError>;
+}
+
+fn unsupported(what: &str) -> FetchError {
+    FetchError::new(FetchErrorKind::Config, format!("this source does not support {what}"))
+}
+
 /// An external source of events and tasks.
 pub trait CalendarProvider: Send + Sync {
     /// Stable machine name stored with each [`Source`] (`"ics"`).
@@ -78,6 +364,50 @@ pub trait CalendarProvider: Send + Sync {
     /// providers with `writable() == true` implement this.
     fn push(&self, _source: &Source, _item: &ExternalItem) -> Result<super::model::SyncStatus, FetchError> {
         Err(FetchError::new(FetchErrorKind::Other, "this source is read-only"))
+    }
+
+    // ---------------------------------------------------------------- accounts (all optional)
+
+    /// How the app signs in. [`SignIn::None`]: no account (ICS).
+    fn sign_in(&self) -> SignIn {
+        SignIn::None
+    }
+    /// What this provider can do.
+    fn capabilities(&self) -> Caps {
+        Caps { write: self.writable(), ..Caps::default() }
+    }
+    /// Check the sign-in and find where the account's calendars live. Returns the account with
+    /// its `config` completed (CalDAV: principal and calendar-home URLs) for the app to store.
+    /// Blocking.
+    fn discover(&self, _account: &Account, _cred: &Credentials) -> Result<Account, FetchError> {
+        Err(unsupported("accounts"))
+    }
+    /// Every calendar of the account (the app shows them all; the user may hide some). Blocking.
+    fn list_calendars(&self, _account: &Account, _cred: &Credentials) -> Result<Vec<RemoteCalendar>, FetchError> {
+        Err(unsupported("accounts"))
+    }
+    /// Changes of one calendar (`calendar_id` = [`RemoteCalendar::id`]) since `state`;
+    /// `SyncState(None)` gives the whole calendar (`full: true`). On
+    /// [`FetchErrorKind::SyncTokenInvalid`] call again with `SyncState(None)`. Blocking.
+    fn sync(&self, _account: &Account, _calendar_id: &str, _state: &SyncState, _cred: &Credentials) -> Result<Delta, FetchError> {
+        Err(unsupported("accounts"))
+    }
+    /// Send one change. [`FetchErrorKind::Conflict`]: the item changed on the server meanwhile
+    /// (the server's version wins). Blocking.
+    fn write(&self, _account: &Account, _calendar_id: &str, _op: &WriteOp, _cred: &Credentials) -> Result<Written, FetchError> {
+        Err(FetchError::new(FetchErrorKind::Other, "this source is read-only"))
+    }
+}
+
+impl Delta {
+    /// A whole-calendar delta from a plain fetch (sources without incremental sync).
+    pub fn full_from(f: Fetched) -> Self {
+        Delta {
+            changes: f.items.into_iter().map(|item| Change::Upsert { item, etag: None }).collect(),
+            next: SyncState(None),
+            full: true,
+            warnings: f.warnings,
+        }
     }
 }
 
