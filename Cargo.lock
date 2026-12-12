@@ -1986,6 +1986,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "block2 0.6.2",
  "dirs",
  "embed-resource",
  "folio-core",
@@ -2003,14 +2004,19 @@ dependencies = [
  "libc",
  "notify-rust",
  "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-local-authentication",
+ "oo7",
  "printpdf",
  "raw-window-handle",
+ "security-framework",
  "serde_json",
  "sha2",
  "tempfile",
  "tray-icon",
  "unicode-segmentation",
  "ureq 3.6.0",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "x11rb",
  "zeroize",
@@ -4536,6 +4542,17 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-local-authentication"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48e0b8b339e0d9d2ed4416b7f93f9d4daadff7d4dd797f89867cde11aeac607"
+dependencies = [
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]

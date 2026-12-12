@@ -250,12 +250,21 @@ pub fn forget<I: IntoIterator<Item = S>, S: AsRef<str>>(names: I) {
     }
 }
 
-/// `text` as it may be written: see the module comment. Never blocks (the panic hook calls it).
+/// `text` as it may be written: see the module comment. Waits at most about a second for the names (the
+/// panic hook calls it, so it never blocks for good).
 pub fn scrub(text: &str) -> String {
-    match private().try_lock() {
-        Ok(p) => scrubber().scrub(text, &p),
-        Err(_) => scrubber().scrub(text, &BTreeSet::new()),
+    // Another thread registering names holds the lock only for a few inserts: wait for it (a bounded spin,
+    // so a panic raised while this very thread holds it still gets written). Scrubbing without the names
+    // would let a notebook name or a page title through.
+    for i in 0..10_000u32 {
+        match private().try_lock() {
+            Ok(p) => return scrubber().scrub(text, &p),
+            Err(std::sync::TryLockError::Poisoned(e)) => return scrubber().scrub(text, &e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if i < 100 => std::thread::yield_now(),
+            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_micros(100)),
+        }
     }
+    scrubber().scrub(text, &BTreeSet::new())
 }
 
 // ------------------------------------------------------------------------------------------ the file

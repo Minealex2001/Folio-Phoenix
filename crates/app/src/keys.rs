@@ -95,7 +95,7 @@ pub fn needs_password(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<CryptoError>(), Some(CryptoError::PasswordRequired))
 }
 
-fn opts() -> StoreOptions {
+pub(crate) fn opts() -> StoreOptions {
     StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 16 * 1024 }
 }
 
@@ -121,7 +121,7 @@ pub fn countdown_secs(remaining_ms: u64) -> u64 {
 }
 
 /// Run an attempt under the lockout policy.
-fn attempt<T>(db: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn attempt<T>(db: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
     LockoutStore::for_notebook(db).attempt(&policy(), now_ms(), f)
 }
 
@@ -131,7 +131,9 @@ pub fn unlock_with_password(db: &Path, password: &str) -> Result<()> {
         let s = Store::open_with_password(db, opts(), password)?;
         remember(db, s.data_key()?);
         Ok(())
-    })
+    })?;
+    crate::quick_unlock::after_password_unlock(db);
+    Ok(())
 }
 
 /// Unlock with the printable recovery key and remember the key. The caller must then make the
@@ -147,7 +149,9 @@ pub fn unlock_with_recovery(db: &Path, key_text: &str) -> Result<()> {
 /// Set a new password right after a recovery-key unlock (the notebook must be unlocked).
 pub fn reset_password(db: &Path, new: &str) -> Result<()> {
     let mut s = open_store(db, opts())?;
-    s.reset_password(new)
+    s.reset_password(new)?;
+    crate::quick_unlock::after_password_change(db);
+    Ok(())
 }
 
 /// Change the password (needs the current one; throttled like an unlock).
@@ -155,7 +159,9 @@ pub fn change_password(db: &Path, current: &str, new: &str) -> Result<()> {
     attempt(db, || {
         let mut s = open_store(db, opts())?;
         s.change_password(current, new)
-    })
+    })?;
+    crate::quick_unlock::after_password_change(db);
+    Ok(())
 }
 
 /// Debug builds only: with `FOLIO_TEST_CONVERT_FAIL_AT=<n>` the conversion "crashes" after step n
@@ -191,12 +197,16 @@ pub fn decrypt(db: &Path, password: &str) -> Result<()> {
     if let Some(r) = injected_failure(db, password, false) {
         return r;
     }
+    let quick = crate::quick_unlock::entries_of(db);
     attempt(db, || {
         let s = Store::open_with_password(db, opts(), password)?;
         s.decrypt_notebook(password)?;
         forget(db);
         Ok(())
-    })
+    })?;
+    // The key header is gone: the system entries of quick unlock would only be litter.
+    crate::quick_unlock::delete_entries(quick);
+    Ok(())
 }
 
 /// Create a new recovery key (replacing any older one) after checking the password.
