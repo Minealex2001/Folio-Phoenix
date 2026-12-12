@@ -29,6 +29,7 @@ use gpui::{
 use crate::cal_connect::{ConnectDialog, ConnectEvent};
 use crate::cal_composer::{Composer, ComposerEvent, EventDraft, Mode};
 use crate::cal_data::{self, CalData};
+use crate::cal_sync::{CalSync, CalSyncEvent};
 use crate::cal_model::{
     self as m, AgendaRow, CalItem, MIN_EVENT_MIN, Origin, SNAP_MIN, View, WEEKDAYS_SHORT, age_text, agenda_rows, bucket_days, busy_view,
     day_short, day_title, hm, month_overflow, now_next, place_columns, range_of, resize_end, snap, step_anchor, title,
@@ -137,9 +138,10 @@ pub struct CalendarScreen {
     loading: bool,
     rev: u64,
     task: Option<Task<()>>,
+    /// The notebook's calendar sync (`cal_sync.rs`, owned by the app; it runs with the screen closed too).
+    sync: Entity<CalSync>,
+    /// The calendars it is syncing now (copied from it on every change).
     refreshing: HashSet<String>,
-    /// Sources to sync again as soon as their running sync ends (a change was queued meanwhile).
-    resync: HashSet<String>,
     /// Changes the server refused (the notice above the grid).
     conflicts: conflict::ConflictUi,
     show_tasks: bool,
@@ -194,7 +196,7 @@ impl Focusable for CalendarScreen {
 }
 
 impl CalendarScreen {
-    pub fn new(db: PathBuf, writer: crate::writer::WriterHandle, cx: &mut Context<Self>) -> Self {
+    pub fn new(db: PathBuf, writer: crate::writer::WriterHandle, sync: Entity<CalSync>, cx: &mut Context<Self>) -> Self {
         let today = Clock::now().today();
         let mut s = Self {
             db,
@@ -208,8 +210,8 @@ impl CalendarScreen {
             loading: true,
             rev: 0,
             task: None,
-            refreshing: HashSet::new(),
-            resync: HashSet::new(),
+            refreshing: sync.read(cx).running().clone(),
+            sync: sync.clone(),
             conflicts: Default::default(),
             show_tasks: true,
             side_open: true,
@@ -243,21 +245,21 @@ impl CalendarScreen {
             _tick: None,
             _subs: Vec::new(),
         };
+        s._subs.push(cx.subscribe(&sync, |this, _, ev: &CalSyncEvent, cx| {
+            if let CalSyncEvent::Changed = ev {
+                this.reload(cx);
+            }
+        }));
+        s._subs.push(cx.observe(&sync, |this, sync, cx| {
+            this.refreshing = sync.read(cx).running().clone();
+            this.sync_connect(cx);
+            cx.notify();
+        }));
         s._tick = Some(cx.spawn(async move |this, cx| {
-            // Redraw every half minute (the "now" line, "Ahora / Siguiente") and refresh the subscriptions
-            // that are due while the calendar stays open.
-            let mut n = 0u32;
+            // Redraw every half minute (the "now" line, "Ahora / Siguiente").
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
-                n += 1;
-                let alive = this
-                    .update(cx, |this, cx| {
-                        if n % 2 == 0 {
-                            this.refresh_sources(None, cx);
-                        }
-                        cx.notify();
-                    })
-                    .is_ok();
+                let alive = this.update(cx, |_, cx| cx.notify()).is_ok();
                 if !alive {
                     break;
                 }
@@ -344,9 +346,6 @@ impl CalendarScreen {
                     }
                     Err(e) => this.error = Some(format!("{e:#}")),
                 }
-                if first {
-                    this.refresh_sources(None, cx);
-                }
                 this.sync_connect(cx);
                 cx.notify();
             })
@@ -355,54 +354,14 @@ impl CalendarScreen {
         cx.notify();
     }
 
-    /// Fetch the sources that are due (or one, when asked) in the background, then reload.
-    pub fn refresh_sources(&mut self, only: Option<String>, cx: &mut Context<Self>) {
-        let manual = only.is_some();
-        self.refresh_where(manual, cx, |s, now| match &only {
-            Some(id) => &s.id == id,
-            None => s.visible && s.due(now),
-        });
+    /// Refresh one calendar now, by hand (with a message).
+    pub fn refresh_sources(&mut self, id: String, cx: &mut Context<Self>) {
+        self.sync.update(cx, |s, cx| s.sync_one(id, cx));
     }
 
-    /// Send a calendar's queued changes now, without a message (after a change made here). If it is
-    /// syncing already, it syncs again when that ends.
+    /// Send a calendar's queued changes now, without a message (after a change made here).
     pub fn sync_now(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.refreshing.contains(&id) {
-            self.resync.insert(id);
-            return;
-        }
-        self.refresh_where(false, cx, |s, _| s.id == id);
-    }
-
-    fn refresh_where(&mut self, manual: bool, cx: &mut Context<Self>, keep: impl Fn(&Source, i64) -> bool) {
-        let Some(data) = &self.data else { return };
-        let now = Clock::now().now_ms;
-        let list: Vec<Source> = data.sources.iter().filter(|s| !self.refreshing.contains(&s.id)).filter(|s| keep(s, now)).cloned().collect();
-        for src in list {
-            self.refreshing.insert(src.id.clone());
-            let (reg, writer, db) = (self.registry.clone(), self.writer.clone(), self.db.clone());
-            let id = src.id.clone();
-            let name = src.name.clone();
-            cx.spawn(async move |this, cx| {
-                let res = cx.background_spawn(async move { crate::cal_accounts::refresh(&reg, &writer, &db, &src, Clock::now().now_ms) }).await;
-                this.update(cx, |this, cx| {
-                    this.refreshing.remove(&id);
-                    if this.resync.remove(&id) {
-                        this.sync_now(id.clone(), cx);
-                    }
-                    if manual {
-                        match &res {
-                            Ok(_) => cx.emit(CalEvent::Info(format!("«{name}» actualizado"))),
-                            Err(e) => cx.emit(CalEvent::Error(format!("«{name}»: {}", e.message))),
-                        }
-                    }
-                    this.reload(cx);
-                })
-                .ok();
-            })
-            .detach();
-        }
-        cx.notify();
+        self.sync.update(cx, |s, cx| s.send_now(id, cx));
     }
 
     /// Run a write on the writer thread, then reload. `done` is the message shown on failure.
@@ -676,7 +635,7 @@ impl CalendarScreen {
         self.connect_subs = vec![cx.subscribe(&d, |this, _, ev: &ConnectEvent, cx| match ev {
             ConnectEvent::Close => this.close_connect(cx),
             ConnectEvent::Changed => this.reload(cx),
-            ConnectEvent::Refresh(id) => this.refresh_sources(Some(id.clone()), cx),
+            ConnectEvent::Refresh(id) => this.refresh_sources(id.clone(), cx),
             ConnectEvent::Export { tasks } => this.export(*tasks, cx),
             ConnectEvent::Info(m) => cx.emit(CalEvent::Info(m.clone())),
             ConnectEvent::Error(m) => cx.emit(CalEvent::Error(m.clone())),
@@ -1243,6 +1202,24 @@ impl CalendarScreen {
         Some(format!("{events} {} · {tasks} {}", if events == 1 { "cita" } else { "citas" }, if tasks == 1 { "tarea pendiente" } else { "tareas pendientes" }))
     }
 
+    /// «Sincronizar»: every account and subscription shown, now. Only when there is any; it turns
+    /// while that sync runs.
+    fn sync_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let any = self.data.as_ref().is_some_and(|d| d.sources.iter().any(|s| s.visible));
+        if !any {
+            return None;
+        }
+        let busy = self.sync.read(cx).busy();
+        Some(
+            IconButton::new("cal-sync", IconName::RefreshCw)
+                .tooltip(if busy { "Sincronizando…" } else { "Sincronizar cuentas y suscripciones" })
+                .spin(busy)
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.sync.update(cx, |s, cx| s.sync_shown(cx))))
+                .into_any_element(),
+        )
+    }
+
     fn render_header(&self, t: &Tokens, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let (main, small) = title(self.eff_view(), self.anchor, self.week_start);
         // Narrow, the folded month says what it is in one short word.
@@ -1315,6 +1292,7 @@ impl CalendarScreen {
                     .child(IconButton::new("cal-next", IconName::ChevronRight).tooltip("Siguiente").on_click(cx.listener(|this, _, _, cx| this.go(1, cx)))),
             )
             .child(div().flex_1().min_w_0())
+            .children(self.sync_button(cx))
             .child(seg)
             .child(if compact {
                 IconButton::new("cal-new", IconName::Plus)

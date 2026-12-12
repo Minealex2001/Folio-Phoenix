@@ -60,6 +60,8 @@ pub struct Screens {
     /// The calendar, alive only while it is shown.
     pub calendar: Option<Entity<CalendarScreen>>,
     calendar_sub: Option<Subscription>,
+    /// Keeps the calendars of accounts and subscriptions up to date while a notebook is open.
+    pub cal_sync: Entity<crate::cal_sync::CalSync>,
     /// The "Grafo" tab of the right panel.
     pub graph_panel: Entity<GraphPanel>,
     /// Open tasks for the sidebar counter (None until first loaded).
@@ -78,6 +80,7 @@ impl Screens {
         home.update(cx, |h, _| h.start_week_on(week_start));
         let tasks = cx.new(TasksView::new);
         let graph_panel = cx.new(GraphPanel::new);
+        let cal_sync = cx.new(crate::cal_sync::CalSync::new);
         // `FOLIO_START_VIEW=home|tasks` opens that screen first (handy for tests).
         let start = match std::env::var("FOLIO_START_VIEW").as_deref() {
             Ok("home") => Some(MainView::Home),
@@ -91,8 +94,13 @@ impl Screens {
             cx.subscribe(&home, |this, _, ev: &HomeEvent, cx| this.on_home_event(ev, cx)),
             cx.subscribe(&tasks, |this, _, ev: &TasksEvent, cx| this.on_tasks_event(ev, cx)),
             cx.subscribe(&graph_panel, |this, _, ev: &GraphPanelEvent, cx| this.on_graph_panel_event(ev, cx)),
+            cx.subscribe(&cal_sync, |this, _, ev: &crate::cal_sync::CalSyncEvent, cx| match ev {
+                crate::cal_sync::CalSyncEvent::Report { ok: true, message } => this.toast_info(message.clone(), cx),
+                crate::cal_sync::CalSyncEvent::Report { ok: false, message } => this.toast_error(message.clone(), cx),
+                crate::cal_sync::CalSyncEvent::Changed => {}
+            }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
     }
 }
 
@@ -231,6 +239,13 @@ impl FolioApp {
         self.screens.graph_panel.update(cx, |g, cx| g.reset(cx));
         self.screens.calendar = None;
         self.screens.calendar_sub = None;
+        self.screens.cal_sync.update(cx, |s, cx| s.stop(cx));
+    }
+
+    /// The notebook is open: its calendars of accounts and subscriptions sync from now on.
+    pub(crate) fn start_cal_sync(&mut self, cx: &mut Context<Self>) {
+        let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
+        self.screens.cal_sync.update(cx, |s, cx| s.start(db, writer, cx));
     }
 
     /// Load what is on screen (always the counter) after `delay`. A newer request
@@ -328,7 +343,8 @@ impl FolioApp {
             return;
         };
         let week_start = self.settings.week_start;
-        let mut view = cx.new(|cx| CalendarScreen::new(db, writer, cx));
+        let sync = self.screens.cal_sync.clone();
+        let mut view = cx.new(|cx| CalendarScreen::new(db, writer, sync, cx));
         view.update(cx, |c, cx| c.set_week_start(week_start, cx));
         if let Ok(v) = std::env::var("FOLIO_CAL_VIEW") {
             let v = match v.as_str() {
@@ -400,11 +416,10 @@ impl FolioApp {
                             this.toast_error(format!("No se pudo deshacer: {e:#}"), cx);
                         }
                         if let Some(c) = this.screens.calendar.clone() {
-                            c.update(cx, |c, cx| {
-                                c.reload(cx);
-                                c.sync_now(source, cx);
-                            });
+                            c.update(cx, |c, cx| c.reload(cx));
                         }
+                        // Sent now, with the calendar open or not.
+                        this.screens.cal_sync.update(cx, |s, cx| s.send_now(source, cx));
                     })
                     .ok();
                 })

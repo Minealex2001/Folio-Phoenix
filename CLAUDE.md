@@ -331,6 +331,8 @@ Sin verificar o verde:
     `acct_secrets.rs`, `crates/secrets`), edición de eventos de cuenta y aviso de conflicto
     (`cal_conflict.rs`). Probado contra Radicale. Microsoft (`ms_oauth.rs`, `folio-core::calendar::graph`):
     probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Falta Google.
+    La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
+    con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
   - Pendientes:
     - Arrastrar una vez de una serie mueve toda la serie.
     - Las barras de varios días no se arrastran.

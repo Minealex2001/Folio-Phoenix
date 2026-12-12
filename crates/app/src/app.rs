@@ -631,6 +631,7 @@ impl FolioApp {
                 *self.writer_global.borrow_mut() = Some(n.writer.clone());
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
                 self.writer = Some(n.writer);
+                self.start_cal_sync(cx);
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
                 }

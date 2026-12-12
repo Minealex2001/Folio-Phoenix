@@ -348,6 +348,10 @@ fn run<T: Send + 'static>(writer: &WriterHandle, f: impl FnOnce(&mut folio_store
 /// The credentials of an account, read right before a call. `None`: the secret is gone (a session
 /// secret after a restart, a keyring entry removed by hand): the account needs a new sign-in.
 pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Result<Option<Credentials>, FetchError> {
+    // Two calendars of one account renew its access one after the other: the second finds the new
+    // access token cached instead of renewing with a refresh token the first just replaced.
+    let lock = one_at_a_time(&format!("account:{}", account.id));
+    let _turn = lock.lock().unwrap_or_else(|e| e.into_inner());
     let key = folio_secrets::account_key(&notebook_id(db), &account.id);
     let store = acct_secrets::store_for(account_place(account), db, writer);
     let secret = match store.get(&key) {
@@ -434,6 +438,13 @@ pub fn cached_item(db: &Path, source_id: &str, id: &str) -> Result<Option<Extern
 
 // ------------------------------------------------------------------ syncing
 
+/// A lock per key (a calendar or an account), shared by every thread of the process.
+fn one_at_a_time(key: &str) -> Arc<std::sync::Mutex<()>> {
+    static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
+    let mut all = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    all.entry(key.to_string()).or_default().clone()
+}
+
 /// What syncing one calendar did.
 #[derive(Clone, Debug, Default)]
 pub struct Synced {
@@ -445,6 +456,10 @@ pub struct Synced {
 /// Sync one calendar of an account: send the queued changes, then fetch the server's. Stores the
 /// outcome on the source (and on the account when the sign-in is no longer valid). Blocking.
 pub fn sync_source(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source, now_ms: i64) -> Result<Synced, FetchError> {
+    // The background sync, «Sincronizar ahora» and a change made here can meet on one calendar: they
+    // take turns, or a queued new event could be sent twice.
+    let lock = one_at_a_time(&format!("source:{}", source.id));
+    let _turn = lock.lock().unwrap_or_else(|e| e.into_inner());
     let oauth = is_oauth(&source.provider);
     let mut r = sync_inner(reg, writer, db, source, !oauth);
     if oauth && matches!(&r, Err(e) if e.kind == FetchErrorKind::AuthExpired) {

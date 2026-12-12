@@ -781,8 +781,18 @@ Plan acordado con el dueño, por fases:
       calendarView/delta` exista en v1.0 (si no, se usa el listado), el cuerpo real de un 410, que PATCH
       devuelva `@odata.etag`, los días completos con la zona UTC, Teams en un inquilino real. Windows y
       macOS: solo compila.
-    - Pendientes: al abrir Folio la cuenta no se sincroniza hasta que vence su intervalo; solo se envía el
-      primer aviso de un evento (Outlook tiene uno); horas en UTC como en CalDAV.
+    - Pendientes: solo se envía el primer aviso de un evento (Outlook tiene uno); horas en UTC como en
+      CalDAV.
+  - Sincronización en segundo plano (`cal_sync.rs`, 2026-12-12, a petición del dueño): antes solo corría con
+    la pantalla del calendario abierta y al abrir Folio esperaba a que venciera el intervalo. Ahora la
+    lleva la app: al abrir o desbloquear la libreta trae todas las cuentas y suscripciones visibles (las
+    «solo a mano» ya leídas no), después mira cada minuto lo que toca, y se para al cerrar o bloquear. Los
+    cambios hechos aquí y «Deshacer» se envían al momento aunque el calendario esté cerrado. Botón
+    «Sincronizar» en la cabecera del calendario (gira mientras trabaja; un aviso al final con lo que
+    falló). Un calendario no se sincroniza dos veces a la vez y una cuenta renueva su acceso de una en una
+    (cerrojos en `cal_accounts`). Probado en Linux en la app contra el servidor falso de Microsoft,
+    Radicale y una suscripción ICS: sincroniza al abrir estando en una página, el botón gira y avisa
+    del fallo y del éxito. Windows y macOS: solo compila.
   - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
     cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
 - **Fase 3:** reuniones en el calendario, búsqueda, Inicio.

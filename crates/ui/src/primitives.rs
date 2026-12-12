@@ -352,6 +352,7 @@ pub struct IconButton {
     filled: bool,
     selected: bool,
     disabled: bool,
+    spin: bool,
     tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
@@ -366,9 +367,15 @@ impl IconButton {
             filled: false,
             selected: false,
             disabled: false,
+            spin: false,
             tooltip: None,
             on_click: None,
         }
+    }
+    /// Spin the icon while something it started is working (still with «Reducir movimiento»).
+    pub fn spin(mut self, spin: bool) -> Self {
+        self.spin = spin;
+        self
     }
     /// Choose the size.
     pub fn size(mut self, size: ControlSize) -> Self {
@@ -426,7 +433,7 @@ impl RenderOnce for IconButton {
             .rounded(t.radius_sm)
             .bg(bg);
         interactive(el, t, self.disabled, self.on_click, Feel::bg(hover_bg, active_bg))
-            .child(Icon::new(self.icon).size(self.size.icon(t)).color(fg))
+            .child(Icon::new(self.icon).size(self.size.icon(t)).color(fg).spin(self.spin))
             .when_some(self.tooltip, |d, text| d.tooltip(Tooltip::text(text)))
     }
 }
