@@ -65,11 +65,12 @@ enum Cat {
     Backups,
     Quill,
     Meetings,
+    Integrations,
     Shortcuts,
     About,
 }
 
-const CATS: [(Cat, IconName, &str, &str); 9] = [
+const CATS: [(Cat, IconName, &str, &str); 10] = [
     (Cat::General, IconName::SlidersHorizontal, "General", crate::wording::general_search_words()),
     (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
     (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
@@ -77,6 +78,7 @@ const CATS: [(Cat, IconName, &str, &str); 9] = [
     (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
     (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
     (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
+    (Cat::Integrations, IconName::Link, "Integraciones", "cuentas calendario icloud caldav microsoft outlook google conectar"),
     (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
     (Cat::About, IconName::Info, "Acerca de", "versión licencia licencias terceros código abierto avisos actualizaciones actualizar canal nightly beta estable novedades"),
 ];
@@ -121,6 +123,9 @@ pub struct SettingsView {
     pub(crate) upd: Option<crate::updates::UpdatePane>,
     /// «Registro e informes de fallo»: the line after an action (see `crash_ui.rs`).
     pub(crate) crash_note: crate::crash_ui::CrashPaneNote,
+    /// «Integraciones» of the open notebook (the app owns it; see `integrations_view.rs`).
+    pub(crate) integ: Option<Entity<crate::integrations_view::IntegrationsView>>,
+    integ_sub: Option<Subscription>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -169,6 +174,8 @@ impl SettingsView {
             about: crate::about_view::AboutState::new(cx),
             upd: None,
             crash_note: Default::default(),
+            integ: None,
+            integ_sub: None,
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -192,6 +199,14 @@ impl SettingsView {
     /// The autostart entry as the registry has it now.
     pub fn set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
         self.autostart = on;
+        cx.notify();
+    }
+
+    /// The «Integraciones» pane of the open notebook (`None`: no notebook).
+    pub fn set_integrations(&mut self, integ: Option<Entity<crate::integrations_view::IntegrationsView>>, cx: &mut Context<Self>) {
+        // Its dialogs draw over this view: repaint when it changes.
+        self.integ_sub = integ.as_ref().map(|i| cx.observe(i, |_, _, cx| cx.notify()));
+        self.integ = integ;
         cx.notify();
     }
 
@@ -487,6 +502,12 @@ impl SettingsView {
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
             Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
+            Cat::Integrations => match &self.integ {
+                Some(i) => i.clone().into_any_element(),
+                None => EmptyState::new(IconName::Link, "No hay una libreta abierta")
+                    .description("Las cuentas son de cada libreta: abre una para conectar las suyas.")
+                    .into_any_element(),
+            },
             other => {
                 let (_, icon, label, _) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
                 EmptyState::new(icon, label).description("Próximamente. Todavía no hay nada que ajustar aquí.").into_any_element()
@@ -622,6 +643,11 @@ impl Render for SettingsView {
                 }
             }))
             .child(card);
+        // The dialogs of «Integraciones» cover the whole window, over Ajustes.
+        let root = match self.integ.as_ref().filter(|_| self.presence.is_open()) {
+            Some(i) => root.children(i.update(cx, |i, cx| i.overlays(cx))),
+            None => root,
+        };
         if self.presence.is_open() {
             fade_in(root, replay_id("set-root-in", self.presence.epoch()), &t).into_any_element()
         } else {
@@ -642,6 +668,8 @@ mod tests {
         let hits = filter_categories("MOVIMIENTO");
         assert_eq!(CATS[hits[0]].0, Cat::Appearance);
         assert!(filter_categories("zzz").is_empty());
+        let hits = filter_categories("icloud");
+        assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::Integrations]);
         let hits = filter_categories("nightly");
         assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::About]);
     }

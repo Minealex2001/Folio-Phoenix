@@ -672,7 +672,7 @@ impl CalendarScreen {
     }
 
     fn open_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let d = cx.new(|cx| ConnectDialog::new(self.writer.clone(), self.registry.clone(), window, cx));
+        let d = cx.new(|cx| ConnectDialog::new(self.writer.clone(), self.registry.clone(), self.db.clone(), window, cx));
         self.connect_subs = vec![cx.subscribe(&d, |this, _, ev: &ConnectEvent, cx| match ev {
             ConnectEvent::Close => this.close_connect(cx),
             ConnectEvent::Changed => this.reload(cx),

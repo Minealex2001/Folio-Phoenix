@@ -49,6 +49,10 @@ pub struct Security {
     pub first_week: crate::first_week::FirstWeek,
     /// Event reminders (see `cal_alarms.rs`).
     pub alarms: crate::cal_alarms::Alarms,
+    /// Ajustes › Integraciones of the open notebook. Kept while the notebook is open so a deferred
+    /// «Desconectar» or a sync finish with Ajustes closed.
+    pub integ: Option<Entity<crate::integrations_view::IntegrationsView>>,
+    integ_sub: Option<Subscription>,
     vis_registered: bool,
     /// A conversion or a similar long job runs: never lock under it.
     pub busy: bool,
@@ -70,6 +74,8 @@ impl Security {
             onboarding_sub: None,
             first_week: Default::default(),
             alarms: Default::default(),
+            integ: None,
+            integ_sub: None,
             vis_registered: false,
             busy: false,
         }
@@ -217,6 +223,8 @@ impl FolioApp {
         let Some(db) = self.db.clone() else { return };
         let Some(info) = self.info_for_db(&db) else { return };
         self.sec.saved = Some(SavedSession::of(&self.tabs));
+        // A disconnected account waiting for «Deshacer» is forgotten while the notebook is still open.
+        self.integrations_leave(cx);
         // The key is copied for a backup that is due: it runs after the notebook is closed.
         let leaving = self.backup_target();
         // Pending edits are on disk before the connection closes.
@@ -345,8 +353,50 @@ impl FolioApp {
 
     pub(crate) fn refresh_settings_view(&mut self, cx: &mut Context<Self>) {
         let nb = self.notebook_security();
+        let integ = self.integrations(cx);
         if let Some(v) = self.sec.settings.clone() {
-            v.update(cx, |v, cx| v.set_notebook(nb, cx));
+            v.update(cx, |v, cx| {
+                v.set_notebook(nb, cx);
+                v.set_integrations(integ, cx);
+            });
+        }
+    }
+
+    /// What «Integraciones» needs of the open notebook (`None`: none open, or one only in memory).
+    fn integrations_ctx(&self) -> Option<crate::cal_account_dialog::AccountCtx> {
+        if self.in_memory {
+            return None;
+        }
+        let (db, writer) = (self.db.clone()?, self.writer.clone()?);
+        let encrypted = self.current_is_encrypted();
+        Some(crate::cal_account_dialog::AccountCtx { db, writer, encrypted, registry: std::sync::Arc::new(crate::cal_data::registry()) })
+    }
+
+    /// The «Integraciones» pane for the open notebook, made the first time it is needed.
+    fn integrations(&mut self, cx: &mut Context<Self>) -> Option<Entity<crate::integrations_view::IntegrationsView>> {
+        let ctx = self.integrations_ctx();
+        match self.sec.integ.clone() {
+            Some(i) => i.update(cx, |i, cx| i.set_ctx(ctx, cx)),
+            None => {
+                let ctx = ctx?;
+                let view = cx.new(|cx| crate::integrations_view::IntegrationsView::new(Some(ctx), cx));
+                self.sec.integ_sub = Some(cx.subscribe(&view, |this, _, ev: &crate::integrations_view::IntegrationsEvent, cx| match ev {
+                    crate::integrations_view::IntegrationsEvent::Changed => {
+                        if let Some(c) = this.screens.calendar.clone() {
+                            c.update(cx, |c, cx| c.reload(cx));
+                        }
+                    }
+                }));
+                self.sec.integ = Some(view);
+            }
+        }
+        self.sec.integ.clone().filter(|i| i.read(cx).db().is_some())
+    }
+
+    /// The notebook is closing: finish what «Integraciones» had pending and let it go.
+    fn integrations_leave(&mut self, cx: &mut Context<Self>) {
+        if let Some(i) = self.sec.integ.clone() {
+            i.update(cx, |i, cx| i.set_ctx(None, cx));
         }
     }
 
@@ -357,16 +407,21 @@ impl FolioApp {
         }
         // The registry is the truth for autostart (it may have been changed outside Folio).
         let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
+        let integ = self.integrations(cx);
         if let Some(v) = self.sec.settings.clone() {
             v.update(cx, |v, cx| {
                 v.set_autostart(autostart, cx);
+                v.set_integrations(integ, cx);
                 v.reopen(cx)
             });
             return;
         }
         let (settings, nb) = (self.settings.clone(), self.notebook_security());
         let view = cx.new(|cx| SettingsView::new(settings, nb, cx));
-        view.update(cx, |v, cx| v.set_autostart(autostart, cx));
+        view.update(cx, |v, cx| {
+            v.set_autostart(autostart, cx);
+            v.set_integrations(integ, cx);
+        });
         self.sec.settings_sub = Some(cx.subscribe(&view, |this, view, ev: &SettingsEvent, cx| match ev {
             SettingsEvent::Changed(s, sys) => this.settings_changed(s.clone(), *sys, cx),
             SettingsEvent::Autostart(on) => {

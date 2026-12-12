@@ -1,4 +1,10 @@
-//! The "Calendarios" dialog of the calendar screen: the connected subscriptions (colour, name,
+//! «Conectar calendarios» of the calendar screen (mockup `integraciones`, frame 8): first a chooser
+//! (iCloud, CalDAV, Microsoft and Google «Próximamente», a subscription by address) whose accounts open
+//! the same dialog as Ajustes › Integraciones (`cal_account_dialog.rs`); the calendars of accounts are
+//! listed under their account and changed only from Ajustes, never edited here as subscriptions.
+//!
+//! Then the "Calendarios" dialog of the ICS subscriptions (also opened from Ajustes › Integraciones,
+//! without the export): the connected subscriptions (colour, name,
 //! status, refresh, visibility, frequency, removal), adding one by its `.ics` address with a visible
 //! check (address, download, reading) before anything is stored, exporting, and a note on where the
 //! data lives. Mockup: section 5 of `crates/ui/mockup/calendario/index.html` (`F.manageCal`).
@@ -26,6 +32,7 @@ use gpui::{
     Styled, Subscription, Window, div, prelude::*, px,
 };
 
+use crate::cal_account_dialog::{AccountCtx, AccountDialogEvent, AccountRow, CalAccountDialog, load_accounts, provider_icon, provider_name, provider_tile, sync_account};
 use crate::cal_data;
 use crate::calendar_view::cal_color;
 use crate::cal_model::{age_text, unpack_error};
@@ -186,10 +193,27 @@ struct Ready {
     items: Vec<ExternalItem>,
 }
 
+/// What the dialog shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// «Conectar calendarios»: what kind of calendar to connect.
+    Chooser,
+    /// The ICS subscriptions.
+    Ics,
+}
+
 pub struct ConnectDialog {
     writer: crate::writer::WriterHandle,
     registry: Arc<Registry>,
     focus: FocusHandle,
+    mode: Mode,
+    mode_epoch: usize,
+    /// Opened from Ajustes: no chooser and no export (the calendar screen does those).
+    in_settings: bool,
+    acct: Option<AccountCtx>,
+    accounts: Vec<AccountRow>,
+    account_dialog: Option<Entity<CalAccountDialog>>,
+    account_sub: Option<Subscription>,
     leaving: bool,
     epoch: usize,
     sources: Vec<Source>,
@@ -227,7 +251,32 @@ impl Focusable for ConnectDialog {
 }
 
 impl ConnectDialog {
-    pub fn new(writer: crate::writer::WriterHandle, registry: Arc<Registry>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// From the calendar screen: starts on the chooser.
+    pub fn new(writer: crate::writer::WriterHandle, registry: Arc<Registry>, db: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let encrypted = crate::keys::is_encrypted(&db);
+        let acct = AccountCtx { db, writer: writer.clone(), encrypted, registry: registry.clone() };
+        let mut me = Self::build(writer, registry, Mode::Chooser, false, Some(acct), window, cx);
+        window.focus(&me.focus, cx);
+        me.load_accounts(cx);
+        me
+    }
+
+    /// From Ajustes › Integraciones: the subscriptions only.
+    pub fn for_settings(ctx: AccountCtx, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let me = Self::build(ctx.writer.clone(), ctx.registry.clone(), Mode::Ics, true, None, window, cx);
+        me.url.update(cx, |f, cx| f.focus(window, cx));
+        me
+    }
+
+    fn build(
+        writer: crate::writer::WriterHandle,
+        registry: Arc<Registry>,
+        mode: Mode,
+        in_settings: bool,
+        acct: Option<AccountCtx>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let url = cx.new(|cx| TextField::plain("cx-url", "https://… o webcal://… (termina en .ics)", cx).icon(IconName::Link).max_chars(600));
         let name = cx.new(|cx| TextField::plain("cx-name", "Nombre del calendario", cx).max_chars(60));
         let subs = vec![
@@ -242,11 +291,18 @@ impl ConnectDialog {
                 FieldEvent::Changed => {}
             }),
         ];
-        url.update(cx, |f, cx| f.focus(window, cx));
+        let _ = window;
         Self {
             writer,
             registry,
             focus: cx.focus_handle(),
+            mode,
+            mode_epoch: 0,
+            in_settings,
+            acct,
+            accounts: Vec::new(),
+            account_dialog: None,
+            account_sub: None,
             leaving: false,
             epoch: 0,
             sources: Vec::new(),
@@ -293,6 +349,80 @@ impl ConnectDialog {
     pub fn set_presence(&mut self, leaving: bool, epoch: usize, cx: &mut Context<Self>) {
         self.leaving = leaving;
         self.epoch = epoch;
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ chooser and accounts
+
+    fn load_accounts(&mut self, cx: &mut Context<Self>) {
+        let Some(db) = self.acct.as_ref().map(|a| a.db.clone()) else { return };
+        cx.spawn(async move |this, cx| {
+            let rows = cx.background_spawn(async move { load_accounts(&db) }).await;
+            this.update(cx, |this, cx| {
+                if let Ok(rows) = rows {
+                    this.accounts = rows;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The ICS subscriptions among the sources (the calendars of accounts are not edited here).
+    fn ics_sources(&self) -> Vec<&Source> {
+        self.sources.iter().filter(|s| s.provider == "ics").collect()
+    }
+
+    fn show_ics(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = Mode::Ics;
+        self.mode_epoch += 1;
+        self.url.update(cx, |f, cx| f.focus(window, cx));
+        cx.notify();
+    }
+
+    fn show_chooser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mode = Mode::Chooser;
+        self.mode_epoch += 1;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// iCloud or CalDAV: the same dialog as Ajustes › Integraciones, over this one.
+    fn connect_account(&mut self, provider: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ctx) = self.acct.clone() else { return };
+        let d = cx.new(|cx| CalAccountDialog::connect(ctx.clone(), provider, window, cx));
+        self.account_sub = Some(cx.subscribe_in(&d, window, move |this, _, ev: &AccountDialogEvent, window, cx| match ev {
+            AccountDialogEvent::Closed => {
+                this.account_dialog = None;
+                this.account_sub = None;
+                this.mode_epoch += 1;
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }
+            AccountDialogEvent::Connected { account_id, message } => {
+                cx.emit(ConnectEvent::Changed);
+                cx.emit(ConnectEvent::Info(message.clone()));
+                // The first sync of the new calendars; the screen reloads when it is done.
+                let (ctx, id) = (ctx.clone(), account_id.clone());
+                cx.spawn(async move |this, cx| {
+                    let res = cx.background_spawn(async move { sync_account(&ctx.registry, &ctx.writer, &ctx.db, &id) }).await;
+                    this.update(cx, |this, cx| {
+                        if let Err(e) = res {
+                            cx.emit(ConnectEvent::Error(format!("No se pudo sincronizar la cuenta: {e}")));
+                        }
+                        cx.emit(ConnectEvent::Changed);
+                        this.load_accounts(cx);
+                    })
+                    .ok();
+                })
+                .detach();
+                cx.emit(ConnectEvent::Close);
+            }
+            AccountDialogEvent::Changed => cx.emit(ConnectEvent::Changed),
+            AccountDialogEvent::SignedIn { .. } | AccountDialogEvent::SyncNow(_) | AccountDialogEvent::Disconnect(_) => {}
+        }));
+        self.account_dialog = Some(d);
         cx.notify();
     }
 
@@ -918,7 +1048,8 @@ impl ConnectDialog {
 
     fn render_body(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().flex().flex_col().gap(t.space_2);
-        if self.sources.is_empty() {
+        let ics = self.ics_sources();
+        if ics.is_empty() {
             list = list.child(
                 div()
                     .flex()
@@ -934,7 +1065,7 @@ impl ConnectDialog {
                     .child("Todavía no has conectado ningún calendario."),
             );
         }
-        for (i, s) in self.sources.iter().enumerate() {
+        for (i, s) in ics.iter().enumerate() {
             list = list.child(self.render_row(s, i, t, cx));
         }
 
@@ -1036,53 +1167,208 @@ impl ConnectDialog {
                 div()
                     .flex()
                     .flex_col()
-                    .child(SectionLabel::new("Conectados").trailing(Counter::new(self.sources.len())))
+                    .child(SectionLabel::new("Conectados").trailing(Counter::new(ics.len())))
                     .child(list),
             )
             .child(add)
-            .child(export)
+            .children((!self.in_settings).then_some(export))
             .child(note)
             .into_any_element()
+    }
+}
+
+impl ConnectDialog {
+    /// One choice of «Conectar calendarios».
+    fn choice(&self, t: &Tokens, provider: &'static str, sub: &'static str, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let soon = matches!(provider, "microsoft" | "google");
+        let count = match provider {
+            "ics" => self.ics_sources().len(),
+            p => self.accounts.iter().filter(|a| a.provider() == p).count(),
+        };
+        let chip: Option<AnyElement> = if soon {
+            Some(Chip::new("Próximamente").into_any_element())
+        } else if count > 0 {
+            let text = match (provider, count) {
+                ("ics", 1) => "1 suscripción".to_string(),
+                ("ics", n) => format!("{n} suscripciones"),
+                (_, 1) => "1 cuenta".to_string(),
+                (_, n) => format!("{n} cuentas"),
+            };
+            Some(Chip::new(text).selected(true).into_any_element())
+        } else {
+            None
+        };
+        let name = if provider == "ics" { "Suscripción ICS" } else { provider_name(provider) };
+        let mut row = div()
+            .id(SharedString::from(format!("cx-choose-{provider}")))
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .px(t.space_2_5)
+            .py(t.space_2)
+            .rounded(t.radius_md)
+            .child(provider_tile(t, provider, px(34.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(name))
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(sub)),
+            )
+            .children(chip);
+        if soon {
+            row = row.opacity(0.55);
+        } else {
+            row = row
+                .cursor_pointer()
+                .hover(|d| d.bg(t.surface_hover))
+                .child(Icon::new(IconName::ChevronRight).size(t.icon_sm).color(t.text_faint))
+                .on_click(cx.listener(move |this, _, window, cx| match provider {
+                    "ics" => this.show_ics(window, cx),
+                    p => this.connect_account(p, window, cx),
+                }));
+        }
+        folio_ui::motion::stagger(row, replay_id(format!("cx-choice-{provider}"), self.mode_epoch), t, index, std::time::Duration::from_millis(35), t.motion_base)
+            .into_any_element()
+    }
+
+    fn render_chooser(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_0_5)
+            .child(self.choice(t, "icloud", "Apple Calendar", 0, cx))
+            .child(self.choice(t, "caldav", "Nextcloud, Fastmail, Radicale y más", 1, cx))
+            .child(self.choice(t, "microsoft", "Outlook y Microsoft 365", 2, cx))
+            .child(self.choice(t, "google", "Llegará cuando Google apruebe Folio", 3, cx))
+            .child(div().my(t.space_1).h(px(1.)).bg(t.border_subtle))
+            .child(self.choice(t, "ics", "Solo lectura, por dirección web", 4, cx));
+        if !self.accounts.is_empty() {
+            let mut list = div().flex().flex_col().gap(t.space_2);
+            for a in &self.accounts {
+                let mut cals = div().flex().flex_wrap().gap(t.space_2);
+                for s in &a.sources {
+                    cals = cals.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_1_5)
+                            .text_size(t.text_xs)
+                            .text_color(if s.visible { t.text_secondary } else { t.text_faint })
+                            .child(div().size(px(8.)).rounded(t.radius_full).bg(cal_color(t, &s.color)))
+                            .child(s.name.clone()),
+                    );
+                }
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(t.space_2_5)
+                        .p(t.space_2_5)
+                        .rounded(t.radius_md)
+                        .border_1()
+                        .border_color(t.border_subtle)
+                        .bg(t.surface_sunken)
+                        .child(Icon::new(provider_icon(a.provider())).size(t.icon_md).color(t.text_muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(t.space_1)
+                                .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(format!("{} · {}", a.display(), provider_name(a.provider()))))
+                                .child(cals),
+                        ),
+                );
+            }
+            col = col.child(
+                div()
+                    .pt(t.space_3)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_1_5)
+                    .child(SectionLabel::new("Cuentas conectadas").trailing(Counter::new(self.accounts.len())))
+                    .child(list)
+                    .child(
+                        div()
+                            .text_size(t.text_xs)
+                            .text_color(t.text_faint)
+                            .child("Sus calendarios se cambian, se ocultan o se desconectan en Ajustes › Integraciones."),
+                    ),
+            );
+        }
+        col.into_any_element()
     }
 }
 
 impl Render for ConnectDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let now = Clock::now().now_ms;
-        let last = self.sources.iter().filter_map(|s| s.last_ok_ms).max();
-        let foot = match last {
-            Some(ok) => format!("Última sincronización: {}", age_text(now - ok)),
-            None => String::new(),
-        };
-        // The card has no scroll of its own: the body scrolls inside a height that fits the window.
-        let max_h = (f32::from(window.viewport_size().height) - 250.).max(240.);
-        let body = div().id("cx-scroll").flex().flex_col().flex_none().max_h(px(max_h)).overflow_y_scroll().child(self.render_body(&t, cx));
-        let dlg = Dialog::new("Calendarios")
-            .subtitle("Conecta calendarios externos por su dirección ICS. Se ven junto a tus tareas y tus eventos.")
-            .icon(IconName::Calendar, false)
-            .layer(true)
-            .leaving(self.leaving)
-            .epoch(self.epoch)
-            .width(t.dialog_width + px(160.))
-            .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
-            .child(body)
-            .action(div().flex_1().flex().items_center().text_size(t.text_xs).text_color(t.text_faint).child(foot))
-            .action(Button::new("cx-close", "Listo").outline().on_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close))));
-        div()
+        let wrap = div()
             .id("cal-connect-dialog")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
-                    cx.emit(ConnectEvent::Close);
+                    if this.mode == Mode::Ics && !this.in_settings {
+                        this.show_chooser(window, cx);
+                    } else {
+                        cx.emit(ConnectEvent::Close);
+                    }
                     cx.stop_propagation();
                 }
             }))
             .absolute()
             .top_0()
             .left_0()
-            .size_full()
-            .child(dlg)
+            .size_full();
+        // An account being connected: only its dialog (one backdrop at a time).
+        if let Some(d) = self.account_dialog.clone() {
+            return wrap.child(d);
+        }
+        let max_h = (f32::from(window.viewport_size().height) - 250.).max(240.);
+        if self.mode == Mode::Chooser {
+            let body = div().id("cx-choose-scroll").flex().flex_col().flex_none().max_h(px(max_h)).overflow_y_scroll().child(self.render_chooser(&t, cx));
+            let dlg = Dialog::new("Conectar calendarios")
+                .subtitle("Elige qué quieres conectar. Sus calendarios aparecen en la lista lateral, con su color.")
+                .icon(IconName::Calendar, false)
+                .layer(true)
+                .leaving(self.leaving)
+                .epoch(self.epoch)
+                .width(t.dialog_width + px(60.))
+                .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
+                .child(body)
+                .action(div().flex_1())
+                .action(Button::new("cx-choose-close", "Cerrar").outline().on_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close))));
+            return wrap.child(dlg);
+        }
+        let now = Clock::now().now_ms;
+        let last = self.ics_sources().iter().filter_map(|s| s.last_ok_ms).max();
+        let foot = match last {
+            Some(ok) => format!("Última sincronización: {}", age_text(now - ok)),
+            None => String::new(),
+        };
+        // The card has no scroll of its own: the body scrolls inside a height that fits the window.
+        let body = div().id("cx-scroll").flex().flex_col().flex_none().max_h(px(max_h)).overflow_y_scroll().child(self.render_body(&t, cx));
+        let body = slide_in(div().flex().flex_col().child(body), replay_id("cx-ics-in", self.mode_epoch), &t, Edge::Right, px(8.), t.motion_slow);
+        let mut dlg = Dialog::new("Suscripciones ICS")
+            .subtitle("Calendarios de solo lectura a partir de una dirección web. Se ven junto a tus tareas y tus eventos.")
+            .icon(IconName::Link, false)
+            .layer(true)
+            .leaving(self.leaving)
+            .epoch(self.epoch)
+            .width(t.dialog_width + px(160.))
+            .on_backdrop_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close)))
+            .child(body);
+        if !self.in_settings {
+            dlg = dlg.action(Button::new("cx-back", "Volver").ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, window, cx| this.show_chooser(window, cx))));
+        }
+        let dlg = dlg
+            .action(div().flex_1().flex().items_center().text_size(t.text_xs).text_color(t.text_faint).child(foot))
+            .action(Button::new("cx-close", "Listo").outline().on_click(cx.listener(|_, _, _, cx| cx.emit(ConnectEvent::Close))));
+        wrap.child(dlg)
     }
 }
 
