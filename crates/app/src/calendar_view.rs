@@ -355,12 +355,12 @@ impl CalendarScreen {
             .collect();
         for src in list {
             self.refreshing.insert(src.id.clone());
-            let (reg, writer) = (self.registry.clone(), self.writer.clone());
+            let (reg, writer, db) = (self.registry.clone(), self.writer.clone(), self.db.clone());
             let id = src.id.clone();
             let name = src.name.clone();
             let manual = only.is_some();
             cx.spawn(async move |this, cx| {
-                let res = cx.background_spawn(async move { cal_data::refresh_source(&reg, &writer, &src, Clock::now().now_ms) }).await;
+                let res = cx.background_spawn(async move { crate::cal_accounts::refresh(&reg, &writer, &db, &src, Clock::now().now_ms) }).await;
                 this.update(cx, |this, cx| {
                     this.refreshing.remove(&id);
                     if manual {

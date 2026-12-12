@@ -484,7 +484,7 @@ fn map_ureq(e: ureq::Error) -> FetchError {
 
 /// The providers the app ships: ICS subscriptions today. A future Outlook or Jira provider is added here.
 pub fn registry() -> Registry {
-    Registry::new().with(Arc::new(IcsProvider::new(Arc::new(UreqGet::new()))))
+    crate::cal_accounts::register(Registry::new().with(Arc::new(IcsProvider::new(Arc::new(UreqGet::new())))))
 }
 
 /// A new source for a provider (an id is made here).

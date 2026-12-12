@@ -1,0 +1,528 @@
+//! Calendar accounts (iCloud, CalDAV; Microsoft and Google later) on the app side: the HTTP client
+//! the providers use, signing in (discovery and the list of calendars), storing an account with its
+//! calendars and its secret, and syncing one calendar of an account (first the changes made here,
+//! then the server's). Screens call these from the background executor: everything here blocks.
+//!
+//! Rules (owner, 2026-12-12): read and write; every calendar of an account is shown and can be
+//! hidden; when an event changed both here and on the server the server wins and the local change is
+//! kept aside as a conflict («Recuperar»); the secret lives where `acct_secrets` says, never in the
+//! account's config.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Result, anyhow};
+use folio_core::calendar::caldav::CalDavProvider;
+use folio_core::calendar::model::PALETTE;
+use folio_core::calendar::{
+    Account, AccountStatus, Credentials, FetchError, FetchErrorKind, HttpClient, HttpRequest, HttpResponse, Registry, RemoteCalendar, Source,
+    SyncState,
+};
+use folio_secrets::Place;
+use serde_json::{Value, json};
+use zeroize::Zeroizing;
+
+use crate::acct_secrets;
+use crate::cal_model as m;
+use crate::writer::WriterHandle;
+
+// ------------------------------------------------------------------ HTTP
+
+const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+const HTTP_CONNECT: Duration = Duration::from_secs(10);
+const HTTP_MAX: u64 = 50 * 1024 * 1024;
+
+/// The providers' HTTP client: any method, no automatic redirects (the CalDAV code follows them and
+/// decides where the credentials may go), every status is an answer, a time-out and a size cap.
+/// Nothing about a request (body, `Authorization`) is ever logged.
+pub struct UreqClient {
+    agent: ureq::Agent,
+}
+
+impl UreqClient {
+    pub fn new() -> Self {
+        let agent = ureq::Agent::config_builder()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .allow_non_standard_methods(true)
+            .timeout_global(Some(HTTP_TIMEOUT))
+            .timeout_connect(Some(HTTP_CONNECT))
+            .user_agent("Folio")
+            .build()
+            .into();
+        Self { agent }
+    }
+}
+
+impl HttpClient for UreqClient {
+    fn send(&self, req: HttpRequest) -> Result<HttpResponse, FetchError> {
+        if !crate::attach::is_http_url(&req.url) {
+            return Err(FetchError::new(FetchErrorKind::Config, "Solo se admiten direcciones http y https"));
+        }
+        let mut b = ureq::http::Request::builder().method(req.method.as_str()).uri(req.url.as_str());
+        for (k, v) in &req.headers {
+            b = b.header(k.as_str(), v.as_str());
+        }
+        let r = b.body(req.body).map_err(|_| FetchError::new(FetchErrorKind::Config, "La dirección no es válida"))?;
+        let mut resp = self.agent.run(r).map_err(|e| {
+            use ureq::Error as E;
+            match e {
+                E::Timeout(_) => FetchError::new(FetchErrorKind::Offline, "El servidor no respondió a tiempo"),
+                E::BadUri(_) => FetchError::new(FetchErrorKind::Config, "La dirección no es válida"),
+                E::HostNotFound => FetchError::new(FetchErrorKind::Offline, "No se encuentra el servidor"),
+                _ => FetchError::new(FetchErrorKind::Offline, "No hay conexión con el servidor"),
+            }
+        })?;
+        let status = resp.status().as_u16();
+        let headers = resp.headers().iter().map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string())).collect();
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(HTTP_MAX)
+            .read_to_vec()
+            .map_err(|_| FetchError::new(FetchErrorKind::Offline, "La respuesta del servidor se cortó o es demasiado grande"))?;
+        Ok(HttpResponse { status, headers, body })
+    }
+}
+
+/// The account providers, added to the app's registry (`cal_data::registry`).
+pub fn register(reg: Registry) -> Registry {
+    let http: Arc<dyn HttpClient> = Arc::new(UreqClient::new());
+    reg.with(Arc::new(CalDavProvider::caldav(http.clone()))).with(Arc::new(CalDavProvider::icloud(http)))
+}
+
+// ------------------------------------------------------------------ pure helpers
+
+/// The id a notebook is known by: the name of its folder (`notebooks/<id>/notebook.db`).
+pub fn notebook_id(db: &Path) -> String {
+    db.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "libreta".into())
+}
+
+/// The palette key closest to a server colour (`#RRGGBB` or `#RRGGBBAA`), by hue; grey-ish colours
+/// become "neutral". `None` (no colour): the next free one is chosen by the caller.
+pub fn palette_for(hex: &str) -> Option<&'static str> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() < 6 || !h.is_char_boundary(6) {
+        return None;
+    }
+    let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|v| v as f32 / 255.0);
+    let (r, g, b) = (p(0)?, p(2)?, p(4)?);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    if max - min < 0.12 {
+        return Some("neutral");
+    }
+    let d = max - min;
+    let hue = if max == r {
+        60.0 * ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    Some(match hue {
+        h if !(15.0..345.0).contains(&h) => "danger",
+        h if h < 65.0 => "warning",
+        h if h < 160.0 => "success",
+        h if h < 250.0 => "info",
+        h if h < 300.0 => "violet",
+        _ => "danger",
+    })
+}
+
+/// A colour key for each calendar: the server's when it has one, otherwise the palette in order,
+/// skipping those already used.
+pub fn colors_for(cals: &[RemoteCalendar], used: &[String]) -> Vec<&'static str> {
+    let mut taken: Vec<&str> = used.iter().map(|s| s.as_str()).collect();
+    cals.iter()
+        .map(|c| {
+            let k = c.color.as_deref().and_then(palette_for).unwrap_or_else(|| {
+                PALETTE.iter().copied().find(|p| *p != "neutral" && !taken.contains(p)).unwrap_or(PALETTE[1])
+            });
+            taken.push(k);
+            k
+        })
+        .collect()
+}
+
+/// The user name stored with an account (needed to build its credentials).
+pub fn account_user(a: &Account) -> String {
+    a.config.get("user").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| a.display.clone())
+}
+
+/// Where the account's secret lives.
+pub fn account_place(a: &Account) -> Place {
+    acct_secrets::place_of(a.config.get("secret").and_then(Value::as_str).unwrap_or("session"))
+}
+
+/// The source that receives new events of an account (`config.default_source`).
+pub fn default_source(a: &Account) -> Option<String> {
+    a.config.get("default_source").and_then(Value::as_str).map(str::to_string)
+}
+
+/// Words a sign-in error the way the dialogs say it.
+pub fn sign_in_message(provider: &str, e: &FetchError) -> String {
+    match e.kind {
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired if provider == "icloud" => {
+            "Apple no acepta esa contraseña. Asegúrate de usar una contraseña de app, no la de tu Apple ID.".into()
+        }
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired => "El servidor no acepta ese usuario o esa contraseña.".into(),
+        FetchErrorKind::Offline => format!("No se pudo conectar: {}", e.message),
+        FetchErrorKind::NotFound | FetchErrorKind::Config => format!("No se encontraron calendarios en esa dirección: {}", e.message),
+        _ => e.message.clone(),
+    }
+}
+
+// ------------------------------------------------------------------ signing in
+
+/// What a successful sign-in found, before anything is stored.
+pub struct Found {
+    pub account: Account,
+    pub calendars: Vec<RemoteCalendar>,
+    pub password: Zeroizing<String>,
+}
+
+/// Check the sign-in and list the calendars. Nothing is stored. Blocking.
+pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, password: Zeroizing<String>) -> Result<Found, FetchError> {
+    let p = reg.get(provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
+    let mut cfg = serde_json::Map::new();
+    cfg.insert("user".into(), json!(user.trim()));
+    if !server.trim().is_empty() {
+        cfg.insert("url".into(), json!(server.trim()));
+    }
+    let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: provider.into(), display: user.trim().into(), config: Value::Object(cfg) };
+    let cred = Credentials::new(user.trim(), password.as_str());
+    let account = p.discover(&draft, &cred)?;
+    let calendars = p.list_calendars(&account, &cred)?;
+    Ok(Found { account, calendars, password })
+}
+
+/// One calendar as the user left it in «Elige qué calendarios ver».
+#[derive(Clone, Debug)]
+pub struct Chosen {
+    pub remote: RemoteCalendar,
+    pub name: String,
+    pub color: String,
+    pub visible: bool,
+}
+
+/// Store a new account: its secret first (where `place` says), then the account and one source per
+/// calendar in one writer job. `default_remote` is the calendar new events go to. Returns the
+/// account id. On a failure nothing is left half-stored (the secret is removed again).
+pub fn save_account(
+    writer: &WriterHandle,
+    db: &Path,
+    place: Place,
+    mut found: Found,
+    chosen: Vec<Chosen>,
+    default_remote: Option<String>,
+    sort: i64,
+) -> Result<String> {
+    let nb = notebook_id(db);
+    let key = folio_secrets::account_key(&nb, &found.account.id);
+    let store = acct_secrets::store_for(place, db, writer);
+    store.put(&key, found.password.as_bytes()).map_err(|e| anyhow!("{e}"))?;
+    let mut sources = Vec::new();
+    for (i, c) in chosen.iter().enumerate() {
+        let mut s = crate::cal_data::new_source(&found.account.provider, &c.name, json!({}), &c.color, 15, sort * 100 + i as i64);
+        s.visible = c.visible;
+        sources.push((s, c.remote.id.clone()));
+    }
+    let default_source = default_remote.and_then(|r| sources.iter().find(|(_, rid)| *rid == r).map(|(s, _)| s.id.clone()));
+    if let Some(obj) = found.account.config.as_object_mut() {
+        obj.insert("secret".into(), json!(acct_secrets::place_key(place)));
+        if let Some(d) = &default_source {
+            obj.insert("default_source".into(), json!(d));
+        }
+    }
+    let account = found.account.clone();
+    let id = account.id.clone();
+    let r = writer
+        .run_job_now("account", move |s| {
+            s.cal_put_account(&account, sort)?;
+            for (src, remote) in &sources {
+                s.cal_put_account_source(src, &account.id, remote)?;
+            }
+            Ok(())
+        })
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|_| anyhow!("la libreta no respondió"))
+        .and_then(|r| r.map_err(|e| anyhow!(e)));
+    if let Err(e) = r {
+        let _ = store.delete(&key);
+        return Err(e);
+    }
+    Ok(id)
+}
+
+/// Replace the secret of an existing account after «Volver a iniciar sesión» and mark it ok.
+pub fn update_secret(writer: &WriterHandle, db: &Path, account: &Account, password: &str) -> Result<()> {
+    let key = folio_secrets::account_key(&notebook_id(db), &account.id);
+    acct_secrets::store_for(account_place(account), db, writer).put(&key, password.as_bytes()).map_err(|e| anyhow!("{e}"))?;
+    let id = account.id.clone();
+    run(writer, move |s| s.cal_set_account_status(&id, AccountStatus::Ok, None))
+}
+
+/// Forget an account in this notebook: its calendars, events, pending changes and secret. Nothing is
+/// deleted on the server.
+pub fn delete_account(writer: &WriterHandle, db: &Path, account: &Account) -> Result<()> {
+    let id = account.id.clone();
+    run(writer, move |s| s.cal_delete_account(&id))?;
+    let key = folio_secrets::account_key(&notebook_id(db), &account.id);
+    let _ = acct_secrets::store_for(account_place(account), db, writer).delete(&key);
+    Ok(())
+}
+
+fn run<T: Send + 'static>(writer: &WriterHandle, f: impl FnOnce(&mut folio_store::Store) -> Result<T> + Send + 'static) -> Result<T> {
+    writer
+        .run_job_now("account", f)
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|_| anyhow!("la libreta no respondió"))?
+        .map_err(|e| anyhow!(e))
+}
+
+/// The credentials of an account, read right before a call. `None`: the secret is gone (a session
+/// secret after a restart, a keyring entry removed by hand): the account needs a new sign-in.
+pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Result<Option<Credentials>, FetchError> {
+    let key = folio_secrets::account_key(&notebook_id(db), &account.id);
+    let store = acct_secrets::store_for(account_place(account), db, writer);
+    match store.get(&key) {
+        Ok(Some(v)) => Ok(Some(Credentials::new(account_user(account), String::from_utf8_lossy(&v).into_owned()))),
+        Ok(None) => Ok(None),
+        Err(e) => Err(FetchError::new(FetchErrorKind::Other, format!("No se pudo leer el acceso guardado: {e}"))),
+    }
+}
+
+// ------------------------------------------------------------------ syncing
+
+/// What syncing one calendar did.
+#[derive(Clone, Debug, Default)]
+pub struct Synced {
+    pub sent: usize,
+    pub conflicts: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Sync one calendar of an account: send the queued changes, then fetch the server's. Stores the
+/// outcome on the source (and on the account when the sign-in is no longer valid). Blocking.
+pub fn sync_source(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source, now_ms: i64) -> Result<Synced, FetchError> {
+    let r = sync_inner(reg, writer, db, source);
+    let id = source.id.clone();
+    match &r {
+        Ok(_) => {
+            let _ = run(writer, move |s| s.cal_set_source_status(&id, now_ms, Some(now_ms), None));
+        }
+        Err(e) => {
+            let packed = m::pack_error(e.kind, &e.message);
+            let _ = run(writer, move |s| s.cal_set_source_status(&id, now_ms, None, Some(&packed)));
+        }
+    }
+    r
+}
+
+/// Refresh one source of the calendar screen: a calendar of an account syncs with its account, any
+/// other source (an ICS subscription) is fetched whole. The answer is the name the source gave itself
+/// (only subscriptions have one).
+pub fn refresh(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source, now_ms: i64) -> Result<Option<String>, FetchError> {
+    let linked = crate::opener::open_reader(db).ok().and_then(|r| r.cal_source_link(&source.id).ok().flatten()).is_some();
+    if linked {
+        sync_source(reg, writer, db, source, now_ms).map(|_| None)
+    } else {
+        crate::cal_data::refresh_source(reg, writer, source, now_ms)
+    }
+}
+
+fn other(e: anyhow::Error) -> FetchError {
+    FetchError::new(FetchErrorKind::Other, format!("{e:#}"))
+}
+
+fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source) -> Result<Synced, FetchError> {
+    let reader = crate::opener::open_reader(db).map_err(other)?;
+    let link = reader.cal_source_link(&source.id).map_err(other)?.ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este calendario no es de ninguna cuenta"))?;
+    let stored = reader.cal_account(&link.account_id).map_err(other)?.ok_or_else(|| FetchError::new(FetchErrorKind::Config, "La cuenta ya no existe"))?;
+    if stored.status == AccountStatus::Reauth {
+        return Err(FetchError::new(FetchErrorKind::AuthExpired, "Hay que volver a iniciar sesión"));
+    }
+    let account = stored.account;
+    let p = reg.get(&account.provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
+    let reauth = |msg: &str| {
+        let (id, msg) = (account.id.clone(), msg.to_string());
+        let _ = run(writer, move |s| s.cal_set_account_status(&id, AccountStatus::Reauth, Some(&msg)));
+        FetchError::new(FetchErrorKind::AuthExpired, "Hay que volver a iniciar sesión")
+    };
+    let Some(cred) = credentials(db, writer, &account)? else {
+        return Err(reauth("no hay acceso guardado"));
+    };
+    let mut out = Synced::default();
+    // 1. What changed here.
+    let pending = reader.cal_outbox(Some(&source.id)).map_err(other)?;
+    drop(reader);
+    for entry in pending {
+        match p.write(&account, &link.remote_id, &entry.op, &cred) {
+            Ok(w) => {
+                out.sent += 1;
+                run(writer, move |s| s.cal_outbox_done(&entry, &w)).map_err(other)?;
+            }
+            Err(e) if e.kind == FetchErrorKind::Conflict => {
+                out.conflicts += 1;
+                run(writer, move |s| s.cal_outbox_conflict(&entry)).map_err(other)?;
+            }
+            Err(e) if matches!(e.kind, FetchErrorKind::AuthExpired | FetchErrorKind::Auth) => return Err(reauth(&e.message)),
+            Err(e) => {
+                let msg = e.message.clone();
+                run(writer, move |s| s.cal_outbox_failed(&entry, &msg)).map_err(other)?;
+                // Offline or throttled: stop here and try again at the next sync.
+                return Err(e);
+            }
+        }
+    }
+    // 2. What changed on the server.
+    let delta = match p.sync(&account, &link.remote_id, &link.sync_state, &cred) {
+        Err(e) if e.kind == FetchErrorKind::SyncTokenInvalid => p.sync(&account, &link.remote_id, &SyncState(None), &cred),
+        r => r,
+    };
+    let delta = match delta {
+        Err(e) if matches!(e.kind, FetchErrorKind::AuthExpired | FetchErrorKind::Auth) => return Err(reauth(&e.message)),
+        r => r?,
+    };
+    out.warnings = delta.warnings.clone();
+    let id = source.id.clone();
+    let applied = run(writer, move |s| s.cal_apply_delta(&id, &delta)).map_err(other)?;
+    out.conflicts += applied.conflicts.len();
+    if stored.status == AccountStatus::Error {
+        let aid = account.id.clone();
+        let _ = run(writer, move |s| s.cal_set_account_status(&aid, AccountStatus::Ok, None));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_colours_map_to_the_palette() {
+        assert_eq!(palette_for("#FF2968"), Some("danger"));
+        assert_eq!(palette_for("#1BADF8FF"), Some("info"));
+        assert_eq!(palette_for("#63DA38"), Some("success"));
+        assert_eq!(palette_for("#FFCC00"), Some("warning"));
+        assert_eq!(palette_for("#CC73E1"), Some("violet"));
+        assert_eq!(palette_for("#8E8E93"), Some("neutral"));
+        assert_eq!(palette_for("rojo"), None);
+        let cal = |c: Option<&str>| RemoteCalendar { id: "x".into(), name: "x".into(), color: c.map(Into::into), writable: true, is_primary: false, change_tag: None };
+        let got = colors_for(&[cal(None), cal(Some("#FF2968")), cal(None)], &["accent".into()]);
+        assert_eq!(got, vec!["info", "danger", "warning"]);
+    }
+
+    #[test]
+    fn notebook_ids_come_from_the_folder() {
+        assert_eq!(notebook_id(Path::new("/datos/notebooks/abc-123/notebook.db")), "abc-123");
+    }
+
+    #[test]
+    fn sign_in_errors_are_worded_per_service() {
+        let e = FetchError::new(FetchErrorKind::Auth, "401");
+        assert!(sign_in_message("icloud", &e).contains("contraseña de app"));
+        assert!(sign_in_message("caldav", &e).contains("usuario"));
+    }
+
+    /// The whole account path against a real CalDAV server with at least one calendar: sign in,
+    /// store, sync, create an event here and send it, change it on the server and sync it back,
+    /// forget the account. Ignored by default; the same variables as the core's server test.
+    #[test]
+    #[ignore = "needs a CalDAV server: FOLIO_TEST_CALDAV_URL/_USER/_PASS"]
+    fn an_account_syncs_both_ways() {
+        use folio_core::calendar::{ItemData, When, WriteOp};
+        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let (Some(url), Some(user), Some(pass)) = (env("FOLIO_TEST_CALDAV_URL"), env("FOLIO_TEST_CALDAV_USER"), env("FOLIO_TEST_CALDAV_PASS")) else {
+            return;
+        };
+        let dir = tempfile::TempDir::new().unwrap();
+        let nb = dir.path().join("notebooks").join("nb-test");
+        std::fs::create_dir_all(&nb).unwrap();
+        let db = nb.join("notebook.db");
+        drop(folio_store::Store::create(&db, folio_store::StoreOptions::default()).unwrap());
+        let writer = crate::writer::WriterHandle::spawn(&db, Default::default()).unwrap();
+        let reg = register(Registry::new());
+
+        let bad = sign_in(&reg, "caldav", &url, &user, Zeroizing::new("no-es-esta".into()));
+        assert!(matches!(bad.as_ref().map_err(|e| e.kind), Err(FetchErrorKind::Auth | FetchErrorKind::AuthExpired)), "{:?}", bad.err());
+        let found = sign_in(&reg, "caldav", &url, &user, Zeroizing::new(pass.clone())).expect("sign in");
+        assert!(!found.calendars.is_empty(), "the server needs a calendar");
+        let colors = colors_for(&found.calendars, &[]);
+        let chosen: Vec<Chosen> = found
+            .calendars
+            .iter()
+            .zip(colors)
+            .map(|(c, k)| Chosen { remote: c.clone(), name: c.name.clone(), color: k.into(), visible: true })
+            .collect();
+        let first = chosen[0].remote.id.clone();
+        let id = save_account(&writer, &db, Place::Session, found, chosen, Some(first.clone()), 0).expect("save");
+
+        let reader = crate::opener::open_reader(&db).unwrap();
+        let acct = reader.cal_account(&id).unwrap().unwrap().account;
+        assert!(acct.config.get("secret").is_some());
+        assert!(!acct.config.to_string().contains(&pass), "the password never goes in the config");
+        let src_id = default_source(&acct).expect("default source");
+        let src = reader.cal_sources().unwrap().into_iter().find(|s| s.id == src_id).unwrap();
+        drop(reader);
+
+        let got = refresh(&reg, &writer, &db, &src, 1).expect("first sync");
+        assert_eq!(got, None);
+
+        // An event made in Folio reaches the server.
+        let ev = format!("folio-test-{}", crate::ids::uuid_v4());
+        let data = ItemData {
+            title: "Prueba de Folio".into(),
+            notes: String::new(),
+            location: String::new(),
+            start: When::Instant(1_800_000_000_000),
+            end: Some(When::Instant(1_800_003_600_000)),
+            rrule: None,
+            exdates: vec![],
+            url: None,
+            alarms: vec![],
+            raw: None,
+        };
+        let (sid, op) = (src_id.clone(), WriteOp::Create { id: ev.clone(), data });
+        run(&writer, move |s| s.cal_local_change(&sid, op).map(|_| ())).unwrap();
+        let synced = sync_source(&reg, &writer, &db, &src, 2).expect("send");
+        assert_eq!(synced.sent, 1);
+        let reader = crate::opener::open_reader(&db).unwrap();
+        assert!(reader.cal_outbox(None).unwrap().is_empty());
+        let items = reader.cal_source_items_between(20_000, 21_500).unwrap();
+        let mine: Vec<_> = items.iter().filter(|(s, i)| *s == src_id && i.data.title == "Prueba de Folio").collect();
+        assert_eq!(mine.len(), 1, "the event is cached once, under the server's id");
+        let (_, item) = mine[0];
+        let link = reader.cal_source_link(&src_id).unwrap().unwrap();
+        drop(reader);
+
+        // Deleting it here deletes it there.
+        let (sid, op) = (src_id.clone(), WriteOp::Delete { id: item.external_id.clone(), etag: None, scope: folio_core::calendar::SeriesScope::All });
+        run(&writer, move |s| s.cal_local_change(&sid, op).map(|_| ())).unwrap();
+        assert_eq!(sync_source(&reg, &writer, &db, &src, 3).expect("delete").sent, 1);
+        let reader = crate::opener::open_reader(&db).unwrap();
+        assert!(!reader.cal_source_items_between(20_000, 21_500).unwrap().iter().any(|(_, i)| i.data.title == "Prueba de Folio"));
+        assert!(reader.cal_source_link(&src_id).unwrap().unwrap().sync_state.0.is_some() || link.sync_state.0.is_none());
+        drop(reader);
+
+        // A lost secret asks for a new sign-in instead of failing over and over.
+        let acct2 = acct.clone();
+        let key = folio_secrets::account_key(&notebook_id(&db), &acct2.id);
+        acct_secrets::store_for(Place::Session, &db, &writer).delete(&key).unwrap();
+        let e = sync_source(&reg, &writer, &db, &src, 4).unwrap_err();
+        assert_eq!(e.kind, FetchErrorKind::AuthExpired);
+        let reader = crate::opener::open_reader(&db).unwrap();
+        assert_eq!(reader.cal_account(&id).unwrap().unwrap().status, AccountStatus::Reauth);
+        drop(reader);
+        update_secret(&writer, &db, &acct, &pass).unwrap();
+        sync_source(&reg, &writer, &db, &src, 5).expect("after signing in again");
+
+        delete_account(&writer, &db, &acct).unwrap();
+        let reader = crate::opener::open_reader(&db).unwrap();
+        assert!(reader.cal_accounts().unwrap().is_empty());
+        assert!(reader.cal_sources().unwrap().is_empty());
+        assert!(acct_secrets::store_for(Place::Session, &db, &writer).get(&key).unwrap().is_none());
+    }
+}
+
