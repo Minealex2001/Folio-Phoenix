@@ -86,7 +86,8 @@ impl CalItem {
         match self.origin {
             Origin::Task => self.task.as_ref().is_some_and(|t| t.kind == TaskKind::Task),
             Origin::Event => true,
-            Origin::External => self.editable,
+            // A series of an account changes through the sheet, which asks which times it applies to.
+            Origin::External => self.editable && !self.recurring,
         }
     }
 }

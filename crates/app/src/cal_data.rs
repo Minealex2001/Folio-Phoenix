@@ -37,6 +37,8 @@ pub struct CalData {
     pub items: Vec<CalItem>,
     pub open_tasks: i64,
     pub loaded_ms: i64,
+    /// Changes to accounts' events that the server refused.
+    pub conflicts: Vec<crate::calendar_view::conflict::Conflict>,
 }
 
 /// The local zone's UTC offset in milliseconds at the UTC instant `utc_ms` (daylight saving of that
@@ -127,7 +129,8 @@ pub fn load(db: &Path, from: i64, to: i64, clock: &Clock, offset: &dyn Fn(i64) -
             items.push(ci);
         }
     }
-    Ok(CalData { from, to, today, calendars, sources, source_counts, items, open_tasks, loaded_ms: clock.now_ms })
+    let conflicts = crate::calendar_view::conflict::load(&store)?;
+    Ok(CalData { from, to, today, calendars, sources, source_counts, items, open_tasks, loaded_ms: clock.now_ms, conflicts })
 }
 
 // ------------------------------------------------------------------ writes (on the writer thread)

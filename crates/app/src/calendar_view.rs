@@ -79,6 +79,13 @@ pub enum CalUndo {
     Toggle(TaskItem),
     /// Put own calendars (and their events) back as they were; remove this calendar (a creation).
     Calendars { put: Vec<Calendar>, events: Vec<OwnEvent>, remove: Option<String> },
+    /// Queue these changes to events of an account's calendar (see `cal_accounts::local_change`).
+    Account { source: String, ops: Vec<folio_core::calendar::WriteOp> },
+}
+
+/// A calendar of an account, as the event sheet and the composer list calendars.
+pub(crate) fn source_as_calendar(s: &Source) -> Calendar {
+    Calendar { id: s.id.clone(), name: s.name.clone(), color: s.color.clone(), visible: s.visible, sort: 1_000_000 + s.sort }
 }
 
 /// The colour of a palette key.
@@ -114,6 +121,8 @@ struct Drag {
 mod own;
 #[path = "cal_edit.rs"]
 mod edit;
+#[path = "cal_conflict.rs"]
+pub(crate) mod conflict;
 
 pub struct CalendarScreen {
     db: PathBuf,
@@ -129,6 +138,10 @@ pub struct CalendarScreen {
     rev: u64,
     task: Option<Task<()>>,
     refreshing: HashSet<String>,
+    /// Sources to sync again as soon as their running sync ends (a change was queued meanwhile).
+    resync: HashSet<String>,
+    /// Changes the server refused (the notice above the grid).
+    conflicts: conflict::ConflictUi,
     show_tasks: bool,
     side_open: bool,
     locked: bool,
@@ -196,6 +209,8 @@ impl CalendarScreen {
             rev: 0,
             task: None,
             refreshing: HashSet::new(),
+            resync: HashSet::new(),
+            conflicts: Default::default(),
             show_tasks: true,
             side_open: true,
             locked: false,
@@ -323,6 +338,7 @@ impl CalendarScreen {
                 this.loading = false;
                 match res {
                     Ok(d) => {
+                        this.set_conflicts(d.conflicts.clone(), cx);
                         this.data = Some(d);
                         this.error = None;
                     }
@@ -341,28 +357,39 @@ impl CalendarScreen {
 
     /// Fetch the sources that are due (or one, when asked) in the background, then reload.
     pub fn refresh_sources(&mut self, only: Option<String>, cx: &mut Context<Self>) {
+        let manual = only.is_some();
+        self.refresh_where(manual, cx, |s, now| match &only {
+            Some(id) => &s.id == id,
+            None => s.visible && s.due(now),
+        });
+    }
+
+    /// Send a calendar's queued changes now, without a message (after a change made here). If it is
+    /// syncing already, it syncs again when that ends.
+    pub fn sync_now(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.refreshing.contains(&id) {
+            self.resync.insert(id);
+            return;
+        }
+        self.refresh_where(false, cx, |s, _| s.id == id);
+    }
+
+    fn refresh_where(&mut self, manual: bool, cx: &mut Context<Self>, keep: impl Fn(&Source, i64) -> bool) {
         let Some(data) = &self.data else { return };
         let now = Clock::now().now_ms;
-        let list: Vec<Source> = data
-            .sources
-            .iter()
-            .filter(|s| !self.refreshing.contains(&s.id))
-            .filter(|s| match &only {
-                Some(id) => &s.id == id,
-                None => s.visible && s.due(now),
-            })
-            .cloned()
-            .collect();
+        let list: Vec<Source> = data.sources.iter().filter(|s| !self.refreshing.contains(&s.id)).filter(|s| keep(s, now)).cloned().collect();
         for src in list {
             self.refreshing.insert(src.id.clone());
             let (reg, writer, db) = (self.registry.clone(), self.writer.clone(), self.db.clone());
             let id = src.id.clone();
             let name = src.name.clone();
-            let manual = only.is_some();
             cx.spawn(async move |this, cx| {
                 let res = cx.background_spawn(async move { crate::cal_accounts::refresh(&reg, &writer, &db, &src, Clock::now().now_ms) }).await;
                 this.update(cx, |this, cx| {
                     this.refreshing.remove(&id);
+                    if this.resync.remove(&id) {
+                        this.sync_now(id.clone(), cx);
+                    }
                     if manual {
                         match &res {
                             Ok(_) => cx.emit(CalEvent::Info(format!("«{name}» actualizado"))),
@@ -392,6 +419,60 @@ impl CalendarScreen {
             .ok();
         })
         .detach();
+    }
+
+    /// The calendar of an account with this source id, when events can be written to it.
+    pub(super) fn account_source(&self, id: &str) -> Option<Source> {
+        self.data.as_ref()?.sources.iter().find(|s| s.id == id && crate::cal_accounts::writable(s)).cloned()
+    }
+
+    /// Where a new event can go: own calendars, then the calendars of accounts that accept events.
+    pub(super) fn target_calendars(&self) -> Vec<Calendar> {
+        let Some(d) = &self.data else { return Vec::new() };
+        let mut out = d.calendars.clone();
+        out.extend(d.sources.iter().filter(|s| crate::cal_accounts::writable(s)).map(source_as_calendar));
+        out
+    }
+
+    /// Queue changes to events of an account's calendar (`f` runs on the background executor and
+    /// returns what undoes them), offer «Deshacer», and send them to the server now.
+    pub(super) fn change_account(
+        &mut self,
+        source: String,
+        message: String,
+        f: impl FnOnce(&crate::writer::WriterHandle) -> anyhow::Result<Vec<folio_core::calendar::WriteOp>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let writer = self.writer.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { f(&writer) }).await;
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(ops) if !ops.is_empty() => cx.emit(CalEvent::Undoable { message, undo: CalUndo::Account { source: source.clone(), ops } }),
+                    Ok(_) => {}
+                    Err(e) => cx.emit(CalEvent::Error(format!("No se pudo guardar: {e:#}"))),
+                }
+                this.reload(cx);
+                this.sync_now(source, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Move or resize an event of an account (not a series: see `CalItem::movable`).
+    fn change_account_item(&mut self, it: &CalItem, message: String, f: impl FnOnce(&folio_core::calendar::ItemData) -> Option<folio_core::calendar::ItemData> + Send + 'static, cx: &mut Context<Self>) {
+        let (db, src, id) = (self.db.clone(), it.group.clone(), it.id.clone());
+        self.change_account(
+            it.group.clone(),
+            message,
+            move |w| {
+                let Some(before) = crate::cal_accounts::cached_item(&db, &src, &id)? else { return Ok(vec![]) };
+                let Some(data) = f(&before.data) else { return Ok(vec![]) };
+                crate::cal_accounts::local_change(w, &src, folio_core::calendar::WriteOp::Update { id, etag: None, data, scope: folio_core::calendar::SeriesScope::All })
+            },
+            cx,
+        );
     }
 
     // ---------------------------------------------------------------- navigation
@@ -521,7 +602,7 @@ impl CalendarScreen {
         if self.locked {
             return;
         }
-        let calendars: Vec<Calendar> = self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default();
+        let calendars: Vec<Calendar> = self.target_calendars();
         self.close_detail(cx);
         self.composer_pos = at;
         let c = cx.new(|cx| Composer::new(day, slot, calendars, mode, cx));
@@ -703,6 +784,12 @@ impl CalendarScreen {
     }
 
     fn create_event(&mut self, d: EventDraft, cx: &mut Context<Self>) {
+        if self.account_source(&d.calendar_id).is_some() {
+            let data = folio_core::calendar::ItemData::new(d.title, d.start, d.end);
+            let (src, msg) = (d.calendar_id.clone(), format!("Evento «{}» creado", data.title));
+            self.change_account(src.clone(), msg, move |w| crate::cal_accounts::local_change(w, &src, folio_core::calendar::WriteOp::Create { id: crate::ids::uuid_v4(), data }), cx);
+            return;
+        }
         let ev = OwnEvent {
             id: format!("ev_{}", crate::ids::uuid_v4()),
             calendar_id: d.calendar_id,
@@ -875,7 +962,7 @@ impl CalendarScreen {
         let Some(d) = self.drag.take() else { return };
         cx.notify();
         if !d.moved {
-            if d.kind == DragKind::Move && ev.click_count >= 2 && d.item.origin == Origin::Event && d.item.editable {
+            if d.kind == DragKind::Move && ev.click_count >= 2 && matches!(d.item.origin, Origin::Event | Origin::External) && d.item.editable {
                 // Double click: the whole sheet.
                 self.open_sheet_for(&d.item, window, cx);
             } else if d.kind == DragKind::Move {
@@ -913,6 +1000,25 @@ impl CalendarScreen {
                     e.data = cal_data::resize_data(&e.data, end)?;
                     Some(e)
                 }, cx);
+            }
+            (DragKind::Move, Origin::External) if it.movable() => {
+                let min = if it.all_day { None } else { min.map(|v| v as u32) };
+                if day == it.start.day && min.is_none_or(|m| m == it.start.min) {
+                    return;
+                }
+                let when = match min {
+                    Some(m) => format!("{} · {}", day_short(day), hm(m)),
+                    None => day_short(day),
+                };
+                self.change_account_item(&it, format!("«{}» movido a {when}", it.title), move |d| cal_data::move_data(d, day, min), cx);
+            }
+            (DragKind::Resize, Origin::External) if it.movable() => {
+                let Some(min) = min else { return };
+                let end = resize_end(it.start, day, min.max(1));
+                if end == it.end {
+                    return;
+                }
+                self.change_account_item(&it, format!("«{}» ahora acaba a las {}", it.title, hm(end.min)), move |d| cal_data::resize_data(d, end), cx);
             }
             (DragKind::Move, Origin::Task) => {
                 let Some(t) = &it.task else { return };
@@ -1743,7 +1849,7 @@ impl CalendarScreen {
         let h = ((e - s) as f32 / 60. * HOUR_PX).max(18.);
         let dragging = self.drag.as_ref().is_some_and(|d| d.moved && d.item.key == it.key);
         let item = it.clone();
-        let resizable = it.origin == Origin::Event && !it.all_day;
+        let resizable = (it.origin == Origin::Event || (it.origin == Origin::External && it.movable())) && !it.all_day;
         let rid = it.clone();
         let tall = h > 34.;
         let inner = div()
@@ -2004,7 +2110,15 @@ impl CalendarScreen {
         let origin_label = match it.origin {
             Origin::Task => "Tarea de una página".to_string(),
             Origin::Event => self.data.as_ref().and_then(|d| d.calendars.iter().find(|c| c.id == it.group)).map(|c| c.name.clone()).unwrap_or_default(),
-            Origin::External => self.data.as_ref().and_then(|d| d.sources.iter().find(|s| s.id == it.group)).map(|s| format!("{} · solo lectura", s.name)).unwrap_or_default(),
+            Origin::External => {
+                let name = self.data.as_ref().and_then(|d| d.sources.iter().find(|s| s.id == it.group)).map(|s| s.name.clone()).unwrap_or_default();
+                match &it.sync {
+                    _ if !it.editable => format!("{name} · solo lectura"),
+                    folio_core::calendar::SyncStatus::Pending => format!("{name} · sin enviar todavía"),
+                    folio_core::calendar::SyncStatus::Failed(_) => format!("{name} · no se pudo enviar"),
+                    _ => name,
+                }
+            }
         };
         let mut actions = div().flex().flex_wrap().items_center().gap(t.space_2).pt(t.space_1);
         if let Some(j) = it.join.clone() {
@@ -2034,13 +2148,19 @@ impl CalendarScreen {
                         this.close_detail(cx);
                     })));
             }
-            Origin::Event if !self.locked => {
+            Origin::Event | Origin::External if !self.locked && it.editable => {
                 let (a, b) = (it.clone(), it.clone());
                 actions = actions
                     .child(Button::new("cd-edit", "Editar").outline().sm().on_click(cx.listener(move |this, _, window, cx| this.open_sheet_for(&a, window, cx))))
                     .child(Button::new("cd-del", "Eliminar").danger().sm().on_click(cx.listener(move |this, _, _, cx| {
                         if b.recurring {
                             this.delete_occurrence(&b, cx);
+                        } else if b.origin == Origin::External {
+                            this.close_detail(cx);
+                            let (src, id, msg) = (b.group.clone(), b.id.clone(), format!("Evento «{}» eliminado", b.title));
+                            this.change_account(src.clone(), msg, move |w| {
+                                crate::cal_accounts::local_change(w, &src, folio_core::calendar::WriteOp::Delete { id, etag: None, scope: folio_core::calendar::SeriesScope::All })
+                            }, cx);
                         } else {
                             this.delete_event(b.id.clone(), cx);
                         }
@@ -2288,6 +2408,7 @@ impl Render for CalendarScreen {
         let compact = f32::from(window.viewport_size().width) < 1400.;
         let header = self.render_header(&t, compact, cx);
         let body = self.render_body(&t, window, cx);
+        let conflict = self.render_conflict(&t, cx);
         let detail = self.render_detail(&t, cx);
         let composer = self.render_composer(cx);
         let connect = self.render_connect();
@@ -2309,7 +2430,7 @@ impl Render for CalendarScreen {
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| this.drag_move(ev, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.drag_end(ev, window, cx)))
             .children(side)
-            .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(body))
+            .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(header).children(conflict).child(body))
             .children(detail)
             .children(composer)
             .children(connect)

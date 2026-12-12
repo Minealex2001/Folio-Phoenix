@@ -389,6 +389,27 @@ impl FolioApp {
         match undo.clone() {
             CalUndo::Tasks(list) => self.write_task_texts(list, cx),
             CalUndo::Toggle(item) => self.toggle_task(&item, cx),
+            CalUndo::Account { source, ops } => {
+                let Some(writer) = self.writer.clone() else { return };
+                let src = source.clone();
+                let task = cx.background_spawn(async move { crate::cal_accounts::undo_changes(&writer, &src, ops) });
+                cx.spawn(async move |this, cx| {
+                    let res = task.await;
+                    this.update(cx, |this, cx| {
+                        if let Err(e) = res {
+                            this.toast_error(format!("No se pudo deshacer: {e:#}"), cx);
+                        }
+                        if let Some(c) = this.screens.calendar.clone() {
+                            c.update(cx, |c, cx| {
+                                c.reload(cx);
+                                c.sync_now(source, cx);
+                            });
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
             CalUndo::Events { .. } | CalUndo::Calendars { .. } => {
                 let Some(writer) = self.writer.clone() else { return };
                 let task = cx.background_spawn(async move {

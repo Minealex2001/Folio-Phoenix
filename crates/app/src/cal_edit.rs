@@ -5,7 +5,7 @@
 //! A child module of `calendar_view` (it reads the screen's state directly).
 
 use folio_core::calendar::series::{self, Scope};
-use folio_core::calendar::{ItemData, OwnEvent, Wall, When};
+use folio_core::calendar::{ItemData, OwnEvent, Wall, When, WriteOp};
 use folio_ui::motion::Presence;
 use folio_ui::overlays::Dialog;
 use folio_ui::prelude::*;
@@ -20,8 +20,8 @@ use crate::cal_sheet::{EventSheet, SheetEvent, SheetInput};
 /// A change to one occurrence of a series, waiting for its scope.
 #[derive(Clone)]
 enum Pending {
-    Save { id: String, calendar_id: String, data: ItemData, occ: Wall, rule_changed: bool },
-    Delete { id: String, occ: Wall, title: String },
+    Save { id: String, calendar_id: String, data: ItemData, occ: Wall, rule_changed: bool, account: Option<String> },
+    Delete { id: String, occ: Wall, title: String, account: Option<String> },
 }
 
 pub(super) struct Edit {
@@ -32,11 +32,13 @@ pub(super) struct Edit {
     scope_presence: Presence,
     /// A new event to open the sheet for at the next frame (from the composer).
     pub queued: Option<(ItemData, String)>,
+    /// The calendar of an account the open sheet edits an event of (its source id).
+    account: Option<String>,
 }
 
 impl Default for Edit {
     fn default() -> Self {
-        Self { sheet: None, presence: Presence::new(false), subs: Vec::new(), pending: None, scope_presence: Presence::new(false), queued: None }
+        Self { sheet: None, presence: Presence::new(false), subs: Vec::new(), pending: None, scope_presence: Presence::new(false), queued: None, account: None }
     }
 }
 
@@ -70,7 +72,14 @@ pub fn occurrence_data(master: &ItemData, start: Wall, end: Wall) -> ItemData {
 impl CalendarScreen {
     /// Open the sheet for an own event shown on screen (an occurrence of a series edits that occurrence).
     pub(super) fn open_sheet_for(&mut self, item: &CalItem, window: &mut Window, cx: &mut Context<Self>) {
-        if self.locked || item.origin != Origin::Event {
+        if self.locked || !item.editable {
+            return;
+        }
+        if item.origin == Origin::External {
+            self.open_account_sheet(item, window, cx);
+            return;
+        }
+        if item.origin != Origin::Event {
             return;
         }
         self.close_detail(cx);
@@ -91,12 +100,33 @@ impl CalendarScreen {
         .detach();
     }
 
+    /// The sheet for an event of an account's calendar (its cached copy).
+    fn open_account_sheet(&mut self, item: &CalItem, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_detail(cx);
+        self.close_composer(cx);
+        let (db, src, id, start, end, recurring) = (self.db.clone(), item.group.clone(), item.id.clone(), item.start, item.end, item.recurring);
+        cx.spawn_in(window, async move |this, cx| {
+            let s2 = src.clone();
+            let res = cx.background_spawn(async move { crate::cal_accounts::cached_item(&db, &s2, &id) }).await;
+            let _ = this.update_in(cx, move |this, window, cx| match res {
+                Ok(Some(it)) => {
+                    let occ = (recurring && it.data.rrule.is_some()).then_some(start);
+                    let data = if occ.is_some() { occurrence_data(&it.data, start, end) } else { it.data.clone() };
+                    this.show_sheet(Some(it.external_id), src, data, occ, window, cx);
+                }
+                Ok(None) => cx.emit(CalEvent::Error("Ese evento ya no existe.".into())),
+                Err(e) => cx.emit(CalEvent::Error(format!("No se pudo abrir el evento: {e:#}"))),
+            });
+        })
+        .detach();
+    }
+
     /// Open the sheet for a new event (from the composer's «Más opciones» or the keyboard).
     pub(super) fn open_new_sheet(&mut self, data: ItemData, calendar_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked {
             return;
         }
-        let cals = self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default();
+        let cals = self.target_calendars();
         let Some(cal) = calendar_id.filter(|c| cals.iter().any(|x| &x.id == c)).or_else(|| cals.iter().find(|c| c.visible).or(cals.first()).map(|c| c.id.clone())) else {
             cx.emit(CalEvent::Error("Crea un calendario propio primero.".into()));
             return;
@@ -107,7 +137,14 @@ impl CalendarScreen {
     }
 
     fn show_sheet(&mut self, id: Option<String>, calendar_id: String, data: ItemData, occurrence: Option<Wall>, window: &mut Window, cx: &mut Context<Self>) {
-        let calendars = self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default();
+        // An event stays in its kind of calendar: own ones, or the account's calendar it is in.
+        let account = self.account_source(&calendar_id);
+        let calendars = match (&id, &account) {
+            (Some(_), Some(src)) => vec![super::source_as_calendar(src)],
+            (Some(_), None) => self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default(),
+            (None, _) => self.target_calendars(),
+        };
+        self.edit.account = if id.is_some() { account.map(|s| s.id) } else { None };
         let input = SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting: false, offer_meeting: false, week_start: self.week_start };
         let sheet = cx.new(|cx| EventSheet::new(input, window, cx));
         self.edit.subs = vec![cx.subscribe_in(&sheet, window, |this, _, ev: &SheetEvent, window, cx| this.on_sheet(ev, window, cx))];
@@ -135,6 +172,23 @@ impl CalendarScreen {
     fn on_sheet(&mut self, ev: &SheetEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             SheetEvent::Close => self.close_sheet(window, cx),
+            SheetEvent::Save { id: None, calendar_id, data, .. } if self.account_source(calendar_id).is_some() => {
+                let (src, data) = (calendar_id.clone(), data.clone());
+                self.close_sheet(window, cx);
+                let msg = format!("Evento «{}» creado", data.title);
+                self.change_account(src.clone(), msg, move |w| crate::cal_accounts::local_change(w, &src, WriteOp::Create { id: crate::ids::uuid_v4(), data }), cx);
+            }
+            SheetEvent::Save { id: Some(id), data, occurrence: None, .. } if self.edit.account.is_some() => {
+                let (src, id, data) = (self.edit.account.clone().unwrap_or_default(), id.clone(), data.clone());
+                self.close_sheet(window, cx);
+                let msg = format!("Evento «{}» guardado", data.title);
+                self.change_account(src.clone(), msg, move |w| crate::cal_accounts::local_change(w, &src, WriteOp::Update { id, etag: None, data, scope: Scope::All }), cx);
+            }
+            SheetEvent::Delete { id, occurrence: None } if self.edit.account.is_some() => {
+                let (src, id) = (self.edit.account.clone().unwrap_or_default(), id.clone());
+                self.close_sheet(window, cx);
+                self.change_account(src.clone(), "Evento eliminado".into(), move |w| crate::cal_accounts::local_change(w, &src, WriteOp::Delete { id, etag: None, scope: Scope::All }), cx);
+            }
             SheetEvent::Save { id: None, calendar_id, data, .. } => {
                 let ev = OwnEvent { id: format!("ev_{}", crate::ids::uuid_v4()), calendar_id: calendar_id.clone(), data: data.clone() };
                 let (id, title) = (ev.id.clone(), ev.data.title.clone());
@@ -155,7 +209,8 @@ impl CalendarScreen {
                 self.change_event(id.clone(), format!("Evento «{}» guardado", data.title), move |e| Some(OwnEvent { calendar_id: cal, data, ..e.clone() }), cx);
             }
             SheetEvent::Save { id: Some(id), calendar_id, data, occurrence: Some(occ), rule_changed } => {
-                self.ask_scope(Pending::Save { id: id.clone(), calendar_id: calendar_id.clone(), data: data.clone(), occ: *occ, rule_changed: *rule_changed }, cx);
+                let account = self.edit.account.clone();
+                self.ask_scope(Pending::Save { id: id.clone(), calendar_id: calendar_id.clone(), data: data.clone(), occ: *occ, rule_changed: *rule_changed, account }, cx);
             }
             SheetEvent::Delete { id, occurrence: None } => {
                 self.close_sheet(window, cx);
@@ -163,7 +218,8 @@ impl CalendarScreen {
             }
             SheetEvent::Delete { id, occurrence: Some(occ) } => {
                 let title = self.edit.sheet.as_ref().map(|_| String::new()).unwrap_or_default();
-                self.ask_scope(Pending::Delete { id: id.clone(), occ: *occ, title }, cx);
+                let account = self.edit.account.clone();
+                self.ask_scope(Pending::Delete { id: id.clone(), occ: *occ, title, account }, cx);
             }
             SheetEvent::Meeting { .. } => {}
         }
@@ -172,7 +228,8 @@ impl CalendarScreen {
     /// Delete one occurrence of a series (the detail card's «Eliminar»): asks the scope first.
     pub(super) fn delete_occurrence(&mut self, item: &CalItem, cx: &mut Context<Self>) {
         self.close_detail(cx);
-        self.ask_scope(Pending::Delete { id: item.id.clone(), occ: item.start, title: item.title.clone() }, cx);
+        let account = (item.origin == Origin::External).then(|| item.group.clone());
+        self.ask_scope(Pending::Delete { id: item.id.clone(), occ: item.start, title: item.title.clone(), account }, cx);
     }
 
     fn ask_scope(&mut self, p: Pending, cx: &mut Context<Self>) {
@@ -215,6 +272,34 @@ impl CalendarScreen {
             Pending::Save { .. } => format!("{msg} · {what}"),
             Pending::Delete { .. } => format!("Eliminado: {what}"),
         };
+        if let Pending::Save { account: Some(src), .. } | Pending::Delete { account: Some(src), .. } = &p {
+            // An account's series: the same split as an own one, sent as changes to the server (a
+            // time taken out of the series becomes an event of its own).
+            let (db, src) = (self.db.clone(), src.clone());
+            self.change_account(
+                src.clone(),
+                message,
+                move |w| {
+                    let Some(master) = crate::cal_accounts::cached_item(&db, &src, &id)? else { return Ok(vec![]) };
+                    let edit = match p {
+                        Pending::Save { data, occ, .. } => series::edit_occurrence(&master.data, occ, &data, scope, &cal_data::offset_at),
+                        Pending::Delete { occ, .. } => series::delete_occurrence(&master.data, occ, scope, &cal_data::offset_at),
+                    };
+                    let mut undo = Vec::new();
+                    if let Some(extra) = edit.extra {
+                        undo.extend(crate::cal_accounts::local_change(w, &src, WriteOp::Create { id: crate::ids::uuid_v4(), data: extra })?);
+                    }
+                    let op = match edit.master {
+                        Some(data) => WriteOp::Update { id: master.external_id.clone(), etag: None, data, scope: Scope::All },
+                        None => WriteOp::Delete { id: master.external_id.clone(), etag: None, scope: Scope::All },
+                    };
+                    undo.extend(crate::cal_accounts::local_change(w, &src, op)?);
+                    Ok(undo)
+                },
+                cx,
+            );
+            return;
+        }
         let settle = matches!(p, Pending::Save { .. }).then(|| id.clone());
         self.write_undoable(
             message,

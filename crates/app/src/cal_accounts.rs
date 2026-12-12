@@ -16,8 +16,8 @@ use anyhow::{Result, anyhow};
 use folio_core::calendar::caldav::CalDavProvider;
 use folio_core::calendar::model::PALETTE;
 use folio_core::calendar::{
-    Account, AccountStatus, Credentials, FetchError, FetchErrorKind, HttpClient, HttpRequest, HttpResponse, Registry, RemoteCalendar, Source,
-    SyncState,
+    Account, AccountStatus, Credentials, ExternalItem, FetchError, FetchErrorKind, HttpClient, HttpRequest, HttpResponse, Registry, RemoteCalendar, SeriesScope, Source,
+    SyncState, WriteOp,
 };
 use folio_secrets::Place;
 use serde_json::{Value, json};
@@ -160,6 +160,12 @@ pub fn default_source(a: &Account) -> Option<String> {
     a.config.get("default_source").and_then(Value::as_str).map(str::to_string)
 }
 
+/// Whether new events can be made in this source from Folio: a calendar of an account that the
+/// server lets the user write (stored when the account was connected).
+pub fn writable(s: &Source) -> bool {
+    s.config.get("writable").and_then(Value::as_bool) == Some(true)
+}
+
 /// Words a sign-in error the way the dialogs say it.
 pub fn sign_in_message(provider: &str, e: &FetchError) -> String {
     match e.kind {
@@ -224,7 +230,7 @@ pub fn save_account(
     store.put(&key, found.password.as_bytes()).map_err(|e| anyhow!("{e}"))?;
     let mut sources = Vec::new();
     for (i, c) in chosen.iter().enumerate() {
-        let mut s = crate::cal_data::new_source(&found.account.provider, &c.name, json!({}), &c.color, 15, sort * 100 + i as i64);
+        let mut s = crate::cal_data::new_source(&found.account.provider, &c.name, json!({ "writable": c.remote.writable }), &c.color, 15, sort * 100 + i as i64);
         s.visible = c.visible;
         sources.push((s, c.remote.id.clone()));
     }
@@ -291,6 +297,64 @@ pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Resul
         Ok(None) => Ok(None),
         Err(e) => Err(FetchError::new(FetchErrorKind::Other, format!("No se pudo leer el acceso guardado: {e}"))),
     }
+}
+
+// ------------------------------------------------------------------ changes made here
+
+/// The cached item `id` of a source. A create that the server already accepted lives under the
+/// server's id; CalDAV names it `<id>.ics` in the calendar, so that name is looked for as well.
+fn find_item(s: &folio_store::Store, source_id: &str, id: &str) -> Result<Option<ExternalItem>> {
+    if let Some((it, _)) = s.cal_source_item(source_id, id)? {
+        return Ok(Some(it));
+    }
+    let suffix = format!("/{id}.ics");
+    for (sid, it) in s.cal_source_items_between(i64::MIN / 4, i64::MAX / 4)? {
+        if sid == source_id && it.external_id.ends_with(&suffix) {
+            return Ok(Some(it));
+        }
+    }
+    Ok(None)
+}
+
+/// Queue a change to an event of an account's calendar (it shows at once, marked as pending, and
+/// goes to the server at the next sync of that calendar). Returns the changes that undo it.
+pub fn local_change(writer: &WriterHandle, source_id: &str, op: WriteOp) -> Result<Vec<WriteOp>> {
+    let src = source_id.to_string();
+    run(writer, move |s| {
+        let id = op.id().to_string();
+        let before = find_item(s, &src, &id)?;
+        let op = match (op, &before) {
+            // The id may have changed when the server accepted it.
+            (WriteOp::Update { etag, data, scope, .. }, Some(b)) => WriteOp::Update { id: b.external_id.clone(), etag, data, scope },
+            (WriteOp::Delete { etag, scope, .. }, Some(b)) => WriteOp::Delete { id: b.external_id.clone(), etag, scope },
+            (op, _) => op,
+        };
+        let undo = match (&op, before) {
+            (WriteOp::Create { id, .. }, _) => vec![WriteOp::Delete { id: id.clone(), etag: None, scope: SeriesScope::All }],
+            (WriteOp::Update { id, .. }, Some(b)) => vec![WriteOp::Update { id: id.clone(), etag: None, data: b.data, scope: SeriesScope::All }],
+            (WriteOp::Delete { .. }, Some(b)) => {
+                let mut data = b.data;
+                data.raw = None;
+                vec![WriteOp::Create { id: crate::ids::uuid_v4(), data }]
+            }
+            _ => vec![],
+        };
+        s.cal_local_change(&src, op)?;
+        Ok(undo)
+    })
+}
+
+/// Undo changes made with [`local_change`].
+pub fn undo_changes(writer: &WriterHandle, source_id: &str, ops: Vec<WriteOp>) -> Result<()> {
+    for op in ops {
+        local_change(writer, source_id, op)?;
+    }
+    Ok(())
+}
+
+/// The cached copy of an event of an account's calendar, to open it in the sheet or move it.
+pub fn cached_item(db: &Path, source_id: &str, id: &str) -> Result<Option<ExternalItem>> {
+    find_item(&crate::opener::open_reader(db)?, source_id, id)
 }
 
 // ------------------------------------------------------------------ syncing
@@ -484,8 +548,7 @@ mod tests {
             alarms: vec![],
             raw: None,
         };
-        let (sid, op) = (src_id.clone(), WriteOp::Create { id: ev.clone(), data });
-        run(&writer, move |s| s.cal_local_change(&sid, op).map(|_| ())).unwrap();
+        let undo_create = local_change(&writer, &src_id, WriteOp::Create { id: ev.clone(), data: data.clone() }).unwrap();
         let synced = sync_source(&reg, &writer, &db, &src, 2).expect("send");
         assert_eq!(synced.sent, 1);
         let reader = crate::opener::open_reader(&db).unwrap();
@@ -493,9 +556,38 @@ mod tests {
         let items = reader.cal_source_items_between(20_000, 21_500).unwrap();
         let mine: Vec<_> = items.iter().filter(|(s, i)| *s == src_id && i.data.title == "Prueba de Folio").collect();
         assert_eq!(mine.len(), 1, "the event is cached once, under the server's id");
-        let (_, item) = mine[0];
         let link = reader.cal_source_link(&src_id).unwrap().unwrap();
         drop(reader);
+
+        // «Deshacer» after the server renamed it still finds it, and a second undo puts it back.
+        undo_changes(&writer, &src_id, undo_create).unwrap();
+        assert_eq!(sync_source(&reg, &writer, &db, &src, 3).expect("undo").sent, 1);
+        let reader = crate::opener::open_reader(&db).unwrap();
+        assert!(!reader.cal_source_items_between(20_000, 21_500).unwrap().iter().any(|(_, i)| i.data.title == "Prueba de Folio"));
+        drop(reader);
+        let _ = data;
+        let ev = format!("folio-test-{}", crate::ids::uuid_v4());
+        let data = ItemData { title: "Prueba de Folio".into(), ..ItemData::new("x", When::Instant(1_800_000_000_000), Some(When::Instant(1_800_003_600_000))) };
+        local_change(&writer, &src_id, WriteOp::Create { id: ev, data }).unwrap();
+        assert_eq!(sync_source(&reg, &writer, &db, &src, 3).expect("send again").sent, 1);
+        let reader = crate::opener::open_reader(&db).unwrap();
+        let item = reader.cal_source_items_between(20_000, 21_500).unwrap().into_iter().find(|(_, i)| i.data.title == "Prueba de Folio").unwrap().1;
+        drop(reader);
+        let item = &item;
+
+        // An edit here reaches the server; undoing it puts the old title back there.
+        let mut edited = item.data.clone();
+        edited.title = "Prueba editada".into();
+        let undo_edit = local_change(&writer, &src_id, WriteOp::Update { id: item.external_id.clone(), etag: None, data: edited, scope: SeriesScope::All }).unwrap();
+        assert_eq!(sync_source(&reg, &writer, &db, &src, 3).expect("edit").sent, 1);
+        let p = reg.get("caldav").unwrap();
+        let cred = Credentials::new(user.clone(), pass.clone());
+        let server = p.sync(&acct, &first, &SyncState(None), &cred).unwrap();
+        assert!(server.changes.iter().any(|c| matches!(c, folio_core::calendar::Change::Upsert { item, .. } if item.data.title == "Prueba editada")));
+        undo_changes(&writer, &src_id, undo_edit).unwrap();
+        assert_eq!(sync_source(&reg, &writer, &db, &src, 3).expect("undo edit").sent, 1);
+        let server = p.sync(&acct, &first, &SyncState(None), &cred).unwrap();
+        assert!(server.changes.iter().any(|c| matches!(c, folio_core::calendar::Change::Upsert { item, .. } if item.data.title == "Prueba de Folio")));
 
         // Deleting it here deletes it there.
         let (sid, op) = (src_id.clone(), WriteOp::Delete { id: item.external_id.clone(), etag: None, scope: folio_core::calendar::SeriesScope::All });
@@ -525,4 +617,5 @@ mod tests {
         assert!(acct_secrets::store_for(Place::Session, &db, &writer).get(&key).unwrap().is_none());
     }
 }
+
 
