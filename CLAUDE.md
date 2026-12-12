@@ -321,7 +321,10 @@ Sin verificar o verde:
   - Cuentas Google/Microsoft/CalDAV: investigación en `docs/INVESTIGACION_CALENDARIOS_CUENTAS.md`.
     Decidido (2026-12-12): cualquier cuenta (también Microsoft 365 con dominio propio), lectura y escritura,
     Teams/Zoom/Meet, claves en el llavero del sistema o cifradas en la libreta. «Notas diarias» se quita.
-    Falta decidir quién registra las aplicaciones en Microsoft Entra y Google Cloud.
+    Microsoft lo registra el dueño (ID en `docs/REGISTRO_MICROSOFT.md`). Hecho: iCloud y CalDAV con
+    Ajustes › Integraciones (`integrations_view.rs`, `cal_account_dialog.rs`, `cal_accounts.rs`,
+    `acct_secrets.rs`, `crates/secrets`), edición de eventos de cuenta y aviso de conflicto
+    (`cal_conflict.rs`). Probado contra Radicale. Falta Microsoft (OAuth) y Google.
   - Pendientes:
     - Arrastrar una vez de una serie mueve toda la serie.
     - Las barras de varios días no se arrastran.

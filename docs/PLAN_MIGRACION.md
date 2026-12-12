@@ -735,9 +735,31 @@ Plan acordado con el dueño, por fases:
     gana el servidor y Folio avisa con «Recuperar» mi versión; casilla «Crear reunión de Teams/Meet»
     apagada por defecto. Pidió una sección **Ajustes › Integraciones** como la de Flutter (conectar,
     desconectar y configurar cuentas); mockup en `crates/ui/mockup/integraciones/`.
-  - En curso: llavero en los tres sistemas (`crates/secrets`, con copia cifrada en la libreta solo si está
-    cifrada; si no, solo en la sesión), cliente CalDAV/iCloud en `folio-core::calendar::caldav` y migración 7
-    (`cal_accounts`, `cal_outbox`, `secrets`).
+  - Hecho (2026-12-12), iCloud y CalDAV:
+    - Llavero en los tres sistemas (`crates/secrets`). Si no hay llavero, el acceso va cifrado en la libreta
+      solo si la libreta está cifrada; si no, se guarda solo para la sesión. Migración 7 (`cal_accounts`,
+      `cal_outbox`, `secrets`).
+    - Cliente CalDAV/iCloud (`folio-core::calendar::caldav`) y capa de la app (`cal_accounts.rs`).
+      Sincroniza primero lo cambiado aquí; cuando el acceso deja de valer, pide volver a iniciar sesión.
+    - **Ajustes › Integraciones** (`integrations_view.rs`, `cal_account_dialog.rs`): conectar, elegir
+      calendarios, configurar (mostrar u ocultar, color, nombre, calendario para lo nuevo, cada cuánto
+      sincronizar) y desconectar con «Deshacer». Volver a iniciar sesión. Microsoft y Google, «Próximamente».
+      El calendario tiene el selector «Conectar calendarios».
+    - Eventos de cuenta: crear, editar, mover, cambiar de duración y borrar desde Folio, con «Deshacer», y
+      se envían al momento. En series, las tres opciones: «Solo este» saca esa vez de la serie y crea un
+      evento aparte, porque CalDAV solo cambia la serie entera.
+    - Conflicto (`cal_conflict.rs`): gana el servidor; el aviso ofrece «Ver mi versión», «Recuperarla» o
+      cerrar.
+    - La lista lateral agrupa los calendarios bajo su cuenta.
+    - Probado en Linux contra Radicale usando cada control en la app. También hay una prueba automática de
+      principio a fin, ignorada por defecto (`FOLIO_TEST_CALDAV_*`).
+    - Sin probar: iCloud con una cuenta real. Windows y macOS: solo compila.
+    - Pendientes:
+      - Una cuenta guardada solo para la sesión sale «Al día» tras reiniciar hasta la siguiente
+        sincronización.
+      - Al cambiar de libreta durante los 8 s de «Deshacer» de una desconexión, se borra con el escritor
+        de la libreta anterior.
+      - Las horas se escriben en UTC: falta la zona IANA local.
   - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
     cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
 - **Fase 3:** reuniones en el calendario, búsqueda, Inicio.
