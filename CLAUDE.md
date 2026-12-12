@@ -291,6 +291,11 @@ Sin verificar o verde:
   ruta pasada a la instancia abierta. Pruebas con `FOLIO_BACKUP_DIR` y `FOLIO_TEST_ASSOC_EXT`. Sin
   verificar: cancelar una copia en curso en la app, una cifrada de verdad por la interfaz, la copia al
   bloquear, que la ventana suba al frente al recibir un fichero.
+- **Desbloqueo rápido** (PR #12, `cloud/desbloqueo-rapido`; diseño en `docs/DESBLOQUEO_RAPIDO.md`):
+  `quick_unlock.rs` + `quick_unlock/{windows,macos,linux,none}.rs`. Una clave del sistema envuelve la DEK en
+  una ranura externa; la DEK nunca se guarda fuera. Cambiar la contraseña lo apaga; papelera y borrado borran la
+  entrada; nada en las copias. Linux probado en CI (gnome-keyring, Xvfb) y a mano; macOS: llavero probado en CI,
+  Touch ID solo compila; Windows Hello solo compila: los pasos para el dueño están en el documento.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
@@ -324,7 +329,8 @@ Sin verificar o verde:
     Microsoft lo registra el dueño (ID en `docs/REGISTRO_MICROSOFT.md`). Hecho: iCloud y CalDAV con
     Ajustes › Integraciones (`integrations_view.rs`, `cal_account_dialog.rs`, `cal_accounts.rs`,
     `acct_secrets.rs`, `crates/secrets`), edición de eventos de cuenta y aviso de conflicto
-    (`cal_conflict.rs`). Probado contra Radicale. Falta Microsoft (OAuth) y Google.
+    (`cal_conflict.rs`). Probado contra Radicale. Microsoft (`ms_oauth.rs`, `folio-core::calendar::graph`):
+    probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Falta Google.
   - Pendientes:
     - Arrastrar una vez de una serie mueve toda la serie.
     - Las barras de varios días no se arrastran.

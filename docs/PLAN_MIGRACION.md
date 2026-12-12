@@ -760,6 +760,29 @@ Plan acordado con el dueño, por fases:
       - Al cambiar de libreta durante los 8 s de «Deshacer» de una desconexión, se borra con el escritor
         de la libreta anterior.
       - Las horas se escriben en UTC: falta la zona IANA local.
+  - Hecho (2026-12-12), Microsoft (Outlook.com, Microsoft 365, Exchange Online):
+    - Inicio de sesión en el navegador (`ms_oauth.rs`): OAuth 2.0 con PKCE, respuesta en `localhost` con un
+      puerto libre, ID de cliente del dueño (`docs/REGISTRO_MICROSOFT.md`), sin secreto. El token de
+      renovación va donde las contraseñas de CalDAV (llavero o libreta cifrada) y se sustituye cada vez que
+      Microsoft da otro; el de acceso solo vive en memoria.
+    - Proveedor Graph (`folio-core::calendar::graph`): calendarios con su color y si se pueden escribir;
+      eventos de 180 días atrás a 365 adelante (`calendarView`; con delta si el servidor la acepta por
+      calendario, si no, listado entero); crear, cambiar y borrar con `If-Match` (412 → conflicto). Las
+      series llegan como ocurrencias sueltas: cada una se cambia por separado y la ficha lo dice en lugar del
+      selector de repetición. Una repetición nueva se convierte a patrón de Outlook o se rechaza con aviso.
+      Al cambiar un evento no se reenvían notas ni ubicación si no se tocaron (no se pierde el HTML de Outlook).
+    - Diálogo según el mockup (marco 4): «Continúa en el navegador» con «Abrir de nuevo» y «Cancelar»; «Tu
+      organización tiene que aprobar Folio» con «Copiar enlace para tu administrador» y «Probar otra vez»;
+      volver a iniciar sesión comprueba que es la misma cuenta. «Crear reunión de Teams en los eventos
+      nuevos» en Configurar, apagado por defecto.
+    - Probado en Linux en la app, usando cada control, contra un servidor falso local (variables de debug
+      `FOLIO_MS_TEST_AUTHORITY` y `FOLIO_MS_TEST_GRAPH`). Pruebas unitarias del proveedor y de OAuth.
+    - **Sin probar con una cuenta real de Microsoft** (lo prueba el dueño): que `/me/calendars/{id}/
+      calendarView/delta` exista en v1.0 (si no, se usa el listado), el cuerpo real de un 410, que PATCH
+      devuelva `@odata.etag`, los días completos con la zona UTC, Teams en un inquilino real. Windows y
+      macOS: solo compila.
+    - Pendientes: al abrir Folio la cuenta no se sincroniza hasta que vence su intervalo; solo se envía el
+      primer aviso de un evento (Outlook tiene uno); horas en UTC como en CalDAV.
   - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
     cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
 - **Fase 3:** reuniones en el calendario, búsqueda, Inicio.
@@ -812,3 +835,21 @@ Visto en la revisión y sin arreglar: `CalendarScreen::set_locked` no lo llama n
   corre en macOS y Linux); el diálogo con «Reducir movimiento» (usa los componentes de `folio-ui`, que lo
   respetan, pero no se miró); «Guardar como…» con el selector nativo; un pánico con una libreta cifrada; un
   fallo nativo (no pánico) en el equipo del dueño.
+
+## Entrega del 2026-12-11: desbloqueo rápido de libretas cifradas (rama `cloud/desbloqueo-rapido`, PR #12)
+
+- Diseño, amenazas por sistema, fuentes y pasos para el dueño en `docs/DESBLOQUEO_RAPIDO.md`. Cubre las filas
+  «Desbloqueo rápido (DEK en almacén seguro)» y «Windows Hello» del inventario; passkeys (PRF) siguen fuera.
+- La DEK no se guarda en el sistema: una clave que solo entrega el sistema tras comprobar que eres tú envuelve la
+  DEK en una ranura externa del `.keys`. Windows: firma de una credencial de Hello (nada secreto fuera del TPM);
+  macOS: llavero de inicio de sesión + LocalAuthentication (Touch ID o contraseña del Mac); Linux: Secret Service,
+  sin huella y dicho así en la interfaz. Identidad de compilación en la etiqueta: Nightly y Estable/Beta no comparten.
+- Ajustes › Libreta y seguridad › «Desbloqueo rápido» (pide contraseña y el aviso del sistema), botón en la
+  pantalla de bloqueo, contraseña siempre disponible, dentro del limitador de intentos.
+- Decidido: cambiar o restablecer la contraseña lo apaga (Ajustes lo vuelve a ofrecer); papelera, borrado y
+  quitar la contraseña borran la entrada del sistema; las ranuras no viajan en las copias; una copia en otra
+  carpeta pide la contraseña.
+- Linux: probado en CI (gnome-keyring real; la app bajo Xvfb abre una libreta con «Abrir con el llavero») y a
+  mano con todas las revocaciones. macOS: el llavero probado en CI; Touch ID solo compila. Windows Hello: solo
+  compila. Pendiente: pasar en macOS al llavero de protección de datos con control de acceso cuando Folio esté
+  firmado (TN3137); no se lanza el aviso solo al abrir (la app antigua lo hacía una vez por instalación).
