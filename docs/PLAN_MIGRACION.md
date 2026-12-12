@@ -731,7 +731,13 @@ Plan acordado con el dueño, por fases:
     registra las aplicaciones en Microsoft Entra y Google Cloud.
   - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
     cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
-- **Fase 3:** reuniones en el calendario, búsqueda, Inicio. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
+- **Fase 3:** reuniones en el calendario, búsqueda, Inicio.
+  - Reuniones desde el calendario (dueño, 2026-12-12, «las 5 me parecen bien»): «Unirse y grabar» en la
+    tarjeta del evento; aviso al empezar con «Unirse» y «Unirse y grabar»; al pasar la hora de fin,
+    preguntar si detener (nunca se detiene sola); nota de reunión preparada unos minutos antes con la
+    descripción del evento; y, cuando exista la detección de llamadas (aún no hay), nombrar la llamada con
+    el evento en curso. Regla: **nunca graba sin preguntar**, salvo que el dueño active «Grabar sin
+    preguntar» para un calendario. Mockup en la sección 11 del mockup del calendario. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
 - **Fase 4:** avisos del sistema para eventos y tareas con hora.
 
 Visto en la revisión y sin arreglar: `CalendarScreen::set_locked` no lo llama nadie, así que la vista
