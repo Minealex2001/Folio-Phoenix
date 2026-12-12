@@ -542,7 +542,7 @@ impl IntegrationsView {
     }
 
     fn card(&self, t: &Tokens, provider: &'static str, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let soon = matches!(provider, "microsoft" | "google");
+        let soon = matches!(provider, "google");
         let (name, desc) = match provider {
             "icloud" => ("iCloud", "Tus calendarios de iCloud (Apple Calendar), con una contraseña de app."),
             "caldav" => ("CalDAV", "Nextcloud, Fastmail, Radicale y servidores propios."),

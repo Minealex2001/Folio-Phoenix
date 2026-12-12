@@ -1,4 +1,4 @@
-//! Calendar accounts (iCloud, CalDAV; Microsoft and Google later) on the app side: the HTTP client
+//! Calendar accounts (iCloud, CalDAV, Microsoft; Google later) on the app side: the HTTP client
 //! the providers use, signing in (discovery and the list of calendars), storing an account with its
 //! calendars and its secret, and syncing one calendar of an account (first the changes made here,
 //! then the server's). Screens call these from the background executor: everything here blocks.
@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use folio_core::calendar::caldav::CalDavProvider;
+use folio_core::calendar::graph::GraphProvider;
 use folio_core::calendar::model::PALETTE;
 use folio_core::calendar::{
     Account, AccountStatus, Credentials, ExternalItem, FetchError, FetchErrorKind, HttpClient, HttpRequest, HttpResponse, Registry, RemoteCalendar, SeriesScope, Source,
@@ -89,7 +90,34 @@ impl HttpClient for UreqClient {
 /// The account providers, added to the app's registry (`cal_data::registry`).
 pub fn register(reg: Registry) -> Registry {
     let http: Arc<dyn HttpClient> = Arc::new(UreqClient::new());
-    reg.with(Arc::new(CalDavProvider::caldav(http.clone()))).with(Arc::new(CalDavProvider::icloud(http)))
+    reg.with(Arc::new(CalDavProvider::caldav(http.clone())))
+        .with(Arc::new(CalDavProvider::icloud(http.clone())))
+        .with(Arc::new(graph_provider(http)))
+}
+
+fn graph_provider(http: Arc<dyn HttpClient>) -> GraphProvider {
+    let p = GraphProvider::new(http);
+    // Debug builds may talk to a local fake Graph (`FOLIO_MS_TEST_GRAPH=http://127.0.0.1:<port>`).
+    #[cfg(debug_assertions)]
+    if let Some(base) = std::env::var("FOLIO_MS_TEST_GRAPH").ok().filter(|v| !v.is_empty()) {
+        return p.with_base(base);
+    }
+    p
+}
+
+/// The client for sign-in calls (Microsoft's token endpoint).
+pub fn http() -> &'static UreqClient {
+    static C: std::sync::OnceLock<UreqClient> = std::sync::OnceLock::new();
+    C.get_or_init(UreqClient::new)
+}
+
+/// Whether an account signs in through the service's page (its secret is a refresh token).
+pub fn is_oauth(provider: &str) -> bool {
+    provider == "microsoft"
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 // ------------------------------------------------------------------ pure helpers
@@ -172,6 +200,7 @@ pub fn sign_in_message(provider: &str, e: &FetchError) -> String {
         FetchErrorKind::Auth | FetchErrorKind::AuthExpired if provider == "icloud" => {
             "Apple no acepta esa contraseña. Asegúrate de usar una contraseña de app, no la de tu Apple ID.".into()
         }
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired if provider == "microsoft" => "Microsoft no dio acceso a los calendarios de esta cuenta.".into(),
         FetchErrorKind::Auth | FetchErrorKind::AuthExpired => "El servidor no acepta ese usuario o esa contraseña.".into(),
         FetchErrorKind::Offline => format!("No se pudo conectar: {}", e.message),
         FetchErrorKind::NotFound | FetchErrorKind::Config => format!("No se encontraron calendarios en esa dirección: {}", e.message),
@@ -201,6 +230,34 @@ pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, passwor
     let account = p.discover(&draft, &cred)?;
     let calendars = p.list_calendars(&account, &cred)?;
     Ok(Found { account, calendars, password })
+}
+
+/// After the browser sign-in ([`crate::ms_oauth::sign_in`]): who signed in and their calendars.
+/// The secret kept is the refresh token. Nothing is stored. Blocking.
+pub fn sign_in_oauth(reg: &Registry, provider: &str, tokens: crate::ms_oauth::Tokens) -> Result<Found, FetchError> {
+    let p = reg.get(provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
+    let refresh = tokens.refresh.clone().ok_or_else(|| FetchError::new(FetchErrorKind::BadData, "Microsoft no dejó mantener la sesión iniciada"))?;
+    let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: provider.into(), display: String::new(), config: json!({}) };
+    let cred = Credentials::new("", tokens.access.as_str());
+    let account = p.discover(&draft, &cred)?;
+    let calendars = p.list_calendars(&account, &cred)?;
+    crate::ms_oauth::remember_access(&account.id, &tokens);
+    Ok(Found { account, calendars, password: refresh })
+}
+
+/// After signing in again through the browser: check that it is the same account and keep its new
+/// refresh token. Blocking.
+pub fn reauth_oauth(reg: &Registry, writer: &WriterHandle, db: &Path, account: &Account, tokens: crate::ms_oauth::Tokens) -> Result<(), FetchError> {
+    let keep = crate::ms_oauth::Tokens { access: tokens.access.clone(), refresh: None, expires_ms: tokens.expires_ms };
+    let found = sign_in_oauth(reg, &account.provider, tokens)?;
+    crate::ms_oauth::forget_access(&found.account.id);
+    let (was, now) = (account_user(account), account_user(&found.account));
+    if !was.eq_ignore_ascii_case(&now) {
+        return Err(FetchError::new(FetchErrorKind::Config, format!("Has iniciado sesión como {now}. Esta cuenta es {was}: vuelve a intentarlo con ella.")));
+    }
+    update_secret(writer, db, account, &found.password).map_err(other)?;
+    crate::ms_oauth::remember_access(&account.id, &keep);
+    Ok(())
 }
 
 /// One calendar as the user left it in «Elige qué calendarios ver».
@@ -276,6 +333,7 @@ pub fn delete_account(writer: &WriterHandle, db: &Path, account: &Account) -> Re
     run(writer, move |s| s.cal_delete_account(&id))?;
     let key = folio_secrets::account_key(&notebook_id(db), &account.id);
     let _ = acct_secrets::store_for(account_place(account), db, writer).delete(&key);
+    crate::ms_oauth::forget_access(&account.id);
     Ok(())
 }
 
@@ -292,11 +350,28 @@ fn run<T: Send + 'static>(writer: &WriterHandle, f: impl FnOnce(&mut folio_store
 pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Result<Option<Credentials>, FetchError> {
     let key = folio_secrets::account_key(&notebook_id(db), &account.id);
     let store = acct_secrets::store_for(account_place(account), db, writer);
-    match store.get(&key) {
-        Ok(Some(v)) => Ok(Some(Credentials::new(account_user(account), String::from_utf8_lossy(&v).into_owned()))),
-        Ok(None) => Ok(None),
-        Err(e) => Err(FetchError::new(FetchErrorKind::Other, format!("No se pudo leer el acceso guardado: {e}"))),
+    let secret = match store.get(&key) {
+        Ok(Some(v)) => Zeroizing::new(String::from_utf8_lossy(&v).into_owned()),
+        Ok(None) => return Ok(None),
+        Err(e) => return Err(FetchError::new(FetchErrorKind::Other, format!("No se pudo leer el acceso guardado: {e}"))),
+    };
+    if !is_oauth(&account.provider) {
+        return Ok(Some(Credentials::new(account_user(account), secret.as_str())));
     }
+    // The secret is a refresh token: hand out a current access token, renewing it (and keeping the
+    // new refresh token Microsoft sends back) when the cached one is about to expire.
+    let now = now_ms();
+    if let Some(access) = crate::ms_oauth::cached_access(&account.id, now) {
+        return Ok(Some(Credentials::new(account_user(account), access.as_str())));
+    }
+    let t = crate::ms_oauth::refresh(http(), &secret, now)?;
+    if let Some(r) = &t.refresh
+        && r.as_str() != secret.as_str()
+    {
+        store.put(&key, r.as_bytes()).map_err(|e| FetchError::new(FetchErrorKind::Other, format!("No se pudo guardar el acceso: {e}")))?;
+    }
+    crate::ms_oauth::remember_access(&account.id, &t);
+    Ok(Some(Credentials::new(account_user(account), t.access.as_str())))
 }
 
 // ------------------------------------------------------------------ changes made here
@@ -370,7 +445,13 @@ pub struct Synced {
 /// Sync one calendar of an account: send the queued changes, then fetch the server's. Stores the
 /// outcome on the source (and on the account when the sign-in is no longer valid). Blocking.
 pub fn sync_source(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source, now_ms: i64) -> Result<Synced, FetchError> {
-    let r = sync_inner(reg, writer, db, source);
+    let oauth = is_oauth(&source.provider);
+    let mut r = sync_inner(reg, writer, db, source, !oauth);
+    if oauth && matches!(&r, Err(e) if e.kind == FetchErrorKind::AuthExpired) {
+        // An access token refused before its time (revoked, clock skew): once more with a new one
+        // before asking the user to sign in again.
+        r = sync_inner(reg, writer, db, source, true);
+    }
     let id = source.id.clone();
     match &r {
         Ok(_) => {
@@ -400,7 +481,9 @@ fn other(e: anyhow::Error) -> FetchError {
     FetchError::new(FetchErrorKind::Other, format!("{e:#}"))
 }
 
-fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source) -> Result<Synced, FetchError> {
+/// `last_try`: a refused sign-in marks the account «Volver a iniciar sesión» (otherwise the caller
+/// tries again with a new access token first).
+fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source, last_try: bool) -> Result<Synced, FetchError> {
     let reader = crate::opener::open_reader(db).map_err(other)?;
     let link = reader.cal_source_link(&source.id).map_err(other)?.ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este calendario no es de ninguna cuenta"))?;
     let stored = reader.cal_account(&link.account_id).map_err(other)?.ok_or_else(|| FetchError::new(FetchErrorKind::Config, "La cuenta ya no existe"))?;
@@ -410,12 +493,19 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source)
     let account = stored.account;
     let p = reg.get(&account.provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
     let reauth = |msg: &str| {
+        crate::ms_oauth::forget_access(&account.id);
+        if !last_try {
+            return FetchError::new(FetchErrorKind::AuthExpired, "Hay que volver a iniciar sesión");
+        }
         let (id, msg) = (account.id.clone(), msg.to_string());
         let _ = run(writer, move |s| s.cal_set_account_status(&id, AccountStatus::Reauth, Some(&msg)));
         FetchError::new(FetchErrorKind::AuthExpired, "Hay que volver a iniciar sesión")
     };
-    let Some(cred) = credentials(db, writer, &account)? else {
-        return Err(reauth("no hay acceso guardado"));
+    let cred = match credentials(db, writer, &account) {
+        Ok(Some(c)) => c,
+        Ok(None) => return Err(reauth("no hay acceso guardado")),
+        Err(e) if e.kind == FetchErrorKind::AuthExpired => return Err(reauth(&e.message)),
+        Err(e) => return Err(e),
     };
     let mut out = Synced::default();
     // 1. What changed here.

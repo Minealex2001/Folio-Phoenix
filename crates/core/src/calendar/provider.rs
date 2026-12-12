@@ -108,7 +108,8 @@ pub struct Account {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     pub user: String,
-    /// A password or app-specific password (later: an OAuth access token).
+    /// A password or app-specific password; for [`SignIn::OAuth`] providers, a valid access token
+    /// (sent as `Authorization: Bearer`).
     pub password: String,
 }
 
@@ -135,6 +136,13 @@ pub enum SignIn {
     Password {
         /// The fixed server, when the provider has one (iCloud); `None`: the user types its address.
         server: Option<&'static str>,
+        /// A short hint for the sign-in sheet (Spanish, shown as is).
+        help: &'static str,
+    },
+    /// The service's own sign-in page in the system browser (OAuth 2.0 authorization code with
+    /// PKCE, RFC 7636 / RFC 8252 loopback). The app runs the browser part and keeps the refresh
+    /// token; each call gets a fresh access token as [`Credentials::password`].
+    OAuth {
         /// A short hint for the sign-in sheet (Spanish, shown as is).
         help: &'static str,
     },

@@ -1,6 +1,7 @@
 //! The dialogs of a calendar account (mockup `crates/ui/mockup/integraciones`, frames 2, 3, 5 and 6):
 //! connecting an iCloud or CalDAV account (the form, the check against the server, «Elige qué
-//! calendarios ver»), signing in again when the server closed the session, and «Configurar» (show
+//! calendarios ver»), connecting Microsoft in the browser (frame 4: «Continúa en el navegador», «Tu
+//! organización tiene que aprobar Folio»), signing in again when the server closed the session, and «Configurar» (show
 //! or hide, colour and name of each calendar, where new events go, how often it syncs, where the
 //! access is kept, «Sincronizar ahora» and «Desconectar cuenta»).
 //!
@@ -13,6 +14,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use folio_core::calendar::{Account, AccountStatus, FetchErrorKind, Registry, RemoteCalendar, Source};
@@ -99,6 +101,11 @@ pub fn place_phrase(p: Place) -> &'static str {
         Place::Notebook => "cifrada en esta libreta",
         Place::Session => "solo mientras Folio esté abierto",
     }
+}
+
+/// «Crear reunión de Teams en los eventos nuevos» (Microsoft accounts; off unless turned on).
+pub fn teams_on(a: &Account) -> bool {
+    a.config.get("teams").and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// A loose check that an Apple ID looks like an e-mail address.
@@ -322,6 +329,10 @@ pub enum AccountDialogEvent {
 enum Step {
     Form,
     Checking,
+    /// Microsoft: the sign-in page is open in the browser.
+    Browser,
+    /// Microsoft: the user's organisation must approve Folio first.
+    Admin,
     Pick,
     Saving,
     Done,
@@ -374,6 +385,10 @@ pub struct CalAccountDialog {
     syncing: bool,
     confirm: Presence,
     renames: HashMap<String, Task<()>>,
+    // Microsoft
+    ms_stop: Option<Arc<AtomicBool>>,
+    ms_url: Option<String>,
+    copied: bool,
     _subs: Vec<Subscription>,
     row_subs: Vec<Subscription>,
 }
@@ -452,6 +467,9 @@ impl CalAccountDialog {
             syncing: false,
             confirm: Presence::new(false),
             renames: HashMap::new(),
+            ms_stop: None,
+            ms_url: None,
+            copied: false,
             _subs: subs,
             row_subs: Vec::new(),
         }
@@ -460,6 +478,10 @@ impl CalAccountDialog {
     /// «Conectar iCloud» / «Conectar CalDAV».
     pub fn connect(ctx: AccountCtx, provider: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let me = Self::base(ctx, provider, Purpose::Connect, Step::Form, window, cx);
+        if cal_accounts::is_oauth(provider) {
+            window.focus(&me.focus, cx);
+            return me;
+        }
         let first = if provider == "icloud" { &me.user } else { &me.server };
         first.update(cx, |f, cx| f.focus(window, cx));
         me
@@ -479,7 +501,11 @@ impl CalAccountDialog {
             f.set_value(&server, cx);
             f.set_disabled(true, cx);
         });
-        me.password.update(cx, |f, cx| f.focus(window, cx));
+        if cal_accounts::is_oauth(&provider) {
+            window.focus(&me.focus, cx);
+        } else {
+            me.password.update(cx, |f, cx| f.focus(window, cx));
+        }
         me
     }
 
@@ -550,6 +576,7 @@ impl CalAccountDialog {
             return;
         }
         self.token += 1;
+        self.stop_browser();
         self.found = None;
         self.password.update(cx, |f, cx| f.clear(cx));
         self.flush_renames(cx);
@@ -572,7 +599,7 @@ impl CalAccountDialog {
             self.palette = None;
             self.cfg_palette = None;
             cx.notify();
-        } else if self.step == Step::Checking {
+        } else if matches!(self.step, Step::Checking | Step::Browser | Step::Admin) {
             self.cancel_check(cx);
         } else {
             self.close(cx);
@@ -581,11 +608,106 @@ impl CalAccountDialog {
 
     fn cancel_check(&mut self, cx: &mut Context<Self>) {
         self.token += 1;
+        self.stop_browser();
         self.go(Step::Form, true, cx);
+    }
+
+    fn stop_browser(&mut self) {
+        if let Some(stop) = self.ms_stop.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        self.ms_url = None;
+    }
+
+    /// «Iniciar sesión con Microsoft»: listen on a loopback address, open Microsoft's page in the
+    /// browser and wait for it in the background; then list the calendars (or, when signing in
+    /// again, keep the new session of the same account).
+    fn ms_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_browser();
+        self.error = None;
+        self.failed_at = None;
+        self.token += 1;
+        let token = self.token;
+        let lb = match crate::ms_oauth::Loopback::bind() {
+            Ok(lb) => lb,
+            Err(e) => {
+                self.error = Some(format!("No se pudo preparar el inicio de sesión: {e}"));
+                self.error_epoch += 1;
+                cx.notify();
+                return;
+            }
+        };
+        let hint = match &self.purpose {
+            Purpose::Reauth(s) => Some(cal_accounts::account_user(&s.account)),
+            _ => None,
+        };
+        let redirect = lb.redirect_uri();
+        let pkce = crate::ms_oauth::Pkce::new();
+        let state = crate::ms_oauth::random_state();
+        let url = crate::ms_oauth::authorize_url(&redirect, &state, &pkce.challenge, hint.as_deref());
+        crate::kinds::open_url(cx, &url);
+        self.ms_url = Some(url);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.ms_stop = Some(stop.clone());
+        self.go(Step::Browser, false, cx);
+        window.focus(&self.focus, cx);
+        let (reg, provider, db, writer) = (self.ctx.registry.clone(), self.provider.clone(), self.ctx.db.clone(), self.ctx.writer.clone());
+        let reauth = match &self.purpose {
+            Purpose::Reauth(s) => Some(s.account.clone()),
+            _ => None,
+        };
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    use crate::ms_oauth::SignInError as E;
+                    let code = lb.wait(&state, &stop, crate::ms_oauth::WAIT)?;
+                    let now = Clock::now().now_ms;
+                    let tokens = crate::ms_oauth::exchange_code(cal_accounts::http(), &code, &pkce.verifier, &redirect, now)
+                        .map_err(|e| E::Failed(cal_accounts::sign_in_message(&provider, &e)))?;
+                    if let Some(account) = reauth {
+                        cal_accounts::reauth_oauth(&reg, &writer, &db, &account, tokens).map_err(|e| E::Failed(cal_accounts::sign_in_message(&provider, &e)))?;
+                        return Ok(None);
+                    }
+                    let found = cal_accounts::sign_in_oauth(&reg, &provider, tokens).map_err(|e| E::Failed(cal_accounts::sign_in_message(&provider, &e)))?;
+                    let existing: Vec<Account> = crate::opener::open_reader(&db).ok().and_then(|r| r.cal_accounts().ok()).unwrap_or_default().into_iter().map(|s| s.account).collect();
+                    Ok(Some((found, used_colors(&db), existing)))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.token != token {
+                    return;
+                }
+                this.ms_stop = None;
+                match res {
+                    Ok(None) => this.reauth_done(cx),
+                    Ok(Some((found, _, existing))) if already_connected(&existing, &found.account) => {
+                        crate::ms_oauth::forget_access(&found.account.id);
+                        drop(found);
+                        this.error = Some("Esta cuenta ya está conectada en esta libreta. Para cambiar sus calendarios, usa «Configurar».".into());
+                        this.error_epoch += 1;
+                        this.go(Step::Form, true, cx);
+                    }
+                    Ok(Some((found, used, _))) => this.signed_in(found, used, cx),
+                    Err(crate::ms_oauth::SignInError::AdminApproval) => {
+                        this.copied = false;
+                        this.go(Step::Admin, false, cx);
+                    }
+                    Err(crate::ms_oauth::SignInError::Stopped) => this.go(Step::Form, true, cx),
+                    Err(e) => {
+                        this.error = Some(e.message());
+                        this.error_epoch += 1;
+                        this.go(Step::Form, true, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.step {
+            Step::Form if cal_accounts::is_oauth(&self.provider) => self.ms_go(window, cx),
             Step::Form => self.check(window, cx),
             Step::Pick => self.save(cx),
             _ => {}
@@ -865,6 +987,16 @@ impl CalAccountDialog {
         cx.notify();
     }
 
+    fn set_teams(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(row) = self.account.as_mut() else { return };
+        if let Some(obj) = row.stored.account.config.as_object_mut() {
+            obj.insert("teams".into(), serde_json::json!(on));
+        }
+        let (account, sort) = (row.stored.account.clone(), row.stored.sort);
+        self.store(move |st| st.cal_put_account(&account, sort), cx);
+        cx.notify();
+    }
+
     fn set_every(&mut self, i: usize, cx: &mut Context<Self>) {
         let min = EVERY[i.min(EVERY.len() - 1)].0;
         let Some(row) = self.account.as_mut() else { return };
@@ -979,12 +1111,14 @@ impl CalAccountDialog {
         match (&self.purpose, self.step) {
             (Purpose::Configure, _) => provider_name(&self.provider).into(),
             (Purpose::Reauth(_), _) if self.provider == "icloud" => "Apple ha cerrado la sesión de esta cuenta".into(),
+            (Purpose::Reauth(s), _) if self.provider == "microsoft" => s.account.display.clone(),
             (Purpose::Reauth(_), _) => "El servidor ha rechazado la sesión".into(),
             (_, Step::Pick | Step::Saving) => {
                 let who = self.found.as_ref().map(|f| f.account.display.clone()).unwrap_or_default();
                 format!("{who} · {}", provider_name(&self.provider))
             }
             _ if self.provider == "icloud" => "Calendario de Apple".into(),
+            _ if self.provider == "microsoft" => "Outlook.com, Microsoft 365 y Exchange Online".into(),
             _ => "Nextcloud, Fastmail, Radicale y servidores propios".into(),
         }
     }
@@ -995,7 +1129,88 @@ impl CalAccountDialog {
         Some(slide_in(div().child(note), replay_id("acct-err", self.error_epoch), t, Edge::Top, px(4.), t.motion_base).into_any_element())
     }
 
+    /// Microsoft, frame 4: what Folio will be allowed to do and the button that opens the browser.
+    fn render_ms_start(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let reauth = matches!(self.purpose, Purpose::Reauth(_));
+        let mut col = div().flex().flex_col().gap(t.space_3);
+        if reauth {
+            col = col.child(Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(
+                "Microsoft cerró la sesión de esta cuenta (por ejemplo, porque cambiaste la contraseña o retiraste el permiso). Tus eventos siguen aquí y no tendrás que elegir los calendarios otra vez.",
+            ));
+        }
+        col = col.child(
+            div()
+                .text_size(t.text_sm)
+                .text_color(t.text_secondary)
+                .child("Inicia sesión con tu cuenta de Microsoft. Se abre una página de Microsoft en el navegador: Folio nunca ve tu contraseña."),
+        );
+        let perms = [
+            "Leer tus calendarios y sus eventos.",
+            "Crear y cambiar eventos solo cuando tú lo pidas desde Folio.",
+        ];
+        let mut ul = div().flex().flex_col().gap(t.space_1_5);
+        let keep = format!("Mantener la sesión iniciada. Se guarda {}.", place_phrase(self.place));
+        for (i, text) in perms.iter().map(|s| s.to_string()).chain(std::iter::once(keep)).enumerate() {
+            let li = div()
+                .flex()
+                .items_start()
+                .gap(t.space_2)
+                .text_size(t.text_sm)
+                .text_color(t.text_secondary)
+                .child(Icon::new(IconName::Check).size(t.icon_sm).color(t.accent_text))
+                .child(div().min_w_0().child(text));
+            ul = ul.child(stagger(li, replay_id(format!("acct-perm-{i}"), self.step_epoch), t, i, Duration::from_millis(60), t.motion_base));
+        }
+        let go = Button::new("acct-ms-go", if reauth { "Volver a iniciar sesión con Microsoft" } else { "Iniciar sesión con Microsoft" })
+            .primary()
+            .icon(IconName::BrandMicrosoft)
+            .on_click(cx.listener(|this, _, window, cx| this.ms_go(window, cx)));
+        col.child(ul).child(div().pt(t.space_1).flex().justify_center().child(go)).children(self.error_note(t)).into_any_element()
+    }
+
+    /// Microsoft: «Tu organización tiene que aprobar Folio».
+    fn render_admin(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let ring = div()
+            .size(px(52.))
+            .rounded(t.radius_full)
+            .bg(t.warning.opacity(0.14))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new(IconName::ShieldCheck).size(px(24.)).color(t.warning));
+        let copy = Button::new("acct-ms-copy", if self.copied { "Enlace copiado" } else { "Copiar enlace para tu administrador" })
+            .variant(if self.copied { ButtonVariant::Primary } else { ButtonVariant::Outline })
+            .icon(if self.copied { IconName::Check } else { IconName::Copy })
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::ms_oauth::admin_consent_url()));
+                this.copied = true;
+                cx.notify();
+            }));
+        let note = if self.copied {
+            "Cuando tu administrador lo haya aprobado, pulsa «Probar otra vez»."
+        } else {
+            "El enlace solo pide la aprobación de Folio; no incluye tus datos."
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(t.space_2)
+            .py(t.space_3)
+            .child(ring)
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Tu organización tiene que aprobar Folio"))
+            .child(div().text_size(t.text_sm).text_color(t.text_muted).max_w(px(400.)).text_center().child(
+                "Microsoft dice que tu organización no permite conectar aplicaciones nuevas sin permiso. Un administrador tiene que aprobar Folio una sola vez para toda la organización; después podrás iniciar sesión con normalidad.",
+            ))
+            .child(div().pt(t.space_2).flex().justify_center().child(copy))
+            .child(fade_in(div().text_size(t.text_xs).text_color(t.text_faint).text_center().child(note), replay_id("acct-ms-note", self.copied as usize), t))
+            .into_any_element()
+    }
+
     fn render_form(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if cal_accounts::is_oauth(&self.provider) {
+            return self.render_ms_start(t, cx);
+        }
         let reauth = matches!(self.purpose, Purpose::Reauth(_));
         let mut col = div().flex().flex_col().gap(t.space_3);
         if reauth {
@@ -1098,6 +1313,12 @@ impl CalAccountDialog {
                 (IconName::Check, t.accent_text, "Sesión iniciada de nuevo".into(), format!("{who} vuelve a estar al día. Tus calendarios se quedan como estaban."))
             }
             Step::Saving => (IconName::RefreshCw, t.info, "Guardando…".into(), format!("El acceso se guarda {}.", place_phrase(self.place))),
+            Step::Browser => (
+                IconName::RefreshCw,
+                t.info,
+                "Continúa en el navegador".into(),
+                "Hemos abierto la página de Microsoft. Vuelve aquí cuando termines.".into(),
+            ),
             _ if self.provider == "icloud" => (
                 IconName::RefreshCw,
                 t.info,
@@ -1410,7 +1631,17 @@ impl CalAccountDialog {
             .border_color(t.border)
             .child(setting("Calendario para eventos nuevos", "Donde se guardan los eventos que crees en Folio.", select))
             .child(div().h(px(1.)).bg(t.border_subtle))
-            .child(setting("Sincronizar cada", "Con Folio abierto. Los cambios que hagas tú se envían al momento.", seg.into_any_element()));
+            .child(setting("Sincronizar cada", "Con Folio abierto. Los cambios que hagas tú se envían al momento.", seg.into_any_element()))
+            .when(self.provider == "microsoft", |d| {
+                let on = teams_on(&row.stored.account);
+                let me = cx.entity();
+                let check = Checkbox::new("acct-teams", on).on_change(move |v, _, cx| me.update(cx, |this, cx| this.set_teams(v, cx)));
+                d.child(div().h(px(1.)).bg(t.border_subtle)).child(setting(
+                    "Crear reunión de Teams en los eventos nuevos",
+                    "Desactivado por defecto. Añade un enlace de Teams a cada evento que crees en Folio (si tu cuenta tiene Teams).",
+                    check.into_any_element(),
+                ))
+            });
 
         let place = cal_accounts::account_place(&row.stored.account);
         let (ptitle, ptext) = acct_secrets::place_text(place);
@@ -1520,7 +1751,8 @@ impl Render for CalAccountDialog {
         }
         let body = match self.step {
             Step::Form => self.render_form(&t, cx),
-            Step::Checking | Step::Done => self.render_wait(&t),
+            Step::Checking | Step::Done | Step::Browser => self.render_wait(&t),
+            Step::Admin => self.render_admin(&t, cx),
             Step::Saving if matches!(self.purpose, Purpose::Reauth(_)) => self.render_wait(&t),
             Step::Pick | Step::Saving => self.render_pick(&t, cx),
             Step::Configure => self.render_configure(&t, cx),
@@ -1543,7 +1775,25 @@ impl Render for CalAccountDialog {
                 }
             }))
             .child(body);
+        let oauth = cal_accounts::is_oauth(&self.provider);
         dlg = match self.step {
+            Step::Form if oauth => dlg
+                .action(div().flex_1())
+                .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
+            Step::Browser => dlg
+                .action(
+                    Button::new("acct-ms-again", "Abrir de nuevo").outline().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(url) = this.ms_url.clone() {
+                            crate::kinds::open_url(cx, &url);
+                        }
+                    })),
+                )
+                .action(div().flex_1())
+                .action(Button::new("acct-stop", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.cancel_check(cx)))),
+            Step::Admin => dlg
+                .action(div().flex_1())
+                .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                .action(Button::new("acct-ms-retry", "Probar otra vez").primary().on_click(cx.listener(|this, _, window, cx| this.ms_go(window, cx)))),
             Step::Form => dlg
                 .action(self.footer_note(&t))
                 .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))

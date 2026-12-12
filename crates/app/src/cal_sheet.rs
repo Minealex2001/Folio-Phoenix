@@ -58,6 +58,9 @@ pub struct SheetInput {
     pub offer_meeting: bool,
     /// First day of the week (0 Monday, 5 Saturday, 6 Sunday), for the month and the weekday chips.
     pub week_start: u32,
+    /// When the repetition cannot be changed here (an event of Outlook: each occurrence is its own
+    /// event), this text replaces the selector.
+    pub repeat_note: Option<&'static str>,
 }
 
 /// What the sheet asks of the calendar screen.
@@ -1823,7 +1826,14 @@ impl Render for EventSheet {
             .child(form_row("Todo el día", &t, div().h(px(34.)).flex().items_center().child(all_day)))
             .child(form_row("Inicio", &t, start))
             .child(form_row("Fin", &t, end))
-            .child(form_row("Repetición", &t, self.render_repeat(&t, cx)))
+            .child(form_row(
+                "Repetición",
+                &t,
+                match self.input.repeat_note {
+                    Some(note) => div().flex_1().min_w_0().min_h(px(34.)).flex().items_center().text_size(t.text_sm).text_color(t.text_muted).child(note).into_any_element(),
+                    None => self.render_repeat(&t, cx),
+                },
+            ))
             .child(form_row("Avisos", &t, self.render_alarms(&t, cx)))
             .child(form_row("Ubicación", &t, div().text_size(t.text_md).child(self.location.clone())))
             .child(form_row("Notas", &t, div().text_size(t.text_md).child(self.notes.clone())))

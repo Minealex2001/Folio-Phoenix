@@ -972,10 +972,12 @@ impl CalendarScreen {
         let Some(d) = self.drag.take() else { return };
         cx.notify();
         if !d.moved {
-            if d.kind == DragKind::Move && ev.click_count >= 2 && matches!(d.item.origin, Origin::Event | Origin::External) && d.item.editable {
+            if ev.click_count >= 2 && matches!(d.item.origin, Origin::Event | Origin::External) && d.item.editable {
                 // Double click: the whole sheet.
                 self.open_sheet_for(&d.item, window, cx);
-            } else if d.kind == DragKind::Move {
+            } else {
+                // A click without dragging opens the card, also on the resize edge (on a short
+                // event the edge covers most of the block).
                 self.open_detail(d.item, ev.position, cx);
             }
             return;

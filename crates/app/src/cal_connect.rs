@@ -1180,7 +1180,7 @@ impl ConnectDialog {
 impl ConnectDialog {
     /// One choice of «Conectar calendarios».
     fn choice(&self, t: &Tokens, provider: &'static str, sub: &'static str, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let soon = matches!(provider, "microsoft" | "google");
+        let soon = matches!(provider, "google");
         let count = match provider {
             "ics" => self.ics_sources().len(),
             p => self.accounts.iter().filter(|a| a.provider() == p).count(),

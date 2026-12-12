@@ -59,6 +59,7 @@ mod capture;
 mod acct_secrets;
 mod cal_account_dialog;
 mod cal_accounts;
+mod ms_oauth;
 mod cal_alarms;
 mod cal_composer;
 mod cal_connect;

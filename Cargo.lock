@@ -1985,6 +1985,7 @@ name = "folio-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "dirs",
  "embed-resource",
  "folio-core",
@@ -1996,6 +1997,7 @@ dependencies = [
  "folio-ui",
  "folio-update",
  "futures",
+ "getrandom 0.4.4",
  "gpui",
  "gpui_platform",
  "libc",
@@ -2004,6 +2006,7 @@ dependencies = [
  "printpdf",
  "raw-window-handle",
  "serde_json",
+ "sha2",
  "tempfile",
  "tray-icon",
  "unicode-segmentation",

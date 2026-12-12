@@ -144,8 +144,10 @@ impl CalendarScreen {
             (Some(_), None) => self.data.as_ref().map(|d| d.calendars.clone()).unwrap_or_default(),
             (None, _) => self.target_calendars(),
         };
+        let repeat_note = (id.is_some() && account.as_ref().is_some_and(|s| s.provider == "microsoft"))
+            .then_some("Cada repetición se cambia por separado. La serie, en Outlook.");
         self.edit.account = if id.is_some() { account.map(|s| s.id) } else { None };
-        let input = SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting: false, offer_meeting: false, week_start: self.week_start };
+        let input = SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting: false, offer_meeting: false, week_start: self.week_start, repeat_note };
         let sheet = cx.new(|cx| EventSheet::new(input, window, cx));
         self.edit.subs = vec![cx.subscribe_in(&sheet, window, |this, _, ev: &SheetEvent, window, cx| this.on_sheet(ev, window, cx))];
         self.edit.sheet = Some(sheet);
