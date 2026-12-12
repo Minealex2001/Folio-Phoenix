@@ -780,7 +780,14 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 
 | Binario | Crate | Versión | Licencia | Sistemas |
 |---|---|---|---|---|
+| folio | apple-native-keyring-store | 1.0.3 | MIT OR Apache-2.0 | macos |
+| folio | keyring-core | 1.1.0 | MIT OR Apache-2.0 | todos |
+| folio | secret-service | 5.2.0 | MIT OR Apache-2.0 | linux |
+| folio | security-framework | 3.7.0 | MIT OR Apache-2.0 | macos |
+| folio | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | macos |
 | folio | tempfile | 3.27.0 | MIT OR Apache-2.0 | todos |
+| folio | windows-native-keyring-store | 1.1.0 | MIT OR Apache-2.0 | windows |
+| folio | zbus-secret-service-keyring-store | 1.0.1 | MIT OR Apache-2.0 | linux |
 | folio-meeting-worker | tempfile | 3.27.0 | MIT OR Apache-2.0 | todos |
 
 ## Dependencias opcionales que no se compilan
