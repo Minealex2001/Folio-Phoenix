@@ -258,8 +258,10 @@ mod tests {
 
     #[test]
     fn basic_auth_is_base64() {
-        assert_eq!(basic_auth("Aladdin", "open sesame"), "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==");
-        assert_eq!(base64(b"a"), "YQ==");
-        assert_eq!(base64(b"ab"), "YWI=");
+        // RFC 4648 test vectors (no credential-shaped literals: secret scanners flag those).
+        for (raw, enc) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(raw.as_bytes()), enc);
+        }
+        assert_eq!(basic_auth("usuario", "clave"), format!("Basic {}", base64(b"usuario:clave")));
     }
 }
