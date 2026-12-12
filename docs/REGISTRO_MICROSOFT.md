@@ -19,6 +19,11 @@ Fuentes (leídas el 2026-12-12, páginas actualizadas el 2026-12-05):
 Los nombres de menús están en inglés porque así salen en la documentación; si tu portal está en español, el
 orden es el mismo.
 
+## Estado
+
+Registrado por el dueño el 2026-12-12. **Application (client) ID: `cbe7786e-52fb-4087-9c46-01c83e3008ca`**
+(público; lo usan Estable, Beta y Nightly).
+
 ## 0. Antes de empezar: qué cuenta usar
 
 - Microsoft pide una **cuenta de Azure** (se crea gratis) y un «inquilino» (tenant: el directorio de una
