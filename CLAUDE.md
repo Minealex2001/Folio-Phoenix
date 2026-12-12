@@ -283,7 +283,7 @@ Sin verificar o verde:
   cuatro personas, grabación en vivo, el icono y el menú de la bandeja con ratón de verdad, «Bloquear
   ahora» desde la bandeja y el arranque real con Windows. El icono de la bandeja es provisional.
   Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
-  tarjetas corta la última; la vista de semana del calendario se abre a la 01:00.
+  tarjetas corta la última. (La semana del calendario que abría a la 01:00 se arregló en `cloud/calendario`.)
 - **Copias de seguridad** (entregadas el 2026-12-10): `crates/store/src/backup.rs` (un `.foliobackup`, ZIP
   con manifiesto y SHA-256, instantánea coherente, la cifrada sigue cifrada), `backups.rs`, `backup_ui.rs`,
   `file_assoc.rs`. Automáticas por libreta (activadas, intervalo que elige el usuario, guarda 10), restaurar
@@ -317,8 +317,26 @@ Sin verificar o verde:
   Tareas (agrupar por página es solo lectura, sin reordenar ni añadir), título de tablero fijo, recurrencia
   personalizada como RRULE en crudo, recurrencia/inicio/recordatorio y reordenar o borrar subtareas sin
   probar en la app.
-- **Calendario:** borrar/editar/completar desde la tarjeta sin probar, vista bloqueada con candado simple,
-  arrastrar un evento recurrente mueve la serie, las tareas simples no se arrastran.
+- **Calendario:** fases 1 y 2 en `cloud/calendario` (PR #19, ver el plan).
+  - Ficha de evento: `cal_sheet.rs` y `cal_edit.rs`.
+  - Series: `folio-core::calendar::repeat` y `series`.
+  - Calendarios propios: `cal_own.rs`.
+  - Avisos de eventos: `cal_alarms.rs`.
+  - Varios días e inicio de semana.
+  - Cuentas Google/Microsoft/CalDAV: investigación en `docs/INVESTIGACION_CALENDARIOS_CUENTAS.md`.
+    Decidido (2026-12-12): cualquier cuenta (también Microsoft 365 con dominio propio), lectura y escritura,
+    Teams/Zoom/Meet, claves en el llavero del sistema o cifradas en la libreta. «Notas diarias» se quita.
+    Microsoft lo registra el dueño (ID en `docs/REGISTRO_MICROSOFT.md`). Hecho: iCloud y CalDAV con
+    Ajustes › Integraciones (`integrations_view.rs`, `cal_account_dialog.rs`, `cal_accounts.rs`,
+    `acct_secrets.rs`, `crates/secrets`), edición de eventos de cuenta y aviso de conflicto
+    (`cal_conflict.rs`). Probado contra Radicale. Microsoft (`ms_oauth.rs`, `folio-core::calendar::graph`):
+    probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Falta Google.
+    La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
+    con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
+  - Pendientes:
+    - Arrastrar una vez de una serie mueve toda la serie.
+    - Las barras de varios días no se arrastran.
+    - La vista bloqueada (`set_locked`) no la activa nadie.
 - **Grafo:** estados de error, vacío y bloqueo.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes

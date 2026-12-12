@@ -14,6 +14,9 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use crate::store::{Store, now_ms};
 
+mod accounts;
+pub use accounts::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
+
 const SEEDED_KEY: &str = "cal.seeded";
 
 fn bounds(d: &ItemData) -> (i64, Option<i64>) {
@@ -178,9 +181,10 @@ impl Store {
         Ok(())
     }
 
-    /// Delete a subscription and its cached items.
+    /// Delete a subscription, its cached items and its queued changes.
     pub fn cal_delete_source(&mut self, id: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
         tx.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
         tx.execute("DELETE FROM cal_sources WHERE id = ?1", [id])?;
         tx.commit()?;

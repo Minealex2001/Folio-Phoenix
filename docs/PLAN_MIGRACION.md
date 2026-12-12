@@ -661,6 +661,152 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
   «canal», «nightly»… Probado en la app (Linux, pantalla virtual): canal, interruptor, scroll, licencias y
   buscador.
 
+## Calendario: revisión y fase 1 (2026-12-11, `cloud/calendario`)
+
+El dueño pidió revisar el calendario («muy básico»). Diagnóstico: el núcleo (ICS, repeticiones, zonas)
+era sólido; la pantalla cubría solo parte del mockup aprobado y faltaba lo básico de cualquier calendario.
+Plan acordado con el dueño, por fases:
+
+- **Fase 0, mockup (para validar):** secciones 7–10 en `crates/ui/mockup/calendario/index.html`: ficha de
+  evento completa (fin, todo el día, repetición con selector amable y «Personalizada…» sin RRULE a la
+  vista, varios avisos, ubicación, notas, calendario, «Crear reunión desde este evento»), series («Solo
+  este / Este y los siguientes / Todos»), calendarios propios (crear, renombrar, color, eliminar moviendo
+  o borrando sus eventos; primer día de la semana lunes/domingo/sábado) y eventos de varios días como
+  barra continua. Pendiente del visto bueno del dueño.
+- **Fase 1, hecha:** deshacer en todos los cambios (`CalUndo`, lo aplica la app aunque el calendario ya
+  esté cerrado); recarga cuando la escritura de tareas es firme (sin temporizadores); transición al cambiar
+  de vista o periodo y asentado del elemento movido; franja «Tareas» en la semana y tareas con hora con
+  borde discontinuo; agenda con «Reprogramar a hoy», todas las vencidas y el día elegido en cuadrícula al
+  lado (desde 1180 px); el mes se pliega en agenda por debajo de 900 px; esqueleto de carga y barra de
+  primera sincronización; ↑/↓ por días y Esc por capas; la línea de ahora y las suscripciones se
+  actualizan con la pantalla abierta; la semana abre a las 07:00 o un poco antes de ahora (arregla la
+  apertura a la 01:00); exportar usa `dirs` (antes `USERPROFILE`, solo Windows); diálogo «Calendarios»
+  nuevo (`cal_connect.rs`): comprobar antes de guardar, nombre, color, frecuencia, renombrar, ocultar,
+  quitar con confirmación, errores con copia conservada. Los avisos (toasts) ya no dejan pasar el clic.
+  Probado en Linux (pantalla virtual) usando cada control; Windows y macOS: solo compila hasta la CI.
+- **Fase 2 (en curso, 2026-12-11):** el dueño dio luz verde («abre el PR y empieza la fase 2»), así que se
+  sigue el mockup (secciones 7–10) sin más validación.
+  - Hecho y probado en Linux usando cada control:
+    - Ficha de evento (`cal_sheet.rs`, integrada con `cal_edit.rs`): se abre con «Editar», doble clic o
+      «Más opciones» del cuadro rápido. Tiene título, todo el día, inicio y fin con minicalendario y
+      lista de horas (el fin conserva la duración), repetición con los preajustes y «Personalizada…» sin
+      RRULE a la vista, avisos, ubicación, notas y calendario. Pregunta «¿Descartar los cambios?».
+    - Series (`folio-core::calendar::repeat` y `series`): «Solo este / Este y los siguientes / Todos» al
+      guardar o eliminar una vez de una serie. Si cambió la regla no ofrece «Solo este». Todo con
+      «Deshacer».
+    - Calendarios propios (`cal_own.rs`): crear con nombre y color, renombrar, color, «Mostrar solo
+      este» y eliminar moviendo sus eventos a otro o borrándolos. Siempre queda uno. Todo con «Deshacer».
+    - Avisos de eventos (`cal_alarms.rs`): notificación del sistema `n` minutos antes, comprobada cada
+      30 s. No lee nada con la libreta bloqueada. Los de todo el día cuentan desde las 09:00. Los que
+      cayeron con Folio cerrado no salen, salvo en los 5 minutos de margen. El `.ics` exportado lleva
+      `VALARM`.
+  - Varios días e inicio de semana, probados en la app:
+    - En el mes, barras que cruzan días y se parten por semanas.
+    - En la semana van a la franja «Todo el día».
+    - En la agenda salen como «Día 2 de 5».
+    - El clic abre la tarjeta.
+    - «La semana empieza en» (Lunes, Sábado o Domingo) está en Ajustes › General y se aplica en vivo al
+      mes, la semana, los minicalendarios, Inicio y la ficha.
+    - Sin hacer: arrastrar una barra o estirar su borde.
+  - «Crear reunión desde este evento» queda oculto hasta la fase 3, porque no hay unión con Reuniones.
+  - Diferencias con el mockup:
+    - Notas de una línea, porque `TextField` no tiene varias líneas.
+    - Sin «×» en la cabecera de la ficha.
+    - La pregunta de alcance es un diálogo, no un globo junto al puntero.
+    - Arrastrar una vez de una serie sigue moviendo toda la serie.
+  - Avisos fuera de Linux: Windows y macOS «solo compila». En Linux, el aviso se lanzó a su hora y llegó
+    a `notify-rust`, pero el contenedor no tiene bus de sesión y no se pudo ver en pantalla.
+- **Cuentas (Google, Microsoft/Exchange, iCloud/CalDAV):** el dueño lo pidió el 2026-12-11. Investigación
+  con fuentes en `docs/INVESTIGACION_CALENDARIOS_CUENTAS.md`.
+  - Orden recomendado: CalDAV/iCloud, que no necesita registro; después Microsoft Graph, con cliente
+    público gratis, sin secreto y sin administrador para `Calendars.ReadWrite`; y Google al final, que
+    exige dominio, política de privacidad y verificación. Sin verificar, Google limita a 100 usuarios y,
+    en pruebas, los tokens duran 7 días.
+  - EWS se bloquea en Exchange Online desde el 1-oct-2026. Exchange local queda como «sin hacer», con
+    ICS mientras tanto.
+  - Decidido por el dueño (2026-12-12): cualquier cuenta, también la de su empresa (Microsoft 365 con
+    dominio propio: aplicación multiinquilino de Graph; el administrador de la empresa puede tener que
+    aprobarla); orden recomendado aceptado; lectura y escritura; compatibilidad con Teams, Zoom, Meet y
+    similares; claves en el llavero del sistema y, si no hay, cifradas en la libreta. Pendiente: quién
+    registra las aplicaciones en Microsoft Entra y Google Cloud.
+  - Decidido después (2026-12-12): el dueño registra Microsoft con la guía `docs/REGISTRO_MICROSOFT.md` y pasa el
+    ID; tiene dominio propio de Folio y de Minealex Games; Nightly usa el mismo registro; Exchange local sin
+    soporte por ahora; ocultar calendarios de una cuenta; si un evento cambia a la vez aquí y en el servidor,
+    gana el servidor y Folio avisa con «Recuperar» mi versión; casilla «Crear reunión de Teams/Meet»
+    apagada por defecto. Pidió una sección **Ajustes › Integraciones** como la de Flutter (conectar,
+    desconectar y configurar cuentas); mockup en `crates/ui/mockup/integraciones/`.
+  - Hecho (2026-12-12), iCloud y CalDAV:
+    - Llavero en los tres sistemas (`crates/secrets`). Si no hay llavero, el acceso va cifrado en la libreta
+      solo si la libreta está cifrada; si no, se guarda solo para la sesión. Migración 7 (`cal_accounts`,
+      `cal_outbox`, `secrets`).
+    - Cliente CalDAV/iCloud (`folio-core::calendar::caldav`) y capa de la app (`cal_accounts.rs`).
+      Sincroniza primero lo cambiado aquí; cuando el acceso deja de valer, pide volver a iniciar sesión.
+    - **Ajustes › Integraciones** (`integrations_view.rs`, `cal_account_dialog.rs`): conectar, elegir
+      calendarios, configurar (mostrar u ocultar, color, nombre, calendario para lo nuevo, cada cuánto
+      sincronizar) y desconectar con «Deshacer». Volver a iniciar sesión. Microsoft y Google, «Próximamente».
+      El calendario tiene el selector «Conectar calendarios».
+    - Eventos de cuenta: crear, editar, mover, cambiar de duración y borrar desde Folio, con «Deshacer», y
+      se envían al momento. En series, las tres opciones: «Solo este» saca esa vez de la serie y crea un
+      evento aparte, porque CalDAV solo cambia la serie entera.
+    - Conflicto (`cal_conflict.rs`): gana el servidor; el aviso ofrece «Ver mi versión», «Recuperarla» o
+      cerrar.
+    - La lista lateral agrupa los calendarios bajo su cuenta.
+    - Probado en Linux contra Radicale usando cada control en la app. También hay una prueba automática de
+      principio a fin, ignorada por defecto (`FOLIO_TEST_CALDAV_*`).
+    - Sin probar: iCloud con una cuenta real. Windows y macOS: solo compila.
+    - Pendientes:
+      - Una cuenta guardada solo para la sesión sale «Al día» tras reiniciar hasta la siguiente
+        sincronización.
+      - Al cambiar de libreta durante los 8 s de «Deshacer» de una desconexión, se borra con el escritor
+        de la libreta anterior.
+      - Las horas se escriben en UTC: falta la zona IANA local.
+  - Hecho (2026-12-12), Microsoft (Outlook.com, Microsoft 365, Exchange Online):
+    - Inicio de sesión en el navegador (`ms_oauth.rs`): OAuth 2.0 con PKCE, respuesta en `localhost` con un
+      puerto libre, ID de cliente del dueño (`docs/REGISTRO_MICROSOFT.md`), sin secreto. El token de
+      renovación va donde las contraseñas de CalDAV (llavero o libreta cifrada) y se sustituye cada vez que
+      Microsoft da otro; el de acceso solo vive en memoria.
+    - Proveedor Graph (`folio-core::calendar::graph`): calendarios con su color y si se pueden escribir;
+      eventos de 180 días atrás a 365 adelante (`calendarView`; con delta si el servidor la acepta por
+      calendario, si no, listado entero); crear, cambiar y borrar con `If-Match` (412 → conflicto). Las
+      series llegan como ocurrencias sueltas: cada una se cambia por separado y la ficha lo dice en lugar del
+      selector de repetición. Una repetición nueva se convierte a patrón de Outlook o se rechaza con aviso.
+      Al cambiar un evento no se reenvían notas ni ubicación si no se tocaron (no se pierde el HTML de Outlook).
+    - Diálogo según el mockup (marco 4): «Continúa en el navegador» con «Abrir de nuevo» y «Cancelar»; «Tu
+      organización tiene que aprobar Folio» con «Copiar enlace para tu administrador» y «Probar otra vez»;
+      volver a iniciar sesión comprueba que es la misma cuenta. «Crear reunión de Teams en los eventos
+      nuevos» en Configurar, apagado por defecto.
+    - Probado en Linux en la app, usando cada control, contra un servidor falso local (variables de debug
+      `FOLIO_MS_TEST_AUTHORITY` y `FOLIO_MS_TEST_GRAPH`). Pruebas unitarias del proveedor y de OAuth.
+    - **Sin probar con una cuenta real de Microsoft** (lo prueba el dueño): que `/me/calendars/{id}/
+      calendarView/delta` exista en v1.0 (si no, se usa el listado), el cuerpo real de un 410, que PATCH
+      devuelva `@odata.etag`, los días completos con la zona UTC, Teams en un inquilino real. Windows y
+      macOS: solo compila.
+    - Pendientes: solo se envía el primer aviso de un evento (Outlook tiene uno); horas en UTC como en
+      CalDAV.
+  - Sincronización en segundo plano (`cal_sync.rs`, 2026-12-12, a petición del dueño): antes solo corría con
+    la pantalla del calendario abierta y al abrir Folio esperaba a que venciera el intervalo. Ahora la
+    lleva la app: al abrir o desbloquear la libreta trae todas las cuentas y suscripciones visibles (las
+    «solo a mano» ya leídas no), después mira cada minuto lo que toca, y se para al cerrar o bloquear. Los
+    cambios hechos aquí y «Deshacer» se envían al momento aunque el calendario esté cerrado. Botón
+    «Sincronizar» en la cabecera del calendario (gira mientras trabaja; un aviso al final con lo que
+    falló). Un calendario no se sincroniza dos veces a la vez y una cuenta renueva su acceso de una en una
+    (cerrojos en `cal_accounts`). Probado en Linux en la app contra el servidor falso de Microsoft,
+    Radicale y una suscripción ICS: sincroniza al abrir estando en una página, el botón gira y avisa
+    del fallo y del éxito. Windows y macOS: solo compila.
+  - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
+    cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
+- **Fase 3:** reuniones en el calendario, búsqueda, Inicio.
+  - Reuniones desde el calendario (dueño, 2026-12-12, «las 5 me parecen bien»): «Unirse y grabar» en la
+    tarjeta del evento; aviso al empezar con «Unirse» y «Unirse y grabar»; al pasar la hora de fin,
+    preguntar si detener (nunca se detiene sola); nota de reunión preparada unos minutos antes con la
+    descripción del evento; y, cuando exista la detección de llamadas (aún no hay), nombrar la llamada con
+    el evento en curso. Regla: **nunca graba sin preguntar**, salvo que el dueño active «Grabar sin
+    preguntar» para un calendario. Mockup en la sección 11 del mockup del calendario. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
+- **Fase 4:** avisos del sistema para eventos y tareas con hora.
+
+Visto en la revisión y sin arreglar: `CalendarScreen::set_locked` no lo llama nadie, así que la vista
+«libre/ocupado» de libreta bloqueada no se activa nunca.
+
 ## Entrega del 2026-12-11: avisos de fallo, registro local e informe con permiso (rama `cloud/avisos-de-fallo`, PR #6)
 
 - Diferencia con la app anterior (`docs/referencia/plataforma-y-distribucion.md`, D3): allí la telemetría y los

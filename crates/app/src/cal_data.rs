@@ -35,10 +35,13 @@ pub struct CalData {
     pub sources: Vec<Source>,
     pub source_counts: HashMap<String, i64>,
     pub items: Vec<CalItem>,
-    /// Pages edited per day (the "notes" dots).
-    pub note_days: HashMap<i64, u32>,
     pub open_tasks: i64,
     pub loaded_ms: i64,
+    /// The accounts of the notebook, in order, with the ids of their calendars (the side list groups
+    /// them under the account; sources not listed here are subscriptions).
+    pub accounts: Vec<(String, Vec<String>)>,
+    /// Changes to accounts' events that the server refused.
+    pub conflicts: Vec<crate::calendar_view::conflict::Conflict>,
 }
 
 /// The local zone's UTC offset in milliseconds at the UTC instant `utc_ms` (daylight saving of that
@@ -129,8 +132,25 @@ pub fn load(db: &Path, from: i64, to: i64, clock: &Clock, offset: &dyn Fn(i64) -
             items.push(ci);
         }
     }
-    let note_days = store.pages_edited_per_day(from, (to - from).clamp(1, 400) as u32, clock.offset_ms)?.into_iter().collect();
-    Ok(CalData { from, to, today, calendars, sources, source_counts, items, note_days, open_tasks, loaded_ms: clock.now_ms })
+    let conflicts = crate::calendar_view::conflict::load(&store)?;
+    let mut accounts = Vec::new();
+    for a in store.cal_accounts()? {
+        let ids = store.cal_account_sources(&a.account.id)?.into_iter().map(|(s, _)| s.id).collect();
+        accounts.push((account_heading(&a.account.provider, &a.account.display), ids));
+    }
+    Ok(CalData { from, to, today, calendars, sources, source_counts, items, open_tasks, loaded_ms: clock.now_ms, accounts, conflicts })
+}
+
+/// How the side list names an account: «ana@icloud.com · iCloud».
+pub fn account_heading(provider: &str, display: &str) -> String {
+    let service = match provider {
+        "icloud" => "iCloud",
+        "caldav" => "CalDAV",
+        "microsoft" => "Microsoft",
+        "google" => "Google",
+        other => other,
+    };
+    format!("{display} · {service}")
 }
 
 // ------------------------------------------------------------------ writes (on the writer thread)
@@ -155,8 +175,94 @@ pub fn delete_event(writer: &WriterHandle, id: String) -> Result<()> {
     run(writer, move |s| s.cal_delete_event(&id).map(|_| ()))
 }
 
+/// Put events back as they were and remove others (the calendar's «Deshacer»), in one job.
+pub fn restore_events(writer: &WriterHandle, put: Vec<OwnEvent>, remove: Vec<String>) -> Result<()> {
+    run(writer, move |s| {
+        for id in &remove {
+            s.cal_delete_event(id)?;
+        }
+        for e in &put {
+            s.cal_put_event(e)?;
+        }
+        Ok(())
+    })
+}
+
+/// Change an own event on the writer thread and return how it was before (for «Deshacer»).
+/// `f` returns `None` when it has nothing to change.
+pub fn change_event(writer: &WriterHandle, id: String, f: impl FnOnce(&OwnEvent) -> Option<OwnEvent> + Send + 'static) -> Result<Option<OwnEvent>> {
+    run(writer, move |s| {
+        let Some(before) = s.cal_get_event(&id)? else { return Ok(None) };
+        let Some(after) = f(&before) else { return Ok(None) };
+        if after == before {
+            return Ok(None);
+        }
+        s.cal_put_event(&after)?;
+        Ok(Some(before))
+    })
+}
+
+/// Change a series on the writer thread: `f` gets its data and calendar and returns what to store
+/// (`folio_core::calendar::series`), the series' calendar and the new event's. The new event, if any,
+/// gets `new_id`. Returns how to undo it.
+pub fn apply_series(
+    writer: &WriterHandle,
+    id: String,
+    new_id: String,
+    f: impl FnOnce(&ItemData, &str) -> (folio_core::calendar::series::SeriesEdit, String, String) + Send + 'static,
+) -> Result<Option<crate::calendar_view::CalUndo>> {
+    run(writer, move |s| {
+        let Some(before) = s.cal_get_event(&id)? else { return Ok(None) };
+        let (edit, master_cal, extra_cal) = f(&before.data, &before.calendar_id);
+        match edit.master {
+            Some(data) => s.cal_put_event(&OwnEvent { id: id.clone(), calendar_id: master_cal, data })?,
+            None => {
+                s.cal_delete_event(&id)?;
+            }
+        }
+        let mut remove = Vec::new();
+        if let Some(data) = edit.extra {
+            s.cal_put_event(&OwnEvent { id: new_id.clone(), calendar_id: extra_cal, data })?;
+            remove.push(new_id);
+        }
+        Ok(Some(crate::calendar_view::CalUndo::Events { put: vec![before], remove }))
+    })
+}
+
 pub fn put_calendar(writer: &WriterHandle, c: Calendar) -> Result<()> {
     run(writer, move |s| s.cal_put_calendar(&c))
+}
+
+/// Delete an own calendar; its events go to `move_to` or are deleted with it. Returns the calendar
+/// and its events as they were (for «Deshacer»).
+pub fn delete_calendar(writer: &WriterHandle, id: String, move_to: Option<String>) -> Result<(Calendar, Vec<OwnEvent>)> {
+    run(writer, move |s| {
+        let cal = s.cal_calendars()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("ese calendario ya no existe"))?;
+        let events: Vec<OwnEvent> = s.cal_all_events()?.into_iter().filter(|e| e.calendar_id == id).collect();
+        if let Some(to) = &move_to {
+            for e in &events {
+                s.cal_put_event(&OwnEvent { calendar_id: to.clone(), ..e.clone() })?;
+            }
+        }
+        s.cal_delete_calendar(&id)?;
+        Ok((cal, events))
+    })
+}
+
+/// Put calendars (and events) back as they were and remove a calendar (an undone creation), in one job.
+pub fn restore_calendars(writer: &WriterHandle, put: Vec<Calendar>, events: Vec<OwnEvent>, remove: Option<String>) -> Result<()> {
+    run(writer, move |s| {
+        if let Some(id) = &remove {
+            s.cal_delete_calendar(id)?;
+        }
+        for c in &put {
+            s.cal_put_calendar(c)?;
+        }
+        for e in &events {
+            s.cal_put_event(e)?;
+        }
+        Ok(())
+    })
 }
 
 pub fn put_source(writer: &WriterHandle, src: Source) -> Result<()> {
@@ -207,6 +313,26 @@ pub fn task_with_due(raw: &str, day: i64, min: Option<u32>) -> Option<String> {
     serde_json::to_string(&v).ok()
 }
 
+
+/// The texts that move every open overdue task in `items` to `today` (keeping a time of day if it had
+/// one), as (page, block, new text, old text). Tasks without their JSON (to-dos) are left out.
+pub fn reschedule_to(items: &[CalItem], today: i64) -> Vec<(String, String, String, String)> {
+    items
+        .iter()
+        .filter(|i| i.overdue && !i.done)
+        .filter_map(|i| {
+            let t = i.task.as_ref()?;
+            let raw = t.raw.as_deref()?;
+            let time = (!i.all_day).then_some(i.start.min);
+            Some((t.page_id.clone(), t.block_id.clone(), task_with_due(raw, today, time)?, raw.to_string()))
+        })
+        .collect()
+}
+
+/// Where the export dialog starts: the user's documents folder, else their home, else the current one.
+pub fn export_dir() -> std::path::PathBuf {
+    dirs::document_dir().filter(|p| p.is_dir()).or_else(dirs::home_dir).unwrap_or_else(|| std::path::PathBuf::from("."))
+}
 
 // ------------------------------------------------------------------ moving own events
 
@@ -286,6 +412,7 @@ pub fn export_tasks(tasks: &[TaskItem], now_ms: i64) -> String {
             rrule: (!rule.is_empty()).then_some(rule),
             status: Some(status),
             alarm: v.get("reminderEnabled").and_then(Value::as_bool) == Some(true),
+            alarms: Vec::new(),
         });
     }
     write_calendar("-//Folio//Task Export//EN", &events, now_ms)
@@ -307,6 +434,7 @@ pub fn export_events(events: &[OwnEvent], calendars: &[Calendar], now_ms: i64) -
                 rrule: e.data.rrule.clone(),
                 status: Some("CONFIRMED"),
                 alarm: false,
+                alarms: e.data.alarms.clone(),
             }
         })
         .collect();
@@ -379,7 +507,7 @@ fn map_ureq(e: ureq::Error) -> FetchError {
 
 /// The providers the app ships: ICS subscriptions today. A future Outlook or Jira provider is added here.
 pub fn registry() -> Registry {
-    Registry::new().with(Arc::new(IcsProvider::new(Arc::new(UreqGet::new()))))
+    crate::cal_accounts::register(Registry::new().with(Arc::new(IcsProvider::new(Arc::new(UreqGet::new())))))
 }
 
 /// A new source for a provider (an id is made here).
@@ -427,6 +555,22 @@ mod tests {
             tags: vec![],
             assignee: None,
         }
+    }
+
+    #[test]
+    fn reschedule_moves_only_open_overdue_tasks_and_keeps_their_time() {
+        let today = day(12, 12);
+        let timed = task_item("p", "b1", "Con hora", r#"{"title":"x","dueDate":"2026-12-10T09:30"}"#, false);
+        let plain = task_item("p", "b2", "Sin hora", r#"{"title":"x","dueDate":"2026-12-10"}"#, false);
+        let done = task_item("p", "b3", "Hecha", r#"{"title":"x","dueDate":"2026-12-10"}"#, true);
+        let items: Vec<CalItem> = [timed, plain, done].iter().filter_map(|t| m::task_item(t, today)).collect();
+        let out = reschedule_to(&items, today);
+        assert_eq!(out.len(), 2, "{out:?}");
+        let due = |i: usize| serde_json::from_str::<Value>(&out[i].2).unwrap()["dueDate"].as_str().unwrap().to_string();
+        assert_eq!(due(0), "2026-12-12T09:30");
+        assert_eq!(due(1), "2026-12-12");
+        // the old text comes along, for «Deshacer»
+        assert!(out[0].3.contains("2026-12-10T09:30"));
     }
 
     #[test]

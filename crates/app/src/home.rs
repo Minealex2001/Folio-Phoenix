@@ -41,6 +41,8 @@ pub struct HomeView {
     year: i32,
     month: u32,
     selected_day: Option<i64>,
+    /// Weekday the calendar week starts on (0 Monday, 5 Saturday, 6 Sunday).
+    week_start: u32,
     adding: bool,
     quick: Option<Entity<CaptureField>>,
     _quick_sub: Option<Subscription>,
@@ -65,6 +67,7 @@ impl HomeView {
             year: y as i32,
             month: m,
             selected_day: None,
+            week_start: 0,
             adding: false,
             quick: None,
             _quick_sub: None,
@@ -75,6 +78,19 @@ impl HomeView {
     /// What the calendar currently shows (the app passes it to the loader).
     pub fn request(&self) -> HomeRequest {
         HomeRequest { year: self.year, month: self.month, selected_day: self.selected_day }
+    }
+
+    /// The week start before the first draw (no notification needed).
+    pub fn start_week_on(&mut self, first: u32) {
+        self.week_start = first;
+    }
+
+    /// The «La semana empieza en» setting.
+    pub fn set_week_start(&mut self, first: u32, cx: &mut Context<Self>) {
+        if self.week_start != first {
+            self.week_start = first;
+            cx.notify();
+        }
     }
 
     pub fn show_again(&mut self, cx: &mut Context<Self>) {
@@ -361,6 +377,7 @@ impl HomeView {
             (y as i32 == self.year && m == self.month).then_some(dd)
         });
         let calendar = MiniCalendar::new("home-calendar", self.year, self.month)
+            .week_start(self.week_start)
             .today(in_month.then_some(td))
             .selected(selected)
             .event_days(self.data.as_ref().map(|d| d.edit_days.clone()).unwrap_or_default())

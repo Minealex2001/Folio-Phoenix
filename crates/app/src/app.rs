@@ -361,7 +361,7 @@ impl FolioApp {
                 rc
             });
         let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
-        let screens = Screens::new(cx);
+        let screens = Screens::new(cx, settings.week_start);
         crate::meeting_prefs::init(settings_dir.clone(), cx);
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());
@@ -631,6 +631,7 @@ impl FolioApp {
                 *self.writer_global.borrow_mut() = Some(n.writer.clone());
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
                 self.writer = Some(n.writer);
+                self.start_cal_sync(cx);
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
                 }
@@ -1162,7 +1163,9 @@ impl FolioApp {
         {
             eprintln!("[folio] could not save the settings: {e}");
         }
+        let week_start = s.week_start;
         self.settings = s;
+        self.push_week_start(week_start, cx);
         cx.notify();
     }
 

@@ -41,6 +41,8 @@ pub enum ComposerEvent {
     /// Edited event (its id) with the new content.
     Update(String, EventDraft),
     CreateTask(NewTask),
+    /// «Más opciones»: the whole event sheet with what was typed so far.
+    More(EventDraft),
 }
 
 /// The card.
@@ -150,6 +152,23 @@ impl Composer {
     /// What a task would be: the typed line, with the card's day when no date was typed.
     pub fn task(&self, text: &str) -> Option<NewTask> {
         make_task(text, self.clock.today(), &self.skip, self.day, self.slot_min)
+    }
+
+    fn more(&mut self, cx: &mut Context<Self>) {
+        let text = self.field.read(cx).value().to_string();
+        let d = self.draft(&text).unwrap_or_else(|| {
+            let cal = self.calendars.get(self.calendar).map(|c| c.id.clone()).unwrap_or_default();
+            match self.slot_min {
+                Some(m) => EventDraft {
+                    title: text.trim().to_string(),
+                    start: When::Floating(Wall::new(self.day, m)),
+                    end: Some(When::Floating(Wall::new(self.day, m).plus_minutes(self.default_len))),
+                    calendar_id: cal,
+                },
+                None => EventDraft { title: text.trim().to_string(), start: When::Date(self.day), end: Some(When::Date(self.day + 1)), calendar_id: cal },
+            }
+        });
+        cx.emit(ComposerEvent::More(d));
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -316,6 +335,9 @@ impl Render for Composer {
             .child(Kbd::new("Esc"))
             .child("cerrar")
             .child(div().flex_1())
+            .when(mode == Mode::Event && !editing, |d| {
+                d.child(Button::new("cc-more", "Más opciones").ghost().sm().on_click(cx.listener(|this, _, _, cx| this.more(cx))))
+            })
             .child(Button::new("cc-go", go_label).primary().sm().disabled(!ready).on_click(cx.listener(|this, _, _, cx| this.submit(cx))));
 
         div()

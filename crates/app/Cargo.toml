@@ -18,6 +18,7 @@ folio-meeting = { path = "../meeting" }
 folio-interop = { path = "../interop" }
 # Build-time identity (Folio / Folio Nightly / Folio (desarrollo)) and updates.
 folio-update = { path = "../update" }
+folio-secrets = { path = "../secrets" }
 anyhow.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1"
@@ -35,6 +36,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 futures = "0.3"
 # The Documents folder on Windows, macOS and Linux (default place for backups). MIT/Apache-2.0.
 dirs = "6"
+# Microsoft sign-in (OAuth 2.0 with PKCE): random verifier and state, its SHA-256 challenge in base64url.
+# The same versions folio-store and folio-update use. MIT OR Apache-2.0.
+sha2 = "0.11"
+getrandom = "0.4"
+base64 = "0.22"
 
 # Tray icon, single instance, autostart entry (the same windows-sys gpui already pulls in).
 [target.'cfg(windows)'.dependencies]

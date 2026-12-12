@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use folio_core::calendar::date::{civil_from_days, days_from_civil, days_in_month, weekday};
+use folio_core::calendar::date::{civil_from_days, days_from_civil, days_in_month, week_start_of, weekday};
 use folio_core::calendar::{self as fc, ItemKind, SyncStatus, Wall};
 use folio_store::{TaskItem, TaskKind};
 
@@ -59,6 +59,8 @@ pub struct CalItem {
     pub location: String,
     pub notes: String,
     pub task: Option<TaskItem>,
+    /// Link to join its online meeting (Teams, Zoom, Meet…), found in its URL, place or notes.
+    pub join: Option<fc::JoinLink>,
     /// The task is open and its day is before today.
     pub overdue: bool,
 }
@@ -84,7 +86,8 @@ impl CalItem {
         match self.origin {
             Origin::Task => self.task.as_ref().is_some_and(|t| t.kind == TaskKind::Task),
             Origin::Event => true,
-            Origin::External => self.editable,
+            // A series of an account changes through the sheet, which asks which times it applies to.
+            Origin::External => self.editable && !self.recurring,
         }
     }
 }
@@ -138,6 +141,7 @@ pub fn task_item(t: &TaskItem, today: i64) -> Option<CalItem> {
         location: String::new(),
         notes: String::new(),
         task: Some(t.clone()),
+        join: None,
         overdue: !t.done && day < today,
     })
 }
@@ -157,6 +161,12 @@ pub fn occurrence_items(
     to: i64,
     offset_at: &dyn Fn(i64) -> i64,
 ) -> Vec<CalItem> {
+    let join = fc::find_join(data.url.as_deref(), &data.location, &data.notes);
+    // A place that is only the meeting's address reads as the service, not as a long URL.
+    let place = match &join {
+        Some(j) if data.location.trim().trim_matches(['<', '>']) == j.url => format!("Reunión de {}", j.kind.name()),
+        _ => data.location.clone(),
+    };
     fc::expand(data, from, to, offset_at)
         .into_iter()
         .map(|o| CalItem {
@@ -165,7 +175,7 @@ pub fn occurrence_items(
             id: id.to_string(),
             group: group.to_string(),
             title: data.title.clone(),
-            sub: data.location.clone(),
+            sub: place.clone(),
             start: o.start,
             end: o.end,
             all_day: o.all_day,
@@ -175,9 +185,10 @@ pub fn occurrence_items(
             recurring: o.recurring,
             kind,
             sync: sync.clone(),
-            location: data.location.clone(),
+            location: place.clone(),
             notes: data.notes.clone(),
             task: None,
+            join: join.clone(),
             overdue: false,
         })
         .collect()
@@ -196,9 +207,14 @@ pub enum View {
 /// Days of the agenda window.
 pub const AGENDA_DAYS: i64 = 14;
 
-/// Monday on or before `day`.
-pub fn week_start(day: i64) -> i64 {
-    day - i64::from(weekday(day))
+/// First day of the week of `day`, the week starting on weekday `first` (0 Monday, 5 Saturday, 6 Sunday).
+pub fn week_start(day: i64, first: u32) -> i64 {
+    week_start_of(day, first)
+}
+
+/// Weekday number (Monday = 0) of the column `col` (0..7) of a week that starts on `first`.
+pub fn column_weekday(col: usize, first: u32) -> usize {
+    (col + (first % 7) as usize) % 7
 }
 
 /// (year, month) of a day.
@@ -207,24 +223,24 @@ pub fn ym_of(day: i64) -> (i64, u32) {
     (y, m)
 }
 
-/// First day of the month grid (the Monday on or before the 1st) and its number of weeks.
-pub fn month_grid(year: i64, month: u32) -> (i64, i64) {
+/// First day of the month grid (the first weekday of the week that holds the 1st) and its number of weeks.
+pub fn month_grid(year: i64, month: u32, first_wd: u32) -> (i64, i64) {
     let first = days_from_civil(year, i64::from(month), 1);
-    let start = week_start(first);
+    let start = week_start(first, first_wd);
     let last = first + i64::from(days_in_month(year, month)) - 1;
-    (start, (week_start(last) + 7 - start) / 7)
+    (start, (week_start(last, first_wd) + 7 - start) / 7)
 }
 
-/// Days `[from, to)` a view shows around `anchor`.
-pub fn range_of(view: View, anchor: i64) -> (i64, i64) {
+/// Days `[from, to)` a view shows around `anchor`, weeks starting on `first_wd`.
+pub fn range_of(view: View, anchor: i64, first_wd: u32) -> (i64, i64) {
     match view {
         View::Month => {
             let (y, m) = ym_of(anchor);
-            let (s, w) = month_grid(y, m);
+            let (s, w) = month_grid(y, m, first_wd);
             (s, s + w * 7)
         }
         View::Week => {
-            let s = week_start(anchor);
+            let s = week_start(anchor, first_wd);
             (s, s + 7)
         }
         View::Day => (anchor, anchor + 1),
@@ -259,12 +275,12 @@ fn cap(s: &str) -> String {
 }
 
 /// The big title of a view and its small suffix ("Diciembre", "2026").
-pub fn title(view: View, anchor: i64) -> (String, String) {
+pub fn title(view: View, anchor: i64, first_wd: u32) -> (String, String) {
     let (y, m, d) = civil_from_days(anchor);
     match view {
         View::Month => (cap(MONTHS[m as usize - 1]), y.to_string()),
         View::Week => {
-            let s = week_start(anchor);
+            let s = week_start(anchor, first_wd);
             let (_, m1, d1) = civil_from_days(s);
             let (y2, m2, d2) = civil_from_days(s + 6);
             let main = if m1 == m2 {
@@ -331,6 +347,101 @@ pub fn month_overflow(n: usize, fit: usize) -> (usize, usize) {
     } else {
         (fit - 1, n - (fit - 1))
     }
+}
+
+// ------------------------------------------------------------------ multi-day bars
+
+/// Whether an event is drawn as a bar across days (month, agenda): it touches more than one day.
+/// Tasks never are.
+pub fn is_multiday(it: &CalItem) -> bool {
+    if it.is_task() {
+        return false;
+    }
+    let (a, b) = it.days();
+    b > a
+}
+
+/// Whether an event goes to the "Todo el día" strip of the week and day views as a bar: whole days
+/// over several days, or a timed one that lasts 24 hours or more. A timed event that crosses midnight
+/// but lasts less is split by day in the time grid instead.
+pub fn is_strip_bar(it: &CalItem) -> bool {
+    if it.is_task() {
+        return false;
+    }
+    if it.all_day { is_multiday(it) } else { it.end.minutes_since(it.start) >= 24 * 60 }
+}
+
+/// One multi-day bar inside one week row (or the columns of a week/day view).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bar {
+    /// Index into the input list.
+    pub idx: usize,
+    /// Row of bars, 0 on top.
+    pub lane: usize,
+    /// First column the bar covers.
+    pub col: usize,
+    /// Columns covered (at least 1).
+    pub span: usize,
+    /// The event started before this row: straight left end, with an arrow.
+    pub cut_left: bool,
+    /// The event goes on after this row: straight right end, with an arrow.
+    pub cut_right: bool,
+}
+
+/// Lanes for the bars of one row of `cols` days starting at `from`. `spans` are the first and last day
+/// (inclusive) of each event; those that miss the row are left out. Longer bars and earlier starts go
+/// first and each takes the first lane that is free along its whole width.
+pub fn layout_bars(spans: &[(i64, i64)], from: i64, cols: usize) -> Vec<Bar> {
+    let last = from + cols as i64 - 1;
+    let mut bars: Vec<Bar> = spans
+        .iter()
+        .enumerate()
+        .filter(|(_, (a, b))| *b >= from && *a <= last && b >= a)
+        .map(|(idx, &(a, b))| {
+            let (sa, sb) = (a.max(from), b.min(last));
+            Bar { idx, lane: 0, col: (sa - from) as usize, span: (sb - sa + 1) as usize, cut_left: a < from, cut_right: b > last }
+        })
+        .collect();
+    bars.sort_by_key(|b| (b.col, std::cmp::Reverse(b.span), b.idx));
+    let mut lane_end: Vec<usize> = Vec::new(); // first free column of each lane
+    for bar in &mut bars {
+        match lane_end.iter().position(|&e| e <= bar.col) {
+            Some(l) => {
+                bar.lane = l;
+                lane_end[l] = bar.col + bar.span;
+            }
+            None => {
+                bar.lane = lane_end.len();
+                lane_end.push(bar.col + bar.span);
+            }
+        }
+    }
+    bars
+}
+
+/// Number of lanes the bars use.
+pub fn lane_count(bars: &[Bar]) -> usize {
+    bars.iter().map(|b| b.lane + 1).max().unwrap_or(0)
+}
+
+/// For each of `cols` columns, how many bars crossing it sit in a lane past `max_lanes` (the "+N").
+pub fn hidden_bars(bars: &[Bar], max_lanes: usize, cols: usize) -> Vec<usize> {
+    let mut v = vec![0; cols];
+    for b in bars.iter().filter(|b| b.lane >= max_lanes) {
+        for c in b.col..(b.col + b.span).min(cols) {
+            v[c] += 1;
+        }
+    }
+    v
+}
+
+/// "Día 2 de 3" for `day` of an item that touches several days; `None` for a one-day item.
+pub fn day_of_span(it: &CalItem, day: i64) -> Option<String> {
+    if it.is_task() {
+        return None;
+    }
+    let (a, b) = it.days();
+    (b > a && (a..=b).contains(&day)).then(|| format!("Día {} de {}", day - a + 1, b - a + 1))
 }
 
 // ------------------------------------------------------------------ time grid
@@ -493,6 +604,7 @@ pub fn busy_view(items: &[CalItem]) -> Vec<CalItem> {
             location: String::new(),
             notes: String::new(),
             task: None,
+            join: None,
             overdue: false,
         })
         .collect()
@@ -508,7 +620,10 @@ pub fn pack_error(kind: fc::FetchErrorKind, message: &str) -> String {
         fc::FetchErrorKind::Auth => "auth",
         fc::FetchErrorKind::BadData => "baddata",
         fc::FetchErrorKind::Config => "config",
-        fc::FetchErrorKind::Other => "other",
+        fc::FetchErrorKind::Other | fc::FetchErrorKind::SyncTokenInvalid => "other",
+        fc::FetchErrorKind::AuthExpired => "reauth",
+        fc::FetchErrorKind::Conflict => "conflict",
+        fc::FetchErrorKind::Throttled { .. } => "throttled",
     };
     format!("{code}|{message}")
 }
@@ -560,6 +675,7 @@ mod tests {
             location: String::new(),
             notes: String::new(),
             task: None,
+            join: None,
             overdue: false,
         }
     }
@@ -567,15 +683,15 @@ mod tests {
     #[test]
     fn month_grids_start_on_monday() {
         // December 2026: the 1st is a Tuesday; the grid runs Mon 30 Nov .. Sun 3 Jan = 5 weeks.
-        let (s, w) = month_grid(2026, 12);
+        let (s, w) = month_grid(2026, 12, 0);
         assert_eq!((s, w), (d(2026, 11, 30), 5));
         // February 2027 starts on a Monday and has 28 days: exactly 4 weeks.
-        assert_eq!(month_grid(2027, 2).1, 4);
+        assert_eq!(month_grid(2027, 2, 0).1, 4);
         // August 2026: starts Saturday, 31 days: 6 weeks.
-        assert_eq!(month_grid(2026, 8).1, 6);
-        assert_eq!(range_of(View::Month, d(2026, 12, 10)), (d(2026, 11, 30), d(2027, 1, 4)));
-        assert_eq!(range_of(View::Week, d(2026, 12, 10)), (d(2026, 12, 7), d(2026, 12, 14)));
-        assert_eq!(range_of(View::Agenda, d(2026, 12, 10)), (d(2026, 12, 10), d(2026, 12, 24)));
+        assert_eq!(month_grid(2026, 8, 0).1, 6);
+        assert_eq!(range_of(View::Month, d(2026, 12, 10), 0), (d(2026, 11, 30), d(2027, 1, 4)));
+        assert_eq!(range_of(View::Week, d(2026, 12, 10), 0), (d(2026, 12, 7), d(2026, 12, 14)));
+        assert_eq!(range_of(View::Agenda, d(2026, 12, 10), 0), (d(2026, 12, 10), d(2026, 12, 24)));
     }
 
     #[test]
@@ -590,11 +706,11 @@ mod tests {
 
     #[test]
     fn titles_in_spanish() {
-        assert_eq!(title(View::Month, d(2026, 12, 10)), ("Diciembre".into(), "2026".into()));
-        assert_eq!(title(View::Week, d(2026, 12, 10)).0, "7 – 13 de diciembre");
-        assert_eq!(title(View::Week, d(2026, 12, 30)).0, "28 dic – 3 ene");
-        assert_eq!(title(View::Day, d(2026, 12, 10)).0, "Jueves 10 de diciembre");
-        assert_eq!(title(View::Agenda, d(2026, 12, 10)), ("Próximos 14 días".into(), "10 dic – 23 dic".into()));
+        assert_eq!(title(View::Month, d(2026, 12, 10), 0), ("Diciembre".into(), "2026".into()));
+        assert_eq!(title(View::Week, d(2026, 12, 10), 0).0, "7 – 13 de diciembre");
+        assert_eq!(title(View::Week, d(2026, 12, 30), 0).0, "28 dic – 3 ene");
+        assert_eq!(title(View::Day, d(2026, 12, 10), 0).0, "Jueves 10 de diciembre");
+        assert_eq!(title(View::Agenda, d(2026, 12, 10), 0), ("Próximos 14 días".into(), "10 dic – 23 dic".into()));
         assert_eq!(day_short(d(2026, 12, 10)), "jue 10 dic");
     }
 
@@ -654,6 +770,106 @@ mod tests {
         // clipped to the window
         let b = bucket_days(&items, day + 1, day + 2);
         assert_eq!(b.len(), 1);
+    }
+
+    #[test]
+    fn weeks_can_start_on_sunday_or_saturday() {
+        // 10 Dec 2026 is a Thursday.
+        let thu = d(2026, 12, 10);
+        assert_eq!(range_of(View::Week, thu, 6), (d(2026, 12, 6), d(2026, 12, 13)));
+        assert_eq!(range_of(View::Week, thu, 5), (d(2026, 12, 5), d(2026, 12, 12)));
+        assert_eq!(range_of(View::Week, d(2026, 12, 6), 6), (d(2026, 12, 6), d(2026, 12, 13)), "a Sunday opens its own week");
+        assert_eq!(range_of(View::Week, d(2026, 12, 6), 0), (d(2026, 11, 30), d(2026, 12, 7)));
+        // December 2026 begins on a Tuesday and ends on a Thursday.
+        assert_eq!(month_grid(2026, 12, 6), (d(2026, 11, 29), 5));
+        assert_eq!(range_of(View::Month, thu, 6), (d(2026, 11, 29), d(2027, 1, 3)));
+        assert_eq!(month_grid(2026, 12, 5), (d(2026, 11, 28), 5));
+        // February 2026 starts on a Sunday: four rows with Sunday first, five with Monday first.
+        assert_eq!(month_grid(2026, 2, 6), (d(2026, 2, 1), 4));
+        assert_eq!(month_grid(2026, 2, 0).1, 5);
+        // a month that needs six rows when weeks start on Saturday: 1 Mar 2025 is a Saturday, 31 is a Monday
+        assert_eq!(month_grid(2025, 3, 5), (d(2025, 3, 1), 5));
+        assert_eq!(month_grid(2025, 3, 0).1, 6);
+        // every row is a whole week whatever the start
+        for first in [0, 5, 6] {
+            let (s, _) = range_of(View::Month, thu, first);
+            assert_eq!(weekday(s), first);
+        }
+        assert_eq!(title(View::Week, thu, 6).0, "6 – 12 de diciembre");
+        assert_eq!(title(View::Week, d(2026, 12, 30), 6).0, "27 dic – 2 ene");
+        assert_eq!((0..7).map(|c| column_weekday(c, 6)).collect::<Vec<_>>(), vec![6, 0, 1, 2, 3, 4, 5]);
+        assert_eq!((0..7).map(|c| column_weekday(c, 5)).collect::<Vec<_>>(), vec![5, 6, 0, 1, 2, 3, 4]);
+        assert_eq!(column_weekday(0, 0), 0);
+    }
+
+    #[test]
+    fn bars_take_lanes_and_are_cut_at_the_week_edges() {
+        let w = d(2026, 12, 7); // a Monday
+        // trip Fri..next Mon (cut at the right), congress Wed-Thu, meeting-all-week, one before the week
+        let spans = [(w + 4, w + 7), (w + 2, w + 3), (w - 2, w + 6), (w - 5, w - 1), (w + 3, w + 3)];
+        let bars = layout_bars(&spans, w, 7);
+        assert_eq!(bars.len(), 4, "the one before the row is left out");
+        let by = |i: usize| *bars.iter().find(|b| b.idx == i).unwrap();
+        // the longest-running one (cut on both sides) takes lane 0
+        assert_eq!((by(2).lane, by(2).col, by(2).span, by(2).cut_left, by(2).cut_right), (0, 0, 7, true, false));
+        assert_eq!((by(1).lane, by(1).col, by(1).span, by(1).cut_left, by(1).cut_right), (1, 2, 2, false, false));
+        assert_eq!((by(0).lane, by(0).col, by(0).span, by(0).cut_left, by(0).cut_right), (1, 4, 3, false, true));
+        assert_eq!((by(4).lane, by(4).col, by(4).span), (2, 3, 1));
+        assert_eq!(lane_count(&bars), 3);
+        // the next row sees the same trip continuing
+        let next = layout_bars(&spans[..1], w + 7, 7);
+        assert_eq!(next, vec![Bar { idx: 0, lane: 0, col: 0, span: 1, cut_left: true, cut_right: false }]);
+        assert!(layout_bars(&[], w, 7).is_empty());
+        assert_eq!(lane_count(&[]), 0);
+    }
+
+    #[test]
+    fn bars_that_do_not_overlap_share_a_lane() {
+        let w = d(2026, 12, 7);
+        let bars = layout_bars(&[(w, w + 1), (w + 2, w + 3), (w + 1, w + 2)], w, 7);
+        let lane = |i: usize| bars.iter().find(|b| b.idx == i).unwrap().lane;
+        assert_eq!((lane(0), lane(1), lane(2)), (0, 0, 1));
+        // a one-column bar ends before the next starts
+        assert_eq!(lane_count(&layout_bars(&[(w, w), (w + 1, w + 1)], w, 7)), 1);
+    }
+
+    #[test]
+    fn hidden_bars_are_counted_per_day() {
+        let w = d(2026, 12, 7);
+        let spans = [(w, w + 6), (w, w + 6), (w + 1, w + 2), (w + 3, w + 3)];
+        let bars = layout_bars(&spans, w, 7);
+        assert_eq!(lane_count(&bars), 3);
+        assert_eq!(hidden_bars(&bars, 3, 7), vec![0; 7]);
+        let h = hidden_bars(&bars, 2, 7);
+        // the third lane holds the Tuesday-Wednesday bar and the Thursday one
+        assert_eq!(h, vec![0, 1, 1, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn which_events_become_bars() {
+        let day = d(2026, 12, 10);
+        let mut trip = item(day, 0, 0, "Viaje");
+        trip.all_day = true;
+        trip.end = Wall::new(day + 3, 0);
+        assert!(is_multiday(&trip) && is_strip_bar(&trip));
+        let mut one = trip.clone();
+        one.end = Wall::new(day + 1, 0);
+        assert!(!is_multiday(&one) && !is_strip_bar(&one));
+        // night shift 22:00-06:00: two days, but split in the grid, not a strip bar
+        let mut night = item(day, 22 * 60, 0, "Guardia");
+        night.end = Wall::new(day + 1, 6 * 60);
+        assert!(is_multiday(&night) && !is_strip_bar(&night));
+        // 24 hours or more goes to the strip
+        night.end = Wall::new(day + 1, 22 * 60);
+        assert!(is_strip_bar(&night));
+        // ends exactly at midnight: one day
+        let mut late = item(day, 22 * 60, 0, "Cena");
+        late.end = Wall::new(day + 1, 0);
+        assert!(!is_multiday(&late));
+        assert_eq!(day_of_span(&trip, day + 1).as_deref(), Some("Día 2 de 3"));
+        assert_eq!(day_of_span(&trip, day).as_deref(), Some("Día 1 de 3"));
+        assert_eq!(day_of_span(&trip, day + 3), None);
+        assert_eq!(day_of_span(&one, day), None);
     }
 
     #[test]
@@ -731,6 +947,23 @@ mod tests {
         assert_eq!((cur, next), (None, Some(1)));
         let (cur, next) = now_next(&items, Wall::new(day, 1200));
         assert_eq!((cur, next), (None, None));
+    }
+
+    #[test]
+    fn meeting_links_name_their_service() {
+        let day = d(2026, 12, 10);
+        let mk = |location: &str, notes: &str| {
+            let mut data = fc::ItemData::new("Demo", fc::When::Floating(Wall::new(day, 600)), Some(fc::When::Floating(Wall::new(day, 630))));
+            data.location = location.into();
+            data.notes = notes.into();
+            occurrence_items(Origin::Event, "e", "g", "info", &data, ItemKind::Event, true, &SyncStatus::Synced, day, day + 1, &|_| 0)
+                .remove(0)
+        };
+        let zoom = mk("https://zoom.us/j/1", "");
+        assert_eq!((zoom.sub.as_str(), zoom.join.map(|j| j.kind)), ("Reunión de Zoom", Some(fc::JoinKind::Zoom)));
+        let room = mk("Sala 2", "Meet: https://meet.google.com/abc-defg-hij");
+        assert_eq!((room.sub.as_str(), room.join.map(|j| j.kind)), ("Sala 2", Some(fc::JoinKind::Meet)));
+        assert!(mk("Sala 2", "").join.is_none());
     }
 
     #[test]

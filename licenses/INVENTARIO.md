@@ -10,9 +10,9 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 398 | 431 | 558 |
+| folio | 400 | 433 | 561 |
 | folio-meeting-worker | 64 | 63 | 62 |
-| total (sin repetir) | | | 628 crates |
+| total (sin repetir) | | | 633 crates |
 
 ## Licencias elegidas (crates)
 
@@ -30,7 +30,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 3 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 526 |
+| MIT | 531 |
 | MIT OR Apache-2.0 | 17 |
 | MPL-2.0 | 1 |
 | Unicode-3.0 | 24 |
@@ -63,6 +63,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | alsa | 0.11.0 | Apache-2.0 OR MIT | linux | folio, folio-meeting-worker | https://github.com/diwic/alsa-rs |
 | alsa-sys | 0.4.0 | MIT | linux | folio, folio-meeting-worker | https://github.com/diwic/alsa-sys |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/anyhow |
+| apple-native-keyring-store | 1.0.3 | MIT OR Apache-2.0 | macos | folio | https://github.com/open-source-cooperative/apple-native-keyring-store.git |
 | arc-swap | 1.9.5 | MIT OR Apache-2.0 | linux | folio | https://github.com/vorner/arc-swap |
 | argon2 | 0.6.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/password-hashes |
 | arrayref | 0.3.9 | BSD-2-Clause | todos | folio | https://github.com/droundy/arrayref |
@@ -301,6 +302,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | jiff-tzdb | 0.1.10 | Unlicense OR MIT | windows | folio | https://github.com/BurntSushi/jiff |
 | jiff-tzdb-platform | 0.1.3 | Unlicense OR MIT | windows | folio | https://github.com/BurntSushi/jiff |
 | keyboard-types | 0.8.3 | MIT OR Apache-2.0 | linux, macos | folio | https://github.com/rust-windowing/keyboard-types |
+| keyring-core | 1.1.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/open-source-cooperative/keyring-core.git |
 | khronos-egl | 6.0.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/timothee-haudebourg/khronos-egl |
 | ksni | 0.3.8 | Unlicense | linux | folio | https://github.com/iovxw/ksni |
 | kurbo | 0.11.3 | Apache-2.0 OR MIT | todos | folio | https://github.com/linebender/kurbo |
@@ -475,6 +477,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | scoped-tls | 1.0.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/alexcrichton/scoped-tls |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/bluss/scopeguard |
 | seahash | 4.1.0 | MIT | todos | folio | https://gitlab.redox-os.org/redox-os/seahash |
+| secret-service | 5.2.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/hwchen/secret-service-rs.git |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | macos | folio | https://github.com/kornelski/rust-security-framework |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | macos | folio | https://github.com/kornelski/rust-security-framework |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | linux | folio | https://github.com/Voultapher/self_cell |
@@ -611,6 +614,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows-link | 0.101.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
+| windows-native-keyring-store | 1.1.0 | MIT OR Apache-2.0 | windows | folio | https://github.com/open-source-cooperative/windows-native-keyring-store.git |
 | windows-numerics | 0.3.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
 | windows-registry | 0.6.1 | MIT OR Apache-2.0 | windows | folio | https://github.com/microsoft/windows-rs |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 | windows | folio, folio-meeting-worker | https://github.com/microsoft/windows-rs |
@@ -635,6 +639,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | zbus | 6.6.0 | MIT | linux | folio | https://github.com/z-galaxy/zbus/ |
 | zbus-lockstep | 0.5.2 | MIT | linux | folio | https://github.com/luukvanderduim/zbus-lockstep |
 | zbus-lockstep-macros | 0.5.2 | MIT | linux | folio | https://github.com/luukvanderduim/zbus-lockstep |
+| zbus-secret-service-keyring-store | 1.0.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/open-source-cooperative/zbus-secret-service-keyring-store.git |
 | zbus_macros | 5.19.0 | MIT | linux | folio | https://github.com/z-galaxy/zbus/ |
 | zbus_macros | 6.6.0 | MIT | linux | folio | https://github.com/z-galaxy/zbus/ |
 | zbus_names | 4.3.5 | MIT | linux | folio | https://github.com/z-galaxy/zbus/ |
