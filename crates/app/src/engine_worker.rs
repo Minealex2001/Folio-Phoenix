@@ -285,6 +285,7 @@ impl WorkerEngine {
         s.crashes.retain(|t| now.duration_since(*t) < Duration::from_secs(120));
         s.crashes.push(now);
         eprintln!("[folio] the meeting worker stopped ({} time(s) in two minutes)", s.crashes.len());
+        crate::crash::worker_crashed(s.crashes.len(), info().status.and_then(|st| st.gpu_backend.clone()));
         if s.crashes.len() >= 3 {
             let s = self.session.take().unwrap();
             self.out.push(EngineEvent::Failed(EngineError::Other(format!(

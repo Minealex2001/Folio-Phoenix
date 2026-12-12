@@ -228,6 +228,8 @@ pub struct FolioApp {
     pub(crate) impex: crate::impex_glue::Impex,
     /// Updates: the updater, checks, downloads, applying (`updates.rs`).
     pub(crate) upd: crate::updates::UpdateGlue,
+    /// The crash report offered on this start, while its dialog is up (`crash_ui.rs`).
+    pub(crate) crash: Option<(Entity<crate::crash_ui::CrashDialog>, gpui::Subscription)>,
     pub(crate) save_state: SaveState,
     pub(crate) perf: Rc<RefCell<Perf>>,
     /// Stress mode: nothing is stored.
@@ -414,6 +416,7 @@ impl FolioApp {
             bk: Default::default(),
             impex: Default::default(),
             upd,
+            crash: None,
             save_state: SaveState::Saved,
             perf,
             in_memory: false,
@@ -431,6 +434,7 @@ impl FolioApp {
             _ => this.start_notebook(startup, cx),
         }
         this.update_started(cx);
+        this.offer_crash_report(cx);
         this._status_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(120)).await;
@@ -440,6 +444,63 @@ impl FolioApp {
             }
         }));
         this
+    }
+
+    /// A panic ended the previous run: with «Informes de fallo» on, show its report once. Either way it is
+    /// marked as seen, so it is never offered twice (it stays in Ajustes › General).
+    fn offer_crash_report(&mut self, cx: &mut Context<Self>) {
+        let Some(report) = crate::crash::take_offer() else { return };
+        if let Some(d) = crate::crash::data_dir() {
+            crate::crash::mark_seen(&d, &report.id);
+        }
+        if !self.settings.crash_reports {
+            eprintln!("[folio] crash report kept, not offered (Informes de fallo is off): {}", report.id);
+            crate::diag::info("informe de fallo guardado sin ofrecer", &[]);
+            return;
+        }
+        eprintln!("[folio] crash report offered: {}", report.id);
+        crate::diag::info("informe de fallo ofrecido", &[]);
+        self.show_crash_report(report, false, cx);
+    }
+
+    /// Errors written during this run (Folio kept going): with «Informes de fallo» on, a toast whose
+    /// «Ver informe» opens the report. Each one is marked as seen, so the next start never offers it again.
+    fn crash_tick(&mut self, cx: &mut Context<Self>) {
+        let live = crate::crash::take_live();
+        let Some(last) = live.last().cloned() else { return };
+        if let Some(d) = crate::crash::data_dir() {
+            for r in &live {
+                crate::crash::mark_seen(&d, &r.id);
+            }
+        }
+        if !self.settings.crash_reports {
+            eprintln!("[folio] error report kept, not offered (Informes de fallo is off): {}", last.id);
+            return;
+        }
+        eprintln!("[folio] error report offered while running: {}", last.id);
+        crate::diag::info("informe de error ofrecido", &[("cuantos", live.len().into())]);
+        let message = if live.len() == 1 {
+            "Folio ha tenido un error, pero sigue abierto.".to_string()
+        } else {
+            format!("Folio ha tenido {} errores, pero sigue abierto.", live.len())
+        };
+        let open: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| {
+            this.show_crash_report(last.clone(), true, cx);
+        });
+        self.toast(message, folio_ui::overlays::ToastTone::Danger, Some(("Ver informe", open)), cx);
+    }
+
+    /// The report dialog (`live`: Folio is still running, as opposed to the start after a crash).
+    pub(crate) fn show_crash_report(&mut self, report: crate::crash::Report, live: bool, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| crate::crash_ui::CrashDialog::new(report, live, cx));
+        let sub = cx.subscribe(&view, |this, _, ev: &crate::crash_ui::CrashEvent, cx| match ev {
+            crate::crash_ui::CrashEvent::Closed => {
+                this.crash = None;
+                cx.notify();
+            }
+        });
+        self.crash = Some((view, sub));
+        cx.notify();
     }
 
     /// Runs every 120 ms. It never repaints by itself: it only asks for a frame
@@ -452,6 +513,7 @@ impl FolioApp {
         self.graph_panel_tick(cx);
         self.backup_tick(cx);
         self.update_tick(cx);
+        self.crash_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }
@@ -558,6 +620,7 @@ impl FolioApp {
                 self.sidebar_message =
                     if self.rows.is_empty() { Some((format!("Aún no hay páginas. Pulsa {}", crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
+                crate::diag::info("libreta abierta", &[("paginas", self.rows.len().into())]);
                 self.backup_notebook_opened(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
                 self.links.update(cx, |l, cx| l.set_context(Some(n.info.db.clone()), Some(n.writer.clone()), cx));
@@ -668,6 +731,8 @@ impl FolioApp {
 
     /// Recompute what depends on `rows`.
     pub(crate) fn rows_changed(&mut self) {
+        // Page titles never reach the log or a crash report (diag.rs replaces them wherever they appear).
+        crate::diag::forget(self.rows.iter().map(|r| r.title.as_ref()));
         self.depths = self.rows.iter().map(|r| r.depth).collect();
         self.recompute_visible();
     }

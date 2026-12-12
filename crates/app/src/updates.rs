@@ -339,6 +339,7 @@ impl UpdateGlue {
     pub(crate) fn new(data_dir: Option<&Path>) -> Self {
         let updater = data_dir.map(|d| Arc::new(open_updater(d)));
         if let Some(u) = &updater {
+            crate::crash::set_channel(u.channel().label());
             eprintln!(
                 "[folio] updater: {} {} following {}{}",
                 u.identity().display_name,
@@ -573,7 +574,10 @@ impl FolioApp {
     pub(crate) fn update_action(&mut self, a: UpdateAction, cx: &mut Context<Self>) {
         let Some(u) = self.updater() else { return };
         match a {
-            UpdateAction::SetChannel(c) => self.update_set_channel(c, cx),
+            UpdateAction::SetChannel(c) => {
+                crate::crash::set_channel(c.label());
+                self.update_set_channel(c, cx)
+            }
             UpdateAction::SetAuto(on) => {
                 u.set_auto_check(on);
                 // Turned on: the next poll checks if one is due.

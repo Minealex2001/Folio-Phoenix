@@ -1,0 +1,35 @@
+name: Pedir algo
+description: Una idea, una mejora o algo que echas en falta.
+title: "[Petición] "
+labels: ["petición"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cuéntanos qué te gustaría que hiciera Folio. Este repositorio es **público**: no pegues contenido de tus libretas.
+  - type: textarea
+    id: que-quieres
+    attributes:
+      label: Qué te gustaría
+      description: Qué quieres poder hacer y para qué lo usarías.
+    validations:
+      required: true
+  - type: textarea
+    id: hoy
+    attributes:
+      label: Cómo lo haces hoy
+      description: Si ahora lo resuelves de otra forma (en Folio o con otra app), cuéntalo.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - Editor y bloques
+        - Tareas y Kanban
+        - Calendario
+        - Reuniones
+        - Quill
+        - Copias, importar y exportar
+        - Seguridad y cifrado
+        - Instalación y actualizaciones
+        - Otra
