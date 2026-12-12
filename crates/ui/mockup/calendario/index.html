@@ -958,6 +958,247 @@ input.fi-btn{width:76px;padding:0 9px;text-align:center;font-variant-numeric:tab
 .rmenu .mi{gap:8px}
 .rmenu .mi .tick{margin-left:auto}
 body.solo .frame-wrap.only .win{max-width:none}
+
+/* ================= 11 · reuniones desde el calendario (prefijo rx-) ================= */
+@keyframes rxBarIn{from{opacity:0;transform:scaleX(.5)}to{opacity:1;transform:none}}
+@keyframes rxBreathe{0%,100%{opacity:1;box-shadow:0 0 0 0 color-mix(in srgb,var(--danger) 55%,transparent)}50%{opacity:.6;box-shadow:0 0 0 5px color-mix(in srgb,var(--danger) 0%,transparent)}}
+@keyframes rxOsIn{from{opacity:0;transform:translateX(28px)}to{opacity:1;transform:none}}
+@keyframes rxOsOut{to{opacity:0;transform:translateX(20px)}}
+@keyframes rxNcIn{from{opacity:0;transform:translateY(-12px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes rxNcOut{to{opacity:0;transform:translateY(-8px) scale(.98)}}
+@keyframes rxLv{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+@keyframes rxFlash{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--ac) 60%,transparent)}100%{box-shadow:0 0 0 14px transparent}}
+@keyframes rxStep{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes rxTab{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes rxBlink{0%,49%{opacity:1}50%,100%{opacity:.35}}
+#f-reu{--svc:#5B5FC7}
+#f-reu .rx-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#f-reu .rx-two>.rx-col+.rx-col{border-left:1px solid var(--b-subtle)}
+.rx-col h4{margin:0;padding:9px 16px;font-size:12.5px;font-weight:600;color:var(--t2);display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--b-subtle);background:var(--bg-chrome)}
+.rx-col h4 span{font-weight:400;color:var(--t-faint)}
+.rx-plus{width:30px;height:33px;display:grid;place-items:center;color:var(--t-faint)}
+.rx-win .tabs .tab{max-width:230px}
+.rx-win .tabs .tab span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rx-tabin{animation:rxTab var(--d-slow) var(--e-out) both}
+.rx-win .tab .rd{width:7px;height:7px;border-radius:50%;background:var(--danger);flex:none;animation:rxBreathe 1.7s ease-in-out infinite}
+.rx-win .tab .rd.off{background:var(--t-faint);animation:none}
+.rx-slot{align-self:center;display:flex;margin-left:6px;position:relative}
+/* the recording pill (same look as the Reuniones mockup) */
+.rx-mbar{position:relative;height:30px;display:flex;align-items:center;gap:2px;padding:0 3px 0 11px;border-radius:99px;background:color-mix(in srgb,var(--danger) 11%,var(--bg-chrome));border:1px solid color-mix(in srgb,var(--danger) 36%,var(--bg-chrome));color:var(--t-strong);font-size:12.5px;white-space:nowrap;transform-origin:left center;animation:rxBarIn var(--d-slower) var(--e-out) both;transition:background-color var(--d-base),border-color var(--d-base)}
+.rx-mbar.out{animation:unfade var(--d-base) var(--e-in) both}
+.rx-mbar .rd{width:8px;height:8px;border-radius:50%;background:var(--danger);flex:none;animation:rxBreathe 1.7s ease-in-out infinite}
+.rx-mbar .pt{max-width:160px;overflow:hidden;text-overflow:ellipsis;margin-left:8px}
+.rx-mbar .sep{color:var(--t-faint);margin:0 5px}
+.rx-mbar .tm{min-width:40px;font-family:var(--mono);font-size:12.5px;color:var(--t-strong)}
+.rx-mbar .ib{width:26px;height:26px;display:grid;place-items:center;border:0;border-radius:99px;background:none;color:var(--t2);padding:0;margin-left:4px;transition:background-color var(--d-fast),color var(--d-fast),transform var(--d-fast) var(--e-emph)}
+.rx-mbar .ib:hover{background:var(--danger);color:var(--on-danger)}
+.rx-mbar .ib:active{transform:scale(.88)}
+.rx-mbar.ask{background:var(--warn-soft);border-color:var(--warn-b)}
+.rx-mbar.ask .rd{background:var(--warning);animation:none}
+.rx-mbar.ask .tm{color:var(--warning);animation:rxBlink 1.4s steps(1) infinite}
+.rx-lv{display:inline-flex;align-items:flex-end;gap:2px;height:14px;margin-left:8px}
+.rx-lv i{width:3px;height:14px;border-radius:2px;background:var(--t-faint);transform-origin:bottom;animation:rxLv 1s ease-in-out infinite}
+.rx-lv i:nth-child(2){animation-delay:-.3s}.rx-lv i:nth-child(3){animation-delay:-.6s}.rx-lv i:nth-child(4){animation-delay:-.15s}
+.rx-dot{width:8px;height:8px;border-radius:50%;background:var(--danger);flex:none}
+/* faux calendar behind the cards */
+.rx-box{position:relative;min-height:440px;display:grid;place-items:center;padding:22px 16px;overflow:hidden;background:var(--bg-content)}
+.rx-bg{position:absolute;inset:0;display:flex;flex-direction:column;opacity:.5;pointer-events:none}
+.rx-bg .hd{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--b-subtle)}
+.rx-bg .hd b{font-weight:500;font-size:12px;color:var(--t-faint);padding:10px 12px}
+.rx-bg .hd b.t{color:var(--ac-text)}
+.rx-bg .gr{flex:1;display:grid;grid-template-columns:repeat(5,1fr);background:repeating-linear-gradient(to bottom,transparent 0 47px,var(--b-subtle) 47px 48px)}
+.rx-bg .gr>i{position:relative;border-left:1px solid var(--b-subtle)}
+.rx-bg .e2{position:absolute;left:5px;right:5px;border-radius:6px;background:color-mix(in srgb,var(--c) 22%,var(--bg-content));border-left:3px solid var(--c)}
+.rx-slotc{position:relative;z-index:2;display:grid;place-items:start center;align-content:start;width:100%;min-height:300px;padding-top:34px}
+.rx-box>.rx-slotc{align-self:start}
+.rx-reopen{position:relative;z-index:2}
+.rx-det{position:relative;width:372px;max-width:100%;z-index:2}
+.rx-det.pop{animation:dlgIn var(--d-slow) var(--e-out) both}
+.rx-det.pop.out{animation:dlgOut var(--d-base) var(--e-in) both}
+.rx-det .det-h .sname{color:var(--t2)}
+.rx-det .dr{align-items:center}
+.rx-f{display:flex;flex-direction:column;gap:8px;align-items:stretch;padding:10px 12px 12px}
+.rx-f .r1{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rx-f .r1.one{grid-template-columns:1fr}
+.rx-f .r2{display:flex;gap:6px;align-items:center}
+.rx-f .r2 .sp{flex:1}
+.rx-join{background:var(--svc);border-color:var(--svc);color:#fff;font-weight:600;padding:0 10px;transition:background-color var(--d-base),border-color var(--d-base),transform var(--d-fast)}
+.rx-join:hover{background:color-mix(in srgb,var(--svc) 86%,#fff)}
+.rx-rec{padding:0 10px}
+.rx-rec .rx-dot{transition:transform var(--d-base) var(--e-emph)}
+.rx-rec:hover .rx-dot{transform:scale(1.25)}
+.rx-notes{background:var(--ac-soft);border-color:var(--ac-b);color:var(--t-strong);animation:rxStep var(--d-slow) var(--e-out) both}
+.rx-notes .i{color:var(--ac)}
+.rx-extra{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.rx-extra:empty{display:none}
+.rx-st{display:flex;align-items:center;gap:9px;font-size:12.5px;color:var(--t-faint);animation:rxStep var(--d-slow) var(--e-out) both;transition:color var(--d-base)}
+.rx-st .ck{width:15px;height:15px;border-radius:50%;border:1.5px solid var(--b-strong);display:grid;place-items:center;color:var(--on-ac);flex:none;transition:background-color var(--d-base),border-color var(--d-base)}
+.rx-st .ck .i{transform:scale(0);transition:transform var(--d-base) var(--e-emph)}
+.rx-st.ok{color:var(--t2)}
+.rx-st.ok .ck{background:var(--ac);border-color:var(--ac)}
+.rx-st.ok .ck .i{transform:scale(1)}
+.rx-st>.i{color:var(--t-faint)}
+.rx-prep{display:flex;align-items:center;gap:9px;margin-top:8px;padding:8px 10px;border-radius:9px;background:var(--sunken);border:1px dashed var(--b-strong);font-size:12.5px;color:var(--t2);line-height:1.4}
+.rx-prep .i{color:var(--t-faint)}
+.rx-prep.out{animation:unfade var(--d-base) var(--e-in) both}
+.rx-det .pagelink{animation:rxStep var(--d-slow) var(--e-out) both}
+/* notices (inside Folio) */
+.rx-nc{position:relative;width:392px;max-width:100%;background:var(--raised);border:1px solid var(--b-strong);border-radius:14px;box-shadow:var(--shadow);padding:12px 12px 12px 14px;animation:rxNcIn var(--d-slow) var(--e-out) both}
+.rx-nc.out{animation:rxNcOut var(--d-base) var(--e-in) both}
+.rx-nh{display:flex;align-items:flex-start;gap:11px}
+.rx-ni{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;flex:none;background:var(--svc);color:#fff}
+.rx-ni.ac{background:var(--ac-soft);color:var(--ac)}
+.rx-nt{flex:1;min-width:0}
+.rx-nt b{display:block;font-weight:600;color:var(--t-strong);font-size:13.5px;line-height:1.3}
+.rx-nt>span{display:block;font-size:12.5px;color:var(--t-muted);margin-top:1px;line-height:1.4}
+.rx-nh .chipx{flex:none;margin-top:1px}
+.rx-nh .iconbtn{width:26px;height:26px;margin:-3px -3px 0 0;flex:none}
+.rx-nx{display:flex;gap:8px;margin:10px 0 0 43px;font-size:12.5px;color:var(--t2);line-height:1.45}
+.rx-nx .i{color:var(--t-faint);margin-top:2px}
+.rx-nb{display:flex;gap:6px;margin:12px 0 0 43px;flex-wrap:wrap}
+.rx-nc.hold{position:absolute;top:14px;right:14px;z-index:5}
+/* desk + OS notification */
+.rx-desk{position:relative;height:560px;border-radius:12px;overflow:hidden;border:1px solid var(--b);box-shadow:var(--shadow);background:#1b2430}
+.rx-desk.sm{height:auto;min-height:100%}
+.rx-wall{position:absolute;inset:-60px;background:radial-gradient(900px 500px at 15% 10%,#3b5b57 0%,transparent 60%),radial-gradient(800px 520px at 85% 90%,#5a3f63 0%,transparent 60%),linear-gradient(135deg,#1d2b3a,#26303f 55%,#2f2a3c);filter:blur(2px)}
+.rx-tsk{position:absolute;left:0;right:0;bottom:0;height:40px;background:rgba(18,20,26,.7);backdrop-filter:blur(14px);display:flex;align-items:center;justify-content:center;gap:10px;border-top:1px solid rgba(255,255,255,.06)}
+.rx-tsk i{width:22px;height:22px;border-radius:7px;background:rgba(255,255,255,.18)}
+.rx-tsk i.on{background:rgba(255,255,255,.34)}
+.rx-fwin{position:absolute;left:3%;top:20px;width:71%;bottom:58px;display:flex;flex-direction:column;transition:opacity var(--d-slow),filter var(--d-slow),transform var(--d-slow) var(--e-out)}
+.rx-fwin.back{opacity:.8;filter:brightness(.78) saturate(.85)}
+.rx-fwin.flash{animation:rxFlash var(--d-slower) var(--e-out)}
+.rx-fwin .rx-box{flex:1;min-height:0;place-items:start end}
+.rx-os{position:absolute;right:18px;top:20px;width:292px;display:flex;gap:11px;padding:12px 12px 12px 12px;border-radius:14px;background:rgba(40,42,48,.92);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.1);box-shadow:0 14px 36px rgba(0,0,0,.45);color:#f1f1ee;text-align:left;cursor:pointer;font-family:var(--sans);animation:rxOsIn var(--d-slower) var(--e-out) both;transition:background-color var(--d-fast),transform var(--d-fast)}
+.rx-os:hover{background:rgba(52,54,61,.94)}
+.rx-os:active{transform:scale(.985)}
+.rx-os.out{animation:rxOsOut var(--d-base) var(--e-in) both}
+.rx-os .ap{width:34px;height:34px;border-radius:9px;background:#161a0c;color:#a9c06a;display:grid;place-items:center;flex:none}
+.rx-os .tx{flex:1;min-width:0;font-size:12.5px;line-height:1.4}
+.rx-os .tx .hd{display:flex;gap:6px;color:rgba(255,255,255,.6);font-size:11.5px}
+.rx-os .tx .hd span:last-of-type{margin-left:auto}
+.rx-os .tx p{margin:0}
+.rx-os .tx .t{font-weight:600;color:#fff;font-size:13px}
+.rx-os .tx .b{color:rgba(255,255,255,.78)}
+.rx-os .xx{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;color:rgba(255,255,255,.55);align-self:flex-start;transition:background-color var(--d-fast),color var(--d-fast)}
+.rx-os .xx:hover{background:rgba(255,255,255,.14);color:#fff}
+.rx-hand{position:absolute;right:30px;top:112px;font-size:12px;color:rgba(255,255,255,.75);display:flex;gap:6px;align-items:center;animation:rxStep var(--d-slower) var(--e-out) .5s both}
+/* end-of-event prompt */
+.rx-ask{position:absolute;right:0;top:38px;width:340px;z-index:20;background:var(--raised);border:1px solid var(--warn-b);border-radius:14px;box-shadow:var(--shadow);padding:12px 14px 12px;animation:rxNcIn var(--d-slow) var(--e-out) both;white-space:normal}
+.rx-ask.out{animation:rxNcOut var(--d-base) var(--e-in) both}
+.rx-ah{display:flex;gap:10px;align-items:flex-start}
+.rx-ah>.i{color:var(--warning);margin-top:1px}
+.rx-ah b{display:block;font-weight:600;color:var(--t-strong);font-size:13.5px}
+.rx-ah>div>span{display:block;font-size:12.5px;color:var(--t-muted);margin-top:2px;line-height:1.45}
+.rx-ab{display:flex;gap:6px;margin:12px 0 0 26px;flex-wrap:wrap}
+.rx-stat{display:flex;align-items:center;gap:9px;margin:14px auto 0;max-width:560px;padding:9px 12px;border-radius:10px;font-size:12.5px;background:var(--sunken);border:1px solid var(--b);color:var(--t2);animation:rxStep var(--d-slow) var(--e-out) both}
+.rx-stat .i{color:var(--ac)}
+.rx-stat.out{animation:unfade var(--d-base) var(--e-in) both}
+.rx-pgm{padding:24px 28px;min-height:392px;position:relative}
+.rx-pgm .sk{height:9px;border-radius:5px;background:var(--chip);margin:11px auto 0;max-width:560px}
+.rx-pgm h1{font-family:var(--tf);font-size:30px;line-height:1.15;font-weight:600;color:var(--t-strong);max-width:560px;margin:0 auto}
+.rx-pgm .meta{max-width:560px;margin:8px auto 0;font-size:12.5px;color:var(--t-faint);display:flex;gap:14px;flex-wrap:wrap}
+.rx-pgm .meta span{display:flex;gap:6px;align-items:center}
+.rx-fl{position:absolute;left:50%;top:44px;margin-left:-165px;width:330px;padding:6px 14px 14px;background:var(--raised);border:1px solid var(--b-strong);border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.55),0 0 0 1px rgba(0,0,0,.25);color:var(--t)}
+.rx-fl .grip{height:20px;display:flex;align-items:center;justify-content:center}
+.rx-fl .grip i{width:30px;height:4px;border-radius:99px;background:var(--b-strong)}
+.rx-fl .dh{display:flex;align-items:center;gap:8px;margin-top:-2px}
+.rx-fl .dh .rd{width:8px;height:8px;border-radius:50%;background:var(--danger);animation:rxBreathe 1.7s ease-in-out infinite;flex:none}
+.rx-fl.ask .dh .rd{background:var(--warning);animation:none}
+.rx-fl .dh .tt{font-size:12.5px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rx-fl .big{display:flex;align-items:center;gap:12px;margin-top:8px}
+.rx-fl .big .tm{font-family:var(--mono);font-size:28px;font-weight:500;color:var(--t-strong);letter-spacing:-.02em;line-height:1}
+.rx-fl.ask .big .tm{color:var(--warning);animation:rxBlink 1.4s steps(1) infinite}
+.rx-fl .rx-lv{margin-left:auto;height:22px}
+.rx-fl .rx-lv i{height:22px;width:4px}
+.rx-fl .rx-ask{position:relative;right:auto;top:auto;width:auto;margin-top:12px;box-shadow:none;background:var(--sunken)}
+.rx-fl .rx-ab{margin-left:0;margin-top:10px}
+.rx-fl .rx-stat{margin:12px 0 0;max-width:none}
+.rx-fl .open2{margin-top:10px;display:flex;align-items:center;justify-content:center;gap:7px;width:100%;height:28px;border:0;border-radius:8px;background:none;color:var(--ac-text);font-size:12.5px;transition:background-color var(--d-fast)}
+.rx-fl .open2:hover{background:var(--ac-soft)}
+.rx-fl.done .rd{background:var(--t-faint);animation:none}
+.rx-fl.done .big .tm{color:var(--t-muted)}
+/* prepared note */
+.rx-pgw{display:flex;flex-direction:column;min-height:440px}
+.rx-pg{flex:1;padding:18px 28px 28px;position:relative}
+.rx-pg .crumbs,.rx-pg h1,.rx-pg h2,.rx-pg .pgrow,.rx-ul,.rx-ph,.rx-ban{max-width:640px}
+.rx-pg h1{font-size:32px}
+.rx-pg h2{font-size:20px;margin-top:20px}
+.rx-ban{margin:0 auto 14px;display:flex;align-items:center;gap:10px;padding:9px 10px 9px 12px;border-radius:11px;background:var(--ac-faint);border:1px solid var(--ac-b);font-size:12.5px;color:var(--t2);animation:rxStep var(--d-slower) var(--e-out) both}
+.rx-ban>.i{color:var(--ac)}
+.rx-ban b{color:var(--t-strong);font-weight:600}
+.rx-ban span{flex:1;line-height:1.4}
+.rx-ban.out{animation:unfade var(--d-base) var(--e-in) both}
+.rx-lnk{display:inline-flex;align-items:center;gap:6px;border:0;background:none;padding:0;color:var(--ac-text);font-size:12.5px;border-bottom:1px solid var(--ac-b);line-height:1.3}
+.rx-lnk:hover{color:var(--t-strong)}
+.rx-ul{margin:8px auto 0;padding:0 0 0 20px;font-size:15px;line-height:1.6;color:var(--t)}
+.rx-ul li::marker{color:var(--t-faint)}
+.rx-ph{margin:8px auto 0;font-size:15px;color:var(--t-faint);display:flex;align-items:center;gap:10px;min-height:30px}
+.rx-ph::before{content:"";width:2px;height:18px;background:var(--ac);animation:rxBlink 1.1s steps(1) infinite}
+.rx-pgw.flash .rx-pg{animation:rxFlash var(--d-slower) var(--e-out)}
+.rx-empty{flex:1;display:grid;place-items:center;text-align:center;color:var(--t-faint);padding:30px}
+.rx-empty div{max-width:300px;font-size:13px;line-height:1.5}
+.rx-empty .i{display:block;margin:0 auto 10px;color:var(--b-strong)}
+.rx-empty b{display:block;color:var(--t2);font-weight:500;margin-bottom:2px}
+.rx-pg.in{animation:rxStep var(--d-slower) var(--e-out) both}
+/* settings */
+.rx-set{flex:1;min-height:0;display:grid;grid-template-columns:200px minmax(0,1fr)}
+.rx-set nav{padding:20px 10px;border-right:1px solid var(--b-subtle);background:var(--bg-chrome);display:flex;flex-direction:column;gap:2px}
+.rx-set nav h6{margin:0 10px 8px;font-size:11.5px;font-weight:500;letter-spacing:.05em;text-transform:uppercase;color:var(--t-faint)}
+.rx-set nav div{display:flex;align-items:center;gap:10px;height:32px;padding:0 10px;border-radius:8px;color:var(--t2);font-size:13px}
+.rx-set nav div.on{background:var(--ac-soft);color:var(--t-strong)}
+.rx-set nav div.on .i{color:var(--ac)}
+.rx-set .sc{overflow:hidden auto;scrollbar-width:thin;padding:26px 40px 36px}
+.rx-set .sc-in{max-width:760px;margin:0 auto}
+.rx-set .bc{font-size:12.5px;color:var(--t-faint);display:flex;gap:6px;align-items:center;margin-bottom:8px}
+.rx-set h1{font-family:var(--tf);font-size:30px;font-weight:600;color:var(--t-strong);margin:0}
+.rx-set .lead{font-size:14px;color:var(--t-muted);margin-top:4px;line-height:1.5}
+.rx-sg{margin-top:26px}
+.rx-sg>h3{font-family:var(--tf);font-size:19px;font-weight:600;color:var(--t-strong);margin:0 0 3px}
+.rx-sg>.d{font-size:13px;color:var(--t-faint);margin-bottom:12px;line-height:1.5}
+.rx-card{border:1px solid var(--b);border-radius:14px;background:var(--surface);overflow:hidden}
+.rx-row{display:flex;align-items:center;gap:14px;padding:13px 16px;border-top:1px solid var(--b-subtle)}
+.rx-row:first-child{border-top:0}
+.rx-row .l{flex:1;min-width:0}
+.rx-row .l b{display:block;font-weight:500;color:var(--t-strong);font-size:13.5px}
+.rx-row .l>span{font-size:12.5px;color:var(--t-faint);line-height:1.45;display:block;margin-top:1px}
+.rx-row.top{align-items:flex-start}
+.rx-row.top>.sw{margin-top:2px}
+.rx-selw{position:relative}
+.rx-sel{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border:1px solid var(--b);border-radius:9px;background:var(--sunken);color:var(--t);font-size:13px;min-width:150px;text-align:left;transition:border-color var(--d-fast),opacity var(--d-base)}
+.rx-sel span{flex:1}
+.rx-sel:hover{border-color:var(--b-strong)}
+.rx-sel .i{color:var(--t-faint)}
+.rx-sel[disabled]{opacity:.45;cursor:not-allowed}
+.rx-menu{right:0;top:38px;min-width:170px}
+.rx-menu .mi .tick{margin-left:auto;color:var(--ac);opacity:0}
+.rx-menu .mi.on .tick{opacity:1}
+.rx-sv{font-size:13px;color:var(--t2)}
+.rx-cals{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.rx-cal{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 11px 0 10px;border-radius:99px;border:1px solid var(--b);background:none;color:var(--t2);font-size:12.5px;transition:background-color var(--d-fast),border-color var(--d-fast),opacity var(--d-base)}
+.rx-cal i{width:8px;height:8px;border-radius:50%;background:var(--sc)}
+.rx-cal .i{display:none;color:var(--ac)}
+.rx-cal:hover{background:var(--hover)}
+.rx-cal.on{background:color-mix(in srgb,var(--sc) 18%,var(--raised));border-color:color-mix(in srgb,var(--sc) 55%,transparent);color:var(--t-strong)}
+.rx-cal.on .i{display:block}
+.rx-cal.on i{display:none}
+.rx-cal[aria-disabled=true]{opacity:.4;cursor:not-allowed}
+.rx-sum{font-size:12.5px;color:var(--t-muted);margin-top:8px;min-height:18px;transition:color var(--d-base)}
+.rx-sum.on{color:var(--warning)}
+.rx-warn{display:flex;gap:10px;margin-top:10px;padding:9px 11px;border-radius:10px;font-size:12.5px;line-height:1.45;background:var(--warn-soft);border:1px solid var(--warn-b);color:var(--t);transition:box-shadow var(--d-base)}
+.rx-warn>.i{color:var(--warning);margin-top:1px}
+.rx-warn.hot{box-shadow:0 0 0 3px color-mix(in srgb,var(--warning) 22%,transparent)}
+.rx-pill-later{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:99px;background:var(--warn-soft);border:1px solid var(--warn-b);color:var(--warning);font-size:11px;white-space:nowrap}
+html.rm .rx-mbar,html.rm .rx-nc,html.rm .rx-os,html.rm .rx-ask,html.rm .rx-st,html.rm .rx-stat,html.rm .rx-ban,html.rm .rx-tabin,html.rm .rx-notes,html.rm .rx-det.pop,html.rm .rx-det .pagelink,html.rm .rx-hand,html.rm .rx-pg.in{animation:fade var(--d-fast) linear both!important}
+html.rm .rx-mbar.out,html.rm .rx-nc.out,html.rm .rx-os.out,html.rm .rx-ask.out,html.rm .rx-stat.out,html.rm .rx-ban.out,html.rm .rx-det.pop.out,html.rm .rx-prep.out{animation:unfade var(--d-fast) linear both!important}
+html.rm .rx-win .tab .rd,html.rm .rx-mbar .rd,html.rm .rx-fl .dh .rd,html.rm .rx-lv i,html.rm .rx-mbar.ask .tm,html.rm .rx-fl.ask .big .tm,html.rm .rx-ph::before{animation:none!important}
+html.rm .rx-fwin.flash,html.rm .rx-pgw.flash .rx-pg{animation:none!important}
+.rx-h{display:flex;align-items:center;gap:10px;margin:40px 2px 6px;font-family:var(--tf);font-size:19px;font-weight:600;color:var(--t-strong)}
+.rx-h:first-of-type{margin-top:22px}
+.rx-h .n{min-width:34px;height:20px;border-radius:6px;background:var(--chip);display:grid;place-items:center;font-family:var(--sans);font-size:11px;font-weight:500;color:var(--t-muted);padding:0 6px}
+.rx-h .chipx{font-family:var(--sans);font-weight:500}
+.rx-d{margin:0 2px 12px;font-size:12.5px;color:var(--t-faint);max-width:860px}
+.rx-f .r1 .rx-notes{grid-column:1/-1}
+.rx-f .r1:has(.rx-notes) .rx-join{grid-column:1/-1}
 </style>
 </head>
 <body>
@@ -975,6 +1216,7 @@ body.solo .frame-wrap.only .win{max-width:none}
   <a href="#f-ser" data-f="f-ser"><span class="n">8</span>Series que se repiten</a>
   <a href="#f-prp" data-f="f-prp"><span class="n">9</span>Calendarios propios</a>
   <a href="#f-mul" data-f="f-mul"><span class="n">10</span>Eventos de varios días</a>
+  <a href="#f-reu" data-f="f-reu"><span class="n">11</span>Reuniones desde el calendario</a>
   <hr>
   <div class="opt"><span>Tema</span>
     <div class="seg nodrift" data-seg="rail-theme" style="padding:1px"><span class="thumb"></span>
@@ -1095,6 +1337,62 @@ body.solo .frame-wrap.only .win{max-width:none}
   <div class="win" id="w-mul"></div>
   <div class="fnote"><span><b>Del programa anterior:</b> nada: las tareas tenían un solo día de vencimiento (y fecha de inicio solo en el tablero, sin pintarse en ningún calendario).</span>
   <span><span class="tag-new">nuevo</span>Barras que ocupan la misma fila en todos sus días, con el borde cortado y una flecha donde continúan en la semana siguiente (o venían de la anterior). Un evento con hora que cruza la medianoche se dibuja igual y enseña la hora de inicio en su primer tramo y la de fin en el último. En la agenda aparece cada día como «Día 2 de 4».</span></div>
+</section>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-square" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+<symbol id="i-phone" viewBox="0 0 24 24"><path d="M13.832 16.568a1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 6.392 6.384"/></symbol>
+<symbol id="i-svc-teams" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 9h8M12 9v7"/></symbol>
+<symbol id="i-svc-zoom" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 9h8l-8 6h8"/></symbol>
+<symbol id="i-svc-meet" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 16V9l4 4 4-4v7"/></symbol>
+<symbol id="i-svc-webex" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 9 2 7 3-5 3 5 2-7"/></symbol>
+</defs></svg>
+<!-- =============== 11 =============== -->
+<section class="frame-wrap" id="f-reu">
+  <header class="cap"><span class="num">11</span><div><h2>Reuniones desde el calendario</h2><p>El calendario sabe cuándo hay una reunión; Folio la prepara, te avisa y la graba cuando tú lo decides. Vale con cualquier calendario (ICS hoy; las cuentas de Google y Microsoft, más adelante) y siempre pregunta antes de grabar.</p></div></header>
+  <div class="demo-r"><span class="faint small" style="margin-right:2px">Servicio de la videollamada</span><div class="seg nodrift" id="rx-svc" role="group" aria-label="Servicio de la videollamada"><span class="thumb"></span><button data-svc="teams" class="on">Teams</button><button data-svc="zoom">Zoom</button><button data-svc="meet">Meet</button><button data-svc="webex">Webex</button></div><span class="faint small">Cambia el color del botón y los textos de todos los marcos de esta sección.</span></div>
+
+  <h3 class="rx-h"><span class="n">11.1</span>Unirse y grabar</h3>
+  <p class="rx-d">En la ficha del evento, junto a «Unirse a Teams» (ya existe: lleva el color del servicio y su glifo). Si el evento no tiene enlace, solo ofrece «Grabar reunión».</p>
+  <div class="demo-r"><button class="btn sm" id="rx-r1">Restablecer</button><span class="faint small">Pulsa «Unirse y grabar» y «Grabar reunión». Solo puede haber una grabación a la vez.</span></div>
+  <div class="win rx-win" id="w-rx1"></div>
+  <div class="fnote"><span><span class="tag-new">nuevo</span>Un solo gesto abre el enlace, crea la nota de la reunión (título del evento, página en «Reuniones») y empieza a grabar; la píldora aparece en la franja de pestañas. Si ya hay notas, el botón pasa a «Abrir notas de la reunión».</span></div>
+
+  <h3 class="rx-h"><span class="n">11.2</span>Aviso al empezar</h3>
+  <p class="rx-d">Al llegar la hora del evento (o unos minutos antes, según Ajustes) sale una tarjeta dentro de Folio y, a la vez, el aviso del sistema.</p>
+  <div class="demo-r"><span class="faint small" style="margin-right:2px">Avisar</span><div class="seg nodrift" id="rx-lead" role="group" aria-label="Cuándo avisar"><span class="thumb"></span><button data-lead="0" class="on">Al empezar</button><button data-lead="1">1 min antes</button><button data-lead="5">5 min antes</button><button data-lead="10">10 min antes</button></div><button class="btn sm" id="rx-r2">Repetir el aviso</button></div>
+  <div class="hint"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" width="14" height="14"><use href="#i-info"/></svg><span>Pulsa el aviso del sistema, a la derecha: Folio pasa al frente con la tarjeta. Después prueba sus tres botones.</span></div>
+  <div class="rx-desk" id="w-rx2"></div>
+  <div class="fnote"><span><span class="tag-new">nuevo</span>El aviso del sistema solo lleva el texto: al pulsarlo, Folio sube al frente con la tarjeta de dentro. Los botones de acción en los avisos del sistema no funcionan igual en Windows, macOS y Linux, así que las acciones viven en la tarjeta, que es idéntica en los tres.</span></div>
+
+  <h3 class="rx-h"><span class="n">11.3</span>Al llegar la hora de fin</h3>
+  <p class="rx-d">Con una grabación en curso, cuando pasa la hora de fin del evento Folio pregunta, en la píldora y en la ventana flotante a la vez. Nunca detiene la grabación por su cuenta.</p>
+  <div class="demo-r"><button class="btn sm" id="rx-r3">Volver a preguntar</button><span class="faint small">Las dos preguntas son la misma: contestar en una responde en la otra.</span></div>
+  <div class="rx-two" style="border:1px solid var(--b);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);background:var(--bg-content)">
+    <div class="rx-col"><h4>En la franja de pestañas <span>píldora de la reunión</span></h4><div class="rx-win" id="w-rx3a"></div></div>
+    <div class="rx-col"><h4>En la ventana flotante <span>fuera de Folio</span></h4><div class="rx-desk" id="w-rx3b" style="border:0;border-radius:0;box-shadow:none;height:auto;min-height:480px"></div></div>
+  </div>
+  <div class="fnote"><span><span class="tag-new">nuevo</span>«Seguir 15 min» vuelve a preguntar pasado ese tiempo; «Seguir» no vuelve a preguntar en esta reunión. Una grabación solo se detiene cuando tú lo pides.</span></div>
+
+  <h3 class="rx-h"><span class="n">11.4</span>Llamada detectada <span class="chipx warn">Más adelante</span></h3>
+  <p class="rx-d">La detección de llamadas todavía no existe: esto es lo que se verá cuando exista. Si hay un evento en curso, la reunión toma su nombre.</p>
+  <div class="demo-r"><div class="seg nodrift" id="rx-call" role="group" aria-label="Con o sin evento"><span class="thumb"></span><button data-call="ev" class="on">Con evento en curso</button><button data-call="no">Sin evento</button></div><button class="btn sm" id="rx-r4">Repetir el aviso</button></div>
+  <div class="win rx-win" id="w-rx4"></div>
+  <div class="fnote"><span><span class="tag-new">nuevo</span>Folio pregunta, no graba por su cuenta. «Ahora no» no vuelve a preguntar por esa llamada.</span></div>
+
+  <h3 class="rx-h"><span class="n">11.5</span>Nota preparada antes</h3>
+  <p class="rx-d">Unos minutos antes de un evento con enlace, Folio deja lista la nota de la reunión con lo que ya sabe del evento.</p>
+  <div class="demo-r"><button class="btn sm pri" id="rx-p5">Simular: faltan 5 min</button><button class="btn sm" id="rx-r5">Restablecer</button><span class="faint small">Mira cómo cambia el botón de la ficha y aparece la nota.</span></div>
+  <div class="rx-two" style="border:1px solid var(--b);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);background:var(--bg-content)">
+    <div class="rx-col"><h4>Ficha del evento <span>15:50</span></h4><div class="rx-box" id="w-rx5a"></div></div>
+    <div class="rx-col"><div class="rx-win" id="w-rx5b"></div></div>
+  </div>
+  <div class="fnote"><span><span class="tag-new">nuevo</span>La nota lleva el título, una línea con fecha, hora, lugar o servicio y el enlace para unirse, la descripción del evento como «Orden del día» y un hueco vacío para «Notas». Se puede editar o borrar como cualquier página.</span></div>
+
+  <h3 class="rx-h"><span class="n">11.6</span>Ajustes › Reuniones › Desde el calendario</h3>
+  <p class="rx-d">Folio nunca graba sin preguntar, salvo que actives «Grabar sin preguntar» y elijas en qué calendarios.</p>
+  <div class="demo-r"><button class="btn sm" id="rx-r6">Restablecer</button></div>
+  <div class="win rx-win" id="w-rx6"></div>
+  <div class="fnote"><span><span class="tag-new">nuevo</span>«Grabar sin preguntar» está apagado por defecto y avisa de la obligación de pedir permiso a los demás. Aunque lo actives, solo vale para los calendarios que marques.</span></div>
 </section>
 </main>
 
@@ -2922,6 +3220,7 @@ function shell(win,{h,active='Calendario',full=true,opt={}}){
   CALS.push(api);return api;
 }
 
+F.sidebar=sidebar;F.status=status;
 /* ---------- frames ---------- */
 const frames={};
 frames.mes=()=>shell($('#w-mes'),{h:840,opt:{view:'month'}});
@@ -3008,6 +3307,342 @@ function spy(){
 spy();
 F.cals=CALS;
 if(q.get('js')){setTimeout(()=>{try{(0,eval)(q.get('js'))}catch(e){console.error(e)}},600)}
+})();
+
+/* ================= 11 · reuniones desde el calendario ================= */
+(function(){
+'use strict';
+const F=window.FOLIO,{$,$$,ic,esc,S,toast}=F;
+const root=$('#f-reu');if(!root)return;
+const SV={
+  teams:{n:'Microsoft Teams',s:'Teams',btn:'Unirse a Teams',c:'#5B5FC7'},
+  zoom:{n:'Zoom',s:'Zoom',btn:'Unirse a Zoom',c:'#0B5CFF'},
+  meet:{n:'Google Meet',s:'Meet',btn:'Unirse a Meet',c:'#188038'},
+  webex:{n:'Webex',s:'Webex',btn:'Unirse a Webex',c:'#0A6E8F'}
+};
+let svc='teams';
+const EV={t:'Revisión con cliente',when:'jueves 10 de diciembre · 16:00 – 17:00',short:'jue 10 dic · 16:00 – 17:00',desc:['Estado del proyecto y próximos hitos','Revisión de la propuesta de presupuesto','Dudas del cliente y siguientes pasos']};
+const RM=()=>S.rm;
+const svt=k=>{const v=SV[svc];return k==='reun'?'Reunión de '+v.n:v[k]};
+const sv=k=>`<span data-sv="${k}">${esc(svt(k))}</span>`;
+const glyph=()=>`<svg class="i" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use data-svg href="#i-svc-${svc}"/></svg>`;
+const rmv=(el,cb,ms)=>{if(!el||!el.isConnected||el.classList.contains('out'))return;el.classList.remove('in');el.classList.add('out');setTimeout(()=>{el.remove();cb&&cb()},RM()?90:(ms||200))};
+const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60,p=n=>String(n).padStart(2,'0');return h?`${h}:${p(m)}:${p(x)}`:`${p(m)}:${p(x)}`};
+const wait=ms=>new Promise(r=>setTimeout(r,RM()?0:ms));
+
+/* shared timer: every [data-tm] counts up one second at a time unless it is paused */
+setInterval(()=>{$$('[data-tm]',root).forEach(e=>{if(e.dataset.pause)return;const s=+e.dataset.s+1;e.dataset.s=s;e.textContent=fmt(s)})},1000);
+
+function applySvc(){
+  root.style.setProperty('--svc',SV[svc].c);
+  $$('[data-sv]',root).forEach(e=>{e.textContent=svt(e.dataset.sv)});
+  $$('use[data-svg]',root).forEach(u=>u.setAttribute('href','#i-svc-'+svc));
+}
+const seg=el=>F.thumbs(el);
+
+/* ---------- window pieces ---------- */
+const tabs=(list=[['calendar','Calendario']])=>`<div class="tabs">${list.map((t,i)=>`<div class="tab ${i===0?'on':''}" ${i===0?'data-tab0':''}>${ic(t[0],14)}<span>${t[1]}</span></div>`).join('')}<span data-tabslot style="display:contents"></span><span class="rx-plus" aria-hidden="true">${ic('plus',14)}</span><span class="rx-slot"></span><span class="sp"></span></div>`;
+const BLK=[[['--c-azul',8,22],['--c-lima',55,16]],[['--c-violeta',18,24]],[['--c-ambar',30,14],['--c-azul',62,18]],[['--c-azul',34,20],['--c-teal',70,12]],[['--c-coral',12,18],['--c-lima',48,22]]];
+const bg=()=>`<div class="rx-bg" aria-hidden="true"><div class="hd">${['lun 7','mar 8','mié 9','jue 10','vie 11'].map((d,i)=>`<b class="${i===3?'t':''}">${d}</b>`).join('')}</div><div class="gr">${BLK.map(c=>`<i>${c.map(b=>`<span class="e2" style="--c:var(${b[0]});top:${b[1]}%;height:${b[2]}%"></span>`).join('')}</i>`).join('')}</div></div>`;
+const pill=(title,s=3,cls='')=>`<div class="rx-mbar ${cls}" data-pill><span class="rd"></span><span class="pt">${esc(title)}</span><span class="sep">·</span><span class="tm" data-tm data-s="${s}">${fmt(s)}</span><span class="rx-lv" aria-hidden="true"><i></i><i></i><i></i><i></i></span><button class="ib" data-a="stop" aria-label="Detener la grabación" title="Detener">${ic('square',12)}</button></div>`;
+
+function startPill(win,title,s=3){
+  if($('[data-pill]',win))return;
+  $('.rx-slot',win).insertAdjacentHTML('beforeend',pill(title,s));
+  const t0=$('[data-tab0]',win);t0&&t0.classList.remove('on');
+  if(!$('[data-tabrec]',win))$('[data-tabslot]',win).insertAdjacentHTML('beforeend',`<div class="tab on rx-tabin" data-tabrec>${ic('video',14)}<span>${esc(title)}</span><span class="rd"></span></div>`);
+  else{const t=$('[data-tabrec]',win);t.classList.add('on');t.querySelector('span').textContent=title;const r=$('.rd',t);r&&r.classList.remove('off')}
+}
+function stopPill(win,keepTab=true){
+  const p=$('[data-pill]',win);p&&rmv(p);
+  const t=$('[data-tabrec]',win);if(t){const r=$('.rd',t);if(r)r.classList.add('off')}
+}
+function resetTabs(win){
+  $$('[data-pill]',win).forEach(p=>p.remove());
+  $$('[data-tabrec]',win).forEach(t=>t.remove());
+  const t0=$('[data-tab0]',win);t0&&t0.classList.add('on');
+}
+
+/* ---------- the event card (the real detail card, plus the new buttons) ---------- */
+function card(o){
+  const link=o.link!==false;
+  return`<div class="pop det rx-det in" data-card>
+<div class="det-h" style="--sc:${o.col||'var(--c-azul)'}"><span class="sq2"></span><span class="sname">${o.cal||'Trabajo'}</span>${link?`<span class="chipx line">${ic('video',11)}Con enlace</span>`:''}<span class="sp"></span><button class="iconbtn" data-a="close" aria-label="Cerrar">${ic('x',15)}</button></div>
+<div class="det-b"><h3>${esc(o.t)}</h3>
+<div class="dr">${ic('calendar',15)}<span>${o.when}</span></div>
+${link?`<div class="dr">${ic('video',15)}<span data-sv="reun">${esc(svt('reun'))}</span></div>`:`<div class="dr">${ic('map-pin',15)}<span>Sala Goya, planta 2</span></div>`}
+<div class="rx-extra">${o.extra||''}</div></div>
+<div class="det-f rx-f">${link?`<div class="r1"><button class="btn rx-join" data-a="join">${glyph()}<span data-sv="btn">${esc(svt('btn'))}</span></button><span data-recslot style="display:contents">${o.rec||`<button class="btn rx-rec" data-a="jrec"><span class="rx-dot"></span>Unirse y grabar</button>`}</span></div>`:`<div class="r1 one"><span data-recslot style="display:contents">${o.rec||`<button class="btn pri rx-rec" data-a="rec"><span class="rx-dot" style="background:var(--on-ac)"></span>Grabar reunión</button>`}</span></div>`}
+<div class="r2"><button class="btn sm" data-a="edit">${ic('pencil',14)}Editar</button><span class="sp"></span><button class="btn sm dng-o" data-a="del">${ic('trash-2',14)}Eliminar</button></div></div></div>`;
+}
+const notesBtn=()=>`<button class="btn rx-notes" data-a="notes">${ic('file-text',15)}Abrir notas de la reunión</button>`;
+const pageLink=t=>`<button class="pagelink" data-a="notes">${ic('file-text',14)}<span>Reuniones › ${esc(t)}</span>${ic('chevron-right',13)}</button>`;
+
+/* common card buttons that do the same in every frame */
+function common(e,w,b,cardEl){
+  const a=b.dataset.a;
+  if(a==='join'){toast(`Se abre ${esc(svt('s'))} en el navegador…`,'external-link');return true}
+  if(a==='edit'){toast('Abriendo la ficha del evento…','pencil');return true}
+  if(a==='del'){
+    if(!b.classList.contains('arm')){b.classList.add('arm');b.innerHTML=ic('trash-2',14)+'¿Eliminar?';setTimeout(()=>{if(b.isConnected){b.classList.remove('arm');b.innerHTML=ic('trash-2',14)+'Eliminar'}},2600);return true}
+    const par=cardEl.parentNode,snap=cardEl.outerHTML.replace(' out','').replace(/<button class="btn sm dng-o arm"/,'<button class="btn sm dng-o"');
+    toast('Evento eliminado','trash-2',{label:'Deshacer',fn:()=>{par.innerHTML=snap;const c=par.firstElementChild;c&&c.classList.add('in');const bb=$('[data-a="del"]',par);if(bb){bb.classList.remove('arm');bb.innerHTML=ic('trash-2',14)+'Eliminar'}}});rmv(cardEl);return true
+  }
+  return false;
+}
+
+/* =========================================================
+   11.1  Unirse y grabar
+   ========================================================= */
+function frame1(){
+  const w=$('#w-rx1');
+  const ex1=card({t:EV.t,when:EV.when});
+  const ex2=card({t:'Planificación del trimestre',when:'jueves 10 de diciembre · 11:00 – 12:30',link:false,col:'var(--c-lima)',cal:'Equipo'});
+  w.innerHTML=`${tabs()}<div class="rx-two"><div class="rx-col" data-k="online"><h4>Evento con enlace <span>botón del servicio + «Unirse y grabar»</span></h4><div class="rx-box">${bg()}<div class="rx-slotc">${ex1}</div></div></div><div class="rx-col" data-k="room"><h4>Evento sin enlace <span>solo «Grabar reunión»</span></h4><div class="rx-box">${bg()}<div class="rx-slotc">${ex2}</div></div></div></div>`;
+  let busy=false;
+  const recording=()=>!!$('[data-pill]',w);
+  const lock=on=>$$('[data-a="jrec"],[data-a="rec"]',w).forEach(b=>{b.classList.toggle('off',on);b.title=on?'Ya hay una grabación en curso':''});
+  async function go(col,kind){
+    const cd=$('[data-card]',col);if(!cd||busy||recording())return;busy=true;lock(true);
+    const ex=$('.rx-extra',cd);
+    const title=kind==='online'?EV.t:'Planificación del trimestre';
+    const steps=(kind==='online'?[['external-link',`Se abre ${esc(svt('s'))} en el navegador`]]:[]).concat([['file-text',`Nota creada en Reuniones › ${esc(title)}`],['mic','Grabando micrófono y audio del sistema']]);
+    ex.innerHTML='';
+    for(const [i,t] of steps){
+      ex.insertAdjacentHTML('beforeend',`<div class="rx-st">${ic(i,14)}<span style="flex:1">${t}</span><span class="ck">${ic('check',10)}</span></div>`);
+      const row=ex.lastElementChild;await wait(380);if(!cd.isConnected)return;row.classList.add('ok');await wait(220);if(!cd.isConnected)return;
+    }
+    startPill(w,title);
+    $('[data-recslot]',cd).innerHTML=notesBtn();
+    toast(`Grabando «${esc(title)}»`,'mic');
+    busy=false;lock(true);
+  }
+  w.addEventListener('click',e=>{
+    const b=e.target.closest('[data-a]');if(!b)return;
+    const cd=b.closest('[data-card]'),col=b.closest('.rx-col'),a=b.dataset.a;
+    if(a==='stop'){stopPill(w);lock(false);toast('Grabación guardada en la nota de la reunión','circle-check');
+      $$('[data-card]',w).forEach(c=>{const ex=$('.rx-extra',c);if(ex&&!ex.querySelector('.pagelink')&&ex.children.length)ex.insertAdjacentHTML('beforeend',pageLink(c.querySelector('h3').textContent))});return}
+    if(a==='jrec'){go(col,'online');return}
+    if(a==='rec'){go(col,'room');return}
+    if(a==='notes'){toast('Abriendo las notas de la reunión…','file-text');return}
+    if(a==='close'){rmv(cd,()=>{const sc=$('.rx-slotc',col);sc.innerHTML=`<button class="btn rx-reopen a-enterV" data-a="reopen">${ic('calendar',14)}Volver a abrir el evento</button>`});return}
+    if(a==='reopen'){const k=col.dataset.k;const sc=$('.rx-slotc',col);sc.innerHTML=k==='online'?card({t:EV.t,when:EV.when}):card({t:'Planificación del trimestre',when:'jueves 10 de diciembre · 11:00 – 12:30',link:false,col:'var(--c-lima)',cal:'Equipo'});if(recording())lock(true);return}
+    common(e,w,b,cd);
+  });
+  $('#rx-r1').onclick=()=>{busy=false;resetTabs(w);frame1()};
+}
+
+/* =========================================================
+   11.2  Aviso al empezar
+   ========================================================= */
+let LEAD=0;
+const leadTxt=()=>LEAD?`Empieza en ${LEAD} min`:'Empieza ahora';
+const notice=o=>`<div class="rx-nc in" data-nc role="alertdialog" aria-label="${esc(o.aria)}"><div class="rx-nh"><span class="rx-ni ${o.cls||''}">${ic(o.icon,16)}</span><div class="rx-nt"><b>${o.title}</b><span>${o.sub}</span></div>${o.tag?`<span class="chipx warn">${o.tag}</span>`:''}<button class="iconbtn" data-a="ncx" aria-label="Descartar el aviso">${ic('x',15)}</button></div>${o.extra||''}<div class="rx-nb">${o.btns}</div></div>`;
+function frame2(){
+  const w=$('#w-rx2');
+  w.innerHTML=`<div class="rx-wall"></div><div class="win rx-fwin rx-win back" data-fwin>${tabs()}<div class="rx-box">${bg()}<div class="rx-nslot"></div></div></div><div data-osslot></div><div class="rx-tsk"><i></i><i class="on"></i><i></i><i></i></div>`;
+  const fw=$('[data-fwin]',w);
+  const osHTML=()=>`<div class="rx-os" role="button" tabindex="0" data-a="os" aria-label="Aviso del sistema: ${esc(EV.t)}. Pulsa para abrir Folio"><span class="ap">${ic('leaf',18)}</span><div class="tx"><div class="hd"><span>Folio</span><span>ahora</span></div><p class="t">${esc(EV.t)}</p><p class="b" data-os-b>${leadTxt()} · <span data-sv="n">${esc(svt('n'))}</span></p></div><span class="xx" data-a="osx" role="button" aria-label="Cerrar el aviso del sistema">${ic('x',12)}</span></div><div class="rx-hand" data-hand>${ic('arrow-right',13)}Pulsa el aviso</div>`;
+  const ncHTML=()=>notice({aria:'Aviso de evento',icon:'video',title:esc(EV.t),sub:`${leadTxt()} · <span data-sv="n">${esc(svt('n'))}</span>`,btns:`<button class="btn sm rx-join" data-a="n-join">${glyph()}Unirse</button><button class="btn sm" data-a="n-rec"><span class="rx-dot"></span>Unirse y grabar</button><button class="btn sm ghost" data-a="n-no">Descartar</button>`});
+  function showOS(){
+    $('[data-osslot]',w).innerHTML=osHTML();
+    fw.classList.add('back');
+  }
+  function raise(){
+    const os=$('.rx-os',w);const h=$('[data-hand]',w);h&&h.remove();
+    os&&rmv(os);
+    fw.classList.remove('back');fw.classList.remove('flash');void fw.offsetWidth;fw.classList.add('flash');
+    if(!$('[data-nc]',w)){setTimeout(()=>{if(!$('[data-nc]',w))$('.rx-nslot',w).innerHTML=ncHTML().replace('rx-nc in','rx-nc in hold')},RM()?0:160)}
+  }
+  w.addEventListener('click',e=>{
+    const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;
+    if(a==='osx'){e.stopPropagation();const os=$('.rx-os',w);rmv(os);const h=$('[data-hand]',w);h&&h.remove();toast('Aviso del sistema cerrado. El evento sigue en el calendario.','bell');return}
+    if(a==='os'){raise();return}
+    const nc=$('[data-nc]',w);
+    if(a==='n-join'){rmv(nc);toast(`Se abre ${esc(svt('s'))} en el navegador…`,'external-link');return}
+    if(a==='n-rec'){rmv(nc);toast(`Se abre ${esc(svt('s'))} y empieza la grabación de «${esc(EV.t)}»`,'mic');setTimeout(()=>startPill(fw,EV.t),RM()?0:200);return}
+    if(a==='n-no'||a==='ncx'){rmv(nc);toast('Aviso descartado. No se graba nada.','bell');return}
+    if(a==='stop'){stopPill(fw);toast('Grabación guardada en la nota de la reunión','circle-check')}
+  });
+  w.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.rx-os')){e.preventDefault();raise()}});
+  showOS();
+  w._replay=()=>{resetTabs(fw);$('.rx-nslot',w).innerHTML='';const os=$('.rx-os',w);os&&os.remove();showOS()};
+}
+
+/* =========================================================
+   11.3  Al llegar la hora de fin
+   ========================================================= */
+function frame3(){
+  const a=$('#w-rx3a'),b=$('#w-rx3b');
+  const askHTML=()=>`<div class="rx-ask" data-ask role="alertdialog" aria-label="La reunión acababa a las 17:00"><div class="rx-ah">${ic('clock',16)}<div><b>La reunión acababa a las 17:00</b><span>Sigues grabando desde las 16:00 (<span class="mono" style="color:inherit" data-tm data-s="3612">${fmt(3612)}</span>). Folio no la detiene por su cuenta.</span></div></div><div class="rx-ab"><button class="btn sm dng-o" data-a="end-stop">${ic('square',11)}Detener</button><button class="btn sm" data-a="end-15">Seguir 15 min</button><button class="btn sm" data-a="end-keep">Seguir</button></div></div>`;
+  a.innerHTML=`${tabs([['video',esc(EV.t)]])}<div class="rx-pgm"><div class="meta" style="margin:0 auto 10px"><span>${ic('calendar',13)}${EV.short}</span><span>${ic('video',13)}<span data-sv="n">${esc(svt('n'))}</span></span></div><h1>${esc(EV.t)}</h1><div class="meta"><span>${ic('mic',13)}Grabando desde las 16:00</span></div><div data-stat></div><div class="sk" style="width:92%"></div><div class="sk" style="width:78%"></div><div class="sk" style="width:86%"></div><div class="sk" style="width:60%"></div></div>`;
+  const slot=$('.rx-slot',a);
+  slot.insertAdjacentHTML('beforeend',pill(EV.t,3612,'ask').replace('<span class="sep">·</span>','<span class="sep">·</span>'));
+  slot.insertAdjacentHTML('beforeend',askHTML());
+  $('[data-tab0]',a).insertAdjacentHTML('beforeend','<span class="rd"></span>');
+  b.innerHTML=`<div class="rx-wall"></div><div class="rx-fl ask" data-fl><div class="grip"><i></i></div><div class="dh"><span class="rd"></span><span class="tt">${esc(EV.t)}</span></div><div class="big"><span class="tm" data-tm data-s="3612">${fmt(3612)}</span><span class="rx-lv" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>${askHTML()}<div data-stat></div><button class="open2" data-a="open">${ic('file-text',14)}Abrir la nota de la reunión</button></div><div class="rx-tsk"><i></i><i class="on"></i><i></i><i></i></div>`;
+  const fl=$('[data-fl]',b),rec=$('[data-tab0] .rd',a);
+  const stat=(icon,txt)=>{[a,b].forEach(r=>{const s=$('[data-stat]',r);s.innerHTML=`<div class="rx-stat">${ic(icon,14)}<span>${txt}</span></div>`})};
+  const closeAsk=()=>{$$('[data-ask]',root).forEach(k=>{if(k.closest('#w-rx3a')||k.closest('#w-rx3b'))rmv(k)});[a,b].forEach(r=>{const p=$('[data-pill]',r);p&&p.classList.remove('ask')});fl.classList.remove('ask')};
+  function onClick(e){
+    const bt=e.target.closest('[data-a]');if(!bt)return;const k=bt.dataset.a;
+    if(k==='end-stop'){
+      closeAsk();const p=$('[data-pill]',a);p&&rmv(p);rec&&rec.classList.add('off');
+      $$('[data-tm]',b).forEach(t=>t.dataset.pause=1);fl.classList.add('done');
+      stat('circle-check','Grabación detenida a las 17:00. Se está preparando la transcripción.');toast('Grabación detenida y guardada en la nota de la reunión','circle-check');return}
+    if(k==='end-15'){closeAsk();stat('clock','Folio volverá a preguntar a las 17:15.');toast('Seguirás grabando. Se te preguntará de nuevo a las 17:15.','clock');return}
+    if(k==='end-keep'){closeAsk();stat('mic','Sigue grabando. No se vuelve a preguntar en esta reunión.');toast('Seguirás grabando hasta que la detengas tú','mic');return}
+    if(k==='stop'){e.stopPropagation();
+      closeAsk();const p=$('[data-pill]',a);p&&rmv(p);rec&&rec.classList.add('off');$$('[data-tm]',b).forEach(t=>t.dataset.pause=1);fl.classList.add('done');stat('circle-check','Grabación detenida. Se está preparando la transcripción.');toast('Grabación detenida y guardada en la nota de la reunión','circle-check');return}
+    if(k==='open'){toast('Abriendo la nota de la reunión…','file-text')}
+  }
+  a.onclick=onClick;b.onclick=onClick;
+  $('#rx-r3').onclick=()=>frame3();
+}
+
+/* =========================================================
+   11.4  Llamada detectada (más adelante)
+   ========================================================= */
+let CALL='ev';
+function frame4(){
+  const w=$('#w-rx4');
+  w.innerHTML=`${tabs()}<div class="rx-box" style="min-height:360px;place-items:start end">${bg()}<div class="rx-nslot"></div></div>`;
+  const nm=CALL==='ev'?EV.t:`Llamada de ${svt('s')}`;
+  const ncHTML=()=>notice({aria:'Llamada detectada',icon:'phone',title:`Folio detecta una llamada en <span data-sv="s">${esc(svt('s'))}</span>`,sub:CALL==='ev'?`Durante «${esc(EV.t)}»`:'No hay ningún evento en curso en el calendario',tag:'Más adelante',extra:`<div class="rx-nx">${ic(CALL==='ev'?'calendar':'info',13)}<span>${CALL==='ev'?`La reunión tomará el nombre del evento: «${esc(EV.t)}».`:`La reunión se llamará «Llamada de ${esc(svt('s'))}».`}</span></div>`,btns:`<button class="btn sm pri" data-a="c-rec"><span class="rx-dot" style="background:var(--on-ac)"></span>Grabar</button><button class="btn sm" data-a="c-no">Ahora no</button>`}).replace('rx-nc in','rx-nc in hold');
+  const show=()=>{$('.rx-nslot',w).innerHTML=ncHTML();$('.rx-nc',w).style.position='absolute'};
+  show();
+  w.onclick=e=>{
+    const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,nc=$('[data-nc]',w);
+    if(a==='c-rec'){const t=CALL==='ev'?EV.t:`Llamada de ${svt('s')}`;rmv(nc);toast(`Grabando «${esc(t)}»`,'mic');setTimeout(()=>startPill(w,t),RM()?0:200)}
+    else if(a==='c-no'||a==='ncx'){rmv(nc);toast('Vale. No se vuelve a preguntar por esta llamada.','bell')}
+    else if(a==='stop'){stopPill(w);toast('Grabación guardada en la nota de la reunión','circle-check')}
+  };
+  w._show=()=>{resetTabs(w);show()};
+}
+
+/* =========================================================
+   11.5  Nota preparada antes
+   ========================================================= */
+function frame5(){
+  const A=$('#w-rx5a'),B=$('#w-rx5b');
+  let prepared=false;
+  A.innerHTML=`${bg()}<div class="rx-slotc">${card({t:EV.t,when:EV.when,extra:`<div class="rx-prep" data-prep>${ic('clock',15)}<span>Folio prepara la nota 5 min antes (15:55). Ahora aún no existe.</span></div>`})}</div>`;
+  B.innerHTML=`${tabs()}<div class="rx-pgw" data-pgw><div class="rx-empty" data-empty><div>${ic('file-text',34)}<b>Aún no hay nota de esta reunión</b>Faltan 10 minutos para que Folio la prepare.</div></div></div>`;
+  const pgw=$('[data-pgw]',B);
+  const pageHTML=()=>`<div class="pg rx-pg in" data-pg><div class="rx-ban" data-ban>${ic('calendar',16)}<span><b>Preparada desde el calendario</b> · Folio la creó a las 15:55 con los datos del evento. Edítala como quieras.</span><button class="btn sm ghost" data-a="ban-ok">Entendido</button></div>
+<div class="crumbs"><b>Reuniones</b>${ic('chevron-right',12)}<span>${esc(EV.t)}</span></div><h1>${esc(EV.t)}</h1>
+<div class="pgrow"><span>${ic('calendar',14)}${EV.short}</span><span>${ic('video',14)}<span data-sv="n">${esc(svt('n'))}</span></span><button class="rx-lnk" data-a="plink">${ic('external-link',13)}Unirse</button><span>${ic('folder',14)}Trabajo</span></div>
+<h2>Orden del día</h2><ul class="rx-ul">${EV.desc.map(d=>`<li>${esc(d)}</li>`).join('')}</ul>
+<h2>Notas</h2><div class="rx-ph">Escribe aquí tus notas o pulsa «Grabar» cuando empiece.</div>
+<div style="margin-top:14px"><button class="btn sm" data-a="p-rec"><span class="rx-dot"></span>Grabar reunión</button></div></div>`;
+  function prepare(){
+    if(prepared)return;prepared=true;
+    const pr=$('[data-prep]',A);pr&&rmv(pr,()=>{$('.rx-extra',A).insertAdjacentHTML('beforeend',`<button class="btn rx-notes block" data-a="notes" style="margin-top:2px">${ic('file-text',15)}Abrir notas de la reunión</button>`)},180);
+    const em=$('[data-empty]',B);em&&em.remove();
+    pgw.insertAdjacentHTML('beforeend',pageHTML());
+    $('[data-tabslot]',B).insertAdjacentHTML('beforeend',`<div class="tab on rx-tabin" data-tabrec>${ic('file-text',14)}<span>${esc(EV.t)}</span></div>`);
+    $('[data-tab0]',B).classList.remove('on');
+    toast('Nota preparada: «'+esc(EV.t)+'»','file-text');
+    const lab=$('#w-rx5a').closest('.rx-col').querySelector('h4 span');lab&&(lab.textContent='15:55');
+  }
+  $('#rx-p5').onclick=prepare;
+  A.addEventListener('click',e=>{
+    const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,cd=b.closest('[data-card]');
+    if(a==='notes'){toast('Abriendo las notas de la reunión…','file-text');pgw.classList.remove('flash');void pgw.offsetWidth;pgw.classList.add('flash');return}
+    if(a==='jrec'){prepare();setTimeout(()=>{startPill(B,EV.t);toast(`Se abre ${esc(svt('s'))} y empieza la grabación en la nota preparada`,'mic')},RM()?0:300);return}
+    if(a==='close'){toast('La ficha se cierra; la nota sigue en Reuniones.','x');return}
+    common(e,A,b,cd);
+  });
+  B.addEventListener('click',e=>{
+    const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;
+    if(a==='ban-ok'){rmv($('[data-ban]',B));return}
+    if(a==='plink'){toast(`Se abre ${esc(svt('s'))} en el navegador…`,'external-link');return}
+    if(a==='p-rec'){if($('[data-pill]',B)){toast('Ya estás grabando esta reunión','mic');return}startPill(B,EV.t);toast(`Grabando «${esc(EV.t)}»`,'mic');return}
+    if(a==='stop'){stopPill(B);toast('Grabación guardada en la nota de la reunión','circle-check')}
+  });
+  $('#rx-r5').onclick=()=>{A.innerHTML='';B.innerHTML='';const lab=A.closest('.rx-col').querySelector('h4 span');lab&&(lab.textContent='15:50');frame5()};
+}
+
+/* =========================================================
+   11.6  Ajustes › Reuniones › Desde el calendario
+   ========================================================= */
+const SET0=()=>({warn:true,lead:'Al empezar',prep:'5 min antes',end:true,auto:false,cals:{Trabajo:false,Equipo:false,Personal:false}});
+let ST=SET0();
+const OPTS={lead:['Al empezar','1 min antes','5 min antes','10 min antes'],prep:['5 min antes','10 min antes','15 min antes','30 min antes']};
+const CCOL={Trabajo:'var(--c-azul)',Equipo:'var(--c-lima)',Personal:'var(--c-violeta)'};
+function frame6(){
+  const w=$('#w-rx6');
+  const nav=[['General','sliders-horizontal'],['Apariencia','sun'],['Libreta','folder'],['Sincronización','refresh-cw'],['Quill','sparkles'],['Reuniones','video',1],['Calendario','calendar'],['Privacidad','lock']];
+  const sw=(k,l)=>`<button class="sw" role="switch" data-k="${k}" aria-label="${l}"></button>`;
+  const sel=(k,i)=>`<div class="rx-selw"><button class="rx-sel" data-sel="${k}" aria-haspopup="menu">${ic(i,14)}<span data-v></span>${ic('chevron-down',14)}</button></div>`;
+  w.innerHTML=`<div class="sh" style="height:760px">${F.sidebar('')}<div class="sh-main">${tabs([['sliders-horizontal','Ajustes']])}
+<div class="rx-set"><nav aria-label="Ajustes"><h6>Ajustes</h6>${nav.map(([l,i,on])=>`<div class="${on?'on':''}">${ic(i,15)}${l}</div>`).join('')}</nav>
+<div class="sc"><div class="sc-in"><div class="bc">Ajustes${ic('chevron-right',12)}Reuniones</div><h1>Reuniones</h1><p class="lead">Se graban y se transcriben en este equipo. Aquí eliges cómo se relacionan con tu calendario.</p>
+<div class="rx-sg"><h3>Desde el calendario</h3><div class="d">Lo que Folio hace por ti cuando un evento tiene enlace de videollamada. Funciona con cualquier calendario conectado.</div>
+<div class="rx-card">
+<div class="rx-row"><div class="l"><b>Avisar al empezar</b><span>Una tarjeta en Folio y un aviso del sistema cuando llega la hora del evento. Desde ahí puedes unirte o unirte y grabar.</span></div>${sel('lead','bell')}${sw('warn','Avisar al empezar')}</div>
+<div class="rx-row"><div class="l"><b>Preparar las notas</b><span>Crea la nota de la reunión con el título, la hora, el enlace y el orden del día antes de que empiece.</span></div>${sel('prep','clock')}${sw('prepOn','Preparar las notas')}</div>
+<div class="rx-row"><div class="l"><b>Al terminar el evento</b><span>Si sigues grabando cuando pasa la hora de fin, Folio te lo pregunta. Nunca detiene la grabación por su cuenta.</span></div><span class="rx-sv" data-endlab>Preguntar si detener</span>${sw('end','Preguntar si detener la grabación al terminar el evento')}</div>
+<div class="rx-row top"><div class="l"><b>Grabar sin preguntar <span class="chipx line" style="display:inline-flex;margin-left:6px;vertical-align:1px">Apagado por defecto</span></b><span>Empieza a grabar solo al llegar la hora de un evento con enlace. Solo en los calendarios que marques.</span>
+<div class="rx-cals" role="group" aria-label="Calendarios en los que grabar sin preguntar">${Object.keys(CCOL).map(n=>`<button class="rx-cal" data-cal="${n}" style="--sc:${CCOL[n]}" aria-pressed="false"><i></i>${ic('check',12)}${n}</button>`).join('')}</div>
+<div class="rx-sum" data-sum></div>
+<div class="rx-warn" data-warn>${ic('triangle-alert',16)}<span>Avisa a los demás de que grabas: en muchos sitios es obligatorio pedir permiso.</span></div></div>${sw('auto','Grabar sin preguntar')}</div>
+</div></div></div></div></div>${F.status()}</div></div>`;
+  const $q=s=>$(s,w);
+  function sync(){
+    $$('.sw',w).forEach(b=>{const k=b.dataset.k;const v=k==='prepOn'?ST.prepOn!==false:ST[k];b.setAttribute('aria-checked',String(!!v))});
+    $$('[data-sel]',w).forEach(b=>{b.querySelector('[data-v]').textContent=ST[b.dataset.sel];b.disabled=b.dataset.sel==='lead'?!ST.warn:ST.prepOn===false});
+    $q('[data-endlab]').style.opacity=ST.end?1:.5;
+    $q('[data-endlab]').textContent=ST.end?'Preguntar si detener':'No preguntar';
+    $$('.rx-cal',w).forEach(b=>{const on=!!ST.cals[b.dataset.cal];b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-disabled',String(!ST.auto))});
+    const on=Object.keys(ST.cals).filter(k=>ST.cals[k]);
+    const s=$q('[data-sum]');s.classList.toggle('on',ST.auto&&on.length>0);
+    s.textContent=!ST.auto?'Ahora Folio siempre pregunta antes de grabar.':on.length?`Folio empezará a grabar sin preguntar los eventos de ${on.length===1?on[0]:on.slice(0,-1).join(', ')+' y '+on[on.length-1]}.`:'Elige al menos un calendario. Mientras tanto, Folio sigue preguntando.';
+    $q('[data-warn]').classList.toggle('hot',ST.auto);
+  }
+  let menu=null;
+  const closeMenu=()=>{if(!menu)return;const m=menu;menu=null;m.classList.remove('in');m.classList.add('out');setTimeout(()=>m.remove(),RM()?0:110)};
+  w.addEventListener('click',e=>{
+    const sb=e.target.closest('.sw');
+    if(sb){const k=sb.dataset.k;const key=k;ST[key]=key==='prepOn'?!(ST.prepOn!==false):!ST[key];
+      if(k==='auto'&&ST.auto)toast('Recuerda avisar a los demás de que grabas.','triangle-alert');
+      if(k==='auto'&&!ST.auto)toast('Folio vuelve a preguntar siempre antes de grabar.','shield-check');
+      sync();return}
+    const cb=e.target.closest('.rx-cal');
+    if(cb){if(!ST.auto){toast('Activa primero «Grabar sin preguntar».','info');return}ST.cals[cb.dataset.cal]=!ST.cals[cb.dataset.cal];sync();return}
+    const sl=e.target.closest('[data-sel]');
+    if(sl){
+      const had=menu&&menu.dataset.for===sl.dataset.sel;closeMenu();if(had)return;
+      const k=sl.dataset.sel,m=document.createElement('div');m.className='pop in rx-menu';m.dataset.for=k;m.setAttribute('role','menu');
+      m.innerHTML=OPTS[k].map(o=>`<button class="mi ${o===ST[k]?'on':''}" role="menuitemradio" data-o="${o}" aria-checked="${o===ST[k]}">${o}${ic('check',14,'tick')}</button>`).join('');
+      sl.parentNode.appendChild(m);menu=m;return}
+    const mi=e.target.closest('.rx-menu .mi');
+    if(mi){const k=mi.parentNode.dataset.for;ST[k]=mi.dataset.o;closeMenu();sync();toast(k==='lead'?`Se avisará: ${ST[k].toLowerCase()}`:`La nota se preparará ${ST[k].toLowerCase()}`,'circle-check');return}
+    closeMenu();
+  });
+  document.addEventListener('click',e=>{if(menu&&!w.contains(e.target))closeMenu()});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu&&w.isConnected)closeMenu()});
+  $('#rx-r6').onclick=()=>{ST=SET0();sync()};
+  sync();
+}
+
+/* ---------- service switch ---------- */
+$$('#rx-svc [data-svc]').forEach(b=>b.addEventListener('click',()=>{
+  svc=b.dataset.svc;$$('#rx-svc button').forEach(x=>x.classList.toggle('on',x===b));seg($('#rx-svc'));applySvc();
+}));
+$$('#rx-lead [data-lead]').forEach(b=>b.addEventListener('click',()=>{
+  LEAD=+b.dataset.lead;$$('#rx-lead button').forEach(x=>x.classList.toggle('on',x===b));seg($('#rx-lead'));
+  const w=$('#w-rx2');w._replay();$$('[data-os-b]',w).forEach(e=>e.innerHTML=`${leadTxt()} · <span data-sv="n">${esc(svt('n'))}</span>`);
+}));
+$$('#rx-call [data-call]').forEach(b=>b.addEventListener('click',()=>{
+  CALL=b.dataset.call;$$('#rx-call button').forEach(x=>x.classList.toggle('on',x===b));seg($('#rx-call'));frame4();applySvc();
+}));
+$('#rx-r2').onclick=()=>$('#w-rx2')._replay();
+$('#rx-r4').onclick=()=>$('#w-rx4')._show();
+
+frame1();frame2();frame3();frame4();frame5();frame6();applySvc();
+seg($('#rx-svc'));seg($('#rx-lead'));seg($('#rx-call'));
+window.addEventListener('resize',()=>{seg($('#rx-svc'));seg($('#rx-lead'));seg($('#rx-call'))});
 })();
 </script>
 </body>
