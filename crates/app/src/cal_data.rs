@@ -35,8 +35,6 @@ pub struct CalData {
     pub sources: Vec<Source>,
     pub source_counts: HashMap<String, i64>,
     pub items: Vec<CalItem>,
-    /// Pages edited per day (the "notes" dots).
-    pub note_days: HashMap<i64, u32>,
     pub open_tasks: i64,
     pub loaded_ms: i64,
 }
@@ -129,8 +127,7 @@ pub fn load(db: &Path, from: i64, to: i64, clock: &Clock, offset: &dyn Fn(i64) -
             items.push(ci);
         }
     }
-    let note_days = store.pages_edited_per_day(from, (to - from).clamp(1, 400) as u32, clock.offset_ms)?.into_iter().collect();
-    Ok(CalData { from, to, today, calendars, sources, source_counts, items, note_days, open_tasks, loaded_ms: clock.now_ms })
+    Ok(CalData { from, to, today, calendars, sources, source_counts, items, open_tasks, loaded_ms: clock.now_ms })
 }
 
 // ------------------------------------------------------------------ writes (on the writer thread)

@@ -4,6 +4,7 @@
 pub mod date;
 pub mod expand;
 pub mod ics;
+pub mod join;
 pub mod model;
 pub mod provider;
 pub mod recur;

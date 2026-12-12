@@ -130,7 +130,6 @@ pub struct CalendarScreen {
     task: Option<Task<()>>,
     refreshing: HashSet<String>,
     show_tasks: bool,
-    show_notes: bool,
     side_open: bool,
     locked: bool,
     composer: Option<Entity<Composer>>,
@@ -198,7 +197,6 @@ impl CalendarScreen {
             task: None,
             refreshing: HashSet::new(),
             show_tasks: true,
-            show_notes: true,
             side_open: true,
             locked: false,
             composer: None,
@@ -1345,12 +1343,6 @@ impl CalendarScreen {
                     }),
                 ),
             );
-            col = col.child(
-                self.side_row("sc-notes", t.text_faint, "Notas diarias".into(), self.show_notes, None, Some(d.note_days.len()), t).on_click(cx.listener(|this, _, _, cx| {
-                    this.show_notes = !this.show_notes;
-                    cx.notify();
-                })),
-            );
             col = col.children(self.own_section(t, &count_of, cx));
             if !d.sources.is_empty() {
                 col = col.child(head("Suscritos (solo lectura)"));
@@ -1436,7 +1428,6 @@ impl CalendarScreen {
                 let shown = shown.min(list.len());
                 let more = list.len() + hb - shown;
                 let is_today = day == today;
-                let notes = self.show_notes && self.data.as_ref().is_some_and(|d| d.note_days.contains_key(&day));
                 let target = drop_day == Some(day);
                 let num = div()
                     .flex()
@@ -1456,8 +1447,7 @@ impl CalendarScreen {
                             .text_color(if is_today { t.on_accent } else if in_month { t.text } else { t.text_faint })
                             .when(is_today, |d| d.bg(t.accent))
                             .child(if dd == 1 { format!("{dd} {}", m::MONTHS_SHORT[mo as usize - 1]) } else { dd.to_string() }),
-                    )
-                    .when(notes, |d| d.child(div().size(px(5.)).rounded(t.radius_full).bg(t.text_faint)));
+                    );
                 let mut cell = div()
                     .id(("cal-cell", day as usize))
                     .flex_1()
