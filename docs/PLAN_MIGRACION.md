@@ -729,6 +729,15 @@ Plan acordado con el dueño, por fases:
     aprobarla); orden recomendado aceptado; lectura y escritura; compatibilidad con Teams, Zoom, Meet y
     similares; claves en el llavero del sistema y, si no hay, cifradas en la libreta. Pendiente: quién
     registra las aplicaciones en Microsoft Entra y Google Cloud.
+  - Decidido después (2026-12-12): el dueño registra Microsoft con la guía `docs/REGISTRO_MICROSOFT.md` y pasa el
+    ID; tiene dominio propio de Folio y de Minealex Games; Nightly usa el mismo registro; Exchange local sin
+    soporte por ahora; ocultar calendarios de una cuenta; si un evento cambia a la vez aquí y en el servidor,
+    gana el servidor y Folio avisa con «Recuperar» mi versión; casilla «Crear reunión de Teams/Meet»
+    apagada por defecto. Pidió una sección **Ajustes › Integraciones** como la de Flutter (conectar,
+    desconectar y configurar cuentas); mockup en `crates/ui/mockup/integraciones/`.
+  - En curso: llavero en los tres sistemas (`crates/secrets`, con copia cifrada en la libreta solo si está
+    cifrada; si no, solo en la sesión), cliente CalDAV/iCloud en `folio-core::calendar::caldav` y migración 7
+    (`cal_accounts`, `cal_outbox`, `secrets`).
   - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
     cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
 - **Fase 3:** reuniones en el calendario, búsqueda, Inicio.
