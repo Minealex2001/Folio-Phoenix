@@ -161,6 +161,11 @@ pub fn occurrence_items(
     offset_at: &dyn Fn(i64) -> i64,
 ) -> Vec<CalItem> {
     let join = fc::find_join(data.url.as_deref(), &data.location, &data.notes);
+    // A place that is only the meeting's address reads as the service, not as a long URL.
+    let place = match &join {
+        Some(j) if data.location.trim().trim_matches(['<', '>']) == j.url => format!("Reunión de {}", j.kind.name()),
+        _ => data.location.clone(),
+    };
     fc::expand(data, from, to, offset_at)
         .into_iter()
         .map(|o| CalItem {
@@ -169,7 +174,7 @@ pub fn occurrence_items(
             id: id.to_string(),
             group: group.to_string(),
             title: data.title.clone(),
-            sub: data.location.clone(),
+            sub: place.clone(),
             start: o.start,
             end: o.end,
             all_day: o.all_day,
@@ -179,7 +184,7 @@ pub fn occurrence_items(
             recurring: o.recurring,
             kind,
             sync: sync.clone(),
-            location: data.location.clone(),
+            location: place.clone(),
             notes: data.notes.clone(),
             task: None,
             join: join.clone(),
@@ -938,6 +943,23 @@ mod tests {
         assert_eq!((cur, next), (None, Some(1)));
         let (cur, next) = now_next(&items, Wall::new(day, 1200));
         assert_eq!((cur, next), (None, None));
+    }
+
+    #[test]
+    fn meeting_links_name_their_service() {
+        let day = d(2026, 12, 10);
+        let mk = |location: &str, notes: &str| {
+            let mut data = fc::ItemData::new("Demo", fc::When::Floating(Wall::new(day, 600)), Some(fc::When::Floating(Wall::new(day, 630))));
+            data.location = location.into();
+            data.notes = notes.into();
+            occurrence_items(Origin::Event, "e", "g", "info", &data, ItemKind::Event, true, &SyncStatus::Synced, day, day + 1, &|_| 0)
+                .remove(0)
+        };
+        let zoom = mk("https://zoom.us/j/1", "");
+        assert_eq!((zoom.sub.as_str(), zoom.join.map(|j| j.kind)), ("Reunión de Zoom", Some(fc::JoinKind::Zoom)));
+        let room = mk("Sala 2", "Meet: https://meet.google.com/abc-defg-hij");
+        assert_eq!((room.sub.as_str(), room.join.map(|j| j.kind)), ("Sala 2", Some(fc::JoinKind::Meet)));
+        assert!(mk("Sala 2", "").join.is_none());
     }
 
     #[test]

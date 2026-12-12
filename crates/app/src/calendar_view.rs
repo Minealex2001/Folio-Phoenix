@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use folio_core::calendar::{Calendar, OwnEvent, Source, Wall, When};
+use folio_core::calendar::{self as fc, Calendar, OwnEvent, Source, Wall, When};
 use folio_store::TaskItem;
 use folio_ui::motion::{Edge, Presence, fade_in, replay_id, slide_in};
 use folio_ui::overlays::floating_presence;
@@ -2010,9 +2010,9 @@ impl CalendarScreen {
         if let Some(j) = it.join.clone() {
             actions = actions.child(
                 Button::new("cd-join", format!("Unirse a {}", j.kind.name()))
-                    .primary()
                     .sm()
-                    .icon(IconName::Video)
+                    .brand(join_color(j.kind))
+                    .icon(join_icon(j.kind))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         crate::kinds::open_url(cx, &j.url);
                         this.close_detail(cx);
@@ -2317,5 +2317,27 @@ impl Render for CalendarScreen {
             .children(cal_delete)
             .children(sheet)
             .children(scope)
+    }
+}
+
+/// The colour of the service a meeting link opens (darkened where white text would not read).
+pub(crate) fn join_color(kind: fc::JoinKind) -> gpui::Hsla {
+    gpui::rgb(match kind {
+        fc::JoinKind::Teams => 0x5B5FC7,
+        fc::JoinKind::Zoom => 0x0B5CFF,
+        fc::JoinKind::Meet => 0x188038,
+        fc::JoinKind::Webex => 0x0A6E8F,
+        fc::JoinKind::Jitsi => 0x1D76BA,
+    })
+    .into()
+}
+
+pub(crate) fn join_icon(kind: fc::JoinKind) -> IconName {
+    match kind {
+        fc::JoinKind::Teams => IconName::BrandTeams,
+        fc::JoinKind::Zoom => IconName::BrandZoom,
+        fc::JoinKind::Meet => IconName::BrandMeet,
+        fc::JoinKind::Webex => IconName::BrandWebex,
+        fc::JoinKind::Jitsi => IconName::Video,
     }
 }
