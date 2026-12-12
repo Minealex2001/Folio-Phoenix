@@ -13,5 +13,6 @@ pub mod series;
 pub mod tz;
 
 pub use expand::{Occurrence, expand};
+pub use join::{JoinKind, JoinLink, find_join};
 pub use model::{Calendar, ExternalItem, ItemData, ItemKind, OwnEvent, Source, SyncStatus, Wall, When};
 pub use provider::{CalendarProvider, FetchError, FetchErrorKind, Fetched, HttpGet, IcsProvider, Registry};

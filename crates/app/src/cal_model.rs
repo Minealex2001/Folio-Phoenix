@@ -59,6 +59,8 @@ pub struct CalItem {
     pub location: String,
     pub notes: String,
     pub task: Option<TaskItem>,
+    /// Link to join its online meeting (Teams, Zoom, Meet…), found in its URL, place or notes.
+    pub join: Option<fc::JoinLink>,
     /// The task is open and its day is before today.
     pub overdue: bool,
 }
@@ -138,6 +140,7 @@ pub fn task_item(t: &TaskItem, today: i64) -> Option<CalItem> {
         location: String::new(),
         notes: String::new(),
         task: Some(t.clone()),
+        join: None,
         overdue: !t.done && day < today,
     })
 }
@@ -157,6 +160,7 @@ pub fn occurrence_items(
     to: i64,
     offset_at: &dyn Fn(i64) -> i64,
 ) -> Vec<CalItem> {
+    let join = fc::find_join(data.url.as_deref(), &data.location, &data.notes);
     fc::expand(data, from, to, offset_at)
         .into_iter()
         .map(|o| CalItem {
@@ -178,6 +182,7 @@ pub fn occurrence_items(
             location: data.location.clone(),
             notes: data.notes.clone(),
             task: None,
+            join: join.clone(),
             overdue: false,
         })
         .collect()
@@ -593,6 +598,7 @@ pub fn busy_view(items: &[CalItem]) -> Vec<CalItem> {
             location: String::new(),
             notes: String::new(),
             task: None,
+            join: None,
             overdue: false,
         })
         .collect()
@@ -660,6 +666,7 @@ mod tests {
             location: String::new(),
             notes: String::new(),
             task: None,
+            join: None,
             overdue: false,
         }
     }

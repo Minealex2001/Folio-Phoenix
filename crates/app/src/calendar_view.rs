@@ -2006,7 +2006,19 @@ impl CalendarScreen {
             Origin::Event => self.data.as_ref().and_then(|d| d.calendars.iter().find(|c| c.id == it.group)).map(|c| c.name.clone()).unwrap_or_default(),
             Origin::External => self.data.as_ref().and_then(|d| d.sources.iter().find(|s| s.id == it.group)).map(|s| format!("{} · solo lectura", s.name)).unwrap_or_default(),
         };
-        let mut actions = div().flex().items_center().gap(t.space_2).pt(t.space_1);
+        let mut actions = div().flex().flex_wrap().items_center().gap(t.space_2).pt(t.space_1);
+        if let Some(j) = it.join.clone() {
+            actions = actions.child(
+                Button::new("cd-join", format!("Unirse a {}", j.kind.name()))
+                    .primary()
+                    .sm()
+                    .icon(IconName::Video)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        crate::kinds::open_url(cx, &j.url);
+                        this.close_detail(cx);
+                    })),
+            );
+        }
         match it.origin {
             Origin::Task => {
                 let (a, b) = (it.clone(), it.clone());

@@ -729,8 +729,8 @@ Plan acordado con el dueño, por fases:
     aprobarla); orden recomendado aceptado; lectura y escritura; compatibilidad con Teams, Zoom, Meet y
     similares; claves en el llavero del sistema y, si no hay, cifradas en la libreta. Pendiente: quién
     registra las aplicaciones en Microsoft Entra y Google Cloud.
-  - En curso: botón «Unirse» cuando un evento lleva un enlace de Teams, Zoom, Meet, Webex o Jitsi
-    (`folio-core::calendar::join`).
+  - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
+    cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
 - **Fase 3:** reuniones en el calendario, búsqueda, Inicio. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
 - **Fase 4:** avisos del sistema para eventos y tareas con hora.
 
