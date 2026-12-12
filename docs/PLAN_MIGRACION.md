@@ -724,9 +724,54 @@ Plan acordado con el dueño, por fases:
     en pruebas, los tokens duran 7 días.
   - EWS se bloquea en Exchange Online desde el 1-oct-2026. Exchange local queda como «sin hacer», con
     ICS mientras tanto.
-  - Decisiones del dueño pendientes (§7.5 del documento).
-- **Fase 3:** reuniones en el calendario, notas diarias (decisión pendiente del dueño), búsqueda, Inicio.
+  - Decidido por el dueño (2026-12-12): cualquier cuenta, también la de su empresa (Microsoft 365 con
+    dominio propio: aplicación multiinquilino de Graph; el administrador de la empresa puede tener que
+    aprobarla); orden recomendado aceptado; lectura y escritura; compatibilidad con Teams, Zoom, Meet y
+    similares; claves en el llavero del sistema y, si no hay, cifradas en la libreta. Pendiente: quién
+    registra las aplicaciones en Microsoft Entra y Google Cloud.
+  - En curso: botón «Unirse» cuando un evento lleva un enlace de Teams, Zoom, Meet, Webex o Jitsi
+    (`folio-core::calendar::join`).
+- **Fase 3:** reuniones en el calendario, búsqueda, Inicio. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
 - **Fase 4:** avisos del sistema para eventos y tareas con hora.
 
 Visto en la revisión y sin arreglar: `CalendarScreen::set_locked` no lo llama nadie, así que la vista
 «libre/ocupado» de libreta bloqueada no se activa nunca.
+
+## Entrega del 2026-12-11: avisos de fallo, registro local e informe con permiso (rama `cloud/avisos-de-fallo`, PR #6)
+
+- Diferencia con la app anterior (`docs/referencia/plataforma-y-distribucion.md`, D3): allí la telemetría y los
+  informes automáticos venían activados y «Reportar un error» enviaba a YouTrack por su servidor. Aquí no hay
+  estadísticas de uso, Folio no envía nada (no hay servidor ni llamada de red nueva) e «Informes de fallo»
+  viene apagado. La maqueta del primer uso ofrecía «Enviar automáticamente»: sin servidor, el interruptor
+  significa «prepararme el informe al volver a abrir» (lo que pide el encargo).
+- `diag.rs`: registro en `<datos>/logs/folio.log` (nunca en una libreta), niveles, tres ficheros de 512 KB
+  como máximo. Privado por construcción: solo se registran eventos fijos con números, palabras fijas y
+  rutas; todo pasa por `scrub` (carpeta personal → `~`, nombre de usuario, nombres de libretas y títulos
+  de páginas registrados, y cualquier valor entre comillas).
+- `crash.rs`: marca de sesión (`logs/sesion.json`, se borra al salir bien), gancho de pánico que escribe
+  `informes/fallo-<fecha>.txt` (versión, edición, canal que sigue, sistema con su versión, GPU, hilo,
+  mensaje, lugar, traza y últimas 40 líneas del registro, todo limpio), informe del motor de reuniones
+  cuando se cierra solo y de un cierre sin pánico (este no se ofrece: un apagado o cerrar sesión parecería
+  un fallo). Se guardan los 20 últimos.
+- Escritor: comprobado que hoy, si el hilo de la interfaz entra en pánico, el escritor **no** llega a
+  cerrarse (no se ejecuta su `Drop`) y lo que esperaba su pausa de escritura (hasta 2 s de texto) se
+  perdía. Ahora el gancho llama a `writer::emergency_flush` antes de nada (prueba unitaria y prueba de humo).
+- `crash_ui.rs`: el diálogo al arrancar tras un pánico (con el interruptor encendido) con el informe tal
+  cual, «Copiar», «Guardar como…», «Abrir un aviso en GitHub» (solo versión y sistema en la URL; el
+  formulario `fallo.yml` toma los `id` de sus campos) y «Cerrar»; se marca como visto al ofrecerse, así
+  que nunca se repite. Ajustes › General › «Registro e informes de fallo» y el interruptor también en la
+  pantalla de privacidad del primer uso.
+- Pedido por el dueño en el mismo PR: también los errores que **no** cierran Folio (un pánico en otro hilo o
+  capturado, un cambio que el escritor no pudo guardar, el motor de reuniones que se cae) dejan informe y,
+  con el interruptor encendido, se avisan al momento con un aviso abajo («Folio ha tenido un error, pero
+  sigue abierto» · «Ver informe», que abre el mismo diálogo). El mismo error se escribe una vez por
+  ejecución y como mucho 10 informes por ejecución; lo que se avisó no se vuelve a ofrecer al arrancar.
+  No entran los fallos de las copias de seguridad (ya tienen su aviso en la barra de estado) ni del
+  mantenimiento automático. Prueba: `FOLIO_DEBUG_ERROR=<ms>` y paso 7 de `smoke.sh`.
+- `.github/ISSUE_TEMPLATE/`: «Avisar de un fallo» y «Pedir algo», en español.
+- `FOLIO_DEBUG_PANIC=<ms>` (solo debug) y paso 6 de `tools/ci/smoke.sh`: provoca el fallo, comprueba el
+  informe (sin rutas bajo `$HOME`), que se ofrece en el siguiente arranque y no en el otro.
+- Sin verificar: Windows y macOS solo en CI (pruebas unitarias en los tres; la prueba de humo del fallo
+  corre en macOS y Linux); el diálogo con «Reducir movimiento» (usa los componentes de `folio-ui`, que lo
+  respetan, pero no se miró); «Guardar como…» con el selector nativo; un pánico con una libreta cifrada; un
+  fallo nativo (no pánico) en el equipo del dueño.
