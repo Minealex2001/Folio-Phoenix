@@ -61,6 +61,8 @@ pub fn list(data: &Path) -> Vec<NotebookInfo> {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0)
         });
+        // Notebook names never reach the log or a crash report.
+        crate::diag::forget([&name]);
         out.push(NotebookInfo { id, dir, db, name, last_opened_ms: last });
     }
     out.sort_by(|a, b| b.last_opened_ms.cmp(&a.last_opened_ms).then_with(|| a.id.cmp(&b.id)));

@@ -31,7 +31,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   # Unit tests of the system pieces whose logic needs no desktop (entry files, socket, paths, URLs, time).
-  APP_UNIT_TESTS: "autostart:: instance:: shell:: paths:: tray:: clock:: wording:: file_assoc::"
+  APP_UNIT_TESTS: "autostart:: instance:: shell:: paths:: tray:: clock:: wording:: file_assoc:: diag:: crash:: prefs::"
 
 jobs:
   windows:

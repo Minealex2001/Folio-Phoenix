@@ -551,6 +551,10 @@ impl FolioApp {
         if let Some(v) = &self.sec.lock {
             out.push(v.clone().into_any_element());
         }
+        // Over everything: it says nothing about the notebook, so it may show over the lock screen.
+        if let Some((v, _)) = &self.crash {
+            out.push(v.clone().into_any_element());
+        }
         out
     }
 

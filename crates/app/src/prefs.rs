@@ -89,6 +89,9 @@ pub struct Settings {
     pub tray_notice_shown: bool,
     /// First use of this installation (`onboarding` in the file): None until it starts.
     pub first_run: Option<FirstRunMark>,
+    /// «Informes de fallo»: after a crash, prepare the report and offer it on the next start (default: off;
+    /// reports are written locally either way, and nothing is ever sent by Folio).
+    pub crash_reports: bool,
 }
 
 /// Where the first use of this installation got to (see `first_run.rs`). Never holds a password.
@@ -146,6 +149,7 @@ impl Default for Settings {
             minimize_to_tray: false,
             tray_notice_shown: false,
             first_run: None,
+            crash_reports: false,
         }
     }
 }
@@ -169,6 +173,7 @@ impl Settings {
             "minimizeToTray": self.minimize_to_tray,
             "trayNoticeShown": self.tray_notice_shown,
             "onboarding": self.first_run.as_ref().map(FirstRunMark::to_json),
+            "crashReports": self.crash_reports,
         })
     }
 
@@ -194,7 +199,7 @@ impl Settings {
         if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
             s.lock_on_minimize = b;
         }
-        for (key, field) in [("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown)] {
+        for (key, field) in [("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports)] {
             if let Some(b) = v.get(key).and_then(Value::as_bool) {
                 *field = b;
             }
@@ -338,6 +343,15 @@ mod tests {
         assert!(s.to_json()["onboarding"].get("password").is_none());
         // junk is ignored
         assert_eq!(Settings::from_json(&json!({"onboarding": 3})).first_run, None);
+    }
+
+    #[test]
+    fn crash_reports_are_off_by_default_and_round_trip() {
+        assert!(!Settings::default().crash_reports);
+        assert!(!Settings::from_json(&json!({})).crash_reports, "a file from before the setting keeps it off");
+        let s = Settings { crash_reports: true, ..Settings::default() };
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+        assert_eq!(s.to_json()["crashReports"], true);
     }
 
     #[test]

@@ -97,7 +97,7 @@ fn fold(s: &str) -> String {
 
 /// The overlay.
 pub struct SettingsView {
-    settings: Settings,
+    pub(crate) settings: Settings,
     nb: NotebookSecurity,
     /// What the registry says about «Abrir Folio al iniciar Windows».
     autostart: bool,
@@ -119,6 +119,8 @@ pub struct SettingsView {
     pub(crate) about: crate::about_view::AboutState,
     /// «Actualizaciones»: what the app says (see `update_ui.rs`).
     pub(crate) upd: Option<crate::updates::UpdatePane>,
+    /// «Registro e informes de fallo»: the line after an action (see `crash_ui.rs`).
+    pub(crate) crash_note: crate::crash_ui::CrashPaneNote,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -166,6 +168,7 @@ impl SettingsView {
             bk_shown_every: 0,
             about: crate::about_view::AboutState::new(cx),
             upd: None,
+            crash_note: Default::default(),
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -224,7 +227,7 @@ impl SettingsView {
         }));
     }
 
-    fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+    pub(crate) fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         f(&mut self.settings);
         cx.emit(SettingsEvent::Changed(self.settings.clone(), self.system));
         cx.notify();
@@ -335,7 +338,7 @@ impl SettingsView {
                 .description("Repasa el aspecto, las copias, el segundo plano y los extras, como el primer día.")
                 .control(Button::new("set-replay", "Ver").outline().sm().on_click(move |_, w, cx| replay((), w, cx))),
         ));
-        div().flex().flex_col().gap(t.space_6).child(bg).child(welcome).into_any_element()
+        div().flex().flex_col().gap(t.space_6).child(bg).child(self.crash_section(t, cx)).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {

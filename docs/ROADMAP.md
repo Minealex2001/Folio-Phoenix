@@ -105,7 +105,7 @@ Estado a 2026-12-10. «Hecho» significa en `master`; lo que aún no ha probado 
 | **Exportar** (Markdown, HTML, PDF) | Hecho | El PDF no enlaza entre páginas ni parte palabras; vale así para el acceso anticipado |
 | **Primer arranque guiado** | Mockup aprobado, sin construir | `crates/ui/mockup/onboarding/`: 8 pantallas en el primer uso; «Nueva \| Importar» al crear otra libreta |
 | **Búsqueda** | Por revisar | Existe «Buscar o crear»; comprobar que cubre todo el contenido |
-| **Avisos de fallo** | Sin empezar | Registro local de errores y una forma de enviarlo con permiso |
+| **Avisos de fallo** | Hecho (PR #6) | Registro local sin datos privados, informe tras un fallo que se ofrece una vez con «Informes de fallo» encendido (apagado por defecto), copiar/guardar/abrir un aviso en GitHub; plantillas de avisos y peticiones |
 | **Web**: descarga, novedades, canal de avisos | Sin empezar | La web actual es la de la app anterior |
 | **Privacidad y condiciones** | Sin empezar | Los textos los pone el dueño. Código visible, licencia propietaria |
 | **Licencias de terceros** | Hecho | Inventario, avisos y pantalla «Acerca de»; ver `docs/LICENCIAS.md` |

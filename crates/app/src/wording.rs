@@ -53,6 +53,32 @@ pub fn file_manager_for(os: Os) -> &'static str {
     }
 }
 
+/// The system's own name: «Windows», «macOS», «Linux».
+pub fn system_name() -> &'static str {
+    system_name_for(OS)
+}
+
+pub fn system_name_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Windows",
+        Os::MacOs => "macOS",
+        Os::Linux => "Linux",
+    }
+}
+
+/// The button that shows a folder: «Mostrar en el Explorador» / «Mostrar en el Finder» / «Abrir la carpeta».
+pub fn open_in_file_manager() -> &'static str {
+    open_in_file_manager_for(OS)
+}
+
+pub fn open_in_file_manager_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Mostrar en el Explorador",
+        Os::MacOs => "Mostrar en el Finder",
+        Os::Linux => "Abrir la carpeta",
+    }
+}
+
 /// A shortcut written as `Mod+Mayús+T` (`Mod` is the platform's command key, as `keys::cmd!` binds it):
 /// «Ctrl+Mayús+T» on Windows and Linux, «⌘⇧T» on macOS (Apple writes modifiers as symbols, without
 /// separators: Human Interface Guidelines › Keyboards).
@@ -199,9 +225,9 @@ pub fn autostart_detail_for(os: Os) -> String {
 /// Words the settings search matches for the General section.
 pub const fn general_search_words() -> &'static str {
     match OS {
-        Os::Windows => "bandeja segundo plano cerrar minimizar iniciar windows arranque",
-        Os::MacOs => "barra de menús bandeja segundo plano cerrar minimizar iniciar sesión arranque macos",
-        Os::Linux => "bandeja segundo plano cerrar minimizar iniciar sesión arranque linux",
+        Os::Windows => "bandeja segundo plano cerrar minimizar iniciar windows arranque registro log informes fallo error privacidad",
+        Os::MacOs => "barra de menús bandeja segundo plano cerrar minimizar iniciar sesión arranque macos registro log informes fallo error privacidad",
+        Os::Linux => "bandeja segundo plano cerrar minimizar iniciar sesión arranque linux registro log informes fallo error privacidad",
     }
 }
 
@@ -304,6 +330,9 @@ mod tests {
         assert_eq!(tray_for(Os::MacOs), "la barra de menús");
         assert_eq!(tray_for(Os::Linux), "la bandeja");
         assert_eq!(file_manager_for(Os::MacOs), "el Finder");
+        assert_eq!(open_in_file_manager_for(Os::Windows), "Mostrar en el Explorador");
+        assert_eq!(open_in_file_manager_for(Os::MacOs), "Mostrar en el Finder");
+        assert_eq!(open_in_file_manager_for(Os::Linux), "Abrir la carpeta");
         assert_eq!(shortcut_for(Os::Windows, "Mod+Mayús+T"), "Ctrl+Mayús+T");
         assert_eq!(shortcut_for(Os::Linux, "Mod+K"), "Ctrl+K");
         assert_eq!(shortcut_for(Os::MacOs, "Mod+Mayús+T"), "⌘⇧T");
