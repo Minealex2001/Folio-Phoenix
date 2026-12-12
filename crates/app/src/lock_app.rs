@@ -50,6 +50,8 @@ pub struct Security {
     vis_registered: bool,
     /// A conversion or a similar long job runs: never lock under it.
     pub busy: bool,
+    /// «Desbloqueo rápido» of the open notebook, as last read (None while reading).
+    pub quick: Option<(String, crate::quick_unlock::QuickState)>,
 }
 
 impl Security {
@@ -69,6 +71,7 @@ impl Security {
             first_week: Default::default(),
             vis_registered: false,
             busy: false,
+            quick: None,
         }
     }
 
@@ -336,7 +339,43 @@ impl FolioApp {
             name: self.notebook_name.to_string(),
             has_notebook: db.is_some() && !self.in_memory,
             panel_open: self.panel.is_open(),
+            quick: self.sec.quick.clone().filter(|(id, _)| self.notebook_id.as_ref() == Some(id)).map(|(_, q)| q),
         }
+    }
+
+    /// Read «Desbloqueo rápido» for the open notebook again (background: the keyring is over D-Bus), then
+    /// show it in Ajustes.
+    pub(crate) fn refresh_quick(&mut self, cx: &mut Context<Self>) {
+        let (Some(db), Some(id)) = (self.db.clone(), self.notebook_id.clone()) else { return };
+        if !self.current_is_encrypted() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let id2 = id.clone();
+            let st = cx.background_spawn(async move { crate::quick_unlock::state(crate::quick_unlock::system(), &db, &id2) }).await;
+            this.update(cx, |this, cx| {
+                this.sec.quick = Some((id, st));
+                this.refresh_settings_view(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The switch in Ajustes was turned off: remove the slot and the system's entry.
+    fn quick_off(&mut self, cx: &mut Context<Self>) {
+        let (Some(db), Some(id)) = (self.db.clone(), self.notebook_id.clone()) else { return };
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { crate::quick_unlock::disable(crate::quick_unlock::system(), &db, &id) }).await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = res {
+                    this.toast_error(format!("No se pudo desactivar el desbloqueo rápido: {e:#}"), cx);
+                }
+                this.refresh_quick(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn refresh_settings_view(&mut self, cx: &mut Context<Self>) {
@@ -370,6 +409,7 @@ impl FolioApp {
                 view.update(cx, |v, cx| v.set_autostart(now, cx));
             }
             SettingsEvent::LockNow => this.lock_now(cx),
+            SettingsEvent::QuickOff => this.quick_off(cx),
             SettingsEvent::Dialog(kind) => this.open_dialog(*kind, cx),
             SettingsEvent::PanelOpen(open) => this.set_panel(*open, cx),
             SettingsEvent::Backup(a) => this.backup_action(a.clone(), cx),
@@ -386,6 +426,7 @@ impl FolioApp {
             }
         }));
         self.sec.settings = Some(view);
+        self.refresh_quick(cx);
         self.push_backup_pane(cx);
         self.push_update_pane(cx);
         cx.notify();
@@ -404,6 +445,9 @@ impl FolioApp {
         let name = self.notebook_name.to_string();
         let dir = self.info_for_db(&db).map(|i| i.dir);
         let view = cx.new(|cx| SecDialog::new(kind, db, name, dir, cx));
+        if let Some(q) = self.notebook_security().quick {
+            view.update(cx, |v, _| v.set_quick_method(q.availability.method()));
+        }
         self.sec.dialog_sub = Some(cx.subscribe(&view, |this, dlg, ev: &DialogEvent, cx| match ev {
             DialogEvent::ReleaseConnections => {
                 this.sec.busy = true;
@@ -416,7 +460,10 @@ impl FolioApp {
                 this.sec.busy = false;
                 this.reopen_converted(cx);
             }
-            DialogEvent::Changed => this.refresh_settings_view(cx),
+            DialogEvent::Changed => {
+                this.refresh_settings_view(cx);
+                this.refresh_quick(cx);
+            }
             DialogEvent::OpenDialog(k) => {
                 let k = *k;
                 this.sec.dialog = None;

@@ -48,6 +48,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Desbloqueo rápido on Windows (quick_unlock/windows.rs): a Windows Hello key (KeyCredentialManager). The same
+# windows 0.62 gpui already uses. MIT OR Apache-2.0.
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams"] }
+# The wrapping key from the Hello signature (the SHA-256 folio-store already uses). MIT OR Apache-2.0.
+sha2 = "0.11"
 
 # GPUI's Linux backend comes without a display server unless the app asks for one.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -55,15 +60,25 @@ gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
 # Hiding the main window for real under X11 (withdraw/map from a connection of Folio's own). The same
 # x11rb gpui already uses for X11; pure Rust (RustConnection). MIT OR Apache-2.0.
 x11rb = { version = "0.13", default-features = false }
+# Desbloqueo rápido on Linux (quick_unlock/linux.rs): the Secret Service over D-Bus (GNOME Keyring, KWallet,
+# KeePassXC). The same oo7 and features gpui already uses for its credentials. MIT.
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
 
 # On macOS GPUI only draws text with its `font-kit` feature: without it gpui_platform_macos falls back to
 # NoopTextSystem and the window shows no text at all (seen on the owner's Mac on 2026-12-11).
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+# Desbloqueo rápido on macOS (quick_unlock/macos.rs): the key in the login keychain (SecItem API) and
+# Touch ID / the Mac password asked with LocalAuthentication before reading it. MIT OR Apache-2.0 / MIT.
+security-framework = "3"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError", "LABiometryType"] }
 
 # AppKit messages to the main window (orderOut:, isMiniaturized): the objc2 gpui already uses. MIT.
 [target.'cfg(target_os = "macos")'.dependencies.objc2]
 version = "0.6"
+
 
 # Local time zone offset (localtime_r) on macOS and Linux (already in the tree).
 [target.'cfg(unix)'.dependencies]
