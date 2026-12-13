@@ -44,6 +44,20 @@ body:
       placeholder: "Windows 11 · macOS 14.6 · Ubuntu 24.04"
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Área
+      options:
+        - Editor y bloques
+        - Tareas y Kanban
+        - Calendario
+        - Reuniones
+        - Quill
+        - Copias, importar y exportar
+        - Seguridad y cifrado
+        - Instalación y actualizaciones
+        - Otra
   - type: textarea
     id: informe
     attributes:
