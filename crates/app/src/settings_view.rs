@@ -32,6 +32,8 @@ pub struct NotebookSecurity {
     pub name: String,
     pub has_notebook: bool,
     pub panel_open: bool,
+    /// «Desbloqueo rápido» on this computer (None while it is being read).
+    pub quick: Option<crate::quick_unlock::QuickState>,
 }
 
 /// What Ajustes asks of the app.
@@ -40,6 +42,8 @@ pub enum SettingsEvent {
     Changed(Settings, Appearance),
     /// "Bloquear ahora".
     LockNow,
+    /// «Desbloqueo rápido» switched off (turning it on opens `DialogKind::QuickUnlock`).
+    QuickOff,
     /// Open a password dialog.
     Dialog(DialogKind),
     /// The "Panel lateral" switch.
@@ -97,7 +101,7 @@ fn fold(s: &str) -> String {
 
 /// The overlay.
 pub struct SettingsView {
-    settings: Settings,
+    pub(crate) settings: Settings,
     nb: NotebookSecurity,
     /// What the registry says about «Abrir Folio al iniciar Windows».
     autostart: bool,
@@ -119,6 +123,8 @@ pub struct SettingsView {
     pub(crate) about: crate::about_view::AboutState,
     /// «Actualizaciones»: what the app says (see `update_ui.rs`).
     pub(crate) upd: Option<crate::updates::UpdatePane>,
+    /// «Registro e informes de fallo»: the line after an action (see `crash_ui.rs`).
+    pub(crate) crash_note: crate::crash_ui::CrashPaneNote,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -166,6 +172,7 @@ impl SettingsView {
             bk_shown_every: 0,
             about: crate::about_view::AboutState::new(cx),
             upd: None,
+            crash_note: Default::default(),
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -224,7 +231,7 @@ impl SettingsView {
         }));
     }
 
-    fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+    pub(crate) fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         f(&mut self.settings);
         cx.emit(SettingsEvent::Changed(self.settings.clone(), self.system));
         cx.notify();
@@ -335,7 +342,7 @@ impl SettingsView {
                 .description("Repasa el aspecto, las copias, el segundo plano y los extras, como el primer día.")
                 .control(Button::new("set-replay", "Ver").outline().sm().on_click(move |_, w, cx| replay((), w, cx))),
         ));
-        div().flex().flex_col().gap(t.space_6).child(bg).child(welcome).into_any_element()
+        div().flex().flex_col().gap(t.space_6).child(bg).child(self.crash_section(t, cx)).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -352,6 +359,31 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// «Desbloqueo rápido»: the switch, with what protects the key here, or why it cannot be offered.
+    fn quick_row(nb: &NotebookSecurity, cx: &mut Context<Self>) -> SettingsRow {
+        use crate::quick_unlock::Availability;
+        let Some(q) = nb.quick.clone() else {
+            return SettingsRow::new("Desbloqueo rápido")
+                .description("Comprobando qué ofrece este equipo…")
+                .control(Switch::new("set-quick", false).disabled(true));
+        };
+        let m = q.availability.method();
+        let title = format!("Desbloqueo rápido · {}", crate::wording::quick_title(m));
+        let (desc, usable): (String, bool) = match &q.availability {
+            Availability::Ready(_) => (crate::wording::quick_detail(m).to_string(), true),
+            // When it is on but the system cannot answer now, it can still be switched off.
+            Availability::Unavailable(_, why) => (why.clone(), q.on),
+        };
+        let sw = Switch::new("set-quick", q.on).disabled(!usable).on_change(Self::bind(cx, |_: &mut Self, v: bool, cx| {
+            if v {
+                cx.emit(SettingsEvent::Dialog(DialogKind::QuickUnlock));
+            } else {
+                cx.emit(SettingsEvent::QuickOff);
+            }
+        }));
+        SettingsRow::new(title).description(desc).control(sw)
+    }
+
     fn security_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let nb = self.nb.clone();
         let s = self.settings.clone();
@@ -360,6 +392,7 @@ impl SettingsView {
                 .description("Abre una libreta para ver su protección.")
                 .into_any_element();
         }
+        let quick = Self::quick_row(&nb, cx);
         let dialog = |kind: DialogKind| {
             Self::bind(cx, move |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::Dialog(kind)))
         };
@@ -414,7 +447,8 @@ impl SettingsView {
             col = col.child(
                 SettingsSection::new("Contraseña y bloqueo").child(
                     SettingsGroup::new()
-                        .row(SettingsRow::new("Cambiar contraseña").description("Es inmediato; no se vuelve a cifrar nada.").control(open(DialogKind::ChangePassword, "set-change", "Cambiar…", false)))
+                        .row(SettingsRow::new("Cambiar contraseña").description("Es inmediato; no se vuelve a cifrar nada. Apaga el desbloqueo rápido: vuelve a activarlo después si quieres.").control(open(DialogKind::ChangePassword, "set-change", "Cambiar…", false)))
+                        .row(quick)
                         .row(
                             SettingsRow::new("Bloquear tras inactividad")
                                 .description(match minutes {

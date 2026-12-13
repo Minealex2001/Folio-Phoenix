@@ -49,7 +49,7 @@ impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use UpdateError::*;
         match self {
-            NoReleaseKey => write!(f, "Esta compilación no lleva la clave pública de las versiones: no puede actualizarse sola."),
+            NoReleaseKey => write!(f, "Esta versión de Folio todavía no se actualiza sola. Descarga la última desde la página de versiones."),
             DevBuild => write!(f, "Las compilaciones de desarrollo no se actualizan solas."),
             BadIndex(why) => write!(f, "La lista de versiones no es válida ({why})."),
             BadSignature => write!(f, "La firma de la lista de versiones no es válida: no se instala nada."),

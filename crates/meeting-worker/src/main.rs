@@ -72,16 +72,15 @@ fn gpu_from_log(lines: &[String]) -> Option<String> {
 }
 
 fn gpus() -> Vec<Gpu> {
-    #[cfg(feature = "vulkan")]
-    {
-        logcap::install();
-        whisper_rs::vulkan::list_devices().into_iter().map(|d| Gpu { name: d.name, vram_mb: (d.vram.total / 1_048_576) as u64 }).collect()
-    }
-    // Metal (macOS): ggml registers one device per Apple GPU; its memory is Metal's
-    // `recommendedMaxWorkingSetSize` (ggml-metal-device.m, `ggml_metal_device_get_memory`), which on
-    // Apple silicon is the share of unified memory the GPU may use. Read through ggml's generic device
-    // registry (ggml-backend.h), so «automático» sees the GPU as on Windows and Linux.
-    #[cfg(all(feature = "metal", not(feature = "vulkan")))]
+    // Both read ggml's generic device registry (ggml-backend.h), never `whisper_rs::vulkan::list_devices`:
+    // that one calls `ggml_backend_vk_get_device_count` straight, which throws a C++ exception when the PC
+    // has no Vulkan driver (no ICD, or below Vulkan 1.2), and an exception crossing into Rust aborts the
+    // worker ("Rust cannot catch foreign exceptions"). The registry builds the Vulkan backend inside a
+    // try/catch (`ggml_backend_vk_reg`) and just leaves it out, so such a PC gets no GPUs and the processor.
+    // Metal (macOS): one device per Apple GPU; its memory is Metal's `recommendedMaxWorkingSetSize`
+    // (ggml-metal-device.m, `ggml_metal_device_get_memory`), on Apple silicon the share of unified memory
+    // the GPU may use.
+    #[cfg(any(feature = "vulkan", feature = "metal"))]
     {
         logcap::install();
         ggml_gpus()
@@ -91,7 +90,7 @@ fn gpus() -> Vec<Gpu> {
 }
 
 /// Every GPU in ggml's device registry (dedicated or integrated), with its usable memory.
-#[cfg(all(feature = "metal", not(feature = "vulkan")))]
+#[cfg(any(feature = "vulkan", feature = "metal"))]
 fn ggml_gpus() -> Vec<Gpu> {
     use whisper_rs::whisper_rs_sys as sys;
     let mut out = Vec::new();

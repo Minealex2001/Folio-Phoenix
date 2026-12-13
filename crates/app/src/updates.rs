@@ -339,6 +339,7 @@ impl UpdateGlue {
     pub(crate) fn new(data_dir: Option<&Path>) -> Self {
         let updater = data_dir.map(|d| Arc::new(open_updater(d)));
         if let Some(u) = &updater {
+            crate::crash::set_channel(u.channel().label());
             eprintln!(
                 "[folio] updater: {} {} following {}{}",
                 u.identity().display_name,
@@ -443,6 +444,8 @@ pub struct UpdatePane {
     pub auto_check: bool,
     /// Why this build cannot update itself (the check is disabled).
     pub blocker: Option<String>,
+    /// Offer «Abrir la página de descargas» (a release build that cannot update itself).
+    pub download_page: bool,
     pub checking: bool,
     /// «10 dic 2026, 14:30».
     pub last_check: Option<String>,
@@ -545,6 +548,7 @@ impl FolioApp {
             },
             busy_reason: self.update_busy(cx).reason(),
             just_updated: self.upd.just_updated.clone(),
+            download_page: matches!(u.blocker(), Some(UpdateError::NoReleaseKey)),
             blocker,
         })
     }
@@ -570,7 +574,10 @@ impl FolioApp {
     pub(crate) fn update_action(&mut self, a: UpdateAction, cx: &mut Context<Self>) {
         let Some(u) = self.updater() else { return };
         match a {
-            UpdateAction::SetChannel(c) => self.update_set_channel(c, cx),
+            UpdateAction::SetChannel(c) => {
+                crate::crash::set_channel(c.label());
+                self.update_set_channel(c, cx)
+            }
             UpdateAction::SetAuto(on) => {
                 u.set_auto_check(on);
                 // Turned on: the next poll checks if one is due.

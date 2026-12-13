@@ -146,9 +146,10 @@ Decidido por el dueño (2026-12-10):
   datos. Bajar de canal no retrocede versión: se espera a que el canal alcance la versión instalada.
 - Antes de cada cambio de formato de la libreta, copia de seguridad automática.
 - Actualizador (PR #1, `cloud/actualizador`): `crates/update` (`folio-update`), `tools/folio-sign`,
-  `crates/app/src/updates.rs` y `update_ui.rs`; todo en `docs/ACTUALIZACIONES.md`. La clave pública real
-  (`RELEASE_PUBLIC_KEY`) y el secreto `FOLIO_UPDATE_SIGNING_KEY` los pone el dueño; hasta entonces la app
-  dice que no puede actualizarse sola. Nightly es otra identidad de compilación (`FOLIO_CHANNEL=nightly`:
+  `crates/app/src/updates.rs` y `update_ui.rs`; todo en `docs/ACTUALIZACIONES.md`. Clave de firma creada el
+  2026-12-11 (pública en `RELEASE_PUBLIC_KEY`, id `d3de65aed1688543`; la privada solo en el secreto de
+  Actions `FOLIO_UPDATE_SIGNING_KEY`, nunca en el repositorio). Una versión sin clave dice que no se
+  actualiza sola y abre la página de versiones. Nightly es otra identidad de compilación (`FOLIO_CHANNEL=nightly`:
   «Folio Nightly», `app.folio.nightly`, datos en `FolioNightly`).
 - Las actualizaciones van firmadas con una clave propia, independiente de los certificados de Windows y
   Apple; la app no instala nada que no verifique.
@@ -215,6 +216,10 @@ del evento externo y su proveedor.
   `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
   `FOLIO_UPDATE_TEST_VERSION`, `FOLIO_UPDATE_TEST_EDITION=nightly`, `FOLIO_UPDATE_TEST_INSTALL=<fichero falso>`
   (se sustituye como un AppImage); índices hechos con `folio-sign index` + `sign` y una clave temporal.
+  Avisos de fallo (solo debug): `FOLIO_DEBUG_PANIC=<ms>` hace que el hilo de la interfaz entre en pánico
+  ese tiempo después de abrir la ventana; `FOLIO_DEBUG_ERROR=<ms>`, un pánico en un hilo de fondo (error
+  que no cierra Folio y se avisa al momento); `FOLIO_TEST_SAVE_REPORT=<fichero>` sustituye el «Guardar como…»
+  del informe.
 
 ## Trampas conocidas de GPUI 0.3.0
 
@@ -241,6 +246,9 @@ del evento externo y su proveedor.
   tarjetas son los bloques `task` de la página; en una página con tablero no se muestran como filas.
 - Calendario: `calendar_view.rs`, `cal_data.rs`, `cal_composer.rs`; núcleo en `folio-core::calendar`;
   tablas `cal_calendars`, `cal_events`, `cal_sources`, `cal_source_items` (migración 6).
+- Registro y avisos de fallo: `diag.rs` (registro en `<datos>/logs`, limpieza de datos privados: todo lo
+  que se escriba al registro pasa por aquí, nunca texto libre), `crash.rs` (marca de sesión, gancho de
+  pánico, informes en `<datos>/informes`), `crash_ui.rs` (diálogo y sección de Ajustes › General).
 - Reuniones: `meeting.rs`, `engine.rs` (`MeetingEngine`), `engine_worker.rs`, `meeting_models.rs`,
   `meetings_hub.rs`, `meetings_glue.rs` (hoja de nueva reunión), `meetings_ui.rs`, `meeting_page.rs`,
   `meeting_live.rs`, `meeting_popup.rs` (ventana flotante), `meeting_settings.rs`, `meeting_prefs.rs`,
@@ -283,6 +291,11 @@ Sin verificar o verde:
   ruta pasada a la instancia abierta. Pruebas con `FOLIO_BACKUP_DIR` y `FOLIO_TEST_ASSOC_EXT`. Sin
   verificar: cancelar una copia en curso en la app, una cifrada de verdad por la interfaz, la copia al
   bloquear, que la ventana suba al frente al recibir un fichero.
+- **Desbloqueo rápido** (PR #12, `cloud/desbloqueo-rapido`; diseño en `docs/DESBLOQUEO_RAPIDO.md`):
+  `quick_unlock.rs` + `quick_unlock/{windows,macos,linux,none}.rs`. Una clave del sistema envuelve la DEK en
+  una ranura externa; la DEK nunca se guarda fuera. Cambiar la contraseña lo apaga; papelera y borrado borran la
+  entrada; nada en las copias. Linux probado en CI (gnome-keyring, Xvfb) y a mano; macOS: llavero probado en CI,
+  Touch ID solo compila; Windows Hello solo compila: los pasos para el dueño están en el documento.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
@@ -291,6 +304,13 @@ Sin verificar o verde:
   una exportación real de Notion (solo un ejemplo hecho a mano), cancelar una exportación, una libreta
   cifrada de verdad, los selectores de fichero nativos. El PDF no lleva enlaces entre páginas, no parte
   palabras y una fila larga de tabla no se divide.
+- **Avisos de fallo** (PR #6, `cloud/avisos-de-fallo`): registro local sin datos privados, informe tras un
+  pánico (el escritor vacía su cola desde el gancho: antes se perdía hasta 2 s de texto), ofrecido una vez
+  al volver a abrir, y aviso al momento de los errores que no cierran Folio, si «Informes de fallo» está
+  encendido (apagado por defecto; sin servidor, nada se envía), plantillas de avisos en
+  `.github/ISSUE_TEMPLATE`. Probado a mano bajo Xvfb; probado en CI: prueba de humo (pánico y error en
+  vivo) en Linux y macOS, pruebas unitarias en los tres. Sin ver en Windows ni en un Mac, ni con «Reducir
+  movimiento», ni con una libreta cifrada. El dueño tiene que crear las etiquetas `fallo` y `petición`.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de

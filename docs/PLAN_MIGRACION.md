@@ -660,3 +660,60 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
   Nightly). La barra de estado abre «Acerca de» y el buscador de Ajustes la encuentra por «actualizar»,
   «canal», «nightly»… Probado en la app (Linux, pantalla virtual): canal, interruptor, scroll, licencias y
   buscador.
+
+## Entrega del 2026-12-11: avisos de fallo, registro local e informe con permiso (rama `cloud/avisos-de-fallo`, PR #6)
+
+- Diferencia con la app anterior (`docs/referencia/plataforma-y-distribucion.md`, D3): allí la telemetría y los
+  informes automáticos venían activados y «Reportar un error» enviaba a YouTrack por su servidor. Aquí no hay
+  estadísticas de uso, Folio no envía nada (no hay servidor ni llamada de red nueva) e «Informes de fallo»
+  viene apagado. La maqueta del primer uso ofrecía «Enviar automáticamente»: sin servidor, el interruptor
+  significa «prepararme el informe al volver a abrir» (lo que pide el encargo).
+- `diag.rs`: registro en `<datos>/logs/folio.log` (nunca en una libreta), niveles, tres ficheros de 512 KB
+  como máximo. Privado por construcción: solo se registran eventos fijos con números, palabras fijas y
+  rutas; todo pasa por `scrub` (carpeta personal → `~`, nombre de usuario, nombres de libretas y títulos
+  de páginas registrados, y cualquier valor entre comillas).
+- `crash.rs`: marca de sesión (`logs/sesion.json`, se borra al salir bien), gancho de pánico que escribe
+  `informes/fallo-<fecha>.txt` (versión, edición, canal que sigue, sistema con su versión, GPU, hilo,
+  mensaje, lugar, traza y últimas 40 líneas del registro, todo limpio), informe del motor de reuniones
+  cuando se cierra solo y de un cierre sin pánico (este no se ofrece: un apagado o cerrar sesión parecería
+  un fallo). Se guardan los 20 últimos.
+- Escritor: comprobado que hoy, si el hilo de la interfaz entra en pánico, el escritor **no** llega a
+  cerrarse (no se ejecuta su `Drop`) y lo que esperaba su pausa de escritura (hasta 2 s de texto) se
+  perdía. Ahora el gancho llama a `writer::emergency_flush` antes de nada (prueba unitaria y prueba de humo).
+- `crash_ui.rs`: el diálogo al arrancar tras un pánico (con el interruptor encendido) con el informe tal
+  cual, «Copiar», «Guardar como…», «Abrir un aviso en GitHub» (solo versión y sistema en la URL; el
+  formulario `fallo.yml` toma los `id` de sus campos) y «Cerrar»; se marca como visto al ofrecerse, así
+  que nunca se repite. Ajustes › General › «Registro e informes de fallo» y el interruptor también en la
+  pantalla de privacidad del primer uso.
+- Pedido por el dueño en el mismo PR: también los errores que **no** cierran Folio (un pánico en otro hilo o
+  capturado, un cambio que el escritor no pudo guardar, el motor de reuniones que se cae) dejan informe y,
+  con el interruptor encendido, se avisan al momento con un aviso abajo («Folio ha tenido un error, pero
+  sigue abierto» · «Ver informe», que abre el mismo diálogo). El mismo error se escribe una vez por
+  ejecución y como mucho 10 informes por ejecución; lo que se avisó no se vuelve a ofrecer al arrancar.
+  No entran los fallos de las copias de seguridad (ya tienen su aviso en la barra de estado) ni del
+  mantenimiento automático. Prueba: `FOLIO_DEBUG_ERROR=<ms>` y paso 7 de `smoke.sh`.
+- `.github/ISSUE_TEMPLATE/`: «Avisar de un fallo» y «Pedir algo», en español.
+- `FOLIO_DEBUG_PANIC=<ms>` (solo debug) y paso 6 de `tools/ci/smoke.sh`: provoca el fallo, comprueba el
+  informe (sin rutas bajo `$HOME`), que se ofrece en el siguiente arranque y no en el otro.
+- Sin verificar: Windows y macOS solo en CI (pruebas unitarias en los tres; la prueba de humo del fallo
+  corre en macOS y Linux); el diálogo con «Reducir movimiento» (usa los componentes de `folio-ui`, que lo
+  respetan, pero no se miró); «Guardar como…» con el selector nativo; un pánico con una libreta cifrada; un
+  fallo nativo (no pánico) en el equipo del dueño.
+
+## Entrega del 2026-12-11: desbloqueo rápido de libretas cifradas (rama `cloud/desbloqueo-rapido`, PR #12)
+
+- Diseño, amenazas por sistema, fuentes y pasos para el dueño en `docs/DESBLOQUEO_RAPIDO.md`. Cubre las filas
+  «Desbloqueo rápido (DEK en almacén seguro)» y «Windows Hello» del inventario; passkeys (PRF) siguen fuera.
+- La DEK no se guarda en el sistema: una clave que solo entrega el sistema tras comprobar que eres tú envuelve la
+  DEK en una ranura externa del `.keys`. Windows: firma de una credencial de Hello (nada secreto fuera del TPM);
+  macOS: llavero de inicio de sesión + LocalAuthentication (Touch ID o contraseña del Mac); Linux: Secret Service,
+  sin huella y dicho así en la interfaz. Identidad de compilación en la etiqueta: Nightly y Estable/Beta no comparten.
+- Ajustes › Libreta y seguridad › «Desbloqueo rápido» (pide contraseña y el aviso del sistema), botón en la
+  pantalla de bloqueo, contraseña siempre disponible, dentro del limitador de intentos.
+- Decidido: cambiar o restablecer la contraseña lo apaga (Ajustes lo vuelve a ofrecer); papelera, borrado y
+  quitar la contraseña borran la entrada del sistema; las ranuras no viajan en las copias; una copia en otra
+  carpeta pide la contraseña.
+- Linux: probado en CI (gnome-keyring real; la app bajo Xvfb abre una libreta con «Abrir con el llavero») y a
+  mano con todas las revocaciones. macOS: el llavero probado en CI; Touch ID solo compila. Windows Hello: solo
+  compila. Pendiente: pasar en macOS al llavero de protección de datos con control de acceso cuando Folio esté
+  firmado (TN3137); no se lanza el aviso solo al abrir (la app antigua lo hacía una vez por instalación).

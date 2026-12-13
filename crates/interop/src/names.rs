@@ -148,7 +148,7 @@ mod tests {
         assert_eq!(safe_stem(&long, "x").chars().count(), MAX_STEM);
         assert_eq!(safe_stem("🌱 Jardín 日本", "x"), "🌱 Jardín 日本");
         assert_eq!(safe_file_name("Foto.JPG", "archivo"), "Foto.jpg");
-        assert_eq!(safe_file_name("../../etc/passwd", "archivo"), "..-..-etc-passwd");
+        assert_eq!(safe_file_name("../../etc/passwd", "archivo"), "..-..-etc-passwd"); // ggignore
     }
 
     #[test]

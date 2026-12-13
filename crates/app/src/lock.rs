@@ -214,6 +214,12 @@ pub struct LockView {
     np1: Entity<TextField>,
     np2: Entity<TextField>,
     menu_open: bool,
+    /// The notebook folder id (Desbloqueo rápido entries are per folder).
+    notebook_id: String,
+    /// Desbloqueo rápido for this notebook, once read (off the UI thread: it may ask D-Bus).
+    quick: Option<crate::quick_unlock::QuickState>,
+    /// The system's dialog is open.
+    quick_busy: bool,
     focus_request: Option<Mode>,
     task: Option<Task<()>>,
     ticker: Option<Task<()>>,
@@ -257,6 +263,9 @@ impl LockView {
             np1,
             np2,
             menu_open: false,
+            notebook_id: info.id.clone(),
+            quick: None,
+            quick_busy: false,
             focus_request: None,
             task: None,
             ticker: None,
@@ -264,7 +273,82 @@ impl LockView {
         };
         me.check_wait(cx);
         me.focus_request = Some(Mode::Password);
+        me.read_quick(cx);
         me
+    }
+
+    /// Read whether this notebook has Desbloqueo rápido here (background: the keyring is over D-Bus).
+    fn read_quick(&mut self, cx: &mut Context<Self>) {
+        let (db, id) = (self.db.clone(), self.notebook_id.clone());
+        let task = cx.spawn(async move |this, cx| {
+            let st = cx
+                .background_spawn(async move {
+                    // Nothing to ask the system when the notebook has no slot of ours.
+                    if crate::quick_unlock::own_slots_in(&db, crate::quick_unlock::namespace(), &id).is_empty() {
+                        None
+                    } else {
+                        Some(crate::quick_unlock::state(crate::quick_unlock::system(), &db, &id))
+                    }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.quick = st.filter(|s| s.on);
+                cx.notify();
+            })
+            .ok();
+        });
+        task.detach();
+    }
+
+    /// «Usar Windows Hello» / «Usar Touch ID» / «Abrir con el llavero».
+    fn submit_quick(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.waiting() || self.mode != Mode::Password {
+            return;
+        }
+        let (db, id, reason) = (self.db.clone(), self.notebook_id.clone(), crate::quick_unlock::reason(&self.name));
+        self.begin(cx);
+        self.quick_busy = true;
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move { crate::quick_unlock::unlock(crate::quick_unlock::system(), &db, &id, &reason) })
+                .await;
+            this.update(cx, |this, cx| this.finished_quick(res, cx)).ok();
+        }));
+    }
+
+    fn finished_quick(&mut self, res: anyhow::Result<()>, cx: &mut Context<Self>) {
+        use crate::quick_unlock::QuickError;
+        self.busy = false;
+        self.quick_busy = false;
+        for f in [&self.pw, &self.rec] {
+            f.update(cx, |f, cx| f.set_disabled(false, cx));
+        }
+        match res {
+            Ok(()) => cx.emit(LockEvent::Unlocked),
+            Err(e) => {
+                if let Some(q) = e.downcast_ref::<QuickError>() {
+                    match q {
+                        QuickError::Cancelled => {}
+                        QuickError::Missing | QuickError::NotEnabled => {
+                            self.error = Some(q.to_string().into());
+                            self.quick = None;
+                        }
+                        other => self.error = Some(other.to_string().into()),
+                    }
+                } else {
+                    match e.downcast_ref::<CryptoError>() {
+                        Some(CryptoError::LockedOut { .. }) => {}
+                        Some(CryptoError::WrongKey) => {
+                            self.error = Some("La llave del sistema no abre esta libreta. Usa la contraseña.".into());
+                        }
+                        _ => self.error = Some(format!("No se pudo abrir la libreta: {e:#}").into()),
+                    }
+                }
+                self.check_wait(cx);
+                self.focus_request = Some(Mode::Password);
+            }
+        }
+        cx.notify();
     }
 
     /// The notebook this screen unlocks.
@@ -510,12 +594,13 @@ impl Render for LockView {
         let error_row = |msg: SharedString| {
             div()
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(t.space_1_5)
                 .text_size(t.text_sm)
+                .line_height(gpui::relative(t.line_normal))
                 .text_color(t.danger_text)
-                .child(Icon::new(IconName::CircleAlert).size(t.icon_sm).color(t.danger))
-                .child(msg)
+                .child(div().flex_none().pt(px(2.)).child(Icon::new(IconName::CircleAlert).size(t.icon_sm).color(t.danger)))
+                .child(div().flex_1().min_w_0().child(msg))
         };
         let primary = |id: &'static str, text: &'static str, enabled: bool, f: fn(&mut LockView, &mut Context<LockView>)| {
             Button::new(id, if busy { "Abriendo…" } else { text })
@@ -567,7 +652,26 @@ impl Render for LockView {
                             .child(div().flex_1().h_px().bg(t.border_subtle))
                             .child(div().text_size(t.text_xs).text_color(t.text_faint).child("o"))
                             .child(div().flex_1().h_px().bg(t.border_subtle)),
-                    )
+                    );
+                // Desbloqueo rápido: only when this notebook has it here. The password above always stays.
+                if let Some(q) = self.quick.clone() {
+                    use crate::quick_unlock::Availability;
+                    let m = q.availability.method();
+                    let ready = matches!(q.availability, Availability::Ready(_));
+                    let text: SharedString = if self.quick_busy { crate::wording::quick_waiting(m).into() } else { crate::wording::quick_button(m).into() };
+                    let mut quick = div().flex().flex_col().gap(t.space_1_5).w_full().child(
+                        Button::new("unlock-quick", text)
+                            .outline()
+                            .icon(if self.quick_busy { IconName::LoaderCircle } else { IconName::ScanFace })
+                            .disabled(!ready || busy || waiting)
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_quick(cx))),
+                    );
+                    if let Availability::Unavailable(_, why) = &q.availability {
+                        quick = quick.child(div().text_size(t.text_xs).text_color(t.text_faint).child(why.clone()));
+                    }
+                    col = col.child(fade_in(quick, "unlock-quick-in", &t));
+                }
+                col = col
                     .child(
                         Button::new("unlock-to-recovery", "Usar clave de recuperación")
                             .outline()

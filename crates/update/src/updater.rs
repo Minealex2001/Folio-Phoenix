@@ -21,6 +21,8 @@ use crate::version::{Version, current_version};
 /// Where the signed indexes are published: a release tagged `update-index` holding
 /// `folio-update-<channel>.json` (see `.github/workflows/release.yml`).
 pub const INDEX_BASE_URL: &str = "https://github.com/Minealex2001/Folio-Phoenix/releases/download/update-index";
+/// Where people download Folio by hand (a copy that cannot update itself points there).
+pub const RELEASES_PAGE_URL: &str = "https://github.com/Minealex2001/Folio-Phoenix/releases";
 /// Automatic checks: at most this often.
 pub const AUTO_CHECK_EVERY_MS: i64 = 6 * 60 * 60 * 1000;
 

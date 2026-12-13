@@ -36,7 +36,7 @@ pub const MAX_SIGNED_LEN: usize = 1 << 20;
 ///
 /// **The owner fills this in** with the output of `folio-sign keygen` (docs/ACTUALIZACIONES.md).
 /// While it is the placeholder, the app refuses to update ([`UpdateError::NoReleaseKey`]).
-pub const RELEASE_PUBLIC_KEY: &str = "PENDIENTE-CLAVE-PUBLICA-DE-FOLIO";
+pub const RELEASE_PUBLIC_KEY: &str = "DLh9Z349sFrmJvV7MvEziN8g3PZIbssgunA8qvUJeu8=";
 
 /// A public key used only by the tests and the fixture `tests/fixtures/folio-update-nightly.json`.
 /// Its private half was thrown away after signing the fixture; it is never trusted by the app.

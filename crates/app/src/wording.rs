@@ -53,6 +53,32 @@ pub fn file_manager_for(os: Os) -> &'static str {
     }
 }
 
+/// The system's own name: «Windows», «macOS», «Linux».
+pub fn system_name() -> &'static str {
+    system_name_for(OS)
+}
+
+pub fn system_name_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Windows",
+        Os::MacOs => "macOS",
+        Os::Linux => "Linux",
+    }
+}
+
+/// The button that shows a folder: «Mostrar en el Explorador» / «Mostrar en el Finder» / «Abrir la carpeta».
+pub fn open_in_file_manager() -> &'static str {
+    open_in_file_manager_for(OS)
+}
+
+pub fn open_in_file_manager_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Mostrar en el Explorador",
+        Os::MacOs => "Mostrar en el Finder",
+        Os::Linux => "Abrir la carpeta",
+    }
+}
+
 /// A shortcut written as `Mod+Mayús+T` (`Mod` is the platform's command key, as `keys::cmd!` binds it):
 /// «Ctrl+Mayús+T» on Windows and Linux, «⌘⇧T» on macOS (Apple writes modifiers as symbols, without
 /// separators: Human Interface Guidelines › Keyboards).
@@ -199,9 +225,9 @@ pub fn autostart_detail_for(os: Os) -> String {
 /// Words the settings search matches for the General section.
 pub const fn general_search_words() -> &'static str {
     match OS {
-        Os::Windows => "bandeja segundo plano cerrar minimizar iniciar windows arranque",
-        Os::MacOs => "barra de menús bandeja segundo plano cerrar minimizar iniciar sesión arranque macos",
-        Os::Linux => "bandeja segundo plano cerrar minimizar iniciar sesión arranque linux",
+        Os::Windows => "bandeja segundo plano cerrar minimizar iniciar windows arranque registro log informes fallo error privacidad",
+        Os::MacOs => "barra de menús bandeja segundo plano cerrar minimizar iniciar sesión arranque macos registro log informes fallo error privacidad",
+        Os::Linux => "bandeja segundo plano cerrar minimizar iniciar sesión arranque linux registro log informes fallo error privacidad",
     }
 }
 
@@ -293,6 +319,75 @@ pub fn search_task() -> &'static str {
     }
 }
 
+// -- Desbloqueo rápido (quick_unlock.rs): the words depend on what protects the key, not only on the system.
+
+use crate::quick_unlock::Method;
+
+/// The method as a title: «Windows Hello», «Touch ID», «Contraseña del Mac», «Llavero del sistema».
+pub fn quick_title(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Windows Hello",
+        Method::TouchId => "Touch ID",
+        Method::MacPassword => "Contraseña del Mac",
+        Method::Keyring => "Llavero del sistema",
+    }
+}
+
+/// The unlock screen's button.
+pub fn quick_button(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Usar Windows Hello",
+        Method::TouchId => "Usar Touch ID",
+        Method::MacPassword => "Usar la contraseña del Mac",
+        Method::Keyring => "Abrir con el llavero",
+    }
+}
+
+/// What the row in Ajustes says when the method is available.
+pub fn quick_detail(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Abre esta libreta con tu huella, tu rostro o tu PIN de Windows. La contraseña sigue funcionando.",
+        Method::TouchId => "Abre esta libreta con Touch ID o con la contraseña de tu Mac. La contraseña de la libreta sigue funcionando.",
+        Method::MacPassword => "Abre esta libreta con la contraseña de tu Mac (este Mac no tiene Touch ID). La contraseña de la libreta sigue funcionando.",
+        Method::Keyring => "Linux no ofrece huella: la libreta se abre con el llavero de tu sesión, sin preguntarte mientras la sesión esté abierta. Un programa que se ejecute con tu usuario podría leer esa llave. La contraseña sigue funcionando.",
+    }
+}
+
+/// While the system's dialog is open.
+pub fn quick_waiting(m: Method) -> String {
+    match m {
+        Method::WindowsHello => "Esperando a Windows Hello…".into(),
+        Method::TouchId | Method::MacPassword => "Esperando a que macOS compruebe que eres tú…".into(),
+        Method::Keyring => "Pidiendo la llave al llavero del sistema…".into(),
+    }
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_no_keyring() -> &'static str {
+    "No hay ningún llavero en marcha (Secret Service: GNOME Keyring, KWallet o KeePassXC). Instala o abre uno para usarlo."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_mac_no_password() -> &'static str {
+    "Este Mac no tiene contraseña de inicio de sesión ni Touch ID, así que macOS no puede comprobar que eres tú."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_missing() -> &'static str {
+    "Windows Hello no está configurado en este equipo. Configúralo en Configuración › Cuentas › Opciones de inicio de sesión."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_locked() -> &'static str {
+    "Windows Hello está bloqueado por demasiados intentos. Desbloquéalo con tu PIN y vuelve a probar."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_error() -> &'static str {
+    "Windows Hello no pudo completar la operación"
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +399,9 @@ mod tests {
         assert_eq!(tray_for(Os::MacOs), "la barra de menús");
         assert_eq!(tray_for(Os::Linux), "la bandeja");
         assert_eq!(file_manager_for(Os::MacOs), "el Finder");
+        assert_eq!(open_in_file_manager_for(Os::Windows), "Mostrar en el Explorador");
+        assert_eq!(open_in_file_manager_for(Os::MacOs), "Mostrar en el Finder");
+        assert_eq!(open_in_file_manager_for(Os::Linux), "Abrir la carpeta");
         assert_eq!(shortcut_for(Os::Windows, "Mod+Mayús+T"), "Ctrl+Mayús+T");
         assert_eq!(shortcut_for(Os::Linux, "Mod+K"), "Ctrl+K");
         assert_eq!(shortcut_for(Os::MacOs, "Mod+Mayús+T"), "⌘⇧T");

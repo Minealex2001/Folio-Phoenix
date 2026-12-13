@@ -57,6 +57,17 @@ impl SettingsView {
                 replay_id("upd-blocker", 0),
                 t,
             ));
+            if p.download_page {
+                col = col.child(fade_in(
+                    div().flex().child(
+                        Button::new("set-upd-releases", "Abrir la página de descargas")
+                            .icon(IconName::Download)
+                            .on_click(|_, _, cx| crate::kinds::open_url(cx, folio_update::updater::RELEASES_PAGE_URL)),
+                    ),
+                    replay_id("upd-releases", 0),
+                    t,
+                ));
+            }
         }
 
         // -- version and channel --

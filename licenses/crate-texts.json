@@ -311,6 +311,16 @@
    "note": "En la etiqueta de esta versión el repositorio solo trae LICENSE.md (sin texto ni línea de copyright); se usa LICENSE-MIT.txt de la rama principal (commit ee9a7ada, 2026-03-18: «Include license text in the repository»)."
   },
   {
+   "crate": "objc2-local-authentication",
+   "version": "0.3.2",
+   "license": "MIT",
+   "files": [
+    "objc2-LICENSE-MIT.txt"
+   ],
+   "source": "https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt",
+   "note": "En la etiqueta de esta versión el repositorio solo trae LICENSE.md (sin texto ni línea de copyright); se usa LICENSE-MIT.txt de la rama principal (commit ee9a7ada, 2026-03-18: «Include license text in the repository»)."
+  },
+  {
    "crate": "objc2-metal",
    "version": "0.3.2",
    "license": "MIT",
