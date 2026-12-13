@@ -34,6 +34,8 @@ pub struct Pal {
     pub frame: Hsla,
     pub highlight: Hsla,
     pub danger: Hsla,
+    /// Marks drawn on the accent (the tick of a done to-do block).
+    pub on_accent: Hsla,
     pub dark: bool,
     pub font: gpui::SharedString,
 }
@@ -54,6 +56,7 @@ impl Pal {
             frame: t.border_strong,
             highlight: t.warning,
             danger: t.danger,
+            on_accent: t.on_accent,
             dark,
             font: t.sans.clone(),
         }
@@ -129,6 +132,12 @@ pub struct Scene<'a> {
     pub reduce_motion: bool,
     /// Draw the handles (full-screen editor only).
     pub handles: bool,
+    /// Selected strokes (outlined).
+    pub sel_strokes: &'a [String],
+    /// Pictures of turned nodes (`None`: their text is drawn level).
+    pub raster: Option<&'a std::cell::RefCell<crate::canvas_raster::RasterCache>>,
+    /// Pictures that are not loaded stay a still placeholder (the history's preview loads none).
+    pub still_images: bool,
 }
 
 /// Length of the small appearance animations, ms.
@@ -246,7 +255,7 @@ pub fn paint_scene(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Wi
             if grow < 1. {
                 busy = true;
             }
-            paint_node(s, n, origin, pal, grow, window, cx);
+            paint_node(s, n, origin, pal, grow, &view, window, cx);
         }
         // Search matches.
         for id in s.hits {
@@ -254,6 +263,15 @@ pub fn paint_scene(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Wi
                 let strong = s.hit == Some(id.as_str());
                 let b = screen_rect(&s.cam, origin, &cv_aabb(n).inflate(4. / s.cam.scale));
                 window.paint_quad(gpui::quad(b, px(6.), gpui::transparent_black(), px(if strong { 2.5 } else { 1.5 }), alpha(pal.highlight, if strong { 1. } else { 0.7 }), BorderStyle::Solid));
+            }
+        }
+        // Selected strokes: a dashed box around each.
+        if !s.sel_strokes.is_empty() {
+            let t = if s.reduce_motion { 1. } else { s.sel_t };
+            for st in d.strokes.iter().filter(|st| s.sel_strokes.contains(&st.id)) {
+                if let Some(b) = st.bounds() {
+                    dashed_rect(window, screen_rect(&s.cam, origin, &b.inflate(3. / s.cam.scale)), alpha(pal.accent, 0.85 * t.max(0.2)), 1.2);
+                }
             }
         }
         // Selection.
@@ -290,10 +308,13 @@ pub fn paint_scene(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Wi
                 let (a, b) = (point(origin.x + px(top.0 as f32), origin.y + px(top.1 as f32)), point(origin.x + px(rot.0 as f32), origin.y + px(rot.1 as f32)));
                 stroke_poly(window, &[a, b], false, 1.2, alpha(pal.accent, 0.7 * t));
                 window.paint_quad(gpui::quad(Bounds::new(b - point(px(6.), px(6.)), size(px(12.), px(12.))), px(6.), pal.bg, px(1.8), alpha(pal.accent, t), BorderStyle::Solid));
-            } else if s.handles && s.sel.len() > 1 {
+            } else if s.handles && (s.sel.len() > 1 || !s.sel_strokes.is_empty()) {
                 let mut r: Option<Rect> = None;
                 for n in d.nodes.iter().filter(|n| s.sel.contains(&n.id)) {
                     let b = cv_aabb(n);
+                    r = Some(r.map_or(b, |r| r.union(&b)));
+                }
+                for b in d.strokes.iter().filter(|st| s.sel_strokes.contains(&st.id)).filter_map(|st| st.bounds()) {
                     r = Some(r.map_or(b, |r| r.union(&b)));
                 }
                 if let Some(r) = r {
@@ -468,7 +489,68 @@ fn paint_frame(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, window: &m
     }
 }
 
-fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, window: &mut Window, cx: &mut App) {
+/// The lines GPUI breaks `text` into at the canvas font size within `width` canvas units (the same
+/// lines an unturned node shows), for drawing it turned.
+pub fn text_lines(text: &str, width: f64, pal: &Pal, window: &mut Window) -> Vec<String> {
+    let text = text.trim_end();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let run = TextRun { len: text.len(), font: gpui::font(pal.font.clone()), color: pal.text, background_color: None, underline: None, strikethrough: None };
+    let Ok(lines) = window.text_system().shape_text(text.to_string().into(), px(FONT), &[run], Some(px(width.max(4.) as f32)), None) else {
+        return text.lines().map(str::to_string).collect();
+    };
+    let mut out = Vec::new();
+    for l in &lines {
+        let src: &str = &l.text;
+        let mut start = 0;
+        for b in &l.wrap_boundaries {
+            let at = l.unwrapped_layout.runs.get(b.run_ix).and_then(|r| r.glyphs.get(b.glyph_ix)).map(|g| g.index).unwrap_or(src.len());
+            let at = at.clamp(start, src.len());
+            out.push(src[start..at].to_string());
+            start = at;
+        }
+        out.push(src[start..].to_string());
+    }
+    out
+}
+
+/// The to-do mark and the text beside it, in the node's frame: box rect and text inset.
+fn todo_parts(n: &Node) -> Option<(Rect, f64)> {
+    cv::geom::todo_box(n).map(|b| (Rect::new(b.x - n.x, b.y - n.y, b.w, b.h), b.w + 6.))
+}
+
+/// Paint the turned content of `m` (whose fill and outline are already painted) as a picture.
+/// `false` when there is no picture to paint (no cache, or nothing came out).
+fn paint_turned(s: &Scene, m: &Node, content: crate::canvas_raster::Content, origin: Point<Pixels>, view: &Rect, window: &mut Window) -> bool {
+    let Some(cache) = s.raster else { return false };
+    let c = m.rect().center();
+    let local_view = Rect::new(view.x - c.0, view.y - c.1, view.w, view.h);
+    let dpr = window.scale_factor() as f64;
+    let Some((img, covers)) = cache.borrow_mut().get(&content, s.cam.scale, dpr, &local_view) else { return false };
+    let k = s.cam.scale;
+    let cs = sp(&s.cam, origin, c);
+    let b = Bounds::new(point(cs.x + px((covers.x * k) as f32), cs.y + px((covers.y * k) as f32)), size(px((covers.w * k) as f32), px((covers.h * k) as f32)));
+    let _ = window.paint_image(b, b, Corners::default(), img, 0, false);
+    true
+}
+
+/// The box of a to-do block, unturned: a rounded square, filled with a tick when done.
+fn paint_check(b: Bounds<Pixels>, checked: bool, text_c: Hsla, pal: &Pal, window: &mut Window) {
+    let side = f32::from(b.size.width);
+    let r = px((side * 0.22).max(2.));
+    if checked {
+        window.paint_quad(gpui::quad(b, r, pal.accent, px(0.), gpui::transparent_black(), BorderStyle::Solid));
+        let p = |x: f32, y: f32| point(b.origin.x + px(side * x), b.origin.y + px(side * y));
+        stroke_poly(window, &[p(0.24, 0.52), p(0.43, 0.72), p(0.77, 0.3)], false, (side * 0.12).max(1.), pal.on_accent);
+    } else {
+        window.paint_quad(gpui::quad(b, r, gpui::transparent_black(), px(1.5), alpha(text_c, 0.6), BorderStyle::Solid));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, view: &Rect, window: &mut Window, cx: &mut App) {
+    use crate::canvas_raster::{CheckBox, Content, Rgba, TextBlock};
     let k = s.cam.scale as f32;
     let (fill, text_c) = node_colors(n, pal);
     let fade = if grow < 1. { (grow * 1.4).min(1.) } else { 1. };
@@ -485,21 +567,37 @@ fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, 
     }
     let screen = screen_rect(&s.cam, origin, &m.rect());
     let rotated = m.rotation != 0.;
+    let editing = s.editing == Some(n.id.as_str());
+    let content = |text: Option<TextBlock>, check: Option<CheckBox>, image: Option<Arc<gpui::RenderImage>>, corner: f64| Content { w: m.width, h: m.height, rotation: m.rotation, text, check, image, corner };
     match &m.ty {
         NodeType::Shape => {
             let outline: Vec<Point<Pixels>> = cv::geom::node_outline(&m).iter().map(|p| sp(&s.cam, origin, *p)).collect();
             fill_poly(window, &outline, fill);
             let border = if n.color.is_some() { alpha(gpui::black(), 0.28) } else { pal.node_border };
             stroke_poly(window, &outline, true, 1.5, alpha(border, fade));
-            if s.editing != Some(n.id.as_str()) {
-                let inset = match m.shape {
-                    ShapeType::Diamond | ShapeType::Triangle => f32::from(screen.size.width) * 0.12,
-                    ShapeType::Ellipse => f32::from(screen.size.width) * 0.06,
+            if !editing {
+                let inset_u = match m.shape {
+                    ShapeType::Diamond | ShapeType::Triangle => m.width * 0.12,
+                    ShapeType::Ellipse => m.width * 0.06,
                     _ => 0.,
                 };
-                let screen = text_box(screen, m.rotation);
-                let b = if m.shape == ShapeType::Triangle && !rotated { Bounds::new(point(screen.origin.x, screen.origin.y + screen.size.height * 0.3), size(screen.size.width, screen.size.height * 0.7)) } else { screen };
-                paint_text(n.shown_text(), b, k, alpha(text_c, fade), true, inset, pal, window, cx);
+                let mut turned = false;
+                if rotated && !n.shown_text().trim().is_empty() && FONT * k >= 4. {
+                    // The text box in the node's frame (a triangle keeps its text in the lower part).
+                    let (by, bh) = if m.shape == ShapeType::Triangle { (m.height * 0.3, m.height * 0.7) } else { (0., m.height) };
+                    let pad = PAD as f64;
+                    let width = (m.width - 2. * (pad + inset_u)).max(4.);
+                    let lines = text_lines(n.shown_text(), width, pal, window);
+                    let total = lines.len() as f64 * LINE as f64;
+                    let top = by + ((bh - total) / 2.).max(pad * 0.4);
+                    let t = TextBlock { lines, x: pad + inset_u, width, top, bottom: m.height - 2., font: FONT as f64, line: LINE as f64, center: true, color: Rgba::of(alpha(text_c, fade)), struck: false };
+                    turned = paint_turned(s, &m, content(Some(t), None, None, 0.), origin, view, window);
+                }
+                if !turned {
+                    let screen = text_box(screen, m.rotation);
+                    let b = if m.shape == ShapeType::Triangle && !rotated { Bounds::new(point(screen.origin.x, screen.origin.y + screen.size.height * 0.3), size(screen.size.width, screen.size.height * 0.7)) } else { screen };
+                    paint_text(n.shown_text(), b, k, alpha(text_c, fade), true, inset_u as f32 * k, pal, window, cx);
+                }
             }
         }
         NodeType::Image => {
@@ -516,19 +614,21 @@ fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, 
                     let r = px(6. * k.min(1.5));
                     let _ = window.paint_image(screen, ib, Corners::all(r), data, 0, false);
                 }
+                Some(data) if paint_turned(s, &m, content(None, None, Some(data.clone()), 6.), origin, view, window) => {}
                 other => {
                     let pts: Vec<Point<Pixels>> = cv::geom::node_corners(&m).iter().map(|p| sp(&s.cam, origin, *p)).collect();
                     fill_poly(window, &pts, alpha(pal.node_fill, fade));
                     stroke_poly(window, &pts, true, 1., pal.node_border);
-                    let label = if n.image_url.as_deref().unwrap_or("").is_empty() {
+                    let url = n.image_url.as_deref().unwrap_or("");
+                    let label = if url.is_empty() {
                         "Sin imagen"
-                    } else if rotated && other.is_some() {
-                        "Imagen girada"
+                    } else if s.still_images || other.is_some() {
+                        "Imagen"
                     } else {
                         "Cargando imagen…"
                     };
-                    paint_text(label, screen, k, pal.faint, true, 0., pal, window, cx);
-                    if other.is_none() && !n.image_url.as_deref().unwrap_or("").is_empty() {
+                    paint_text(label, text_box(screen, m.rotation), k, pal.faint, true, 0., pal, window, cx);
+                    if other.is_none() && !url.is_empty() && !s.still_images {
                         window.request_animation_frame();
                     }
                 }
@@ -544,30 +644,47 @@ fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, 
             } else {
                 window.paint_quad(gpui::quad(screen, px(8. * k.min(1.5)), fill, px(1.), alpha(border, fade), BorderStyle::Solid));
             }
-            if s.editing != Some(n.id.as_str()) {
-                let mut text = n.shown_text().to_string();
-                if m.ty == NodeType::FolioBlock {
-                    if let Some(kind) = &n.folio_block_type {
-                        let mark = match kind.as_str() {
-                            "todo" => if n.folio_block_checked == Some(true) { "☑ " } else { "☐ " },
-                            "bullet" => "• ",
-                            "h1" | "h2" | "h3" => "",
-                            _ => "",
-                        };
-                        text = format!("{mark}{text}");
+            let todo = todo_parts(&m);
+            let checked = n.folio_block_checked == Some(true);
+            if !editing || todo.is_some() {
+                let mut text = if editing { String::new() } else { n.shown_text().to_string() };
+                if m.ty == NodeType::FolioBlock && !editing {
+                    if n.folio_block_type.as_deref() == Some("bullet") {
+                        text = format!("• {text}");
                     }
                     if text.trim().is_empty() {
                         text = "Bloque vacío".into();
                     }
                 }
-                let placeholder = text.trim().is_empty() && n.ty == NodeType::Text;
-                let tb = text_box(screen, m.rotation);
-                if placeholder {
-                    if s.handles {
-                        paint_text("Doble clic para escribir", tb, k, alpha(text_c, 0.4 * fade), false, 0., pal, window, cx);
+                let placeholder = !editing && text.trim().is_empty() && n.ty == NodeType::Text;
+                if placeholder && !s.handles {
+                    text.clear();
+                }
+                let (shown, color) = if placeholder { ("Doble clic para escribir".to_string(), alpha(text_c, 0.4 * fade)) } else if todo.is_some() && checked { (text, alpha(text_c, 0.55 * fade)) } else { (text, alpha(text_c, fade)) };
+                let inset = todo.map(|t| t.1).unwrap_or(0.);
+                let mut turned = false;
+                if rotated && FONT * k >= 4. && (!shown.trim().is_empty() || todo.is_some()) {
+                    let pad = PAD as f64;
+                    let width = (m.width - 2. * pad - inset).max(4.);
+                    let lines = text_lines(&shown, width, pal, window);
+                    let t = TextBlock { lines, x: pad + inset, width, top: pad, bottom: m.height - 2., font: FONT as f64, line: LINE as f64, center: false, color: Rgba::of(color), struck: todo.is_some() && checked };
+                    let check = todo.map(|(b, _)| CheckBox { rect: b, checked, border: Rgba::of(alpha(text_c, 0.6)), fill: Rgba::of(pal.accent), mark: Rgba::of(pal.on_accent) });
+                    turned = paint_turned(s, &m, content(Some(t), check, None, 0.), origin, view, window);
+                }
+                if !turned {
+                    let tb = text_box(screen, m.rotation);
+                    if let Some((b, _)) = todo.filter(|_| !rotated) {
+                        let cb = Bounds::new(point(screen.origin.x + px(b.x as f32 * k), screen.origin.y + px(b.y as f32 * k)), size(px(b.w as f32 * k), px(b.h as f32 * k)));
+                        if f32::from(cb.size.width) >= 3. {
+                            paint_check(cb, checked, text_c, pal, window);
+                        }
                     }
-                } else {
-                    paint_text(&text, tb, k, alpha(text_c, fade), rotated, 0., pal, window, cx);
+                    let tb = if todo.is_some() && !rotated { Bounds::new(point(tb.origin.x + px(inset as f32 * k), tb.origin.y), size((tb.size.width - px(inset as f32 * k)).max(px(1.)), tb.size.height)) } else { tb };
+                    if todo.is_some() && checked && !rotated {
+                        paint_text_struck(&shown, tb, k, color, pal, window, cx);
+                    } else {
+                        paint_text(&shown, tb, k, color, rotated, 0., pal, window, cx);
+                    }
                 }
             }
         }
@@ -577,6 +694,35 @@ fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, 
         let b = Bounds::new(point(screen.right() - px(16.), screen.origin.y + px(4.)), size(px(12.), px(12.)));
         window.paint_quad(gpui::quad(b, px(3.), alpha(pal.muted, 0.5), px(0.), gpui::transparent_black(), BorderStyle::Solid));
     }
+}
+
+/// [`paint_text`] crossed out (a done to-do block).
+fn paint_text_struck(text: &str, b: Bounds<Pixels>, k: f32, color: Hsla, pal: &Pal, window: &mut Window, cx: &mut App) {
+    let fs = FONT * k;
+    let text = text.trim_end();
+    if text.is_empty() || fs < 4. {
+        paint_text(text, b, k, color, false, 0., pal, window, cx);
+        return;
+    }
+    let lh = px(LINE * k);
+    let pad = PAD * k;
+    let inner_w = (b.size.width - px(2. * pad)).max(px(4.));
+    let strike = Some(gpui::StrikethroughStyle { thickness: px((k * 1.2).max(1.)), color: Some(color) });
+    let run = TextRun { len: text.len(), font: gpui::font(pal.font.clone()), color, background_color: None, underline: None, strikethrough: strike };
+    let Ok(lines) = window.text_system().shape_text(text.to_string().into(), px(fs), &[run], Some(inner_w), None) else { return };
+    let mut y = b.origin.y + px(pad);
+    let x = b.origin.x + px(pad);
+    let clip = Bounds::new(point(b.origin.x + px(2.), b.origin.y + px(2.)), size((b.size.width - px(4.)).max(px(0.)), (b.size.height - px(4.)).max(px(0.))));
+    window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+        for l in &lines {
+            let hgt = l.size(lh).height;
+            let _ = l.paint(point(x, y), lh, TextAlign::Left, Some(Bounds::new(point(x, y), size(inner_w, hgt))), window, cx);
+            y += hgt;
+            if y > b.bottom() {
+                break;
+            }
+        }
+    });
 }
 
 /// Where a node's text goes: gpui cannot turn text, so a turned node keeps it level, in the

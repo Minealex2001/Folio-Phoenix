@@ -39,6 +39,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 futures = "0.3"
 # The Documents folder on Windows, macOS and Linux (default place for backups). MIT/Apache-2.0.
 dirs = "6"
+# Rotated canvas nodes drawn turned (text and pictures; gpui cannot turn them): the resvg/tiny-skia
+# folio-interop already uses for the canvas PNG export, and the image/smallvec gpui's RenderImage is
+# made of. All already in the tree. Apache-2.0 OR MIT (resvg) / BSD-3-Clause (tiny-skia) / MIT OR Apache-2.0.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+smallvec = "1"
 
 # Tray icon, single instance, autostart entry (the same windows-sys gpui already pulls in).
 [target.'cfg(windows)'.dependencies]

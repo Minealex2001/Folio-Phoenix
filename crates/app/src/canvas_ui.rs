@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::canvas_paint::{self as paint, Pal};
-use crate::canvas_view::{BLOCK_H, CONTEXT, CanvasEvent, CanvasRedo, CanvasUndo, CanvasView, PEN_WIDTHS, Popup, Tool};
+use crate::canvas_view::{BLOCK_H, CONTEXT, CanvasCopy, CanvasCut, CanvasEvent, CanvasPaste, CanvasRedo, CanvasUndo, CanvasView, PEN_WIDTHS, Popup, Tool};
 
 /// Small drawings for the tools the icon set lacks.
 #[derive(Clone, Copy, PartialEq)]
@@ -449,7 +449,7 @@ impl CanvasView {
                 .child(text_button(t, "cv-elabel", Some(IconName::Type), "Etiqueta", false).on_click(cx.listener(move |v, _, window, cx| v.start_edit(&eid, true, false, window, cx))))
                 .child(sep(t))
                 .child(IconButton::new("cv-edel", IconName::Trash2).tooltip("Eliminar conector (Supr)").on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx))));
-        } else if !self.sel.is_empty() {
+        } else if !self.sel.is_empty() || !self.sel_strokes.is_empty() {
             key = "sel";
             let d = &self.doc.data;
             let nodes: Vec<&cv::Node> = d.nodes.iter().filter(|n| self.sel.contains(&n.id)).collect();
@@ -457,7 +457,12 @@ impl CanvasView {
             let locked = self.selection_locked();
             let grouped = self.selection_grouped();
             let cur = nodes.first().and_then(|n| n.color.clone());
-            row = row.child(div().px(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if nodes.len() == 1 {
+            let ns = self.sel_strokes.len();
+            row = row.child(div().px(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if nodes.is_empty() {
+                if ns == 1 { "Trazo".to_string() } else { format!("{ns} trazos") }
+            } else if ns > 0 {
+                format!("{} elementos", nodes.len() + ns)
+            } else if nodes.len() == 1 {
                 match nodes[0].ty {
                     NodeType::Shape => nodes[0].shape.label().to_string(),
                     NodeType::Text => "Nota".into(),
@@ -469,7 +474,7 @@ impl CanvasView {
             } else {
                 format!("{} elementos", nodes.len())
             })));
-            if !locked {
+            if !locked && !nodes.is_empty() {
                 let fill = match cur.as_deref() {
                     Some(c) => paint::hex(c).unwrap_or(pal.node_fill),
                     None => pal.node_fill,
@@ -512,9 +517,14 @@ impl CanvasView {
             if nodes.len() > 1 || grouped {
                 row = row.child(IconButton::new("cv-group", IconName::Layers).selected(grouped).tooltip(if grouped { "Desagrupar" } else { "Agrupar" }).on_click(cx.listener(|v, _, _, cx| v.toggle_group(cx))));
             }
+            if !nodes.is_empty() {
+                row = row.child(IconButton::new("cv-lock", IconName::Lock).selected(locked).tooltip(if locked { "Desbloquear" } else { "Bloquear" }).on_click(cx.listener(|v, _, _, cx| v.toggle_lock(cx)))).child(sep(t));
+            }
             row = row
-                .child(IconButton::new("cv-lock", IconName::Lock).selected(locked).tooltip(if locked { "Desbloquear" } else { "Bloquear" }).on_click(cx.listener(|v, _, _, cx| v.toggle_lock(cx))))
-                .child(sep(t))
+                .child(text_button(t, "cv-cut", None, "Cortar", false).tooltip(Tooltip::with_kbd("Cortar", crate::wording::shortcut("Mod+X"))).on_click(cx.listener(|v, _, _, cx| v.cut_selection(cx))))
+                .child(text_button(t, "cv-copy", None, "Copiar", false).tooltip(Tooltip::with_kbd("Copiar", crate::wording::shortcut("Mod+C"))).on_click(cx.listener(|v, _, _, cx| {
+                    v.copy_selection(cx);
+                })))
                 .child(IconButton::new("cv-dup", IconName::Copy).tooltip("Duplicar").on_click(cx.listener(|v, _, _, cx| v.duplicate_selection(cx))))
                 .when(!locked, |r| r.child(IconButton::new("cv-del", IconName::Trash2).tooltip("Eliminar (Supr)").on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx)))));
         } else {
@@ -526,6 +536,9 @@ impl CanvasView {
 
     fn render_popup(&self, t: &Tokens, pal: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.popup?;
+        if p == Popup::Menu {
+            return self.render_menu(cx);
+        }
         let card = |w: f32| div().w(px(w)).p(px(8.)).rounded(t.radius_lg).bg(t.surface_raised).border_1().border_color(t.border).shadow(t.shadow_raised()).occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let (el, top, right): (AnyElement, f32, bool) = match p {
             Popup::Fill => {
@@ -651,6 +664,7 @@ impl CanvasView {
                 col = col.child(div().px(px(8.)).pt(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Fondo blanco, recortado al contenido"));
                 (col.into_any_element(), 4., true)
             }
+            Popup::Menu => return None,
         };
         let wrap = div().absolute().top(px(top + if right { 0. } else { 0. }));
         let wrap = if right { wrap.right(px(14.)) } else { wrap.left_0().right_0().flex().justify_center() };
@@ -819,6 +833,21 @@ impl CanvasView {
             .on_key_up(cx.listener(|v, ev: &KeyUpEvent, _, cx| v.on_key_up(ev, cx)))
             .on_action(cx.listener(|v, _: &CanvasUndo, _, cx| v.undo(cx)))
             .on_action(cx.listener(|v, _: &CanvasRedo, _, cx| v.redo(cx)))
+            .on_action(cx.listener(|v, _: &CanvasCopy, _, cx| {
+                if v.editing.is_none() {
+                    v.copy_selection(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &CanvasCut, _, cx| {
+                if v.editing.is_none() {
+                    v.cut_selection(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &CanvasPaste, window, cx| {
+                if v.editing.is_none() {
+                    v.paste(None, window, cx);
+                }
+            }))
             .size_full()
             .flex()
             .flex_col()

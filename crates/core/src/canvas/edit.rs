@@ -318,6 +318,39 @@ impl CanvasDoc {
         hit.len()
     }
 
+    /// The topmost stroke under `p` (`slop` canvas units of tolerance beyond its width).
+    pub fn stroke_at(&self, p: (f64, f64), slop: f64) -> Option<String> {
+        self.data.strokes.iter().rev().find(|s| geom::stroke_near(s, p, slop + s.stroke_width / 2.)).map(|s| s.id.clone())
+    }
+
+    /// Strokes with a point inside a selection rectangle.
+    pub fn strokes_in(&self, r: &Rect) -> Vec<String> {
+        self.data.strokes.iter().filter(|s| s.points.iter().any(|p| r.contains((p.x, p.y)))).map(|s| s.id.clone()).collect()
+    }
+
+    /// Bounds of some strokes.
+    pub fn stroke_bounds_of(&self, ids: &[String]) -> Option<Rect> {
+        let mut r: Option<Rect> = None;
+        for b in self.data.strokes.iter().filter(|s| ids.contains(&s.id)).filter_map(|s| s.bounds()) {
+            r = Some(r.map_or(b, |r| r.union(&b)));
+        }
+        r
+    }
+
+    /// Move strokes by a canvas distance (inside a gesture: no undo step).
+    pub fn move_strokes(&mut self, ids: &[String], dx: f64, dy: f64) {
+        if ids.is_empty() || (dx == 0. && dy == 0.) {
+            return;
+        }
+        for s in self.data.strokes.iter_mut().filter(|s| ids.contains(&s.id)) {
+            for p in &mut s.points {
+                p.x += dx;
+                p.y += dy;
+            }
+        }
+        self.revision += 1;
+    }
+
     /// Strokes the eraser would take at `p` (to show them fading while it passes).
     pub fn strokes_near(&self, p: (f64, f64), r: f64) -> Vec<String> {
         self.data.strokes.iter().filter(|s| geom::stroke_near(s, p, r)).map(|s| s.id.clone()).collect()
@@ -416,13 +449,20 @@ impl CanvasDoc {
     /// Delete nodes and connectors (one undo step): connectors of deleted nodes go too, groups
     /// left with one node dissolve, frames forget them.
     pub fn delete(&mut self, nodes: &[String], edges: &[String]) -> bool {
-        if nodes.is_empty() && edges.is_empty() {
+        self.delete_all(nodes, edges, &[])
+    }
+
+    /// [`CanvasDoc::delete`] that also takes strokes away (one undo step for all of it).
+    pub fn delete_all(&mut self, nodes: &[String], edges: &[String], strokes: &[String]) -> bool {
+        if nodes.is_empty() && edges.is_empty() && strokes.is_empty() {
             return false;
         }
+        let sset: HashSet<&str> = strokes.iter().map(String::as_str).collect();
         let nodes: Vec<String> = nodes.iter().filter(|id| self.data.node(id).is_some_and(|n| !n.locked)).cloned().collect();
         let set: HashSet<&str> = nodes.iter().map(String::as_str).collect();
         let eset: HashSet<&str> = edges.iter().map(String::as_str).collect();
         self.change(|d| {
+            d.strokes.retain(|s| !sset.contains(s.id.as_str()));
             d.nodes.retain(|n| !set.contains(n.id.as_str()));
             d.edges.retain(|e| !eset.contains(e.id.as_str()) && !set.contains(e.from_node_id.as_str()) && !set.contains(e.to_node_id.as_str()));
             for n in &mut d.nodes {
@@ -676,6 +716,11 @@ fn repair_groups(d: &mut CanvasData) {
     for g in &mut d.groups {
         g.child_node_ids = members[&g.id].clone();
     }
+}
+
+/// [`refit_frames`] for the other editing modules.
+pub(super) fn refit(d: &mut CanvasData, moved: &[String]) {
+    refit_frames(d, moved);
 }
 
 /// Nodes in `moved` join the smallest frame that holds their centre (or leave the one they were in).

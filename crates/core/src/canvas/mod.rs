@@ -12,6 +12,7 @@
 
 pub mod geom;
 pub mod edit;
+pub mod clip;
 pub mod svg;
 mod templates;
 

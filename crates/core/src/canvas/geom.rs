@@ -377,3 +377,28 @@ pub fn edge_paths(d: &CanvasData) -> Vec<(usize, EdgePath)> {
         })
         .collect()
 }
+
+/// Canvas point `p` in the node's own, unrotated frame (what a hit test inside the node needs).
+pub fn local_point(n: &Node, p: (f64, f64)) -> (f64, f64) {
+    rotate(p, n.rect().center(), -n.rotation)
+}
+
+/// Side of the check box of an embedded to-do block, canvas units.
+pub const TODO_BOX: f64 = 16.;
+
+/// Is `n` an embedded to-do block (it shows a check box)? The old app's type is `todo`; `task`
+/// is the new app's.
+pub fn is_todo(n: &Node) -> bool {
+    n.ty == NodeType::FolioBlock && matches!(n.folio_block_type.as_deref(), Some("todo" | "task"))
+}
+
+/// The check box of an embedded to-do block, in the node's unrotated frame (top left, inside the
+/// padding, like the old app's).
+pub fn todo_box(n: &Node) -> Option<Rect> {
+    is_todo(n).then(|| Rect::new(n.x + super::svg::PAD, n.y + super::svg::PAD, TODO_BOX, TODO_BOX))
+}
+
+/// Does a click at canvas point `p` land on the node's check box? (`slop`: extra room around it.)
+pub fn hit_todo_box(n: &Node, p: (f64, f64), slop: f64) -> bool {
+    n.visible && todo_box(n).is_some_and(|b| b.inflate(slop).contains(local_point(n, p)))
+}

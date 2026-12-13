@@ -626,6 +626,28 @@ fn search_accents_case_trash_and_titles() {
     assert_consistent(&s);
 }
 
+#[test]
+fn search_reads_canvas_text_not_its_json() {
+    let dir = TempDir::new().unwrap();
+    let mut s = new_store(&dir);
+    let p = s.create_page(None, "Pizarra").unwrap().id;
+    let canvas = r#"{"nodes":[{"id":"n1","type":"text","x":0.0,"y":0.0,"width":200.0,"height":120.0,"text":"Plan de lanzamiento\nsegunda fase","shapeType":"rectangle"},{"id":"n2","type":"folioBlock","x":0.0,"y":0.0,"width":200.0,"height":120.0,"shapeType":"rectangle","folioBlockType":"todo","folioBlockText":"Revisar presupuesto"}],"edges":[],"strokes":[],"viewportX":0.0,"viewportY":0.0,"viewportScale":1.0}"#;
+    let b: Block = serde_json::from_value(serde_json::json!({"id": "cv", "type": "canvas", "text": canvas})).unwrap();
+    s.insert_block_between(&p, None, None, &b).unwrap();
+    s.insert_block_between(&p, None, None, &blk("t", "un rectangle de verdad")).unwrap();
+    // The text of the nodes, also a word after a line break and an embedded block's text.
+    assert_eq!(blocks_of_hits(&s, "lanzamiento"), ["cv"]);
+    assert_eq!(blocks_of_hits(&s, "segunda"), ["cv"]);
+    assert_eq!(blocks_of_hits(&s, "presupuesto"), ["cv"]);
+    // Keys and enum names of the JSON are not text.
+    assert_eq!(blocks_of_hits(&s, "rectangle"), ["t"]);
+    assert!(blocks_of_hits(&s, "shapeType").is_empty());
+    // A clean snippet with the word marked.
+    let h = s.search("fase", 10).unwrap();
+    assert_eq!(h.len(), 1);
+    assert_eq!(h[0].snippet, "Plan de lanzamiento · segunda \u{E000}fase\u{E001} · Revisar presupuesto");
+}
+
 // ------------------------------------------------------------ crash safety
 
 fn snapshot(s: &Store) -> (i64, i64, i64, Vec<String>) {

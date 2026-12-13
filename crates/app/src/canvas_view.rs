@@ -24,7 +24,7 @@ use gpui::{
 use crate::canvas_paint::{self as paint, Pal, Scene};
 use crate::editor::{EditorEvent, TextEditor};
 
-actions!(folio_canvas, [CanvasUndo, CanvasRedo]);
+actions!(folio_canvas, [CanvasUndo, CanvasRedo, CanvasCopy, CanvasCut, CanvasPaste]);
 pub(crate) const CONTEXT: &str = "FolioCanvas";
 
 /// Undo and redo inside the canvas (the page's own Ctrl+Z is bound in an outer context).
@@ -33,6 +33,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("z"), CanvasUndo, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("y"), CanvasRedo, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("shift-z"), CanvasRedo, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("c"), CanvasCopy, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("x"), CanvasCut, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("v"), CanvasPaste, Some(CONTEXT)),
     ]);
 }
 
@@ -45,7 +48,7 @@ const SLOP: f64 = 3.;
 pub const PEN_WIDTHS: [f64; 3] = [1.5, 2.5, 5.];
 pub const MARKER_WIDTH: f64 = 16.;
 /// New notes are yellow sticky notes, like the old app's.
-const NOTE_COLOR: &str = "#FFF9C4";
+pub(crate) const NOTE_COLOR: &str = "#FFF9C4";
 /// Eraser radius, screen pixels.
 const ERASER_R: f64 = 12.;
 
@@ -88,14 +91,18 @@ pub enum CanvasEvent {
     Fullscreen(bool),
     /// Choose a picture for a new image node at this canvas point.
     PickImage((f64, f64)),
+    /// A picture from the clipboard: store it and put an image node at this canvas point.
+    PasteImage { bytes: Vec<u8>, at: (f64, f64) },
+    /// Image nodes pasted in: the block now uses these pictures too.
+    UsesImages(Vec<String>),
 }
 
 pub(crate) enum Gesture {
     Pan { last: (f64, f64) },
-    Move { ids: Vec<String>, start: (f64, f64), last: (f64, f64), moved: bool, clicked: Option<String> },
+    Move { ids: Vec<String>, strokes: Vec<String>, start: (f64, f64), last: (f64, f64), moved: bool, clicked: Option<String> },
     Resize { orig: Node, handle: Handle, start: (f64, f64) },
     Rotate { id: String, center: (f64, f64), start_angle: f64, orig: f64 },
-    Marquee { start: (f64, f64), now: (f64, f64), base: Vec<String> },
+    Marquee { start: (f64, f64), now: (f64, f64), base: Vec<String>, base_strokes: Vec<String> },
     Draw { points: Vec<Pt>, last_screen: (f64, f64) },
     Erase { path: Vec<(f64, f64)> },
     Connect { from: String, now: (f64, f64) },
@@ -111,6 +118,8 @@ pub enum Popup {
     Templates,
     Export,
     EdgeStyle,
+    /// The right-click menu (where it was opened is `CanvasView::menu_at`).
+    Menu,
 }
 
 pub(crate) struct TextEdit {
@@ -152,6 +161,12 @@ pub struct CanvasView {
     pub(crate) marker_color: String,
     pub(crate) sel: Vec<String>,
     pub(crate) sel_edge: Option<String>,
+    /// Selected pen and highlighter strokes.
+    pub(crate) sel_strokes: Vec<String>,
+    /// How many times the last clip was pasted without a place (each lands a step further).
+    pub(crate) paste_count: usize,
+    /// Where the right-click menu was opened (view coordinates).
+    pub(crate) menu_at: Option<(f64, f64)>,
     sel_at: Instant,
     pub(crate) gesture: Option<Gesture>,
     space: bool,
@@ -162,7 +177,7 @@ pub struct CanvasView {
     pub(crate) images: HashMap<String, Arc<gpui::Image>>,
     pub(crate) status: Option<(String, Instant)>,
     pub(crate) status_n: usize,
-    born: HashMap<String, Instant>,
+    pub(crate) born: HashMap<String, Instant>,
     fading: HashSet<String>,
     stroke_bounds: (u64, Vec<Option<Rect>>),
     /// The view on screen (window coordinates), captured at paint.
@@ -170,7 +185,9 @@ pub struct CanvasView {
     /// The block's frame in the page (for the full-screen opening animation).
     pub(crate) root: Rc<Cell<Bounds<Pixels>>>,
     hover: Option<String>,
-    pointer: Option<(f64, f64)>,
+    pub(crate) pointer: Option<(f64, f64)>,
+    /// Rotated nodes drawn as pictures (gpui cannot turn text or images).
+    pub(crate) raster: std::cell::RefCell<crate::canvas_raster::RasterCache>,
     /// Saved camera of the data (written with the next change).
     pub(crate) grid: bool,
 }
@@ -204,6 +221,9 @@ impl CanvasView {
             marker_color: "#FFEB3B".into(),
             sel: Vec::new(),
             sel_edge: None,
+            sel_strokes: Vec::new(),
+            paste_count: 0,
+            menu_at: None,
             sel_at: Instant::now(),
             gesture: None,
             space: false,
@@ -221,9 +241,11 @@ impl CanvasView {
             root: Rc::new(Cell::new(Bounds::default())),
             hover: None,
             pointer: None,
+            raster: Default::default(),
             grid: true,
         };
         v.set_source(text, cx);
+        crate::canvas_raster::warm_up();
         v
     }
 
@@ -248,6 +270,7 @@ impl CanvasView {
         self.editing = None;
         let d = &self.doc.data;
         self.sel.retain(|id| d.node(id).is_some());
+        self.sel_strokes.retain(|id| d.strokes.iter().any(|s| &s.id == id));
         if self.sel_edge.as_ref().is_some_and(|e| !d.edges.iter().any(|x| &x.id == e)) {
             self.sel_edge = None;
         }
@@ -350,7 +373,7 @@ impl CanvasView {
     }
 
     /// Move the camera to `to`, animated unless motion is reduced.
-    fn animate_to(&mut self, to: Camera, cx: &mut Context<Self>) {
+    pub(crate) fn animate_to(&mut self, to: Camera, cx: &mut Context<Self>) {
         if self.full {
             self.cam_auto = None;
         }
@@ -416,8 +439,9 @@ impl CanvasView {
     // ------------------------------------------------------------------ selection and tools
 
     pub(crate) fn select(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
-        if ids != self.sel {
+        if ids != self.sel || !self.sel_strokes.is_empty() {
             self.sel = ids;
+            self.sel_strokes.clear();
             self.sel_at = Instant::now();
         }
         if !self.sel.is_empty() {
@@ -515,9 +539,10 @@ impl CanvasView {
         }
     }
 
-    fn prune_selection(&mut self) {
+    pub(crate) fn prune_selection(&mut self) {
         let d = &self.doc.data;
         self.sel.retain(|id| d.node(id).is_some());
+        self.sel_strokes.retain(|id| d.strokes.iter().any(|s| &s.id == id));
         if self.sel_edge.as_ref().is_some_and(|e| !d.edges.iter().any(|x| &x.id == e)) {
             self.sel_edge = None;
         }
@@ -525,21 +550,24 @@ impl CanvasView {
 
     pub(crate) fn delete_selection(&mut self, cx: &mut Context<Self>) {
         let edges: Vec<String> = self.sel_edge.iter().cloned().collect();
-        if self.doc.delete(&self.sel, &edges) {
+        if self.doc.delete_all(&self.sel, &edges, &self.sel_strokes) {
             self.sel_edge = None;
             self.prune_selection();
             self.changed(cx);
         }
     }
 
+    /// A copy of the selection a step away (nodes, what frames hold, connectors, strokes).
     pub(crate) fn duplicate_selection(&mut self, cx: &mut Context<Self>) {
-        let ids = self.doc.duplicate(&self.sel, 24.);
-        if !ids.is_empty() {
+        let Some(c) = self.doc.copy(&self.sel, &self.sel_strokes) else { return };
+        let (ids, strokes) = self.doc.paste(&c, (24., 24.));
+        if !ids.is_empty() || !strokes.is_empty() {
             let now = Instant::now();
             for id in &ids {
                 self.born.insert(id.clone(), now);
             }
             self.select(ids, cx);
+            self.sel_strokes = strokes;
             self.changed(cx);
         }
     }
@@ -798,6 +826,10 @@ impl CanvasView {
             cx.notify();
             return;
         }
+        if ev.button == MouseButton::Right {
+            self.open_menu(s, p, cx);
+            return;
+        }
         if ev.button != MouseButton::Left {
             return;
         }
@@ -842,8 +874,53 @@ impl CanvasView {
         cx.notify();
     }
 
+    /// The right-click menu at view point `s` (canvas point `p`): a click on something not
+    /// selected selects it first.
+    fn open_menu(&mut self, s: (f64, f64), p: (f64, f64), cx: &mut Context<Self>) {
+        self.gesture = None;
+        let slop = 5. / self.cam.scale;
+        if let Some(id) = self.doc.node_at(p, slop) {
+            if !self.sel.contains(&id) {
+                self.select(self.doc.select_set(&id), cx);
+            }
+        } else if let Some(sid) = self.doc.stroke_at(p, slop) {
+            if !self.sel_strokes.contains(&sid) {
+                self.select(Vec::new(), cx);
+                self.sel_strokes = vec![sid];
+            }
+        } else if self.doc.edge_at(p, 6. / self.cam.scale).is_none() {
+            self.select(Vec::new(), cx);
+            self.sel_edge = None;
+        }
+        if self.tool != Tool::Select {
+            self.tool = Tool::Select;
+            self.tool_epoch += 1;
+        }
+        self.menu_at = Some(s);
+        self.popup = Some(Popup::Menu);
+        self.popup_epoch += 1;
+        cx.notify();
+    }
+
+    /// The check box of a to-do block was clicked: tick or untick it (one undo step).
+    pub(crate) fn toggle_todo(&mut self, id: &str, cx: &mut Context<Self>) {
+        let done = self.doc.data.node(id).and_then(|n| n.folio_block_checked) == Some(true);
+        if self.doc.edit_nodes(&[id.to_string()], |n| n.folio_block_checked = Some(!done)) {
+            self.changed(cx);
+        }
+    }
+
     fn press_select(&mut self, ev: &MouseDownEvent, s: (f64, f64), p: (f64, f64), shift: bool, window: &mut Window, cx: &mut Context<Self>) {
         let slop = 5. / self.cam.scale;
+        // The check box of a to-do block: a click ticks it, without selecting or moving the node.
+        if !shift
+            && let Some(id) = self.doc.node_at(p, slop)
+            && let Some(n) = self.doc.data.node(&id)
+            && cv::geom::hit_todo_box(n, p, 3. / self.cam.scale)
+        {
+            self.toggle_todo(&id, cx);
+            return;
+        }
         // Handles of the one selected node.
         if self.sel.len() == 1
             && let Some(n) = self.doc.data.node(&self.sel[0]).filter(|n| !n.locked).cloned()
@@ -890,7 +967,9 @@ impl CanvasView {
                 } else {
                     sel.extend(set.into_iter().filter(|i| !self.sel.contains(i)));
                 }
+                let strokes = std::mem::take(&mut self.sel_strokes);
                 self.select(sel, cx);
+                self.sel_strokes = strokes;
             } else if !self.sel.contains(&id) {
                 self.select(set, cx);
             } else {
@@ -898,7 +977,8 @@ impl CanvasView {
             }
             if self.sel.contains(&id) {
                 let ids = self.doc.move_set(&self.sel);
-                self.gesture = Some(Gesture::Move { ids, start: p, last: p, moved: false, clicked });
+                let strokes = self.sel_strokes.clone();
+                self.gesture = Some(Gesture::Move { ids, strokes, start: p, last: p, moved: false, clicked });
             }
             return;
         }
@@ -908,6 +988,28 @@ impl CanvasView {
             if ev.click_count >= 2 {
                 self.start_edit(&eid, true, false, window, cx);
             }
+            return;
+        }
+        // A pen or highlighter stroke: select it (Shift adds or takes it away) and drag it.
+        if let Some(sid) = self.doc.stroke_at(p, slop) {
+            self.sel_edge = None;
+            if shift {
+                if let Some(i) = self.sel_strokes.iter().position(|x| x == &sid) {
+                    self.sel_strokes.remove(i);
+                } else {
+                    self.sel_strokes.push(sid.clone());
+                }
+                self.sel_at = Instant::now();
+            } else if !self.sel_strokes.contains(&sid) {
+                self.select(Vec::new(), cx);
+                self.sel_strokes = vec![sid.clone()];
+                self.sel_at = Instant::now();
+            }
+            if self.sel_strokes.contains(&sid) {
+                let ids = self.doc.move_set(&self.sel);
+                self.gesture = Some(Gesture::Move { ids, strokes: self.sel_strokes.clone(), start: p, last: p, moved: false, clicked: None });
+            }
+            cx.notify();
             return;
         }
         // Empty canvas: double click writes a note there; a drag selects with a rectangle.
@@ -927,10 +1029,11 @@ impl CanvasView {
         }
         self.sel_edge = None;
         let base = if shift { self.sel.clone() } else { Vec::new() };
+        let base_strokes = if shift { self.sel_strokes.clone() } else { Vec::new() };
         if !shift {
             self.select(Vec::new(), cx);
         }
-        self.gesture = Some(Gesture::Marquee { start: p, now: p, base });
+        self.gesture = Some(Gesture::Marquee { start: p, now: p, base, base_strokes });
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, over: bool, cx: &mut Context<Self>) {
@@ -959,7 +1062,7 @@ impl CanvasView {
                 *last = s;
                 self.cam_anim = None;
             }
-            Gesture::Move { ids, start, last, moved, .. } => {
+            Gesture::Move { ids, strokes, start, last, moved, .. } => {
                 let dist = ((p.0 - start.0).powi(2) + (p.1 - start.1).powi(2)).sqrt() * self.cam.scale;
                 if !*moved && dist < SLOP {
                     return;
@@ -970,8 +1073,9 @@ impl CanvasView {
                 }
                 let (dx, dy) = (p.0 - last.0, p.1 - last.1);
                 *last = p;
-                let ids = ids.clone();
+                let (ids, strokes) = (ids.clone(), strokes.clone());
                 self.doc.move_by(&ids, dx, dy);
+                self.doc.move_strokes(&strokes, dx, dy);
             }
             Gesture::Resize { orig, handle, start } => {
                 let (o, h, st) = (orig.clone(), *handle, *start);
@@ -988,9 +1092,16 @@ impl CanvasView {
                 let id = id.clone();
                 self.doc.set_rotation(&id, a);
             }
-            Gesture::Marquee { start, now, base } => {
+            Gesture::Marquee { start, now, base, base_strokes } => {
                 *now = p;
                 let r = Rect::from_points(*start, *now);
+                let mut strokes = base_strokes.clone();
+                for id in self.doc.strokes_in(&r) {
+                    if !strokes.contains(&id) {
+                        strokes.push(id);
+                    }
+                }
+                self.sel_strokes = strokes;
                 let mut ids = base.clone();
                 for id in self.doc.nodes_in(&r) {
                     for k in self.doc.select_set(&id) {
@@ -1180,7 +1291,7 @@ impl CanvasView {
             } else if self.popup.take().is_some() {
             } else if self.search.is_some() {
                 self.search = None;
-            } else if !self.sel.is_empty() || self.sel_edge.is_some() {
+            } else if !self.sel.is_empty() || self.sel_edge.is_some() || !self.sel_strokes.is_empty() {
                 self.select(Vec::new(), cx);
                 self.sel_edge = None;
             } else if self.tool != Tool::Select {
@@ -1237,6 +1348,7 @@ impl CanvasView {
             ("a", true, _) => {
                 let all = self.doc.data.nodes.iter().filter(|n| n.visible).map(|n| n.id.clone()).collect();
                 self.select(all, cx);
+                self.sel_strokes = self.doc.data.strokes.iter().map(|s| s.id.clone()).collect();
                 true
             }
             ("f", true, _) => {
@@ -1265,7 +1377,7 @@ impl CanvasView {
                 self.start_edit(&id, true, false, window, cx);
                 true
             }
-            ("up" | "down" | "left" | "right", false, _) if !ro && !self.sel.is_empty() => {
+            ("up" | "down" | "left" | "right", false, _) if !ro && (!self.sel.is_empty() || !self.sel_strokes.is_empty()) => {
                 let step = if m.shift { 10. } else { 1. };
                 let (dx, dy) = match k {
                     "up" => (0., -step),
@@ -1276,6 +1388,8 @@ impl CanvasView {
                 let ids = self.doc.move_set(&self.sel);
                 self.doc.checkpoint();
                 self.doc.move_by(&ids, dx, dy);
+                let strokes = self.sel_strokes.clone();
+                self.doc.move_strokes(&strokes, dx, dy);
                 self.doc.refit_frames(&ids);
                 if self.doc.commit() {
                     self.changed(cx);
@@ -1394,9 +1508,14 @@ impl CanvasView {
             sel_t,
             reduce_motion: t.reduce_motion,
             handles: self.full && self.gesture.as_ref().is_none_or(|g| !matches!(g, Gesture::Move { moved: true, .. } | Gesture::Resize { .. } | Gesture::Rotate { .. })),
+            sel_strokes: if self.full { &self.sel_strokes } else { &[] },
+            raster: Some(&self.raster),
+            still_images: false,
         };
+        self.raster.borrow_mut().begin_frame();
         let t_paint = Instant::now();
         busy |= paint::paint_scene(&scene, bounds, &pal, window, cx);
+        self.raster.borrow_mut().drop_unused(window);
         if self.full {
             self.paint_live(bounds, &pal, window);
             crate::trace!("canvas paint {:.2} ms ({} nodes, {} strokes, zoom {:.2})", t_paint.elapsed().as_secs_f64() * 1000., self.doc.data.nodes.len(), self.doc.data.strokes.len(), self.cam.scale);
@@ -1530,6 +1649,11 @@ impl CanvasView {
                         m.update(cx, |this, cx| {
                             if this.full && (this.gesture.is_some() || over) {
                                 this.mouse_move(ev, over, cx);
+                            } else if !over && this.pointer.is_some() {
+                                this.pointer = None;
+                                if this.tool == Tool::Eraser {
+                                    cx.notify();
+                                }
                             }
                         });
                     }

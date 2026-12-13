@@ -215,3 +215,102 @@ fn connectors_touch_the_shape() {
     let p = geom::edge_anchor(&n, (50., 300.));
     assert!((p.0 - 50.).abs() < 1e-6 && (p.1 - 100.).abs() < 1e-6, "{p:?}");
 }
+
+#[test]
+fn copy_and_paste_keep_connectors_groups_frames_and_strokes() {
+    let mut doc = CanvasDoc::new(CanvasData::parse(OLD).unwrap());
+    // b and c are a group joined by e2; f is a frame holding a.
+    let clip = doc.copy(&["b".into(), "c".into(), "f".into()], &["s1".into()]).unwrap();
+    let ids: Vec<&str> = clip.nodes.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c", "f"], "the frame brings what it holds");
+    assert_eq!(clip.edges.len(), 2, "a→b and b→c are both inside the clip");
+    assert_eq!(clip.groups.len(), 1);
+    assert_eq!(clip.strokes.len(), 1);
+    // Through the clipboard text and back.
+    let text = clip::encode(&clip);
+    assert!(text.contains(clip::MARK));
+    let back = clip::decode(&text).unwrap();
+    assert_eq!(back, clip);
+    assert!(clip::decode("hola").is_none());
+    assert!(clip::decode(r#"{"nodes":[]}"#).is_none());
+    // Pasting: fresh ids, moved, one undo step, everything remapped.
+    let before = doc.data.clone();
+    let (nodes, strokes) = doc.paste(&back, (100., 50.));
+    assert_eq!(nodes.len(), 4);
+    assert_eq!(strokes.len(), 1);
+    assert_eq!(doc.data.nodes.len(), before.nodes.len() + 4);
+    for id in &nodes {
+        assert!(before.node(id).is_none(), "new ids");
+        assert!(!doc.data.node(id).unwrap().locked, "pasted nodes are unlocked");
+    }
+    let new_edges: Vec<&Edge> = doc.data.edges.iter().filter(|e| nodes.contains(&e.from_node_id)).collect();
+    assert_eq!(new_edges.len(), 2);
+    assert!(new_edges.iter().all(|e| nodes.contains(&e.to_node_id)));
+    let bez = new_edges.iter().find(|e| e.style == EdgeStyle::Bezier).unwrap();
+    assert_eq!((bez.cp1x, bez.cp1y), (Some(101.), Some(52.)));
+    let pasted_b = doc.data.nodes.iter().find(|n| nodes.contains(&n.id) && n.shape == ShapeType::Diamond).unwrap();
+    assert_eq!((pasted_b.x, pasted_b.y), (400., 70.));
+    let g = pasted_b.group_id.clone().unwrap();
+    assert_ne!(g, "g");
+    assert_eq!(doc.data.groups.iter().find(|x| x.id == g).unwrap().child_node_ids.len(), 2);
+    let frame = doc.data.nodes.iter().find(|n| nodes.contains(&n.id) && n.ty == NodeType::Frame).unwrap();
+    assert_eq!(frame.frame_child_ids.len(), 1);
+    assert!(nodes.contains(&frame.frame_child_ids[0]));
+    let s = doc.data.strokes.iter().find(|s| s.id == strokes[0]).unwrap();
+    assert_eq!((s.points[1].x, s.points[1].y), (110., 60.));
+    // A second paste gives another copy; undo takes one paste away.
+    doc.paste(&back, (124., 74.));
+    assert_eq!(doc.data.nodes.len(), before.nodes.len() + 8);
+    assert!(doc.undo());
+    assert!(doc.undo());
+    assert_eq!(doc.data, before);
+}
+
+#[test]
+fn clip_plain_text_reads_well() {
+    let doc = CanvasDoc::new(CanvasData::parse(OLD).unwrap());
+    let clip = doc.copy(&["a".into(), "c".into()], &[]).unwrap();
+    assert_eq!(clip::plain_text(&clip), "Hola\n[x] Comprar");
+    let strokes = doc.copy(&[], &["s1".into()]).unwrap();
+    assert_eq!(clip::plain_text(&strokes), "[Lienzo: 1 trazo]");
+    assert!(doc.copy(&[], &[]).is_none());
+}
+
+#[test]
+fn cut_takes_strokes_and_nodes_in_one_step() {
+    let mut doc = CanvasDoc::new(CanvasData::parse(OLD).unwrap());
+    let before = doc.data.clone();
+    assert!(doc.delete_all(&["a".into()], &[], &["s1".into()]));
+    assert!(doc.data.strokes.is_empty());
+    assert!(doc.data.node("a").is_none());
+    assert!(doc.undo());
+    assert_eq!(doc.data, before);
+}
+
+#[test]
+fn strokes_are_picked_and_moved() {
+    let mut doc = CanvasDoc::new(CanvasData::parse(OLD).unwrap());
+    assert_eq!(doc.stroke_at((5., 5.), 1.).as_deref(), Some("s1"));
+    assert_eq!(doc.stroke_at((50., 5.), 1.), None);
+    assert_eq!(doc.strokes_in(&Rect::new(-1., -1., 3., 3.)), vec!["s1".to_string()]);
+    assert!(doc.strokes_in(&Rect::new(100., 100., 3., 3.)).is_empty());
+    doc.checkpoint();
+    doc.move_strokes(&["s1".into()], 5., 5.);
+    assert!(doc.commit());
+    assert_eq!(doc.data.strokes[0].points[0].x, 5.);
+}
+
+#[test]
+fn todo_box_hit_follows_rotation() {
+    let d = CanvasData::parse(OLD).unwrap();
+    let mut c = d.node("c").unwrap().clone();
+    assert!(geom::is_todo(&c));
+    // Box at (10, 310)..(26, 326).
+    assert!(geom::hit_todo_box(&c, (18., 318.), 0.));
+    assert!(!geom::hit_todo_box(&c, (60., 318.), 0.));
+    c.rotation = std::f64::consts::PI;
+    // Turned half way, the box is at the opposite corner.
+    assert!(!geom::hit_todo_box(&c, (18., 318.), 0.));
+    assert!(geom::hit_todo_box(&c, (260. - 18., 300. + 140. - 18.), 0.));
+    assert!(!geom::is_todo(d.node("a").unwrap()));
+}

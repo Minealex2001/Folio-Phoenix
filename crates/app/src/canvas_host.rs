@@ -136,6 +136,8 @@ impl PageView {
             }
             CanvasEvent::Fullscreen(on) => self.set_canvas_fullscreen(uid, *on, window, cx),
             CanvasEvent::PickImage(at) => self.pick_canvas_image(uid, *at, window, cx),
+            CanvasEvent::PasteImage { bytes, at } => self.add_canvas_picture(uid, Incoming::Bytes { bytes: bytes.clone(), name: None }, *at, window, cx),
+            CanvasEvent::UsesImages(urls) => self.record_canvas_images(uid, urls),
         }
     }
 
@@ -181,7 +183,38 @@ impl PageView {
         .detach();
     }
 
+    /// Image nodes pasted from another block: record that this block uses their pictures too, so
+    /// they stay in the notebook while it does.
+    fn record_canvas_images(&mut self, uid: u64, urls: &[String]) {
+        let (Some(writer), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        let Some(block) = self.doc.index_of(uid).map(|i| self.doc.blocks[i].id.clone()) else { return };
+        for url in urls {
+            match crate::image::resolve(url, &serde_json::Map::new()).source {
+                crate::image::Source::Attachment(h) => attach::record_ref(&writer, h, page.clone(), block.clone()),
+                src @ crate::image::Source::V1Path(_) => {
+                    let (page, block) = (page.clone(), block.clone());
+                    let _ = writer.run_job_now("attachment-ref", move |s| {
+                        let h = attach::resolve_hash(s, &src)?;
+                        s.add_attachment_ref(&h, &page, &block).map(|_| ())
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn add_canvas_image(&mut self, uid: u64, path: PathBuf, at: (f64, f64), window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::image::is_image_name(path.file_name().and_then(|n| n.to_str()).unwrap_or("")) {
+            if let Some((v, _)) = self.ext.k.cv.views.get(&uid) {
+                v.update(cx, |v, cx| v.flash("Ese archivo no es una imagen", cx));
+            }
+            return;
+        }
+        self.add_canvas_picture(uid, Incoming::File(path), at, window, cx);
+    }
+
+    /// Store a picture (a chosen file or one pasted) as an attachment and put an image node at `at`.
+    fn add_canvas_picture(&mut self, uid: u64, incoming: Incoming, at: (f64, f64), window: &mut Window, cx: &mut Context<Self>) {
         let (Some(writer), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
         let Some(block) = self.doc.index_of(uid).map(|i| self.doc.blocks[i].id.clone()) else { return };
         let flash = move |p: &mut PageView, msg: &str, cx: &mut Context<PageView>| {
@@ -190,13 +223,9 @@ impl PageView {
                 v.update(cx, |v, cx| v.flash(msg, cx));
             }
         };
-        if !crate::image::is_image_name(path.file_name().and_then(|n| n.to_str()).unwrap_or("")) {
-            flash(self, "Ese archivo no es una imagen", cx);
-            return;
-        }
         cx.spawn_in(window, async move |this, cx| {
             let w = writer.clone();
-            let result = cx.background_spawn(async move { attach::store_incoming(&w, Incoming::File(path)).map_err(|e| format!("{e:#}")) }).await;
+            let result = cx.background_spawn(async move { attach::store_incoming(&w, incoming).map_err(|e| format!("{e:#}")) }).await;
             this.update_in(cx, |p, _, cx| {
                 if p.page_id.as_deref() != Some(page.as_str()) {
                     return;
