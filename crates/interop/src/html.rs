@@ -227,6 +227,7 @@ fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
         }
         let indent = if d > 0 { format!(" style=\"margin-left:{:.1}em\"", d as f32 * 1.6) } else { String::new() };
         let t = |links: &mut PageLinks| inline(&b.text, links);
+        let drawn = if crate::formula::is_drawn(&b.kind) { crate::formula::svg(&b.kind, &b.text, 19.4) } else { None };
         let html = match b.kind.as_str() {
             "paragraph" | "text" => format!("<p{indent}>{}</p>", t(links)),
             "h1" | "h2" | "h3" => format!("<{k}{indent}>{}</{k}>", t(links), k = b.kind),
@@ -240,6 +241,15 @@ fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
             "callout" => format!("<div class=\"callout\"{indent}><span>{}</span><div>{}</div></div>", esc(if s(b, "icon").is_empty() { "💡" } else { s(b, "icon") }), t(links)),
             "divider" => "<hr>".into(),
             "code" => format!("<pre{indent}><code>{}</code></pre>", esc(&b.text)),
+            // Drawn as SVG in an <img> (nothing in it can run); the source is the alternative text.
+            k if drawn.is_some() => {
+                let (svg, w, h) = drawn.unwrap_or_default();
+                format!(
+                    "<div{indent} class=\"{k}\" style=\"margin:.8em 0;text-align:center\"><img style=\"max-width:100%;height:auto\" width=\"{w:.0}\" height=\"{h:.0}\" alt=\"{}\" src=\"data:image/svg+xml;base64,{}\"></div>",
+                    esc(&b.text),
+                    base64::engine::general_purpose::STANDARD.encode(svg)
+                )
+            }
             "table" => {
                 let rows = crate::table::parse(&b.text);
                 let mut h = format!("<table{indent}>");

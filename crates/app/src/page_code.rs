@@ -55,6 +55,9 @@ impl PageView {
     /// horizontal scroll))` for a code block, `None` for anything else.
     pub(crate) fn code_mode_of(&self, ix: usize) -> Option<(String, bool, Option<gpui::ScrollHandle>)> {
         let b = self.doc.blocks.get(ix)?;
+        if let Some(mode) = crate::formula_view::code_mode(&b.kind) {
+            return Some(mode);
+        }
         matches!(b.kind, Kind::Code { .. })
             .then(|| (b.code_language().to_string(), b.code_wrap(), Some(self.table_scroll_handle(b.uid))))
     }

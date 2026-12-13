@@ -302,6 +302,26 @@ impl Writer<'_> {
         }
     }
 
+    /// A drawn equation or diagram: `w`×`h` points wide at most (smaller if it does not fit),
+    /// centred between `x0` and the right margin.
+    fn picture(&mut self, bytes: &[u8], w: f32, h: f32, x0: f32) -> bool {
+        let mut warn = Vec::new();
+        let Ok(img) = RawImage::decode_from_bytes(bytes, &mut warn) else { return false };
+        let pw = img.width.max(1) as f32;
+        let fit = ((RIGHT - x0) / w.max(1.0)).min((TOP - BOTTOM - 20.0) / h.max(1.0)).min(1.0);
+        let (w, h) = (w * fit, h * fit);
+        self.need(h + 10.0);
+        let id = self.doc.add_image(&img);
+        self.y -= 5.0;
+        let x = x0 + ((RIGHT - x0) - w) / 2.0;
+        self.ops.push(Op::UseXobject {
+            id,
+            transform: XObjectTransform { translate_x: Some(Pt(x)), translate_y: Some(Pt(self.y - h)), dpi: Some(pw * 72.0 / w), ..Default::default() },
+        });
+        self.y -= h + 7.0;
+        true
+    }
+
     fn image(&mut self, bytes: &[u8], x0: f32) -> bool {
         let mut warn = Vec::new();
         let Ok(img) = RawImage::decode_from_bytes(bytes, &mut warn) else { return false };
@@ -570,6 +590,13 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
                 let _ = shown;
                 w.para(vec![(crate::canvas::summary(&b.text), st)], x0, lh, None, false);
             }
+            // Drawn at four pixels per point (sharp when printed); the source if it cannot be.
+            k if crate::formula::is_drawn(k)
+                && crate::formula::png(k, &b.text, BODY * 1.21, 4.0).is_some_and(|(png, pw, ph)| {
+                    // Equations follow the body size; diagrams are drawn in CSS pixels (0.75 pt).
+                    let f = if k == "equation" { 1.0 } else { 0.75 };
+                    w.picture(&png, pw * f, ph * f, x0)
+                }) => {}
             "image" => {
                 let url = s(b, "url").to_string();
                 let (addr, cap) = if !url.is_empty() && !(b.text.starts_with("http") || b.text.starts_with("attachments/")) { (url, b.text.clone()) } else { (b.text.trim().to_string(), String::new()) };

@@ -15,6 +15,7 @@ pub mod composite;
 pub mod canvas;
 pub mod export;
 mod drive;
+mod formula;
 mod frontmatter;
 mod html;
 pub mod import;

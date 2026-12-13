@@ -144,6 +144,17 @@ fn fence(code: &str, info: &str) -> String {
     format!("{f}{info}\n{code}\n{f}")
 }
 
+/// An equation as `$$` lines (what Obsidian, Notion, GitHub and most editors read), or as a
+/// ```math fence when the source itself would end the `$$` block early (a `$$` or a blank line).
+fn math_md(tex: &str) -> String {
+    let tex = tex.trim();
+    if tex.is_empty() || tex.contains("$$") || tex.lines().any(|l| l.trim().is_empty()) {
+        fence(tex, "math")
+    } else {
+        format!("$$\n{tex}\n$$")
+    }
+}
+
 fn s<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
     m.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -216,6 +227,8 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         "callout" => (format!("> [!NOTE]\n> {}", text_md(&rw.text(&text()), "> ")), None),
         "divider" => ("---".into(), None),
         "code" => (fence(&b.text, s(&b.extra, "codeLanguage")), None),
+        "equation" => (math_md(&b.text), None),
+        "mermaid" => (fence(&b.text, "mermaid"), None),
         "table" => (table_md(&crate::table::parse(&b.text), rw), None),
         "image" => {
             let url = s(&b.extra, "url").trim().to_string();

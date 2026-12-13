@@ -49,7 +49,7 @@ pub fn kind_label(name: &str) -> &str {
 
 /// Kinds drawn by this module (everything else gets the placeholder).
 fn is_card(name: &str) -> bool {
-    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database" | "canvas")
+    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database" | "canvas" | "mermaid")
 }
 
 /// Height model shape of a `Kind::Other` block (`gap2`: the vertical block gap, twice).
@@ -73,7 +73,7 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
         }
         "file" | "audio" | "video" | "embed" | "spotify" => Shape::Fixed(gap2 + 8. + CARD_H),
         "child_page" => Shape::Fixed(gap2 + 8. + 40.),
-        "equation" => Shape::Code { chrome: gap2 + 8. + 2. + 24., line: m.code_size * 1.5 },
+        "equation" | "mermaid" => crate::formula_view::shape(b, m, gap2),
         "breadcrumb" => Shape::Fixed(gap2 + 8. + 28.),
         "toc" => Shape::Fixed(gap2 + 8. + 24. + 3. * m.body_line_height),
         _ => Shape::Fixed(gap2 + 8. + 16. + 2. + line),
@@ -87,6 +87,9 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
     }
     if !is_card(name) {
         return placeholder(name, theme);
+    }
+    if crate::formula_view::FKind::of_name(name).is_some() {
+        return crate::formula_view::render(name, block, rc, theme, editor);
     }
     let ui = rc.kinds.as_ref();
     match name {
@@ -119,7 +122,6 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
         "file" | "audio" | "video" => file_card(name, block, rc, theme, ui),
         "embed" | "spotify" => embed_card(name, block, rc, theme),
         "child_page" => child_page(block, rc, theme),
-        "equation" => equation(block, theme),
         "breadcrumb" => breadcrumb(rc, theme, ui),
         _ => toc(rc, theme, ui),
     }
@@ -433,7 +435,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
         .into_any_element()
 }
 
-// ------------------------------------------------------------------ child page, equation, breadcrumb, toc
+// ------------------------------------------------------------------ child page, breadcrumb, toc
 
 fn child_page(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
     let ix = rc.block_ix;
@@ -465,40 +467,6 @@ fn child_page(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
                 .text_size(theme.body_size)
                 .text_color(if exists { theme.text_strong } else { theme.text_faint })
                 .child(SharedString::from(title)),
-        )
-        .into_any_element()
-}
-
-fn equation(block: &DocBlock, theme: &Theme) -> AnyElement {
-    let src = if block.source.trim().is_empty() { " ".to_string() } else { block.source.clone() };
-    div()
-        .w_full()
-        .my(px(4.))
-        .rounded(theme.radius)
-        .bg(theme.code_bg)
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .child(
-            div()
-                .px(px(14.))
-                .pt(px(4.))
-                .text_size(theme.small_size)
-                .text_color(theme.text_faint)
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .child("Ecuación (LaTeX)"),
-        )
-        .child(
-            div()
-                .px(px(14.))
-                .pb(px(0.))
-                .font_family(theme.mono.clone())
-                .text_size(theme.code_size)
-                .line_height(theme.code_size * 1.5)
-                .text_color(theme.text)
-                .child(SharedString::from(src)),
         )
         .into_any_element()
 }
@@ -623,7 +591,7 @@ mod tests {
 
     #[test]
     fn every_kind_has_a_spanish_name_and_a_fixed_or_code_shape() {
-        for n in ["mermaid", "kanban"] {
+        for n in ["kanban"] {
             assert_ne!(kind_label(n), n, "{n} has no Spanish name");
             // The board is drawn by `kanban_board.rs`.
             assert_eq!(is_card(n), n == "kanban");
@@ -635,7 +603,7 @@ mod tests {
         let Shape::Fixed(with) = shape(&b, &m, 6.) else { panic!() };
         assert_eq!(with - plain, BOOKMARK_DESC);
         b.set_kind(Kind::Other("equation".into()));
-        assert!(matches!(shape(&b, &m, 6.), Shape::Code { .. }));
+        assert!(matches!(shape(&b, &m, 6.), Shape::Fixed(_)));
         b.set_kind(Kind::Other("kanban".into()));
         assert!(matches!(shape(&b, &m, 6.), Shape::Fixed(_)));
     }

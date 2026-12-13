@@ -1328,6 +1328,7 @@ impl PageView {
         if typed_space && sel.is_empty() {
             self.try_shortcut(ix, &text, sel.end, window, cx);
         }
+        self.formula_autoconvert(ix, typed_space, window, cx);
     }
 
     /// A space was just typed at `cursor`: `# `, `- `, `1. `, `[] `, `> `.
@@ -1978,14 +1979,18 @@ impl Render for PageView {
             PageState::Error(msg) => center_msg(msg.clone(), theme.error),
             PageState::Ready => {
                 let weak = cx.entity().downgrade();
-                let rows = list(self.list_state.clone(), move |row, _window, cx| {
+                let rows = list(self.list_state.clone(), move |row, window, cx| {
                     let Some(view) = weak.upgrade() else {
                         return div().into_any_element();
                     };
+                    crate::formula_view::note_scale(window.scale_factor());
                     let theme = cx.global::<Theme>();
                     let tk = folio_ui::tokens(cx);
                     let t = Instant::now();
                     let el = view.read(cx).render_row(row, &weak, theme, tk);
+                    if crate::formula_view::has_work() {
+                        crate::formula_view::frame(&weak, window, cx);
+                    }
                     if !view.read(cx).ext.pending_images.borrow().is_empty() {
                         let w = weak.clone();
                         cx.defer(move |cx| {
@@ -2066,6 +2071,7 @@ impl Render for PageView {
                     .children(self.render_drive_full(cx))
                     .children(self.render_db_full(cx))
                     .children(self.render_canvas_full(cx))
+                    .children(self.render_formula_full(cx))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(

@@ -7,6 +7,7 @@
 mod app;
 mod crash;
 mod crash_ui;
+mod formula_view;
 mod diag;
 mod backups;
 mod backup_ui;

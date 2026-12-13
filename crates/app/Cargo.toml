@@ -26,6 +26,10 @@ zeroize = "1"
 # Recovery-key sheet (pure Rust, embeds a subset of the bundled fonts).
 printpdf = { version = "0.8", default-features = false }
 gpui = "0.3.0"
+# Equation (LaTeX) and Mermaid blocks drawn natively (see crates/formula).
+folio-formula = { path = "../formula" }
+# Frames of the drawings handed to GPUI as bitmaps (the image crate GPUI already uses). MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false }
 gpui_platform = "0.3.0"
 # The native handle of the floating meeting window, to ask Windows for rounded corners (already used by gpui).
 raw-window-handle = "0.6"
@@ -63,6 +67,9 @@ x11rb = { version = "0.13", default-features = false }
 # Desbloqueo rápido on Linux (quick_unlock/linux.rs): the Secret Service over D-Bus (GNOME Keyring, KWallet,
 # KeePassXC). The same oo7 and features gpui already uses for its credentials. MIT.
 oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+# «Copiar imagen» de ecuaciones y diagramas (formula_view.rs): gpui 0.3.0 only puts text on the Linux
+# clipboard (X11 and Wayland), so the PNG goes through arboard there. MIT OR Apache-2.0.
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
 
 # On macOS GPUI only draws text with its `font-kit` feature: without it gpui_platform_macos falls back to
 # NoopTextSystem and the window shows no text at all (seen on the owner's Mac on 2026-12-11).

@@ -35,6 +35,10 @@ pub enum SlashAction {
     Database,
     /// Infinite canvas block.
     Canvas,
+    /// LaTeX equation block.
+    Equation,
+    /// Mermaid diagram block.
+    Mermaid,
     Bookmark,
     File,
     Audio,
@@ -81,6 +85,8 @@ pub const ITEMS: &[SlashItem] = &[
     SlashItem { action: SlashAction::Board, label: "Tablero", hint: "Tablero Kanban con las tareas de la página", keywords: "kanban board tablero columnas tareas trello", icon: IconName::LayoutGrid },
     SlashItem { action: SlashAction::Database, label: "Base de datos", hint: "Filas con propiedades y vistas de tabla, tablero, calendario…", keywords: "database base de datos tabla notion propiedades", icon: IconName::Table },
     SlashItem { action: SlashAction::Canvas, label: "Lienzo", hint: "Lienzo infinito con notas, formas, conectores y dibujo", keywords: "canvas lienzo pizarra whiteboard dibujo diagrama mapa", icon: IconName::Pencil },
+    SlashItem { action: SlashAction::Equation, label: "Ecuación", hint: "Fórmula matemática en LaTeX", keywords: "equation ecuacion formula latex math matematicas tex katex", icon: IconName::Hash },
+    SlashItem { action: SlashAction::Mermaid, label: "Diagrama Mermaid", hint: "Diagrama de flujo, secuencia, Gantt…", keywords: "mermaid diagram diagrama flowchart flujo secuencia gantt grafico", icon: IconName::GitBranch },
     SlashItem { action: SlashAction::Bookmark, label: "Marcador", hint: "Tarjeta con un enlace", keywords: "bookmark marcador enlace link url web", icon: IconName::Link },
     SlashItem { action: SlashAction::File, label: "Archivo", hint: "Adjunta un archivo (PDF, documento...)", keywords: "file archivo adjunto attachment pdf documento", icon: IconName::Paperclip },
     SlashItem { action: SlashAction::Audio, label: "Audio", hint: "Adjunta un archivo de audio", keywords: "audio sonido musica mp3 wav", icon: IconName::Music },

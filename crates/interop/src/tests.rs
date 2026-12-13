@@ -92,6 +92,9 @@ fn fixture(s: &mut Store) {
         b("breadcrumb", "", 0, json!({})),
         b("mermaid", "graph TD; A-->B", 0, json!({})),
         b("database", &database, 0, json!({})),
+        b("equation", "\\int_0^1 x\\,dx = \\tfrac{1}{2}", 0, json!({})),
+        b("equation", "a = 1\n\nb = 2", 0, json!({})),
+        b("paragraph", "Cuesta $5 y vale $x^2$ en línea", 0, json!({})),
         b("paragraph", "", 0, json!({})),
         b("drive", &drive, 0, json!({})),
         b("drive", "", 0, json!({})),
@@ -231,6 +234,8 @@ fn html_and_pdf_exports() {
     export_to(&a, ExportFormat::Html, ExportScope::Page("raiz".into()), &h, false);
     let html = std::fs::read_to_string(&h).unwrap();
     assert!(html.contains("<h1") && html.contains("data:image/png;base64,") && !html.contains("<script"), "{html}");
+    // Equations and diagrams are drawn (SVG), with their source as the alternative text.
+    assert!(html.contains("class=\"equation\"") && html.contains("class=\"mermaid\"") && html.contains("data:image/svg+xml;base64,"), "{html}");
     let p = dir.path().join("p.pdf");
     export_to(&a, ExportFormat::Pdf, ExportScope::Page("raiz".into()), &p, false);
     let pdf = std::fs::read(&p).unwrap();
@@ -429,4 +434,37 @@ fn measure_2000_pages() {
     println!("MEASURE export {} pages / {} blocks / {:.1} MB in {te:?}; zip in {tze:?}; import {} pages / {} blocks in {ti:?}", r.pages, r.blocks, r.bytes as f64 / 1e6, ri.pages, ri.blocks);
     assert_eq!(ri.pages, 2000);
     let _ = rz;
+}
+
+#[test]
+fn equations_and_diagrams_in_markdown() {
+    use std::collections::HashMap;
+    let kinds = |md: &str| -> Vec<(String, String)> {
+        let mut r: HashMap<String, String> = HashMap::new();
+        crate::mdin::parse(md, &mut r).blocks.into_iter().map(|b| (b.kind, b.text)).collect()
+    };
+    // Obsidian / Notion / GitHub ways of writing them.
+    let k = kinds("Antes\n\n$$\nE = mc^2\n$$\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n```math\n\\frac{a}{b}\n```\n\nTexto con $x_1$ en línea\n");
+    assert_eq!(k[0], ("paragraph".into(), "Antes".into()));
+    assert_eq!(k[1], ("equation".into(), "E = mc^2".into()));
+    assert_eq!(k[2], ("mermaid".into(), "graph TD\n  A-->B".into()));
+    assert_eq!(k[3], ("equation".into(), "\\frac{a}{b}".into()));
+    assert_eq!(k[4].0, "paragraph");
+    assert!(k[4].1.contains("$x_1$") || k[4].1.contains("$x\\_1$"), "{:?}", k[4]);
+    // A one-line `$$…$$` paragraph is an equation too.
+    assert_eq!(kinds("$$\\sqrt{2}$$")[0], ("equation".into(), "\\sqrt{2}".into()));
+
+    // Export writes `$$` (or ```math when the source has a blank line) and ```mermaid, no markers.
+    let blk = |kind: &str, text: &str| Block { id: String::new(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: serde_json::Map::new() };
+    struct NoLinks;
+    impl crate::mdout::Links for NoLinks {
+        fn page(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn asset(&mut self, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let md = crate::mdout::render(&[blk("equation", "E = mc^2"), blk("equation", "a\n\nb"), blk("mermaid", "pie\n  \"A\" : 1")], &mut NoLinks);
+    assert_eq!(md, "$$\nE = mc^2\n$$\n\n```math\na\n\nb\n```\n\n```mermaid\npie\n  \"A\" : 1\n```\n", "{md}");
 }

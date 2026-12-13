@@ -1052,6 +1052,7 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             }))
             .into_any_element(),
         Kind::Other(name) if folio_interop::composite::is_composite(name) => crate::composite_view::read_only(name, &block.source, theme),
+        Kind::Other(_) if crate::formula_view::is_source_kind(&block.kind) => crate::formula_view::history_row(block, theme, struck),
         Kind::Other(name) => div()
             .px(px(12.))
             .py(px(8.))
