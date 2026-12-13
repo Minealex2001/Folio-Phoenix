@@ -7,7 +7,7 @@
 //! default instances) is embedded; the key itself is set in the PDF standard Courier-Bold (ASCII).
 
 use printpdf::{
-    BuiltinFont, Color, FontId, LinePoint, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfPage, PdfSaveOptions, Point, Polygon,
+    BuiltinFont, Color, FontId, LinePoint, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions, Point, Polygon,
     PolygonRing, Pt, Rgb, TextItem, WindingOrder,
 };
 
@@ -114,18 +114,18 @@ impl Page {
     fn text(&mut self, font: &FontId, size: f32, x: f32, y: f32, color: Color, s: &str) {
         self.ops.push(Op::StartTextSection);
         self.ops.push(Op::SetFillColor { col: color });
-        self.ops.push(Op::SetFontSize { size: Pt(size), font: font.clone() });
+        self.ops.push(Op::SetFont { font: PdfFontHandle::External(font.clone()), size: Pt(size) });
         self.ops.push(Op::SetTextCursor { pos: p(x, y) });
-        self.ops.push(Op::WriteText { items: vec![TextItem::Text(s.to_string())], font: font.clone() });
+        self.ops.push(Op::ShowText { items: vec![TextItem::Text(s.to_string())] });
         self.ops.push(Op::EndTextSection);
     }
 
     fn mono(&mut self, size: f32, x: f32, y: f32, color: Color, s: &str) {
         self.ops.push(Op::StartTextSection);
         self.ops.push(Op::SetFillColor { col: color });
-        self.ops.push(Op::SetFontSizeBuiltinFont { size: Pt(size), font: BuiltinFont::CourierBold });
+        self.ops.push(Op::SetFont { font: PdfFontHandle::Builtin(BuiltinFont::CourierBold), size: Pt(size) });
         self.ops.push(Op::SetTextCursor { pos: p(x, y) });
-        self.ops.push(Op::WriteTextBuiltinFont { items: vec![TextItem::Text(s.to_string())], font: BuiltinFont::CourierBold });
+        self.ops.push(Op::ShowText { items: vec![TextItem::Text(s.to_string())] });
         self.ops.push(Op::EndTextSection);
     }
 
@@ -255,7 +255,7 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
     pg.text(&inter, 7., r - 47.0, 20.0, faint, "Si generas otra clave, esta deja de valer.");
 
     let page = PdfPage::new(Mm(w), Mm(h), pg.ops);
-    let bytes = doc.with_pages(vec![page]).save(&PdfSaveOptions::default(), &mut warnings);
+    let bytes = doc.with_pages(vec![page]).save(&PdfSaveOptions::default(), &mut Vec::new());
     if bytes.is_empty() {
         return Err("no se pudo generar el PDF".into());
     }

@@ -4,7 +4,7 @@
 
 use folio_core::{Block, parse_inline};
 use printpdf::{
-    Actions, Color, FontId, LinePoint, LinkAnnotation, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfPage, PdfSaveOptions,
+    Actions, Color, PdfFontHandle, FontId, LinePoint, LinkAnnotation, Mm, Op, PaintMode, ParsedFont, PdfDocument, PdfPage, PdfSaveOptions,
     Point, Polygon, PolygonRing, Pt, RawImage, Rect, Rgb, TextItem, TextRenderingMode, WindingOrder, XObjectTransform,
 };
 use serde_json::Value;
@@ -91,7 +91,7 @@ struct Writer<'a> {
 
 impl Writer<'_> {
     fn glyph_w(&self, face: Face, c: char, size: f32) -> Option<f32> {
-        let f = &self.fonts.faces[face as usize];
+        let f = self.fonts.faces[face as usize].as_azul();
         let g = f.lookup_glyph_index(c as u32).filter(|g| *g != 0)?;
         let mut adv = f.get_horizontal_advance(g) as f32;
         if c == ' ' && adv == 0.0 {
@@ -171,9 +171,9 @@ impl Writer<'_> {
             self.ops.push(Op::SetOutlineThickness { pt: Pt(st.size * 0.035) });
             self.ops.push(Op::SetTextRenderingMode { mode: TextRenderingMode::FillStroke });
         }
-        self.ops.push(Op::SetFontSize { size: Pt(st.size), font: id.clone() });
+        self.ops.push(Op::SetFont { font: PdfFontHandle::External(id), size: Pt(st.size) });
         self.ops.push(Op::SetTextCursor { pos: pt(x, y) });
-        self.ops.push(Op::WriteText { items: vec![TextItem::Text(s.to_string())], font: id });
+        self.ops.push(Op::ShowText { items: vec![TextItem::Text(s.to_string())] });
         if st.bold {
             self.ops.push(Op::SetTextRenderingMode { mode: TextRenderingMode::Fill });
         }
@@ -288,7 +288,7 @@ impl Writer<'_> {
                     self.hline(x, x + w.width, base - 1.5, ACCENT, 0.4);
                     self.ops.push(Op::LinkAnnotation {
                         link: LinkAnnotation::new(
-                            Rect { x: Pt(x), y: Pt(base - 3.0), width: Pt(w.width + w.space), height: Pt(w.style.size + 4.0) },
+                            Rect { x: Pt(x), y: Pt(base - 3.0), width: Pt(w.width + w.space), height: Pt(w.style.size + 4.0), mode: None, winding_order: None },
                             Actions::Uri(u.clone()),
                             Some(printpdf::BorderArray::Solid([0.0, 0.0, 0.0])),
                             None,

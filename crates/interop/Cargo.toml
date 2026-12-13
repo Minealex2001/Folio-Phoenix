@@ -18,7 +18,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # ZIP read/write (already in the lockfile through sherpa-onnx). MIT. Deflate only, pure Rust backend.
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # PDF (already used by folio-app for the recovery sheet). MIT. png/jpeg/gif/webp/bmp decoding for pictures.
-printpdf = { version = "0.8", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+printpdf = { version = "0.13", default-features = false, features = ["text_layout", "png", "jpeg", "gif", "webp", "bmp"] }
 # Pictures embedded in HTML as data: URIs. MIT OR Apache-2.0 (already in the lockfile).
 base64 = "0.22"
 
