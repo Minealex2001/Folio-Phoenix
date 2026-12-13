@@ -101,6 +101,11 @@ pub struct MeetingPrefs {
     /// «Grabar sin preguntar»: off by default; only for the calendars (ids) listed.
     pub cal_auto: bool,
     pub cal_auto_calendars: Vec<String>,
+    /// «Detectar llamadas» (`call_detect.rs`): on by default; Folio only looks at which program uses the
+    /// microphone, and asks before recording.
+    pub call_detect: bool,
+    /// «No preguntar más»: the services (`call_detect::Service::id`) it never asks about.
+    pub call_muted: Vec<String>,
 }
 
 /// The choices of «Avisar» and «Preparar las notas» (minutes before the start).
@@ -130,6 +135,8 @@ impl Default for MeetingPrefs {
             cal_notes_new_tab: true,
             cal_auto: false,
             cal_auto_calendars: Vec::new(),
+            call_detect: true,
+            call_muted: Vec::new(),
         }
     }
 }
@@ -157,6 +164,8 @@ impl MeetingPrefs {
             "calNotesNewTab": self.cal_notes_new_tab,
             "calAuto": self.cal_auto,
             "calAutoCalendars": self.cal_auto_calendars,
+            "callDetect": self.call_detect,
+            "callMuted": self.call_muted,
         })
     }
 
@@ -190,6 +199,8 @@ impl MeetingPrefs {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
+            call_detect: b("callDetect", d.call_detect),
+            call_muted: v.get("callMuted").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
         }
     }
 
@@ -268,6 +279,7 @@ mod tests {
         assert!(d.speakers, "voices are separated once the models are downloaded");
         assert!(!d.cal_auto && d.cal_auto_calendars.is_empty(), "Folio never records without asking unless the user turns it on");
         assert!(d.cal_warn && d.cal_warn_min == 0 && d.cal_prep && d.cal_prep_min == 5 && d.cal_end_ask && d.cal_notes_new_tab);
+        assert!(d.call_detect && d.call_muted.is_empty());
     }
 
     #[test]
@@ -285,6 +297,8 @@ mod tests {
             cal_prep_min: 30,
             cal_auto: true,
             cal_auto_calendars: vec!["cal_a".into(), "src_b".into()],
+            call_detect: false,
+            call_muted: vec!["teams".into()],
             ..Default::default()
         };
         assert_eq!(MeetingPrefs::from_json(&p.to_json()), p);

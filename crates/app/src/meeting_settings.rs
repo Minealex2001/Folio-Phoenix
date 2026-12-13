@@ -98,6 +98,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     );
 
     col = col.child(from_calendar(t, &p, cx));
+    col = col.child(call_detection(t, &p, cx));
 
     // Model
     let mut models = SettingsGroup::new().row(
@@ -415,6 +416,67 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
                 .child(SettingsGroup::new().row(warn).row(prep).row(end).row(notes).row(auto)),
         )
         .into_any_element()
+}
+
+/// «Detección de llamadas» (`call_detect.rs`): ask to record when a meeting app starts using the microphone.
+fn call_detection(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut Context<SettingsView>) -> AnyElement {
+    use crate::call_detect::{CallAvailability, Service};
+    let unavailable = cx.try_global::<CallAvailability>().and_then(|a| a.0.clone());
+    let mut row = SettingsRow::new("Detectar llamadas")
+        .badge(Chip::new("Encendido por defecto"))
+        .description("Cuando Teams, Zoom, Meet u otra aplicación de reuniones empieza a usar el micrófono, Folio te pregunta si quieres grabar. Nunca graba por su cuenta y no escucha nada: solo mira qué programas usan el micrófono.")
+        .control(Switch::new("mcd-on", p.call_detect).on_change(edit(cx, |p, v: bool| p.call_detect = v)));
+    let mut below = div().flex().flex_col().gap(t.space_2_5);
+    let mut has_below = false;
+    if p.call_detect && unavailable.is_some() {
+        has_below = true;
+        below = below.child(
+            div()
+                .flex()
+                .items_start()
+                .gap(t.space_2)
+                .p(t.space_2_5)
+                .rounded(t.radius_md)
+                .border_1()
+                .border_color(t.warning_border)
+                .bg(t.warning_soft)
+                .text_size(t.text_sm)
+                .text_color(t.text)
+                .child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.warning))
+                .child("En este equipo no se puede saber qué programas usan el micrófono, así que Folio no preguntará al empezar una llamada. El motivo está en el registro."),
+        );
+    }
+    if !p.call_muted.is_empty() {
+        has_below = true;
+        let chips = div().flex().flex_wrap().gap(t.space_2).children(p.call_muted.iter().map(|id| {
+            let name = Service::from_id(id).map(|s| s.name().to_string()).unwrap_or_else(|| id.clone());
+            let rid = id.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space_1)
+                .h(t.control_sm)
+                .pl(t.space_2_5)
+                .pr(t.space_1)
+                .rounded(t.radius_full)
+                .border_1()
+                .border_color(t.border)
+                .bg(t.surface)
+                .text_size(t.text_sm)
+                .text_color(t.text)
+                .child(SharedString::from(name.clone()))
+                .child(
+                    IconButton::new(SharedString::from(format!("mcd-unmute-{id}")), IconName::X)
+                        .tooltip(SharedString::from(format!("Volver a preguntar por {name}")))
+                        .on_click(edit_click(cx, move |p| p.call_muted.retain(|m| *m != rid))),
+                )
+        }));
+        below = below.child(div().flex().flex_col().gap(t.space_1_5).child(div().text_size(t.text_sm).text_color(t.text_muted).child("No preguntar por:")).child(chips));
+    }
+    if has_below {
+        row = row.below(below);
+    }
+    SettingsSection::new("Detección de llamadas").child(SettingsGroup::new().row(row)).into_any_element()
 }
 
 /// The status the pane shows, without starting a recording engine: the debug fake's; else what the worker

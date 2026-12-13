@@ -9,6 +9,7 @@
 //! - [`models`]: the Whisper models, their download and the choice for this computer;
 //! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object.
 
+pub mod calls;
 pub mod capture;
 pub mod dsp;
 pub mod journal;
