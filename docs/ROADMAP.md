@@ -1,7 +1,8 @@
 # Hoja de ruta de Folio
 
-Este documento tiene dos partes. La primera es el texto pensado para la web. La segunda es la lista
-interna de lo que falta para poder abrir el acceso anticipado; no es para publicar.
+Este documento tiene tres partes. La primera es el texto pensado para la web. La segunda es la lista
+interna de lo que falta para poder abrir el acceso anticipado. La tercera es lo que tenía la app anterior
+(Flutter) y aún no está en la nueva. La segunda y la tercera no son para publicar.
 
 No hay fechas. Cada etapa se abre cuando se cumple su criterio, no cuando llega un día del calendario.
 
@@ -157,3 +158,105 @@ aplicación de notas que no instala, no importa lo que ya tiene o puede perder l
 - A los usuarios de la app anterior se les ofrece una migración guiada.
 - Quill no entra en el acceso anticipado; en el primer uso aparece como «Próximamente».
 - macOS y Linux, desde el acceso anticipado.
+---
+
+## Parte 3. Interna: lo que queda de la app anterior por traer
+
+Estado a 2026-12-13. Sale de cruzar el inventario de `docs/PLAN_MIGRACION.md` (sección 5) y
+`docs/referencia/diferencias-con-el-plan.md` con el código de `crates/`. **Se comprobó leyendo el código,
+no usando la app**: «falta» significa que no hay implementación; «a medias» dice qué hay y qué no. Lo que
+no aparece aquí está hecho (o se decidió no migrarlo, ver el final).
+
+La columna «Etapa» es una propuesta: AA = acceso anticipado, Beta, 1.0, Después. El dueño decide.
+
+### Editor y páginas
+
+| Función de la app anterior | Estado | Qué falta | Etapa |
+|---|---|---|---|
+| Arrastrar y soltar bloques | A medias | Se mueven con subir/bajar y se duplican; no se arrastran con el ratón | AA |
+| Buscar en la página (Ctrl+F) | Falta | Solo existe la búsqueda global | AA |
+| Barra de formato flotante | A medias | El formato en línea funciona con la barra fija y atajos; no hay barra sobre la selección | AA |
+| «Convertir en» | A medias | 8 destinos de texto; faltan toggle, callout, código y separador | AA |
+| Pegar Markdown de fuera | A medias | El pegado de URL es inteligente; Markdown externo entra como texto plano | AA |
+| Selector de emoji e icono de página | A medias | El emoji se muestra y se conserva, pero no hay forma de ponerlo ni cambiarlo | AA |
+| Página hija, índice (TOC) y migas como bloques | A medias | Se dibujan si vienen de una libreta importada; no se pueden crear desde el menú `/` | AA |
+| Marcador con vista previa | A medias | Muestra título y dominio; no descarga título, descripción ni imagen | Beta |
+| Vídeo y audio | A medias | Tarjeta de archivo que abre el reproductor del sistema; sin reproductor dentro de la página | Beta |
+| Embeds web y YouTube | A medias | Tarjeta que abre el navegador; sin contenido incrustado | Beta |
+| Visor de PDF | Falta | Encargado (PR #16) | Beta |
+| Bloques sincronizados | A medias | Se reconoce `syncGroupId` y se marca; no se pueden crear ni se reflejan los cambios entre páginas | Beta |
+| Modo solo lectura de una página | Falta | | Beta |
+| Propiedades de página tipadas, etiquetas y filtro por etiqueta | Falta | Solo hay propiedades dentro de las bases de datos y etiquetas en tareas | Beta |
+| Plantillas: galería, guardar página como plantilla, plantillas del menú `/` («Reunión», «Sprint», «Roadmap») | A medias | Existe el botón de plantilla y las plantillas del lienzo; lo demás, encargado (PR #14) | Beta |
+| Comentarios y permisos de página | Falta | Va con la colaboración | Después |
+| Bloques Spotify y multimedia del sistema | Falta | Spotify es una tarjeta que abre fuera; el del sistema sale como tarjeta genérica | 1.0 |
+
+### Estructura de la app
+
+| Función de la app anterior | Estado | Qué falta | Etapa |
+|---|---|---|---|
+| Historial de navegación (atrás y adelante, botones 4/5 del ratón) | Falta | Las pestañas sí están | AA |
+| Paleta de comandos | A medias | Ctrl+K busca; como comando solo tiene «Vista de grafo» | AA |
+| Buscador de Ajustes | A medias | Filtra categorías, no cada ajuste | AA |
+| Pantalla completa (F11), modo zen y zoom de la interfaz | Falta | | AA |
+| Atajos remapeables | Falta | «Atajos» en Ajustes es un «Próximamente»; van fijos en el código | Beta |
+| Atajos globales del sistema | Falta | Encargado (PR #15) | Beta |
+| Enlaces `folio://` desde fuera de Folio | A medias | Funcionan dentro del texto; el sistema no los abre con Folio (PR #15) | Beta |
+| Páginas iniciales de ayuda | A medias | Una página «Empieza aquí» y la lista «Primera semana»; la anterior creaba varias | AA |
+| Inicio configurable (módulos, reloj, widgets) | A medias | Inicio fijo; no se elige qué se ve. La anterior tenía 29 widgets | Beta |
+| Novedades tras actualizar | A medias | Se ven las notas de la versión disponible en «Acerca de»; no hay pantalla de novedades después | AA |
+| Idiomas (la anterior tenía 6) | Falta | Solo español, textos fijos en el código | Beta |
+| Tema OLED y escala de la interfaz | Falta | Hay claro, oscuro, sistema y 4 acentos | Beta |
+| Iconos personalizados e Iconify | Falta | | Después |
+| Paquetes visuales (`.foliopack`), editor visual, rejilla de widgets | Falta | Decisión abierta: mantener, rediseñar o descartar | Por decidir |
+
+### Seguridad y datos
+
+| Función de la app anterior | Estado | Qué falta | Etapa |
+|---|---|---|---|
+| Perfil de Argon2id elegible y mejora posterior | A medias | El almacén lo sabe hacer y está probado; la app no lo ofrece | Beta |
+| Pantalla de recuperación | A medias | Ante una libreta que no abre se ofrece restaurar una copia; no hay copia previa a migración ni copia de emergencia | AA |
+| Passkeys | Falta | Lo cubre en parte el desbloqueo rápido del sistema (Windows Hello, Touch ID, llavero) | Después |
+| Copia programada a SMB y WebDAV | A medias | Copias automáticas a una carpeta; sin destinos de red | Beta |
+| Sincronización P2P por red local y resolución de conflictos | Falta | Es «Sincronización entre tus ordenadores» de la Beta | Beta |
+| Importar HTML | Falta | HTML solo se exporta | Beta |
+| Importar PDF con anotaciones | Falta | | 1.0 |
+| Exportar TXT y JSON de página | Falta | Hay Markdown, HTML y PDF | Beta |
+
+### Tareas y reuniones
+
+| Función de la app anterior | Estado | Qué falta | Etapa |
+|---|---|---|---|
+| Tareas recurrentes | Por comprobar | La recurrencia se guarda y se exporta a `.ics`; no se encontró el código que pasa la tarea a la siguiente fecha al completarla | AA |
+| Transcripción en la nube | Falta | Solo local, a propósito por ahora | 1.0 |
+| Volver a transcribir una reunión guardada | Falta | | Beta |
+| Métricas de la reunión | Falta | Los marcadores sí están | Beta |
+| Elección de modelo según el equipo | A medias | Elige por memoria de la GPU; no mira RAM ni CPU | Beta |
+| Asistente en vivo y resumen | Falta | Depende de Quill | Beta / 1.0 |
+
+### Quill e inteligencia artificial
+
+Todo falta; en la app es un «Próximamente». De la app anterior: chat con modos y uso de herramientas,
+proveedores locales y con clave propia, modo Plan, hilos y contexto con `@`, memoria de la libreta,
+workflows, generación de imágenes, inspector de capacidades, servidor MCP local e IA en la nube. La
+primera entrega («preguntar a la libreta») está encargada (PR #11). Etapa: Beta; la nube, 1.0.
+
+### Integraciones, colaboración y Cloud
+
+Todo falta salvo las cuentas de calendario. Etapa: 1.0 o después.
+
+- **Integraciones:** Jira, YouTrack, Trello, GitHub, GitLab, Slack, Teams, Discord, Spotify, YouTube Music,
+  tiempo, RSS, puente HTTP local y gestión de aplicaciones aprobadas. En Ajustes › Integraciones salen
+  como lista de «Más adelante».
+- **Colaboración:** salas en tiempo real y chat, medios cifrados de sala, compartir libreta (enlace,
+  editores invitados), libretas compartidas conmigo.
+- **Folio Cloud:** cuenta, planes y facturación, copias y sincronización en la nube, perfil de ajustes en
+  la nube, publicación web de páginas, exportar y borrar la cuenta, telemetría opcional.
+- **Plataforma:** organizaciones y equipos, plantillas de la comunidad, tienda de extensiones, móvil.
+
+### No se migra o está por decidir
+
+- No se migra: el backend Spring (repositorio aparte), la consola y el panel de Staff.
+- Por decidir (preguntas abiertas en `docs/referencia/diferencias-con-el-plan.md`, apartado d): cliente
+  web, RSS y Libros (en la anterior eran maquetas), YouTube Music y Discord, relay de sincronización,
+  Microsoft Store, tarifas de estudiante y familia.
