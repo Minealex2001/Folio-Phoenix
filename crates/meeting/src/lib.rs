@@ -7,7 +7,8 @@
 //! - [`speakers`]: who spoke on the system track, worked out when the recording stops;
 //! - [`journal`] and [`wav`]: the session folder that survives a crash;
 //! - [`models`]: the Whisper models, their download and the choice for this computer;
-//! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object.
+//! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object;
+//! - [`calls`]: which programs capture from a microphone now (to notice a call starting).
 
 pub mod calls;
 pub mod capture;

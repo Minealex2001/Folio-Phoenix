@@ -342,7 +342,11 @@ Sin verificar o verde:
     - Reuniones desde el calendario (fase 3, `cal_meet.rs`): «Unirse y grabar» / «Grabar reunión» en la
       tarjeta, «Crear reunión desde este evento» en la ficha, aviso al empezar, nota preparada antes,
       pregunta al pasar la hora de fin (nunca se detiene sola), «Grabar sin preguntar» por calendario
-      (apagado) en Ajustes › Reuniones › «Desde el calendario». Falta 11.4 (no hay detección de llamadas).
+      (apagado) en Ajustes › Reuniones › «Desde el calendario». 11.4 «Llamada detectada» en
+      `cloud/deteccion-llamadas`: `crates/meeting/src/calls.rs` (quién usa el micrófono; Linux probado con
+      PipeWire, Windows y macOS solo compilan) y `call_detect.rs` (tarjeta, aviso, Ajustes › Reuniones ›
+      «Detección de llamadas», encendida por defecto). Con `FOLIO_FAKE_MIC_USERS=<fichero>` (debug) se
+      prueba sin llamadas.
       Las tarjetas van abajo a la derecha, encima de los avisos. Lo ya avisado (aquí y en `cal_alarms.rs`)
       se recuerda al reiniciar (`notified.rs`, solo hashes). Una vez movida con «Solo este» conserva su
       nota (`cal_meet::replacement`, sin escribir nada). Las notas se abren en pestaña nueva salvo que el

@@ -808,16 +808,15 @@ Plan acordado con el dueño, por fases:
     del fallo y del éxito. Windows y macOS: solo compila.
   - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
     cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
-- **Fase 3 (hecha salvo 11.4 «Llamada detectada», que espera a la detección de llamadas):** reuniones en
+- **Fase 3 (hecha; 11.4 «Llamada detectada» en `cloud/deteccion-llamadas`):** reuniones en
   el calendario, búsqueda, Inicio.
   - Reuniones desde el calendario (dueño, 2026-12-12, «las 5 me parecen bien»): «Unirse y grabar» en la
     tarjeta del evento; aviso al empezar con «Unirse» y «Unirse y grabar»; al pasar la hora de fin,
     preguntar si detener (nunca se detiene sola); nota de reunión preparada unos minutos antes con la
-    descripción del evento; y, cuando exista la detección de llamadas (aún no hay), nombrar la llamada con
+    descripción del evento; y, al detectar una llamada, nombrarla con
     el evento en curso. Regla: **nunca graba sin preguntar**, salvo que el dueño active «Grabar sin
     preguntar» para un calendario. Mockup en la sección 11 del mockup del calendario. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
-  - **Hecho (2026-12-13)**, todo menos 11.4 «Llamada detectada» (no hay detección de
-    llamadas). Código en `cal_meet.rs` (nuevo), `meetings_glue.rs` (`meet_begin`, destino `Existing`),
+  - **Hecho (2026-12-13)**; 11.4, aparte (abajo). Código en `cal_meet.rs` (nuevo), `meetings_glue.rs` (`meet_begin`, destino `Existing`),
     `meeting_popup.rs`, `meeting_prefs.rs`, `meeting_settings.rs`, `meeting_card.rs`, `calendar_view.rs`,
     `cal_edit.rs`, `tray.rs` (`notify_open`).
     - Tarjeta del evento: «Unirse y grabar» (con enlace) o «Grabar reunión» (sin él). Un gesto abre el
@@ -881,6 +880,63 @@ Plan acordado con el dueño, por fases:
       reunión va bajo la línea de información, no un botón al final de la nota; icono de micrófono en lugar
       del punto rojo en los botones (no hay icono de punto); las respuestas a la pregunta de fin se
       confirman con un aviso solo en la ventana principal; las tarjetas van abajo a la derecha.
+  - **11.4 «Llamada detectada» (2026-12-13, `cloud/deteccion-llamadas`)**. El dueño pidió hacerla («SI hazlo
+    ya de paso en una nueva rama y PR»), con la detección encendida por defecto y «No preguntar más por esta
+    app». Es una función de Reuniones, no de Quill.
+    - Sistema (`crates/meeting/src/calls.rs`, `mic_users()`): qué programas capturan del micrófono ahora. No
+      abre audio ni mira títulos de ventanas.
+      - Windows: sesiones WASAPI activas de cada micrófono (`IAudioSessionManager2`). Solo compila.
+      - macOS 14+: objetos de proceso de Core Audio con entrada en marcha. En versiones anteriores solo se
+        sabe que el micrófono está en uso, sin saber por quién. Solo compila.
+      - Linux: flujos de captura de PipeWire en marcha enlazados a un micrófono (no al monitor de una
+        salida). Probado con PipeWire de verdad (`pw-record`, `parecord`, micrófono virtual).
+      - Folio y su trabajador no cuentan. `examples/mic_users.rs` imprime la lista cada 2 s, para que el
+        dueño vea en Windows y en su Mac qué sale durante una llamada real.
+      - `FOLIO_FAKE_MIC_USERS=<fichero>` (solo debug) sustituye al sistema: una línea `exe pid nombre` por
+        programa.
+    - App (`call_detect.rs`): mira cada 3 s, fuera del hilo de la interfaz, con una libreta abierta y
+      desbloqueada.
+      - Una aplicación de reuniones (Teams, Zoom, Webex, Slack, Discord, Skype, FaceTime, WhatsApp, GoTo)
+        cuenta como llamada a los 5 s.
+      - Un navegador cuenta a los 45 s, o a los 5 s si hay en curso un evento con enlace.
+      - Un programa sin nombre (macOS antiguo) solo cuenta si hay en curso un evento con enlace.
+      - Se pregunta una vez por llamada. La llamada termina tras 60 s sin usar el micrófono.
+      - Mientras Folio graba no pregunta, y lo que ya estaba en marcha cuenta como respondido.
+    - Tarjeta abajo a la derecha, con los avisos del calendario, y aviso del sistema a la vez.
+      - Muestra «Folio detecta una llamada en …» con el servicio del enlace del evento (Google Meet en
+        Chrome) o el programa.
+      - Muestra el evento en curso o «No hay ningún evento en curso».
+      - Dice con qué nombre se guardará.
+      - Botones:
+        - «Grabar»: con evento, usa su nota y su nombre (`cal_meet_record`). Sin evento, graba «Llamada de
+          …» en una página nueva. Si falta el modelo, abre la hoja con el título puesto.
+        - «Ahora no» y ×.
+        - «No preguntar más por …», con «Deshacer».
+      - Se va sola cuando el programa suelta el micrófono.
+    - Ajustes › Reuniones › «Detección de llamadas»:
+      - interruptor (encendido por defecto);
+      - aviso si el sistema no deja saberlo;
+      - fichas de los programas silenciados, con × para quitarlas.
+      - Se guarda en `meetings.json` (`callDetect`, `callMuted`).
+    - Probado en Linux en la app (Xvfb, motor simulado, fichero falso), usando cada control:
+      - Teams sin evento: «Grabar», que crea «Llamada de Microsoft Teams» en Reuniones, y «Ver».
+      - Detener sin que vuelva a preguntar por la misma llamada.
+      - Zoom: «Ahora no», que no repite.
+      - Slack: «No preguntar más» y «Deshacer», con el guardado comprobado en el fichero.
+      - Chrome durante un evento con enlace de Meet: pregunta a los 5 s, dice «Google Meet» y «Grabar» usa el
+        nombre del evento.
+      - Los ajustes: interruptor y quitar un programa.
+      - De principio a fin con PipeWire real, sin fichero falso: un programa llamado `zoom` grabando de un
+        micrófono virtual (a `/dev/null`) hace salir la tarjeta; al terminar el programa, la tarjeta se va.
+    - Arreglado al probar: faltaban en `icon_bytes` el icono del teléfono y `volume-x` (el botón de silenciar
+      de la reproducción salía vacío). Una prueba comprueba ahora que todos los iconos están.
+    - Sin probar:
+      - llamadas reales en Windows y macOS (el dueño: `cargo run -p folio-meeting --example mic_users`
+        durante una llamada de Teams, Zoom y Meet);
+      - si una llamada con el micrófono silenciado sigue contando;
+      - el aviso del sistema en pantalla;
+      - «Reducir movimiento» y el tema claro en la tarjeta.
+      - Apagar y encender el interruptor olvida las llamadas en curso, así que vuelve a preguntar por ellas.
   - **Búsqueda e Inicio (hecho y probado en Linux):**
     - Inicio: tarjeta «Próximos eventos» (`cal_home.rs`, datos con el resto de Inicio en `overview.rs`):
       hoy y mañana; si no hay nada, los primeros 3 días con algo en los próximos 14. Eventos de los

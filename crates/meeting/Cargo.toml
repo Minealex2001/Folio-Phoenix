@@ -27,6 +27,8 @@ sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["share
 # loopback on Windows and CoreAudio process taps on macOS 14.6+. Build needs libpipewire-0.3-dev and clang.
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18", features = ["pipewire"] }
+# Which programs capture from a microphone (`calls`). The same version cpal's PipeWire host uses. MIT.
+pipewire = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 # Free disk space, the microphone consent key, and the Job Object that ties the worker to Folio. MIT OR Apache-2.0.
@@ -38,6 +40,15 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Registry",
     "Win32_System_Threading",
 ] }
+# WASAPI audio sessions for `calls` (which programs capture from a microphone). The version cpal already uses.
+# MIT OR Apache-2.0.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Core Audio process objects and `proc_pidpath` for `calls`; both already come with cpal.
+# objc2-core-audio: Zlib OR Apache-2.0 OR MIT; libc: MIT OR Apache-2.0.
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
+libc = "0.2"
 
 [features]
 diar-spike = ["dep:sherpa-onnx"]
