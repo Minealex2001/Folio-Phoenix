@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
-use folio_core::{Block, Marks, Span};
+use folio_core::Block;
 use folio_store::{NewPage, Store};
 use serde_json::{Map, Value};
 
@@ -651,24 +651,13 @@ pub fn prepare(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> {
                 (blocks, refs)
             }
             Body::Csv(rows) => {
-                // Link the first cell of each row to its row page when there is one.
-                let children: HashMap<String, String> =
-                    kids.get(&Some(i)).into_iter().flatten().map(|&k| (ids[k].1.trim().to_lowercase(), ids[k].0.clone())).collect();
-                let rows: Vec<Vec<String>> = rows
-                    .into_iter()
-                    .enumerate()
-                    .map(|(r, row)| {
-                        row.into_iter()
-                            .enumerate()
-                            .map(|(c, cell)| {
-                                let link = (r > 0 && c == 0).then(|| children.get(&cell.trim().to_lowercase()).cloned()).flatten();
-                                crate::inline::to_folio(&[Span { text: cell, marks: Marks::default(), link: link.map(|id| format!("folio://open/{id}")) }])
-                            })
-                            .collect()
-                    })
-                    .collect();
-                let block = Block { id: String::new(), kind: "table".into(), text: crate::table::encode(&rows), depth: 0, checked: None, extra: Map::new() };
-                report.approximations.add("Bases de datos de Notion: una tabla y sus páginas (sin vistas, filtros ni tipos de propiedad)", Some(&p.title));
+                // A Notion database becomes a database block; the row pages stay as its subpages.
+                let mut rows = rows.into_iter();
+                let header = rows.next().unwrap_or_default();
+                let records: Vec<Vec<String>> = rows.collect();
+                let db = folio_core::database::Database::from_records(&header, &records);
+                let block = Block { id: String::new(), kind: "database".into(), text: db.encode(), depth: 0, checked: None, extra: Map::new() };
+                report.approximations.add("Bases de datos de Notion: tipos de propiedad deducidos del CSV, sin las vistas ni los filtros originales; las páginas de cada fila quedan como subpáginas", Some(&p.title));
                 (vec![block], Vec::new())
             }
             Body::Folder => (Vec::new(), Vec::new()),

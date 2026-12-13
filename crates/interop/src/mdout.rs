@@ -235,6 +235,10 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
             if url.is_empty() { (text_md(&title, ""), None) } else { (format!("[{}]({})", title.replace('[', "\\[").replace(']', "\\]"), url.replace(' ', "%20")), None) }
         }
         "task" => (task_md(b), Some(2)),
+        "database" => match crate::table::database_rows(&b.text) {
+            Some(rows) => (table_md(&rows, rw), None),
+            None => ("*Base de datos*".into(), None),
+        },
         "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
         "drive" => (drive_md(&b.text, rw), None),
         "column_list" | "template_button" => (composite_md(b, rw), None),

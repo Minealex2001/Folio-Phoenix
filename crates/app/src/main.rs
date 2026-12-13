@@ -69,6 +69,7 @@ mod block_cards;
 mod bookmark;
 mod file_block;
 mod kinds;
+mod database;
 mod kanban;
 mod kanban_board;
 mod kanban_view;

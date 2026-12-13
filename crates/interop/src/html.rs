@@ -215,6 +215,8 @@ fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
     let mut body = String::new();
     let mut counters: Vec<u32> = Vec::new();
     for b in blocks {
+        let as_table = crate::table::database_as_table(b);
+        let b = as_table.as_ref().unwrap_or(b);
         let d = b.depth as usize;
         counters.resize(counters.len().max(d + 1), 0);
         counters.truncate(d + 1);

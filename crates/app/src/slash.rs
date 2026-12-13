@@ -31,6 +31,8 @@ pub enum SlashAction {
     Task,
     /// Kanban board block.
     Board,
+    /// Database block (typed rows, several views).
+    Database,
     Bookmark,
     File,
     Audio,
@@ -75,6 +77,7 @@ pub const ITEMS: &[SlashItem] = &[
     SlashItem { action: SlashAction::Table, label: "Tabla", hint: "Tabla editable", keywords: "table tabla grid", icon: IconName::Table },
     SlashItem { action: SlashAction::Task, label: "Tarea con fecha", hint: "Tarea con fecha, prioridad y estado", keywords: "task tarea fecha date priority prioridad estado due vence", icon: IconName::ListChecks },
     SlashItem { action: SlashAction::Board, label: "Tablero", hint: "Tablero Kanban con las tareas de la página", keywords: "kanban board tablero columnas tareas trello", icon: IconName::LayoutGrid },
+    SlashItem { action: SlashAction::Database, label: "Base de datos", hint: "Filas con propiedades y vistas de tabla, tablero, calendario…", keywords: "database base de datos tabla notion propiedades", icon: IconName::Table },
     SlashItem { action: SlashAction::Bookmark, label: "Marcador", hint: "Tarjeta con un enlace", keywords: "bookmark marcador enlace link url web", icon: IconName::Link },
     SlashItem { action: SlashAction::File, label: "Archivo", hint: "Adjunta un archivo (PDF, documento...)", keywords: "file archivo adjunto attachment pdf documento", icon: IconName::Paperclip },
     SlashItem { action: SlashAction::Audio, label: "Audio", hint: "Adjunta un archivo de audio", keywords: "audio sonido musica mp3 wav", icon: IconName::Music },

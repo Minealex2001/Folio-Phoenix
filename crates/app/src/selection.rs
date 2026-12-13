@@ -316,6 +316,7 @@ fn block_markdown(b: &DocBlock, indent: usize) -> (String, bool) {
             None => (line(""), false),
         },
         Kind::Other(n) if folio_interop::composite::is_composite(n) => (crate::composite_view::copy_text(n, s, &pad), false),
+        Kind::Other(n) if &**n == "database" => (crate::database::copy_text(&b.source, &pad), false),
         Kind::Other(_) => (line(""), false),
     }
 }

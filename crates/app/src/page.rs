@@ -455,6 +455,7 @@ impl PageView {
     pub(crate) fn content_changed(&mut self, cx: &mut Context<Self>) {
         self.stats_dirty = true;
         self.ext.k.boards_dirty = true;
+        self.ext.db.dirty = true;
         self.last_change = Instant::now();
         self.send_changes();
         cx.emit(PageEvent::Changed);
@@ -1731,7 +1732,7 @@ impl PageView {
             footer.into_any_element()
         };
         // Centered content column.
-        let wide = row >= HEADER_ROWS && self.visible.get(row - HEADER_ROWS).is_some_and(|&i| crate::kanban_view::is_board(&self.doc.blocks[i]));
+        let wide = row >= HEADER_ROWS && self.visible.get(row - HEADER_ROWS).is_some_and(|&i| crate::kanban_view::is_board(&self.doc.blocks[i]) || crate::database::is_database(&self.doc.blocks[i]));
         div()
             .w_full()
             .flex()
@@ -1925,6 +1926,9 @@ impl Render for PageView {
             self.refresh_drives(window, cx);
             self.refresh_composites(window, cx);
         }
+        if (self.rows_dirty || self.ext.db.dirty) && matches!(self.state, PageState::Ready) {
+            self.refresh_databases(window, cx);
+        }
         self.sync_composite_focus(window, cx);
         if self.rows_dirty {
             let m = cx.global::<Theme>().metrics();
@@ -2058,6 +2062,7 @@ impl Render for PageView {
                     .children(self.render_overlays(cx))
                     .children(self.render_board_full(cx))
                     .children(self.render_drive_full(cx))
+                    .children(self.render_db_full(cx))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(

@@ -53,6 +53,12 @@ fn fixture(s: &mut Store) {
         {"id":"e1","name":"informe final.pdf","url":file,"fileType":"file","folderId":"f1","sizeBytes":13,"addedAtMs":1700000000000i64,"custom":{"a":1}},
         {"id":"e2","name":"punto.png","url":img,"fileType":"image"}],"future":true})
     .to_string();
+    let header: Vec<String> = ["Nombre", "Estado", "Precio", "Fecha"].map(String::from).to_vec();
+    let recs: Vec<Vec<String>> = [["Pan | integral", "Hecho", "2.5", "2026-12-20"], ["Leche", "Pendiente", "1", ""], ["Café", "Hecho", "", "2026-12-21"]]
+        .iter()
+        .map(|r| r.map(String::from).to_vec())
+        .collect();
+    let database = folio_core::database::Database::from_records(&header, &recs).encode();
     let main = vec![
         b("h1", "Uno", 0, json!({})),
         b("h2", "Dos", 0, json!({})),
@@ -84,6 +90,7 @@ fn fixture(s: &mut Store) {
         b("toc", "", 0, json!({})),
         b("breadcrumb", "", 0, json!({})),
         b("mermaid", "graph TD; A-->B", 0, json!({})),
+        b("database", &database, 0, json!({})),
         b("paragraph", "", 0, json!({})),
         b("drive", &drive, 0, json!({})),
         b("drive", "", 0, json!({})),
@@ -305,7 +312,7 @@ fn notion_export_fixture() {
         home.replace(' ', "%20") + "/" + &db.replace(' ', "%20")
     );
     let row = format!("# Comprar pan\n\nEstado: Hecho\nFecha: 1 de diciembre de 2026\n\nNotas de la fila.\n");
-    let csv = "\u{feff}Nombre,Estado,Fecha\nComprar pan,Hecho,\"1 de diciembre de 2026\"\n\"Llamar, a Ana\",Pendiente,\n";
+    let csv = "\u{feff}Nombre,Estado,Fecha\nComprar pan,Hecho,\"1 de diciembre de 2026\"\n\"Llamar, a Ana\",Pendiente,\nBarrer,Pendiente,\n";
     zip_with(
         &inner,
         &[
@@ -336,11 +343,16 @@ fn notion_export_fixture() {
     assert!(home.iter().any(|b| b.0 == "image"), "{home:#?}");
     assert!(home.iter().any(|b| b.1.contains("folio://open/<Tareas>")), "{home:#?}");
     assert!(snap[1].1[0].1.contains("folio://open/<Inicio>"), "{:#?}", snap[1]);
-    let table = &snap[2].1[0];
-    assert_eq!(table.0, "table");
-    let rows = crate::table::parse(&table.1);
-    assert_eq!(rows[2][0], "Llamar, a Ana");
-    assert!(rows[1][0].contains("folio://open/<Comprar pan>"), "{rows:?}");
+    let block = &snap[2].1[0];
+    assert_eq!(block.0, "database");
+    let db = folio_core::database::Database::parse(&block.1).unwrap();
+    let names: Vec<&str> = db.properties.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Nombre", "Estado", "Fecha"]);
+    assert_eq!(db.properties[1].ty, folio_core::database::PropType::Select);
+    assert_eq!(db.properties[2].ty, folio_core::database::PropType::Date);
+    assert_eq!(db.rows.len(), 3);
+    assert_eq!(db.rows[0].values.get(&db.properties[2].id), Some(&json!("2026-12-01")));
+    assert_eq!(db.rows[1].values.get(&db.properties[0].id), Some(&json!("Llamar, a Ana")));
 }
 
 #[test]

@@ -88,6 +88,28 @@ fn split_row(line: &str) -> Vec<String> {
     cells.into_iter().map(|c| c.trim().to_string()).collect()
 }
 
+/// A `database` block as rows of text: the header and the rows of its active view, sorted as
+/// the view sorts them (its filter is not applied: an export keeps every row). `None` when the
+/// block cannot be read.
+pub fn database_rows(text: &str) -> Option<Vec<Vec<String>>> {
+    let db = folio_core::database::Database::parse(text)?;
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let (head, rows) = folio_core::database::export_table(&db, folio_core::database::Ctx { now_ms, offset_ms: 0 });
+    Some(std::iter::once(head).chain(rows).collect())
+}
+
+/// A `database` block drawn as a table block (HTML and PDF), or `None` for any other block.
+pub fn database_as_table(b: &folio_core::Block) -> Option<folio_core::Block> {
+    if b.kind != "database" {
+        return None;
+    }
+    let rows = database_rows(&b.text)?;
+    let mut t = b.clone();
+    t.kind = "table".into();
+    t.text = encode(&rows);
+    Some(t)
+}
+
 /// The JSON encoding new tables get in the app (`v`, `cols`, `cells`).
 pub fn encode(rows: &[Vec<String>]) -> String {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);

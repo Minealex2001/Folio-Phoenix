@@ -175,6 +175,8 @@ pub struct PageExt {
     pub k: crate::kinds::KindsState,
     /// Columns and template buttons: one view per block (see `composite_view.rs`).
     pub composites: crate::composite_view::Composites,
+    /// The `database` blocks (see `database/host.rs`).
+    pub db: crate::database::host::DbState,
 }
 
 impl PageExt {
@@ -202,6 +204,7 @@ impl PageExt {
             copied: None,
             k: crate::kinds::KindsState::new(),
             composites: Default::default(),
+            db: crate::database::host::DbState::new(),
         }
     }
 }

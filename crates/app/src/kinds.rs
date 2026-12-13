@@ -79,11 +79,14 @@ pub struct KindUi {
     pub drive_full: bool,
     /// Columns and template buttons: the block's view (see `composite_view.rs`).
     pub composite: Option<gpui::AnyView>,
+    pub database: Option<gpui::Entity<crate::database::view::DatabaseView>>,
+    /// The database is shown full screen (an empty frame keeps its place).
+    pub database_full: bool,
 }
 
 /// Does this block use [`KindUi`]?
 fn needs_ui(name: &str) -> bool {
-    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban" | "drive" | "column_list" | "template_button")
+    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban" | "drive" | "column_list" | "template_button" | "database")
 }
 
 /// The data row `block` needs, asking for what is missing to be loaded (see `start_kind_loads`).
@@ -106,6 +109,11 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
         }
         "column_list" | "template_button" => {
             ui.composite = page.composite_view(block.uid);
+            return Some(ui);
+        }
+        "database" => {
+            ui.database = page.ext.db.views.get(&block.uid).map(|(e, _)| e.clone());
+            ui.database_full = page.ext.db.full.as_ref().is_some_and(|f| f.0 == block.uid);
             return Some(ui);
         }
         "breadcrumb" => {
@@ -417,6 +425,7 @@ impl PageView {
     pub(crate) fn slash_kind_spec(action: SlashAction) -> Option<KindSpec> {
         Some(match action {
             SlashAction::Board => KindSpec { name: "kanban", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Database => KindSpec { name: "database", text: folio_core::database::Database::empty().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Task => KindSpec { name: "task", text: String::new(), extra: Vec::new(), pick: false, edit_title: true },
             SlashAction::Bookmark => KindSpec { name: "bookmark", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::File => KindSpec { name: "file", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
