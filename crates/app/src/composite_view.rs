@@ -35,6 +35,10 @@ use crate::model::{DocBlock, Kind, prepare_blocks};
 use crate::page::PageView;
 use crate::theme::Theme;
 
+#[path = "composite_slash.rs"]
+mod slash_menu;
+use slash_menu::{InnerItem, InnerSlash};
+
 /// Is `kind` one of the two blocks drawn here?
 pub fn is_composite(kind: &Kind) -> bool {
     matches!(kind, Kind::Other(n) if composite::is_composite(n))
@@ -142,6 +146,14 @@ pub struct CompositeView {
     remembered: Option<(usize, String, Range<usize>)>,
     menu: Option<InnerMenu>,
     menu_presence: Presence,
+    /// The `/` menu of the edited inner block (see `composite_slash.rs`).
+    slash: Option<InnerSlash>,
+    slash_presence: Presence,
+    slash_recent: std::collections::HashMap<&'static str, u32>,
+    /// What the menu showed last (drawn while it fades out) and where.
+    slash_last: Vec<InnerItem>,
+    slash_last_sel: usize,
+    slash_anchor: Point<Pixels>,
     /// Template: the editing card is open.
     tpl_open: bool,
     label_field: Entity<TextField>,
@@ -188,6 +200,12 @@ impl CompositeView {
             remembered: None,
             menu: None,
             menu_presence: Presence::new(false),
+            slash: None,
+            slash_presence: Presence::new(false),
+            slash_recent: Default::default(),
+            slash_last: Vec::new(),
+            slash_last_sel: 0,
+            slash_anchor: gpui::point(px(0.), px(0.)),
             tpl_open: false,
             label_field,
             press_epoch: 0,
@@ -330,6 +348,14 @@ impl CompositeView {
             (lang, true, None)
         });
         let text = b.source.clone();
+        if self.slash.is_some() {
+            self.close_slash(cx);
+        }
+        if self.tpl_open {
+            // The label field keeps drawing its selection once left: collapse it.
+            let label = self.label.clone();
+            self.label_field.update(cx, |f, cx| f.set_value(&label, cx));
+        }
         self.editor.update(cx, |e, cx| {
             e.set_code(code);
             e.set_smart_paste(true);
@@ -359,6 +385,7 @@ impl CompositeView {
     }
 
     fn stop_editing(&mut self, cx: &mut Context<Self>) {
+        self.close_slash(cx);
         if let Some((l, uid)) = self.editing.take() {
             if let Some(d) = self.lists.get_mut(l)
                 && let Some(ix) = d.index_of(uid)
@@ -409,9 +436,11 @@ impl CompositeView {
                     d.blocks[ix].refresh();
                 }
                 if *typed_space && sel.is_empty() && self.try_shortcut(l, ix, &text, sel.end, window, cx) {
+                    self.close_slash(cx);
                     return;
                 }
                 self.commit(!command, cx);
+                self.refresh_slash(cx);
             }
             EditorEvent::Enter => {
                 let sel = self.editor.read(cx).selection();
@@ -433,7 +462,11 @@ impl CompositeView {
                 }
             }
             EditorEvent::Nav(nav) => self.navigate(l, ix, *nav, window, cx),
-            EditorEvent::Moved => cx.emit(CompositeEvent::Seal),
+            EditorEvent::Moved => {
+                cx.emit(CompositeEvent::Seal);
+                self.refresh_slash(cx);
+            }
+            EditorEvent::MenuKey(key) => self.on_slash_key(*key, window, cx),
             EditorEvent::Escape => {
                 self.stop_editing(cx);
                 cx.emit(CompositeEvent::Done);
@@ -459,7 +492,6 @@ impl CompositeView {
             }
             // No nesting, pictures, menus or block selection inside these blocks.
             EditorEvent::Indent { .. }
-            | EditorEvent::MenuKey(_)
             | EditorEvent::PasteImage { .. }
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::DragOutOfText(_) => {}
@@ -1219,6 +1251,7 @@ impl Render for CompositeView {
             Mode::Template => self.render_template(&theme, window, cx),
         };
         let menu = self.render_menu(cx);
+        let slash = self.render_slash(cx);
         div()
             .id("composite")
             .group("composite")
@@ -1231,6 +1264,7 @@ impl Render for CompositeView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(body)
             .children(menu)
+            .children(slash)
     }
 }
 
@@ -1538,6 +1572,15 @@ mod tests {
         let tpl = r#"{"v":1,"label":"Acta","blocks":[{"id":"t","type":"paragraph","text":"Orden"}]}"#;
         let t = copy_text(composite::TEMPLATE, tpl, "  ");
         assert!(t.starts_with("  [Acta]") && t.contains("  Orden"), "{t}");
+    }
+
+    #[test]
+    fn the_word_count_reads_inside_columns_and_templates() {
+        let blk = |kind: &str, text: &str| Block { id: String::new(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: Default::default() };
+        let cols = r#"{"v":2,"columns":[{"blocks":[{"id":"a","type":"h2","text":"Pros y contras"}]},{"blocks":[{"id":"b","type":"bullet","text":"uno dos"},{"id":"c","type":"code","text":"no cuenta"}]}]}"#;
+        let tpl = r#"{"v":1,"label":"Acta","blocks":[{"id":"t","type":"paragraph","text":"Orden del día"}]}"#;
+        let blocks = prepare_blocks(vec![blk("paragraph", "Hola mundo"), blk("column_list", cols), blk("template_button", tpl)]);
+        assert_eq!(crate::page::word_count(&blocks), 2 + 5 + 3);
     }
 
     #[test]

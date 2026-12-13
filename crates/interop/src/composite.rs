@@ -290,9 +290,34 @@ pub fn plain_lines(kind: &str, text: &str) -> Option<Vec<String>> {
     }
 }
 
+/// Words of the text blocks a composite holds, counted as the page counts its own (code,
+/// equations and dividers do not count; nor does a template's label, a button's caption). 0 for
+/// other kinds.
+pub fn word_count(kind: &str, text: &str) -> usize {
+    let mut no_ids = String::new;
+    let count = |blocks: &mut dyn Iterator<Item = &Block>| -> usize {
+        blocks.filter(|b| !matches!(canonical(&b.kind), "code" | "equation" | "divider")).map(|b| b.text.split_whitespace().count()).sum()
+    };
+    match kind {
+        COLUMNS => Columns::parse(text, &mut no_ids).map_or(0, |c| count(&mut c.all_blocks())),
+        TEMPLATE => Template::parse(text).map_or(0, |t| count(&mut t.blocks.iter())),
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_inside_count_like_the_page() {
+        let c = r#"{"v":2,"columns":[{"blocks":[{"id":"a","type":"h2","text":"Pros y contras"},{"id":"b","type":"code","text":"let x = 1;"}]},{"blocks":[{"id":"c","type":"todo","text":"uno dos"},{"id":"d","type":"divider","text":""}]}]}"#;
+        assert_eq!(word_count(COLUMNS, c), 5);
+        let t = r#"{"v":1,"label":"Acta semanal","blocks":[{"id":"t","type":"paragraph","text":"Orden del día"},{"id":"e","type":"equation","text":"a + b"}]}"#;
+        assert_eq!(word_count(TEMPLATE, t), 3);
+        assert_eq!(word_count("paragraph", "a b"), 0);
+        assert_eq!(word_count(COLUMNS, "no es json"), 0);
+    }
 
     fn ids() -> impl FnMut() -> String {
         let mut n = 0;

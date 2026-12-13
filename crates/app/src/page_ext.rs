@@ -559,6 +559,7 @@ impl PageView {
                         );
                     }
                 }
+                menu = self.composite_menu_entries(menu, uid, group, cx);
                 menu = menu.entry(MenuSeparator).entry(
                     folio_ui::overlays::MenuItem::new(del).icon(IconName::Trash2).danger(true).on_click(cx.listener(
                         move |this, _, window, cx| {

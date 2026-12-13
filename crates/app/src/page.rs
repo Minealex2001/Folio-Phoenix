@@ -182,7 +182,11 @@ pub fn outline_of(blocks: &[DocBlock]) -> Vec<OutlineEntry> {
 
 /// Words in the page's text blocks (code, dividers and unknown blocks do not count).
 pub fn word_count(blocks: &[DocBlock]) -> usize {
-    blocks.iter().filter(|b| b.kind.is_text()).map(|b| b.source.split_whitespace().count()).sum()
+    blocks.iter().filter(|b| b.kind.is_text()).map(|b| b.source.split_whitespace().count()).sum::<usize>()
+        + blocks.iter().map(|b| match &b.kind {
+            Kind::Other(n) => folio_interop::composite::word_count(n, &b.source),
+            _ => 0,
+        }).sum::<usize>()
 }
 
 /// What the list row that holds the editor is (see `PageView::mark_focus_row`).

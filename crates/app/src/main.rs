@@ -78,6 +78,7 @@ mod drive_data;
 mod drive_view;
 mod drive_glue;
 mod composite_view;
+mod composite_group;
 mod kanban_sheet;
 mod canvas_view;
 mod canvas_paint;
