@@ -1919,6 +1919,7 @@ impl Render for PageView {
 
         if (self.rows_dirty || self.ext.k.boards_dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_boards(window, cx);
+            self.refresh_drives(window, cx);
         }
         if self.rows_dirty {
             let m = cx.global::<Theme>().metrics();
@@ -2051,6 +2052,7 @@ impl Render for PageView {
                     .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
                     .children(self.render_board_full(cx))
+                    .children(self.render_drive_full(cx))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(

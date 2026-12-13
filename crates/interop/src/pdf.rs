@@ -547,6 +547,40 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
                 }
                 w.para(vec![(title, st), (format!("\n{url}"), style(Face::Sans, BODY * 0.85, FAINT))], x0, lh, Some(SOFT), false);
             }
+            "drive" => {
+                use crate::drive::{Node, size_label, tree};
+                fn walk(w: &mut Writer, nodes: &[Node], depth: usize, x0: f32, lh: f32, links: &mut PageLinks) {
+                    let x = x0 + 14.0 * depth as f32;
+                    for n in nodes {
+                        match n {
+                            Node::Folder { name, children } => {
+                                let mut st = style(Face::Sans, BODY, INK);
+                                st.bold = true;
+                                w.para(vec![(format!("{name}/"), st)], x, lh, None, false);
+                                walk(w, children, depth + 1, x0, lh, links);
+                            }
+                            Node::File { name, url, size } => {
+                                let mut st = style(Face::Sans, BODY, ACCENT);
+                                st.link = if url.starts_with("http") { Some(url.clone()) } else { links.asset(url).map(|p| crate::names::encode_path(&p)) };
+                                let mut runs = vec![(name.clone(), st)];
+                                if let Some(s) = size {
+                                    runs.push((format!("  ({})", size_label(*s)), style(Face::Sans, BODY * 0.85, FAINT)));
+                                }
+                                w.para(runs, x, lh, None, false);
+                            }
+                        }
+                    }
+                }
+                let mut head = style(Face::Sans, BODY, INK);
+                head.bold = true;
+                w.y -= 4.0;
+                w.para(vec![("Archivos de Drive".into(), head)], x0, lh, Some(SOFT), false);
+                match tree(&b.text) {
+                    Some(nodes) if nodes.is_empty() => w.para(vec![("Vacío".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
+                    Some(nodes) => walk(&mut w, &nodes, 0, x0, lh, links),
+                    None => w.para(vec![("(datos del bloque no legibles)".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
+                }
+            }
             "kanban" => w.para(vec![("Tablero Kanban: sus tarjetas son las tareas de esta página.".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
             "meeting_note" => {
                 let mut st = style(Face::Serif, 13.0, INK);

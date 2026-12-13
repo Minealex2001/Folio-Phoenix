@@ -299,7 +299,13 @@ impl Builder<'_> {
         }
         let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
         if let Some(t) = o.get("text").and_then(Value::as_str) {
-            b.text = if media { self.address(t) } else { self.links_in(t) };
+            b.text = if media {
+                self.address(t)
+            } else if b.kind == "drive" {
+                crate::drive::rewrite_urls(t, &mut |u| self.address(u))
+            } else {
+                self.links_in(t)
+            };
         }
         if let Some(c) = o.get("checked") {
             b.checked = c.as_bool();

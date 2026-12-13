@@ -49,6 +49,10 @@ fn fixture(s: &mut Store) {
     todo_open.checked = Some(false);
     let task = json!({"title":"Llamar a Ana","status":"in_progress","priority":"high","dueDate":"2026-12-24","tags":["casa"],"subtasks":[{"title":"marcar","done":false}]}).to_string();
     let table = json!({"v":1,"cols":2,"cells":["Nombre","Edad","Ana | B","3"]}).to_string();
+    let drive = json!({"v":1,"viewType":"list","folders":[{"id":"f1","name":"Facturas [2026]"}],"entries":[
+        {"id":"e1","name":"informe final.pdf","url":file,"fileType":"file","folderId":"f1","sizeBytes":13,"addedAtMs":1700000000000i64,"custom":{"a":1}},
+        {"id":"e2","name":"punto.png","url":img,"fileType":"image"}],"future":true})
+    .to_string();
     let main = vec![
         b("h1", "Uno", 0, json!({})),
         b("h2", "Dos", 0, json!({})),
@@ -81,6 +85,8 @@ fn fixture(s: &mut Store) {
         b("breadcrumb", "", 0, json!({})),
         b("mermaid", "graph TD; A-->B", 0, json!({})),
         b("paragraph", "", 0, json!({})),
+        b("drive", &drive, 0, json!({})),
+        b("drive", "", 0, json!({})),
     ];
     let mut p = page("raiz", None, "Página raíz", main);
     p.emoji = Some("📘".into());

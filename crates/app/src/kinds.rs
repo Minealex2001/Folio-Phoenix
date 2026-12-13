@@ -52,11 +52,13 @@ pub struct KindsState {
     pub full_presence: folio_ui::motion::Presence,
     /// The page area (window coordinates), captured while a board exists.
     pub page_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Drive blocks: a view each, and the full-screen one.
+    pub drive: crate::drive_glue::DriveState,
 }
 
 impl KindsState {
     pub fn new() -> Self {
-        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default() }
+        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new() }
     }
 }
 
@@ -72,11 +74,14 @@ pub struct KindUi {
     pub board: Option<gpui::Entity<crate::kanban_board::BoardView>>,
     /// The board is shown full screen: the row keeps its place with an empty frame.
     pub board_full: bool,
+    /// Drive blocks: the view, and whether it is shown full screen (the row keeps an empty frame).
+    pub drive: Option<gpui::Entity<crate::drive_view::DriveView>>,
+    pub drive_full: bool,
 }
 
 /// Does this block use [`KindUi`]?
 fn needs_ui(name: &str) -> bool {
-    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban")
+    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban" | "drive")
 }
 
 /// The data row `block` needs, asking for what is missing to be loaded (see `start_kind_loads`).
@@ -90,6 +95,11 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
         "kanban" => {
             ui.board = page.ext.k.boards.get(&block.uid).map(|(e, _)| e.clone());
             ui.board_full = page.ext.k.full.as_ref().is_some_and(|f| f.0 == block.uid);
+            return Some(ui);
+        }
+        "drive" => {
+            ui.drive = page.ext.k.drive.views.get(&block.uid).map(|(e, _)| e.clone());
+            ui.drive_full = page.ext.k.drive.full.as_ref().is_some_and(|f| f.0 == block.uid);
             return Some(ui);
         }
         "breadcrumb" => {
@@ -407,6 +417,7 @@ impl PageView {
             SlashAction::Audio => KindSpec { name: "audio", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Video => KindSpec { name: "video", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Embed => KindSpec { name: "embed", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Drive => KindSpec { name: "drive", text: crate::drive_data::DriveData::default().encode(), extra: Vec::new(), pick: false, edit_title: false },
             _ => return None,
         })
     }

@@ -1033,6 +1033,24 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             .child(Icon::new(IconName::Image).size(theme.icon_size).color(theme.text_muted))
             .child(SharedString::from(format!("Imagen · {}", block.display())))
             .into_any_element(),
+        Kind::Other(name) if &**name == "drive" => div()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(theme.radius)
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
+            .flex()
+            .gap(px(8.))
+            .items_center()
+            .text_size(theme.small_size)
+            .text_color(theme.text_muted)
+            .child(Icon::new(IconName::FolderOpen).size(theme.icon_size).color(theme.text_muted))
+            .child(SharedString::from(match crate::drive_data::DriveData::parse(&block.source) {
+                Some(d) => format!("Archivos de Drive · {}", d.summary()),
+                None => "Archivos de Drive".to_string(),
+            }))
+            .into_any_element(),
         Kind::Other(name) => div()
             .px(px(12.))
             .py(px(8.))

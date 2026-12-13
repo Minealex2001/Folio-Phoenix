@@ -148,6 +148,34 @@ fn task(b: &Block, links: &mut PageLinks) -> String {
     )
 }
 
+/// A drive block: the folders as nested lists, each file linked to its exported copy.
+fn drive(b: &Block, links: &mut PageLinks) -> String {
+    use crate::drive::{Node, size_label, tree};
+    fn list(nodes: &[Node], links: &mut PageLinks) -> String {
+        let mut h = String::from("<ul>");
+        for n in nodes {
+            match n {
+                Node::Folder { name, children } => h.push_str(&format!("<li>📁 <strong>{}</strong>{}</li>", esc(name), list(children, links))),
+                Node::File { name, url, size } => {
+                    let sz = size.map(|s| format!(" <small>({})</small>", size_label(s))).unwrap_or_default();
+                    match links.asset(url) {
+                        Some(p) => h.push_str(&format!("<li><a href=\"{}\">{}</a>{sz}</li>", esc(&encode_path(&p)), esc(name))),
+                        None if safe_href(url) => h.push_str(&format!("<li><a href=\"{}\">{}</a>{sz}</li>", esc(url), esc(name))),
+                        None => h.push_str(&format!("<li>{}{sz}</li>", esc(name))),
+                    }
+                }
+            }
+        }
+        h.push_str("</ul>");
+        h
+    }
+    match tree(&b.text) {
+        Some(nodes) if nodes.is_empty() => "<p class=\"note\">Archivos de Drive: vacío</p>".into(),
+        Some(nodes) => format!("<div class=\"card\"><strong>Archivos de Drive</strong>{}</div>", list(&nodes, links)),
+        None => format!("<pre><code>{}</code></pre>", esc(&b.text)),
+    }
+}
+
 /// The whole HTML document of one page.
 pub fn page(title: &str, emoji: Option<&str>, blocks: &[Block], links: &mut PageLinks) -> String {
     let mut body = String::new();
@@ -209,6 +237,7 @@ pub fn page(title: &str, emoji: Option<&str>, blocks: &[Block], links: &mut Page
                 }
             }
             "task" => task(b, links),
+            "drive" => drive(b, links),
             "kanban" => "<p class=\"note\">Tablero Kanban: sus tarjetas son las tareas de esta página.</p>".into(),
             "meeting_note" => {
                 let mut h = format!("<h3>Reunión{}</h3>", if s(b, "meetingNoteTitle").is_empty() { String::new() } else { format!(": {}", esc(s(b, "meetingNoteTitle"))) });

@@ -236,6 +236,7 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         }
         "task" => (task_md(b), Some(2)),
         "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
+        "drive" => (drive_md(&b.text, rw), None),
         "meeting_note" => (meeting_md(b), None),
         "toc" => ("*Índice de la página*".into(), None),
         "breadcrumb" => ("*Ruta de la página*".into(), None),
@@ -246,6 +247,47 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
                 (fence(&b.text, other), None)
             }
         }
+    }
+}
+
+/// A drive block as nested lists: a line per file (linked to its exported copy), folders as items.
+fn drive_md(text: &str, rw: &mut Rewrites) -> String {
+    use crate::drive::{Node, size_label, tree};
+    fn esc(n: &str) -> String {
+        n.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]").replace('\n', " ")
+    }
+    fn walk(nodes: &[Node], depth: usize, rw: &mut Rewrites, out: &mut Vec<String>) {
+        let pad = "  ".repeat(depth);
+        for n in nodes {
+            match n {
+                Node::Folder { name, children } => {
+                    out.push(format!("{pad}- 📁 **{}**", esc(name)));
+                    walk(children, depth + 1, rw, out);
+                }
+                Node::File { name, url, size } => {
+                    let dest = rw.address(url);
+                    let link = if dest.is_empty() { esc(name) } else { format!("[{}]({})", esc(name), dest.replace(' ', "%20")) };
+                    out.push(format!("{pad}- {link}{}", size.map(|s| format!(" ({})", size_label(s))).unwrap_or_default()));
+                }
+            }
+        }
+    }
+    let Some(nodes) = tree(text) else { return fence(text, "drive") };
+    if nodes.is_empty() {
+        return "*Archivos de Drive: vacío*".into();
+    }
+    let mut lines = vec!["**Archivos de Drive**".to_string(), String::new()];
+    walk(&nodes, 0, rw, &mut lines);
+    lines.join("\n")
+}
+
+/// The text a block stores, as written in a marker: media addresses and drive entries point at
+/// the exported copies of their files.
+fn stored_text(b: &Block, rw: &mut Rewrites) -> String {
+    match b.kind.as_str() {
+        "image" | "file" | "audio" | "video" => rw.address(&b.text),
+        "drive" => crate::drive::rewrite_urls(&b.text, &mut |u| rw.address(u)),
+        _ => rw.text(&b.text),
     }
 }
 
@@ -300,8 +342,7 @@ pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
                 attrs.insert("type".into(), Value::String(b.kind.clone()));
             }
             if p.text != b.text && !same_table(p, b) {
-                let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
-                let t = if media { rw.address(&b.text) } else { rw.text(&b.text) };
+                let t = stored_text(b, &mut rw);
                 attrs.insert("text".into(), Value::String(t));
             }
             if p.checked != b.checked {
@@ -324,8 +365,7 @@ pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
         } else {
             let mut o = Map::new();
             o.insert("type".into(), Value::String(b.kind.clone()));
-            let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
-            let t = if media { rw.address(&b.text) } else { rw.text(&b.text) };
+            let t = stored_text(b, &mut rw);
             if !t.is_empty() {
                 o.insert("text".into(), Value::String(t));
             }

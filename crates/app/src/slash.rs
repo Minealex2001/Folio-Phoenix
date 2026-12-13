@@ -36,6 +36,8 @@ pub enum SlashAction {
     Audio,
     Video,
     Embed,
+    /// Drive block: visual folders of attached files.
+    Drive,
     /// Inline command: insert today's date as text.
     InsertDate,
     /// Inline command: duplicate the previous block.
@@ -74,6 +76,7 @@ pub const ITEMS: &[SlashItem] = &[
     SlashItem { action: SlashAction::Audio, label: "Audio", hint: "Adjunta un archivo de audio", keywords: "audio sonido musica mp3 wav", icon: IconName::Music },
     SlashItem { action: SlashAction::Video, label: "Vídeo", hint: "Adjunta un archivo de vídeo", keywords: "video vídeo pelicula mp4", icon: IconName::Video },
     SlashItem { action: SlashAction::Embed, label: "Incrustado", hint: "Tarjeta de una página o vídeo web", keywords: "embed incrustar youtube web iframe", icon: IconName::ExternalLink },
+    SlashItem { action: SlashAction::Drive, label: "Archivos de Drive", hint: "Carpetas visuales con archivos adjuntos", keywords: "drive archivos files carpetas folders adjuntos almacenamiento", icon: IconName::FolderOpen },
     SlashItem { action: SlashAction::InsertDate, label: "Fecha de hoy", hint: "Inserta la fecha actual", keywords: "date fecha hoy today", icon: IconName::Calendar },
     SlashItem { action: SlashAction::DuplicatePrev, label: "Duplicar bloque anterior", hint: "Copia el bloque de arriba", keywords: "duplicate duplicar copiar", icon: IconName::Copy },
 ];

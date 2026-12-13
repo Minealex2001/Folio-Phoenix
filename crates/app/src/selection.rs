@@ -311,6 +311,10 @@ fn block_markdown(b: &DocBlock, indent: usize) -> (String, bool) {
             let addr = b.source.lines().next().unwrap_or("");
             (format!("{pad}![{}]({addr})", r.caption), false)
         }
+        Kind::Other(n) if &**n == "drive" => match crate::drive_data::DriveData::parse(&b.source) {
+            Some(d) => (d.outline().lines().map(|l| format!("{pad}{l}")).collect::<Vec<_>>().join("\n"), false),
+            None => (line(""), false),
+        },
         Kind::Other(_) => (line(""), false),
     }
 }
