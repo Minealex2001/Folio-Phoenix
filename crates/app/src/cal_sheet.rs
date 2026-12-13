@@ -54,7 +54,7 @@ pub struct SheetInput {
     pub calendars: Vec<Calendar>,
     /// The event already has meeting notes (the action reads «Abrir notas de la reunión»).
     pub has_meeting: bool,
-    /// Meetings can be created from the calendar (phase 3): until then the action is not shown.
+    /// The action is shown (every own or account event; `cal_meet.rs` makes the note).
     pub offer_meeting: bool,
     /// First day of the week (0 Monday, 5 Saturday, 6 Sunday), for the month and the weekday chips.
     pub week_start: u32,

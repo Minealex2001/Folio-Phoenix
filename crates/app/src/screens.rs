@@ -422,7 +422,12 @@ impl FolioApp {
             CalEvent::CreateTask(t) => self.quick_add_task(t.clone(), cx),
             CalEvent::Info(m) => self.toast_info(m.clone(), cx),
             CalEvent::Error(m) => self.toast_error(m.clone(), cx),
+            CalEvent::RecordMeeting { event, join } => self.cal_meet_record(event.clone(), *join, cx),
+            CalEvent::MeetingNotes(ev) => self.cal_meet_make_note(ev.clone(), true, cx),
+            CalEvent::OpenMeetingNotes { page_id } => self.cal_meet_open_note(&page_id.clone(), cx),
             CalEvent::Undoable { message, undo } => {
+                // an event changed: the meetings from the calendar look at it again soon
+                self.cal_meet_refresh();
                 let undo = undo.clone();
                 self.toast(
                     message.clone(),

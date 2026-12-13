@@ -35,11 +35,13 @@ pub(super) struct Edit {
     pub queued: Option<(ItemData, String)>,
     /// The calendar of an account the open sheet edits an event of (its source id).
     account: Option<String>,
+    /// The occurrence the open sheet edits, as a meeting comes from it («Crear reunión desde este evento»).
+    meet_ev: Option<crate::cal_meet::EventRef>,
 }
 
 impl Default for Edit {
     fn default() -> Self {
-        Self { sheet: None, presence: Presence::new(false), subs: Vec::new(), pending: None, scope_presence: Presence::new(false), queued: None, account: None }
+        Self { sheet: None, presence: Presence::new(false), subs: Vec::new(), pending: None, scope_presence: Presence::new(false), queued: None, account: None, meet_ev: None }
     }
 }
 
@@ -92,6 +94,7 @@ impl CalendarScreen {
         if item.origin != Origin::Event {
             return;
         }
+        self.edit.meet_ev = self.event_ref(item);
         self.close_detail(cx);
         self.close_composer(cx);
         let (db, id, start, end, recurring) = (self.db.clone(), item.id.clone(), item.start, item.end, item.recurring);
@@ -112,6 +115,7 @@ impl CalendarScreen {
 
     /// The sheet for an event of an account's calendar (its cached copy).
     fn open_account_sheet(&mut self, item: &CalItem, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit.meet_ev = self.event_ref(item);
         self.close_detail(cx);
         self.close_composer(cx);
         let (db, src, id, start, end, recurring) = (self.db.clone(), item.group.clone(), item.id.clone(), item.start, item.end, item.recurring);
@@ -143,6 +147,7 @@ impl CalendarScreen {
         };
         self.close_detail(cx);
         self.close_composer(cx);
+        self.edit.meet_ev = None;
         self.show_sheet(None, cal, data, None, window, cx);
     }
 
@@ -158,8 +163,14 @@ impl CalendarScreen {
             .then_some("Cada repetición se cambia por separado. La serie, en Outlook.");
         let one_alarm = self.data.as_ref().map(|d| d.sources.iter().filter(|s| s.provider == "microsoft").map(|s| s.id.clone()).collect()).unwrap_or_default();
         self.edit.account = if id.is_some() { account.map(|s| s.id) } else { None };
-        let input =
-            SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting: false, offer_meeting: false, week_start: self.week_start, repeat_note, one_alarm };
+        // «Crear reunión desde este evento» (phase 3): offered for every saved event (a new one says it
+        // needs saving first); «Abrir notas de la reunión» once it has them.
+        if id.is_none() {
+            self.edit.meet_ev = None;
+        }
+        let has_meeting = self.edit.meet_ev.as_ref().is_some_and(|e| crate::cal_meet::links(cx).notes.find(e).is_some());
+        let offer_meeting = id.is_none() || self.edit.meet_ev.is_some();
+        let input = SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting, offer_meeting, week_start: self.week_start, repeat_note, one_alarm };
         let sheet = cx.new(|cx| EventSheet::new(input, window, cx));
         self.edit.subs = vec![cx.subscribe_in(&sheet, window, |this, _, ev: &SheetEvent, window, cx| this.on_sheet(ev, window, cx))];
         self.edit.sheet = Some(sheet);
@@ -235,7 +246,14 @@ impl CalendarScreen {
                 let account = self.edit.account.clone();
                 self.ask_scope(Pending::Delete { id: id.clone(), occ: *occ, title, account }, cx);
             }
-            SheetEvent::Meeting { .. } => {}
+            SheetEvent::Meeting { .. } => {
+                let Some(ev) = self.edit.meet_ev.clone() else { return };
+                self.close_sheet(window, cx);
+                match crate::cal_meet::links(cx).notes.find(&ev) {
+                    Some(n) => cx.emit(CalEvent::OpenMeetingNotes { page_id: n.page_id.clone() }),
+                    None => cx.emit(CalEvent::MeetingNotes(ev)),
+                }
+            }
         }
     }
 

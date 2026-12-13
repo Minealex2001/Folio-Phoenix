@@ -707,6 +707,7 @@ impl Render for FolioApp {
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.cycle_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &crate::meeting_card::OpenMeeting, _, cx| this.meet_open_current(cx)))
+            .on_action(cx.listener(|this, _: &crate::meeting_card::RecordMeetingHere, _, cx| this.cal_meet_record_current(cx)))
             .on_action(cx.listener(|this, _: &crate::meetings_glue::AddMeetingBookmark, _, cx| this.meet_live_cmd(crate::meeting_page::LiveCmd::Bookmark(crate::meeting::BookmarkType::Important), cx)))
             .on_action(cx.listener(|this, a: &crate::lock::LockNow, _, cx| this.lock_action(a, cx)))
             .on_action(cx.listener(|this, a: &crate::lock::OpenSettings, _, cx| this.settings_action(a, cx)))
@@ -743,6 +744,9 @@ impl Render for FolioApp {
         }
         self.register_window_hooks(window, cx);
         self.meet_window_hooks(window, cx);
+        if let Some(o) = self.cal_meet_overlay(cx) {
+            root = root.child(o);
+        }
         for overlay in self.meet_overlays(cx) {
             root = root.child(overlay);
         }

@@ -48,7 +48,7 @@ pub struct Alarms {
 }
 
 /// The UTC instant of a local wall time.
-fn utc_of(w: Wall, offset_at: &dyn Fn(i64) -> i64) -> i64 {
+pub(crate) fn utc_of(w: Wall, offset_at: &dyn Fn(i64) -> i64) -> i64 {
     let local = w.to_ms();
     let guess = local - offset_at(local);
     local - offset_at(guess)

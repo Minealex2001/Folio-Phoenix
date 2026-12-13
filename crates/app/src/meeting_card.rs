@@ -12,7 +12,7 @@ use crate::meetings_ui::open_actions_label;
 use crate::model::DocBlock;
 use crate::theme::Theme;
 
-gpui::actions!(folio_meeting, [OpenMeeting]);
+gpui::actions!(folio_meeting, [OpenMeeting, RecordMeetingHere]);
 
 /// Fixed height of the card (without the block gap).
 pub const CARD_H: f32 = 64.;
@@ -55,13 +55,15 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
             facts.push(open_actions_label(m.open_actions()));
         }
         if m.external.is_some() {
-            facts.push("de un evento externo".into());
+            facts.push(if m.external.as_ref().is_some_and(|e| e.calendar.is_some()) { "del calendario".into() } else { "de un evento externo".into() });
         }
     }
     let live = live_phase(&block.id);
     let line = m.as_ref().map(|m| m.summary_line()).filter(|l| !l.is_empty()).unwrap_or_else(|| {
         if let Some(processing) = live {
             if processing { "Terminando: se está procesando la grabación." } else { "En curso: se está grabando y transcribiendo." }.into()
+        } else if m.as_ref().is_some_and(|m| !crate::cal_meet::is_recorded(m)) {
+            "Sin grabar todavía.".into()
         } else if facts.is_empty() {
             "Todavía no hay transcripción.".into()
         } else {
@@ -69,6 +71,7 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
         }
     });
     let sub = if facts.is_empty() { String::new() } else { facts.join(" · ") };
+    let prepared = live.is_none() && m.as_ref().is_some_and(|m| !crate::cal_meet::is_recorded(m));
     div()
         .id(SharedString::from(format!("meeting-card-{}", block.uid)))
         .w_full()
@@ -95,6 +98,29 @@ pub fn render(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
                 .child(div().truncate().text_size(theme.body_size).text_color(theme.text_strong).child(SharedString::from(title)))
                 .child(div().truncate().text_size(theme.small_size).text_color(theme.text_muted).child(SharedString::from(if sub.is_empty() { line } else { format!("{sub} — {line}") }))),
         )
+        // a note prepared from the calendar (`cal_meet.rs`): recorded from here
+        .children(prepared.then(|| {
+            div()
+                .id(SharedString::from(format!("meeting-card-rec-{}", block.uid)))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .text_size(theme.small_size)
+                .text_color(theme.text_strong)
+                .hover(|s| s.bg(theme.surface))
+                .child(div().size(px(8.)).rounded_full().bg(theme.error))
+                .child("Grabar reunión")
+                .on_click(|_, window, cx| {
+                    cx.stop_propagation();
+                    window.dispatch_action(RecordMeetingHere.boxed_clone(), cx)
+                })
+        }))
         .child(div().flex_none().text_size(theme.small_size).text_color(theme.accent).child("Abrir reunión"))
         .into_any_element()
 }

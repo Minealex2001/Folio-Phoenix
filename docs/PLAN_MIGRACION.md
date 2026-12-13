@@ -714,7 +714,7 @@ Plan acordado con el dueño, por fases:
       (xdotool) en Linux: mover, estirar el borde derecho e izquierdo y deshacer en el mes; mover y
       estirar en la franja de la semana; un clic sin mover sigue abriendo la tarjeta. Lógica de fechas en
       `cal_model::bar_drag` (con pruebas).
-  - «Crear reunión desde este evento» queda oculto hasta la fase 3, porque no hay unión con Reuniones.
+  - «Crear reunión desde este evento» quedó oculto hasta la fase 3; ya está (ver abajo).
   - Diferencias con el mockup:
     - Notas de una línea, porque `TextField` no tiene varias líneas.
     - Sin «×» en la cabecera de la ficha.
@@ -815,6 +815,55 @@ Plan acordado con el dueño, por fases:
     descripción del evento; y, cuando exista la detección de llamadas (aún no hay), nombrar la llamada con
     el evento en curso. Regla: **nunca graba sin preguntar**, salvo que el dueño active «Grabar sin
     preguntar» para un calendario. Mockup en la sección 11 del mockup del calendario. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
+  - **Hecho (2026-12-13)**, todo menos 11.4 «Llamada detectada» (no hay detección de
+    llamadas). Código en `cal_meet.rs` (nuevo), `meetings_glue.rs` (`meet_begin`, destino `Existing`),
+    `meeting_popup.rs`, `meeting_prefs.rs`, `meeting_settings.rs`, `meeting_card.rs`, `calendar_view.rs`,
+    `cal_edit.rs`, `tray.rs` (`notify_open`).
+    - Tarjeta del evento: «Unirse y grabar» (con enlace) o «Grabar reunión» (sin él). Un gesto abre el
+      enlace, crea la nota (página con el título, línea de fecha · hora · servicio · enlace · calendario,
+      «Orden del día» con la descripción y «Notas»; la reunión guarda proveedor, id, calendario y hora de la
+      vez) y graba como «Nueva reunión». Si falta el modelo o los dispositivos abre la hoja normal con el
+      título y la nota ya puestos. Con notas, «Abrir notas de la reunión». Con una grabación en marcha el
+      botón se desactiva («Ya hay una grabación en curso»). Folio se queda en el calendario: avisa
+      «Grabando «X»» con «Ver».
+    - Ficha del evento: «Crear reunión desde este evento» crea la nota y la abre; si ya existe, «Abrir
+      notas de la reunión». La tarjeta de reunión de una nota sin grabar lleva «● Grabar reunión».
+    - Aviso al empezar (o 1, 5, 10 min antes): tarjeta arriba a la derecha (Unirse, Unirse y grabar,
+      Descartar, ×) y aviso del sistema a la vez (sin repetirlo si el aviso propio del evento cae en el
+      mismo minuto). Una vez por evento y vez; también si el evento se crea con el aviso ya pasado. Se va
+      sola al terminar el evento.
+    - Nota preparada 5, 10, 15 o 30 min antes, sin duplicados (índice por evento y vez, y se vuelve a
+      mirar en disco antes de crearla). Grabar después la usa en lugar de crear otra página.
+    - Al pasar la hora de fin de una grabación empezada desde un evento: la píldora se tiñe de aviso y la
+      pregunta sale en la ventana principal y en la flotante a la vez; responder en una cierra la otra.
+      «Detener», «Seguir 15 min» (vuelve a preguntar) y «Seguir». Nunca se detiene sola. Si la flotante
+      crecida no cabe en su pantalla, se reabre más arriba (GPUI no puede mover una ventana).
+    - Ajustes › Reuniones › «Desde el calendario»: avisar (y cuándo), preparar las notas (y cuándo),
+      preguntar al terminar, y «Grabar sin preguntar» (apagado por defecto) con la lista de calendarios y
+      el recordatorio de pedir permiso. Se guarda en `meetings.json`. Grabar sin preguntar solo empieza si
+      no hay otra grabación y el motor está listo; si no, la tarjeta lo dice.
+    - Solo eventos con hora y con enlace de reunión para los avisos, la nota previa y grabar sin preguntar;
+      solo calendarios visibles. Cualquier proveedor (propios, ICS, CalDAV, Microsoft).
+    - Probado en Linux (Xvfb, motor simulado) usando cada control: los dos botones de la tarjeta y
+      «Abrir notas», el botón desactivado, «Crear reunión» y «Abrir notas» en la ficha, «● Grabar reunión»
+      en la nota, el aviso (Unirse, Unirse y grabar, Descartar, ×), la nota previa, grabar sin preguntar
+      en un calendario marcado, la pregunta de fin en las dos ventanas (Seguir 15 min en la principal,
+      Seguir y Detener en la flotante, ya dentro de la pantalla) y todos los ajustes con su guardado.
+    - Sin probar: abrir el enlace de verdad (en el contenedor no hay navegador: se ve la llamada a
+      `xdg-open`/`gio` con la dirección correcta); el aviso del sistema en pantalla (sin bus de sesión en el
+      contenedor; Windows, clic en el globo abre Folio: solo compila; macOS: solo compila y sin acción al
+      pulsar); el camino de la hoja cuando falta el modelo (el motor simulado siempre está listo); el
+      texto emergente del botón desactivado; «Reducir movimiento» en lo nuevo (visto solo en tema claro);
+      Windows y macOS en general: solo compila.
+    - Fallos y límites conocidos: las tarjetas de aviso tapan el «+» y el selector de vista de la cabecera
+      del calendario mientras están abiertas; una vez, al crear un evento a 3 minutos, la nota previa no
+      se creó en 30 s y no se pudo reproducir en cinco intentos posteriores; tras reiniciar Folio dentro
+      del minuto de inicio de un evento, su aviso vuelve a salir.
+    - Diferencias con el mockup: selectores segmentados en lugar de desplegables en Ajustes; la tarjeta de
+      reunión va bajo la línea de información, no un botón al final de la nota; icono de micrófono en lugar
+      del punto rojo en los botones (no hay icono de punto); las respuestas a la pregunta de fin se
+      confirman con un aviso solo en la ventana principal; la nota sigue enlazada si se mueve un evento
+      suelto, pero no si se mueve una vez de una serie.
   - **Búsqueda e Inicio (hecho y probado en Linux):**
     - Inicio: tarjeta «Próximos eventos» (`cal_home.rs`, datos con el resto de Inicio en `overview.rs`):
       hoy y mañana; si no hay nada, los primeros 3 días con algo en los próximos 14. Eventos de los

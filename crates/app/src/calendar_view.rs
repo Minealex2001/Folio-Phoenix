@@ -67,6 +67,12 @@ pub enum CalEvent {
     Error(String),
     /// A change that can be taken back: the app shows `message` with «Deshacer».
     Undoable { message: String, undo: CalUndo },
+    /// «Unirse y grabar» (`join`) or «Grabar reunión» on an event (`cal_meet.rs`).
+    RecordMeeting { event: crate::cal_meet::EventRef, join: bool },
+    /// «Crear reunión desde este evento»: its note, opened.
+    MeetingNotes(crate::cal_meet::EventRef),
+    /// «Abrir notas de la reunión».
+    OpenMeetingNotes { page_id: String },
 }
 
 /// How to take a calendar change back. The app applies it (the calendar may be closed by then).
@@ -448,6 +454,33 @@ impl CalendarScreen {
     }
 
     /// The calendar of an account with this source id, when events can be written to it.
+    /// The event a meeting can come from (own events and every calendar of a source alike).
+    pub(crate) fn event_ref(&self, it: &CalItem) -> Option<crate::cal_meet::EventRef> {
+        let d = self.data.as_ref()?;
+        let (provider, calendar_name) = match it.origin {
+            Origin::Task => return None,
+            Origin::Event => (crate::cal_meet::PROVIDER_OWN.to_string(), d.calendars.iter().find(|c| c.id == it.group).map(|c| c.name.clone()).unwrap_or_default()),
+            Origin::External => {
+                let s = d.sources.iter().find(|s| s.id == it.group)?;
+                (s.provider.clone(), s.name.clone())
+            }
+        };
+        Some(crate::cal_meet::EventRef {
+            provider,
+            calendar: it.group.clone(),
+            calendar_name,
+            id: it.id.clone(),
+            title: it.title.clone(),
+            start: it.start,
+            end: it.end,
+            all_day: it.all_day,
+            recurring: it.recurring,
+            location: it.location.clone(),
+            notes: it.notes.clone(),
+            join: it.join.clone(),
+        })
+    }
+
     pub(super) fn account_source(&self, id: &str) -> Option<Source> {
         self.data.as_ref()?.sources.iter().find(|s| s.id == id && crate::cal_accounts::writable(s)).cloned()
     }
@@ -2272,6 +2305,39 @@ impl CalendarScreen {
                     })),
             );
         }
+        // Meetings from the calendar (`cal_meet.rs`): record it in one gesture, or open its notes.
+        let mut notes_row = None;
+        if let Some(ev) = self.event_ref(&it).filter(|e| !e.all_day && !self.locked) {
+            let links = crate::cal_meet::links(cx);
+            let note = links.notes.find(&ev).cloned();
+            let this_one = links.recording.as_deref() == Some(ev.key().as_str());
+            let open_notes = |id: &'static str, page: String, cx: &mut Context<Self>| {
+                Button::new(id, "Abrir notas de la reunión").outline().sm().icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_detail(cx);
+                    cx.emit(CalEvent::OpenMeetingNotes { page_id: page.clone() });
+                }))
+            };
+            match note {
+                // recorded (or recording now): its notes take the place of the button
+                Some(n) if n.recorded || this_one => actions = actions.child(open_notes("cd-notes", n.page_id, cx)),
+                note => {
+                    let join = ev.join.is_some();
+                    let label = if join { "Unirse y grabar" } else { "Grabar reunión" };
+                    let b = Button::new("cd-rec", label).sm().icon(IconName::Mic).disabled(links.busy);
+                    let b = if join { b.outline() } else { b.primary() };
+                    let b = if links.busy { b.tooltip("Ya hay una grabación en curso") } else { b.tooltip(if join { "Abre el enlace, crea la nota de la reunión y empieza a grabar" } else { "Crea la nota de la reunión y empieza a grabar" }) };
+                    let ev2 = ev.clone();
+                    actions = actions.child(b.on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_detail(cx);
+                        cx.emit(CalEvent::RecordMeeting { event: ev2.clone(), join });
+                    })));
+                    // prepared before it starts: its notes too
+                    if let Some(n) = note {
+                        notes_row = Some(open_notes("cd-notes", n.page_id, cx));
+                    }
+                }
+            }
+        }
         match it.origin {
             Origin::Task => {
                 let (a, b) = (it.clone(), it.clone());
@@ -2334,7 +2400,8 @@ impl CalendarScreen {
             .when(!it.sub.is_empty() && it.origin == Origin::Task, |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child(it.sub.clone())))
             .when(!it.notes.is_empty(), |d| d.child(div().max_h(px(120.)).overflow_hidden().text_size(t.text_sm).text_color(t.text).child(it.notes.clone())))
             .child(div().text_size(t.text_xs).text_color(t.text_faint).child(origin_label))
-            .child(actions);
+            .child(actions)
+            .children(notes_row.map(|b| div().flex().child(b)));
         floating_presence(
             self.detail_pos,
             card,

@@ -165,6 +165,8 @@ pub struct FolioApp {
     pub(crate) screens: Screens,
     /// Meetings: hub, meeting page, recording session and floating window (`meetings_glue.rs`).
     pub(crate) meet: crate::meetings_glue::Meet,
+    /// Meetings from the calendar: notices, prepared notes, the end-of-event question (`cal_meet.rs`).
+    pub(crate) calmeet: crate::cal_meet::CalMeet,
     pub(crate) db: Option<PathBuf>,
     pub(crate) history: Entity<HistoryPanel>,
     /// The "Enlaces" tab of the right panel (see `links_view.rs`).
@@ -413,6 +415,7 @@ impl FolioApp {
             settings,
             settings_dir,
             sec: crate::lock_app::Security::new(),
+            calmeet: Default::default(),
             bk: Default::default(),
             impex: Default::default(),
             upd,

@@ -176,6 +176,8 @@ mod win {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     const NIN_KEYSELECT: u32 = NIN_SELECT | 1; // WM_USER + 1
+    /// The user clicked the balloon of a notice (`notify`): Folio comes to the front.
+    const NIN_BALLOONUSERCLICK: u32 = 0x0400 + 5; // WM_USER + 5
 
     fn copy(dst: &mut [u16], s: &str) {
         let w: Vec<u16> = s.encode_utf16().take(dst.len() - 1).collect();
@@ -296,7 +298,7 @@ mod win {
         match msg {
             WM_TRAY => {
                 match (lparam & 0xffff) as u32 {
-                    NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONDBLCLK => send(Cmd::Show),
+                    NIN_SELECT | NIN_KEYSELECT | WM_LBUTTONDBLCLK | NIN_BALLOONUSERCLICK => send(Cmd::Show),
                     WM_CONTEXTMENU => show_menu(hwnd, wparam),
                     _ => {}
                 }
@@ -408,6 +410,11 @@ mod win {
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
     }
 
+    /// Like [`notify`]: a click on the balloon brings Folio to the front (`NIN_BALLOONUSERCLICK`).
+    pub fn notify_open(title: &str, text: &str) {
+        notify(title, text);
+    }
+
     /// Remove the icon and the window (quitting).
     pub fn remove() {
         let h = hwnd();
@@ -466,7 +473,7 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{create, notify, remove, set_state};
+pub use win::{create, notify, notify_open, remove, set_state};
 
 /// The main window, by system. `native` is what `shell::native_of` read from the window: the `HWND` on
 /// Windows, the X11 window id on Linux under X11, the `NSView` on macOS, 0 under Wayland.
@@ -783,12 +790,37 @@ mod other {
         });
     }
 
+    /// Like [`notify`], and a click on the notice brings Folio to the front (with what it announced).
+    /// Linux: the notice's default action, waited for on its thread (it ends when the notice closes).
+    /// macOS: Notification Center already brings the app forward when its notice is clicked, and
+    /// waiting for the click would need the main run loop from another thread: it is only shown.
+    pub fn notify_open(title: &str, body: &str) {
+        let (t, b) = (title.to_string(), body.to_string());
+        std::thread::spawn(move || {
+            let mut n = notify_rust::Notification::new();
+            n.summary(&t).body(&b).appname(crate::theme::app_name());
+            #[cfg(not(target_os = "macos"))]
+            n.action("default", "Abrir Folio");
+            match n.show() {
+                #[cfg(not(target_os = "macos"))]
+                Ok(h) => h.wait_for_action(|a| {
+                    if a == "default" {
+                        post(Cmd::Show);
+                    }
+                }),
+                #[cfg(target_os = "macos")]
+                Ok(_) => {}
+                Err(e) => eprintln!("[folio] notification not shown: {e}"),
+            }
+        });
+    }
+
     pub fn remove() {
         ICON.with(|c| c.borrow_mut().take());
     }
 }
 #[cfg(not(windows))]
-pub use other::{create, notify, post, remove, set_state};
+pub use other::{create, notify, notify_open, post, remove, set_state};
 
 #[cfg(test)]
 mod tests {

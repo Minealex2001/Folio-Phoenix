@@ -63,6 +63,7 @@ mod cal_accounts;
 mod ms_oauth;
 mod cal_alarms;
 mod cal_locked;
+mod cal_meet;
 mod cal_snapshot;
 mod cal_sync;
 mod cal_composer;
