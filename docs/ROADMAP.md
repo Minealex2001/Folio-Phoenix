@@ -161,11 +161,11 @@ aplicación de notas que no instala, no importa lo que ya tiene o puede perder l
 
 ---
 
-## Parte 3. Interna: inventario de la app anterior y qué queda por traer
+## Parte 3. Interna: inventario completo de la app anterior y estado de la migración
 
-Estado a 2026-12-13. Recorre `FolioApp/docs/FEATURES.md` entero, sección por sección (§1 a §56 y el
-apéndice de ajustes). Quedan fuera sus apéndices finales, que son notas de compilación, correcciones
-antiguas y las fases del backend Spring: no son funciones de la app.
+Estado a 2026-12-13. Esta parte recorre `FolioApp/docs/FEATURES.md` entero: las secciones §1 a §56, el
+apéndice de ajustes y los apéndices de correcciones. Cada función de la app Flutter tiene su fila, esté
+migrada o no, para ver de un vistazo cómo va la migración.
 
 Cómo leer la columna «Estado»:
 
@@ -174,307 +174,826 @@ Cómo leer la columna «Estado»:
 - **A medias:** hay una parte; la nota dice cuál falta.
 - **Falta:** no está.
 - **Sin comprobar:** el detalle no se ha mirado en la app nueva. Hay que verlo antes de darlo por hecho.
-- **No se migra / Por decidir:** decisión tomada o pendiente del dueño.
+- **Por decidir:** el dueño tiene que decir si se migra.
+- **No se migra:** decisión tomada, o no es una función de la app de escritorio.
 
 «Etapa» es una propuesta para lo que no está hecho: AA = acceso anticipado, Beta, 1.0, Después.
 
-### Plataformas (§1)
+### Avance de la migración
+
+El inventario tiene **598 funciones**. Quitando las 22 que no se migran y las 40 que están por decidir, quedan **536 por traer**:
+
+| Estado | Funciones | % |
+|---|---|---|
+| Hecho | 198 | 37 % |
+| A medias | 26 | 5 % |
+| Sin comprobar | 92 | 17 % |
+| Falta | 220 | 41 % |
+
+El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un atajo de teclado o toda la sincronización entre dispositivos. Sirve para ver la tendencia, no como medida de trabajo pendiente.
+
+| Área | Total | Hecho | A medias | Sin comprobar | Falta | Por decidir | No se migra |
+|---|---|---|---|---|---|---|---|
+| §1 Plataformas | 7 | 4 | 0 | 0 | 2 | 1 | 0 |
+| §2 Editor de bloques | 10 | 4 | 0 | 4 | 2 | 0 | 0 |
+| §3 Tipos de bloque | 54 | 33 | 10 | 9 | 2 | 0 | 0 |
+| §4 Texto enriquecido | 8 | 7 | 0 | 0 | 0 | 0 | 1 |
+| §5 Barra de formato flotante | 9 | 2 | 1 | 2 | 4 | 0 | 0 |
+| §6 Menú `/` | 8 | 2 | 0 | 6 | 0 | 0 | 0 |
+| §7 Menciones `@` | 4 | 3 | 0 | 1 | 0 | 0 | 0 |
+| §8 Atajos del editor | 11 | 7 | 0 | 4 | 0 | 0 | 0 |
+| §9 Atajos Markdown al escribir | 8 | 5 | 0 | 3 | 0 | 0 | 0 |
+| §10 Atajos de la app e historial de navegación | 12 | 3 | 0 | 5 | 4 | 0 | 0 |
+| §11 a §14 Selección, arrastre, duplicado y apariencia | 15 | 11 | 1 | 3 | 0 | 0 | 0 |
+| §15 y §16 Historial y deshacer | 11 | 5 | 1 | 5 | 0 | 0 | 0 |
+| §17 a §19 Medios y pegado | 15 | 5 | 4 | 2 | 4 | 0 | 0 |
+| §20 y §50 Reuniones | 21 | 14 | 2 | 0 | 5 | 0 | 0 |
+| §21 Colaboración en tiempo real | 7 | 0 | 0 | 0 | 7 | 0 | 0 |
+| §22 Sincronización P2P entre dispositivos | 12 | 0 | 0 | 0 | 11 | 1 | 0 |
+| §23, §24 y §49 Quill | 49 | 0 | 0 | 0 | 49 | 0 | 0 |
+| §24.1 Copias en NAS o servidor | 13 | 5 | 0 | 1 | 6 | 0 | 1 |
+| §25 Folio Cloud | 41 | 0 | 1 | 0 | 31 | 7 | 2 |
+| §26 y §56 Seguridad y almacenamiento | 22 | 11 | 1 | 9 | 1 | 0 | 0 |
+| §27, §28 y §40 Importar y exportar | 9 | 5 | 0 | 0 | 4 | 0 | 0 |
+| §29 Integraciones | 19 | 1 | 0 | 0 | 16 | 2 | 0 |
+| §30 y §31 Búsqueda y captura rápida | 11 | 6 | 0 | 5 | 0 | 0 | 0 |
+| §32 y §33 Temas e iconos | 18 | 6 | 0 | 0 | 12 | 0 | 0 |
+| §34 a §36 Primer uso, actualizaciones y diagnóstico | 26 | 14 | 3 | 2 | 3 | 0 | 4 |
+| §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 8 | 1 | 7 | 9 | 0 | 0 |
+| §42, §43 y §48 Inicio, tareas y widgets | 65 | 24 | 0 | 16 | 18 | 6 | 1 |
+| §44 Papelera de páginas | 12 | 4 | 0 | 6 | 2 | 0 | 0 |
+| §45 Servidor MCP local | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
+| §46 y §47 Personalización avanzada | 23 | 1 | 0 | 2 | 0 | 20 | 0 |
+| §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 3 | 0 | 0 | 4 | 3 | 13 |
+| Funciones que FEATURES.md menciona de paso | 14 | 5 | 1 | 0 | 8 | 0 | 0 |
+| **Total** | **598** | **198** | **26** | **92** | **220** | **40** | **22** |
+
+### §1 Plataformas
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 1 | Windows, macOS, Linux | Hecho | macOS y Linux «probado en CI», sin ver en un Mac | |
-| 1 | Android e iOS | Falta | | Después |
+| 1 | Windows | Hecho | Se desarrolla y se prueba aquí | |
+| 1 | macOS | Hecho | «Probado en CI»; sin ver en un Mac | |
+| 1 | Linux | Hecho | «Probado en CI» y a mano bajo Xvfb | |
+| 1 | Android | Falta | | Después |
+| 1 | iOS | Falta | | Después |
 | 1 | Web | Por decidir | | |
+| 1 | Local primero: los datos en disco, la nube opcional | Hecho | | |
 
-### Editor (§2 a §19, §38, §41)
+### §2 Editor de bloques
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 2 | Editor de bloques propio, con esquema lateral que salta al bloque | Hecho | | |
+| 2 | Editor de bloques propio | Hecho | | |
 | 2 | Párrafo vacío fijo al final de la página | Sin comprobar | | AA |
+| 2 | Texto enriquecido en párrafo, encabezados, cita, callout, listas, todo y toggle | Hecho | | |
 | 2 | Modo solo lectura | Falta | | Beta |
-| 2 | Numeración correlativa de listas con anidación | Sin comprobar | | AA |
-| 2 | Asa para redimensionar medios | A medias | Solo en imágenes; vídeo, embed y archivo son tarjetas | Beta |
-| 2 | Botones `+` de fila y columna en las tablas | Sin comprobar | La tabla editable está | AA |
-| 3 | Párrafo, encabezados 1-3, cita, separador, callout, viñetas, numerada, todo, toggle | Hecho | | |
-| 3 | Código con resaltado | Hecho | 32 lenguajes | |
-| 3 | Imagen (local, URL) | Hecho | | |
-| 3 | Archivo adjunto | Hecho | | |
-| 3 | Tabla | Hecho | | |
-| 3 | Base de datos | Hecho | Seis vistas; relaciones solo dentro de la misma base | |
-| 3 | Kanban | Hecho | Pendientes menores en `CLAUDE.md` | |
-| 3 | Drive | Hecho | | |
-| 3 | Ecuación y Mermaid | Hecho | | |
-| 3 | Botón de plantilla y columnas | Hecho | | |
-| 3 | Lienzo | Hecho | | |
-| 3 | Nota de reunión | Hecho | Ver Reuniones | |
-| 3 | Página hija (`child_page`) | A medias | Se dibuja y abre la página; no se puede crear desde el menú `/` | AA |
-| 3 | Índice (`toc`) y migas (`breadcrumb`) | A medias | Se dibujan; no se pueden crear desde el menú `/` | AA |
-| 3 | Marcador con título y favicon | A medias | Título y dominio; no descarga título, descripción ni imagen | Beta |
-| 3 | Vídeo (local o URL) y audio | A medias | Tarjeta que abre el reproductor del sistema | Beta |
-| 3 | Embed (YouTube, web) | A medias | Tarjeta que abre el navegador | Beta |
-| 3 | Kanban: tarjetas bloqueadas en rojo y tachadas, sin arrastre | Sin comprobar | | AA |
-| 3 | Kanban: tiempo invertido, prioridad, subtareas, fechas, recurrencia, recordatorio | Hecho | Recurrencia y recordatorio sin probar en la app | |
-| 3 | Kanban: aviso si hay varios tableros en la página | Sin comprobar | | AA |
-| 3 | Kanban: integración con Jira en la tarea | Falta | Va con Integraciones | 1.0 |
-| 3 | Bloque `task` con todos sus campos | Hecho | Mismo JSON que la anterior | |
-| 3 | Mover una tarea a otra página | Sin comprobar | | AA |
+| 2 | Saltar a un bloque desde el esquema lateral | Hecho | | |
+| 2 | Numeración correlativa de listas, con anidación | Sin comprobar | | AA |
+| 2 | Barra de acciones debajo de bloques grandes (base de datos, columnas) | Sin comprobar | Cada bloque tiene sus controles propios | AA |
+| 2 | Botones `+` de fila y columna en las tablas, y menú de pegar y eliminar | Sin comprobar | La tabla editable está | AA |
+| 2 | Asa para redimensionar imagen | Hecho | | |
+| 2 | Asa para redimensionar vídeo, embed, archivo y Spotify | Falta | Son tarjetas | Beta |
+
+### §3 Tipos de bloque
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 3 | `paragraph` Párrafo | Hecho | | |
+| 3 | `child_page` Enlace a subpágina | A medias | Se dibuja y abre la página; no se crea desde el menú `/` | AA |
+| 3 | `h1` Encabezado 1 | Hecho | | |
+| 3 | `h2` Encabezado 2 | Hecho | | |
+| 3 | `h3` Encabezado 3 | Hecho | | |
+| 3 | `quote` Cita | Hecho | | |
+| 3 | `divider` Separador | Hecho | | |
+| 3 | `callout` Callout con icono | A medias | El icono se muestra pero no se puede cambiar | AA |
+| 3 | `bullet` Viñetas, anidable | Hecho | | |
+| 3 | `numbered` Lista numerada, anidable | Hecho | | |
+| 3 | `todo` Casilla, anidable | Hecho | | |
+| 3 | `toggle` Sección plegable | Hecho | | |
+| 3 | `image` Imagen local, remota o URL | Hecho | | |
+| 3 | `bookmark` Marcador con título y favicon | A medias | Título y dominio; no descarga título, favicon ni imagen | Beta |
+| 3 | `video` Vídeo local o URL | A medias | Tarjeta que abre el reproductor del sistema | Beta |
+| 3 | `audio` Audio local | A medias | Tarjeta que abre el reproductor del sistema | Beta |
+| 3 | `meeting_note` Nota de reunión | Hecho | Ver §20 | |
+| 3 | `code` Código con resaltado | Hecho | 32 lenguajes | |
+| 3 | `file` Archivo adjunto | Hecho | | |
+| 3 | `table` Tabla editable | Hecho | | |
+| 3 | `database` Base de datos | Hecho | Seis vistas; relaciones solo dentro de la misma base | |
+| 3 | `kanban` Tablero | Hecho | | |
+| 3 | `drive` Carpeta de archivos | Hecho | | |
+| 3 | `equation` Ecuación LaTeX | Hecho | | |
+| 3 | `mermaid` Diagrama | Hecho | | |
+| 3 | `toc` Tabla de contenidos | A medias | Se dibuja; no se crea desde el menú `/` | AA |
+| 3 | `breadcrumb` Migas | A medias | Se dibuja; no se crea desde el menú `/` | AA |
+| 3 | `template_button` Botón de plantilla | Hecho | | |
+| 3 | `column_list` Columnas | Hecho | | |
+| 3 | `canvas` Lienzo | Hecho | | |
+| 3 | `embed` Web o YouTube incrustado | A medias | Tarjeta que abre el navegador | Beta |
+| 3 | `task` Tarea enriquecida (no está en el menú `/`) | Hecho | Mismo JSON que la anterior | |
+| 3 | Kanban: columnas, tarjetas ligadas a tareas | Hecho | | |
+| 3 | Kanban: cambiar entre tablero y editor clásico | Sin comprobar | En la nueva el tablero tiene pantalla completa | AA |
+| 3 | Kanban: usa todo el ancho; columnas con mínimo y scroll horizontal | Sin comprobar | Fallo conocido: una columna con tres o más tarjetas corta la última | AA |
+| 3 | Kanban: crear tarea abre el mismo panel de detalle | Hecho | Hoja de tarea | |
+| 3 | Tarea: fechas de inicio y vencimiento | Hecho | Sin probar en la app | |
+| 3 | Tarea: bloqueo y motivo | Sin comprobar | | AA |
+| 3 | Tarea: recurrencia (diaria, semanal, mensual, anual o RRULE) | A medias | La personalizada es RRULE en crudo; falta el selector amable | AA |
+| 3 | Tarea: recordatorio | Hecho | Sin probar en la app | |
+| 3 | Tarea: tiempo invertido | Sin comprobar | | AA |
+| 3 | Tarea: prioridad | Hecho | | |
+| 3 | Tarea: descripción | Hecho | | |
+| 3 | Tarea: subtareas | Hecho | Reordenar y borrar, sin probar en la app | |
+| 3 | Tarea: Jira en la tarea | Falta | Va con §29 | 1.0 |
+| 3 | Selector de estado según las columnas del primer tablero de la página | Sin comprobar | | AA |
+| 3 | Tarjetas bloqueadas en rojo y tachadas, sin arrastre | Sin comprobar | | AA |
+| 3 | Aviso si hay varios tableros en la página | Sin comprobar | | AA |
+| 3 | Tarea: etiquetas y persona asignada | Hecho | Se guardan y se buscan | |
+| 3 | Tarea: estimación, puntos de historia, propiedades propias, «bloqueada por» | Sin comprobar | Los campos se conservan; falta ver si se editan | Beta |
+| 3 | Tarea: metadatos de IA (generada, confianza, fecha sugerida) | Falta | Va con Quill | Beta |
+| 3 | Tarea en el editor: casilla, barra rápida y vista ampliada | Hecho | | |
+| 3 | Mover un bloque de tarea a otra página | Sin comprobar | | AA |
 | 3 | Selector de tipo de bloque («Convertir en») | A medias | 8 destinos de texto; faltan toggle, callout, código y separador | AA |
-| 4 | Negrita, cursiva, subrayado, tachado, código y enlace | Hecho | | |
-| 5 | Barra de formato flotante sobre la selección | A medias | Barra fija y atajos; no flota | AA |
-| 5 | En la barra: apariencia del bloque, mencionar página | Sin comprobar | Existen en otros sitios (menú del bloque, `@`) | AA |
-| 5 | En la barra: mención de usuario, insertar fecha, matemáticas en línea | Falta | | Beta |
-| 6 | Menú `/` con filtro y teclado | Hecho | | |
-| 6 | Menú `/`: los tipos recientes primero | Sin comprobar | | AA |
-| 6 | Menú `/`: insertar fecha, mencionar página, duplicar el anterior, convertir en | Sin comprobar | | AA |
-| 7 | Menciones `@` de páginas | Hecho | | |
-| 8 | Deshacer y rehacer, Enter, Shift+Enter, Retroceso que borra o fusiona | Hecho | Los atajos con modificadores los prueba el dueño | |
-| 8 | Ctrl+D duplicar; Tab y Shift+Tab para sangrar | Sin comprobar | | AA |
+
+### §4 Texto enriquecido
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 4 | Negrita | Hecho | | |
+| 4 | Cursiva | Hecho | | |
+| 4 | Subrayado | Hecho | | |
+| 4 | Tachado | Hecho | | |
+| 4 | Código en línea | Hecho | | |
+| 4 | Enlace | Hecho | | |
+| 4 | Guardado al perder el foco y con pausa al escribir | Hecho | | |
+| 4 | Guardado doble Markdown + Delta de Quill | No se migra | La nueva guarda Markdown en línea; el Delta se convierte al importar | |
+
+### §5 Barra de formato flotante
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 5 | Barra que aparece sobre el texto seleccionado | A medias | Hay barra fija arriba y atajos; no flota | AA |
+| 5 | Scroll horizontal de la barra con flechas | Falta | Va con la barra flotante | AA |
+| 5 | Botón de apariencia del bloque | Sin comprobar | La apariencia está en el menú del bloque | AA |
+| 5 | Botones de negrita, cursiva, subrayado, código y tachado | Hecho | En la barra fija | |
+| 5 | Botón de enlace con diálogo de URL y etiqueta | Hecho | | |
+| 5 | Botón de mencionar página | Sin comprobar | La mención con `@` está | AA |
+| 5 | Mención de usuario | Falta | Va con la colaboración | Después |
+| 5 | Insertar fecha | Falta | | Beta |
+| 5 | Matemáticas en línea | Falta | | Beta |
+
+### §6 Menú `/`
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 6 | Se abre al escribir `/` y filtra por lo escrito | Hecho | | |
+| 6 | Los tipos usados hace poco salen primero | Sin comprobar | | AA |
+| 6 | Flechas, Enter y Esc | Hecho | | |
+| 6 | El elemento elegido se mantiene a la vista | Sin comprobar | | AA |
+| 6 | Comando: insertar la fecha de hoy | Sin comprobar | | AA |
+| 6 | Comando: mencionar página | Sin comprobar | | AA |
+| 6 | Comando: duplicar el bloque anterior | Sin comprobar | | AA |
+| 6 | Comando: convertir en | Sin comprobar | | AA |
+
+### §7 Menciones `@`
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 7 | Panel de páginas al escribir `@`, filtrado por título | Hecho | Además permite crear la página | |
+| 7 | Flechas, Enter y Esc | Hecho | | |
+| 7 | Inserta un enlace `folio://open/<id>` | Hecho | Se muestra plegado como ficha | |
+| 7 | Orden por relevancia: exacta, prefijo, contiene | Sin comprobar | | AA |
+
+### §8 Atajos del editor
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 8 | Ctrl+Z deshacer | Hecho | Los atajos con modificadores los prueba el dueño | |
+| 8 | Ctrl+Shift+Z / Ctrl+Y rehacer | Hecho | | |
+| 8 | Ctrl+D duplicar bloque | Sin comprobar | | AA |
+| 8 | Ctrl+V pegado inteligente | Hecho | Ver §19 | |
+| 8 | Tab sangrar | Sin comprobar | | AA |
+| 8 | Shift+Tab quitar sangría | Sin comprobar | | AA |
+| 8 | Enter crea un bloque nuevo | Hecho | | |
 | 8 | Ajuste «Enter crea un bloque nuevo» | Sin comprobar | | AA |
-| 9 | Atajos Markdown: `- `, `[] `, `# `, `## `, `### `, cita, `1. ` | Hecho | | |
-| 9 | Atajo ` ``` ` para bloque de código con lenguaje | Sin comprobar | | AA |
-| 9 | Partir el párrafo al escribir `- ` en una línea nueva | Sin comprobar | | AA |
-| 11 | Selección múltiple (clic, Ctrl+clic, Shift+clic, arrastre) | Hecho | | |
-| 12 | Arrastrar y soltar bloques | A medias | Subir y bajar; no se arrastran con el ratón | AA |
-| 13 | Duplicar bloques (menú, varios a la vez) | Hecho | | |
-| 14 | Apariencia de bloque: color de texto, fondo y tamaño | Hecho | | |
-| 15 | Historial de versiones por página, con diferencias y restaurar | Hecho | | |
-| 15 | Ocultar o borrar una versión | Sin comprobar | | AA |
-| 16 | Deshacer y rehacer por página | Hecho | | |
-| 17 | Insertar imagen, vídeo, audio y archivo desde el disco | Hecho | Vídeo y audio quedan como tarjeta | |
-| 17 | Un párrafo con una URL de imagen se convierte en imagen | Sin comprobar | Al pegar sí se ofrece | AA |
-| 18 | Redimensionar imágenes con el asa | Hecho | | |
-| 18 | Menú «Más pequeño / Más grande / 50 / 75 / 100 %» | Sin comprobar | | AA |
-| 19 | Pegado inteligente de URL (enlace, imagen, marcador) | Hecho | | |
-| 19 | Pegar URL como embed y obtener el título de la web | Falta | Folio no descarga nada al pegar | Beta |
-| 19 | Pegar Markdown de varias líneas como bloques | Falta | Entra como texto | AA |
-| 38 | Bloques sincronizados (crear grupo, insertar en otra página, desvincular, contador) | A medias | Se reconoce y se marca; no se crean ni se propagan cambios | Beta |
-| 41 | Lienzo infinito | Hecho | | |
-| 41 | Aviso si hay varios lienzos en la página | Sin comprobar | | AA |
-| — | Buscar en la página (Ctrl+F) | Falta | Solo búsqueda global | AA |
-| — | Propiedades de página, etiquetas y filtro por etiqueta en la barra lateral | Falta | | Beta |
-| — | Comentarios y permisos de página | Falta | Va con la colaboración | Después |
-| — | Bloques Spotify y multimedia del sistema | Falta | Spotify abre fuera; el otro es una tarjeta genérica | 1.0 |
-| — | Visor de PDF | Falta | Encargado (PR #16) | Beta |
+| 8 | Shift+Enter salto de línea | Hecho | | |
+| 8 | Retroceso al inicio de un bloque vacío lo borra | Hecho | | |
+| 8 | Retroceso al inicio con texto lo fusiona con el anterior | Hecho | | |
 
-### Navegación, atajos y estructura (§10, §30, §37, §39, §44)
+### §9 Atajos Markdown al escribir
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 10 | Atajos de la app: buscar, nueva página, captura rápida, ajustes, bloquear, cerrar página | Hecho | Fijos; los prueba el dueño | |
-| 10 | Página siguiente y anterior (`Alt+]`, `Alt+[`) | Sin comprobar | | AA |
+| 9 | `- ` o `* ` → viñeta | Hecho | | |
+| 9 | `[] ` → casilla | Hecho | | |
+| 9 | ` ``` ` → bloque de código, con lenguaje | Sin comprobar | | AA |
+| 9 | `# ` → encabezado 1 | Hecho | | |
+| 9 | `## ` → encabezado 2 | Hecho | | |
+| 9 | `### ` → encabezado 3 | Hecho | | |
+| 9 | `# ` sin texto no convierte | Sin comprobar | | AA |
+| 9 | Escribir `- ` en una línea nueva parte el párrafo | Sin comprobar | | AA |
+
+### §10 Atajos de la app e historial de navegación
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 10 | Ctrl+K búsqueda global | Hecho | | |
+| 10 | Ctrl+N nueva página | Sin comprobar | | AA |
+| 10 | Ctrl+Shift+T captura rápida | Hecho | Lo prueba el dueño | |
+| 10 | Ctrl+, ajustes | Sin comprobar | | AA |
+| 10 | Ctrl+L bloquear libreta | Sin comprobar | | AA |
+| 10 | Alt+] página siguiente | Sin comprobar | | AA |
+| 10 | Alt+[ página anterior | Sin comprobar | | AA |
+| 10 | Ctrl+W cerrar página | Hecho | Cierra la pestaña | |
 | 10 | Remapear los atajos | Falta | «Atajos» en Ajustes es un «Próximamente» | Beta |
-| 10 | Historial de navegación y botones 4/5 del ratón | Falta | | AA |
-| 30 | Búsqueda global en títulos y contenido, con teclado | Hecho | Falta comprobar que lo cubre todo (PR #10) | AA |
-| 37 | Modo zen y pantalla completa (F11) | Falta | | AA |
-| 39 | Vista de grafo (enlaces y jerarquía, color por carpeta, abrir página) | Hecho | Faltan estados de error, vacío y bloqueo | AA |
-| 39 | Grafo: arrastrar nodos, filtro «páginas sin enlaces», leyenda | Sin comprobar | | AA |
-| 44 | Papelera de páginas (30 días, restaurar, borrar, vaciar) | Hecho | | |
-| 44 | Papelera: contador en la barra lateral, siempre queda una página activa | Sin comprobar | | AA |
-| 44 | Menú de la página en la barra lateral: emoji, mover, renombrar, plantilla, borrar | A medias | Sin emoji ni plantilla; el resto, sin comprobar | AA |
-| — | Paleta de comandos | A medias | Un solo comando | AA |
-| — | Enlaces `folio://` abiertos por el sistema | A medias | Solo dentro del texto (PR #15) | Beta |
-| — | Atajos globales del sistema | Falta | PR #15 | Beta |
-| — | Idiomas (la anterior tenía 6) | Falta | Solo español | Beta |
+| 10 | Botón 4 del ratón: atrás | Falta | | AA |
+| 10 | Botón 5 del ratón: adelante | Falta | | AA |
+| 10 | Historial de páginas visitadas, que se vacía al bloquear | Falta | | AA |
 
-### Apariencia y personalización (§32, §33, §46, §47)
+### §11 a §14 Selección, arrastre, duplicado y apariencia
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 32 | Tema sistema, claro y oscuro | Hecho | Tema claro sin repasar en lo nuevo | |
-| 32 | Tema OLED | Falta | | Beta |
-| 32 | Acento: seguir al sistema o color personalizado | A medias | Cuatro acentos fijos | Beta |
-| 32 | Escala de la interfaz, con `Ctrl +`, `Ctrl -`, `Ctrl 0` | Falta | | AA |
-| 32 | Tokens de diseño (radios, espacios, movimiento) | Hecho | Sistema de diseño propio | |
-| 33 | Selector de icono de página: emojis, quitar | Falta | El emoji se muestra pero no se puede cambiar | AA |
-| 33 | Iconos importados (SVG, PNG) | Falta | | Después |
-| 33 | Explorador de Iconify en Ajustes | Falta | | Después |
-| 46 | Editor visual en vivo e inspector de propiedades | Por decidir | | |
-| 46 | Motor de paneles (ancho de la barra lateral, puntos de corte) | Por decidir | La barra lateral y los paneles son propios | |
-| 46 | Editor de temas en Ajustes | Por decidir | | |
-| 47 | Paquetes visuales: 11 integrados, `.foliopack`, importar y exportar | Por decidir | | |
+| 11 | Clic selecciona un bloque | Hecho | | |
+| 11 | Ctrl+clic añade o quita de la selección | Hecho | Lo prueba el dueño | |
+| 11 | Shift+clic selecciona un rango | Hecho | Lo prueba el dueño | |
+| 11 | Selección arrastrando el ratón | Hecho | | |
+| 11 | Duplicar, eliminar y mover sobre toda la selección | Hecho | | |
+| 11 | La selección se limpia al cambiar de página o pulsar fuera | Sin comprobar | | AA |
+| 12 | Arrastrar y soltar bloques para reordenar | A medias | Subir y bajar; no se arrastran con el ratón | AA |
+| 12 | El foco vuelve al bloque que lo tenía | Sin comprobar | | AA |
+| 13 | Duplicar desde el menú del bloque | Hecho | | |
+| 13 | Duplicar varios a la vez | Hecho | | |
+| 13 | Los duplicados reciben identificadores nuevos | Hecho | | |
+| 14 | Color de texto (6 opciones) | Hecho | | |
+| 14 | Color de fondo (6 opciones) | Hecho | | |
+| 14 | Tamaño S, M, L, XL | Hecho | | |
+| 14 | Vista previa en vivo y «Restablecer» | Sin comprobar | | AA |
 
-### Inicio y tareas (§31, §42, §43, §48)
-
-| § | Función | Estado | Nota | Etapa |
-|---|---|---|---|---|
-| 31 | Captura rápida de tarea (Ctrl+Shift+T) | Hecho | Con fechas en lenguaje natural | |
-| 31 | Elegir la página destino si hay varios tableros | Sin comprobar | | AA |
-| 31 | Recordatorios y avisos del sistema para tareas | Hecho | Sin ver el aviso en pantalla en Windows y macOS | |
-| 31 | Ajuste para apagar las notificaciones | Sin comprobar | | AA |
-| 31 | Pasar una tarea recurrente a la fecha siguiente al completarla | Sin comprobar | La recurrencia se guarda; no se encontró el avance | AA |
-| 42 | Inicio con saludo, tareas, recientes, estadísticas | Hecho | Fijo | |
-| 42 | «Abrir en Inicio» tras desbloquear | Falta | | AA |
-| 42 | Reloj: 12/24 h, segundos, zona horaria | Falta | | Beta |
-| 42 | Una o dos columnas, a elegir | Falta | | Beta |
-| 42 | Módulos que se ordenan, se muestran y se ocultan | Falta | | Beta |
-| 42 | Módulos: estado de la libreta, novedades, buscar, páginas raíz, accesos rápidos, consejo del día, crear página | Sin comprobar | Hay tareas, recientes, estadísticas, actividad, minicalendario, captura y próximos eventos | Beta |
-| 43 | Tareas de la libreta: 7 filtros, búsqueda, incluir «todo» | Hecho | | |
-| 43 | Abrir la tarea en su página; moverla a otra página | Sin comprobar | | AA |
-| 48 | Catálogo de widgets y rejilla que se reordena arrastrando | Por decidir | Va con §46 | |
-| 48 | Widgets: agenda, calendario, actividad, recientes, tareas, estadísticas | A medias | Existen como partes fijas de Inicio | Beta |
-| 48 | Widgets: IA, marcadores, libros, reloj, notas diarias, vista de base de datos, página favorita, Folio Cloud, GitHub, hábitos, música, RSS, tiempo, novedades, consejo, estado de la libreta, páginas raíz, accesos rápidos, buscar, crear página | Falta | «Notas diarias» se quitó por decisión del dueño; libros y RSS eran maquetas | Por decidir |
-
-### Reuniones (§20, §50)
+### §15 y §16 Historial y deshacer
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 20 | Transcripción local con Whisper, en un proceso aparte | Hecho | | |
-| 20 | Micrófono y audio del sistema mezclados | Hecho | | |
-| 20 | Separación de hablantes | Hecho | | |
-| 20 | Idiomas y detección automática | Hecho | | |
-| 20 | La sesión sigue al cambiar de página; indicador siempre visible | Hecho | En la tira de pestañas, no en el pie de la barra lateral | |
+| 15 | Lista de versiones de la página | Hecho | | |
+| 15 | Una versión por cambio real, tras una pausa | Sin comprobar | | AA |
+| 15 | Diferencias con la versión anterior | Hecho | | |
+| 15 | Restaurar una versión sin tocar otras páginas | Hecho | Conserva el emoji | |
+| 15 | Ocultar o borrar una versión | Sin comprobar | | AA |
+| 15 | Migración del formato v0 (`vault.bin`) | Hecho | Como importación del Folio anterior (PR #4) | |
+| 15 | Una línea rota en los datos detiene la carga en vez de perder bloques | Sin comprobar | El almacén es otro | AA |
+| 15 | Pantalla de recuperación: `.bak`, copia previa a la migración, ZIP, exportación de emergencia | A medias | Solo ofrece restaurar una copia | AA |
+| 16 | Deshacer y rehacer por página, pilas independientes | Hecho | | |
+| 16 | Límite de 100 pasos | Sin comprobar | | AA |
+| 16 | La escritura seguida cuenta como un solo paso | Sin comprobar | | AA |
+
+### §17 a §19 Medios y pegado
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 17 | Imagen desde el disco | Hecho | También pegando y arrastrando | |
+| 17 | Imagen desde una URL | Hecho | Con «Cargar imagen» | |
+| 17 | Un párrafo con una URL de imagen pasa a ser imagen | Sin comprobar | Al pegar sí se ofrece | AA |
+| 17 | Vídeo desde el disco | A medias | Queda como tarjeta | Beta |
+| 17 | Vídeo desde una URL | A medias | Queda como tarjeta | Beta |
+| 17 | Audio desde el disco | A medias | Queda como tarjeta | Beta |
+| 17 | Archivo adjunto con nombre, tamaño y abrir | Hecho | | |
+| 17 | Medios cifrados de las salas de colaboración | Falta | Va con §21 | Después |
+| 18 | Ancho de imagen del 20 al 100 % con el asa | Hecho | | |
+| 18 | Menú «Más pequeño», «Más grande», 50, 75, 100 % | Sin comprobar | | AA |
+| 19 | Pegar URL: como enlace | Hecho | | |
+| 19 | Pegar URL: como embed | Falta | | Beta |
+| 19 | Pegar URL: como marcador, con el título de la web | A medias | Crea el marcador sin descargar el título | Beta |
+| 19 | Pegar URL: como mención con el título; marca de YouTube | Falta | | Beta |
+| 19 | Pegar Markdown de varias líneas como bloques | Falta | Entra como texto | AA |
+
+### §20 y §50 Reuniones
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 20 | Estados del bloque: preparar, grabar, procesar, terminado | Hecho | | |
+| 20 | Solo transcripción y hablantes; sin emociones ni biometría | Hecho | | |
+| 20 | Transcripción local con Whisper | Hecho | Falta probar con voz real | |
 | 20 | Transcripción en la nube (Quill Cloud) | Falta | | 1.0 |
+| 20 | Descarga de modelos | Hecho | | |
+| 20 | Proceso aparte para que un fallo no tumbe Folio | Hecho | | |
+| 20 | La sesión sigue al cambiar de página | Hecho | | |
+| 20 | Indicador de reunión en curso siempre visible | Hecho | En la tira de pestañas, no en el pie de la barra lateral | |
+| 20 | Separación de hablantes | Hecho | | |
+| 20 | Mezcla de micrófono y audio del sistema | Hecho | | |
+| 20 | Captura del audio del sistema | Hecho | macOS y Linux «solo compila» | |
 | 20 | Perfil de hardware | A medias | Elige por la memoria de la GPU; no mira RAM ni CPU | Beta |
-| 20, 50 | Historial global de reuniones | Hecho | | |
-| 20, 50 | Marcadores durante la grabación | Hecho | | |
-| 20, 50 | Métricas (tiempo de palabra por hablante) | Falta | | Beta |
-| 20, 50 | Preparación previa y aviso para empezar | Hecho | Desde el calendario y con «Llamada detectada»; la agenda escrita por IA depende de Quill | |
-| 20, 50 | Asistente en vivo: sugerencias, compromisos a tareas, listas de comprobación | Falta | Depende de Quill | 1.0 |
-| — | Volver a transcribir una reunión guardada | Falta | | Beta |
+| 20 | Idiomas y detección automática | Hecho | | |
+| 20, 50 | Asistente en vivo: sugerencias durante la grabación | Falta | Depende de Quill | 1.0 |
+| 20, 50 | Asistente en vivo: compromisos detectados a tareas | Falta | Depende de Quill | 1.0 |
+| 20, 50 | Asistente en vivo: listas de comprobación según la agenda | Falta | Depende de Quill | 1.0 |
+| 20, 50 | Historial global de reuniones, con búsqueda y filtros | Hecho | | |
+| 20, 50 | Preparación previa: resumen y agenda antes de la reunión | A medias | Nota preparada desde el calendario; el resumen escrito por IA depende de Quill | Beta |
+| 20, 50 | Sugerir empezar la nota al detectar una reunión | Hecho | Por calendario y por «Llamada detectada» | |
+| 20, 50 | Marcadores en la línea de tiempo del audio | Hecho | | |
+| 20, 50 | Métricas: tiempo de palabra por hablante y duración | Falta | | Beta |
 
-### Seguridad y almacenamiento (§26, §56)
-
-| § | Función | Estado | Nota | Etapa |
-|---|---|---|---|---|
-| 26 | Cifrado opcional y contraseña maestra | Hecho | | |
-| 26 | Windows Hello | Hecho | Solo compila; lo prueba el dueño. Además Touch ID y llavero | |
-| 26 | Passkeys | Falta | | Después |
-| 26 | Diálogo para verificar la identidad antes de acciones sensibles | Sin comprobar | | AA |
-| 26 | Bloqueo automático y pantalla de bloqueo | Hecho | Con límite de intentos | |
-| 26 | Elegir cifrado y contraseña en el primer uso | Hecho | | |
-| 26 | Perfil de Argon2id y mejora posterior | A medias | El almacén lo hace; la app no lo ofrece | Beta |
-| 26, 56 | Protecciones contra el vaciado de una libreta y la contaminación entre libretas | Sin comprobar | El almacén es otro; hay que confirmar que cada lección de la anterior tiene su prueba | AA |
-| 15, 56 | Pantalla de recuperación (copia previa a migración, `.bak`, copia de emergencia) | A medias | Solo ofrece restaurar una copia | AA |
-| 56 | Escritura atómica y un solo escritor | Sin comprobar | | AA |
-| 56 | Comprobación de integridad al abrir | Sin comprobar | | AA |
-
-### Copias, sincronización, importar y exportar (§22, §24.1, §27, §28, §40)
+### §21 Colaboración en tiempo real
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 24.1 | Copia programada a una carpeta, con retención | Hecho | Guarda 10 | |
-| 24.1 | Exportación manual de una copia | Hecho | | |
-| 24.1 | Restaurar como libreta nueva | Hecho | | |
-| 24.1 | Restaurar sobrescribiendo la libreta activa | No se migra | Decisión: siempre como libreta nueva | |
-| 24.1 | Destino SMB/UNC con credenciales | Falta | | Beta |
-| 24.1 | Destino WebDAV | Falta | | Beta |
-| 24.1 | Copia incremental (solo lo que cambia) | Falta | Las copias son completas | Beta |
-| 24.1 | Intervalo «en cada cambio» | Sin comprobar | | Beta |
-| 24.1 | Listar y restaurar copias desde el NAS o servidor | Falta | | Beta |
-| 22 | Sincronización P2P: descubrimiento en la red local y emparejamiento | Falta | | Beta |
-| 22 | Fusión a tres vías por página y bloque | Falta | | Beta |
-| 22 | Resolver conflictos (tu versión, la otra, ambas) y cola de conflictos | Falta | | Beta |
+| 21 | Salas de colaboración | Falta | | Después |
+| 21 | Cifrado de extremo a extremo con código de unión | Falta | | Después |
+| 21 | Chat de sala cifrado | Falta | En la anterior no funcionaba con el backend Spring | Después |
+| 21 | Contador de mensajes sin leer | Falta | | Después |
+| 21 | Subida de medios cifrados | Falta | | Después |
+| 21 | Descarga, descifrado y caché de medios | Falta | | Después |
+| 21 | Progreso de subida con tiempo estimado | Falta | | Después |
+
+### §22 Sincronización P2P entre dispositivos
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 22 | Descubrimiento de dispositivos en la red local | Falta | | Beta |
+| 22 | Emparejamiento con petición y aceptación | Falta | | Beta |
+| 22 | Dispositivos emparejados recordados | Falta | | Beta |
 | 22 | Relay para salir de la red local | Por decidir | En la anterior era un ajuste sin función | |
-| 27 | Importar Notion (ZIP) | Hecho | Sin probar con una exportación real | |
-| 27 | Importar Markdown | Hecho | Como ficheros y carpetas; pegado, no | |
-| 27 | Importar HTML | Falta | | Beta |
-| 40 | Importar PDF (solo anotaciones o texto completo) | Falta | | 1.0 |
-| 28 | Exportar Markdown, HTML y PDF | Hecho | | |
-| 28 | Exportar texto plano | Falta | | Beta |
+| 22 | Paquete de sincronización con adjuntos | Falta | | Beta |
+| 22 | Fusión a tres vías por página y bloque | Falta | | Beta |
+| 22 | Marcas de borrado para no resucitar páginas | Falta | | Beta |
+| 22 | Resolver conflictos: tu versión, la otra, ambas | Falta | | Beta |
+| 22 | Cola de conflictos que se conserva por libreta | Falta | | Beta |
+| 22 | Acceso a los conflictos desde el indicador, el editor, Inicio y Ajustes | Falta | | Beta |
+| 22 | Última dirección conocida si falla el descubrimiento | Falta | | Beta |
+| 22 | Canal cifrado y autenticado entre dispositivos | Falta | | Beta |
 
-### Primer uso, actualizaciones, diagnóstico y licencias (§34, §35, §36, §51)
+### §23, §24 y §49 Quill
 
-| § | Función | Estado | Nota | Etapa |
-|---|---|---|---|---|
-| 34 | Primer uso guiado y flujo corto para otra libreta | Hecho | | |
-| 34 | Perfil de uso (hasta 3 usos) | Sin comprobar | | AA |
-| 34 | Páginas iniciales según el perfil (4 a 6) | A medias | Una página y la lista «Primera semana» | AA |
-| 34 | Importar una copia desde un archivo; importar Notion | Hecho | | |
-| 34 | Importar una copia desde Folio Cloud | Falta | Va con Cloud | 1.0 |
-| 34 | Presentación de Folio Cloud y de Quill | Falta | Quill sale como «Próximamente»; Cloud, fuera por ahora | |
-| 35 | Actualizador con canales y notas antes de actualizar | Hecho | Tres canales | |
-| 35 | Aviso de actualización al arrancar | Sin comprobar | Hay indicador en la barra de estado | AA |
-| 36 | Registro local sin datos privados | Hecho | | |
-| 36 | Informe de fallo | Hecho | Distinto: no se envía a un servidor; abre un aviso en GitHub | |
-| 36 | Seguir el informe desde Ajustes › Privacidad | Falta | Va con Cloud | Después |
-| 36 | Banner «BETA» según la compilación | Sin comprobar | | AA |
-| 36 | Telemetría opcional | No se migra | Decisión: sin estadísticas de uso | |
-| 51 | Licencias de terceros en la app | Hecho | | |
-
-### Quill e inteligencia artificial (§23, §24, §45, §49)
-
-Todo falta. En la app es un «Próximamente»; la primera entrega está encargada (PR #11). Para Quill la
+Todo falta: en la app es un «Próximamente» y la primera entrega está encargada (PR #11). Para Quill la
 app anterior es un suelo, no la especificación (ver `CLAUDE.md`).
 
-| § | Función | Estado | Etapa |
-|---|---|---|---|
-| 23 | Ajustes de IA: activar con consentimiento, proveedor, modelo, instrucciones propias, avanzado | Falta | Beta |
-| 23 | Proveedores: Ollama, LM Studio, OpenAI y Gemini con clave propia | Falta | Beta |
-| 23 | Proveedor Quill Cloud | Falta | 1.0 |
-| 23 | Modos: chat, resumir, añadir, reemplazar y editar la página, crear página | Falta | Beta |
-| 23 | Uso de herramientas (crear, editar, mover, buscar…) | Falta | Beta |
-| 23 | Marca «generado por IA» en los bloques | Falta | Beta |
-| 23 | Generación de imágenes | Falta | 1.0 |
-| 23 | Modo Plan: propuesta editable, aprobar, ajustar, rechazar | Falta | Beta |
-| 23 | Panel de chat: hilos con búsqueda, renombrar, título automático, tokens, adjuntos, razonamiento | Falta | Beta |
-| 23 | Tareas y listas desde la respuesta; traducción bilingüe de la página | Falta | Beta |
-| 23 | Comandos de IA en el menú `/` | Falta | Beta |
-| 23 | Inspector de herramientas y explorador de capacidades | Falta | Después |
-| 23, 49 | Workflows guardados que se lanzan con un clic | Falta | 1.0 |
-| 23, 49 | Memoria de la libreta, con pantalla para revisarla | Falta | Beta |
-| 24 | Contexto con `@`: página actual, otras páginas, nota de reunión, archivo | Falta | Beta |
-| 45 | Servidor MCP local: activar, token, copiar la configuración para Cursor y Claude Desktop | Falta | 1.0 |
-| 45 | MCP: catálogo de acciones y lectura de páginas | Falta | 1.0 |
-| 45 | MCP: lista de páginas legibles por libreta y aprobación por cliente, revocable | Falta | 1.0 |
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 23 | Activar la IA con diálogo de consentimiento | Falta | | Beta |
+| 23 | Subtítulo fijo «Asistente IA» | Falta | | Beta |
+| 23 | Marca «generado por IA» en los bloques, que se quita al editar | Falta | | Beta |
+| 23 | Ajustes › IA básico: estado, comparativa nube y local, proveedor y modelo | Falta | | Beta |
+| 23 | Ajustes › IA experiencia: pensamiento, vista dividida, Copilot, instrucciones propias | Falta | | Beta |
+| 23 | Ajustes › IA avanzado: ventana de contexto, endpoint, clave, tiempo de espera, lista de modelos | Falta | | Beta |
+| 23 | Proveedor Ollama | Falta | | Beta |
+| 23 | Proveedor LM Studio | Falta | | Beta |
+| 23 | Proveedor Quill Cloud | Falta | | 1.0 |
+| 23 | Proveedor OpenAI con clave propia | Falta | | Beta |
+| 23 | Proveedor Gemini con clave propia | Falta | | Beta |
+| 23 | Modo chat | Falta | | Beta |
+| 23 | Modo resumir la página | Falta | | Beta |
+| 23 | Modo añadir al final de la página | Falta | | Beta |
+| 23 | Modo reemplazar la página | Falta | | Beta |
+| 23 | Modo editar secciones | Falta | | Beta |
+| 23 | Modo crear página con contenido | Falta | | Beta |
+| 23 | Uso de herramientas en bucle (hasta 14 pasos) | Falta | | Beta |
+| 23 | Ajuste para apagar el uso de herramientas | Falta | | Beta |
+| 23 | Generar imagen desde el chat | Falta | | 1.0 |
+| 23 | Generar imagen: entrada propia con «usar la página como contexto» | Falta | | 1.0 |
+| 23 | Imagen generada: tarjeta en el chat e «Insertar en la página» | Falta | | 1.0 |
+| 23 | Modo Plan: propuesta editable | Falta | | Beta |
+| 23 | Modo Plan: aprobar y ejecutar | Falta | | Beta |
+| 23 | Modo Plan: ajustar y rechazar | Falta | | Beta |
+| 23 | Modo Plan: confirmación extra para borrados permanentes | Falta | En la nueva los borrados permanentes preguntan siempre | Beta |
+| 23 | Panel: cabecera con título del hilo y contexto | Falta | | Beta |
+| 23 | Panel: barra de tokens y tinta | Falta | | Beta |
+| 23 | Panel: acoplado estrecho, amplio y vista dividida | Falta | | Beta |
+| 23 | Hilos: selector con búsqueda, renombrar, eliminar, nuevo chat | Falta | | Beta |
+| 23 | Hilos: título automático tras el primer turno | Falta | | Beta |
+| 23 | Mensajes: razonamiento, escritura progresiva, valoración | Falta | | Beta |
+| 23 | Compositor: fichas de contexto, `@` y adjuntos | Falta | | Beta |
+| 23 | Estado vacío del chat | Falta | | Beta |
+| 23 | Adjuntar archivos | Falta | | Beta |
+| 23 | Instrucciones de sistema en español e inglés | Falta | | Beta |
+| 23 | Insertar tareas y listas desde la respuesta | Falta | | Beta |
+| 23 | Traducción bilingüe de la página | Falta | | Beta |
+| 23 | Comandos de IA en el menú `/` | Falta | | Beta |
+| 23 | Inspector de herramientas | Falta | | Después |
+| 23, 49 | Workflows guardados, de un clic | Falta | | 1.0 |
+| 23, 49 | Memoria de la libreta inyectada en las respuestas | Falta | En la nueva será automática | Beta |
+| 23, 49 | Pantalla para revisar, añadir, editar y borrar la memoria | Falta | | Beta |
+| 23, 49 | Explorador de capacidades | Falta | | Después |
+| 24 | Contexto `@`: página actual | Falta | | Beta |
+| 24 | Contexto `@`: otras páginas | Falta | | Beta |
+| 24 | Contexto `@`: nota de reunión | Falta | | Beta |
+| 24 | Contexto `@`: archivo del disco | Falta | | Beta |
+| 24 | Etiqueta de transparencia en las menciones | Falta | | Beta |
 
-### Integraciones (§29)
+### §24.1 Copias en NAS o servidor
 
-Todo falta salvo las cuentas de calendario, que la anterior no tenía. Etapa: 1.0.
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 24.1 | Copia cifrada programada | Hecho | A una carpeta | |
+| 24.1 | Copia incremental (solo lo que cambia) | Falta | Las copias son completas | Beta |
+| 24.1 | Exportación manual a un archivo | Hecho | `.foliobackup` | |
+| 24.1 | Destino: carpeta de red SMB/UNC con credenciales | Falta | Vale una unidad ya montada | Beta |
+| 24.1 | Destino: WebDAV | Falta | | Beta |
+| 24.1 | Combinar con la copia en Folio Cloud | Falta | Va con §25 | 1.0 |
+| 24.1 | Intervalo «en cada cambio» | Sin comprobar | | Beta |
+| 24.1 | Intervalo de 30 minutos a 24 horas | Hecho | Lo elige el usuario | |
+| 24.1 | Probar la conexión al configurar | Falta | | Beta |
+| 24.1 | Número de copias a conservar | Hecho | Guarda 10 | |
+| 24.1 | Listar y restaurar desde el NAS o servidor | Falta | | Beta |
+| 24.1 | Restaurar como libreta nueva | Hecho | | |
+| 24.1 | Restaurar sobrescribiendo la libreta activa | No se migra | Decisión: siempre como libreta nueva | |
 
-| § | Función | Estado |
-|---|---|---|
-| 29 | Jira Cloud: OAuth y sincronización de tareas en los dos sentidos | Falta |
-| 29 | GitHub: repositorios, issues, pull requests | Falta |
-| 29 | GitLab: proyectos, issues, merge requests | Falta |
-| 29 | Trello: tableros y tarjetas como tareas | Falta |
-| 29 | YouTrack: sincronización de tareas | Falta |
-| 29 | Slack: avisos y comandos `/folio` | Falta |
-| 29 | Microsoft Teams: avisos con tarjetas | Falta |
-| 29 | Discord: avisos | Por decidir |
-| 29 | Spotify: reproductor, buscador y listas | Falta |
-| 29 | YouTube Music | Por decidir |
-| 29 | Controles multimedia del sistema | Falta |
-| 29 | Puente HTTP local: comandos entrantes y avisos salientes | Falta |
-| 29 | Gestión de aplicaciones aprobadas | Falta |
+### §25 Folio Cloud
 
-### Colaboración y Folio Cloud (§21, §25, §53)
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 25 | Cuenta e inicio de sesión | Falta | | 1.0 |
+| 25 | Ajustes › Folio Cloud: cuenta, plan, tinta, copias, familia, publicación, zona peligrosa | Falta | | 1.0 |
+| 25 | Nombre visible editable | Falta | | 1.0 |
+| 25 | Descargar mis datos | Falta | | 1.0 |
+| 25 | Eliminar la cuenta con 30 días de gracia, cancelable | Falta | | 1.0 |
+| 25 | Las libretas locales no se tocan al cerrar sesión o borrar la cuenta | Falta | | 1.0 |
+| 25 | Plan gratuito (500 MiB) | Falta | | 1.0 |
+| 25 | Plan de pago (5 GiB, ampliaciones) | Falta | | 1.0 |
+| 25 | Permisos por plan: copias, IA, publicar, colaborar | Falta | | 1.0 |
+| 25 | Sincronización entre dispositivos por la nube, con fusión | Falta | | 1.0 |
+| 25 | Indicador único de guardado y sincronización | A medias | Hay indicador de guardado | 1.0 |
+| 25 | Hoja con el estado de cada libreta y «Sincronizar ahora» | Falta | | 1.0 |
+| 25 | Sincronizar con la libreta bloqueada | Falta | | 1.0 |
+| 25 | Subir al dejar de editar, bajar cada 30 s la activa y cada 15 min todas | Falta | | 1.0 |
+| 25 | Conflictos de la nube en el historial y con aviso en el editor | Falta | | 1.0 |
+| 25 | Ajuste para activar la sincronización por la nube | Falta | | 1.0 |
+| 25 | Perfil de ajustes de la app en la nube | Falta | | 1.0 |
+| 25 | Perfil de ajustes por libreta en la nube | Falta | | 1.0 |
+| 25 | Diálogo «restaurar o empezar de nuevo» al detectar un perfil | Falta | | 1.0 |
+| 25 | Copia cifrada en la nube: subir a mano | Falta | | 1.0 |
+| 25 | Copia en la nube: listar, importar, descargar y borrar | Falta | | 1.0 |
+| 25 | Copia en la nube tras la copia programada | Falta | | 1.0 |
+| 25 | Cuota de almacenamiento y recorte de copias | Falta | | 1.0 |
+| 25 | Importar todas las libretas al iniciar sesión | Falta | | 1.0 |
+| 25 | IA en la nube con tinta | Falta | | 1.0 |
+| 25 | Precios de referencia y catálogo en la app | Falta | | 1.0 |
+| 25 | Transcripción en la nube por trozos | Falta | | 1.0 |
+| 25 | Publicar una página en la web, con su dirección | Falta | | 1.0 |
+| 25 | Listar y retirar páginas publicadas | Falta | | 1.0 |
+| 25 | Compartir la libreta con un enlace público de solo lectura | Falta | | Después |
+| 25 | Invitar a un editor con correo y código | Falta | | Después |
+| 25 | «Compartidas conmigo» en el selector de libretas; abandonar | Falta | | Después |
+| 25 | Cliente web | Por decidir | | |
+| 25 | Aplicación instalable desde el navegador (PWA) | Por decidir | | |
+| 25 | Facturación con Stripe: compra y portal | Por decidir | | |
+| 25 | Tarifa de estudiante con correo institucional | Por decidir | | |
+| 25 | Familia | Por decidir | | |
+| 25 | Microsoft Store como canal de pago | Por decidir | | |
+| 25 | Recarga mensual de tinta | Por decidir | | |
+| 25 | Telemetría con sesión | No se migra | Decisión: sin estadísticas de uso | |
+| 25 | Entorno de pruebas y funciones del servidor | No se migra | Es del servidor | |
 
-Todo falta. Etapa: 1.0 (Cloud opcional) o después (colaboración).
+### §26 y §56 Seguridad y almacenamiento
 
-| § | Función | Estado |
-|---|---|---|
-| 21 | Salas de colaboración cifradas de extremo a extremo | Falta |
-| 21 | Chat de sala | Falta |
-| 21 | Medios cifrados en la sala | Falta |
-| 25 | Cuenta: iniciar sesión, nombre visible, descargar mis datos, eliminar la cuenta con 30 días de gracia | Falta |
-| 25 | Planes: gratuito y de pago, con sus cuotas | Falta |
-| 25 | Sincronización entre dispositivos por la nube, también con la libreta bloqueada | Falta |
-| 25 | Indicador único de guardado y sincronización, con su hoja de estado | A medias: hay indicador de guardado |
-| 25 | Perfil de ajustes en la nube (de la app y de cada libreta) | Falta |
-| 25 | Copia cifrada en la nube: subir, listar, importar, borrar, cuota | Falta |
-| 25 | Importar todas las libretas al iniciar sesión | Falta |
-| 25 | IA en la nube con tinta; transcripción en la nube | Falta |
-| 25 | Publicar una página en la web con su dirección | Falta |
-| 25 | Compartir la libreta: enlace público de solo lectura | Falta |
-| 25 | Compartir la libreta: invitar a un editor; «Compartidas conmigo» | Falta |
-| 25 | Facturación: Stripe, tarifa de estudiante, familia, Microsoft Store | Por decidir |
-| 25 | Cliente web y aplicación instalable desde el navegador | Por decidir |
-| 25 | Telemetría con sesión | No se migra |
-| 53 | Organizaciones y equipos: dominios, roles, políticas | Falta |
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 26 | Cifrado opcional por libreta | Hecho | Cifrada viene preseleccionada | |
+| 26 | Contraseña maestra con mostrar y ocultar | Hecho | Con medidor de fortaleza y mínimo de 10 | |
+| 26 | Passkeys | Falta | | Después |
+| 26 | Windows Hello | Hecho | Solo compila; lo prueba el dueño. Además Touch ID y llavero | |
+| 26 | Diálogo para verificar la identidad | Sin comprobar | | AA |
+| 26 | Pantalla de bloqueo | Hecho | Con vista «libre/ocupado» del calendario | |
+| 26 | Bloqueo automático por inactividad | Hecho | De 1 a 60 minutos o nunca; también al minimizar | |
+| 26 | Límite de intentos de desbloqueo | Hecho | | |
+| 26 | Elegir cifrado y contraseña en el primer uso | Hecho | | |
+| 26 | Clave de desbloqueo rápido en el almacén seguro del sistema | Hecho | | |
+| 26 | Perfil de Argon2id y mejora posterior | A medias | El almacén lo hace; la app no lo ofrece | Beta |
+| 26 | En libretas cifradas el índice de búsqueda no queda en claro en el disco | Sin comprobar | Memoria e índice viven cifrados con la libreta | AA |
+| 26 | No sustituir una libreta con páginas por una vacía | Sin comprobar | El almacén es otro; confirmar que hay prueba | AA |
+| 26 | Guardar lo pendiente antes de bloquear o cambiar de libreta | Sin comprobar | | AA |
+| 26 | Un solo escritor: nada se escribe en otra libreta al cambiar | Sin comprobar | | AA |
+| 26 | Los tres caminos de desbloqueo llevan a recuperación si la libreta no abre | Sin comprobar | | AA |
+| 26 | Restaurar una copia no deja restos del estado anterior | Hecho | Siempre como libreta nueva | |
+| 26 | No hacer copia de una libreta vacía sobre un destino con contenido | Sin comprobar | | AA |
+| 56 | Formato de libreta en disco | Hecho | Formato propio; el de la anterior se importa | |
+| 56 | Escritura atómica | Sin comprobar | | AA |
+| 56 | Comprobación de integridad al abrir | Sin comprobar | | AA |
+| 56 | Copia previa antes de un cambio destructivo | Hecho | Copia automática antes de cada cambio de formato | |
 
-### No se migra
+### §27, §28 y §40 Importar y exportar
 
-- §52 Consola de administración Staff y §55 panel de telemetría Staff.
-- §54 Tienda de extensiones `.folioapp`: en la anterior no había código detrás. Por decidir si se hace.
-- El backend Spring Boot (repositorio aparte).
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 27 | Importar Notion (ZIP) | Hecho | Sin probar con una exportación real | |
+| 27 | Importar HTML | Falta | | Beta |
+| 27 | Importar Markdown | Hecho | Ficheros, carpetas y Obsidian; pegado, no | |
+| 28 | Exportar Markdown | Hecho | Página, subárbol o libreta | |
+| 28 | Exportar HTML | Hecho | | |
+| 28 | Exportar texto plano | Falta | | Beta |
+| 28 | Exportar PDF | Hecho | Sin enlaces entre páginas | |
+| 40 | Importar PDF: solo anotaciones | Falta | | 1.0 |
+| 40 | Importar PDF: texto completo | Falta | | 1.0 |
 
-### Resumen
+### §29 Integraciones
 
-- **Lo que más pesa para el acceso anticipado:** arrastrar bloques, buscar en la página, barra de
-  formato flotante, pegar Markdown, selector de emoji, historial de navegación, pantalla completa y
-  zoom, y revisar todo lo marcado «Sin comprobar».
-- **Bloques enteros que faltan:** Quill (§23, §24, §45, §49), integraciones (§29), sincronización
-  (§22), colaboración (§21) y Folio Cloud (§25).
-- **Por decidir por el dueño:** editor visual y paquetes visuales (§46, §47), rejilla de widgets (§48),
-  cliente web, facturación.
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 29 | Jira Cloud: conectar con OAuth | Falta | | 1.0 |
+| 29 | Jira Cloud: traer incidencias | Falta | | 1.0 |
+| 29 | Jira Cloud: sincronizar tareas en los dos sentidos | Falta | | 1.0 |
+| 29 | GitHub: repositorios, incidencias, pull requests, estado de commits | Falta | | 1.0 |
+| 29 | GitLab: proyectos, incidencias, merge requests | Falta | | 1.0 |
+| 29 | Trello: tableros, listas y tarjetas como tareas | Falta | | 1.0 |
+| 29 | YouTrack: sincronizar tareas | Falta | | 1.0 |
+| 29 | Discord: avisos | Por decidir | | |
+| 29 | Slack: avisos y comandos `/folio` | Falta | | 1.0 |
+| 29 | Microsoft Teams: avisos con tarjetas | Falta | | 1.0 |
+| 29 | Spotify: reproductor, buscador y listas | Falta | | 1.0 |
+| 29 | YouTube Music | Por decidir | | |
+| 29 | Controles multimedia del sistema | Falta | | 1.0 |
+| 29 | Puente HTTP local | Falta | | 1.0 |
+| 29 | Comandos entrantes desde servicios conectados | Falta | | 1.0 |
+| 29 | Conversión de formato entre Folio y Slack, Discord, Teams | Falta | | 1.0 |
+| 29 | Avisos salientes (vencimientos, copias, sincronización) | Falta | | 1.0 |
+| 29 | Claves de las integraciones en el almacén seguro del sistema | Hecho | Para las cuentas de calendario | |
+| 29 | Lista de aplicaciones aprobadas, con revocar | Falta | | 1.0 |
+
+### §30 y §31 Búsqueda y captura rápida
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 30 | Búsqueda global en títulos y contenido | Hecho | Falta comprobar que lo cubre todo (PR #10) | AA |
+| 30 | Resultados con teclado | Hecho | | |
+| 31 | Captura rápida con Ctrl+Shift+T | Hecho | | |
+| 31 | Captura rápida desde la barra lateral | Sin comprobar | | AA |
+| 31 | Abre el mismo detalle que una tarjeta | Sin comprobar | | AA |
+| 31 | Elegir la página destino si hay varios tableros | Sin comprobar | | AA |
+| 31 | Fechas, prioridad y etiquetas en lenguaje natural | Hecho | La anterior lo tenía escrito pero sin usar | |
+| 31 | Recordatorios de tareas vencidas o de hoy | Hecho | | |
+| 31 | Avisos nativos en Windows, macOS y Linux | Hecho | Sin ver el aviso en pantalla | |
+| 31 | Ajuste para apagar los avisos | Sin comprobar | | AA |
+| 31 | Pasar una tarea recurrente a la fecha siguiente | Sin comprobar | La recurrencia se guarda; no se encontró el avance | AA |
+
+### §32 y §33 Temas e iconos
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 32 | Tema del sistema | Hecho | | |
+| 32 | Tema claro | Hecho | Sin repasar en lo nuevo | |
+| 32 | Tema oscuro | Hecho | | |
+| 32 | Tema OLED | Falta | | Beta |
+| 32 | Acento: seguir al sistema | Falta | | Beta |
+| 32 | Acento: el de Folio | Hecho | Verde musgo y tres más | |
+| 32 | Acento: color personalizado | Falta | | Beta |
+| 32 | Fuente propia | Hecho | Títulos con serifa o sin ella, a elegir | |
+| 32 | Escala de la interfaz en Ajustes | Falta | | AA |
+| 32 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | Falta | | AA |
+| 32 | Tokens de diseño | Hecho | Sistema de diseño propio | |
+| 33 | Selector de icono: emojis rápidos | Falta | El emoji se muestra pero no se cambia | AA |
+| 33 | Selector de icono: todos los emojis | Falta | | AA |
+| 33 | Selector de icono: importados | Falta | | Después |
+| 33 | Icono de texto libre | Falta | | AA |
+| 33 | Quitar el icono | Falta | | AA |
+| 33 | Importar iconos SVG y PNG | Falta | | Después |
+| 33 | Explorador de Iconify | Falta | | Después |
+
+### §34 a §36 Primer uso, actualizaciones y diagnóstico
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 34 | Primer uso guiado | Hecho | 8 pantallas | |
+| 34 | Flujo corto para una libreta más | Hecho | | |
+| 34 | Perfil de uso (hasta 3 usos) | Sin comprobar | | AA |
+| 34 | Personalización: apariencia y bloqueo | Hecho | «Hazlo tuyo» | |
+| 34 | Fiabilidad: copias y arranque | Hecho | «En tu equipo» | |
+| 34 | Privacidad y confianza | Hecho | Sin estadísticas; informes de fallo apagados | |
+| 34 | Presentación de Folio Cloud con compra | No se migra | Folio Cloud queda fuera por ahora | |
+| 34 | Presentación de Quill | A medias | Sale como «Próximamente» | Beta |
+| 34 | Páginas iniciales según el perfil (4 a 6) | A medias | Una página «Empieza aquí» | AA |
+| 34 | Importar una copia desde un archivo | Hecho | | |
+| 34 | Importar una copia desde Folio Cloud | Falta | | 1.0 |
+| 34 | Importar desde Notion | Hecho | | |
+| 34 | Lista «Primera semana» en Inicio | Hecho | | |
+| 34 | Tarjeta de invitado de Folio Cloud | No se migra | Folio Cloud queda fuera por ahora | |
+| 35 | Comprobar versiones en GitHub | Hecho | | |
+| 35 | Aviso al arrancar y en «Acerca de» | A medias | Indicador en la barra de estado y «Acerca de»; el diálogo al arrancar, sin comprobar | AA |
+| 35 | Notas de la versión antes de actualizar | Hecho | | |
+| 35 | Descarga e instalación guiada | Hecho | En los tres sistemas | |
+| 35 | Canales estable y beta | Hecho | Y Nightly aparte | |
+| 35 | Comprobar el instalador antes de ejecutarlo | Hecho | SHA-256 y firma propia | |
+| 36 | Informe manual de fallo a un servidor | No se migra | La nueva no envía nada: abre un aviso en GitHub | |
+| 36 | Seguir el informe desde Ajustes | Falta | Va con Cloud | Después |
+| 36 | Banner «BETA» según la compilación | Sin comprobar | | AA |
+| 36 | Registro local sin datos privados | Hecho | | |
+| 36 | Historial de sesiones de IA | Falta | Va con Quill | Beta |
+| 36 | Telemetría opcional | No se migra | Decisión: sin estadísticas de uso | |
+
+### §37 a §41 Zen, bloques sincronizados, grafo, lienzo
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 37 | Modo zen con F11 o botón | Falta | | AA |
+| 37 | Oculta barra, paneles y barra lateral | Falta | | AA |
+| 37 | Ancho fijo de 740 px centrado | Falta | | AA |
+| 37 | Pantalla completa del sistema, independiente del zen | Falta | | AA |
+| 38 | Bloque sincronizado: crear grupo | Falta | | Beta |
+| 38 | Bloque sincronizado: insertar en otra página | Falta | | Beta |
+| 38 | Bloque sincronizado: desvincular | Falta | | Beta |
+| 38 | Bloque sincronizado: los cambios se propagan | Falta | | Beta |
+| 38 | Bloque sincronizado: icono y contador | A medias | El icono sale si viene de una libreta importada | Beta |
+| 39 | Grafo: enlaces y menciones | Hecho | | |
+| 39 | Grafo: jerarquía de carpetas | Sin comprobar | | AA |
+| 39 | Grafo: disposición por fuerzas con grupos | Hecho | | |
+| 39 | Grafo: tamaño por número de enlaces, color por carpeta | Sin comprobar | | AA |
+| 39 | Grafo: etiquetas según el tamaño, leyenda | Sin comprobar | | AA |
+| 39 | Grafo: zoom y desplazamiento | Hecho | | |
+| 39 | Grafo: arrastrar nodos | Sin comprobar | | AA |
+| 39 | Grafo: clic abre la página | Hecho | | |
+| 39 | Grafo: filtro «páginas sin enlaces» | Sin comprobar | | AA |
+| 39 | Grafo: estado vacío | Falta | Pendiente anotado en `CLAUDE.md` | AA |
+| 41 | Lienzo: desplazamiento y zoom sin límite | Hecho | | |
+| 41 | Lienzo: notas, formas, imágenes | Hecho | | |
+| 41 | Lienzo: conectores | Hecho | | |
+| 41 | Lienzo: dibujo a mano | Hecho | | |
+| 41 | Lienzo: vista dedicada al abrir la página | Sin comprobar | | AA |
+| 41 | Lienzo: aviso si hay varios en la página | Sin comprobar | | AA |
+
+### §42, §43 y §48 Inicio, tareas y widgets
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 42 | Inicio cuando no hay página abierta | Hecho | | |
+| 42 | Ajuste «Abrir en Inicio» tras desbloquear | Falta | | AA |
+| 42 | Saludo según la hora | Hecho | | |
+| 42 | Fecha y hora destacadas | Sin comprobar | | Beta |
+| 42 | Reloj: 12 o 24 horas, segundos, zona horaria | Falta | | Beta |
+| 42 | Una o dos columnas, automático o forzado | Falta | | Beta |
+| 42 | Reordenar, mostrar y ocultar módulos | Falta | | Beta |
+| 42 | Módulo Folio Cloud | Falta | | 1.0 |
+| 42 | Módulo estado de la libreta | Sin comprobar | | Beta |
+| 42 | Módulo de bienvenida | Hecho | «Primera semana» | |
+| 42 | Módulo novedades de la versión | Falta | | AA |
+| 42 | Módulo buscar | Sin comprobar | | Beta |
+| 42 | Módulo páginas raíz | Sin comprobar | | Beta |
+| 42 | Módulo estadísticas | Hecho | | |
+| 42 | Módulo recientes | Hecho | | |
+| 42 | Módulo tareas (14 días, franja semanal) | Hecho | Tareas de hoy | |
+| 42 | Preguntar a la IA por esas tareas | Falta | Va con Quill | Beta |
+| 42 | Módulo accesos rápidos | Sin comprobar | | Beta |
+| 42 | Módulo consejo del día | Sin comprobar | | Beta |
+| 42 | Módulo crear página | Sin comprobar | | Beta |
+| 43 | Tareas de la libreta, sin tablero | Hecho | | |
+| 43 | Acceso desde la barra lateral y desde Inicio | Hecho | | |
+| 43 | Filtro: todas | Hecho | | |
+| 43 | Filtro: activas | Hecho | | |
+| 43 | Filtro: hechas | Hecho | | |
+| 43 | Filtro: hoy | Hecho | | |
+| 43 | Filtro: próximos 7 días | Hecho | | |
+| 43 | Filtro: atrasadas | Hecho | | |
+| 43 | Filtro: sin fecha | Hecho | | |
+| 43 | Búsqueda por título, página, etiquetas y persona | Hecho | | |
+| 43 | Incluir o no las casillas simples | Hecho | | |
+| 43 | Orden por vencimiento; subtareas fuera de la lista | Sin comprobar | | AA |
+| 43 | Abrir la página y el bloque de la tarea | Sin comprobar | | AA |
+| 43 | Mover la tarea a otra página | Sin comprobar | | AA |
+| 48 | Catálogo de widgets con permisos | Por decidir | Va con §46 | |
+| 48 | Rejilla que se reordena arrastrando | Por decidir | | |
+| 48 | Editar, borrar y redimensionar cada widget | Por decidir | | |
+| 48 | Columnas según el ancho | Por decidir | | |
+| 48 | Widget `activity` | Hecho | Parte fija de Inicio | |
+| 48 | Widget `agenda` | Hecho | «Próximos eventos», parte fija | |
+| 48 | Widget `ai` | Falta | Va con Quill | Beta |
+| 48 | Widget `bookmarks` | Falta | | Por decidir |
+| 48 | Widget `books` | Por decidir | En la anterior era una maqueta | |
+| 48 | Widget `calendar` | Hecho | Minicalendario, parte fija | |
+| 48 | Widget `clock` | Falta | | Beta |
+| 48 | Widget `create_page` | Sin comprobar | | Beta |
+| 48 | Widget `daily_notes` | No se migra | «Notas diarias» se quitó por decisión del dueño | |
+| 48 | Widget `database_view` | Falta | | Beta |
+| 48 | Widget `favorite_page` | Falta | | Beta |
+| 48 | Widget `folio_cloud` | Falta | | 1.0 |
+| 48 | Widget `github` | Falta | | 1.0 |
+| 48 | Widget `habits` | Falta | | Por decidir |
+| 48 | Widget `mini_stats` | Hecho | Parte fija | |
+| 48 | Widget `music` | Falta | El reproductor tiene sitio en el pie de la barra lateral | 1.0 |
+| 48 | Widget `onboarding` | Hecho | «Primera semana» | |
+| 48 | Widget `quick_actions` | Sin comprobar | | Beta |
+| 48 | Widget `recents` | Hecho | Parte fija | |
+| 48 | Widget `root_pages` | Sin comprobar | | Beta |
+| 48 | Widget `rss` | Por decidir | En la anterior era una maqueta | |
+| 48 | Widget `search` | Sin comprobar | | Beta |
+| 48 | Widget `tasks` | Hecho | Parte fija | |
+| 48 | Widget `tip` | Sin comprobar | | Beta |
+| 48 | Widget `vault_status` | Sin comprobar | | Beta |
+| 48 | Widget `weather` | Falta | | Por decidir |
+| 48 | Widget `whats_new` | Falta | | AA |
+
+### §44 Papelera de páginas
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 44 | Borrar una página la mueve a la papelera, con su subárbol | Hecho | | |
+| 44 | Restaurar; si el padre no existe, vuelve a la raíz | Sin comprobar | Restaurar está | AA |
+| 44 | Eliminar definitivamente | Hecho | | |
+| 44 | Vaciar la papelera | Sin comprobar | | AA |
+| 44 | Purga a los 30 días | Hecho | | |
+| 44 | Siempre queda al menos una página activa | Sin comprobar | | AA |
+| 44 | Lo que está en la papelera no sale en árbol, búsqueda, grafo ni tareas | Sin comprobar | | AA |
+| 44 | Menú de la página: emoji | Falta | | AA |
+| 44 | Menú de la página: mover y renombrar | Sin comprobar | | AA |
+| 44 | Menú de la página: plantilla | Falta | PR #14 | Beta |
+| 44 | Menú de la página: borrar con confirmación | Hecho | | |
+| 44 | Entrada «Papelera» en la barra lateral con contador | Sin comprobar | | AA |
+
+### §45 Servidor MCP local
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 45 | Servidor MCP local, apagado por defecto | Falta | | 1.0 |
+| 45 | Clave de acceso que se conserva | Falta | | 1.0 |
+| 45 | Dirección y clave visibles en Ajustes | Falta | | 1.0 |
+| 45 | «Copiar config de Cursor» | Falta | | 1.0 |
+| 45 | «Copiar JSON de Claude Desktop» | Falta | | 1.0 |
+| 45 | Solo escucha en el propio equipo | Falta | | 1.0 |
+| 45 | Acciones de contenido: crear página, añadir, reemplazar, editar e insertar bloques, tareas, traducir | Falta | | 1.0 |
+| 45 | Acciones de gestión: carpetas, renombrar, mover, reordenar, duplicar, emoji, etiquetas, papelera | Falta | | 1.0 |
+| 45 | Buscar páginas y listar hijas | Falta | | 1.0 |
+| 45 | Leer el contenido de una página | Falta | | 1.0 |
+| 45 | Lista de páginas legibles por libreta | Falta | | 1.0 |
+| 45 | Diálogo: denegar, permitir una vez, permitir y recordar | Falta | | 1.0 |
+| 45 | Gestionar la lista en Ajustes | Falta | | 1.0 |
+| 45 | Aprobación por cliente la primera vez | Falta | | 1.0 |
+| 45 | Volver a pedir permiso si cambian las capacidades | Falta | | 1.0 |
+| 45 | Revocar un cliente desde Ajustes › Integraciones | Falta | | 1.0 |
+
+### §46 y §47 Personalización avanzada
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 46 | Editor visual: activar desde la barra | Por decidir | | |
+| 46 | Editor visual: seleccionar elementos de la pantalla | Por decidir | | |
+| 46 | Inspector: tamaño y posición | Por decidir | | |
+| 46 | Inspector: radio de esquinas | Por decidir | | |
+| 46 | Inspector: color y opacidad | Por decidir | | |
+| 46 | Ancho de la barra lateral ajustable | Sin comprobar | | AA |
+| 46 | Paneles que se adaptan al tamaño de la ventana | Hecho | Plegado por ancho | |
+| 46 | Cambio de tema con animación | Sin comprobar | | AA |
+| 46 | Editor de temas en Ajustes | Por decidir | | |
+| 47 | Paquete Cozy | Por decidir | | |
+| 47 | Paquete Cyberpunk | Por decidir | | |
+| 47 | Paquete Glass | Por decidir | | |
+| 47 | Paquete macOS | Por decidir | | |
+| 47 | Paquete Material 3 | Por decidir | | |
+| 47 | Paquete MineAlex Games | Por decidir | | |
+| 47 | Paquete Minimal | Por decidir | | |
+| 47 | Paquete Notion | Por decidir | | |
+| 47 | Paquete Obsidian | Por decidir | | |
+| 47 | Paquete Paper | Por decidir | | |
+| 47 | Paquete Retro | Por decidir | | |
+| 47 | Instalar un paquete `.foliopack` | Por decidir | | |
+| 47 | Exportar el tema propio como paquete | Por decidir | | |
+| 47 | Selector de paquetes con vista previa | Por decidir | | |
+
+### §51 a §55 Licencias, Staff, organizaciones y tienda
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 51 | Lista de licencias de terceros en la app | Hecho | | |
+| 51 | Texto completo de cada licencia | Hecho | | |
+| 51 | Avisos de terceros en el repositorio y en los instaladores | Hecho | | |
+| 52 | Staff: panel de métricas | No se migra | | |
+| 52 | Staff: gestión de usuarios | No se migra | | |
+| 52 | Staff: facturación e ingresos | No se migra | | |
+| 52 | Staff: catálogo de precios | No se migra | | |
+| 52 | Staff: salas de colaboración | No se migra | | |
+| 52 | Staff: diagnósticos e informes | No se migra | | |
+| 52 | Staff: organizaciones | No se migra | | |
+| 52 | Staff: moderación de plantillas | No se migra | | |
+| 52 | Staff: páginas publicadas | No se migra | | |
+| 52 | Staff: libretas compartidas | No se migra | | |
+| 52 | Staff: explorador de objetos | No se migra | | |
+| 52 | Staff: registro de auditoría | No se migra | | |
+| 53 | Organizaciones de empresa y de centro educativo | Falta | | Después |
+| 53 | Verificación de dominios | Falta | | Después |
+| 53 | Roles y miembros | Falta | | Después |
+| 53 | Políticas y cuotas compartidas | Falta | | Después |
+| 54 | Tienda de extensiones `.folioapp` | Por decidir | En la anterior no había código detrás | |
+| 54 | Instalar, actualizar y desinstalar extensiones | Por decidir | | |
+| 54 | Firma y permisos de las extensiones | Por decidir | | |
+| 55 | Panel de telemetría de Staff | No se migra | | |
+
+### Funciones que FEATURES.md menciona de paso
+
+No tienen sección propia, pero aparecen dentro de otras.
+
+| § | Función | Estado | Nota | Etapa |
+|---|---|---|---|---|
+| 15, 44 | Etiquetas y propiedades de página | Falta | Solo hay propiedades en las bases de datos y etiquetas en tareas | Beta |
+| 37, 44 | Comentarios de página | Falta | Va con la colaboración | Después |
+| 44 | Permisos de página | Falta | Va con la colaboración | Después |
+| 37 | Panel de retroenlaces | Hecho | Pestaña «Enlaces», con menciones sin enlazar y enlaces rotos | |
+| 10, 42 | Galería de plantillas | Falta | PR #14 | Beta |
+| 44 | Crear una página desde una plantilla | Falta | PR #14 | Beta |
+| 52 | Plantillas de la comunidad | Falta | | Después |
+| 3 | Bloque Spotify | A medias | Tarjeta que abre fuera | 1.0 |
+| 29 | Bloque multimedia del sistema | Falta | Sale como tarjeta genérica | 1.0 |
+| 1 | Bandeja del sistema | Hecho | Icono provisional | |
+| 34 | Abrir Folio al iniciar el sistema | Hecho | Apagado por defecto; el arranque real lo prueba el dueño | |
+| 22, 25 | Varias libretas y cambio de libreta | Hecho | | |
+| 25 | Papelera de libretas | Hecho | 30 días | |
+| — | Idiomas de la interfaz (la anterior tenía 6) | Falta | Solo español | Beta |
+
+### No son funciones de la app
+
+Los apéndices finales de `FEATURES.md` no se migran porque no describen funciones: el script de
+compilación de Flutter, los arreglos del toolchain de Windows y de Firebase, las correcciones de julio
+de 2026 (ya recogidas arriba como comportamientos donde afectan al usuario) y las fases del backend
+Spring Boot, que vive en un repositorio aparte.
