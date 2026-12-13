@@ -1,5 +1,7 @@
 //! The list and gallery views: rows as lines or cards; a click opens the row in the sheet.
 
+use std::collections::HashMap;
+
 use folio_core::database::{PropType, resolve, value, view_rows};
 use folio_ui::{Icon, IconName, Tokens};
 use gpui::{AnimationExt, AnyElement, Context, FontWeight, MouseButton, ObjectFit, ParentElement, SharedString, Styled, StyledImage, div, img, prelude::*, px};
@@ -8,6 +10,7 @@ use serde_json::Value;
 use super::cells;
 use super::ui;
 use super::view::DatabaseView;
+use crate::page_ext::ImgState;
 
 impl DatabaseView {
     /// The entrance of a row just added (or the plain element).
@@ -81,7 +84,19 @@ impl DatabaseView {
         list.into_any_element()
     }
 
-    pub(super) fn render_gallery(&self, t: &Tokens, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn render_gallery(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        // The pictures first (asking for the missing ones), then the cards.
+        let pictures: HashMap<usize, (String, ImgState)> = {
+            let db = self.db();
+            let view = db.active_view();
+            let image_prop = view.gallery_image.as_deref().and_then(|id| db.property(id)).cloned();
+            let rows = view_rows(db, view, self.ctx, &self.search_text);
+            let addrs: Vec<(usize, String)> = match &image_prop {
+                Some(p) => rows.iter().filter_map(|&ri| Some((ri, self.card_picture(&db.rows[ri], p)?))).collect(),
+                None => Vec::new(),
+            };
+            addrs.into_iter().filter_map(|(ri, a)| Some((ri, (a.clone(), self.picture(&a, cx)?)))).collect()
+        };
         let db = self.db();
         let view = db.active_view();
         let rows = view_rows(db, view, self.ctx, &self.search_text);
@@ -98,32 +113,71 @@ impl DatabaseView {
             for &ri in chunk {
                 let row = &db.rows[ri];
                 let rid = row.id.clone();
-                let title = folio_core::database::cell_text(db, row, &title_prop, self.ctx);
-                // A local image file, when the view has an image property.
-                let picture = image_prop.as_ref().and_then(|p| {
-                    let v = resolve(db, row, p, self.ctx).ok()?;
-                    let first = value::list_of(&v).into_iter().next().or_else(|| v.as_str().map(str::to_string)).filter(|s| !s.is_empty())?;
-                    let path = std::path::PathBuf::from(first.strip_prefix("file://").unwrap_or(&first));
-                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                    (path.is_file() && ["png", "jpg", "jpeg", "gif", "webp", "bmp"].contains(&ext.as_str())).then_some(path)
-                });
-                let cover = match picture {
-                    Some(path) => div().h(px(120.)).w_full().overflow_hidden().child(img(path).w_full().h(px(120.)).object_fit(ObjectFit::Cover)).into_any_element(),
-                    None => {
-                        let letter = title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                let title = db.row_title(row);
+                let title = if title_prop.id == db.title_property().id { title } else { folio_core::database::cell_text(db, row, &title_prop, self.ctx) };
+                let letter = title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                let tall = image_prop.is_some();
+                let placeholder = |icon: Option<IconName>, note: Option<&str>| {
+                    div()
+                        .h(px(if tall { 120. } else { 56. }))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space_1)
+                        .items_center()
+                        .justify_center()
+                        .bg(folio_ui::mix(ui::tint(t, ri), t.surface_sunken, 0.14))
+                        .text_size(t.text_lg)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(ui::tint(t, ri))
+                        .map(|d| match icon {
+                            Some(i) => d.child(Icon::new(i).size(t.icon_md).color(t.text_faint)),
+                            None => d.child(SharedString::from(letter.clone())),
+                        })
+                        .children(note.map(|n| div().text_size(t.text_xs).font_weight(FontWeight::NORMAL).text_color(t.text_faint).child(SharedString::from(n.to_string()))))
+                };
+                let cover = match pictures.get(&ri) {
+                    Some((_, ImgState::Ready { image, .. })) => {
+                        let id = SharedString::from(format!("db-gimg-{}", row.id));
+                        let still = t.reduce_motion;
                         div()
-                            .h(px(if image_prop.is_some() { 120. } else { 56. }))
+                            .h(px(120.))
                             .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(folio_ui::mix(ui::tint(t, ri), t.surface_sunken, 0.14))
-                            .text_size(t.text_lg)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(ui::tint(t, ri))
-                            .child(SharedString::from(letter))
+                            .overflow_hidden()
+                            .bg(t.surface_sunken)
+                            .child(img(image.clone()).w_full().h(px(120.)).object_fit(ObjectFit::Cover).with_animation(id, folio_ui::motion::anim(t, t.motion_base, t.ease_out), move |e, v| e.opacity(if still { 1. } else { v })))
                             .into_any_element()
                     }
+                    Some((_, ImgState::Loading)) => placeholder(Some(IconName::Image), Some("Cargando…")).into_any_element(),
+                    Some((_, ImgState::Broken(_))) => placeholder(Some(IconName::TriangleAlert), Some("No se pudo cargar")).into_any_element(),
+                    Some((addr, ImgState::RemoteOff)) => {
+                        let url = addr.clone();
+                        placeholder(Some(IconName::Image), None)
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("db-gload-{}", row.id)))
+                                    .px(t.space_2)
+                                    .h(t.control_sm)
+                                    .flex()
+                                    .items_center()
+                                    .rounded(t.radius_sm)
+                                    .border_1()
+                                    .border_color(t.border)
+                                    .bg(t.surface)
+                                    .text_size(t.text_xs)
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(t.text)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(t.surface_hover))
+                                    .child("Cargar imagen")
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.allow_remote(&url, cx);
+                                    })),
+                            )
+                            .into_any_element()
+                    }
+                    None => placeholder(None, None).into_any_element(),
                 };
                 let mut body = div()
                     .p(t.space_2_5)

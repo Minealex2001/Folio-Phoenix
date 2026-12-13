@@ -315,6 +315,12 @@ impl DatabaseView {
     }
 
     fn add_file(&mut self, row: &str, prop: &str, entry: String, cx: &mut Context<Self>) {
+        // A file of this computer is stored in the notebook; anything else (a web address) is kept as typed.
+        let path = std::path::PathBuf::from(entry.strip_prefix("file://").unwrap_or(&entry));
+        if path.is_absolute() && path.is_file() {
+            self.attach_paths(row, prop, vec![path], cx);
+            return;
+        }
         let (row, prop) = (row.to_string(), prop.to_string());
         self.change(cx, |db| {
             let Some(p) = db.property(&prop) else { return false };
@@ -530,6 +536,8 @@ impl DatabaseView {
                     );
                 }
                 rows.push(seg.into_any_element());
+                rows.push(ui::label(t, "Imagen de la tarjeta"));
+                rows.extend(self.prop_choices(t, "gi", |ty| matches!(ty, PropType::Files | PropType::Url | PropType::Text), view.gallery_image.as_deref(), Some("Sin imagen"), |v, p| v.gallery_image = p, cx));
                 rows.push(ui::label(t, "Título de la tarjeta"));
                 let title = view.gallery_title.clone().unwrap_or_else(|| self.db().title_property().id.clone());
                 rows.extend(self.prop_choices(t, "gt", |_| true, Some(&title), None, |v, p| v.gallery_title = p, cx));
@@ -551,6 +559,8 @@ impl DatabaseView {
                 rows.extend(self.prop_choices(t, "ts", |ty| matches!(ty, PropType::Date | PropType::Formula), view.timeline_start.as_deref(), None, |v, p| v.timeline_start = p, cx));
                 rows.push(ui::label(t, "Fin"));
                 rows.extend(self.prop_choices(t, "te", |ty| matches!(ty, PropType::Date | PropType::Formula), view.timeline_end.as_deref(), Some("Sin fecha de fin (un día)"), |v, p| v.timeline_end = p, cx));
+                rows.push(ui::label(t, "Agrupar por"));
+                rows.extend(self.prop_choices(t, "tg", |ty| matches!(ty, PropType::Select | PropType::Checkbox | PropType::Text), view.timeline_group_by.as_deref(), Some("Sin agrupar"), |v, p| v.timeline_group_by = p, cx));
             }
             _ => {}
         }
@@ -1351,16 +1361,29 @@ impl DatabaseView {
         let mut rows = vec![ui::label(t, &p.name)];
         for (i, e) in list.iter().enumerate() {
             let (r, pr) = (row.to_string(), prop.to_string());
+            let (name, addr) = super::media::file_entry(e);
+            let entry = e.clone();
+            let stored = addr.starts_with("attachments/");
             rows.push(
                 div()
+                    .id(SharedString::from(format!("db-fe-{i}")))
                     .flex()
                     .items_center()
                     .gap(t.space_2)
                     .px(t.space_2)
                     .h(t.tree_row)
+                    .rounded(t.radius_sm)
                     .text_size(t.text_sm)
-                    .child(Icon::new(IconName::Paperclip).size(t.icon_sm).color(t.text_faint))
-                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(cells::file_name(e))))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover))
+                    .child(Icon::new(if super::media::is_picture(&addr) { IconName::Image } else { IconName::Paperclip }).size(t.icon_sm).color(t.text_faint))
+                    .child(div().flex_1().min_w_0().truncate().child(SharedString::from(name)))
+                    .when(!stored, |d| d.child(div().flex_none().text_size(t.text_2xs).text_color(t.text_faint).child(if crate::attach::is_http_url(&addr) { "enlace" } else { "ruta" })))
+                    // A click opens the file (an attachment through a copy outside the notebook).
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.open_file(&entry, cx);
+                    }))
                     .child(self.icon_btn(t, format!("db-fx-{i}"), IconName::X, Box::new(move |this, _, _, cx| {
                         let (r, pr) = (r.clone(), pr.clone());
                         this.change(cx, |db| {
@@ -1375,24 +1398,19 @@ impl DatabaseView {
                     .into_any_element(),
             );
         }
-        if list.is_empty() {
+        if list.is_empty() && self.media.busy == 0 {
             rows.push(self.note(t, "Sin archivos."));
+        }
+        if self.media.busy > 0 {
+            rows.push(self.note(t, &format!("Guardando {} en la libreta…", if self.media.busy == 1 { "1 archivo".to_string() } else { format!("{} archivos", self.media.busy) })));
+        }
+        if let Some(n) = self.media.note.clone() {
+            rows.push(div().px(t.space_2).py(t.space_1).text_size(t.text_xs).text_color(t.danger_text).child(SharedString::from(n)).into_any_element());
         }
         rows.push(div().p(t.space_1).text_size(t.text_sm).child(f).into_any_element());
         let (r, pr) = (row.to_string(), prop.to_string());
-        rows.push(self.item(t, "db-files-pick".into(), Some(IconName::FolderOpen), "Elegir un archivo…", false, false, Box::new(move |_, _, window, cx| {
-            let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Añadir".into()) });
-            let (r, pr) = (r.clone(), pr.clone());
-            cx.spawn_in(window, async move |this, cx| {
-                let Some(paths) = rx.await.ok().and_then(|r| r.ok()).flatten() else { return };
-                this.update(cx, |v, cx| {
-                    for p in paths {
-                        v.add_file(&r, &pr, p.to_string_lossy().to_string(), cx);
-                    }
-                })
-                .ok();
-            })
-            .detach();
+        rows.push(self.item(t, "db-files-pick".into(), Some(IconName::FolderOpen), "Elegir un archivo…", false, false, Box::new(move |this, _, window, cx| {
+            this.pick_files(&r, &pr, window, cx);
         }), cx));
         rows
     }

@@ -28,6 +28,8 @@ pub enum DbEvent {
     Write(String),
     /// "Pantalla completa" (`true`) or "Volver a la página" (`false`).
     Fullscreen(bool),
+    /// A link to a page in a cell (`folio://open/<id>`) was opened.
+    OpenPage { page_id: String, new_tab: bool },
 }
 
 /// An open popover.
@@ -147,6 +149,14 @@ pub struct DatabaseView {
     /// The month the date chooser shows.
     pub(super) pick_month: (i64, u32),
     seq: usize,
+    /// What the page lends (the notebook's writer, the remote pictures setting…).
+    pub(super) host: super::media::DbHost,
+    pub(super) media: super::media::Media,
+    /// A timeline bar being dragged.
+    pub(super) bar: Option<super::timeline::BarPress>,
+    /// The tab strip; it brings the shown view's tab into sight when the view changes.
+    tabs_scroll: ScrollHandle,
+    tab_to_show: std::cell::Cell<bool>,
 }
 
 impl EventEmitter<DbEvent> for DatabaseView {}
@@ -206,6 +216,11 @@ impl DatabaseView {
             pending: false,
             pick_month: (2026, 1),
             seq: 0,
+            host: Default::default(),
+            media: Default::default(),
+            bar: None,
+            tabs_scroll: ScrollHandle::new(),
+            tab_to_show: std::cell::Cell::new(true),
         };
         me.load(text);
         me
@@ -301,6 +316,7 @@ impl DatabaseView {
         }
         if db.active_view().id != before {
             self.view_epoch += 1;
+            self.tab_to_show.set(true);
         }
         let text = db.encode();
         if text == self.source {
@@ -520,7 +536,7 @@ impl DatabaseView {
             } else if self.pop.is_some() {
                 self.close_pop(cx);
                 window.focus(&self.focus, cx);
-            } else if self.drag.take().is_some() {
+            } else if self.drag.take().is_some() || self.bar.take().is_some() {
                 cx.notify();
             } else if self.sheet.is_some() && self.sheet_presence.is_open() {
                 self.close_sheet(cx);
@@ -582,7 +598,12 @@ impl DatabaseView {
         let db = self.db();
         let active = db.active_view().id.clone();
         let locked = self.locked();
-        let mut tabs = div().id("db-tabs").flex().items_center().gap(t.space_0_5).min_w_0().flex_1().overflow_x_scroll();
+        let mut tabs = div().id("db-tabs").flex().items_center().gap(t.space_0_5).min_w_0().overflow_x_scroll().track_scroll(&self.tabs_scroll);
+        if self.tab_to_show.replace(false)
+            && let Some(ix) = db.views.iter().position(|v| v.id == active)
+        {
+            self.tabs_scroll.scroll_to_item(ix);
+        }
         for v in &db.views {
             let on = v.id == active;
             let id = v.id.clone();
@@ -616,14 +637,13 @@ impl DatabaseView {
                 }));
             tabs = tabs.child(tab);
         }
-        if !locked {
-            tabs = tabs.child(
-                ui::tool(t, "db-add-view", IconName::Plus, None, false).on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_pop(Pop::AddView, ev.position + gpui::point(px(0.), px(14.)), window, cx);
-                })),
-            );
-        }
+        // "+" stays in sight however many views there are (the tabs scroll, it does not).
+        let add = (!locked).then(|| {
+            ui::tool(t, "db-add-view", IconName::Plus, None, false).flex_none().on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_pop(Pop::AddView, ev.position + gpui::point(px(0.), px(14.)), window, cx);
+            }))
+        });
         let full = self.full;
         let (label, icon) = if full { ("Volver a la página", IconName::ArrowLeft) } else { ("Pantalla completa", IconName::Maximize2) };
         div()
@@ -634,7 +654,7 @@ impl DatabaseView {
             .child(
                 div().size(t.control_snug).flex_none().flex().items_center().justify_center().rounded(t.radius_sm).bg(t.accent_soft).child(Icon::new(IconName::Table).size(t.icon_md).color(t.accent)),
             )
-            .child(tabs)
+            .child(div().flex_1().min_w_0().flex().items_center().gap(t.space_0_5).child(tabs.flex_initial()).children(add))
             .child(ui::tool(t, "db-full", icon, Some(label.into()), false).on_click(cx.listener(move |_, _, _, cx| cx.emit(DbEvent::Fullscreen(!full)))))
             .into_any_element()
     }
@@ -657,8 +677,10 @@ impl DatabaseView {
         };
         let rows = folio_core::database::view_rows(db, view, self.ctx, &self.search_text).len();
         let count = if rows == db.rows.len() { format!("{rows} filas") } else { format!("{rows} de {} filas", db.rows.len()) };
+        // A narrow page wraps the toolbar instead of cutting its last buttons.
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(t.space_1)
             .pb(t.space_2)
@@ -741,10 +763,30 @@ impl DatabaseView {
     }
 
     fn render_unreadable(&self, t: &Tokens, cx: &Context<Self>) -> AnyElement {
+        // What the block holds, as it is (cut when very long): the user sees what is kept.
+        const MAX: usize = 4000;
+        let mut shown: String = self.source.chars().take(MAX).collect();
+        if self.source.chars().count() > MAX {
+            shown.push_str("\n…");
+        }
+        let source = div()
+            .id("db-unreadable-source")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(t.space_2_5)
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(t.border_subtle)
+            .bg(t.surface_sunken)
+            .font_family(t.mono.clone())
+            .text_size(t.text_xs)
+            .text_color(t.text_secondary)
+            .child(div().flex_none().child(SharedString::from(if shown.trim().is_empty() { "(vacío)".to_string() } else { shown })));
         div()
             .id("db-unreadable")
             .w_full()
-            .my(px(4.))
+            .h_full()
             .p(t.space_4)
             .flex()
             .flex_col()
@@ -755,7 +797,8 @@ impl DatabaseView {
             .bg(t.warning_soft)
             .text_size(t.text_sm)
             .child(div().flex().items_center().gap(t.space_2).text_color(t.text_strong).child(Icon::new(IconName::TriangleAlert).size(t.icon_md).color(t.warning)).child("No se pudo leer esta base de datos"))
-            .child(div().text_color(t.text_secondary).child(format!("Sus datos se conservan tal cual. Puedes empezar una base de datos nueva en su lugar ({} lo deshace).", crate::wording::shortcut("Mod+Z"))))
+            .child(div().text_color(t.text_secondary).child(format!("Sus datos se conservan tal cual (abajo, el texto guardado en el bloque). Puedes empezar una base de datos nueva en su lugar ({} lo deshace).", crate::wording::shortcut("Mod+Z"))))
+            .child(source)
             .child(div().flex().child(ui::tool(t, "db-reset", IconName::RefreshCw, Some("Empezar de nuevo".into()), true).on_click(cx.listener(|this, _, _, cx| {
                 let text = Database::empty().encode();
                 this.source = text.clone();
@@ -811,6 +854,13 @@ impl Render for DatabaseView {
             .w_full()
             // A quick click can end before the window listeners of `render_drag_layer` exist.
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.on_up(cx)))
+            // Any press inside gives the database the focus first (cards and bars stop the press
+            // from bubbling), so Ctrl+Z right after a drag reaches the page through it.
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                if this.edit.is_none() && this.pop.is_none() && !this.focus.contains_focused(window, cx) {
+                    window.focus(&this.focus, cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
                 // The page must not take a press inside the database for one on its background.
                 cx.stop_propagation();
@@ -821,7 +871,7 @@ impl Render for DatabaseView {
             }))
             .child(probe);
         if self.db.is_none() {
-            return root.child(self.render_unreadable(&t, cx));
+            return root.h(px(super::BLOCK_H)).my(px(4.)).child(self.render_unreadable(&t, cx));
         }
         root = if self.full { root.size_full().px(t.space_6).pt(t.space_4).pb(t.space_3) } else { root.h(px(super::BLOCK_H)).my(px(4.)) };
         let content = self.render_content(&t, window, cx);

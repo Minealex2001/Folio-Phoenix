@@ -52,6 +52,9 @@ impl DatabaseView {
                         .when(!locked && !computed, |d| {
                             d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
+                                if (ev.modifiers.control || ev.modifiers.platform) && this.open_link(&r, &pid, true, cx) {
+                                    return;
+                                }
                                 this.commit_edit(cx);
                                 this.start_edit(&r, &pid, ev.position, window, cx);
                             }))
@@ -59,6 +62,14 @@ impl DatabaseView {
                         .into_any_element()
                 }
             };
+            let link = row.values.get(&p.id).and_then(|v| super::media::cell_link(p, v)).filter(|_| editing_none(&self.edit, &rid, &p.id));
+            let opener = link.map(|_| {
+                let (lr, lp) = (rid.clone(), p.id.clone());
+                div().flex_none().h(px(28.)).flex().items_center().child(cells::open_button(t, SharedString::from(format!("db-so-{}", p.id)), "Abrir").on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_link(&lr, &lp, false, cx);
+                })))
+            });
             body = body.child(
                 div()
                     .flex()
@@ -77,10 +88,12 @@ impl DatabaseView {
                             .child(Icon::new(ui::prop_icon(p.ty)).size(t.icon_sm).color(t.text_faint))
                             .child(div().truncate().child(SharedString::from(p.name.clone()))),
                     )
-                    .child(div().flex_1().min_w_0().child(value)),
+                    .child(div().flex_1().min_w_0().child(value))
+                    .children(opener),
             );
         }
         let (dup, del) = (rid.clone(), rid.clone());
+        let page = db.row_page(row);
         let head = div()
             .flex_none()
             .flex()
@@ -88,6 +101,12 @@ impl DatabaseView {
             .gap(t.space_1)
             .p(t.space_3)
             .child(div().flex_1().min_w_0().truncate().text_size(t.text_lg).font_weight(FontWeight::SEMIBOLD).text_color(if title.is_empty() { t.text_faint } else { t.text_strong }).child(SharedString::from(if title.is_empty() { format!("Sin {}", title_prop.name.to_lowercase()) } else { title })))
+            .when_some(page, |d, page| {
+                d.child(ui::tool(t, "db-sheet-page", IconName::FileText, Some("Abrir página".into()), false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.commit_edit(cx);
+                    this.open_address(&format!("folio://open/{page}"), false, cx);
+                })))
+            })
             .when(!locked, |d| {
                 d.child(ui::tool(t, "db-sheet-dup", IconName::Copy, None, false).on_click(cx.listener(move |this, _, _, cx| {
                     let r = dup.clone();
@@ -128,4 +147,8 @@ impl DatabaseView {
         let moving = present(&self.sheet_presence, panel, "db-sheet", t, Edge::Right, px(24.), cx)?;
         Some(div().absolute().top_0().right_0().bottom_0().w(px(SHEET_W)).child(moving).into_any_element())
     }
+}
+
+fn editing_none(edit: &Option<super::view::CellEdit>, row: &str, prop: &str) -> bool {
+    !edit.as_ref().is_some_and(|e| e.row == row && e.prop == prop)
 }

@@ -654,7 +654,21 @@ pub fn prepare(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> {
                 // A Notion database becomes a database block; the row pages stay as its subpages.
                 let mut rows = rows.into_iter();
                 let header = rows.next().unwrap_or_default();
-                let records: Vec<Vec<String>> = rows.collect();
+                // The name of each row links to its page when Notion exported one (the old
+                // database format has no key for it: the link lives in the name's text).
+                let children: HashMap<String, String> =
+                    kids.get(&Some(i)).into_iter().flatten().map(|&k| (ids[k].1.trim().to_lowercase(), ids[k].0.clone())).collect();
+                let records: Vec<Vec<String>> = rows
+                    .map(|mut row| {
+                        if let Some(first) = row.first_mut()
+                            && let Some(id) = children.get(&first.trim().to_lowercase())
+                        {
+                            let span = folio_core::Span { text: first.trim().to_string(), marks: folio_core::Marks::default(), link: Some(format!("folio://open/{id}")) };
+                            *first = crate::inline::to_folio(&[span]);
+                        }
+                        row
+                    })
+                    .collect();
                 let db = folio_core::database::Database::from_records(&header, &records);
                 let block = Block { id: String::new(), kind: "database".into(), text: db.encode(), depth: 0, checked: None, extra: Map::new() };
                 report.approximations.add("Bases de datos de Notion: tipos de propiedad deducidos del CSV, sin las vistas ni los filtros originales; las páginas de cada fila quedan como subpáginas", Some(&p.title));

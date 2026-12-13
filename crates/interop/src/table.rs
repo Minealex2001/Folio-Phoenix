@@ -95,7 +95,22 @@ pub fn database_rows(text: &str) -> Option<Vec<Vec<String>>> {
     let db = folio_core::database::Database::parse(text)?;
     let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
     let (head, rows) = folio_core::database::export_table(&db, folio_core::database::Ctx { now_ms, offset_ms: 0 });
+    // Web addresses and e-mails stay links in the exported table.
+    let types: Vec<folio_core::database::PropType> = db.visible_properties(db.active_view()).iter().map(|p| p.ty).collect();
+    let rows = rows.into_iter().map(|r| r.into_iter().enumerate().map(|(i, c)| link_cell(types.get(i).copied(), c)).collect());
     Some(std::iter::once(head).chain(rows).collect())
+}
+
+fn link_cell(ty: Option<folio_core::database::PropType>, cell: String) -> String {
+    use folio_core::database::PropType;
+    let s = cell.trim();
+    let link = match ty {
+        Some(PropType::Url) if s.starts_with("http://") || s.starts_with("https://") => s.to_string(),
+        Some(PropType::Url) if !s.is_empty() && !s.contains(char::is_whitespace) && s.contains('.') && !s.starts_with('/') && !s.contains('\\') => format!("https://{s}"),
+        Some(PropType::Email) if s.contains('@') && !s.contains(char::is_whitespace) => format!("mailto:{s}"),
+        _ => return cell,
+    };
+    crate::inline::to_folio(&[folio_core::Span { text: s.to_string(), marks: folio_core::Marks::default(), link: Some(link) }])
 }
 
 /// A `database` block drawn as a table block (HTML and PDF), or `None` for any other block.

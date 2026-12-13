@@ -10,7 +10,7 @@ mod records;
 pub mod query;
 pub mod value;
 
-pub use edit::rename_in_formula;
+pub use edit::{BarDrag, rename_in_formula, shift_date};
 pub use model::*;
 pub use query::{BoardColumn, Bar, NO_VALUE, ROLLUP_OPS, board_columns, cell_text, resolve, row_day, timeline_bars, view_rows};
 pub use records::parse_human_date;

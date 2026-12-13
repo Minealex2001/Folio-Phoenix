@@ -42,10 +42,24 @@ impl PageView {
         for uid in uids {
             let Some(ix) = self.doc.index_of(uid) else { continue };
             let text = self.doc.blocks[ix].source.clone();
+            let host = super::DbHost {
+                writer: self.writer.clone(),
+                page_id: self.page_id.clone(),
+                block_id: self.doc.blocks[ix].id.clone(),
+                cache_dir: self.ext.cache_dir.clone(),
+                remote_auto: self.ext.remote_auto,
+            };
             match self.ext.db.views.get(&uid).map(|(e, _)| e.clone()) {
-                Some(e) => e.update(cx, |v, cx| v.set_source(&text, cx)),
+                Some(e) => e.update(cx, |v, cx| {
+                    v.set_host(host, cx);
+                    v.set_source(&text, cx);
+                }),
                 None => {
-                    let e = cx.new(|cx| DatabaseView::new(&text, window, cx));
+                    let e = cx.new(|cx| {
+                        let mut v = DatabaseView::new(&text, window, cx);
+                        v.set_host(host, cx);
+                        v
+                    });
                     let sub = cx.subscribe_in(&e, window, move |this, _, ev: &DbEvent, window, cx| this.on_db_event(uid, ev, window, cx));
                     self.ext.db.views.insert(uid, (e, sub));
                 }
@@ -72,6 +86,7 @@ impl PageView {
                 self.content_changed(cx);
             }
             DbEvent::Fullscreen(on) => self.set_db_fullscreen(uid, *on, window, cx),
+            DbEvent::OpenPage { page_id, new_tab } => self.open_mention(page_id.clone(), *new_tab, cx),
         }
     }
 

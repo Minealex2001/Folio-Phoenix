@@ -644,3 +644,59 @@ fn dart_written_data_reads() {
     assert_eq!(cell_text(&db, &db.rows[0], db.property("p_date").unwrap(), ctx()), "5 ene 2026");
     assert_eq!(db.encode(), serde_json::to_string(&serde_json::from_str::<Value>(text).unwrap()).unwrap());
 }
+
+#[test]
+fn shifting_dates_keeps_the_time() {
+    assert_eq!(shift_date("2026-12-30", 3).as_deref(), Some("2027-01-02"));
+    assert_eq!(shift_date("2026-03-01T09:30:00.000", -1).as_deref(), Some("2026-02-28T09:30:00.000"));
+    assert_eq!(shift_date("mañana", 1), None);
+}
+
+fn timeline_db() -> (Database, String) {
+    let mut db = Database::empty();
+    let end = db.add_property("Fin", PropType::Date);
+    let mut v = View::new("v_tl", "Plan", ViewType::Timeline);
+    v.timeline_start = Some("p_date".into());
+    v.timeline_end = Some(end.clone());
+    db.views.push(v);
+    let r = db.add_row(None);
+    db.set_value(&r, "p_date", Value::String("2026-12-10".into()));
+    db.set_value(&r, &end, Value::String("2026-12-12".into()));
+    (db, r)
+}
+
+#[test]
+fn dragging_a_bar_moves_and_resizes_it() {
+    let (mut db, r) = timeline_db();
+    let end = db.view("v_tl").unwrap().timeline_end.clone().unwrap();
+    let get = |db: &Database, p: &str| db.row(&r).unwrap().values.get(p).and_then(Value::as_str).unwrap_or("").to_string();
+    assert!(db.drag_bar("v_tl", &r, BarDrag::Move, 5));
+    assert_eq!((get(&db, "p_date"), get(&db, &end)), ("2026-12-15".into(), "2026-12-17".into()));
+    // The start never passes the end, nor the end the start.
+    assert!(db.drag_bar("v_tl", &r, BarDrag::Start, 10));
+    assert_eq!(get(&db, "p_date"), "2026-12-17");
+    assert!(db.drag_bar("v_tl", &r, BarDrag::End, 4));
+    assert!(!db.drag_bar("v_tl", &r, BarDrag::End, 0));
+    assert_eq!(get(&db, &end), "2026-12-21");
+    assert!(db.drag_bar("v_tl", &r, BarDrag::End, -30));
+    assert_eq!(get(&db, &end), "2026-12-17");
+    // A row without an end grows one from its start.
+    db.set_value(&r, &end, Value::String(String::new()));
+    assert!(db.drag_bar("v_tl", &r, BarDrag::End, 2));
+    assert_eq!(get(&db, &end), "2026-12-19");
+    // Formulas are not dragged.
+    db.set_type(&end, PropType::Formula);
+    assert_eq!(db.timeline_draggable(db.view("v_tl").unwrap()), (true, false));
+    assert!(!db.drag_bar("v_tl", &r, BarDrag::End, 2));
+}
+
+#[test]
+fn a_title_that_links_to_its_page_reads_as_text() {
+    let mut db = Database::empty();
+    let r = db.add_row(None);
+    db.set_value(&r, "p_title", Value::String("[Plan \\[v2\\]](folio://open/abc%2D1)".into()));
+    let row = db.row(&r).unwrap();
+    assert_eq!(db.row_title(row), "Plan [v2]");
+    assert_eq!(db.row_page(row).as_deref(), Some("abc-1"));
+    assert_eq!(page_of_uri("https://x"), None);
+}

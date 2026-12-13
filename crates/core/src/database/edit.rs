@@ -333,6 +333,8 @@ impl Database {
         match v.ty {
             ViewType::Board if v.group_by.as_deref().and_then(|g| self.property(g)).is_none() => v.group_by = first(PropType::Select),
             ViewType::Calendar if v.calendar_date.as_deref().and_then(|g| self.property(g)).is_none() => v.calendar_date = dates.first().cloned(),
+            // A new gallery shows the pictures of the first files property, when there is one.
+            ViewType::Gallery if v.gallery_image.is_none() => v.gallery_image = first(PropType::Files),
             ViewType::Timeline => {
                 if v.timeline_start.as_deref().and_then(|g| self.property(g)).is_none() {
                     v.timeline_start = dates.first().cloned();
@@ -452,6 +454,87 @@ impl Database {
         {
             v.filter = None;
         }
+    }
+}
+
+/// Which part of a timeline bar is dragged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarDrag {
+    /// The whole bar: start and end move together.
+    Move,
+    /// The left edge: the start date (never after the end).
+    Start,
+    /// The right edge: the end date (never before the start).
+    End,
+}
+
+/// `s` (a `YYYY-MM-DD…` date) moved by `days`, keeping whatever follows the date (a time, a
+/// zone) as it was written. `None` when `s` is not a date.
+pub fn shift_date(s: &str, days: i64) -> Option<String> {
+    let s = s.trim();
+    super::value::parse_date(s)?;
+    let num = |r: std::ops::Range<usize>| s.get(r).and_then(|x| x.parse::<i64>().ok());
+    let day = super::value::days_from_civil(num(0..4)?, num(5..7)?, num(8..10)?) + days;
+    let (y, m, d) = super::value::civil_from_days(day);
+    Some(format!("{y:04}-{m:02}-{d:02}{}", s.get(10..).unwrap_or("")))
+}
+
+impl Database {
+    /// Whether the timeline of `view` lets its bars be dragged: start (and end, when there is
+    /// one) are plain date properties, not formulas.
+    pub fn timeline_draggable(&self, view: &View) -> (bool, bool) {
+        let plain = |id: Option<&str>| id.and_then(|i| self.property(i)).is_some_and(|p| p.ty == PropType::Date);
+        let start = plain(view.timeline_start.as_deref());
+        (start, start && plain(view.timeline_end.as_deref()))
+    }
+
+    /// Drag a row's bar in the timeline of `view` by `days`. A missing end reads as the start
+    /// (a one-day bar). One call is one change (the app writes it as one undo step).
+    pub fn drag_bar(&mut self, view: &str, row: &str, what: BarDrag, days: i64) -> bool {
+        if days == 0 {
+            return false;
+        }
+        let Some(v) = self.view(view).cloned() else { return false };
+        let (can_start, can_end) = self.timeline_draggable(&v);
+        let (Some(sp), Some(r)) = (v.timeline_start.clone(), self.row(row)) else { return false };
+        if !can_start {
+            return false;
+        }
+        let text = |p: &str| r.values.get(p).map(display).unwrap_or_default();
+        let start = text(&sp);
+        let Some(s0) = super::value::parse_date(&start).map(|d| d.day()) else { return false };
+        let ep = v.timeline_end.clone().filter(|_| can_end);
+        let end = ep.as_deref().map(text).filter(|e| super::value::parse_date(e).is_some_and(|d| d.day() >= s0));
+        let e0 = end.as_deref().and_then(super::value::parse_date).map(|d| d.day()).unwrap_or(s0);
+        let mut changed = false;
+        match what {
+            BarDrag::Move => {
+                if let Some(ns) = shift_date(&start, days) {
+                    changed |= self.set_value(row, &sp, Value::String(ns));
+                }
+                if let (Some(ep), Some(e)) = (ep.as_deref(), end.as_deref())
+                    && let Some(ne) = shift_date(e, days)
+                {
+                    changed |= self.set_value(row, ep, Value::String(ne));
+                }
+            }
+            BarDrag::Start => {
+                let d = days.min(e0 - s0);
+                if let Some(ns) = shift_date(&start, d) {
+                    changed |= self.set_value(row, &sp, Value::String(ns));
+                }
+            }
+            BarDrag::End => {
+                let Some(ep) = ep.as_deref() else { return false };
+                let d = days.max(s0 - e0);
+                // A bar without an end grows from its start (the end is written as a plain date).
+                let base = end.clone().unwrap_or_else(|| start.get(..10).unwrap_or(&start).to_string());
+                if let Some(ne) = shift_date(&base, d) {
+                    changed |= self.set_value(row, ep, Value::String(ne));
+                }
+            }
+        }
+        changed
     }
 }
 

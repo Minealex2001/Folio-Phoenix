@@ -24,6 +24,15 @@ impl DatabaseView {
     }
 
     fn on_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.bar.is_some() {
+            if ev.pressed_button != Some(MouseButton::Left) {
+                self.bar = None;
+                cx.notify();
+            } else {
+                self.bar_move(f32::from(ev.position.x), cx);
+            }
+            return;
+        }
         if let Some(r) = self.resize.as_mut() {
             r.width = (r.start_w + f32::from(ev.position.x) - r.start_x).clamp(folio_core::database::MIN_COL_W, folio_core::database::MAX_COL_W);
             cx.notify();
@@ -56,6 +65,10 @@ impl DatabaseView {
     }
 
     pub(super) fn on_up(&mut self, cx: &mut Context<Self>) {
+        if self.bar.is_some() {
+            self.bar_up(cx);
+            return;
+        }
         if let Some(r) = self.resize.take() {
             let (prop, w) = (r.prop, r.width);
             self.change(cx, |db| {
@@ -140,7 +153,7 @@ impl DatabaseView {
     /// Window-wide listeners while something is pressed, dragged or resized, and the ghost.
     pub(super) fn render_drag_layer(&self, t: &Tokens, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        if self.press.is_none() && self.drag.is_none() && self.resize.is_none() {
+        if self.press.is_none() && self.drag.is_none() && self.resize.is_none() && self.bar.is_none() {
             return out;
         }
         let weak = cx.entity().downgrade();

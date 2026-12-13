@@ -864,10 +864,19 @@ impl Database {
         if v.is_empty() { self.properties.iter().collect() } else { v }
     }
 
-    /// The text of a row's title (first property), trimmed.
+    /// The text of a row's title (first property), trimmed, without inline marks: a title that
+    /// links to its page (`[Título](folio://open/<id>)`, from a Notion import) reads "Título".
     pub fn row_title(&self, row: &Row) -> String {
         let p = self.title_property();
-        super::value::display(&super::value::sanitize(p, row.values.get(&p.id))).trim().to_string()
+        let raw = super::value::display(&super::value::sanitize(p, row.values.get(&p.id)));
+        crate::parse_inline(&raw).into_iter().map(|s| s.text).collect::<String>().trim().to_string()
+    }
+
+    /// The page a row's title links to (`folio://open/<id>`), when it does.
+    pub fn row_page(&self, row: &Row) -> Option<String> {
+        let p = self.title_property();
+        let raw = super::value::display(&super::value::sanitize(p, row.values.get(&p.id)));
+        crate::parse_inline(&raw).into_iter().find_map(|s| s.link.as_deref().and_then(page_of_uri))
     }
 
     /// Every cell's text, for search and copying as text (`plainTextFromJson`).
@@ -889,6 +898,30 @@ impl Database {
         }
         out.join(" ")
     }
+}
+
+/// The page id of a `folio://open/<id>` address (percent-decoded), else `None`.
+pub fn page_of_uri(url: &str) -> Option<String> {
+    let u = url.trim();
+    let rest = u.get(..13).filter(|p| p.eq_ignore_ascii_case("folio://open/")).map(|_| &u[13..])?;
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Some(b) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let id = String::from_utf8(out).ok()?;
+    (!id.trim().is_empty()).then_some(id)
 }
 
 /// `p_…`, `r_…`, `v_…` ids like the old app's.

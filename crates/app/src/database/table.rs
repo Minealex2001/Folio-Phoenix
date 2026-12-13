@@ -178,6 +178,10 @@ impl DatabaseView {
                     .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.last_click = ev.position;
+                        // Ctrl+click (Cmd on macOS) opens the cell's link, as in the editor.
+                        if (ev.modifiers.control || ev.modifiers.platform) && this.open_link(&cr, &cp, true, cx) {
+                            return;
+                        }
                         window.focus(&this.focus, cx);
                         if this.edit.as_ref().is_some_and(|e| e.row == cr && e.prop == cp) {
                             return;
@@ -187,10 +191,24 @@ impl DatabaseView {
                         this.selected = Some((cr.clone(), cp.clone()));
                         cx.notify();
                     }));
+                let has_link = editing.is_none() && row.values.get(&p.id).and_then(|v| super::media::cell_link(p, v)).is_some();
                 cell = match editing {
                     Some(ed) => cell.bg(t.surface_raised).child(div().w_full().child(ed)),
                     None => cell.child(div().w_full().min_w_0().child(cells::cell_view(t, db, row, p, self.ctx, false, true))),
                 };
+                if has_link {
+                    // The link opens with this button (or Ctrl+click on the cell).
+                    let cg = SharedString::from(format!("db-cg-{}-{}", row.id, p.id));
+                    let (lr, lp) = (rid.clone(), p.id.clone());
+                    cell = cell.group(cg.clone()).child(
+                        div().absolute().right(px(4.)).top_0().h_full().flex().items_center().invisible().group_hover(cg, |s| s.visible()).child(
+                            cells::open_button(t, SharedString::from(format!("db-co-{}-{}", row.id, p.id)), "Abrir").on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_link(&lr, &lp, false, cx);
+                            })),
+                        ),
+                    );
+                }
                 if is_sel {
                     let geo = self.geo.clone();
                     cell = cell

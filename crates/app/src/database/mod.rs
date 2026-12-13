@@ -13,12 +13,15 @@ mod calendar;
 mod cards;
 mod cells;
 pub mod host;
+mod media;
 mod menus;
 mod sheet;
 mod table;
 mod timeline;
 mod ui;
 pub mod view;
+
+pub use media::DbHost;
 
 use folio_core::database::{Ctx, Database, export_table};
 

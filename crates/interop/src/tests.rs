@@ -359,6 +359,10 @@ fn notion_export_fixture() {
     assert_eq!(db.rows.len(), 3);
     assert_eq!(db.rows[0].values.get(&db.properties[2].id), Some(&json!("2026-12-01")));
     assert_eq!(db.rows[1].values.get(&db.properties[0].id), Some(&json!("Llamar, a Ana")));
+    // The name of a row with its own page links to it; the others stay plain text.
+    let first = db.rows[0].values.get(&db.properties[0].id).and_then(|v| v.as_str()).unwrap_or("");
+    assert!(first.contains("folio://open/<Comprar pan>"), "{first}");
+    assert_eq!(db.row_title(&db.rows[0]), "Comprar pan");
 }
 
 #[test]

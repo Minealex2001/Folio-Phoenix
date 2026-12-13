@@ -53,10 +53,33 @@ pub fn cell_view(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, w
         }
     };
     match p.ty {
-        PropType::Text | PropType::AiGenerated => text(crate::tasks::plain_text(&value::display(&v))),
-        PropType::Url | PropType::Email | PropType::Phone => {
-            div().min_w_0().truncate().text_color(t.accent_text).child(SharedString::from(value::display(&v))).into_any_element()
+        PropType::Text | PropType::AiGenerated => {
+            // Links (web addresses, page mentions) read as links; Ctrl+click opens them.
+            let spans = folio_core::parse_inline(&value::display(&v));
+            if !spans.iter().any(|s| s.link.is_some()) {
+                return text(spans.into_iter().map(|s| s.text).collect());
+            }
+            let mut plain = String::new();
+            let mut hl = Vec::new();
+            for sp in spans {
+                let at = plain.len();
+                plain.push_str(&sp.text);
+                if sp.link.is_some() {
+                    hl.push((at..plain.len(), gpui::HighlightStyle { color: Some(t.accent_text), underline: Some(gpui::UnderlineStyle { thickness: px(1.), color: Some(t.accent_text), wavy: false }), ..Default::default() }));
+                }
+            }
+            let styled = gpui::StyledText::new(SharedString::from(plain)).with_highlights(hl);
+            let d = div().min_w_0().text_color(t.text);
+            if wrap { d.child(styled).into_any_element() } else { d.truncate().child(styled).into_any_element() }
         }
+        PropType::Url | PropType::Email | PropType::Phone => div()
+            .min_w_0()
+            .truncate()
+            .text_color(t.accent_text)
+            .text_decoration_1()
+            .text_decoration_color(folio_ui::mix(t.accent_text, t.surface_sunken, 0.45))
+            .child(SharedString::from(value::display(&v)))
+            .into_any_element(),
         PropType::Number if right => div().w_full().flex().justify_end().child(text(value::display(&v))).into_any_element(),
         PropType::Number => text(value::display(&v)),
         PropType::Date => text(value::pretty_date(&value::display(&v))),
@@ -66,7 +89,7 @@ pub fn cell_view(t: &Tokens, db: &Database, row: &Row, p: &Property, ctx: Ctx, w
             if s.trim().is_empty() { div().into_any_element() } else { chips(t, vec![(s.clone(), option_color(t, p, &s))], false) }
         }
         PropType::MultiSelect => chips(t, value::list_of(&v).into_iter().map(|s| (s.clone(), option_color(t, p, &s))).collect(), wrap),
-        PropType::Files => chips(t, value::list_of(&v).into_iter().map(|s| (file_name(&s), t.text_faint)).collect(), wrap),
+        PropType::Files => chips(t, value::list_of(&v).into_iter().map(|s| (super::media::file_entry(&s).0, t.text_faint)).collect(), wrap),
         PropType::Relation => {
             let items = value::list_of(&v).into_iter().map(|id| (db.row(&id).map(|r| db.row_title(r)).filter(|s| !s.is_empty()).unwrap_or_else(|| "Sin título".into()), t.info)).collect();
             chips(t, items, wrap)
@@ -92,4 +115,23 @@ pub fn check(t: &Tokens, on: bool) -> AnyElement {
         .when(on, |d| d.bg(t.accent))
         .children(on.then(|| Icon::new(IconName::Check).size(t.icon_xs).color(t.on_accent)))
         .into_any_element()
+}
+
+/// A small "open" button for a cell with a link (shown on hover in the table, always in the sheet).
+pub fn open_button(t: &Tokens, id: SharedString, title: &str) -> gpui::Stateful<gpui::Div> {
+    let _ = title;
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(20.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(t.radius_xs)
+        .bg(t.surface_raised)
+        .border_1()
+        .border_color(t.border_subtle)
+        .cursor_pointer()
+        .hover(|s| s.bg(t.surface_hover).border_color(t.border_strong))
+        .child(Icon::new(IconName::ArrowUpRight).size(t.icon_xs).color(t.text_secondary))
 }

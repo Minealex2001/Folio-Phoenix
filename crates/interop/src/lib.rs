@@ -32,6 +32,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub use export::{ExportFormat, ExportOptions, ExportReport, ExportScope, export};
 pub use import::{ImportOptions, ImportReport, Limits, import};
+/// Folio inline text (the block `text` markup) for formatted runs.
+pub use inline::to_folio as inline_to_folio;
 
 /// Shared between the worker and the UI: how far the job is, and the cancel request.
 #[derive(Default)]
