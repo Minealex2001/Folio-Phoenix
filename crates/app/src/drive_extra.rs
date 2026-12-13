@@ -396,7 +396,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("con espacio.txt");
         std::fs::write(&a, "x").unwrap();
-        let uri = format!("file://{}", a.display().to_string().replace(' ', "%20"));
+        // A real file URI: `file:///home/a` on Unix, `file:///C:/Users/a` on Windows.
+        let fwd = a.display().to_string().replace('\\', "/").replace(' ', "%20");
+        let uri = if fwd.starts_with('/') { format!("file://{fwd}") } else { format!("file:///{fwd}") };
         assert_eq!(paths_in_text(&uri), Some(vec![a.clone()]));
         assert_eq!(paths_in_text(&format!("copy\n{uri}\n")), Some(vec![a.clone()]));
         assert_eq!(paths_in_text(&format!("# comentario\r\n{}\r\n", a.display())), Some(vec![a.clone()]));
@@ -452,8 +454,9 @@ mod tests {
         let d = data();
         let fid = d.folders[0].id.clone();
         let plan = save_plan(&d, &[fid, "b".into(), "c".into()]);
-        let shown: Vec<String> = plan.iter().map(|(p, _)| p.display().to_string()).collect();
-        assert_eq!(shown, vec!["Fotos/b.png", "Fotos/b (2).png", "a.pdf", "C.mp3"]);
+        let shown: Vec<PathBuf> = plan.iter().map(|(p, _)| p.clone()).collect();
+        let want: Vec<PathBuf> = ["Fotos/b.png", "Fotos/b (2).png", "a.pdf", "C.mp3"].iter().map(|p| p.split('/').collect()).collect();
+        assert_eq!(shown, want);
         let mut taken = HashSet::new();
         assert_eq!(unique_name(&mut taken, "x.tar.gz"), "x.tar.gz");
         assert_eq!(unique_name(&mut taken, "X.tar.gz"), "X.tar (2).gz");
