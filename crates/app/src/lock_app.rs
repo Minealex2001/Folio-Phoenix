@@ -205,6 +205,10 @@ impl FolioApp {
         self.sec.peek_sub = Some(cx.subscribe(&view, |this, _, ev: &crate::cal_locked::LockedCalEvent, cx| match ev {
             crate::cal_locked::LockedCalEvent::Unlock => {
                 this.close_peek(cx);
+                // «Desbloquear»: the password field takes the keyboard again.
+                if let Some(l) = this.sec.lock.clone() {
+                    l.update(cx, |l, cx| l.refocus(cx));
+                }
                 cx.notify();
             }
         }));

@@ -361,6 +361,12 @@ impl LockView {
         &self.db
     }
 
+    /// Give the keyboard back to the field on screen (after the locked calendar closes).
+    pub fn refocus(&mut self, cx: &mut Context<Self>) {
+        self.focus_request = Some(self.mode);
+        cx.notify();
+    }
+
     /// Offer «Ver calendario (solo ocupado)» (the app holds a snapshot of this notebook).
     pub fn set_peek(&mut self, on: bool) {
         self.peek = on;

@@ -18,7 +18,7 @@
 //! calendar collection, so the export's `write_calendar` is not used as is).
 
 use super::super::ics::{self, Line, escape, fold_line, parse_duration_min, parse_line, stamp, unfold};
-use super::super::model::{ExternalItem, ItemData, ItemKind, Wall, When};
+use super::super::model::{ExternalItem, ItemData, ItemKind, When};
 use super::super::provider::Change;
 use super::super::tz::{builtin_vtimezone, known_builtin, wall_in};
 

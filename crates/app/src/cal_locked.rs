@@ -46,7 +46,8 @@ impl Render for LockedCalendar {
         let t = tokens(cx).clone();
         let covered = {
             let (a, b) = (self.snapshot.from, self.snapshot.to - 1);
-            format!("Solo hay datos del {} al {}.", folio_core::calendar::date::iso(a), folio_core::calendar::date::iso(b))
+            let year = folio_core::calendar::date::civil_from_days(crate::clock::Clock::now().today()).0;
+            format!("Solo hay datos del {} al {}.", crate::clock::short_date(a, year), crate::clock::short_date(b, year))
         };
         let banner = div()
             .flex()
