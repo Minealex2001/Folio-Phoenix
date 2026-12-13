@@ -828,7 +828,7 @@ Plan acordado con el dueño, por fases:
       «Grabando «X»» con «Ver».
     - Ficha del evento: «Crear reunión desde este evento» crea la nota y la abre; si ya existe, «Abrir
       notas de la reunión». La tarjeta de reunión de una nota sin grabar lleva «● Grabar reunión».
-    - Aviso al empezar (o 1, 5, 10 min antes): tarjeta arriba a la derecha (Unirse, Unirse y grabar,
+    - Aviso al empezar (o 1, 5, 10 min antes): tarjeta abajo a la derecha, encima de los avisos (Unirse, Unirse y grabar,
       Descartar, ×) y aviso del sistema a la vez (sin repetirlo si el aviso propio del evento cae en el
       mismo minuto). Una vez por evento y vez; también si el evento se crea con el aviso ya pasado. Se va
       sola al terminar el evento.
@@ -855,15 +855,28 @@ Plan acordado con el dueño, por fases:
       pulsar); el camino de la hoja cuando falta el modelo (el motor simulado siempre está listo); el
       texto emergente del botón desactivado; «Reducir movimiento» en lo nuevo (visto solo en tema claro);
       Windows y macOS en general: solo compila.
-    - Fallos y límites conocidos: las tarjetas de aviso tapan el «+» y el selector de vista de la cabecera
-      del calendario mientras están abiertas; una vez, al crear un evento a 3 minutos, la nota previa no
-      se creó en 30 s y no se pudo reproducir en cinco intentos posteriores; tras reiniciar Folio dentro
-      del minuto de inicio de un evento, su aviso vuelve a salir.
+    - Arreglado después de la revisión (2026-12-13), probado en Linux en la app:
+      - Las tarjetas (y la pregunta de fin) salen abajo a la derecha, encima de los avisos: arriba tapaban
+        el «+» y el selector de vista del calendario. Mockup: arriba a la derecha.
+      - Lo ya avisado se recuerda al reiniciar (`notified.rs`, `notified.json` en la carpeta de datos, solo
+        un SHA-256 de cada clave, dos días): ni el aviso, ni la nota previa, ni «Grabar sin preguntar» se
+        repiten al reabrir Folio, y tampoco los avisos de eventos y tareas de `cal_alarms.rs`, que tenían
+        el mismo fallo. Probado: reiniciar a los 30 s del inicio no repite la tarjeta.
+      - La nota previa que una vez no se creó: la prueba fue anterior al arreglo de la hora ya pasada (un
+        evento creado a 3 min con la nota a 5 min no se preparaba nunca). Además, la nota cuenta como hecha
+        solo al crearse (o al fallar con aviso); antes se daba por hecha aunque no hubiera libreta lista.
+      - Una vez de una serie movida o cambiada con «Solo este» conserva su nota: al leer, si la vez enlazada
+        ya no está en la serie, la nota pasa al evento suelto que la sustituyó (mismo título, mismo
+        calendario o cuenta, el más cercano en ±60 días; `cal_meet::replacement`). Sin escribir nada:
+        vale para eventos propios y de cuentas. La línea de fecha de la nota sigue con la hora antigua.
+        Probado arrastrando una vez a otro día.
+      - La ficha de un evento nuevo dice dónde se guarda según el calendario elegido en ese momento
+        («Evento nuevo · se guarda en Outlook / iCloud / CalDAV»); uno ya guardado de una cuenta,
+        «Calendario · Outlook · fecha».
     - Diferencias con el mockup: selectores segmentados en lugar de desplegables en Ajustes; la tarjeta de
       reunión va bajo la línea de información, no un botón al final de la nota; icono de micrófono en lugar
       del punto rojo en los botones (no hay icono de punto); las respuestas a la pregunta de fin se
-      confirman con un aviso solo en la ventana principal; la nota sigue enlazada si se mueve un evento
-      suelto, pero no si se mueve una vez de una serie.
+      confirman con un aviso solo en la ventana principal; las tarjetas van abajo a la derecha.
   - **Búsqueda e Inicio (hecho y probado en Linux):**
     - Inicio: tarjeta «Próximos eventos» (`cal_home.rs`, datos con el resto de Inicio en `overview.rs`):
       hoy y mañana; si no hay nada, los primeros 3 días con algo en los próximos 14. Eventos de los

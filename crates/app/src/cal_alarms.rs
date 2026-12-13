@@ -235,7 +235,7 @@ pub fn read(db: &Path, from: i64, to: i64) -> Result<Read> {
 /// Notify what is due, once each.
 fn fire(a: &mut Alarms, due: Vec<Due>) {
     for d in due {
-        if a.fired.insert(d.key.clone()) {
+        if a.fired.insert(d.key.clone()) && crate::notified::first(&format!("alarm:{}", d.key), Clock::now().now_ms) {
             crate::tray::notify(&d.title, &d.body);
         }
     }

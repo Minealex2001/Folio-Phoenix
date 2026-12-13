@@ -162,6 +162,7 @@ impl CalendarScreen {
         let repeat_note = (id.is_some() && account.as_ref().is_some_and(|s| s.provider == "microsoft"))
             .then_some("Cada repetición se cambia por separado. La serie, en Outlook.");
         let one_alarm = self.data.as_ref().map(|d| d.sources.iter().filter(|s| s.provider == "microsoft").map(|s| s.id.clone()).collect()).unwrap_or_default();
+        let services = self.data.as_ref().map(|d| d.sources.iter().filter(|s| crate::cal_accounts::writable(s)).map(|s| (s.id.clone(), service_of(&s.provider).to_string())).collect()).unwrap_or_default();
         self.edit.account = if id.is_some() { account.map(|s| s.id) } else { None };
         // «Crear reunión desde este evento» (phase 3): offered for every saved event (a new one says it
         // needs saving first); «Abrir notas de la reunión» once it has them.
@@ -170,7 +171,7 @@ impl CalendarScreen {
         }
         let has_meeting = self.edit.meet_ev.as_ref().is_some_and(|e| crate::cal_meet::links(cx).notes.find(e).is_some());
         let offer_meeting = id.is_none() || self.edit.meet_ev.is_some();
-        let input = SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting, offer_meeting, week_start: self.week_start, repeat_note, one_alarm };
+        let input = SheetInput { id, calendar_id, data, occurrence, calendars, has_meeting, offer_meeting, week_start: self.week_start, repeat_note, one_alarm, services };
         let sheet = cx.new(|cx| EventSheet::new(input, window, cx));
         self.edit.subs = vec![cx.subscribe_in(&sheet, window, |this, _, ev: &SheetEvent, window, cx| this.on_sheet(ev, window, cx))];
         self.edit.sheet = Some(sheet);
@@ -504,5 +505,15 @@ mod tests {
         let a = ItemData::new("Viaje", When::Date(100), Some(When::Date(102)));
         let d = occurrence_data(&a, Wall::new(107, 0), Wall::new(109, 0));
         assert_eq!((d.start, d.end), (When::Date(107), Some(When::Date(109))));
+    }
+}
+
+/// The service an account calendar is on, as the event sheet says it.
+fn service_of(provider: &str) -> &'static str {
+    match provider {
+        "microsoft" => "Outlook",
+        "icloud" => "iCloud",
+        "google" => "Google Calendar",
+        _ => "CalDAV",
     }
 }

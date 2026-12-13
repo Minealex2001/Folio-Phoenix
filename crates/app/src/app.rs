@@ -365,6 +365,7 @@ impl FolioApp {
         let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
         let screens = Screens::new(cx, settings.week_start);
         crate::meeting_prefs::init(settings_dir.clone(), cx);
+        crate::notified::init(settings_dir.as_deref(), crate::clock::Clock::now().now_ms);
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());
         let mut this = Self {

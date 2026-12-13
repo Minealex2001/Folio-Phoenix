@@ -343,8 +343,9 @@ Sin verificar o verde:
       tarjeta, «Crear reunión desde este evento» en la ficha, aviso al empezar, nota preparada antes,
       pregunta al pasar la hora de fin (nunca se detiene sola), «Grabar sin preguntar» por calendario
       (apagado) en Ajustes › Reuniones › «Desde el calendario». Falta 11.4 (no hay detección de llamadas).
-      Fallos conocidos: las tarjetas de aviso tapan el «+» y el selector de vista; tras reiniciar en el
-      minuto de inicio el aviso se repite; una vez la nota previa no se creó (sin reproducir).
+      Las tarjetas van abajo a la derecha, encima de los avisos. Lo ya avisado (aquí y en `cal_alarms.rs`)
+      se recuerda al reiniciar (`notified.rs`, solo hashes). Una vez movida con «Solo este» conserva su
+      nota (`cal_meet::replacement`, sin escribir nada).
 - **Grafo:** estados de error, vacío y bloqueo.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes

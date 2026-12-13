@@ -39,6 +39,7 @@ mod about_view;
 mod strength;
 mod clock;
 mod home;
+mod notified;
 mod overview;
 mod screens;
 mod tasks;

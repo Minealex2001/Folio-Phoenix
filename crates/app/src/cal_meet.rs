@@ -214,7 +214,11 @@ impl NoteIndex {
     }
 
     pub fn insert(&mut self, ev: &EventRef, r: NoteRef) {
-        let v = self.map.entry(ev.series_key()).or_default();
+        self.insert_at(ev.series_key(), r);
+    }
+
+    fn insert_at(&mut self, key: String, r: NoteRef) {
+        let v = self.map.entry(key).or_default();
         v.retain(|x| x.block_id != r.block_id);
         v.push(r);
     }
@@ -256,6 +260,56 @@ impl Global for Links {}
 /// The links as they are now (empty when the app has not set them).
 pub fn links(cx: &App) -> Links {
     cx.try_global::<Links>().cloned().unwrap_or_default()
+}
+
+/// How far from its old time a moved occurrence is looked for.
+const MOVED_DAYS: i64 = 60;
+
+/// A time taken out of a series with «Solo este» (moved or changed) becomes an event of its own, with a
+/// new id: the note made for that time follows it. Among `candidates` (calendar, id, data: events that
+/// do not repeat, of the same calendar or account), the one with the series' title closest to the old
+/// time `was`; only if that time really was taken out of the series (`master`). Its calendar, id and start.
+pub fn replacement<'a>(master: &ItemData, was: Wall, candidates: impl IntoIterator<Item = (&'a str, &'a str, &'a ItemData)>, offset_at: &dyn Fn(i64) -> i64) -> Option<(String, String, Wall)> {
+    master.rrule.as_ref()?;
+    if !master.exdates.iter().any(|w| w.to_wall(offset_at) == was) {
+        return None;
+    }
+    let title = master.title.trim();
+    candidates
+        .into_iter()
+        .filter(|(_, _, d)| d.rrule.is_none() && d.title.trim() == title)
+        .map(|(cal, id, d)| (cal.to_string(), id.to_string(), d.start.to_wall(offset_at)))
+        .filter(|(_, _, start)| (start.day - was.day).abs() <= MOVED_DAYS)
+        .min_by_key(|(_, _, start)| (start.to_ms() - was.to_ms()).abs())
+}
+
+/// The notebook's meetings by event, with the notes of times taken out of their series given to the
+/// event that replaced each ([`replacement`]). Blocking.
+fn note_index(store: &folio_store::Store) -> Result<NoteIndex> {
+    let rows = store.meeting_blocks()?;
+    let metas: Vec<(String, Meeting)> = rows.iter().filter_map(|r| Meeting::from_block(&r.block).map(|m| (r.page_id.clone(), m))).collect();
+    let mut ix = NoteIndex::from_meetings(metas.iter().map(|(p, m)| (p.as_str(), m)));
+    let off = &crate::cal_data::offset_at;
+    for (page_id, m) in &metas {
+        let Some(e) = &m.external else { continue };
+        let Some(was) = e.start_ms.map(Wall::from_ms) else { continue };
+        let (from, to) = (was.day - MOVED_DAYS, was.day + MOVED_DAYS + 1);
+        let found = if e.provider == PROVIDER_OWN {
+            let Some(master) = store.cal_get_event(&e.id)? else { continue };
+            let events = store.cal_events_between(from, to)?;
+            replacement(&master.data, was, events.iter().map(|x| (x.calendar_id.as_str(), x.id.as_str(), &x.data)), off)
+        } else {
+            let Some(cal) = e.calendar.as_deref() else { continue };
+            let items: Vec<(String, folio_core::calendar::ExternalItem)> = store.cal_source_items_between(from, to)?.into_iter().filter(|(sid, _)| sid == cal).collect();
+            let Some(master) = items.iter().find(|(_, it)| it.external_id == e.id).map(|(_, it)| it.data.clone()) else { continue };
+            replacement(&master, was, items.iter().filter(|(_, it)| it.kind == ItemKind::Event).map(|(sid, it)| (sid.as_str(), it.external_id.as_str(), &it.data)), off)
+        };
+        if let Some((cal, id, start)) = found {
+            let r = NoteRef { page_id: page_id.clone(), block_id: m.block_id.clone(), start_ms: Some(start.to_ms()), recorded: is_recorded(m) };
+            ix.insert_at(series_key(&e.provider, Some(&cal), &id), r);
+        }
+    }
+    Ok(ix)
 }
 
 // ------------------------------------------------------------------------------ what falls due
@@ -498,9 +552,7 @@ fn read(db: &Path, today: i64, offset_at: &dyn Fn(i64) -> i64) -> Result<Look> {
             upcoming.push(Upcoming { start_utc: crate::cal_alarms::utc_of(o.start, offset_at), end_utc: crate::cal_alarms::utc_of(o.end, offset_at), alarms: data.alarms.clone(), ev });
         }
     }
-    let rows = store.meeting_blocks()?;
-    let metas: Vec<(String, Meeting)> = rows.iter().filter_map(|r| Meeting::from_block(&r.block).map(|m| (r.page_id.clone(), m))).collect();
-    let notes = NoteIndex::from_meetings(metas.iter().map(|(p, m)| (p.as_str(), m)));
+    let notes = note_index(&store)?;
     Ok(Look { upcoming, notes, calendars })
 }
 
@@ -592,7 +644,13 @@ impl FolioApp {
                 Act::Prepare => "p",
                 Act::Record => "a",
             };
-            if !self.calmeet.done.insert(format!("{tag}:{key}")) {
+            // once per occurrence, also across a restart of Folio (`notified.rs`); the note counts as done
+            // only once it was made (or failed with a toast), so a look without a writer tries again
+            if act == Act::Prepare {
+                if self.calmeet.done.contains(&format!("p:{key}")) || crate::notified::seen(&format!("meet-p:{key}"), now) {
+                    continue;
+                }
+            } else if !self.calmeet.done.insert(format!("{tag}:{key}")) || !crate::notified::first(&format!("meet-{tag}:{key}"), now) {
                 continue;
             }
             match act {
@@ -653,6 +711,7 @@ impl FolioApp {
         } else {
             let lead = 0;
             self.calmeet.done.insert(format!("n:{key}"));
+            crate::notified::first(&format!("meet-n:{key}"), Clock::now().now_ms);
             self.cal_meet_notice(u, lead, cx);
             if let Some(n) = self.calmeet.notices.last_mut() {
                 n.recording = started;
@@ -829,10 +888,7 @@ impl FolioApp {
             let made = cx
                 .background_spawn(async move {
                     // looked at again on disk: a note made since the last look (another window, a sync) wins
-                    let existing = crate::opener::open_reader(&db).and_then(|s| s.meeting_blocks()).ok().and_then(|rows| {
-                        let metas: Vec<(String, Meeting)> = rows.iter().filter_map(|r| Meeting::from_block(&r.block).map(|m| (r.page_id.clone(), m))).collect();
-                        NoteIndex::from_meetings(metas.iter().map(|(p, m)| (p.as_str(), m))).find(&ev2).cloned()
-                    });
+                    let existing = crate::opener::open_reader(&db).and_then(|s| note_index(&s)).ok().and_then(|ix| ix.find(&ev2).cloned());
                     match existing {
                         Some(n) => Ok((n, false)),
                         None => crate::meetings_glue::make_meeting_page(&writer, &db, &ev2.title_text(), None, Some(&ev2))
@@ -842,6 +898,9 @@ impl FolioApp {
                 .await;
             this.update(cx, |this, cx| {
                 this.calmeet.preparing.remove(&ev.key());
+                // prepared (or failed, said once): not again for this occurrence, also after a restart
+                this.calmeet.done.insert(format!("p:{}", ev.key()));
+                crate::notified::first(&format!("meet-p:{}", ev.key()), Clock::now().now_ms);
                 match made {
                     Ok((n, fresh)) => {
                         this.calmeet.shown.notes.insert(&ev, n.clone());
@@ -974,7 +1033,7 @@ impl FolioApp {
     /// under the tab strip.
     pub(crate) fn cal_meet_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = tokens(cx).clone();
-        let mut col = div().absolute().top(px(46.)).right(t.space_4).w(px(380.)).flex().flex_col().gap(t.space_2);
+        let mut col = div().w(px(380.)).flex().flex_col().gap(t.space_2);
         let mut any = false;
         if self.calmeet.ask_presence.mounted() {
             let ask = self.cal_meet_ask().or_else(|| self.calmeet.last_ask.clone());
@@ -982,7 +1041,7 @@ impl FolioApp {
                 let card = ask_card(&t, "end", &ask, cx.listener(|this, _, _, cx| this.cal_meet_answer(Answer::Stop, cx)), cx.listener(|this, _, _, cx| this.cal_meet_answer(Answer::Snooze, cx)), cx.listener(|this, _, _, cx| this.cal_meet_answer(Answer::Keep, cx)))
                     .id("cal-end-ask")
                     .occlude();
-                if let Some(el) = present(&self.calmeet.ask_presence, card, "cal-end-ask-p", &t, Edge::Top, px(8.), cx) {
+                if let Some(el) = present(&self.calmeet.ask_presence, card, "cal-end-ask-p", &t, Edge::Bottom, px(8.), cx) {
                     col = col.child(el);
                     any = true;
                 }
@@ -991,7 +1050,7 @@ impl FolioApp {
         let busy = self.meet.busy();
         for n in &self.calmeet.notices {
             let card = self.notice_card(&t, n, busy, cx);
-            if let Some(el) = present(&n.presence, card, SharedString::from(format!("cal-notice-{}", n.id)), &t, Edge::Top, px(8.), cx) {
+            if let Some(el) = present(&n.presence, card, SharedString::from(format!("cal-notice-{}", n.id)), &t, Edge::Bottom, px(8.), cx) {
                 col = col.child(el);
                 any = true;
             }
@@ -1251,6 +1310,40 @@ mod tests {
         let rec = mk(e.external(), true, "b2");
         let ix = NoteIndex::from_meetings([("p1", &prepared), ("p2", &rec)]);
         assert_eq!(ix.find(&e).map(|n| n.page_id.as_str()), Some("p2"));
+    }
+
+    #[test]
+    fn a_time_moved_out_of_its_series_keeps_its_note() {
+        use folio_core::calendar::series::{Scope, edit_occurrence};
+        use folio_core::calendar::When;
+        let off: &dyn Fn(i64) -> i64 = &|_| 0;
+        let day = 20_000;
+        let mut master = ItemData::new("Diaria", When::Floating(Wall::new(day, 540)), Some(When::Floating(Wall::new(day, 570))));
+        master.rrule = Some("FREQ=DAILY;COUNT=10".into());
+        let was = Wall::new(day + 2, 540);
+        // «Solo este»: the third time moves to 11:00 the next day
+        let mut moved = master.clone();
+        moved.rrule = None;
+        moved.start = When::Floating(Wall::new(day + 3, 660));
+        moved.end = Some(When::Floating(Wall::new(day + 3, 690)));
+        let edit = edit_occurrence(&master, was, &moved, Scope::One, off);
+        let (series, alone) = (edit.master.unwrap(), edit.extra.unwrap());
+        let other = ItemData::new("Otra cosa", When::Floating(Wall::new(day + 2, 540)), None);
+        let far = ItemData { start: When::Floating(Wall::new(day + 200, 540)), ..alone.clone() };
+        let cands = [("cal", "x1", &other), ("cal", "new", &alone), ("cal", "far", &far), ("cal", "series", &series)];
+        assert_eq!(replacement(&series, was, cands, off), Some(("cal".into(), "new".into(), Wall::new(day + 3, 660))));
+        // a time still in the series has nothing to follow
+        assert_eq!(replacement(&series, Wall::new(day + 4, 540), cands, off), None);
+        // the note made for the old time is found from the moved event
+        let ext = External { provider: PROVIDER_OWN.into(), id: "series".into(), calendar: Some("cal".into()), start_ms: Some(was.to_ms()) };
+        let m = Meeting::from_block(&crate::meeting::new_block("b1".into(), "T", Some(&ext))).unwrap();
+        let mut ix = NoteIndex::from_meetings([("p1", &m)]);
+        let (cal, id, start) = replacement(&series, was, cands, off).unwrap();
+        ix.insert_at(series_key(PROVIDER_OWN, Some(&cal), &id), NoteRef { page_id: "p1".into(), block_id: "b1".into(), start_ms: Some(start.to_ms()), recorded: false });
+        let mut e = ev("cal", "new", start, true);
+        e.provider = PROVIDER_OWN.into();
+        e.recurring = false;
+        assert_eq!(ix.find(&e).map(|n| n.page_id.as_str()), Some("p1"));
     }
 
     #[test]

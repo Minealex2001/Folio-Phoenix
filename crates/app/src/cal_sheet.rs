@@ -63,6 +63,8 @@ pub struct SheetInput {
     pub repeat_note: Option<&'static str>,
     /// Calendars that keep a single reminder per event (Outlook): one chip, no «Añadir otro aviso».
     pub one_alarm: Vec<String>,
+    /// The account calendars (id) and the service each is on («Outlook», «iCloud»…), for the subtitle.
+    pub services: Vec<(String, String)>,
 }
 
 /// What the sheet asks of the calendar screen.
@@ -1617,15 +1619,23 @@ impl EventSheet {
     }
 
     fn subtitle(&self) -> String {
+        // the calendar chosen now: an account's says where the event goes
+        let service = self.input.services.iter().find(|(id, _)| *id == self.calendar_id).map(|(_, s)| s.clone());
         if self.is_new() {
-            return "Evento propio de la libreta".to_string();
+            return match service {
+                Some(svc) => format!("Evento nuevo · se guarda en {svc}"),
+                None => "Evento propio de la libreta".to_string(),
+            };
         }
         if let Some(occ) = self.input.occurrence {
             let rep = Rep::of(self.input.data.rrule.as_deref(), self.initial_span.start_day);
             return format!("{} · aparición del {}", rep.label(self.initial_span.start_day), day_short(occ.day));
         }
-        let cal = self.input.calendars.iter().find(|c| c.id == self.input.calendar_id).map(|c| c.name.clone()).unwrap_or_else(|| "Evento".to_string());
-        format!("{cal} · {}", day_title(self.initial_span.start_day))
+        let cal = self.input.calendars.iter().find(|c| c.id == self.calendar_id).map(|c| c.name.clone()).unwrap_or_else(|| "Evento".to_string());
+        match service {
+            Some(svc) => format!("{cal} · {svc} · {}", day_title(self.initial_span.start_day)),
+            None => format!("{cal} · {}", day_title(self.initial_span.start_day)),
+        }
     }
 
     // ------------------------------------------------------------ popover contents
