@@ -92,6 +92,9 @@ pub struct Settings {
     /// «Informes de fallo»: after a crash, prepare the report and offer it on the next start (default: off;
     /// reports are written locally either way, and nothing is ever sent by Folio).
     pub crash_reports: bool,
+    /// Drive block: delete the original files from the disk once they are in the notebook (old app:
+    /// `driveDeleteOriginalsOnUpload`, off by default).
+    pub drive_delete_originals: bool,
 }
 
 /// Where the first use of this installation got to (see `first_run.rs`). Never holds a password.
@@ -150,6 +153,7 @@ impl Default for Settings {
             tray_notice_shown: false,
             first_run: None,
             crash_reports: false,
+            drive_delete_originals: false,
         }
     }
 }
@@ -174,6 +178,7 @@ impl Settings {
             "trayNoticeShown": self.tray_notice_shown,
             "onboarding": self.first_run.as_ref().map(FirstRunMark::to_json),
             "crashReports": self.crash_reports,
+            "driveDeleteOriginalsOnUpload": self.drive_delete_originals,
         })
     }
 
@@ -199,7 +204,7 @@ impl Settings {
         if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
             s.lock_on_minimize = b;
         }
-        for (key, field) in [("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports)] {
+        for (key, field) in [("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports), ("driveDeleteOriginalsOnUpload", &mut s.drive_delete_originals)] {
             if let Some(b) = v.get(key).and_then(Value::as_bool) {
                 *field = b;
             }

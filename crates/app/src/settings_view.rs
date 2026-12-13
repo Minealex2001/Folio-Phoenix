@@ -345,17 +345,22 @@ impl SettingsView {
         div().flex().flex_col().gap(t.space_6).child(bg).child(self.crash_section(t, cx)).child(welcome).into_any_element()
     }
 
-    fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn editor_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let on = self.nb.panel_open;
         let sw = Switch::new("set-panel", on).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
             this.nb.panel_open = v;
             cx.emit(SettingsEvent::PanelOpen(v));
             cx.notify();
         }));
-        SettingsSection::new("Editor")
-            .child(SettingsGroup::new().row(
+        let drive = crate::drive_dialogs::delete_originals_section(self.settings.drive_delete_originals, Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.drive_delete_originals = v, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_6)
+            .child(SettingsSection::new("Editor").child(SettingsGroup::new().row(
                 SettingsRow::new("Panel lateral").description("Enlaces, esquema e historial de la página, a la derecha del texto.").control(sw),
-            ))
+            )))
+            .child(drive)
             .into_any_element()
     }
 
@@ -502,7 +507,7 @@ impl SettingsView {
         match self.cat {
             Cat::General => self.general_pane(t, cx),
             Cat::Appearance => self.appearance_pane(t, cx),
-            Cat::Editor => self.editor_pane(cx),
+            Cat::Editor => self.editor_pane(t, cx),
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),

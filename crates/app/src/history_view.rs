@@ -1146,7 +1146,10 @@ fn preview_row(d: &PreviewData, diff: Option<DiffBase>, ix: usize, selected: boo
     };
     let mut content = div().flex_1().min_w_0().child(read_only_block(block, theme, matches!(mark, RowMark::Removed)));
     if let RowMark::Changed { before, fields } = mark {
-        let line = if fields.contains(&"text") {
+        let drive = (fields.contains(&"text") && matches!(&block.kind, Kind::Other(n) if &**n == "drive")).then(|| crate::drive_extra::history_change(before, &block.source)).flatten();
+        let line = if let Some(drive) = drive {
+            drive
+        } else if fields.contains(&"text") {
             let readable = match &block.kind {
                 Kind::Other(k) => crate::canvas_preview::before_line(k, before),
                 _ => None,
