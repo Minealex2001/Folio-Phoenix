@@ -345,6 +345,10 @@ impl Summary {
 pub struct External {
     pub provider: String,
     pub id: String,
+    /// The calendar (or calendar source) the event is in, when it came from Folio's calendar.
+    pub calendar: Option<String>,
+    /// Local start of the occurrence (`Wall::to_ms`): a series has one meeting per occurrence.
+    pub start_ms: Option<i64>,
 }
 
 // ------------------------------------------------------------------ the meeting
@@ -443,7 +447,12 @@ impl Meeting {
             prep_notes: s_of(x, "meetingNotePrepNotes").map(str::to_string),
             summary,
             external: x.get("meetingNoteExternal").and_then(Value::as_object).and_then(|m| {
-                Some(External { provider: s_of(m, "provider")?.to_string(), id: s_of(m, "id")?.to_string() })
+                Some(External {
+                    provider: s_of(m, "provider")?.to_string(),
+                    id: s_of(m, "id")?.to_string(),
+                    calendar: s_of(m, "calendar").map(str::to_string),
+                    start_ms: opt_ms(m, "startMs"),
+                })
             }),
             started_at_ms: opt_ms(x, "meetingNoteStartedAtMs"),
             duration_ms: opt_ms(x, "meetingNoteDurationMs"),
@@ -604,7 +613,14 @@ pub fn new_block(id: String, title: &str, external: Option<&External>) -> Block 
     let mut extra = Map::new();
     extra.insert("meetingNoteTitle".into(), title.into());
     if let Some(e) = external {
-        extra.insert("meetingNoteExternal".into(), json!({"provider": e.provider, "id": e.id}));
+        let mut v = json!({"provider": e.provider, "id": e.id});
+        if let Some(c) = &e.calendar {
+            v["calendar"] = c.as_str().into();
+        }
+        if let Some(s) = e.start_ms {
+            v["startMs"] = s.into();
+        }
+        extra.insert("meetingNoteExternal".into(), v);
     }
     Block { id, kind: "meeting_note".into(), text: String::new(), depth: 0, checked: None, extra }
 }
@@ -858,10 +874,12 @@ mod tests {
 
     #[test]
     fn external_event_and_new_block() {
-        let e = External { provider: "outlook".into(), id: "AAMk=".into() };
+        let e = External { provider: "outlook".into(), id: "AAMk=".into(), calendar: None, start_ms: None };
         let b = new_block("p_new".into(), "Planificación", Some(&e));
         let m = Meeting::from_block(&b).unwrap();
         assert_eq!(m.external, Some(e));
+        let e2 = External { provider: "folio".into(), id: "ev_1".into(), calendar: Some("cal_a".into()), start_ms: Some(1_765_000_000_000) };
+        assert_eq!(Meeting::from_block(&new_block("p2".into(), "T", Some(&e2))).unwrap().external, Some(e2));
         assert!(m.segments.is_empty() && m.audio.is_none());
         assert_eq!(Meeting::from_block(&new_block("x".into(), "T", None)).unwrap().external, None);
     }

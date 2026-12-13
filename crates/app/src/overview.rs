@@ -60,6 +60,10 @@ pub struct HomeData {
     pub day_pages: Vec<RecentPage>,
     /// Days of the shown month (1-31) with edits.
     pub edit_days: Vec<u32>,
+    /// Days of the shown month (1-31) with calendar events.
+    pub event_days: Vec<u32>,
+    /// «Próximos eventos»: today and tomorrow (or the next days with something).
+    pub agenda: Vec<crate::cal_home::AgendaRow>,
     pub activity: Vec<Activity>,
     pub today_tasks: Vec<TaskItem>,
     /// True when `today_tasks` are overdue or due in the next 14 days; false when none has
@@ -106,6 +110,11 @@ pub fn load_with(s: &Store, req: &Request) -> Result<Overview> {
         d.edited_today = s.count_pages_edited_between(a, b)?;
         d.pages = s.count_live_pages()?;
         d.meetings = s.count_meetings()?;
+        // A calendar that cannot be read must not take the rest of Home down: the card just stays empty.
+        if let Ok(c) = crate::cal_home::load(s, &req.clock, h.year, h.month) {
+            d.agenda = c.agenda;
+            d.event_days = c.event_days;
+        }
         d.activity = s.recent_activity(ACTIVITY_LINES)?;
         d.today_tasks = due_window(s.tasks(TaskFilter::Open, &today, None)?, &today, TODAY_TASKS);
         d.today_is_dated = !d.today_tasks.is_empty();
@@ -201,5 +210,30 @@ mod tests {
         assert!(!home.today_is_dated || today == "2026-12-10");
         assert!(!home.today_tasks.is_empty());
         assert!(!home.activity.is_empty());
+    }
+
+    #[test]
+    fn home_carries_the_agenda_and_the_event_days() {
+        use folio_core::calendar::{Calendar, ItemData, OwnEvent, Wall, When};
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("n.db");
+        let mut s = Store::create(&db, StoreOptions { synchronous: Synchronous::Off, ..Default::default() }).unwrap();
+        let clock = Clock::now();
+        let today = clock.today();
+        s.cal_put_calendar(&Calendar { id: "cal".into(), name: "Personal".into(), color: "info".into(), visible: true, sort: 0 }).unwrap();
+        // A late event today (so it is still ahead whatever time the test runs) and another in 40 days.
+        let data = ItemData::new("Cena", When::Floating(Wall::new(today, 23 * 60 + 30)), Some(When::Floating(Wall::new(today, 23 * 60 + 59))));
+        s.cal_put_event(&OwnEvent { id: "e1".into(), calendar_id: "cal".into(), data }).unwrap();
+        let far = ItemData::new("Lejano", When::Date(today + 40), Some(When::Date(today + 41)));
+        s.cal_put_event(&OwnEvent { id: "e2".into(), calendar_id: "cal".into(), data: far }).unwrap();
+        drop(s);
+        let (y, m, _) = folio_store::queries::civil_from_days(today);
+        let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: None }), tasks: false };
+        let home = load(&db, &req).unwrap().home.unwrap();
+        assert_eq!(home.agenda.len(), 1);
+        assert_eq!(home.agenda[0].title, "Cena");
+        assert_eq!(home.agenda[0].start_min, Some(23 * 60 + 30));
+        let dom = (today - days_from_civil(y, m as i64, 1)) as u32 + 1;
+        assert!(home.event_days.contains(&dom));
     }
 }

@@ -97,6 +97,8 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         div().text_color(t.text_muted).text_size(t.text_sm).child("Se graban en este equipo y se transcriben en este equipo. Aquí eliges cómo se guarda y cómo se manejan desde cualquier aplicación."),
     );
 
+    col = col.child(from_calendar(t, &p, cx));
+
     // Model
     let mut models = SettingsGroup::new().row(
         SettingsRow::new("Elegir el modelo automáticamente")
@@ -279,6 +281,140 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     );
     col = col.child(div().flex().items_center().gap(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint)).child("Procesamiento 100 % local en tu equipo. Nada de esto sale de aquí."));
     col.into_any_element()
+}
+
+/// «Desde el calendario»: what Folio does when an event with a meeting link comes (`cal_meet.rs`).
+fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut Context<SettingsView>) -> AnyElement {
+    use crate::meeting_prefs::{PREP_MINS, WARN_MINS};
+    let warn_label = |m: u32| if m == 0 { "Al empezar".to_string() } else { format!("{m} min antes") };
+    let warn_ix = WARN_MINS.iter().position(|m| *m == p.cal_warn_min).unwrap_or(0);
+    let prep_ix = PREP_MINS.iter().position(|m| *m == p.cal_prep_min).unwrap_or(0);
+    let mut warn = SettingsRow::new("Avisar al empezar")
+        .description("Una tarjeta en Folio y un aviso del sistema cuando llega la hora del evento. Desde ahí puedes unirte o unirte y grabar.")
+        .control(Switch::new("mc-warn", p.cal_warn).on_change(edit(cx, |p, v: bool| p.cal_warn = v)));
+    if p.cal_warn {
+        warn = warn.below(
+            Segmented::new("mc-warn-min", WARN_MINS.iter().map(|m| (SharedString::from(warn_label(*m)), None)).collect(), warn_ix).on_select({
+                let f = edit(cx, |p, ix: usize| p.cal_warn_min = WARN_MINS[ix]);
+                move |ix, w, app| f(ix, w, app)
+            }),
+        );
+    }
+    let mut prep = SettingsRow::new("Preparar las notas")
+        .description("Crea la nota de la reunión con el título, la hora, el enlace y el orden del día antes de que empiece.")
+        .control(Switch::new("mc-prep", p.cal_prep).on_change(edit(cx, |p, v: bool| p.cal_prep = v)));
+    if p.cal_prep {
+        prep = prep.below(
+            Segmented::new("mc-prep-min", PREP_MINS.iter().map(|m| (SharedString::from(format!("{m} min antes")), None)).collect(), prep_ix).on_select({
+                let f = edit(cx, |p, ix: usize| p.cal_prep_min = PREP_MINS[ix]);
+                move |ix, w, app| f(ix, w, app)
+            }),
+        );
+    }
+    let end = SettingsRow::new("Al terminar el evento")
+        .description(if p.cal_end_ask {
+            "Preguntar si detener. Si sigues grabando cuando pasa la hora de fin, Folio te lo pregunta. Nunca detiene la grabación por su cuenta."
+        } else {
+            "No preguntar. La grabación sigue hasta que la detengas tú."
+        })
+        .control(Switch::new("mc-end", p.cal_end_ask).on_change(edit(cx, |p, v: bool| p.cal_end_ask = v)));
+    let notes = SettingsRow::new("Abrir las notas en una pestaña")
+        .description("Dónde se abren las notas de la reunión al abrirlas desde el calendario o desde sus avisos.")
+        .control(
+            Segmented::new("mc-notes-tab", vec![(SharedString::from("Nueva"), None), (SharedString::from("La actual"), None)], if p.cal_notes_new_tab { 0 } else { 1 }).on_select({
+                let f = edit(cx, |p, ix: usize| p.cal_notes_new_tab = ix == 0);
+                move |ix, w, app| f(ix, w, app)
+            }),
+        );
+
+    // «Grabar sin preguntar»: the calendars it applies to, a summary and the duty to tell the others
+    let links = crate::cal_meet::links(cx);
+    let marked: Vec<&crate::cal_meet::CalChoice> = links.calendars.iter().filter(|c| p.cal_auto_calendars.contains(&c.id)).collect();
+    let chips = div().flex().flex_wrap().gap(t.space_2).children(links.calendars.iter().map(|c| {
+        let on = p.cal_auto_calendars.contains(&c.id);
+        let id = c.id.clone();
+        let dot = crate::calendar_view::cal_color(t, &c.color);
+        div()
+            .id(SharedString::from(format!("mc-cal-{}", c.id)))
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .h(t.control_sm)
+            .px(t.space_2_5)
+            .rounded(t.radius_full)
+            .border_1()
+            .border_color(if on { t.accent_border } else { t.border })
+            .bg(if on { t.accent_soft } else { t.surface })
+            .text_size(t.text_sm)
+            .text_color(if on { t.text_strong } else { t.text_muted })
+            .when(!p.cal_auto, |d| d.opacity(0.5))
+            .when(p.cal_auto, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
+            .child(div().size(px(8.)).rounded(t.radius_full).bg(dot))
+            .when(on, |d| d.child(Icon::new(IconName::Check).size(t.icon_xs).color(t.accent)))
+            .child(SharedString::from(c.name.clone()))
+            .when(p.cal_auto, |d| {
+                d.on_click(edit_click(cx, move |p| {
+                    if let Some(i) = p.cal_auto_calendars.iter().position(|x| *x == id) {
+                        p.cal_auto_calendars.remove(i);
+                    } else {
+                        p.cal_auto_calendars.push(id.clone());
+                    }
+                }))
+            })
+    }));
+    let names: Vec<String> = marked.iter().map(|c| c.name.clone()).collect();
+    let summary = if !p.cal_auto {
+        "Ahora Folio siempre pregunta antes de grabar.".to_string()
+    } else if names.is_empty() {
+        "Elige al menos un calendario. Mientras tanto, Folio sigue preguntando.".to_string()
+    } else {
+        let list = match names.split_last() {
+            Some((last, [])) => last.clone(),
+            Some((last, rest)) => format!("{} y {last}", rest.join(", ")),
+            None => String::new(),
+        };
+        format!("Folio empezará a grabar sin preguntar los eventos de {list}.")
+    };
+    let warning = div()
+        .flex()
+        .items_start()
+        .gap(t.space_2)
+        .p(t.space_2_5)
+        .rounded(t.radius_md)
+        .border_1()
+        .border_color(if p.cal_auto { t.warning_border } else { t.border })
+        .bg(if p.cal_auto { t.warning_soft } else { t.surface_sunken })
+        .text_size(t.text_sm)
+        .text_color(if p.cal_auto { t.text } else { t.text_muted })
+        .child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(if p.cal_auto { t.warning } else { t.text_faint }))
+        .child("Avisa a los demás de que grabas: en muchos sitios es obligatorio pedir permiso.");
+    let auto = SettingsRow::new("Grabar sin preguntar")
+        .badge(Chip::new("Apagado por defecto"))
+        .description("Empieza a grabar solo al llegar la hora de un evento con enlace. Solo en los calendarios que marques.")
+        .control(Switch::new("mc-auto", p.cal_auto).on_change(edit(cx, |p, v: bool| p.cal_auto = v)))
+        .below(
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.space_2_5)
+                .child(if links.calendars.is_empty() {
+                    div().text_size(t.text_sm).text_color(t.text_faint).child("Abre una libreta con calendarios para elegirlos.").into_any_element()
+                } else {
+                    chips.into_any_element()
+                })
+                .child(div().text_size(t.text_sm).text_color(if p.cal_auto && !names.is_empty() { t.text_strong } else { t.text_muted }).child(SharedString::from(summary)))
+                .child(warning),
+        );
+    SettingsSection::new("Desde el calendario")
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.space_3)
+                .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Lo que Folio hace por ti cuando un evento tiene enlace de videollamada. Funciona con cualquier calendario: los tuyos, las suscripciones y las cuentas conectadas."))
+                .child(SettingsGroup::new().row(warn).row(prep).row(end).row(notes).row(auto)),
+        )
+        .into_any_element()
 }
 
 /// The status the pane shows, without starting a recording engine: the debug fake's; else what the worker

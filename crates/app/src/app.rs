@@ -165,6 +165,8 @@ pub struct FolioApp {
     pub(crate) screens: Screens,
     /// Meetings: hub, meeting page, recording session and floating window (`meetings_glue.rs`).
     pub(crate) meet: crate::meetings_glue::Meet,
+    /// Meetings from the calendar: notices, prepared notes, the end-of-event question (`cal_meet.rs`).
+    pub(crate) calmeet: crate::cal_meet::CalMeet,
     pub(crate) db: Option<PathBuf>,
     pub(crate) history: Entity<HistoryPanel>,
     /// The "Enlaces" tab of the right panel (see `links_view.rs`).
@@ -361,8 +363,9 @@ impl FolioApp {
                 rc
             });
         let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
-        let screens = Screens::new(cx);
+        let screens = Screens::new(cx, settings.week_start);
         crate::meeting_prefs::init(settings_dir.clone(), cx);
+        crate::notified::init(settings_dir.as_deref(), crate::clock::Clock::now().now_ms);
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());
         let mut this = Self {
@@ -413,6 +416,7 @@ impl FolioApp {
             settings,
             settings_dir,
             sec: crate::lock_app::Security::new(),
+            calmeet: Default::default(),
             bk: Default::default(),
             impex: Default::default(),
             upd,
@@ -580,6 +584,8 @@ impl FolioApp {
     }
 
     pub(crate) fn start_notebook(&mut self, startup: Startup, cx: &mut Context<Self>) {
+        // Opening a notebook (unlocking this one, or another) ends the locked calendar's snapshot.
+        self.drop_snapshot(cx);
         self.sidebar_message = Some(("Abriendo la libreta…".into(), false));
         self.page.update(cx, |p, cx| p.set_empty("Abriendo la libreta…", cx));
         self._startup_task = Some(cx.spawn(async move |this, cx| {
@@ -631,6 +637,7 @@ impl FolioApp {
                 *self.writer_global.borrow_mut() = Some(n.writer.clone());
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
                 self.writer = Some(n.writer);
+                self.start_cal_sync(cx);
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
                 }
@@ -672,6 +679,8 @@ impl FolioApp {
         self.bk.prefs = None;
         self.bk.list.clear();
         self.bk.open_error = None;
+        // A disconnected account waiting for «Deshacer» is forgotten now, with this notebook's writer.
+        self.integrations_leave(cx);
         // Everything queued for the old notebook is durable before the new one opens.
         if let Some(w) = self.writer_global.borrow_mut().take() {
             w.shutdown(Duration::from_secs(15));
@@ -1062,6 +1071,10 @@ impl FolioApp {
                 this.close_search(window, cx);
                 this.go_to(page_id, Dest::Current, block_id.clone(), false, cx);
             }
+            SearchEvent::OpenEvent { day, key } => {
+                this.close_search(window, cx);
+                this.open_calendar_at(*day, key.clone(), cx);
+            }
         })
         .detach();
         self.search = Some(view);
@@ -1162,7 +1175,9 @@ impl FolioApp {
         {
             eprintln!("[folio] could not save the settings: {e}");
         }
+        let week_start = s.week_start;
         self.settings = s;
+        self.push_week_start(week_start, cx);
         cx.notify();
     }
 

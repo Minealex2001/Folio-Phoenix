@@ -249,6 +249,45 @@ CREATE TABLE cal_source_items (
 CREATE INDEX cal_source_items_range ON cal_source_items(first_day, last_day);
 ";
 
+/// Calendar accounts (iCloud, CalDAV, later Microsoft and Google): one account, many calendars, each
+/// calendar a `cal_sources` row with `account_id` and its id on the server. `sync_state` is the
+/// provider's opaque incremental-sync token (CalDAV sync-token, Graph deltaLink). The outbox holds
+/// changes made here and not yet accepted by the server. `secrets` is where an account's password or
+/// token goes when the system keyring is missing: only used in encrypted notebooks (SQLCipher), so it
+/// is never stored in the clear.
+const ACCOUNTS: &str = "
+CREATE TABLE cal_accounts (
+  id          TEXT PRIMARY KEY,
+  provider    TEXT NOT NULL,                 -- 'caldav', 'icloud', later 'microsoft', 'google'
+  display     TEXT NOT NULL,                 -- the address shown to the user (e-mail, user@server)
+  config      TEXT NOT NULL,                 -- JSON, provider specific, never secrets
+  status      TEXT NOT NULL DEFAULT 'ok',    -- 'ok' | 'reauth' (sign in again) | 'error'
+  last_error  TEXT,
+  sort        INTEGER NOT NULL DEFAULT 0,
+  created_at  INTEGER NOT NULL
+) WITHOUT ROWID;
+ALTER TABLE cal_sources ADD COLUMN account_id TEXT;
+ALTER TABLE cal_sources ADD COLUMN remote_id TEXT;
+ALTER TABLE cal_sources ADD COLUMN sync_state TEXT;
+ALTER TABLE cal_source_items ADD COLUMN etag TEXT;
+CREATE INDEX cal_sources_account ON cal_sources(account_id);
+CREATE TABLE cal_outbox (
+  seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id   TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  op          TEXT NOT NULL,                 -- JSON WriteOp
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  last_error  TEXT,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX cal_outbox_source ON cal_outbox(source_id, external_id);
+CREATE TABLE secrets (
+  key         TEXT PRIMARY KEY,
+  value       BLOB NOT NULL,
+  updated_at  INTEGER NOT NULL
+) WITHOUT ROWID;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -256,6 +295,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "page_history", sql: HISTORY },
     Migration { name: "task_block_index", sql: TASK_INDEX },
     Migration { name: "calendar", sql: CALENDAR },
+    Migration { name: "accounts", sql: ACCOUNTS },
 ];
 
 pub fn latest_version() -> i64 {

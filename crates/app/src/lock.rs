@@ -188,6 +188,8 @@ pub enum LockEvent {
     SwitchNotebook(String),
     /// "Nueva libreta" in the same menu.
     NewNotebook,
+    /// «Ver calendario (solo ocupado)»: the in-memory busy slots, no content.
+    PeekCalendar,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -220,6 +222,8 @@ pub struct LockView {
     quick: Option<crate::quick_unlock::QuickState>,
     /// The system's dialog is open.
     quick_busy: bool,
+    /// The app holds a busy-slots snapshot of this notebook: offer to see it.
+    peek: bool,
     focus_request: Option<Mode>,
     task: Option<Task<()>>,
     ticker: Option<Task<()>>,
@@ -266,6 +270,7 @@ impl LockView {
             notebook_id: info.id.clone(),
             quick: None,
             quick_busy: false,
+            peek: false,
             focus_request: None,
             task: None,
             ticker: None,
@@ -354,6 +359,17 @@ impl LockView {
     /// The notebook this screen unlocks.
     pub fn db(&self) -> &std::path::Path {
         &self.db
+    }
+
+    /// Give the keyboard back to the field on screen (after the locked calendar closes).
+    pub fn refocus(&mut self, cx: &mut Context<Self>) {
+        self.focus_request = Some(self.mode);
+        cx.notify();
+    }
+
+    /// Offer «Ver calendario (solo ocupado)» (the app holds a snapshot of this notebook).
+    pub fn set_peek(&mut self, on: bool) {
+        self.peek = on;
     }
 
     /// Wipe everything typed.
@@ -679,6 +695,16 @@ impl Render for LockView {
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.show_mode(Mode::Recovery, cx))),
                     );
+                // Only the busy slots of the calendar, from memory: the notebook stays closed.
+                if self.peek {
+                    col = col.child(
+                        Button::new("unlock-peek", "Ver calendario (solo ocupado)")
+                            .ghost()
+                            .icon(IconName::Calendar)
+                            .disabled(busy)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(LockEvent::PeekCalendar))),
+                    );
+                }
                 col.into_any_element()
             }
             Mode::Recovery => {

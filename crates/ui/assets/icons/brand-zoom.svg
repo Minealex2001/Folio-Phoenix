@@ -1,0 +1,5 @@
+<!-- Folio: drawn for Folio in the style of the Lucide set; not the service's artwork -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="2" y="6.5" width="13" height="11" rx="3" fill="currentColor" />
+  <path d="m15.5 10.5 5.2-3.2a.5.5 0 0 1 .8.4v8.6a.5.5 0 0 1-.8.4l-5.2-3.2z" fill="currentColor" />
+</svg>
