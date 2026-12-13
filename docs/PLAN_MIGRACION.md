@@ -684,7 +684,7 @@ Plan acordado con el dueño, por fases:
   nuevo (`cal_connect.rs`): comprobar antes de guardar, nombre, color, frecuencia, renombrar, ocultar,
   quitar con confirmación, errores con copia conservada. Los avisos (toasts) ya no dejan pasar el clic.
   Probado en Linux (pantalla virtual) usando cada control; Windows y macOS: solo compila hasta la CI.
-- **Fase 2 (en curso, 2026-12-11):** el dueño dio luz verde («abre el PR y empieza la fase 2»), así que se
+- **Fase 2 (hecha salvo las cuentas de Google, 2026-12-13; empezada el 2026-12-11):** el dueño dio luz verde («abre el PR y empieza la fase 2»), así que se
   sigue el mockup (secciones 7–10) sin más validación.
   - Hecho y probado en Linux usando cada control:
     - Ficha de evento (`cal_sheet.rs`, integrada con `cal_edit.rs`): se abre con «Editar», doble clic o
@@ -808,7 +808,8 @@ Plan acordado con el dueño, por fases:
     del fallo y del éxito. Windows y macOS: solo compila.
   - Hecho y probado en Linux: «Unirse a Teams» (o Zoom, Meet, Webex, Jitsi) en la tarjeta del evento
     cuando su enlace, lugar o notas llevan la dirección de la reunión (`folio-core::calendar::join`).
-- **Fase 3:** reuniones en el calendario, búsqueda, Inicio.
+- **Fase 3 (hecha salvo 11.4 «Llamada detectada», que espera a la detección de llamadas):** reuniones en
+  el calendario, búsqueda, Inicio.
   - Reuniones desde el calendario (dueño, 2026-12-12, «las 5 me parecen bien»): «Unirse y grabar» en la
     tarjeta del evento; aviso al empezar con «Unirse» y «Unirse y grabar»; al pasar la hora de fin,
     preguntar si detener (nunca se detiene sola); nota de reunión preparada unos minutos antes con la
