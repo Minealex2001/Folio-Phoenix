@@ -2073,12 +2073,16 @@ name = "folio-meeting"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "libc",
+ "objc2-core-audio",
+ "pipewire",
  "serde",
  "serde_json",
  "sha2",
  "sherpa-onnx",
  "tempfile",
  "ureq 3.6.0",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

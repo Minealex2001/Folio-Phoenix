@@ -564,6 +564,18 @@ fn read(db: &Path, today: i64, offset_at: &dyn Fn(i64) -> i64) -> Result<Look> {
 impl FolioApp {
     /// Called from the app's tick (every 120 ms): the end-of-event question, the cards that end, and
     /// every 15 s a look at the coming events.
+    /// The timed event on at `now` (UTC ms; from five minutes before its start), for a call: one with a link of
+    /// `service`'s first, then one with any meeting link, then any.
+    pub(crate) fn cal_meet_event_now(&self, now: i64, service: Option<crate::call_detect::Service>) -> Option<EventRef> {
+        let on: Vec<&Upcoming> = self.calmeet.upcoming.iter().filter(|u| !u.ev.all_day && u.start_utc - 5 * 60_000 <= now && now <= u.end_utc).collect();
+        let rank = |u: &Upcoming| match (&u.ev.join, service) {
+            (Some(j), Some(s)) if s.matches(j.kind) => 0,
+            (Some(_), _) => 1,
+            (None, _) => 2,
+        };
+        on.into_iter().min_by_key(|u| (rank(u), (u.start_utc - now).abs())).map(|u| u.ev.clone())
+    }
+
     pub(crate) fn cal_meet_tick(&mut self, cx: &mut Context<Self>) {
         let now = Clock::now().now_ms;
         self.cal_meet_end_tick(now, cx);
@@ -1040,6 +1052,10 @@ impl FolioApp {
         let t = tokens(cx).clone();
         let mut col = div().w(px(380.)).flex().flex_col().gap(t.space_2);
         let mut any = false;
+        if let Some(el) = self.call_overlay(&t, cx) {
+            col = col.child(el);
+            any = true;
+        }
         if self.calmeet.ask_presence.mounted() {
             let ask = self.cal_meet_ask().or_else(|| self.calmeet.last_ask.clone());
             if let Some(ask) = ask {

@@ -360,6 +360,7 @@ impl FolioApp {
         self.first_week_tick(cx);
         self.alarms_tick(cx);
         self.cal_meet_tick(cx);
+        self.call_tick(cx);
         // A meeting being recorded or processed is stored in this notebook when it ends: locking under it would lose it.
         if self.current_is_encrypted() && !self.is_locked() && !self.meet.busy() && self.sec.idle.is_due(Instant::now()) {
             lock::trace_lock("idle");

@@ -88,6 +88,7 @@ pub enum IconName {
     Moon,
     Music,
     PanelLeft,
+    Phone,
     PanelLeftClose,
     PanelRight,
     Paperclip,
@@ -219,6 +220,7 @@ impl IconName {
         IconName::Moon,
         IconName::Music,
         IconName::PanelLeft,
+        IconName::Phone,
         IconName::PanelLeftClose,
         IconName::PanelRight,
         IconName::Paperclip,
@@ -346,6 +348,7 @@ impl IconName {
             IconName::Moon => "icons/moon.svg",
             IconName::Music => "icons/music.svg",
             IconName::PanelLeft => "icons/panel-left.svg",
+            IconName::Phone => "icons/phone.svg",
             IconName::PanelLeftClose => "icons/panel-left-close.svg",
             IconName::PanelRight => "icons/panel-right.svg",
             IconName::Paperclip => "icons/paperclip.svg",
@@ -484,6 +487,7 @@ pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/moon.svg" => include_bytes!("../assets/icons/moon.svg"),
         "icons/music.svg" => include_bytes!("../assets/icons/music.svg"),
         "icons/panel-left.svg" => include_bytes!("../assets/icons/panel-left.svg"),
+        "icons/phone.svg" => include_bytes!("../assets/icons/phone.svg"),
         "icons/panel-left-close.svg" => include_bytes!("../assets/icons/panel-left-close.svg"),
         "icons/panel-right.svg" => include_bytes!("../assets/icons/panel-right.svg"),
         "icons/paperclip.svg" => include_bytes!("../assets/icons/paperclip.svg"),
@@ -528,6 +532,7 @@ pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/users.svg" => include_bytes!("../assets/icons/users.svg"),
         "icons/video.svg" => include_bytes!("../assets/icons/video.svg"),
         "icons/volume-2.svg" => include_bytes!("../assets/icons/volume-2.svg"),
+        "icons/volume-x.svg" => include_bytes!("../assets/icons/volume-x.svg"),
         "icons/wifi-off.svg" => include_bytes!("../assets/icons/wifi-off.svg"),
         "icons/x.svg" => include_bytes!("../assets/icons/x.svg"),
         "icons/brand-caldav.svg" => include_bytes!("../assets/icons/brand-caldav.svg"),
@@ -603,5 +608,17 @@ impl RenderOnce for Icon {
             el
         };
         if self.opacity < 1. { el.opacity(self.opacity) } else { el }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_has_its_svg_embedded() {
+        for i in IconName::ALL {
+            assert!(icon_bytes(i.path()).is_some(), "{:?}: {} is not in icon_bytes", i, i.path());
+        }
     }
 }
