@@ -35,6 +35,9 @@ use crate::theme::Theme;
 pub const DEBOUNCE: Duration = Duration::from_millis(300);
 /// Bitmaps kept (device pixels × 4 bytes), across pages; the least recently used go first.
 const CACHE_BYTES: usize = 160 * 1024 * 1024;
+/// Set on the `uid` of drawings asked for by views other than the page's own rows (equations inside
+/// columns and template buttons): their jobs are started by that view, which is notified.
+const INLINE_BIT: u64 = 1 << 63;
 /// Height of the Mermaid block's header strip.
 const HEADER_H: f32 = 32.;
 /// Vertical padding of an equation in reading mode.
@@ -341,13 +344,21 @@ pub fn frame(page: &WeakEntity<PageView>, window: &mut Window, cx: &mut App) {
         c.scale = window.scale_factor();
         c.still = still;
         c.motion = motion;
-        (std::mem::take(&mut c.jobs), std::mem::take(&mut c.evicted))
+        let (inline, jobs): (Vec<Job>, Vec<Job>) = std::mem::take(&mut c.jobs).into_iter().partition(|j| j.uid & INLINE_BIT != 0);
+        c.jobs = inline;
+        (jobs, std::mem::take(&mut c.evicted))
     });
     for img in evicted {
         let _ = window.drop_image(img);
     }
     for job in jobs {
-        start(job, page.clone(), cx);
+        let page = page.clone();
+        start(job, move |cx| {
+            let _ = page.update(cx, |p, cx| {
+                p.remeasure_formula_rows();
+                cx.notify();
+            });
+        }, cx);
     }
 }
 
@@ -360,11 +371,11 @@ pub fn note_scale(scale: f32) {
 pub fn has_work() -> bool {
     CACHE.with(|c| {
         let c = c.borrow();
-        !c.jobs.is_empty() || !c.evicted.is_empty()
+        c.jobs.iter().any(|j| j.uid & INLINE_BIT == 0) || !c.evicted.is_empty()
     })
 }
 
-fn start(job: Job, page: WeakEntity<PageView>, cx: &mut App) {
+fn start(job: Job, notify: impl Fn(&mut App) + 'static, cx: &mut App) {
     let bg = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         if !job.delay.is_zero() {
@@ -408,12 +419,7 @@ fn start(job: Job, page: WeakEntity<PageView>, cx: &mut App) {
             }
             c.insert(key, entry);
         });
-        let _ = cx.update(|cx| {
-            page.update(cx, |p, cx| {
-                p.remeasure_formula_rows();
-                cx.notify();
-            })
-        });
+        let _ = cx.update(|cx| notify(cx));
     })
     .detach();
 }
@@ -667,8 +673,11 @@ fn picture(d: &Drawn, max_w: Option<f32>) -> gpui::Div {
 /// `whole`: the whole source (the block is not being edited); else only the faulty line, as the
 /// editor above already shows the source.
 fn source_with_problem(v: &View<'_>, p: &Problem, whole: bool) -> AnyElement {
-    let t = v.theme;
-    let src = folio_formula::clean_source(v.kind.lang(), &v.block.source);
+    problem_block(v.kind, &v.block.source, v.theme, p, whole)
+}
+
+fn problem_block(kind: FKind, raw: &str, t: &Theme, p: &Problem, whole: bool) -> AnyElement {
+    let src = folio_formula::clean_source(kind.lang(), raw);
     let mut col = div().flex().flex_col().gap(px(6.)).w_full();
     col = col.child(
         div()
@@ -1396,4 +1405,109 @@ mod tests {
         assert_ne!(key_for(FKind::Equation, "x", &p, 18., 1.), key_for(FKind::Equation, "x", &Palette::light_default(), 18., 1.));
         assert_eq!(key_for(FKind::Mermaid, "x", &p, 18., 1.), key_for(FKind::Mermaid, "x", &p, 18., 1.));
     }
+}
+
+// ------------------------------------------------------------------------- inside columns / templates
+
+/// What an equation inside a column or a template button shows: see [`inline_draw`].
+pub struct InlineDraw {
+    pub drawn: Option<Drawn>,
+    pub problem: Option<Problem>,
+    pub pending: bool,
+}
+
+/// The drawing of LaTeX `src` for the current theme and window scale, asking for it when it is not
+/// cached (the view then calls [`start_inline_jobs`] after building its elements). While a new
+/// source is on its way, or when it fails, the last good drawing of `uid` stays in `drawn`.
+/// Same cache, colours, size and scale as the equations of the page.
+pub fn inline_draw(uid: u64, src: &str, theme: &Theme) -> InlineDraw {
+    let pal = palette(theme);
+    let em = em_for(theme);
+    let uid = uid | INLINE_BIT;
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        let scale = c.scale.max(1.);
+        let clean = folio_formula::clean_source(Lang::Tex { display: true }, src).to_string();
+        let key = key_for(FKind::Equation, &clean, &pal, em, scale);
+        let entry = c.lookup(key, uid, FKind::Equation, &clean, em, &pal, scale, Duration::ZERO);
+        let last = c.last_good.get(&uid).filter(|(k, _)| k.pal == key.pal && k.em == key.em).map(|(_, d)| d.clone());
+        match entry {
+            Entry::Ready(d) => {
+                c.last_good.insert(uid, (key, d.clone()));
+                InlineDraw { drawn: Some(d), problem: None, pending: false }
+            }
+            Entry::Failed(p) => InlineDraw { drawn: last, problem: Some(p), pending: false },
+            Entry::Pending => InlineDraw { drawn: last, problem: None, pending: true },
+        }
+    })
+}
+
+/// Starts the drawings that [`inline_draw`] asked for (and releases evicted bitmaps); `notify` runs
+/// on the UI thread when one arrives.
+pub fn start_inline_jobs(window: &mut Window, cx: &mut App, notify: impl Fn(&mut App) + Clone + 'static) {
+    let t = folio_ui::tokens(cx);
+    let (still, motion, scale) = (t.reduce_motion, t.motion_base, window.scale_factor());
+    let (jobs, evicted) = CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        c.scale = scale;
+        c.still = still;
+        c.motion = motion;
+        let (inline, rest): (Vec<Job>, Vec<Job>) = std::mem::take(&mut c.jobs).into_iter().partition(|j| j.uid & INLINE_BIT != 0);
+        c.jobs = rest;
+        (inline, std::mem::take(&mut c.evicted))
+    });
+    for img in evicted {
+        let _ = window.drop_image(img);
+    }
+    for job in jobs {
+        start(job, notify.clone(), cx);
+    }
+}
+
+/// Is there an inline drawing waiting to be started?
+pub fn has_inline_work() -> bool {
+    CACHE.with(|c| c.borrow().jobs.iter().any(|j| j.uid & INLINE_BIT != 0))
+}
+
+/// An equation of a column, at rest: the drawing (or the error with its source, or a hint when
+/// empty) as in the page, scrolling sideways when wider than the column. Plays a short fade when a
+/// drawing replaces another (`uid` names the animation); reduced motion shortens it.
+pub fn inline_view(uid: u64, src: &str, d: &InlineDraw, theme: &Theme, still: bool, motion: Duration) -> AnyElement {
+    let t = theme;
+    match (&d.drawn, &d.problem) {
+        (_, Some(p)) if p.kind == ProblemKind::Empty => {
+            div().text_size(t.small_size).text_color(t.text_faint).child("Ecuación vacía: haz clic para escribir LaTeX").into_any_element()
+        }
+        (_, Some(p)) => problem_block(FKind::Equation, src, t, p, true),
+        (Some(dr), None) => fade_in(div().id(("inline-eq-scroll", uid as usize)).w_full().flex().overflow_x_scroll().child(div().flex_none().mx_auto().child(picture(dr, None))), dr, uid, still, motion),
+        (None, None) => div().h(px(em_for(t) * 1.6)).text_size(t.small_size).text_color(t.text_faint).child(if d.pending { "Dibujando…" } else { "" }).into_any_element(),
+    }
+}
+
+/// The live preview under the editor of an equation of a column: the drawing, dimmed while the
+/// source does not draw, plus the problem line.
+pub fn inline_preview(uid: u64, src: &str, d: &InlineDraw, theme: &Theme, still: bool, motion: Duration) -> AnyElement {
+    let t = theme;
+    let mut p = div().w_full().px(px(10.)).py(px(8.)).flex().flex_col().items_center().gap(px(6.)).border_t_1().border_color(t.border).bg(t.bg);
+    if let Some(dr) = &d.drawn {
+        let stale = d.problem.is_some();
+        let pic = fade_in(div().id(("inline-eq-prev", uid as usize)).max_w_full().flex().overflow_x_scroll().child(div().flex_none().child(picture(dr, None))), dr, uid, still, motion);
+        p = p.child(div().when(stale, |e| e.opacity(0.35)).child(pic));
+    }
+    match &d.problem {
+        Some(pr) if pr.kind == ProblemKind::Empty => {
+            p = p.child(div().w_full().text_size(t.small_size).text_color(t.text_faint).child(SharedString::from(pr.message.clone())))
+        }
+        Some(pr) => p = p.child(div().w_full().child(problem_block(FKind::Equation, src, t, pr, false))),
+        None if d.drawn.is_none() => p = p.child(div().h(px(24.)).text_size(t.small_size).text_color(t.text_faint).child("Dibujando…")),
+        None => {}
+    }
+    p.into_any_element()
+}
+
+/// Fades a drawing in each time a new bitmap replaces the previous one (the bitmap names the animation).
+fn fade_in(el: gpui::Stateful<gpui::Div>, d: &Drawn, _uid: u64, still: bool, motion: Duration) -> AnyElement {
+    let ms = if still { Duration::from_millis(90) } else { motion };
+    el.with_animation(gpui::ElementId::NamedInteger("inline-eq-fade".into(), d.image.id.0 as u64), gpui::Animation::new(ms).with_easing(gpui::ease_out_quint()), |e, p| e.opacity(0.4 + 0.6 * p))
+        .into_any_element()
 }

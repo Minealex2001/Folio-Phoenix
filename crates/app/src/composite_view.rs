@@ -822,6 +822,72 @@ impl CompositeView {
             .into_any_element()
     }
 
+    /// An inner equation: drawn like the page's (same cache and theme) at rest, a click edits the
+    /// source with the drawing as live preview under the editor.
+    fn equation_part(&self, l: usize, b: &DocBlock, theme: &Theme, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let uid = b.uid;
+        let (still, motion) = (t.reduce_motion, t.motion_base);
+        let draw = crate::formula_view::inline_draw(uid, &b.source, theme);
+        if self.editing == Some((l, uid)) {
+            let preview = crate::formula_view::inline_preview(uid, &b.source, &draw, theme, still, motion)
+                .into_any_element();
+            // Pressing the preview keeps the editor focused.
+            let preview = div()
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .child(preview);
+            let ms = if still { std::time::Duration::from_millis(90) } else { motion };
+            return div()
+                .id(("inner-eq-edit", uid as usize))
+                .w_full()
+                .rounded(theme.radius)
+                .bg(theme.code_bg)
+                .border_1()
+                .border_color(theme.accent)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(div().px(px(10.)).pt(px(4.)).text_size(theme.small_size).text_color(theme.text_faint).child("Ecuación (LaTeX) · Esc para terminar"))
+                .child(
+                    div()
+                        .flex()
+                        .px(px(10.))
+                        .py(px(4.))
+                        .font_family(theme.mono.clone())
+                        .text_size(theme.code_size)
+                        .line_height(theme.code_size * 1.5)
+                        .text_color(theme.text)
+                        .child(self.text_part(l, b, theme, false, cx)),
+                )
+                .child(preview)
+                .with_animation(("inner-eq-edit-in", uid as usize), gpui::Animation::new(ms).with_easing(gpui::ease_out_quint()), |e, p| e.opacity(0.5 + 0.5 * p))
+                .into_any_element();
+        }
+        let src = b.source.clone();
+        div()
+            .id(("inner-eq", uid as usize))
+            .w_full()
+            .py(px(6.))
+            .px(px(8.))
+            .flex()
+            .flex_col()
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.surface))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let end = src.len();
+                    this.start_inner(l, uid, end..end, false, window, cx);
+                }),
+            )
+            .child(crate::formula_view::inline_view(uid, &b.source, &draw, theme, still, motion))
+            .into_any_element()
+    }
+
     /// One inner block as a row of its column.
     fn inner_row(&self, l: usize, b: &DocBlock, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
@@ -898,7 +964,8 @@ impl CompositeView {
                     .into_any_element()
             }
             "divider" => div().w_full().py(px(10.)).child(div().h(px(1.)).w_full().bg(theme.divider)).into_any_element(),
-            "code" | "equation" => div()
+            "equation" => self.equation_part(l, b, theme, &t, cx),
+            "code" => div()
                 .w_full()
                 .rounded(theme.radius)
                 .bg(theme.code_bg)
@@ -909,7 +976,7 @@ impl CompositeView {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(theme.small_size).text_color(theme.text_faint).child(if name == "equation" { "Ecuación (LaTeX)" } else { "Código" }))
+                .child(div().text_size(theme.small_size).text_color(theme.text_faint).child("Código"))
                 .child(
                     div()
                         .flex()
@@ -1246,12 +1313,23 @@ impl CompositeView {
 impl Render for CompositeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        crate::formula_view::note_scale(window.scale_factor());
         let body = match self.mode {
             Mode::Columns => self.render_columns(&theme, cx),
             Mode::Template => self.render_template(&theme, window, cx),
         };
         let menu = self.render_menu(cx);
         let slash = self.render_slash(cx);
+        // Equations inside asked for drawings: start them; the height changes when one arrives.
+        if crate::formula_view::has_inline_work() {
+            let me = cx.entity().downgrade();
+            crate::formula_view::start_inline_jobs(window, cx, move |cx| {
+                let _ = me.update(cx, |_, cx| {
+                    cx.emit(CompositeEvent::Resized);
+                    cx.notify();
+                });
+            });
+        }
         div()
             .id("composite")
             .group("composite")
