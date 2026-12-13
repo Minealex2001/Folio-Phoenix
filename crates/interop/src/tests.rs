@@ -86,6 +86,7 @@ fn fixture(s: &mut Store) {
         b("embed", "", 0, json!({"url":"https://www.youtube.com/watch?v=x"})),
         b("task", &task, 0, json!({})),
         b("kanban", r#"{"columns":[{"id":"todo","title":"Por hacer"}]}"#, 0, json!({})),
+        b("canvas", r##"{"nodes":[{"id":"a","type":"text","x":0.0,"y":0.0,"width":200.0,"height":120.0,"text":"Idea -->","shapeType":"rectangle","color":"#FFF9C4","futureKey":1},{"id":"b","type":"shape","x":300.0,"y":0.0,"width":120.0,"height":80.0,"shapeType":"diamond"}],"edges":[{"id":"e","fromNodeId":"a","toNodeId":"b","label":"sí","style":"arrow"}],"strokes":[],"viewportX":0.0,"viewportY":0.0,"viewportScale":1.0}"##, 0, json!({})),
         b("meeting_note", "Ana: hola\nLuis: adiós", 0, json!({"meetingNoteTitle":"Semanal","meetingNoteSummary":{"narrative":"Breve"}})),
         b("toc", "", 0, json!({})),
         b("breadcrumb", "", 0, json!({})),

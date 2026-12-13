@@ -242,6 +242,7 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
         "drive" => (drive_md(&b.text, rw), None),
         "column_list" | "template_button" => (composite_md(b, rw), None),
+        "canvas" => (crate::canvas::markdown(&b.text), None),
         "meeting_note" => (meeting_md(b), None),
         "toc" => ("*Índice de la página*".into(), None),
         "breadcrumb" => ("*Ruta de la página*".into(), None),

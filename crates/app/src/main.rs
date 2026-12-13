@@ -78,6 +78,11 @@ mod drive_view;
 mod drive_glue;
 mod composite_view;
 mod kanban_sheet;
+mod canvas_view;
+mod canvas_paint;
+mod canvas_ui;
+mod canvas_host;
+mod canvas_export;
 mod task_block;
 mod task_view;
 mod code;
@@ -319,6 +324,7 @@ fn main() {
         }
         editor::bind_keys(cx);
         page::bind_keys(cx);
+        canvas_view::bind_keys(cx);
         app::bind_keys(cx);
 
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);

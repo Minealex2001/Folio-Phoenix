@@ -2037,8 +2037,10 @@ dependencies = [
  "folio-store",
  "printpdf",
  "pulldown-cmark",
+ "resvg 0.49.0",
  "serde_json",
  "tempfile",
+ "tiny-skia 0.12.0",
  "uuid",
  "zip",
 ]

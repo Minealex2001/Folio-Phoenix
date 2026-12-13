@@ -475,6 +475,7 @@ impl PageView {
         page_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.flush_canvases(cx);
         self.title = title;
         self.emoji = emoji;
         self.page_id = page_id;
@@ -1925,6 +1926,7 @@ impl Render for PageView {
             self.refresh_boards(window, cx);
             self.refresh_drives(window, cx);
             self.refresh_composites(window, cx);
+            self.refresh_canvases(window, cx);
         }
         if (self.rows_dirty || self.ext.db.dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_databases(window, cx);
@@ -2063,6 +2065,7 @@ impl Render for PageView {
                     .children(self.render_board_full(cx))
                     .children(self.render_drive_full(cx))
                     .children(self.render_db_full(cx))
+                    .children(self.render_canvas_full(cx))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(

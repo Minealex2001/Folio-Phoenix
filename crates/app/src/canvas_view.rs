@@ -1,0 +1,1582 @@
+//! The infinite canvas of a `canvas` block: one entity per block. In the page it shows a preview
+//! fitted to the content with a button to open it; full screen (like the Kanban board) it is the
+//! editor: pan and zoom, tools, selection with handles, text edited in place, pen, highlighter and
+//! eraser, connectors, frames, pictures, templates, undo, search and export.
+//!
+//! The data model and every operation are `folio_core::canvas` (pure, tested). This view owns
+//! only what is the view's: camera, tool, selection, the gesture in progress. Every committed
+//! change goes out as [`CanvasEvent::Changed`] with the block's new text (the page writes it,
+//! and the writer coalesces text changes for a few hundred ms before they reach the disk).
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use folio_core::canvas::{self as cv, Camera, CanvasData, CanvasDoc, EdgeStyle, Handle, Node, NodeType, Pt, Rect, ShapeType, StrokeKind, Template};
+use gpui::{
+    App, AppContext, Bounds, Context, CursorStyle, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, Hitbox, HitboxBehavior, KeyBinding, KeyDownEvent,
+    KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Subscription, Window,
+    actions, point, px,
+};
+
+use crate::canvas_paint::{self as paint, Pal, Scene};
+use crate::editor::{EditorEvent, TextEditor};
+
+actions!(folio_canvas, [CanvasUndo, CanvasRedo]);
+pub(crate) const CONTEXT: &str = "FolioCanvas";
+
+/// Undo and redo inside the canvas (the page's own Ctrl+Z is bound in an outer context).
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new(crate::keys::cmd!("z"), CanvasUndo, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("y"), CanvasRedo, Some(CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("shift-z"), CanvasRedo, Some(CONTEXT)),
+    ]);
+}
+
+/// Height of the block in a page (header and preview).
+pub const BLOCK_H: f32 = 400.;
+pub const HEADER_H: f32 = 44.;
+/// Pixels the pointer moves before a press becomes a drag.
+const SLOP: f64 = 3.;
+/// Pen and highlighter widths (canvas units; the old app's pen was 2.5).
+pub const PEN_WIDTHS: [f64; 3] = [1.5, 2.5, 5.];
+pub const MARKER_WIDTH: f64 = 16.;
+/// New notes are yellow sticky notes, like the old app's.
+const NOTE_COLOR: &str = "#FFF9C4";
+/// Eraser radius, screen pixels.
+const ERASER_R: f64 = 12.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tool {
+    Select,
+    Hand,
+    Text,
+    Shape,
+    Connector,
+    Pen,
+    Marker,
+    Eraser,
+    Image,
+    Frame,
+}
+
+impl Tool {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Select => "Seleccionar (V)",
+            Tool::Hand => "Mover el lienzo (H o espacio)",
+            Tool::Text => "Texto (T)",
+            Tool::Shape => "Forma (R)",
+            Tool::Connector => "Conector (C)",
+            Tool::Pen => "Bolígrafo (P)",
+            Tool::Marker => "Rotulador (M)",
+            Tool::Eraser => "Borrador (E)",
+            Tool::Image => "Imagen de un archivo (I)",
+            Tool::Frame => "Marco (F)",
+        }
+    }
+}
+
+/// What the canvas asks its host for.
+#[derive(Clone, Debug)]
+pub enum CanvasEvent {
+    /// The block's new text.
+    Changed(String),
+    Fullscreen(bool),
+    /// Choose a picture for a new image node at this canvas point.
+    PickImage((f64, f64)),
+}
+
+pub(crate) enum Gesture {
+    Pan { last: (f64, f64) },
+    Move { ids: Vec<String>, start: (f64, f64), last: (f64, f64), moved: bool, clicked: Option<String> },
+    Resize { orig: Node, handle: Handle, start: (f64, f64) },
+    Rotate { id: String, center: (f64, f64), start_angle: f64, orig: f64 },
+    Marquee { start: (f64, f64), now: (f64, f64), base: Vec<String> },
+    Draw { points: Vec<Pt>, last_screen: (f64, f64) },
+    Erase { path: Vec<(f64, f64)> },
+    Connect { from: String, now: (f64, f64) },
+    Control { edge: String, second: bool },
+    Create { tool: Tool, start: (f64, f64), now: (f64, f64) },
+}
+
+/// The popover open over the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Popup {
+    Fill,
+    Shapes,
+    Templates,
+    Export,
+    EdgeStyle,
+}
+
+pub(crate) struct TextEdit {
+    pub id: String,
+    /// The label of a connector instead of a node.
+    pub edge: bool,
+    pub editor: Entity<TextEditor>,
+    /// A node made just now for typing: it goes again if nothing is typed.
+    pub fresh: bool,
+    _sub: Subscription,
+}
+
+pub(crate) struct SearchState {
+    pub editor: Entity<TextEditor>,
+    pub hits: Vec<String>,
+    pub ix: usize,
+    _sub: Subscription,
+}
+
+pub struct CanvasView {
+    pub(crate) doc: CanvasDoc,
+    /// The block text could not be read: shown, never overwritten.
+    pub(crate) error: Option<String>,
+    /// The block text the view's data matches.
+    synced: String,
+    pub(crate) full: bool,
+    pub(crate) focus: FocusHandle,
+    pub(crate) cam: Camera,
+    cam_ready: bool,
+    /// The camera is the automatic one for this view size (nobody moved it): it follows resizes.
+    cam_auto: Option<(f64, f64)>,
+    cam_anim: Option<(Camera, Camera, Instant, Duration)>,
+    pub(crate) tool: Tool,
+    pub(crate) tool_epoch: usize,
+    pub(crate) shape: ShapeType,
+    pub(crate) edge_style: EdgeStyle,
+    pub(crate) pen_color: String,
+    pub(crate) pen_width: f64,
+    pub(crate) marker_color: String,
+    pub(crate) sel: Vec<String>,
+    pub(crate) sel_edge: Option<String>,
+    sel_at: Instant,
+    pub(crate) gesture: Option<Gesture>,
+    space: bool,
+    pub(crate) editing: Option<TextEdit>,
+    pub(crate) search: Option<SearchState>,
+    pub(crate) popup: Option<Popup>,
+    pub(crate) popup_epoch: usize,
+    pub(crate) images: HashMap<String, Arc<gpui::Image>>,
+    pub(crate) status: Option<(String, Instant)>,
+    pub(crate) status_n: usize,
+    born: HashMap<String, Instant>,
+    fading: HashSet<String>,
+    stroke_bounds: (u64, Vec<Option<Rect>>),
+    /// The view on screen (window coordinates), captured at paint.
+    pub(crate) bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The block's frame in the page (for the full-screen opening animation).
+    pub(crate) root: Rc<Cell<Bounds<Pixels>>>,
+    hover: Option<String>,
+    pointer: Option<(f64, f64)>,
+    /// Saved camera of the data (written with the next change).
+    pub(crate) grid: bool,
+}
+
+impl EventEmitter<CanvasEvent> for CanvasView {}
+
+impl Focusable for CanvasView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl CanvasView {
+    pub fn new(text: &str, cx: &mut Context<Self>) -> Self {
+        let mut v = Self {
+            doc: CanvasDoc::default(),
+            error: None,
+            synced: String::from("\u{0}"),
+            full: false,
+            focus: cx.focus_handle(),
+            cam: Camera::default(),
+            cam_ready: false,
+            cam_auto: None,
+            cam_anim: None,
+            tool: Tool::Select,
+            tool_epoch: 0,
+            shape: ShapeType::Rectangle,
+            edge_style: EdgeStyle::Arrow,
+            pen_color: "#000000".into(),
+            pen_width: PEN_WIDTHS[1],
+            marker_color: "#FFEB3B".into(),
+            sel: Vec::new(),
+            sel_edge: None,
+            sel_at: Instant::now(),
+            gesture: None,
+            space: false,
+            editing: None,
+            search: None,
+            popup: None,
+            popup_epoch: 0,
+            images: HashMap::new(),
+            status: None,
+            status_n: 0,
+            born: HashMap::new(),
+            fading: HashSet::new(),
+            stroke_bounds: (u64::MAX, Vec::new()),
+            bounds: Rc::new(Cell::new(Bounds::default())),
+            root: Rc::new(Cell::new(Bounds::default())),
+            hover: None,
+            pointer: None,
+            grid: true,
+        };
+        v.set_source(text, cx);
+        v
+    }
+
+    /// The block's text from the page. Nothing happens when it is what the view already shows;
+    /// anything else (page undo, another window) replaces the data.
+    pub fn set_source(&mut self, text: &str, cx: &mut Context<Self>) {
+        if text == self.synced {
+            return;
+        }
+        self.synced = text.to_string();
+        match CanvasData::parse(text) {
+            Ok(d) => {
+                self.error = None;
+                self.doc.replace(d);
+            }
+            Err(e) => {
+                self.error = Some(e.0);
+                self.doc.replace(CanvasData::default());
+            }
+        }
+        self.gesture = None;
+        self.editing = None;
+        let d = &self.doc.data;
+        self.sel.retain(|id| d.node(id).is_some());
+        if self.sel_edge.as_ref().is_some_and(|e| !d.edges.iter().any(|x| &x.id == e)) {
+            self.sel_edge = None;
+        }
+        if !self.full {
+            self.cam_ready = false;
+        }
+        self.refresh_search(cx);
+        cx.notify();
+    }
+
+    pub fn set_images(&mut self, images: HashMap<String, Arc<gpui::Image>>, cx: &mut Context<Self>) {
+        if images.len() != self.images.len() || images.iter().any(|(k, v)| self.images.get(k).is_none_or(|o| !Arc::ptr_eq(o, v))) {
+            self.images = images;
+            cx.notify();
+        }
+    }
+
+    pub fn image_urls(&self) -> Vec<String> {
+        self.doc.data.nodes.iter().filter(|n| n.ty == NodeType::Image).filter_map(|n| n.image_url.clone()).filter(|u| !u.is_empty()).collect()
+    }
+
+    pub fn set_full(&mut self, full: bool, cx: &mut Context<Self>) {
+        if self.full != full {
+            self.full = full;
+            if !full {
+                self.commit_edit(cx);
+                self.gesture = None;
+                self.popup = None;
+                self.search = None;
+                self.space = false;
+            }
+            self.cam_ready = false;
+            self.cam_anim = None;
+            cx.notify();
+        }
+    }
+
+    /// Commit what is in progress (text being typed) and return the block's new text if it
+    /// changed since the page last heard of it (the page is about to drop this view).
+    pub fn flush(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let before = self.synced.clone();
+        self.commit_edit(cx);
+        (self.synced != before).then(|| self.synced.clone())
+    }
+
+    pub(crate) fn read_only(&self) -> bool {
+        self.error.is_some()
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    /// The data changed for good: hand the page its new text.
+    pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
+        if self.read_only() {
+            return;
+        }
+        if self.cam_ready {
+            self.doc.data.viewport_x = self.cam.x;
+            self.doc.data.viewport_y = self.cam.y;
+            self.doc.data.viewport_scale = self.cam.scale;
+        }
+        let text = self.doc.data.encode();
+        if text != self.synced {
+            self.synced = text.clone();
+            cx.emit(CanvasEvent::Changed(text));
+        }
+        self.refresh_search(cx);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------ camera
+
+    fn view_size(&self) -> (f64, f64) {
+        let b = self.bounds.get();
+        (f32::from(b.size.width) as f64, f32::from(b.size.height) as f64)
+    }
+
+    /// First paint of the editor: the saved camera if it shows something, else fit the content.
+    fn ensure_camera(&mut self) {
+        let (w, h) = self.view_size();
+        if self.cam_ready && self.cam_auto.is_none_or(|s| s == (w, h)) {
+            return;
+        }
+        if w < 2. || h < 2. {
+            return;
+        }
+        self.cam_ready = true;
+        self.cam_auto = Some((w, h));
+        let d = &self.doc.data;
+        let saved = Camera { x: d.viewport_x, y: d.viewport_y, scale: d.viewport_scale.clamp(cv::MIN_SCALE, cv::MAX_SCALE) };
+        // The page shows the whole drawing; the editor opens where it was left, unless that view
+        // was never saved (the old app's default) or shows nothing of the drawing.
+        let never_saved = d.viewport_x == 0. && d.viewport_y == 0. && d.viewport_scale == 1.;
+        self.cam = match d.content_bounds() {
+            Some(b) if !self.full => Camera::fit(&b, w, h, 24., 1.),
+            Some(b) if never_saved || !saved.visible(w, h).intersects(&b) => Camera::fit(&b, w, h, 72., 1.),
+            Some(_) => saved,
+            None => Camera { x: w / 2. / saved.scale, y: h / 2. / saved.scale, scale: saved.scale },
+        };
+    }
+
+    /// Move the camera to `to`, animated unless motion is reduced.
+    fn animate_to(&mut self, to: Camera, cx: &mut Context<Self>) {
+        if self.full {
+            self.cam_auto = None;
+        }
+        let reduce = folio_ui::tokens(cx).reduce_motion;
+        if reduce {
+            self.cam = to;
+        } else {
+            self.cam_anim = Some((self.cam, to, Instant::now(), Duration::from_millis(260)));
+        }
+        cx.notify();
+    }
+
+    fn step_camera(&mut self) -> bool {
+        let Some((from, to, t0, dur)) = self.cam_anim else { return false };
+        let t = (t0.elapsed().as_secs_f32() / dur.as_secs_f32()).min(1.);
+        let e = paint::ease_out(t) as f64;
+        let (w, h) = self.view_size();
+        // Interpolate the centre and the zoom (geometrically) so it feels even.
+        let c0 = from.to_canvas((w / 2., h / 2.));
+        let c1 = to.to_canvas((w / 2., h / 2.));
+        let scale = (from.scale.ln() + (to.scale.ln() - from.scale.ln()) * e).exp();
+        let c = (c0.0 + (c1.0 - c0.0) * e, c0.1 + (c1.1 - c0.1) * e);
+        self.cam = Camera { x: w / 2. / scale - c.0, y: h / 2. / scale - c.1, scale };
+        if t >= 1. {
+            self.cam = to;
+            self.cam_anim = None;
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn zoom_by(&mut self, f: f64, cx: &mut Context<Self>) {
+        let (w, h) = self.view_size();
+        let mut to = self.cam_anim.map(|a| a.1).unwrap_or(self.cam);
+        to.zoom_at(f, (w / 2., h / 2.));
+        self.animate_to(to, cx);
+    }
+
+    pub(crate) fn zoom_reset(&mut self, cx: &mut Context<Self>) {
+        let (w, h) = self.view_size();
+        let mut to = self.cam;
+        to.zoom_at(1. / to.scale, (w / 2., h / 2.));
+        self.animate_to(to, cx);
+    }
+
+    /// Show everything (or the selection).
+    pub(crate) fn fit(&mut self, cx: &mut Context<Self>) {
+        let (w, h) = self.view_size();
+        let target = if self.sel.is_empty() { self.doc.data.content_bounds() } else { self.doc.bounds_of(&self.sel) };
+        if let Some(b) = target {
+            self.animate_to(Camera::fit(&b, w, h, 80., 2.), cx);
+        }
+    }
+
+    fn center_on(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(n) = self.doc.data.node(id) else { return };
+        let (w, h) = self.view_size();
+        let (cx0, cy0) = n.rect().center();
+        let scale = self.cam.scale.max(0.6);
+        self.animate_to(Camera { x: w / 2. / scale - cx0, y: h / 2. / scale - cy0, scale }, cx);
+    }
+
+    // ------------------------------------------------------------------ selection and tools
+
+    pub(crate) fn select(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        if ids != self.sel {
+            self.sel = ids;
+            self.sel_at = Instant::now();
+        }
+        if !self.sel.is_empty() {
+            self.sel_edge = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        self.commit_edit(cx);
+        if tool == Tool::Image {
+            self.pick_image_at_center(cx);
+            return;
+        }
+        if self.tool != tool {
+            self.tool = tool;
+            self.tool_epoch += 1;
+        }
+        self.popup = None;
+        if !matches!(tool, Tool::Select) {
+            self.sel_edge = None;
+        }
+        cx.notify();
+    }
+
+    fn pick_image_at_center(&mut self, cx: &mut Context<Self>) {
+        let (w, h) = self.view_size();
+        let c = self.cam.to_canvas((w / 2., h / 2.));
+        cx.emit(CanvasEvent::PickImage(c));
+    }
+
+    /// A picture chosen for the image tool: a node at `at` sized to its proportions.
+    pub fn add_image(&mut self, url: String, size: Option<(u32, u32)>, at: (f64, f64), cx: &mut Context<Self>) {
+        if self.read_only() {
+            return;
+        }
+        let (w, h) = match size {
+            Some((w, h)) if w > 0 && h > 0 => {
+                let k = (320. / w as f64).min(240. / h as f64).min(1.);
+                ((w as f64 * k).max(cv::edit::MIN_SIDE), (h as f64 * k).max(cv::edit::MIN_SIDE))
+            }
+            _ => (240., 180.),
+        };
+        let mut n = Node::new(cv::new_id(), NodeType::Image);
+        n.image_url = Some(url);
+        n.x = at.0 - w / 2.;
+        n.y = at.1 - h / 2.;
+        n.width = w;
+        n.height = h;
+        let id = self.doc.add_node(n);
+        self.born.insert(id.clone(), Instant::now());
+        self.tool = Tool::Select;
+        self.select(vec![id], cx);
+        self.changed(cx);
+    }
+
+    pub(crate) fn flash(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
+        self.status = Some((msg.into(), Instant::now()));
+        self.status_n += 1;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(2600)).await;
+            this.update(cx, |v, cx| {
+                if v.status.as_ref().is_some_and(|s| s.1.elapsed() >= Duration::from_millis(2500)) {
+                    v.status = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // ------------------------------------------------------------------ operations from the bars
+
+    pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.editing.is_some() || self.read_only() {
+            return;
+        }
+        self.gesture = None;
+        if self.doc.undo() {
+            self.prune_selection();
+            self.changed(cx);
+        }
+    }
+
+    pub(crate) fn redo(&mut self, cx: &mut Context<Self>) {
+        if self.editing.is_some() || self.read_only() {
+            return;
+        }
+        self.gesture = None;
+        if self.doc.redo() {
+            self.prune_selection();
+            self.changed(cx);
+        }
+    }
+
+    fn prune_selection(&mut self) {
+        let d = &self.doc.data;
+        self.sel.retain(|id| d.node(id).is_some());
+        if self.sel_edge.as_ref().is_some_and(|e| !d.edges.iter().any(|x| &x.id == e)) {
+            self.sel_edge = None;
+        }
+    }
+
+    pub(crate) fn delete_selection(&mut self, cx: &mut Context<Self>) {
+        let edges: Vec<String> = self.sel_edge.iter().cloned().collect();
+        if self.doc.delete(&self.sel, &edges) {
+            self.sel_edge = None;
+            self.prune_selection();
+            self.changed(cx);
+        }
+    }
+
+    pub(crate) fn duplicate_selection(&mut self, cx: &mut Context<Self>) {
+        let ids = self.doc.duplicate(&self.sel, 24.);
+        if !ids.is_empty() {
+            let now = Instant::now();
+            for id in &ids {
+                self.born.insert(id.clone(), now);
+            }
+            self.select(ids, cx);
+            self.changed(cx);
+        }
+    }
+
+    pub(crate) fn reorder_selection(&mut self, front: bool, cx: &mut Context<Self>) {
+        if self.doc.reorder(&self.sel, front) {
+            self.changed(cx);
+            self.flash(if front { "Traído al frente" } else { "Enviado al fondo" }, cx);
+        }
+    }
+
+    pub(crate) fn selection_locked(&self) -> bool {
+        !self.sel.is_empty() && self.sel.iter().all(|id| self.doc.data.node(id).is_some_and(|n| n.locked))
+    }
+
+    pub(crate) fn toggle_lock(&mut self, cx: &mut Context<Self>) {
+        let lock = !self.selection_locked();
+        if self.doc.set_locked(&self.sel, lock) {
+            self.changed(cx);
+            self.flash(if lock { "Bloqueado: no se mueve ni se borra" } else { "Desbloqueado" }, cx);
+        }
+    }
+
+    pub(crate) fn selection_grouped(&self) -> bool {
+        self.sel.iter().any(|id| self.doc.data.node(id).is_some_and(|n| n.group_id.is_some()))
+    }
+
+    pub(crate) fn toggle_group(&mut self, cx: &mut Context<Self>) {
+        if self.selection_grouped() {
+            if self.doc.ungroup(&self.sel) {
+                self.changed(cx);
+                self.flash("Grupo deshecho", cx);
+            }
+        } else if self.doc.group(&self.sel).is_some() {
+            self.changed(cx);
+            self.flash("Agrupado: se mueven juntos", cx);
+        }
+    }
+
+    pub(crate) fn rotate_selection(&mut self, cx: &mut Context<Self>) {
+        if self.doc.rotate_by(&self.sel, std::f64::consts::PI / 12.) {
+            self.changed(cx);
+        }
+    }
+
+    pub(crate) fn set_fill(&mut self, color: Option<String>, cx: &mut Context<Self>) {
+        if let Some(e) = self.sel_edge.clone() {
+            if self.doc.edit_edges(&[e], |x| x.color = color.clone()) {
+                self.changed(cx);
+            }
+        } else if self.doc.set_color(&self.sel, color) {
+            self.changed(cx);
+        }
+        self.popup = None;
+        cx.notify();
+    }
+
+    pub(crate) fn set_shape_kind(&mut self, s: ShapeType, cx: &mut Context<Self>) {
+        self.shape = s.clone();
+        if !self.sel.is_empty() && self.doc.set_shape(&self.sel, s) {
+            self.changed(cx);
+        } else if self.sel.is_empty() {
+            self.set_tool(Tool::Shape, cx);
+        }
+        self.popup = None;
+        cx.notify();
+    }
+
+    pub(crate) fn set_edge_kind(&mut self, s: EdgeStyle, cx: &mut Context<Self>) {
+        self.edge_style = s.clone();
+        if let Some(e) = self.sel_edge.clone()
+            && self.doc.edit_edges(&[e], |x| x.style = s.clone())
+        {
+            self.changed(cx);
+        }
+        self.popup = None;
+        cx.notify();
+    }
+
+    pub(crate) fn insert_template(&mut self, t: Template, cx: &mut Context<Self>) {
+        if self.read_only() {
+            return;
+        }
+        let (w, h) = self.view_size();
+        let at = self.cam.to_canvas((w / 2., h / 2.));
+        let ids = self.doc.insert(cv::template(t), at);
+        let now = Instant::now();
+        for id in &ids {
+            self.born.insert(id.clone(), now);
+        }
+        self.popup = None;
+        self.tool = Tool::Select;
+        self.select(ids, cx);
+        self.changed(cx);
+        // Make sure it is all in view.
+        if let Some(b) = self.doc.bounds_of(&self.sel)
+            && !self.cam.visible(w, h).contains_rect(&b)
+        {
+            self.animate_to(Camera::fit(&b, w, h, 80., self.cam.scale.max(0.5)), cx);
+        }
+    }
+
+    pub(crate) fn toggle_popup(&mut self, p: Popup, cx: &mut Context<Self>) {
+        self.popup = if self.popup == Some(p) { None } else { Some(p) };
+        self.popup_epoch += 1;
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------ text in place
+
+    pub(crate) fn start_edit(&mut self, id: &str, edge: bool, fresh: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only() {
+            return;
+        }
+        self.commit_edit(cx);
+        let text = if edge {
+            match self.doc.data.edges.iter().find(|e| e.id == id) {
+                Some(e) => e.label.clone(),
+                None => return,
+            }
+        } else {
+            match self.doc.data.node(id) {
+                Some(n) if !n.locked && n.ty != NodeType::Image => n.shown_text().to_string(),
+                _ => return,
+            }
+        };
+        let editor = cx.new(|cx| TextEditor::new(window, cx));
+        let end = text.len();
+        editor.update(cx, |e, cx| {
+            e.set_smart_paste(false);
+            e.load(text, 0..end, window, cx);
+            e.focus(window, cx);
+        });
+        let sub = cx.subscribe_in(&editor, window, |this, _, ev: &EditorEvent, window, cx| match ev {
+            EditorEvent::Enter | EditorEvent::Escape => {
+                this.commit_edit(cx);
+                window.focus(&this.focus, cx);
+            }
+            EditorEvent::Blurred => this.commit_edit(cx),
+            _ => cx.notify(),
+        });
+        self.editing = Some(TextEdit { id: id.to_string(), edge, editor, fresh, _sub: sub });
+        cx.notify();
+    }
+
+    pub(crate) fn commit_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.take() else { return };
+        let text = e.editor.read(cx).text().trim_end().to_string();
+        if e.edge {
+            if self.doc.edit_edges(std::slice::from_ref(&e.id), |x| x.label = text.trim().to_string()) {
+                self.changed(cx);
+            }
+        } else if e.fresh && text.trim().is_empty() {
+            // A note made for typing and left empty goes again (no trace in the history).
+            if self.doc.undo_discard() {
+                self.prune_selection();
+                self.changed(cx);
+            }
+        } else if self.doc.data.node(&e.id).is_some_and(|n| n.shown_text() != text) {
+            self.doc.set_text(&e.id, &text);
+            self.changed(cx);
+        }
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------ search
+
+    pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(s) = &self.search {
+            let e = s.editor.clone();
+            e.update(cx, |e, cx| e.focus(window, cx));
+            return;
+        }
+        let editor = cx.new(|cx| TextEditor::new(window, cx));
+        editor.update(cx, |e, cx| {
+            e.set_smart_paste(false);
+            e.load(String::new(), 0..0, window, cx);
+            e.focus(window, cx);
+        });
+        let sub = cx.subscribe_in(&editor, window, |this, _, ev: &EditorEvent, window, cx| match ev {
+            EditorEvent::Enter => this.next_hit(cx),
+            EditorEvent::Escape => {
+                this.search = None;
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }
+            EditorEvent::Edited { .. } => {
+                this.refresh_search(cx);
+                if let Some(id) = this.search.as_ref().and_then(|s| s.hits.first().cloned()) {
+                    this.center_on(&id, cx);
+                }
+            }
+            _ => {}
+        });
+        self.search = Some(SearchState { editor, hits: Vec::new(), ix: 0, _sub: sub });
+        self.popup = None;
+        cx.notify();
+    }
+
+    fn refresh_search(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &self.search else { return };
+        let q = s.editor.read(cx).text().to_string();
+        let hits = self.doc.data.search(&q);
+        if let Some(s) = &mut self.search {
+            s.ix = s.ix.min(hits.len().saturating_sub(1));
+            s.hits = hits;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn next_hit(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.search else { return };
+        if s.hits.is_empty() {
+            return;
+        }
+        s.ix = (s.ix + 1) % s.hits.len();
+        let id = s.hits[s.ix].clone();
+        self.center_on(&id, cx);
+    }
+
+    pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------ pointer
+
+    fn rel(&self, p: Point<Pixels>) -> (f64, f64) {
+        let o = self.bounds.get().origin;
+        (f32::from(p.x - o.x) as f64, f32::from(p.y - o.y) as f64)
+    }
+
+    fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.full {
+            self.cam_auto = None;
+        }
+        if !self.full {
+            if ev.button == MouseButton::Left {
+                cx.emit(CanvasEvent::Fullscreen(true));
+            }
+            return;
+        }
+        window.focus(&self.focus, cx);
+        if self.editing.is_some() {
+            self.commit_edit(cx);
+        }
+        if self.popup.take().is_some() {
+            cx.notify();
+        }
+        let s = self.rel(ev.position);
+        let p = self.cam.to_canvas(s);
+        let shift = ev.modifiers.shift;
+        if ev.button == MouseButton::Middle || (ev.button == MouseButton::Left && (self.space || self.tool == Tool::Hand)) {
+            self.gesture = Some(Gesture::Pan { last: s });
+            cx.notify();
+            return;
+        }
+        if ev.button != MouseButton::Left {
+            return;
+        }
+        if self.read_only() {
+            self.gesture = Some(Gesture::Pan { last: s });
+            return;
+        }
+        let slop = 5. / self.cam.scale;
+        match self.tool {
+            Tool::Select => self.press_select(ev, s, p, shift, window, cx),
+            Tool::Text => {
+                let mut n = Node::new(cv::new_id(), NodeType::Text);
+                n.width = 200.;
+                n.height = 120.;
+                n.x = p.0;
+                n.y = p.1 - 20.;
+                n.color = Some(NOTE_COLOR.into());
+                let id = self.doc.add_node(n);
+                self.born.insert(id.clone(), Instant::now());
+                self.tool = Tool::Select;
+                self.tool_epoch += 1;
+                self.select(vec![id.clone()], cx);
+                self.changed(cx);
+                self.start_edit(&id, false, true, window, cx);
+            }
+            Tool::Shape | Tool::Frame => self.gesture = Some(Gesture::Create { tool: self.tool, start: p, now: p }),
+            Tool::Connector => {
+                if let Some(id) = self.doc.node_at(p, slop) {
+                    self.gesture = Some(Gesture::Connect { from: id, now: p });
+                } else {
+                    self.flash("Arrastra desde un elemento hasta otro para unirlos", cx);
+                }
+            }
+            Tool::Pen | Tool::Marker => self.gesture = Some(Gesture::Draw { points: vec![Pt { x: p.0, y: p.1 }], last_screen: s }),
+            Tool::Eraser => {
+                self.fading = self.doc.strokes_near(p, ERASER_R / self.cam.scale).into_iter().collect();
+                self.gesture = Some(Gesture::Erase { path: vec![p] });
+            }
+            Tool::Image => cx.emit(CanvasEvent::PickImage(p)),
+            Tool::Hand => {}
+        }
+        cx.notify();
+    }
+
+    fn press_select(&mut self, ev: &MouseDownEvent, s: (f64, f64), p: (f64, f64), shift: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let slop = 5. / self.cam.scale;
+        // Handles of the one selected node.
+        if self.sel.len() == 1
+            && let Some(n) = self.doc.data.node(&self.sel[0]).filter(|n| !n.locked).cloned()
+        {
+            let near = |q: (f64, f64)| ((q.0 - s.0).powi(2) + (q.1 - s.1).powi(2)).sqrt() <= 8.;
+            let (_, knob) = paint::rotate_handle(&n, &self.cam);
+            if near(knob) {
+                let c = n.rect().center();
+                self.doc.checkpoint();
+                self.gesture = Some(Gesture::Rotate { id: n.id.clone(), center: c, start_angle: (p.1 - c.1).atan2(p.0 - c.0), orig: n.rotation });
+                return;
+            }
+            if let Some((h, _)) = paint::handle_points(&n, &self.cam).into_iter().find(|(_, q)| near(*q)) {
+                self.doc.checkpoint();
+                self.gesture = Some(Gesture::Resize { orig: n, handle: h, start: p });
+                return;
+            }
+        }
+        // Handles of a selected bezier connector.
+        if let Some(eid) = self.sel_edge.clone()
+            && let Some((_, cv::EdgePath::Cubic { c1, c2, .. })) = cv::geom::edge_paths(&self.doc.data).into_iter().find(|(i, _)| self.doc.data.edges[*i].id == eid)
+        {
+            for (second, cp) in [(false, c1), (true, c2)] {
+                let q = self.cam.to_screen(cp);
+                if ((q.0 - s.0).powi(2) + (q.1 - s.1).powi(2)).sqrt() <= 8. {
+                    self.doc.checkpoint();
+                    self.gesture = Some(Gesture::Control { edge: eid, second });
+                    return;
+                }
+            }
+        }
+        if let Some(id) = self.doc.node_at(p, slop) {
+            if ev.click_count >= 2 {
+                self.select(self.doc.select_set(&id), cx);
+                self.start_edit(&id, false, false, window, cx);
+                return;
+            }
+            let set = self.doc.select_set(&id);
+            let mut clicked = None;
+            if shift {
+                let mut sel = self.sel.clone();
+                if set.iter().all(|i| sel.contains(i)) {
+                    sel.retain(|i| !set.contains(i));
+                } else {
+                    sel.extend(set.into_iter().filter(|i| !self.sel.contains(i)));
+                }
+                self.select(sel, cx);
+            } else if !self.sel.contains(&id) {
+                self.select(set, cx);
+            } else {
+                clicked = Some(id.clone());
+            }
+            if self.sel.contains(&id) {
+                let ids = self.doc.move_set(&self.sel);
+                self.gesture = Some(Gesture::Move { ids, start: p, last: p, moved: false, clicked });
+            }
+            return;
+        }
+        if let Some(eid) = self.doc.edge_at(p, 6. / self.cam.scale) {
+            self.select(Vec::new(), cx);
+            self.sel_edge = Some(eid.clone());
+            if ev.click_count >= 2 {
+                self.start_edit(&eid, true, false, window, cx);
+            }
+            return;
+        }
+        // Empty canvas: double click writes a note there; a drag selects with a rectangle.
+        if ev.click_count >= 2 {
+            let mut n = Node::new(cv::new_id(), NodeType::Text);
+            n.width = 200.;
+            n.height = 120.;
+            n.x = p.0 - 100.;
+            n.y = p.1 - 60.;
+            n.color = Some(NOTE_COLOR.into());
+            let id = self.doc.add_node(n);
+            self.born.insert(id.clone(), Instant::now());
+            self.select(vec![id.clone()], cx);
+            self.changed(cx);
+            self.start_edit(&id, false, true, window, cx);
+            return;
+        }
+        self.sel_edge = None;
+        let base = if shift { self.sel.clone() } else { Vec::new() };
+        if !shift {
+            self.select(Vec::new(), cx);
+        }
+        self.gesture = Some(Gesture::Marquee { start: p, now: p, base });
+    }
+
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, over: bool, cx: &mut Context<Self>) {
+        if !self.full {
+            return;
+        }
+        let s = self.rel(ev.position);
+        let p = self.cam.to_canvas(s);
+        self.pointer = over.then_some(s);
+        let Some(g) = self.gesture.as_mut() else {
+            if over && matches!(self.tool, Tool::Select | Tool::Connector) {
+                let h = self.doc.node_at(p, 5. / self.cam.scale);
+                if h != self.hover {
+                    self.hover = h;
+                    cx.notify();
+                }
+            }
+            if over && matches!(self.tool, Tool::Eraser | Tool::Pen | Tool::Marker) {
+                cx.notify();
+            }
+            return;
+        };
+        match g {
+            Gesture::Pan { last } => {
+                self.cam.pan(s.0 - last.0, s.1 - last.1);
+                *last = s;
+                self.cam_anim = None;
+            }
+            Gesture::Move { ids, start, last, moved, .. } => {
+                let dist = ((p.0 - start.0).powi(2) + (p.1 - start.1).powi(2)).sqrt() * self.cam.scale;
+                if !*moved && dist < SLOP {
+                    return;
+                }
+                if !*moved {
+                    *moved = true;
+                    self.doc.checkpoint();
+                }
+                let (dx, dy) = (p.0 - last.0, p.1 - last.1);
+                *last = p;
+                let ids = ids.clone();
+                self.doc.move_by(&ids, dx, dy);
+            }
+            Gesture::Resize { orig, handle, start } => {
+                let (o, h, st) = (orig.clone(), *handle, *start);
+                self.doc.resize(&o, h, (p.0 - st.0, p.1 - st.1), ev.modifiers.shift);
+            }
+            Gesture::Rotate { id, center, start_angle, orig } => {
+                let mut a = *orig + (p.1 - center.1).atan2(p.0 - center.0) - *start_angle;
+                let step = std::f64::consts::PI / 12.;
+                if ev.modifiers.shift {
+                    a = (a / step).round() * step;
+                } else if (a / step).round() * step - a < 0.04 && a - (a / step).round() * step < 0.04 {
+                    a = (a / step).round() * step;
+                }
+                let id = id.clone();
+                self.doc.set_rotation(&id, a);
+            }
+            Gesture::Marquee { start, now, base } => {
+                *now = p;
+                let r = Rect::from_points(*start, *now);
+                let mut ids = base.clone();
+                for id in self.doc.nodes_in(&r) {
+                    for k in self.doc.select_set(&id) {
+                        if !ids.contains(&k) {
+                            ids.push(k);
+                        }
+                    }
+                }
+                self.sel = ids;
+                self.sel_at = Instant::now() - Duration::from_secs(1);
+            }
+            Gesture::Draw { points, last_screen } => {
+                if ((s.0 - last_screen.0).powi(2) + (s.1 - last_screen.1).powi(2)).sqrt() >= 1.5 {
+                    points.push(Pt { x: p.0, y: p.1 });
+                    *last_screen = s;
+                }
+            }
+            Gesture::Erase { path } => {
+                path.push(p);
+                let r = ERASER_R / self.cam.scale;
+                for id in self.doc.strokes_near(p, r) {
+                    self.fading.insert(id);
+                }
+            }
+            Gesture::Connect { now, .. } => {
+                *now = p;
+                self.hover = self.doc.node_at(p, 5. / self.cam.scale);
+            }
+            Gesture::Control { edge, second } => {
+                let (e, sc) = (edge.clone(), *second);
+                self.doc.set_control(&e, sc, p);
+            }
+            Gesture::Create { now, .. } => *now = p,
+        }
+        cx.notify();
+    }
+
+    fn mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(g) = self.gesture.take() else { return };
+        match g {
+            Gesture::Pan { .. } => {}
+            Gesture::Move { ids, moved, clicked, .. } => {
+                if moved {
+                    self.doc.refit_frames(&ids);
+                    if self.doc.commit() {
+                        self.changed(cx);
+                    }
+                } else if let Some(id) = clicked {
+                    // A click (no drag) on a node of a bigger selection selects just it (its group).
+                    let set = self.doc.select_set(&id);
+                    self.select(set, cx);
+                }
+            }
+            Gesture::Resize { .. } | Gesture::Rotate { .. } | Gesture::Control { .. } => {
+                if self.doc.commit() {
+                    self.changed(cx);
+                }
+            }
+            Gesture::Marquee { .. } => {
+                self.sel_at = Instant::now();
+            }
+            Gesture::Draw { points, .. } => {
+                let (color, width, kind) = if self.tool == Tool::Marker {
+                    (self.marker_color.clone(), MARKER_WIDTH, StrokeKind::Highlighter)
+                } else {
+                    (self.pen_color.clone(), self.pen_width, StrokeKind::Ink)
+                };
+                if self.doc.add_stroke(points, &color, width, kind).is_some() {
+                    self.changed(cx);
+                }
+            }
+            Gesture::Erase { path } => {
+                self.fading.clear();
+                let n = self.doc.erase_along(&path, ERASER_R / self.cam.scale);
+                if n > 0 {
+                    self.changed(cx);
+                }
+            }
+            Gesture::Connect { from, now } => {
+                self.hover = None;
+                match self.doc.node_at(now, 5. / self.cam.scale) {
+                    Some(to) if to != from => {
+                        if let Some(e) = self.doc.add_edge(&from, &to, self.edge_style.clone()) {
+                            self.changed(cx);
+                            self.select(Vec::new(), cx);
+                            self.sel_edge = Some(e);
+                        } else {
+                            self.flash("Esos dos elementos ya están unidos", cx);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Gesture::Create { tool, start, now } => {
+                let r = Rect::from_points(start, now);
+                let small = r.w * self.cam.scale < 8. && r.h * self.cam.scale < 8.;
+                let (ty, dw, dh) = if tool == Tool::Frame { (NodeType::Frame, 420., 300.) } else { (NodeType::Shape, 160., 100.) };
+                let mut n = Node::new(cv::new_id(), ty.clone());
+                if small {
+                    n.x = start.0 - dw / 2.;
+                    n.y = start.1 - dh / 2.;
+                    n.width = dw;
+                    n.height = dh;
+                } else {
+                    n.x = r.x;
+                    n.y = r.y;
+                    n.width = r.w.max(cv::edit::MIN_SIDE);
+                    n.height = r.h.max(cv::edit::MIN_SIDE);
+                }
+                if ty == NodeType::Shape {
+                    n.shape = self.shape.clone();
+                } else {
+                    n.text = "Marco".into();
+                    // The old app stored frames with a transparent fill.
+                    n.color = Some("#00000000".into());
+                }
+                let id = n.id.clone();
+                if ty == NodeType::Frame {
+                    // A frame drawn around nodes takes them in.
+                    let inside: Vec<String> = self.doc.nodes_in(&n.rect()).into_iter().filter(|i| self.doc.data.node(i).is_some_and(|m| m.ty != NodeType::Frame && n.rect().contains(m.rect().center()))).collect();
+                    n.frame_child_ids = inside;
+                    self.doc.change(|d| {
+                        // Behind what it holds.
+                        d.nodes.insert(0, n);
+                        true
+                    });
+                } else {
+                    self.doc.add_node(n);
+                }
+                self.born.insert(id.clone(), Instant::now());
+                self.tool = Tool::Select;
+                self.tool_epoch += 1;
+                self.select(vec![id.clone()], cx);
+                self.changed(cx);
+                if ty == NodeType::Shape {
+                    let _ = window;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn wheel(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
+        if self.full {
+            self.cam_auto = None;
+        }
+        if !self.full {
+            return;
+        }
+        let s = self.rel(ev.position);
+        let m = ev.modifiers;
+        self.cam_anim = None;
+        let zoom = m.control || m.platform || matches!(ev.delta, ScrollDelta::Lines(_)) && !m.shift;
+        let d = ev.delta.pixel_delta(px(40.));
+        let (dx, dy) = (f32::from(d.x) as f64, f32::from(d.y) as f64);
+        if zoom {
+            let f = (dy * 0.0025).exp();
+            self.cam.zoom_at(f, s);
+        } else if m.shift && dx == 0. {
+            self.cam.pan(dy, 0.);
+        } else {
+            self.cam.pan(dx, dy);
+        }
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------------ keyboard
+
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.full {
+            self.cam_auto = None;
+        }
+        if !self.full || self.editing.is_some() {
+            return;
+        }
+        if self.search.as_ref().is_some_and(|s| s.editor.focus_handle(cx).is_focused(window)) {
+            return;
+        }
+        let k = ev.keystroke.key.as_str();
+        let m: Modifiers = ev.keystroke.modifiers;
+        let cmd = m.control || m.platform;
+        if k == "escape" {
+            if self.gesture.is_some() {
+                self.doc.cancel();
+                self.gesture = None;
+                self.fading.clear();
+            } else if self.popup.take().is_some() {
+            } else if self.search.is_some() {
+                self.search = None;
+            } else if !self.sel.is_empty() || self.sel_edge.is_some() {
+                self.select(Vec::new(), cx);
+                self.sel_edge = None;
+            } else if self.tool != Tool::Select {
+                self.set_tool(Tool::Select, cx);
+            } else {
+                cx.emit(CanvasEvent::Fullscreen(false));
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if k == "space" && !cmd {
+            if !self.space {
+                self.space = true;
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
+        let ro = self.read_only();
+        let handled = match (k, cmd, m.shift) {
+            ("delete" | "backspace", false, _) if !ro => {
+                self.delete_selection(cx);
+                true
+            }
+            ("d", true, _) if !ro => {
+                self.duplicate_selection(cx);
+                true
+            }
+            ("g", true, false) if !ro && self.sel.len() > 1 => {
+                if !self.selection_grouped() {
+                    self.toggle_group(cx);
+                }
+                true
+            }
+            ("g", true, true) if !ro => {
+                if self.selection_grouped() {
+                    self.toggle_group(cx);
+                }
+                true
+            }
+            ("l", true, true) if !ro && !self.sel.is_empty() => {
+                self.toggle_lock(cx);
+                true
+            }
+            ("]", true, _) if !ro => {
+                self.reorder_selection(true, cx);
+                true
+            }
+            ("[", true, _) if !ro => {
+                self.reorder_selection(false, cx);
+                true
+            }
+            ("a", true, _) => {
+                let all = self.doc.data.nodes.iter().filter(|n| n.visible).map(|n| n.id.clone()).collect();
+                self.select(all, cx);
+                true
+            }
+            ("f", true, _) => {
+                self.open_search(window, cx);
+                true
+            }
+            ("0", true, _) | ("1", false, true) => {
+                self.fit(cx);
+                true
+            }
+            ("=" | "+", true, _) => {
+                self.zoom_by(1.25, cx);
+                true
+            }
+            ("-", true, _) => {
+                self.zoom_by(0.8, cx);
+                true
+            }
+            ("enter" | "f2", false, _) if !ro && self.sel.len() == 1 => {
+                let id = self.sel[0].clone();
+                self.start_edit(&id, false, false, window, cx);
+                true
+            }
+            ("enter" | "f2", false, _) if !ro && self.sel_edge.is_some() => {
+                let id = self.sel_edge.clone().unwrap_or_default();
+                self.start_edit(&id, true, false, window, cx);
+                true
+            }
+            ("up" | "down" | "left" | "right", false, _) if !ro && !self.sel.is_empty() => {
+                let step = if m.shift { 10. } else { 1. };
+                let (dx, dy) = match k {
+                    "up" => (0., -step),
+                    "down" => (0., step),
+                    "left" => (-step, 0.),
+                    _ => (step, 0.),
+                };
+                let ids = self.doc.move_set(&self.sel);
+                self.doc.checkpoint();
+                self.doc.move_by(&ids, dx, dy);
+                self.doc.refit_frames(&ids);
+                if self.doc.commit() {
+                    self.changed(cx);
+                }
+                true
+            }
+            (_, false, false) if !ro => match k {
+                "v" => {
+                    self.set_tool(Tool::Select, cx);
+                    true
+                }
+                "h" => {
+                    self.set_tool(Tool::Hand, cx);
+                    true
+                }
+                "t" => {
+                    self.set_tool(Tool::Text, cx);
+                    true
+                }
+                "r" => {
+                    self.shape = ShapeType::Rectangle;
+                    self.set_tool(Tool::Shape, cx);
+                    true
+                }
+                "o" => {
+                    self.shape = ShapeType::Ellipse;
+                    self.set_tool(Tool::Shape, cx);
+                    true
+                }
+                "c" => {
+                    self.set_tool(Tool::Connector, cx);
+                    true
+                }
+                "p" => {
+                    self.set_tool(Tool::Pen, cx);
+                    true
+                }
+                "m" => {
+                    self.set_tool(Tool::Marker, cx);
+                    true
+                }
+                "e" => {
+                    self.set_tool(Tool::Eraser, cx);
+                    true
+                }
+                "f" => {
+                    self.set_tool(Tool::Frame, cx);
+                    true
+                }
+                "i" => {
+                    self.set_tool(Tool::Image, cx);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if handled {
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    fn key_up(&mut self, ev: &KeyUpEvent, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "space" && self.space {
+            self.space = false;
+            cx.notify();
+        }
+    }
+
+    // ------------------------------------------------------------------ paint
+
+    fn stroke_bounds(&mut self) {
+        if self.stroke_bounds.0 != self.doc.revision {
+            self.stroke_bounds = (self.doc.revision, self.doc.data.strokes.iter().map(|s| s.bounds()).collect());
+        }
+    }
+
+    /// Paint the canvas (preview or editor). Called from the canvas element's paint.
+    fn paint(&mut self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut Context<Self>) {
+        self.bounds.set(bounds);
+        let t = folio_ui::tokens(cx).clone();
+        let pal = Pal::of(&t);
+        let (w, h) = (f32::from(bounds.size.width) as f64, f32::from(bounds.size.height) as f64);
+        let mut busy = false;
+        let cam = if self.full {
+            self.ensure_camera();
+            busy |= self.step_camera();
+            self.cam
+        } else {
+            match self.doc.data.content_bounds() {
+                Some(b) => Camera::fit(&b, w, h, 24., 1.),
+                None => Camera { x: w / 2., y: h / 2., scale: 1. },
+            }
+        };
+        self.stroke_bounds();
+        let now = Instant::now();
+        self.born.retain(|_, t0| now.duration_since(*t0) < Duration::from_millis(600));
+        let sel_t = (self.sel_at.elapsed().as_secs_f32() * 1000. / paint::APPEAR_MS).min(1.);
+        let hits: &[String] = self.search.as_ref().map(|s| s.hits.as_slice()).unwrap_or(&[]);
+        let hit = self.search.as_ref().and_then(|s| s.hits.get(s.ix)).map(String::as_str);
+        let editing = self.editing.as_ref().filter(|e| !e.edge).map(|e| e.id.as_str());
+        let scene = Scene {
+            data: &self.doc.data,
+            cam,
+            sel: if self.full { &self.sel } else { &[] },
+            sel_edge: if self.full { self.sel_edge.as_deref() } else { None },
+            hits,
+            hit,
+            fading: &self.fading,
+            editing,
+            images: &self.images,
+            stroke_bounds: &self.stroke_bounds.1,
+            grid: self.full && self.grid,
+            born: &self.born,
+            sel_t,
+            reduce_motion: t.reduce_motion,
+            handles: self.full && self.gesture.as_ref().is_none_or(|g| !matches!(g, Gesture::Move { moved: true, .. } | Gesture::Resize { .. } | Gesture::Rotate { .. })),
+        };
+        let t_paint = Instant::now();
+        busy |= paint::paint_scene(&scene, bounds, &pal, window, cx);
+        if self.full {
+            self.paint_live(bounds, &pal, window);
+            crate::trace!("canvas paint {:.2} ms ({} nodes, {} strokes, zoom {:.2})", t_paint.elapsed().as_secs_f64() * 1000., self.doc.data.nodes.len(), self.doc.data.strokes.len(), self.cam.scale);
+        }
+        let cursor = if !self.full {
+            CursorStyle::PointingHand
+        } else if matches!(self.gesture, Some(Gesture::Pan { .. })) {
+            CursorStyle::ClosedHand
+        } else if self.space || self.tool == Tool::Hand {
+            CursorStyle::OpenHand
+        } else {
+            match self.tool {
+                Tool::Text => CursorStyle::IBeam,
+                Tool::Pen | Tool::Marker | Tool::Shape | Tool::Frame | Tool::Connector | Tool::Eraser => CursorStyle::Crosshair,
+                _ if matches!(self.gesture, Some(Gesture::Move { moved: true, .. })) => CursorStyle::ClosedHand,
+                _ if self.hover.is_some() => CursorStyle::PointingHand,
+                _ => CursorStyle::Arrow,
+            }
+        };
+        window.set_cursor_style(cursor, hitbox);
+        if busy {
+            window.request_animation_frame();
+        }
+    }
+
+    /// What a gesture shows while it runs: marquee, the stroke being drawn, the connector being
+    /// pulled, the box of a new shape, the eraser.
+    fn paint_live(&self, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Window) {
+        use gpui::{BorderStyle, PathBuilder, size};
+        let o = bounds.origin;
+        let q = |p: (f64, f64)| {
+            let s = self.cam.to_screen(p);
+            point(o.x + px(s.0 as f32), o.y + px(s.1 as f32))
+        };
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| match &self.gesture {
+            Some(Gesture::Marquee { start, now, .. }) => {
+                let r = Rect::from_points(*start, *now);
+                let b = paint::screen_rect(&self.cam, o, &r);
+                window.paint_quad(gpui::quad(b, px(3.), paint::alpha(pal.accent, 0.08), px(1.), paint::alpha(pal.accent, 0.7), BorderStyle::Solid));
+            }
+            Some(Gesture::Draw { points, .. }) if points.len() > 1 => {
+                let (c, w) = if self.tool == Tool::Marker {
+                    (paint::alpha(paint::ink(&self.marker_color, pal), 0.35), MARKER_WIDTH)
+                } else {
+                    (paint::ink(&self.pen_color, pal), self.pen_width)
+                };
+                let w = (w * self.cam.scale) as f32;
+                let pts: Vec<Point<Pixels>> = points.iter().map(|p| q((p.x, p.y))).collect();
+                let mut pb = PathBuilder::stroke(px(w)).with_style(gpui::PathStyle::Stroke(gpui::StrokeOptions { line_width: w, line_cap: gpui::LineCap::Round, line_join: gpui::LineJoin::Round, miter_limit: 4. }));
+                pb.add_polygon(&pts, false);
+                if let Ok(p) = pb.build() {
+                    window.paint_path(p, c);
+                }
+            }
+            Some(Gesture::Connect { from, now }) => {
+                if let Some(n) = self.doc.data.node(from) {
+                    let a = cv::geom::edge_anchor(n, *now);
+                    let mut pb = PathBuilder::stroke(px(1.8)).dash_array(&[px(5.), px(4.)]);
+                    pb.move_to(q(a));
+                    pb.line_to(q(*now));
+                    if let Ok(p) = pb.build() {
+                        window.paint_path(p, pal.accent);
+                    }
+                    for id in [Some(from), self.hover.as_ref()].into_iter().flatten() {
+                        if let Some(m) = self.doc.data.node(id) {
+                            let b = paint::screen_rect(&self.cam, o, &cv::geom::node_aabb(m).inflate(4. / self.cam.scale));
+                            window.paint_quad(gpui::quad(b, px(6.), gpui::transparent_black(), px(2.), paint::alpha(pal.accent, 0.8), BorderStyle::Solid));
+                        }
+                    }
+                }
+            }
+            Some(Gesture::Create { start, now, tool }) => {
+                let r = Rect::from_points(*start, *now);
+                let b = paint::screen_rect(&self.cam, o, &r);
+                if *tool == Tool::Frame || self.shape == ShapeType::Rectangle {
+                    window.paint_quad(gpui::quad(b, px(4.), paint::alpha(pal.accent, 0.06), px(1.5), paint::alpha(pal.accent, 0.8), if *tool == Tool::Frame { BorderStyle::Dashed } else { BorderStyle::Solid }));
+                } else {
+                    let mut n = Node::new("", NodeType::Shape);
+                    n.shape = self.shape.clone();
+                    n.x = r.x;
+                    n.y = r.y;
+                    n.width = r.w.max(1.);
+                    n.height = r.h.max(1.);
+                    let pts: Vec<Point<Pixels>> = cv::geom::node_outline(&n).iter().map(|p| q(*p)).collect();
+                    let mut pb = PathBuilder::stroke(px(1.5));
+                    pb.add_polygon(&pts, true);
+                    if let Ok(p) = pb.build() {
+                        window.paint_path(p, paint::alpha(pal.accent, 0.8));
+                    }
+                }
+            }
+            _ => {
+                if self.tool == Tool::Eraser
+                    && let Some(s) = self.pointer
+                {
+                    let r = ERASER_R as f32;
+                    let c = point(o.x + px(s.0 as f32), o.y + px(s.1 as f32));
+                    window.paint_quad(gpui::quad(gpui::Bounds::new(c - point(px(r), px(r)), size(px(2. * r), px(2. * r))), px(r), paint::alpha(pal.text, 0.06), px(1.), paint::alpha(pal.text, 0.5), BorderStyle::Solid));
+                }
+            }
+        });
+        if let Some(Gesture::Erase { path }) = &self.gesture
+            && let Some(last) = path.last()
+        {
+            let r = ERASER_R as f32;
+            let c = q(*last);
+            window.paint_quad(gpui::quad(gpui::Bounds::new(c - point(px(r), px(r)), gpui::size(px(2. * r), px(2. * r))), px(r), paint::alpha(pal.danger, 0.1), px(1.), paint::alpha(pal.danger, 0.7), gpui::BorderStyle::Solid));
+        }
+    }
+
+    /// The canvas element: paints the scene and listens to the pointer over it.
+    pub(crate) fn surface(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use gpui::{IntoElement, Styled, canvas};
+        let me = cx.entity();
+        canvas(
+            move |bounds, window, _| (bounds, window.insert_hitbox(bounds, HitboxBehavior::Normal)),
+            move |_, (bounds, hitbox), window, cx| {
+                let (m, hb) = (me.clone(), hitbox.clone());
+                m.update(cx, |this, cx| this.paint(bounds, &hb, window, cx));
+                let (m, hb) = (me.clone(), hitbox.clone());
+                window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && hb.is_hovered(window) {
+                        m.update(cx, |this, cx| this.mouse_down(ev, window, cx));
+                        cx.stop_propagation();
+                    }
+                });
+                let (m, hb) = (me.clone(), hitbox.clone());
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        let over = hb.is_hovered(window);
+                        m.update(cx, |this, cx| {
+                            if this.full && (this.gesture.is_some() || over) {
+                                this.mouse_move(ev, over, cx);
+                            }
+                        });
+                    }
+                });
+                let m = me.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        m.update(cx, |this, cx| this.mouse_up(window, cx));
+                    }
+                });
+                let (m, hb) = (me.clone(), hitbox.clone());
+                window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && hb.is_hovered(window) {
+                        let full = m.read(cx).full;
+                        if full {
+                            m.update(cx, |this, cx| this.wheel(ev, cx));
+                            cx.stop_propagation();
+                        }
+                    }
+                });
+            },
+        )
+        .size_full()
+        .into_any_element()
+    }
+
+    pub(crate) fn on_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.key_down(ev, window, cx);
+    }
+
+    pub(crate) fn on_key_up(&mut self, ev: &KeyUpEvent, cx: &mut Context<Self>) {
+        self.key_up(ev, cx);
+    }
+
+    /// The node being edited, on the screen (relative to the view), and its colours.
+    pub(crate) fn editing_box(&self) -> Option<(Bounds<Pixels>, Option<(gpui::Hsla, gpui::Hsla)>, bool)> {
+        let e = self.editing.as_ref()?;
+        if e.edge {
+            let d = &self.doc.data;
+            let (i, path) = cv::geom::edge_paths(d).into_iter().find(|(i, _)| d.edges[*i].id == e.id)?;
+            let _ = i;
+            let m = self.cam.to_screen(path.midpoint());
+            return Some((Bounds::new(point(px(m.0 as f32 - 90.), px(m.1 as f32 - 16.)), gpui::size(px(180.), px(32.))), None, true));
+        }
+        let n = self.doc.data.node(&e.id)?;
+        let r = cv::geom::node_aabb(n);
+        let b = paint::screen_rect(&self.cam, point(px(0.), px(0.)), &r);
+        Some((b, None, n.ty == NodeType::Shape))
+    }
+}

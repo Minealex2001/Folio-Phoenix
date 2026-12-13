@@ -54,11 +54,13 @@ pub struct KindsState {
     pub page_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Drive blocks: a view each, and the full-screen one.
     pub drive: crate::drive_glue::DriveState,
+    /// Canvas blocks (`canvas_host.rs`).
+    pub cv: crate::canvas_host::CanvasState,
 }
 
 impl KindsState {
     pub fn new() -> Self {
-        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new() }
+        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new(), cv: Default::default() }
     }
 }
 
@@ -82,11 +84,13 @@ pub struct KindUi {
     pub database: Option<gpui::Entity<crate::database::view::DatabaseView>>,
     /// The database is shown full screen (an empty frame keeps its place).
     pub database_full: bool,
+    /// Canvas blocks: the canvas and whether it is shown full screen.
+    pub canvas: Option<(gpui::Entity<crate::canvas_view::CanvasView>, bool)>,
 }
 
 /// Does this block use [`KindUi`]?
 fn needs_ui(name: &str) -> bool {
-    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban" | "drive" | "column_list" | "template_button" | "database")
+    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban" | "drive" | "column_list" | "template_button" | "database" | "canvas")
 }
 
 /// The data row `block` needs, asking for what is missing to be loaded (see `start_kind_loads`).
@@ -114,6 +118,10 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
         "database" => {
             ui.database = page.ext.db.views.get(&block.uid).map(|(e, _)| e.clone());
             ui.database_full = page.ext.db.full.as_ref().is_some_and(|f| f.0 == block.uid);
+            return Some(ui);
+        }
+        "canvas" => {
+            ui.canvas = crate::canvas_host::row(page, block.uid);
             return Some(ui);
         }
         "breadcrumb" => {
@@ -426,6 +434,7 @@ impl PageView {
         Some(match action {
             SlashAction::Board => KindSpec { name: "kanban", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Database => KindSpec { name: "database", text: folio_core::database::Database::empty().encode(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Canvas => KindSpec { name: "canvas", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Task => KindSpec { name: "task", text: String::new(), extra: Vec::new(), pick: false, edit_title: true },
             SlashAction::Bookmark => KindSpec { name: "bookmark", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::File => KindSpec { name: "file", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
@@ -918,7 +927,7 @@ mod tests {
 
     #[test]
     fn slash_specs_cover_the_new_entries() {
-        for a in [SlashAction::Task, SlashAction::Board, SlashAction::Bookmark, SlashAction::File, SlashAction::Audio, SlashAction::Video, SlashAction::Embed] {
+        for a in [SlashAction::Task, SlashAction::Board, SlashAction::Bookmark, SlashAction::File, SlashAction::Audio, SlashAction::Video, SlashAction::Embed, SlashAction::Canvas] {
             assert!(PageView::slash_kind_spec(a).is_some(), "{a:?}");
         }
         assert!(PageView::slash_kind_spec(SlashAction::Table).is_none());

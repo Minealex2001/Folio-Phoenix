@@ -564,6 +564,12 @@ fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f
                 }
                 w.y -= 4.0;
             }
+            "canvas" => {
+                let shown = crate::canvas::svg(&b.text, &Default::default(), &mut |a| links.image_bytes(a)).and_then(|svg| crate::canvas::png(&svg, 1800).ok()).is_some_and(|png| w.image(&png, x0));
+                let st = style(Face::Italic, BODY * 0.9, MUTED);
+                let _ = shown;
+                w.para(vec![(crate::canvas::summary(&b.text), st)], x0, lh, None, false);
+            }
             "image" => {
                 let url = s(b, "url").to_string();
                 let (addr, cap) = if !url.is_empty() && !(b.text.starts_with("http") || b.text.starts_with("attachments/")) { (url, b.text.clone()) } else { (b.text.trim().to_string(), String::new()) };

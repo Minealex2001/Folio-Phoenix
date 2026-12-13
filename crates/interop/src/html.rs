@@ -255,6 +255,7 @@ fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
                 h
             }
             "image" => image(b, links),
+            "canvas" => crate::canvas::html(&b.text, &mut |a| links.image_bytes(a)),
             "file" | "audio" | "video" => {
                 let url = s(b, "url").to_string();
                 let name = if b.text.trim().is_empty() { url.rsplit('/').next().unwrap_or("archivo").to_string() } else { b.text.trim().to_string() };

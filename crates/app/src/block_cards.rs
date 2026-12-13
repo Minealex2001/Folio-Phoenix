@@ -49,7 +49,7 @@ pub fn kind_label(name: &str) -> &str {
 
 /// Kinds drawn by this module (everything else gets the placeholder).
 fn is_card(name: &str) -> bool {
-    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database")
+    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database" | "canvas")
 }
 
 /// Height model shape of a `Kind::Other` block (`gap2`: the vertical block gap, twice).
@@ -64,6 +64,7 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
         "kanban" => Shape::Fixed(gap2 + 8. + crate::kanban_board::BLOCK_H),
         "column_list" | "template_button" => crate::composite_view::shape(b, m, gap2),
         "database" => Shape::Fixed(gap2 + 8. + crate::database::BLOCK_H),
+        "canvas" => Shape::Fixed(gap2 + 8. + crate::canvas_view::BLOCK_H),
         "meeting_note" => Shape::Fixed(gap2 + 8. + crate::meeting_card::CARD_H),
         "drive" => Shape::Fixed(gap2 + 8. + crate::drive_view::BLOCK_H),
         "bookmark" => {
@@ -106,6 +107,11 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
         "database" => match ui.and_then(|u| u.database.clone().map(|b| (b, u.database_full))) {
             Some((_, true)) => div().w_full().h(px(crate::database::BLOCK_H)).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
             Some((b, false)) => div().w_full().child(b).into_any_element(),
+            None => placeholder(name, theme),
+        },
+        "canvas" => match ui.and_then(|u| u.canvas.clone()) {
+            Some((_, true)) => div().w_full().h(px(crate::canvas_view::BLOCK_H)).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
+            Some((c, false)) => div().w_full().child(c).into_any_element(),
             None => placeholder(name, theme),
         },
         "bookmark" => bookmark(block, rc, theme, ui),
@@ -617,7 +623,7 @@ mod tests {
 
     #[test]
     fn every_kind_has_a_spanish_name_and_a_fixed_or_code_shape() {
-        for n in ["mermaid", "kanban", "canvas"] {
+        for n in ["mermaid", "kanban"] {
             assert_ne!(kind_label(n), n, "{n} has no Spanish name");
             // The board is drawn by `kanban_board.rs`.
             assert_eq!(is_card(n), n == "kanban");
