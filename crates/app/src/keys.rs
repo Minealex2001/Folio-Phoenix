@@ -252,8 +252,8 @@ mod tests {
     use tempfile::TempDir;
 
     // Throwaway passwords for tests only.
-    const PW: &str = "Prueba-Alfa-2026";
-    const PW2: &str = "Otra-Clave-Beta-7";
+    const PW: &str = "Prueba-Alfa-2026"; // ggignore
+    const PW2: &str = "Otra-Clave-Beta-7"; // ggignore
 
     fn fast() -> folio_store::KdfParams {
         folio_store::KdfParams::insecure_fast_for_tests()
