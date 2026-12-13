@@ -334,7 +334,10 @@ Sin verificar o verde:
     La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
     con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
   - Pendientes:
-    - La vista bloqueada (`set_locked`) no la activa nadie.
+    - Vista «libre/ocupado» con la libreta bloqueada (instantánea solo en memoria, `cal_snapshot.rs` y
+      `cal_locked.rs`), avisos sin contenido con ella bloqueada y avisos de tareas con hora (fase 4).
+      Sin verificar: con ratón en Windows y macOS, tema claro y «Reducir movimiento», y ver el aviso del
+      sistema en pantalla (en Linux solo se comprobó el texto lanzado).
 - **Grafo:** estados de error, vacío y bloqueo.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes

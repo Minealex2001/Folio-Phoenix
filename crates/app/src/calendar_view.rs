@@ -166,6 +166,8 @@ pub struct CalendarScreen {
     show_tasks: bool,
     side_open: bool,
     locked: bool,
+    /// The notebook is locked: the busy slots come from this in-memory snapshot, never from the disk.
+    snapshot: Option<Arc<crate::cal_snapshot::BusySnapshot>>,
     composer: Option<Entity<Composer>>,
     composer_sub: Option<Subscription>,
     composer_pos: Point<Pixels>,
@@ -216,6 +218,17 @@ impl Focusable for CalendarScreen {
 
 impl CalendarScreen {
     pub fn new(db: PathBuf, writer: crate::writer::WriterHandle, sync: Entity<CalSync>, cx: &mut Context<Self>) -> Self {
+        Self::build(db, writer, sync, None, cx)
+    }
+
+    /// The «libre/ocupado» calendar of a locked notebook: it reads the snapshot only, has no writer and
+    /// syncs nothing; every control that would create, edit or open a detail is off.
+    pub fn locked(snapshot: Arc<crate::cal_snapshot::BusySnapshot>, cx: &mut Context<Self>) -> Self {
+        let sync = cx.new(CalSync::new);
+        Self::build(snapshot.db.clone(), crate::writer::WriterHandle::detached(), sync, Some(snapshot), cx)
+    }
+
+    fn build(db: PathBuf, writer: crate::writer::WriterHandle, sync: Entity<CalSync>, snapshot: Option<Arc<crate::cal_snapshot::BusySnapshot>>, cx: &mut Context<Self>) -> Self {
         let today = Clock::now().today();
         let mut s = Self {
             db,
@@ -234,7 +247,8 @@ impl CalendarScreen {
             conflicts: Default::default(),
             show_tasks: true,
             side_open: true,
-            locked: false,
+            locked: snapshot.is_some(),
+            snapshot,
             composer: None,
             composer_sub: None,
             composer_pos: point(px(0.), px(0.)),
@@ -325,17 +339,28 @@ impl CalendarScreen {
         }
     }
 
-    pub fn set_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
-        if self.locked != locked {
-            self.locked = locked;
-            cx.notify();
-        }
+    /// The locked calendar goes away: forget what it holds.
+    pub fn wipe_locked(&mut self, cx: &mut Context<Self>) {
+        self.snapshot = None;
+        self.data = None;
+        cx.notify();
     }
 
     // ---------------------------------------------------------------- loading
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let (from, to) = range_of(self.eff_view(), self.anchor, self.week_start);
+        if let Some(snap) = &self.snapshot {
+            // Locked: the slots come from memory, at once.
+            let clock = Clock::now();
+            self.rev += 1;
+            self.loading = false;
+            self.error = None;
+            let items = snap.busy_items(from, to, &cal_data::offset_at);
+            self.data = Some(CalData { from, to, today: clock.today(), items, loaded_ms: clock.now_ms, ..Default::default() });
+            cx.notify();
+            return;
+        }
         self.rev += 1;
         let rev = self.rev;
         self.loading = true;

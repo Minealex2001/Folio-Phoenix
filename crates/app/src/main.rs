@@ -62,6 +62,8 @@ mod cal_account_dialog;
 mod cal_accounts;
 mod ms_oauth;
 mod cal_alarms;
+mod cal_locked;
+mod cal_snapshot;
 mod cal_sync;
 mod cal_composer;
 mod cal_connect;

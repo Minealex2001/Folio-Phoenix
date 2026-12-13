@@ -580,6 +580,8 @@ impl FolioApp {
     }
 
     pub(crate) fn start_notebook(&mut self, startup: Startup, cx: &mut Context<Self>) {
+        // Opening a notebook (unlocking this one, or another) ends the locked calendar's snapshot.
+        self.drop_snapshot(cx);
         self.sidebar_message = Some(("Abriendo la libreta…".into(), false));
         self.page.update(cx, |p, cx| p.set_empty("Abriendo la libreta…", cx));
         self._startup_task = Some(cx.spawn(async move |this, cx| {

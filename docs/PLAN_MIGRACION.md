@@ -697,7 +697,8 @@ Plan acordado con el dueño, por fases:
     - Calendarios propios (`cal_own.rs`): crear con nombre y color, renombrar, color, «Mostrar solo
       este» y eliminar moviendo sus eventos a otro o borrándolos. Siempre queda uno. Todo con «Deshacer».
     - Avisos de eventos (`cal_alarms.rs`): notificación del sistema `n` minutos antes, comprobada cada
-      30 s. No lee nada con la libreta bloqueada. Los de todo el día cuentan desde las 09:00. Los que
+      30 s. Con la libreta bloqueada no lee el disco: avisa desde la instantánea en memoria, sin contenido
+      (ver «Libreta bloqueada» más abajo). Los de todo el día cuentan desde las 09:00. Los que
       cayeron con Folio cerrado no salen, salvo en los 5 minutos de margen. El `.ics` exportado lleva
       `VALARM`.
   - Varios días e inicio de semana, probados en la app:
@@ -814,10 +815,24 @@ Plan acordado con el dueño, por fases:
     descripción del evento; y, cuando exista la detección de llamadas (aún no hay), nombrar la llamada con
     el evento en curso. Regla: **nunca graba sin preguntar**, salvo que el dueño active «Grabar sin
     preguntar» para un calendario. Mockup en la sección 11 del mockup del calendario. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
-- **Fase 4:** avisos del sistema para eventos y tareas con hora.
-
-Visto en la revisión y sin arreglar: `CalendarScreen::set_locked` no lo llama nadie, así que la vista
-«libre/ocupado» de libreta bloqueada no se activa nunca.
+- **Fase 4** (hecha en `agent/lock`): avisos del sistema para eventos y tareas con hora, también con la
+  libreta bloqueada.
+  - Tareas (`cal_alarms.rs`): una tarea abierta con fecha y hora avisa a su hora con su título («Vence
+    ahora · 16:00 · página»); una con solo fecha avisa a las 09:00 solo si tiene «Recordarme en la fecha
+    límite» (como `TaskReminderService` de Flutter, que avisaba por fecha). Mismas reglas de margen que
+    los eventos (5 min), una vez cada aviso; la clave es la misma bloqueada y desbloqueada, así que al
+    bloquear o desbloquear no se repite nada.
+  - **Libreta bloqueada** (`cal_snapshot.rs`, `cal_locked.rs`): `lock_now` toma, justo antes de olvidar la
+    clave, una instantánea **solo en memoria** de −7 a +60 días: inicio, fin, regla de repetición y
+    minutos de aviso de cada evento, y hora de vencimiento y recordatorio de cada tarea; ningún título,
+    lugar, nota, página ni dato de la fuente (los calendarios ocultos no pintan hueco, pero sus avisos
+    siguen). Se borra al desbloquear, al abrir otra libreta y al cerrar Folio.
+  - Vista: la pantalla de bloqueo ofrece «Ver calendario (solo ocupado)» (solo si hay instantánea de esa
+    libreta). Abre el calendario encima de la pantalla de bloqueo con el aviso del mockup y «Desbloquear»,
+    que vuelve a pedir la contraseña. Sin crear, editar ni abrir detalle; sin escritor (`WriterHandle::detached`).
+    Fuera de la ventana de la instantánea no se pinta nada y el aviso dice qué días cubre.
+  - Avisos bloqueados: «Evento a las 16:00» / «Tienes un evento dentro de 10 min»; tareas: «Tarea a las
+    16:00» / «Tienes una tarea que vence ahora».
 
 ## Entrega del 2026-12-11: avisos de fallo, registro local e informe con permiso (rama `cloud/avisos-de-fallo`, PR #6)
 

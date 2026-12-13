@@ -56,6 +56,12 @@ pub struct Security {
     vis_registered: bool,
     /// A conversion or a similar long job runs: never lock under it.
     pub busy: bool,
+    /// What the calendar knew when the notebook locked (busy slots and reminder times, no content),
+    /// in memory only. Dropped when the notebook is unlocked or another one opens.
+    pub snapshot: Option<std::sync::Arc<crate::cal_snapshot::BusySnapshot>>,
+    /// The «libre/ocupado» calendar shown over the unlock screen.
+    pub peek: Option<Entity<crate::cal_locked::LockedCalendar>>,
+    peek_sub: Option<Subscription>,
     /// «Desbloqueo rápido» of the open notebook, as last read (None while reading).
     pub quick: Option<(String, crate::quick_unlock::QuickState)>,
 }
@@ -80,6 +86,9 @@ impl Security {
             integ_sub: None,
             vis_registered: false,
             busy: false,
+            snapshot: None,
+            peek: None,
+            peek_sub: None,
             quick: None,
         }
     }
@@ -175,7 +184,36 @@ impl FolioApp {
         }
     }
 
+    /// Forget the locked calendar's snapshot and close its view (the notebook is open again or gone).
+    pub(crate) fn drop_snapshot(&mut self, cx: &mut Context<Self>) {
+        self.close_peek(cx);
+        self.sec.snapshot = None;
+    }
+
+    fn close_peek(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.sec.peek.take() {
+            p.update(cx, |p, cx| p.wipe(cx));
+        }
+        self.sec.peek_sub = None;
+    }
+
+    /// «Ver calendario (solo ocupado)» on the unlock screen.
+    fn open_peek(&mut self, cx: &mut Context<Self>) {
+        let Some(snap) = self.sec.snapshot.clone() else { return };
+        let week_start = self.settings.week_start;
+        let view = cx.new(|cx| crate::cal_locked::LockedCalendar::new(snap, week_start, cx));
+        self.sec.peek_sub = Some(cx.subscribe(&view, |this, _, ev: &crate::cal_locked::LockedCalEvent, cx| match ev {
+            crate::cal_locked::LockedCalEvent::Unlock => {
+                this.close_peek(cx);
+                cx.notify();
+            }
+        }));
+        self.sec.peek = Some(view);
+        cx.notify();
+    }
+
     fn drop_lock_view(&mut self, cx: &mut Context<Self>) {
+        self.close_peek(cx);
         if let Some(l) = self.sec.lock.take() {
             l.update(cx, |l, cx| l.wipe(cx));
         }
@@ -193,7 +231,12 @@ impl FolioApp {
             .filter(|n| n.id != info.id)
             .map(|n| (n.id, n.name))
             .collect();
-        let view = cx.new(|cx| LockView::new(&info, others, cx));
+        let peek = self.sec.snapshot.as_ref().is_some_and(|s| s.notebook_id == info.id);
+        let view = cx.new(|cx| {
+            let mut v = LockView::new(&info, others, cx);
+            v.set_peek(peek);
+            v
+        });
         self.sec.lock_sub = Some(cx.subscribe(&view, |this, _, ev: &LockEvent, cx| match ev {
             LockEvent::Unlocked => this.unlock_finished(cx),
             LockEvent::SwitchNotebook(id) => {
@@ -201,6 +244,7 @@ impl FolioApp {
                 this.switch_notebook(&id, cx);
             }
             LockEvent::NewNotebook => this.show_onboarding(false, cx),
+            LockEvent::PeekCalendar => this.open_peek(cx),
         }));
         self.sec.lock = Some(view);
         self.notebook_name = info.name.clone().into();
@@ -250,6 +294,15 @@ impl FolioApp {
             p.set_empty("", cx);
         });
         self.rows_changed();
+        // The calendar's busy slots and reminder times, in memory only, while the key is still known.
+        let clock = crate::clock::Clock::now();
+        self.sec.snapshot = match crate::cal_snapshot::BusySnapshot::capture(&db, &info.id, clock.today(), clock.now_ms) {
+            Ok(s) => Some(std::sync::Arc::new(s)),
+            Err(e) => {
+                eprintln!("[folio] calendar snapshot: {e:#}");
+                None
+            }
+        };
         keys::forget(&db);
         self.show_lock(info, cx);
         self.backup_on_leave(leaving, cx);
@@ -655,6 +708,9 @@ impl FolioApp {
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
         if let Some(v) = &self.sec.lock {
+            out.push(v.clone().into_any_element());
+        }
+        if let Some(v) = &self.sec.peek {
             out.push(v.clone().into_any_element());
         }
         // Over everything: it says nothing about the notebook, so it may show over the lock screen.
