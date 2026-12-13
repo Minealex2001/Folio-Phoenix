@@ -173,6 +173,12 @@ pub struct PageExt {
     pub copied: Option<u64>,
     /// State of the task, file, bookmark and appearance features (see `kinds.rs`).
     pub k: crate::kinds::KindsState,
+    /// Columns and template buttons: one view per block (see `composite_view.rs`).
+    pub composites: crate::composite_view::Composites,
+    /// The `database` blocks (see `database/host.rs`).
+    pub db: crate::database::host::DbState,
+    /// The Mermaid diagram shown full screen (see `formula_view.rs`).
+    pub fm: crate::formula_view::FullState,
 }
 
 impl PageExt {
@@ -199,6 +205,9 @@ impl PageExt {
             settle_epoch: 0,
             copied: None,
             k: crate::kinds::KindsState::new(),
+            composites: Default::default(),
+            db: crate::database::host::DbState::new(),
+            fm: crate::formula_view::FullState::new(),
         }
     }
 }
@@ -514,6 +523,14 @@ impl PageView {
                         },
                     )),
                 );
+                if n == 1 && crate::formula_view::is_source_kind(&self.doc.blocks[ix].kind) {
+                    menu = menu.entry(folio_ui::overlays::MenuItem::new("Copiar como imagen").icon(IconName::Image).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.close_block_menu(cx);
+                            this.copy_formula_image(uid, cx);
+                        }),
+                    ));
+                }
                 if self.doc.blocks[ix].kind.is_text() {
                     menu = menu.entry(
                         folio_ui::overlays::MenuItem::new("Apariencia").icon(IconName::Type).on_click(cx.listener(move |this, _, _, cx| {
@@ -542,6 +559,7 @@ impl PageView {
                         );
                     }
                 }
+                menu = self.composite_menu_entries(menu, uid, group, cx);
                 menu = menu.entry(MenuSeparator).entry(
                     folio_ui::overlays::MenuItem::new(del).icon(IconName::Trash2).danger(true).on_click(cx.listener(
                         move |this, _, window, cx| {
@@ -1134,10 +1152,12 @@ impl PageView {
                     doc.duplicate_to(src, ix, false, now)
                 }
             }
-            SlashAction::Divider | SlashAction::Code | SlashAction::Table | SlashAction::Image => {
+            SlashAction::Divider | SlashAction::Code | SlashAction::Table | SlashAction::Image | SlashAction::Equation | SlashAction::Mermaid => {
                 let (kind, payload) = match action {
                     SlashAction::Divider => (Kind::Divider, String::new()),
                     SlashAction::Code => (Kind::Code { language: None }, String::new()),
+                    SlashAction::Equation => (Kind::Other("equation".into()), crate::formula_view::EQUATION_SEED.to_string()),
+                    SlashAction::Mermaid => (Kind::Other("mermaid".into()), crate::formula_view::MERMAID_SEED.to_string()),
                     SlashAction::Table => (Kind::Table, Table::empty(2, 2).encode()),
                     _ => (Kind::Image, String::new()),
                 };
@@ -1151,7 +1171,11 @@ impl PageView {
                     doc.insert_after(Some(ix), b, now)?;
                     ix + 1
                 };
-                if matches!(action, SlashAction::Table | SlashAction::Code) {
+                if matches!(action, SlashAction::Equation | SlashAction::Mermaid) {
+                    // The seed is selected, ready to be typed over.
+                    let len = doc.blocks[j].source.len();
+                    Some(Edited { caret: Caret { uid: doc.blocks[j].uid, sel: 0..len } })
+                } else if matches!(action, SlashAction::Table | SlashAction::Code) {
                     // Tables and code are typed into straight away.
                     Some(Edited { caret: Caret { uid: doc.blocks[j].uid, sel: 0..0 } })
                 } else {

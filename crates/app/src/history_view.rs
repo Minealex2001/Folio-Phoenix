@@ -1033,6 +1033,28 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
             .child(Icon::new(IconName::Image).size(theme.icon_size).color(theme.text_muted))
             .child(SharedString::from(format!("Imagen · {}", block.display())))
             .into_any_element(),
+        Kind::Other(name) if &**name == "drive" => div()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(theme.radius)
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
+            .flex()
+            .gap(px(8.))
+            .items_center()
+            .text_size(theme.small_size)
+            .text_color(theme.text_muted)
+            .child(Icon::new(IconName::FolderOpen).size(theme.icon_size).color(theme.text_muted))
+            .child(SharedString::from(match crate::drive_data::DriveData::parse(&block.source) {
+                Some(d) => format!("Archivos de Drive · {}", d.summary()),
+                None => "Archivos de Drive".to_string(),
+            }))
+            .into_any_element(),
+        Kind::Other(name) if folio_interop::composite::is_composite(name) => crate::composite_view::read_only(name, &block.source, theme),
+        Kind::Other(_) if crate::formula_view::is_source_kind(&block.kind) => crate::formula_view::history_row(block, theme, struck),
+        Kind::Other(name) if &**name == "canvas" => crate::canvas_preview::canvas_read_only(&block.source, theme),
+        Kind::Other(name) if &**name == "database" => crate::canvas_preview::database_read_only(&block.source, theme),
         Kind::Other(name) => div()
             .px(px(12.))
             .py(px(8.))
@@ -1124,8 +1146,15 @@ fn preview_row(d: &PreviewData, diff: Option<DiffBase>, ix: usize, selected: boo
     };
     let mut content = div().flex_1().min_w_0().child(read_only_block(block, theme, matches!(mark, RowMark::Removed)));
     if let RowMark::Changed { before, fields } = mark {
-        let line = if fields.contains(&"text") {
-            let b: String = before.chars().take(240).collect();
+        let drive = (fields.contains(&"text") && matches!(&block.kind, Kind::Other(n) if &**n == "drive")).then(|| crate::drive_extra::history_change(before, &block.source)).flatten();
+        let line = if let Some(drive) = drive {
+            drive
+        } else if fields.contains(&"text") {
+            let readable = match &block.kind {
+                Kind::Other(k) => crate::canvas_preview::before_line(k, before),
+                _ => None,
+            };
+            let b: String = readable.as_deref().unwrap_or(before).chars().take(240).collect();
             format!("Antes: {}", if b.trim().is_empty() { "(vacío)".to_string() } else { b })
         } else {
             format!("Cambió: {}", fields.join(", "))

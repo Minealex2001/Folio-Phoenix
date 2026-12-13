@@ -31,11 +31,25 @@ pub enum SlashAction {
     Task,
     /// Kanban board block.
     Board,
+    /// Database block (typed rows, several views).
+    Database,
+    /// Infinite canvas block.
+    Canvas,
+    /// LaTeX equation block.
+    Equation,
+    /// Mermaid diagram block.
+    Mermaid,
     Bookmark,
     File,
     Audio,
     Video,
     Embed,
+    /// Drive block: visual folders of attached files.
+    Drive,
+    /// Two or three columns of blocks.
+    Columns,
+    /// A button that inserts a set of blocks.
+    TemplateButton,
     /// Inline command: insert today's date as text.
     InsertDate,
     /// Inline command: duplicate the previous block.
@@ -69,11 +83,18 @@ pub const ITEMS: &[SlashItem] = &[
     SlashItem { action: SlashAction::Table, label: "Tabla", hint: "Tabla editable", keywords: "table tabla grid", icon: IconName::Table },
     SlashItem { action: SlashAction::Task, label: "Tarea con fecha", hint: "Tarea con fecha, prioridad y estado", keywords: "task tarea fecha date priority prioridad estado due vence", icon: IconName::ListChecks },
     SlashItem { action: SlashAction::Board, label: "Tablero", hint: "Tablero Kanban con las tareas de la página", keywords: "kanban board tablero columnas tareas trello", icon: IconName::LayoutGrid },
+    SlashItem { action: SlashAction::Database, label: "Base de datos", hint: "Filas con propiedades y vistas de tabla, tablero, calendario…", keywords: "database base de datos tabla notion propiedades", icon: IconName::Table },
+    SlashItem { action: SlashAction::Canvas, label: "Lienzo", hint: "Lienzo infinito con notas, formas, conectores y dibujo", keywords: "canvas lienzo pizarra whiteboard dibujo diagrama mapa", icon: IconName::Pencil },
+    SlashItem { action: SlashAction::Equation, label: "Ecuación", hint: "Fórmula matemática en LaTeX", keywords: "equation ecuacion formula latex math matematicas tex katex", icon: IconName::Hash },
+    SlashItem { action: SlashAction::Mermaid, label: "Diagrama Mermaid", hint: "Diagrama de flujo, secuencia, Gantt…", keywords: "mermaid diagram diagrama flowchart flujo secuencia gantt grafico", icon: IconName::GitBranch },
     SlashItem { action: SlashAction::Bookmark, label: "Marcador", hint: "Tarjeta con un enlace", keywords: "bookmark marcador enlace link url web", icon: IconName::Link },
     SlashItem { action: SlashAction::File, label: "Archivo", hint: "Adjunta un archivo (PDF, documento...)", keywords: "file archivo adjunto attachment pdf documento", icon: IconName::Paperclip },
     SlashItem { action: SlashAction::Audio, label: "Audio", hint: "Adjunta un archivo de audio", keywords: "audio sonido musica mp3 wav", icon: IconName::Music },
     SlashItem { action: SlashAction::Video, label: "Vídeo", hint: "Adjunta un archivo de vídeo", keywords: "video vídeo pelicula mp4", icon: IconName::Video },
     SlashItem { action: SlashAction::Embed, label: "Incrustado", hint: "Tarjeta de una página o vídeo web", keywords: "embed incrustar youtube web iframe", icon: IconName::ExternalLink },
+    SlashItem { action: SlashAction::Drive, label: "Archivos de Drive", hint: "Carpetas visuales con archivos adjuntos", keywords: "drive archivos files carpetas folders adjuntos almacenamiento", icon: IconName::FolderOpen },
+    SlashItem { action: SlashAction::Columns, label: "Columnas", hint: "Bloques en 2 o 3 columnas", keywords: "columns columnas column_list layout lado", icon: IconName::PanelLeft },
+    SlashItem { action: SlashAction::TemplateButton, label: "Botón de plantilla", hint: "Un botón que inserta bloques", keywords: "template button plantilla boton insertar repetir", icon: IconName::Layers },
     SlashItem { action: SlashAction::InsertDate, label: "Fecha de hoy", hint: "Inserta la fecha actual", keywords: "date fecha hoy today", icon: IconName::Calendar },
     SlashItem { action: SlashAction::DuplicatePrev, label: "Duplicar bloque anterior", hint: "Copia el bloque de arriba", keywords: "duplicate duplicar copiar", icon: IconName::Copy },
 ];

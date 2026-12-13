@@ -14,6 +14,7 @@ pub mod order;
 pub mod queries;
 pub mod schema;
 pub mod search;
+pub mod readable;
 pub mod synth;
 
 mod encrypted;

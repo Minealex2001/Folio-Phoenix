@@ -930,7 +930,7 @@ impl ImpexView {
         vec![
             row(IconName::FileText, "Archivos Markdown", "Notas .md, .markdown o .txt, con sus imágenes y archivos enlazados."),
             row(IconName::Folder, "Una carpeta", "Una bóveda de Obsidian o una exportación de Folio: las carpetas se convierten en páginas y subpáginas."),
-            row(IconName::Inbox, "Un ZIP de Notion", "La exportación «Markdown y CSV» de Notion; las bases de datos llegan como una tabla con sus páginas."),
+            row(IconName::Inbox, "Un ZIP de Notion", "La exportación «Markdown y CSV» de Notion; las bases de datos llegan como bases de datos de Folio, con una página por fila."),
             row(IconName::ShieldCheck, "Una copia de Folio", "Un archivo .foliobackup se restaura como libreta nueva, con su cifrado."),
             div()
                 .text_size(t.text_sm)

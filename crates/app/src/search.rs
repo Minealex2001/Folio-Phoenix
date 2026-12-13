@@ -211,7 +211,7 @@ impl Render for SearchView {
         if !empty_query {
             for (i, h) in self.hits.iter().enumerate() {
                 let i = i + off;
-                let (detail, hits) = if h.block_id.is_some() { folio_store::search::split_hits(&h.snippet.replace('\n', " ")) } else { (String::new(), Vec::new()) };
+                let (detail, hits) = if h.block_id.is_some() { folio_store::search::split_hits(&crate::composite_view::tidy_snippet(&h.snippet).unwrap_or_else(|| h.snippet.clone()).replace('\n', " ")) } else { (String::new(), Vec::new()) };
                 let mut item = PaletteItem::new(
                     if h.block_id.is_some() { IconName::Type } else { IconName::FileText },
                     SharedString::from(h.title.clone()),

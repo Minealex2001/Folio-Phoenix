@@ -144,6 +144,17 @@ fn fence(code: &str, info: &str) -> String {
     format!("{f}{info}\n{code}\n{f}")
 }
 
+/// An equation as `$$` lines (what Obsidian, Notion, GitHub and most editors read), or as a
+/// ```math fence when the source itself would end the `$$` block early (a `$$` or a blank line).
+fn math_md(tex: &str) -> String {
+    let tex = tex.trim();
+    if tex.is_empty() || tex.contains("$$") || tex.lines().any(|l| l.trim().is_empty()) {
+        fence(tex, "math")
+    } else {
+        format!("$$\n{tex}\n$$")
+    }
+}
+
 fn s<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
     m.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -216,6 +227,8 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         "callout" => (format!("> [!NOTE]\n> {}", text_md(&rw.text(&text()), "> ")), None),
         "divider" => ("---".into(), None),
         "code" => (fence(&b.text, s(&b.extra, "codeLanguage")), None),
+        "equation" => (math_md(&b.text), None),
+        "mermaid" => (fence(&b.text, "mermaid"), None),
         "table" => (table_md(&crate::table::parse(&b.text), rw), None),
         "image" => {
             let url = s(&b.extra, "url").trim().to_string();
@@ -235,7 +248,14 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
             if url.is_empty() { (text_md(&title, ""), None) } else { (format!("[{}]({})", title.replace('[', "\\[").replace(']', "\\]"), url.replace(' ', "%20")), None) }
         }
         "task" => (task_md(b), Some(2)),
+        "database" => match crate::table::database_rows(&b.text) {
+            Some(rows) => (table_md(&rows, rw), None),
+            None => ("*Base de datos*".into(), None),
+        },
         "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
+        "drive" => (drive_md(&b.text, rw), None),
+        "column_list" | "template_button" => (composite_md(b, rw), None),
+        "canvas" => (crate::canvas::markdown(&b.text), None),
         "meeting_note" => (meeting_md(b), None),
         "toc" => ("*Índice de la página*".into(), None),
         "breadcrumb" => ("*Ruta de la página*".into(), None),
@@ -247,6 +267,77 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
             }
         }
     }
+}
+
+/// A drive block as nested lists: a line per file (linked to its exported copy), folders as items.
+fn drive_md(text: &str, rw: &mut Rewrites) -> String {
+    use crate::drive::{Node, size_label, tree};
+    fn esc(n: &str) -> String {
+        n.replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]").replace('\n', " ")
+    }
+    fn walk(nodes: &[Node], depth: usize, rw: &mut Rewrites, out: &mut Vec<String>) {
+        let pad = "  ".repeat(depth);
+        for n in nodes {
+            match n {
+                Node::Folder { name, children } => {
+                    out.push(format!("{pad}- 📁 **{}**", esc(name)));
+                    walk(children, depth + 1, rw, out);
+                }
+                Node::File { name, url, size } => {
+                    let dest = rw.address(url);
+                    let link = if dest.is_empty() { esc(name) } else { format!("[{}]({})", esc(name), dest.replace(' ', "%20")) };
+                    out.push(format!("{pad}- {link}{}", size.map(|s| format!(" ({})", size_label(s))).unwrap_or_default()));
+                }
+            }
+        }
+    }
+    let Some(nodes) = tree(text) else { return fence(text, "drive") };
+    if nodes.is_empty() {
+        return "*Archivos de Drive: vacío*".into();
+    }
+    let mut lines = vec!["**Archivos de Drive**".to_string(), String::new()];
+    walk(&nodes, 0, rw, &mut lines);
+    lines.join("\n")
+}
+
+/// The text a block stores, as written in a marker: media addresses and drive entries point at
+/// the exported copies of their files.
+fn stored_text(b: &Block, rw: &mut Rewrites) -> String {
+    match b.kind.as_str() {
+        "image" | "file" | "audio" | "video" => rw.address(&b.text),
+        "drive" => crate::drive::rewrite_urls(&b.text, &mut |u| rw.address(u)),
+        _ => rw.text(&b.text),
+    }
+}
+
+/// Columns and template buttons: their inner blocks as Markdown, in order (a column after the
+/// other, under a small heading; a template's blocks quoted under its label). The block itself
+/// travels whole in the `folio-block` marker around this, so importing gives it back.
+fn composite_md(b: &Block, rw: &mut Rewrites) -> String {
+    use crate::composite::{self, Columns, Template};
+    let list = |blocks: &[Block], rw: &mut Rewrites| -> String {
+        let mut num = 0;
+        let mut out = Vec::new();
+        for ib in blocks {
+            num = if composite::canonical(&ib.kind) == "numbered" { num + 1 } else { 0 };
+            let (md, _) = match ib.kind.as_str() {
+                "equation" => (format!("$$\n{}\n$$", ib.text.trim()), None),
+                _ => readable(ib, num, rw),
+            };
+            out.push(md);
+        }
+        out.join("\n\n")
+    };
+    if b.kind == composite::COLUMNS {
+        let c = Columns::load(&b.text, &mut String::new);
+        let n = c.columns.len();
+        let parts: Vec<String> = c.columns.iter().enumerate().map(|(i, col)| format!("*Columna {} de {n}*\n\n{}", i + 1, list(&col.blocks, rw))).collect();
+        return parts.join("\n\n");
+    }
+    let t = Template::load(&b.text);
+    let inner = list(&t.blocks, rw);
+    let quoted: Vec<String> = inner.split('\n').map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") }).collect();
+    format!("**[{}]** *(botón de plantilla)*\n\n{}", t.shown_label().replace('[', "\\[").replace(']', "\\]"), quoted.join("\n"))
 }
 
 fn same_table(a: &Block, b: &Block) -> bool {
@@ -300,8 +391,7 @@ pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
                 attrs.insert("type".into(), Value::String(b.kind.clone()));
             }
             if p.text != b.text && !same_table(p, b) {
-                let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
-                let t = if media { rw.address(&b.text) } else { rw.text(&b.text) };
+                let t = stored_text(b, &mut rw);
                 attrs.insert("text".into(), Value::String(t));
             }
             if p.checked != b.checked {
@@ -324,8 +414,7 @@ pub fn render(blocks: &[Block], links: &mut dyn Links) -> String {
         } else {
             let mut o = Map::new();
             o.insert("type".into(), Value::String(b.kind.clone()));
-            let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
-            let t = if media { rw.address(&b.text) } else { rw.text(&b.text) };
+            let t = stored_text(b, &mut rw);
             if !t.is_empty() {
                 o.insert("text".into(), Value::String(t));
             }

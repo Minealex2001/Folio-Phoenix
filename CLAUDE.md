@@ -311,6 +311,13 @@ Sin verificar o verde:
   `.github/ISSUE_TEMPLATE`. Probado a mano bajo Xvfb; probado en CI: prueba de humo (pánico y error en
   vivo) en Linux y macOS, pruebas unitarias en los tres. Sin ver en Windows ni en un Mac, ni con «Reducir
   movimiento», ni con una libreta cifrada. El dueño tiene que crear las etiquetas `fallo` y `petición`.
+- **Bloques que faltaban** (PR #13, `cloud/ecuaciones-y-diagramas`, 2026-12-13): ecuación y Mermaid
+  (`crates/formula`, `formula_view.rs`), columnas y botón de plantilla (`composite_*.rs`), base de datos
+  (`folio-core::database`, `crates/app/src/database/`), lienzo (`folio-core::canvas`, `canvas_*.rs`) y Drive
+  (`drive_*.rs`); mismo JSON que la app antigua. Probados en Linux bajo Xvfb; Windows y macOS solo en CI. Ya
+  no queda ningún tipo de la app antigua como tarjeta genérica salvo `spotify`/`systemMedia` (integraciones).
+  Página de prueba con los bloques que se quieran: `FOLIO_SEED_DIR` + `FOLIO_SEED_BLOCKS=<jsonl>` en la
+  prueba `seed_blocks_data_dir`. Detalle y pendientes en `docs/PLAN_MIGRACION.md`.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de

@@ -302,6 +302,26 @@ impl Writer<'_> {
         }
     }
 
+    /// A drawn equation or diagram: `w`×`h` points wide at most (smaller if it does not fit),
+    /// centred between `x0` and the right margin.
+    fn picture(&mut self, bytes: &[u8], w: f32, h: f32, x0: f32) -> bool {
+        let mut warn = Vec::new();
+        let Ok(img) = RawImage::decode_from_bytes(bytes, &mut warn) else { return false };
+        let pw = img.width.max(1) as f32;
+        let fit = ((RIGHT - x0) / w.max(1.0)).min((TOP - BOTTOM - 20.0) / h.max(1.0)).min(1.0);
+        let (w, h) = (w * fit, h * fit);
+        self.need(h + 10.0);
+        let id = self.doc.add_image(&img);
+        self.y -= 5.0;
+        let x = x0 + ((RIGHT - x0) - w) / 2.0;
+        self.ops.push(Op::UseXobject {
+            id,
+            transform: XObjectTransform { translate_x: Some(Pt(x)), translate_y: Some(Pt(self.y - h)), dpi: Some(pw * 72.0 / w), ..Default::default() },
+        });
+        self.y -= h + 7.0;
+        true
+    }
+
     fn image(&mut self, bytes: &[u8], x0: f32) -> bool {
         let mut warn = Vec::new();
         let Ok(img) = RawImage::decode_from_bytes(bytes, &mut warn) else { return false };
@@ -373,13 +393,61 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
     let mut doc = PdfDocument::new(title);
     let ids = [doc.add_font(&fonts.faces[0]), doc.add_font(&fonts.faces[1]), doc.add_font(&fonts.faces[2])];
     let mut w = Writer { fonts, ids, pages: Vec::new(), ops: Vec::new(), y: TOP, doc: &mut doc, missing: 0 };
-    let body = style(Face::Sans, BODY, INK);
-    let lh = BODY * 1.55;
     let t = if title.trim().is_empty() { "Sin título" } else { title };
     w.para(vec![(t.to_string(), style(Face::Serif, 24.0, INK))], LEFT, 32.0, None, false);
     w.y -= 10.0;
+    blocks_pdf(&mut w, blocks, links, 0.0);
+    let missing = w.missing;
+    let last = std::mem::take(&mut w.ops);
+    w.pages.push(last);
+    let pages: Vec<PdfPage> = std::mem::take(&mut w.pages).into_iter().map(|ops| {
+        let mut all = vec![];
+        all.extend(ops);
+        PdfPage::new(Mm(210.0), Mm(297.0), all)
+    }).collect();
+    if missing > 0 {
+        links.notes.add("PDF: caracteres sin glifo en las fuentes (emoji, CJK) omitidos", None);
+    }
+    let mut warnings = Vec::new();
+    let bytes = doc.with_pages(pages).save(&PdfSaveOptions::default(), &mut warnings);
+    anyhow::ensure!(bytes.starts_with(b"%PDF"), "no se pudo generar el PDF");
+    Ok(bytes)
+}
+
+/// Columns: one after the other under a small label (a PDF page is one flow); a template button:
+/// its label, then the blocks it inserts, indented.
+fn composite_pdf(w: &mut Writer, b: &Block, links: &mut PageLinks, x0: f32) {
+    use crate::composite::{self, Columns, Template};
+    let lh = BODY * 1.55;
+    let label = |w: &mut Writer, t: String| {
+        w.y -= 4.0;
+        w.para(vec![(t, style(Face::Italic, BODY * 0.85, FAINT))], x0, lh, None, false);
+    };
+    if b.kind == composite::COLUMNS {
+        let c = Columns::load(&b.text, &mut String::new);
+        let n = c.columns.len();
+        for (i, col) in c.columns.iter().enumerate() {
+            label(w, format!("Columna {} de {n}", i + 1));
+            blocks_pdf(w, &col.blocks, links, x0 - LEFT + 12.0);
+        }
+        return;
+    }
+    let t = Template::load(&b.text);
+    let mut st = style(Face::Sans, BODY, ACCENT);
+    st.bold = true;
+    w.y -= 3.0;
+    w.para(vec![(t.shown_label().to_string(), st), ("  · botón de plantilla".into(), style(Face::Sans, BODY * 0.85, FAINT))], x0, lh, Some(SOFT), false);
+    blocks_pdf(w, &t.blocks, links, x0 - LEFT + 12.0);
+}
+
+/// Draw a list of blocks (a page body, a column) `indent` points right of the margin.
+fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f32) {
+    let body = style(Face::Sans, BODY, INK);
+    let lh = BODY * 1.55;
     let mut counters: Vec<u32> = Vec::new();
     for b in blocks {
+        let as_table = crate::table::database_as_table(b);
+        let b = as_table.as_ref().unwrap_or(b);
         let d = b.depth as usize;
         counters.resize(counters.len().max(d + 1), 0);
         counters.truncate(d + 1);
@@ -388,7 +456,7 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
         } else {
             counters[d] = 0;
         }
-        let x0 = LEFT + (d as f32 * 18.0).min(180.0);
+        let x0 = LEFT + indent + (d as f32 * 18.0).min(180.0);
         let marker = |w: &mut Writer, m: &str, color| {
             let st = style(Face::Sans, BODY, color);
             let (m, mw) = w.measure(m, &st);
@@ -419,16 +487,16 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
                 w.para(runs(&b.text, &st, links), x0, size * 1.35, None, false);
             }
             "bullet" | "bulleted" | "toggle" => {
-                marker(&mut w, if b.kind == "toggle" { "▸" } else { "•" }, MUTED);
+                marker(&mut *w, if b.kind == "toggle" { "▸" } else { "•" }, MUTED);
                 w.para(runs(&b.text, &body, links), x0 + 18.0, lh, None, false);
             }
             "numbered" => {
-                marker(&mut w, &format!("{}.", counters[d]), MUTED);
+                marker(&mut *w, &format!("{}.", counters[d]), MUTED);
                 w.para(runs(&b.text, &body, links), x0 + 18.0, lh, None, false);
             }
             "todo" | "checkbox" => {
                 let done = b.checked == Some(true);
-                check(&mut w, done);
+                check(&mut *w, done);
                 let st = if done { Style { strike: true, ..style(Face::Sans, BODY, FAINT) } } else { body.clone() };
                 w.para(runs(&b.text, &st, links), x0 + 18.0, lh, None, false);
             }
@@ -436,7 +504,7 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
                 let m: serde_json::Map<String, Value> = serde_json::from_str(&b.text).ok().and_then(|v: Value| v.as_object().cloned()).unwrap_or_default();
                 let g = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                 let done = g("status") == "done";
-                check(&mut w, done);
+                check(&mut *w, done);
                 let title = Some(g("title")).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Tarea sin título".into());
                 let mut r = runs(&title, &if done { style(Face::Sans, BODY, FAINT) } else { body.clone() }, links);
                 let mut meta = Vec::new();
@@ -516,6 +584,19 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
                 }
                 w.y -= 4.0;
             }
+            "canvas" => {
+                let shown = crate::canvas::svg(&b.text, &Default::default(), &mut |a| links.image_bytes(a)).and_then(|svg| crate::canvas::png(&svg, 1800).ok()).is_some_and(|png| w.image(&png, x0));
+                let st = style(Face::Italic, BODY * 0.9, MUTED);
+                let _ = shown;
+                w.para(vec![(crate::canvas::summary(&b.text), st)], x0, lh, None, false);
+            }
+            // Drawn at four pixels per point (sharp when printed); the source if it cannot be.
+            k if crate::formula::is_drawn(k)
+                && crate::formula::png(k, &b.text, BODY * 1.21, 4.0).is_some_and(|(png, pw, ph)| {
+                    // Equations follow the body size; diagrams are drawn in CSS pixels (0.75 pt).
+                    let f = if k == "equation" { 1.0 } else { 0.75 };
+                    w.picture(&png, pw * f, ph * f, x0)
+                }) => {}
             "image" => {
                 let url = s(b, "url").to_string();
                 let (addr, cap) = if !url.is_empty() && !(b.text.starts_with("http") || b.text.starts_with("attachments/")) { (url, b.text.clone()) } else { (b.text.trim().to_string(), String::new()) };
@@ -547,6 +628,41 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
                 }
                 w.para(vec![(title, st), (format!("\n{url}"), style(Face::Sans, BODY * 0.85, FAINT))], x0, lh, Some(SOFT), false);
             }
+            "drive" => {
+                use crate::drive::{Node, size_label, tree};
+                fn walk(w: &mut Writer, nodes: &[Node], depth: usize, x0: f32, lh: f32, links: &mut PageLinks) {
+                    let x = x0 + 14.0 * depth as f32;
+                    for n in nodes {
+                        match n {
+                            Node::Folder { name, children } => {
+                                let mut st = style(Face::Sans, BODY, INK);
+                                st.bold = true;
+                                w.para(vec![(format!("{name}/"), st)], x, lh, None, false);
+                                walk(w, children, depth + 1, x0, lh, links);
+                            }
+                            Node::File { name, url, size } => {
+                                let mut st = style(Face::Sans, BODY, ACCENT);
+                                st.link = if url.starts_with("http") { Some(url.clone()) } else { links.asset(url).map(|p| crate::names::encode_path(&p)) };
+                                let mut runs = vec![(name.clone(), st)];
+                                if let Some(s) = size {
+                                    runs.push((format!("  ({})", size_label(*s)), style(Face::Sans, BODY * 0.85, FAINT)));
+                                }
+                                w.para(runs, x, lh, None, false);
+                            }
+                        }
+                    }
+                }
+                let mut head = style(Face::Sans, BODY, INK);
+                head.bold = true;
+                w.y -= 4.0;
+                w.para(vec![("Archivos de Drive".into(), head)], x0, lh, Some(SOFT), false);
+                match tree(&b.text) {
+                    Some(nodes) if nodes.is_empty() => w.para(vec![("Vacío".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
+                    Some(nodes) => walk(w, &nodes, 0, x0, lh, links),
+                    None => w.para(vec![("(datos del bloque no legibles)".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
+                }
+            }
+            "column_list" | "template_button" => composite_pdf(w, b, links, x0),
             "kanban" => w.para(vec![("Tablero Kanban: sus tarjetas son las tareas de esta página.".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
             "meeting_note" => {
                 let mut st = style(Face::Serif, 13.0, INK);
@@ -571,21 +687,6 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
             _ => {}
         }
     }
-    let missing = w.missing;
-    let last = std::mem::take(&mut w.ops);
-    w.pages.push(last);
-    let pages: Vec<PdfPage> = std::mem::take(&mut w.pages).into_iter().map(|ops| {
-        let mut all = vec![];
-        all.extend(ops);
-        PdfPage::new(Mm(210.0), Mm(297.0), all)
-    }).collect();
-    if missing > 0 {
-        links.notes.add("PDF: caracteres sin glifo en las fuentes (emoji, CJK) omitidos", None);
-    }
-    let mut warnings = Vec::new();
-    let bytes = doc.with_pages(pages).save(&PdfSaveOptions::default(), &mut warnings);
-    anyhow::ensure!(bytes.starts_with(b"%PDF"), "no se pudo generar el PDF");
-    Ok(bytes)
 }
 
 #[cfg(test)]

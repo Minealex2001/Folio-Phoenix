@@ -27,6 +27,10 @@ zeroize = "1"
 # Recovery-key sheet (pure Rust, embeds a subset of the bundled fonts).
 printpdf = { version = "0.13", default-features = false, features = ["text_layout"] }
 gpui = "0.3.0"
+# Equation (LaTeX) and Mermaid blocks drawn natively (see crates/formula).
+folio-formula = { path = "../formula" }
+# Frames of the drawings handed to GPUI as bitmaps (the image crate GPUI already uses). MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false }
 gpui_platform = "0.3.0"
 # The native handle of the floating meeting window, to ask Windows for rounded corners (already used by gpui).
 raw-window-handle = "0.6"
@@ -36,6 +40,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 futures = "0.3"
 # The Documents folder on Windows, macOS and Linux (default place for backups). MIT/Apache-2.0.
 dirs = "6"
+# Rotated canvas nodes drawn turned (text and pictures; gpui cannot turn them): the resvg/tiny-skia
+# folio-interop already uses for the canvas PNG export, and the image/smallvec gpui's RenderImage is
+# made of. All already in the tree. Apache-2.0 OR MIT (resvg) / BSD-3-Clause (tiny-skia) / MIT OR Apache-2.0.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+smallvec = "1"
 # Microsoft sign-in (OAuth 2.0 with PKCE): random verifier and state, its SHA-256 challenge in base64url.
 # The same versions folio-store and folio-update use. MIT OR Apache-2.0.
 sha2 = "0.11"
@@ -71,6 +80,9 @@ x11rb = { version = "0.13", default-features = false }
 # Desbloqueo rápido on Linux (quick_unlock/linux.rs): the Secret Service over D-Bus (GNOME Keyring, KWallet,
 # KeePassXC). The same oo7 and features gpui already uses for its credentials. MIT.
 oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+# «Copiar imagen» de ecuaciones y diagramas (formula_view.rs): gpui 0.3.0 only puts text on the Linux
+# clipboard (X11 and Wayland), so the PNG goes through arboard there. MIT OR Apache-2.0.
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
 
 # On macOS GPUI only draws text with its `font-kit` feature: without it gpui_platform_macos falls back to
 # NoopTextSystem and the window shows no text at all (seen on the owner's Mac on 2026-12-11).

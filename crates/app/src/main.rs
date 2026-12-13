@@ -7,6 +7,7 @@
 mod app;
 mod crash;
 mod crash_ui;
+mod formula_view;
 mod diag;
 mod backups;
 mod backup_ui;
@@ -84,10 +85,27 @@ mod block_cards;
 mod bookmark;
 mod file_block;
 mod kinds;
+mod database;
 mod kanban;
 mod kanban_board;
 mod kanban_view;
+mod drive_data;
+mod drive_view;
+mod drive_glue;
+mod drive_extra;
+mod drive_viewer;
+mod drive_dialogs;
+mod composite_view;
+mod composite_group;
 mod kanban_sheet;
+mod canvas_view;
+mod canvas_paint;
+mod canvas_ui;
+mod canvas_host;
+mod canvas_export;
+mod canvas_clip;
+mod canvas_raster;
+mod canvas_preview;
 mod task_block;
 mod task_view;
 mod code;
@@ -329,6 +347,7 @@ fn main() {
         }
         editor::bind_keys(cx);
         page::bind_keys(cx);
+        canvas_view::bind_keys(cx);
         app::bind_keys(cx);
 
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);

@@ -14,7 +14,7 @@ use std::ops::Range;
 use crate::model::{DocBlock, Kind};
 
 mod glue;
-pub(crate) use glue::{SelState, bind_keys, is_block_clip, port};
+pub(crate) use glue::{SelState, bind_keys, clip_blocks, is_block_clip, port};
 
 /// How deep the blocks are; lets the model work on plain numbers in tests and on
 /// `DocBlock`s in the app.
@@ -311,6 +311,12 @@ fn block_markdown(b: &DocBlock, indent: usize) -> (String, bool) {
             let addr = b.source.lines().next().unwrap_or("");
             (format!("{pad}![{}]({addr})", r.caption), false)
         }
+        Kind::Other(n) if &**n == "drive" => match crate::drive_data::DriveData::parse(&b.source) {
+            Some(d) => (d.outline().lines().map(|l| format!("{pad}{l}")).collect::<Vec<_>>().join("\n"), false),
+            None => (line(""), false),
+        },
+        Kind::Other(n) if folio_interop::composite::is_composite(n) => (crate::composite_view::copy_text(n, s, &pad), false),
+        Kind::Other(n) if &**n == "database" => (crate::database::copy_text(&b.source, &pad), false),
         Kind::Other(_) => (line(""), false),
     }
 }

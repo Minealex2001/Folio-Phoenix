@@ -89,7 +89,8 @@ pub fn parse(md: &str, r: &mut dyn Resolver) -> Parsed {
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_GFM
-        | Options::ENABLE_WIKILINKS;
+        | Options::ENABLE_WIKILINKS
+        | Options::ENABLE_MATH;
     let mut b = Builder {
         r,
         out: Vec::new(),
@@ -197,6 +198,19 @@ impl Builder<'_> {
         c.spans.push(Span { text: t.to_string(), marks, link });
     }
 
+    /// `$$…$$`: an equation block when it opens a plain paragraph (Obsidian, Notion and Folio's
+    /// own export write it on lines of its own); inside other text it stays as written.
+    fn display_math(&mut self, t: &str) {
+        let alone = self.image.is_none() && self.cur.as_ref().is_some_and(|c| c.kind == "paragraph" && !c.item && c.spans.is_empty());
+        if !alone {
+            self.push_text(&format!("$${t}$$"), false);
+            return;
+        }
+        self.cur = None;
+        let text = t.trim_matches('\n').trim_end().to_string();
+        self.push_block(Block { id: String::new(), kind: "equation".into(), text, depth: self.depth(), checked: None, extra: Map::new() });
+    }
+
     fn push_block(&mut self, b: Block) {
         let ix = self.out.len();
         for h in self.pending_refs.drain(..) {
@@ -299,7 +313,13 @@ impl Builder<'_> {
         }
         let media = matches!(b.kind.as_str(), "image" | "file" | "audio" | "video");
         if let Some(t) = o.get("text").and_then(Value::as_str) {
-            b.text = if media { self.address(t) } else { self.links_in(t) };
+            b.text = if media {
+                self.address(t)
+            } else if b.kind == "drive" {
+                crate::drive::rewrite_urls(t, &mut |u| self.address(u))
+            } else {
+                self.links_in(t)
+            };
         }
         if let Some(c) = o.get("checked") {
             b.checked = c.as_bool();
@@ -417,11 +437,18 @@ impl Builder<'_> {
                     if s.ends_with('\n') {
                         s.pop();
                     }
+                    // ```mermaid is a diagram and ```math an equation (GitHub, GitLab, Obsidian and
+                    // the exports of the old Folio write them this way).
+                    let kind = match lang.to_ascii_lowercase().as_str() {
+                        "mermaid" => "mermaid",
+                        "math" => "equation",
+                        _ => "code",
+                    };
                     let mut extra = Map::new();
-                    if !lang.is_empty() {
+                    if kind == "code" && !lang.is_empty() {
                         extra.insert("codeLanguage".into(), Value::String(lang));
                     }
-                    self.push_block(Block { id: String::new(), kind: "code".into(), text: s, depth: self.depth(), checked: None, extra });
+                    self.push_block(Block { id: String::new(), kind: kind.into(), text: s, depth: self.depth(), checked: None, extra });
                 }
                 _ => {}
             }
@@ -432,7 +459,9 @@ impl Builder<'_> {
             Event::End(tag) => self.end(tag),
             Event::Text(t) => self.push_text(&t, false),
             Event::Code(t) => self.push_text(&t, true),
-            Event::InlineMath(t) | Event::DisplayMath(t) => self.push_text(&t, true),
+            // Folio has no inline equations: `$…$` stays in the text as it was written.
+            Event::InlineMath(t) => self.push_text(&format!("${t}$"), false),
+            Event::DisplayMath(t) => self.display_math(&t),
             Event::SoftBreak | Event::HardBreak => self.push_text("\n", false),
             Event::InlineHtml(h) | Event::Html(h) => {
                 let l = h.trim().to_ascii_lowercase();

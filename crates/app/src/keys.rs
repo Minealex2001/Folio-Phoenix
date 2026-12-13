@@ -433,6 +433,29 @@ mod tests {
         seed_plain(std::path::Path::new(&dir), "Libreta con datos");
     }
 
+    /// With `FOLIO_SEED_DIR=<dir>` and `FOLIO_SEED_BLOCKS=<file.jsonl>` set, makes a data dir with a
+    /// plain notebook «Bloques» whose only page, «Prueba de bloques», holds the blocks of the file
+    /// (one `folio_core::Block` as JSON per line; `id` may be empty). Open it with
+    /// `folio --data-dir <dir> --open-largest` to see blocks under Xvfb. Does nothing otherwise.
+    #[test]
+    fn seed_blocks_data_dir() {
+        let (Ok(dir), Ok(file)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_BLOCKS")) else { return };
+        let info = crate::opener::create_notebook(std::path::Path::new(&dir), "Bloques", "leaf", None, false).unwrap().info;
+        let mut st = Store::open(&info.db, opts()).unwrap();
+        let pid = st.page_tree().unwrap()[0].meta.id.clone();
+        st.rename_page(&pid, "Prueba de bloques").unwrap();
+        let first = st.load_blocks(&pid).unwrap().into_iter().next().map(|b| b.id);
+        let mut last: Option<String> = None;
+        for line in std::fs::read_to_string(&file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+            let b: folio_core::Block = serde_json::from_str(line).unwrap();
+            last = Some(st.insert_block(&pid, last.as_deref(), None, &b).unwrap().id);
+        }
+        if let (Some(f), Some(_)) = (first, last) {
+            st.delete_block(&pid, &f).unwrap();
+        }
+        st.checkpoint().unwrap();
+    }
+
     #[test]
     fn create_lock_unlock_change_and_remove_password() {
         let d = TempDir::new().unwrap();

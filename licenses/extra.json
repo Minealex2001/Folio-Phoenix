@@ -140,6 +140,12 @@
       "texts": [{ "file": "crates/ui/assets/fonts/SourceSerif4-OFL.txt" }]
     },
     {
+      "name": "KaTeX fonts", "version": "1.1", "kind": "font", "license": "OFL-1.1",
+      "url": "https://github.com/KaTeX/KaTeX", "bins": ["folio"], "os": ["windows", "macos", "linux"], "with_crate": "ratex-katex-fonts 0.1.16",
+      "note": "Tipografías de las ecuaciones (KaTeX_*.ttf, sin modificar), dentro del crate ratex-katex-fonts (MIT). Los contornos de los glifos van en el SVG de cada ecuación y, como imagen, en los PDF exportados.",
+      "texts": [{ "file": "licenses/texts/KaTeX-fonts-OFL.txt" }]
+    },
+    {
       "name": "Lucide", "version": "subconjunto", "kind": "icons", "license": "ISC AND MIT",
       "url": "https://github.com/lucide-icons/lucide", "bins": ["folio"], "os": ["windows", "macos", "linux"],
       "note": "Iconos SVG. Parte de ellos proceden de Feather (MIT, Cole Bemis).",

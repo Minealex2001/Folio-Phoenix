@@ -88,6 +88,43 @@ fn split_row(line: &str) -> Vec<String> {
     cells.into_iter().map(|c| c.trim().to_string()).collect()
 }
 
+/// A `database` block as rows of text: the header and the rows of its active view, sorted as
+/// the view sorts them (its filter is not applied: an export keeps every row). `None` when the
+/// block cannot be read.
+pub fn database_rows(text: &str) -> Option<Vec<Vec<String>>> {
+    let db = folio_core::database::Database::parse(text)?;
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let (head, rows) = folio_core::database::export_table(&db, folio_core::database::Ctx { now_ms, offset_ms: 0 });
+    // Web addresses and e-mails stay links in the exported table.
+    let types: Vec<folio_core::database::PropType> = db.visible_properties(db.active_view()).iter().map(|p| p.ty).collect();
+    let rows = rows.into_iter().map(|r| r.into_iter().enumerate().map(|(i, c)| link_cell(types.get(i).copied(), c)).collect());
+    Some(std::iter::once(head).chain(rows).collect())
+}
+
+fn link_cell(ty: Option<folio_core::database::PropType>, cell: String) -> String {
+    use folio_core::database::PropType;
+    let s = cell.trim();
+    let link = match ty {
+        Some(PropType::Url) if s.starts_with("http://") || s.starts_with("https://") => s.to_string(),
+        Some(PropType::Url) if !s.is_empty() && !s.contains(char::is_whitespace) && s.contains('.') && !s.starts_with('/') && !s.contains('\\') => format!("https://{s}"),
+        Some(PropType::Email) if s.contains('@') && !s.contains(char::is_whitespace) => format!("mailto:{s}"),
+        _ => return cell,
+    };
+    crate::inline::to_folio(&[folio_core::Span { text: s.to_string(), marks: folio_core::Marks::default(), link: Some(link) }])
+}
+
+/// A `database` block drawn as a table block (HTML and PDF), or `None` for any other block.
+pub fn database_as_table(b: &folio_core::Block) -> Option<folio_core::Block> {
+    if b.kind != "database" {
+        return None;
+    }
+    let rows = database_rows(&b.text)?;
+    let mut t = b.clone();
+    t.kind = "table".into();
+    t.text = encode(&rows);
+    Some(t)
+}
+
 /// The JSON encoding new tables get in the app (`v`, `cols`, `cells`).
 pub fn encode(rows: &[Vec<String>]) -> String {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);

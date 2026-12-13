@@ -1036,3 +1036,39 @@ Plan acordado con el dueño, por fases:
   mano con todas las revocaciones. macOS: el llavero probado en CI; Touch ID solo compila. Windows Hello: solo
   compila. Pendiente: pasar en macOS al llavero de protección de datos con control de acceso cuando Folio esté
   firmado (TN3137); no se lanza el aviso solo al abrir (la app antigua lo hacía una vez por instalación).
+
+## Entrega del 2026-12-13: todos los bloques pendientes (rama `cloud/ecuaciones-y-diagramas`, PR #13)
+
+El dueño pidió terminar de una vez todos los bloques que salían como tarjeta genérica y decidió saltarse esta
+vez el mockup. Cada bloque guarda el mismo JSON que la app antigua (las libretas antiguas se importan tal cual)
+y conserva los campos desconocidos. Todo se usó en la app bajo Xvfb en Linux, en tema claro y oscuro; Windows
+y macOS solo en CI. Capturas en `docs/capturas/bloques/`.
+
+- **Ecuación y Mermaid** (`crates/formula`, `formula_view.rs`): RaTeX (MIT, compatible con KaTeX) y
+  mermaid-rs-renderer (MIT) a SVG, rasterizado con resvg en un hilo con límite de tiempo y tamaño; si no se
+  puede dibujar, la fuente con el error señalado. Edición con vista previa en vivo, pantalla completa con zoom
+  para Mermaid, copiar como imagen, menú `/`, atajos y pegado de `$$` y ```mermaid, importar y exportar (HTML
+  con SVG, PDF con imagen nítida). Cobertura del corpus: 196/199 fórmulas, 70/72 diagramas. Sin ecuaciones en
+  línea ni numeración (la antigua no las tenía). También dibujadas dentro de columnas y plantillas.
+- **Columnas y botón de plantilla** (`composite_view.rs`, `composite_slash.rs`, `composite_group.rs`,
+  `folio-interop::composite`): columnas editables con el editor de la página, menú `/` dentro, 2↔3 columnas,
+  «Agrupar en 2/3 columnas» y «Desagrupar»; el botón inserta copias con ids nuevos y se edita en su sitio.
+  En el PDF las columnas van una debajo de otra.
+- **Base de datos** (`folio-core::database`, `crates/app/src/database/`): esquema v6, 14 tipos de propiedad,
+  filtros y/o, órdenes, rollups, fórmulas; vistas tabla, lista, tablero, galería, calendario y línea de tiempo
+  (barras arrastrables); enlaces y archivos en celdas; galería con imágenes remotas según el ajuste; CSV de
+  Notion. Relaciones solo dentro de la misma base (como la antigua). La propiedad de IA es texto hasta Quill.
+- **Lienzo infinito** (`folio-core::canvas`, `canvas_*.rs`): notas, formas, imágenes, marcos, conectores,
+  trazos y borrador, grupos, giro (dibujado girado de verdad con resvg), bloqueo, plantillas, copiar y pegar
+  (también entre lienzos), búsqueda, exportar a PNG/SVG. Entre dos procesos de Folio en X11 lo copiado llega
+  como texto.
+- **Drive** (`drive_*.rs`, `folio-interop::drive`): carpetas de adjuntos, cuadrícula/lista, arrastrar desde el
+  sistema (XDND probado), visor de imágenes, «Desde la libreta», pegar imagen o rutas, lazo, ordenar,
+  propiedades, adjuntos que faltan, ajuste «Eliminar los originales al subir».
+- La búsqueda indexa el texto de lienzos y bases de datos (no su JSON); el historial muestra cada bloque nuevo
+  de forma legible.
+- Arreglo de paso: en Linux sin carpetas XDG la copia automática fallaba siempre; ahora usa `~/Documents`.
+- Pruebas: `FOLIO_SEED_DIR` + `FOLIO_SEED_BLOCKS=<jsonl>` siembra una página con los bloques que se quieran.
+- Sin verificar: Windows y macOS fuera de CI; escala de pantalla mayor que 1; atajos con modificadores a mano;
+  pegar archivos del portapapeles en Windows/macOS; copiar imagen en Wayland. Quedan fuera Spotify y la pista
+  del sistema (integraciones, fase 7) y el visor de PDF (PR #16).

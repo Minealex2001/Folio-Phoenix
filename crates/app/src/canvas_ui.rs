@@ -1,0 +1,867 @@
+//! What the canvas looks like around the drawing: the block card in the page (preview and
+//! "Pantalla completa") and, full screen, the top bar, the tool palette, the bar for the
+//! selection, zoom, undo, search, popovers and the text editor placed over a node.
+
+use folio_core::canvas::{self as cv, EdgeStyle, NodeType, ShapeType, Template};
+use folio_ui::motion::{Edge, anim, pop_in, replay_id, slide_in};
+use folio_ui::primitives::{IconButton, Tooltip};
+use folio_ui::{Icon, IconName, Tokens, tokens};
+use gpui::{
+    AnimationExt, AnyElement, Context, ElementId, Hsla, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, ParentElement, PathBuilder,
+    Pixels, Render, SharedString, Styled, Window, canvas, div, point, prelude::*, px,
+};
+
+use crate::canvas_paint::{self as paint, Pal};
+use crate::canvas_view::{BLOCK_H, CONTEXT, CanvasCopy, CanvasCut, CanvasEvent, CanvasPaste, CanvasRedo, CanvasUndo, CanvasView, PEN_WIDTHS, Popup, Tool};
+
+/// Small drawings for the tools the icon set lacks.
+#[derive(Clone, Copy, PartialEq)]
+enum Glyph {
+    Pointer,
+    Hand,
+    Eraser,
+    Frame,
+    Shape(u8),
+    Edge(u8),
+}
+
+fn glyph(g: Glyph, c: Hsla, s: f32) -> AnyElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let o = b.origin;
+            let p = |x: f32, y: f32| point(o.x + px(x * s), o.y + px(y * s));
+            let line = |window: &mut gpui::Window, pts: &[gpui::Point<Pixels>], closed: bool, w: f32| {
+                let mut pb = PathBuilder::stroke(px(w));
+                pb.add_polygon(pts, closed);
+                if let Ok(path) = pb.build() {
+                    window.paint_path(path, c);
+                }
+            };
+            match g {
+                Glyph::Pointer => {
+                    let pts = [p(0.28, 0.16), p(0.28, 0.84), p(0.45, 0.66), p(0.58, 0.9), p(0.68, 0.85), p(0.56, 0.62), p(0.78, 0.62)];
+                    line(window, &pts, true, 1.4);
+                }
+                Glyph::Hand => {
+                    line(window, &[p(0.5, 0.12), p(0.5, 0.88)], false, 1.4);
+                    line(window, &[p(0.12, 0.5), p(0.88, 0.5)], false, 1.4);
+                    for (a, b, c2) in [((0.38, 0.24), (0.5, 0.12), (0.62, 0.24)), ((0.38, 0.76), (0.5, 0.88), (0.62, 0.76)), ((0.24, 0.38), (0.12, 0.5), (0.24, 0.62)), ((0.76, 0.38), (0.88, 0.5), (0.76, 0.62))] {
+                        line(window, &[p(a.0, a.1), p(b.0, b.1), p(c2.0, c2.1)], false, 1.4);
+                    }
+                }
+                Glyph::Eraser => {
+                    line(window, &[p(0.18, 0.62), p(0.52, 0.22), p(0.84, 0.5), p(0.5, 0.86), p(0.36, 0.86)], true, 1.4);
+                    line(window, &[p(0.34, 0.42), p(0.66, 0.72)], false, 1.4);
+                    line(window, &[p(0.5, 0.86), p(0.86, 0.86)], false, 1.4);
+                }
+                Glyph::Frame => {
+                    let mut pb = PathBuilder::stroke(px(1.4)).dash_array(&[px(2.5), px(2.)]);
+                    pb.add_polygon(&[p(0.16, 0.28), p(0.84, 0.28), p(0.84, 0.84), p(0.16, 0.84)], true);
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, c);
+                    }
+                    line(window, &[p(0.16, 0.14), p(0.5, 0.14)], false, 1.6);
+                }
+                Glyph::Shape(k) => {
+                    let pts: Vec<gpui::Point<Pixels>> = match k {
+                        1 => (0..32).map(|i| {
+                            let t = i as f32 / 32. * std::f32::consts::TAU;
+                            p(0.5 + 0.36 * t.cos(), 0.5 + 0.28 * t.sin())
+                        }).collect(),
+                        2 => vec![p(0.5, 0.14), p(0.88, 0.5), p(0.5, 0.86), p(0.12, 0.5)],
+                        3 => vec![p(0.5, 0.16), p(0.88, 0.84), p(0.12, 0.84)],
+                        _ => vec![p(0.14, 0.24), p(0.86, 0.24), p(0.86, 0.76), p(0.14, 0.76)],
+                    };
+                    line(window, &pts, true, 1.4);
+                }
+                Glyph::Edge(k) => {
+                    let mut pb = PathBuilder::stroke(px(1.4));
+                    pb.move_to(p(0.14, 0.74));
+                    match k {
+                        1 => pb.curve_to(p(0.86, 0.3), p(0.4, 0.1)),
+                        3 => pb.cubic_bezier_to(p(0.86, 0.3), p(0.2, 0.1), p(0.8, 0.9)),
+                        _ => pb.line_to(p(0.86, 0.3)),
+                    }
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, c);
+                    }
+                    if k != 0 {
+                        line(window, &[p(0.66, 0.28), p(0.86, 0.3), p(0.76, 0.48)], false, 1.4);
+                    }
+                }
+            }
+        },
+    )
+    .size(px(s))
+    .flex_none()
+    .into_any_element()
+}
+
+fn shape_glyph(s: &ShapeType) -> Glyph {
+    Glyph::Shape(match s {
+        ShapeType::Ellipse => 1,
+        ShapeType::Diamond => 2,
+        ShapeType::Triangle => 3,
+        _ => 0,
+    })
+}
+
+fn edge_glyph(s: &EdgeStyle) -> Glyph {
+    Glyph::Edge(match s {
+        EdgeStyle::Curve => 1,
+        EdgeStyle::Straight => 0,
+        EdgeStyle::Bezier => 3,
+        _ => 2,
+    })
+}
+
+/// A square tool button (icon or glyph); the active one is tinted, and the tint fades in.
+fn tool_button(t: &Tokens, id: impl Into<ElementId>, icon: Result<IconName, Glyph>, tip: &'static str, active: bool, epoch: usize) -> gpui::Stateful<gpui::Div> {
+    let fg = if active { t.accent } else { t.text_secondary };
+    let face = match icon {
+        Ok(i) => Icon::new(i).size(t.icon_md).color(fg).into_any_element(),
+        Err(g) => glyph(g, fg, 18.),
+    };
+    let id: ElementId = id.into();
+    let mark = active.then(|| {
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(t.radius_sm)
+            .bg(t.accent_soft)
+            .with_animation(replay_id(format!("tool-on-{id:?}"), epoch), anim(t, t.motion_base, t.ease_out), |e, v| e.opacity(v))
+    });
+    div()
+        .id(id)
+        .relative()
+        .size(px(34.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(t.radius_sm)
+        .cursor_pointer()
+        .when(!active, |d| d.hover(|s| s.bg(t.surface_hover)))
+        .children(mark)
+        .child(div().relative().child(face))
+        .tooltip(Tooltip::text(tip))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+fn bar(t: &Tokens) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .p(px(4.))
+        .rounded(t.radius_lg)
+        .bg(t.surface_raised)
+        .border_1()
+        .border_color(t.border)
+        .shadow(t.shadow_raised())
+        .occlude()
+}
+
+fn sep(t: &Tokens) -> gpui::Div {
+    div().w(px(1.)).h(px(20.)).mx(px(3.)).bg(t.border)
+}
+
+fn text_button(t: &Tokens, id: impl Into<ElementId>, icon: Option<IconName>, label: impl Into<SharedString>, on: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(30.))
+        .px(px(9.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded(t.radius_sm)
+        .cursor_pointer()
+        .text_size(t.text_sm)
+        .whitespace_nowrap()
+        .text_color(if on { t.accent } else { t.text_secondary })
+        .when(on, |d| d.bg(t.accent_soft))
+        .when(!on, |d| d.hover(|s| s.bg(t.surface_hover).text_color(t.text)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .children(icon.map(|i| Icon::new(i).size(t.icon_sm).color(if on { t.accent } else { t.text_faint })))
+        .child(label.into())
+}
+
+/// Fill colours offered: the theme's own (stored as their colour now) and the old app's pastels.
+pub fn fill_swatches(t: &Tokens) -> Vec<(Option<String>, &'static str)> {
+    vec![
+        (None, "Automático (tema)"),
+        (Some(paint::to_hex(t.accent)), "Acento"),
+        (Some(paint::to_hex(t.info)), "Azul"),
+        (Some(paint::to_hex(t.success)), "Verde"),
+        (Some(paint::to_hex(t.warning)), "Ámbar"),
+        (Some(paint::to_hex(t.danger)), "Rojo"),
+        (Some(paint::to_hex(t.violet)), "Violeta"),
+        (Some("#FFF9C4".into()), "Amarillo claro"),
+        (Some("#C8E6C9".into()), "Verde claro"),
+        (Some("#BBDEFB".into()), "Azul claro"),
+        (Some("#E1BEE7".into()), "Lila"),
+        (Some("#FFCCBC".into()), "Melocotón"),
+        (Some("#FFFFFF".into()), "Blanco"),
+    ]
+}
+
+/// Ink colours for the pen and the highlighter.
+pub fn ink_swatches(t: &Tokens, marker: bool) -> Vec<(String, &'static str)> {
+    if marker {
+        vec![("#FFEB3B".into(), "Amarillo"), ("#A5D6A7".into(), "Verde"), ("#90CAF9".into(), "Azul"), ("#F48FB1".into(), "Rosa"), ("#FFCC80".into(), "Naranja")]
+    } else {
+        vec![
+            ("#000000".into(), "Tinta (se adapta al tema)"),
+            (paint::to_hex(t.accent), "Acento"),
+            (paint::to_hex(t.danger), "Rojo"),
+            (paint::to_hex(t.info), "Azul"),
+            (paint::to_hex(t.success), "Verde"),
+            (paint::to_hex(t.warning), "Ámbar"),
+            (paint::to_hex(t.violet), "Violeta"),
+        ]
+    }
+}
+
+/// A colour to pick: `ink` colours (pen, connectors) show as they are drawn, adapted to the theme.
+fn swatch(t: &Tokens, pal: &Pal, id: impl Into<ElementId>, color: Option<&str>, tip: &'static str, on: bool, ink: bool) -> gpui::Stateful<gpui::Div> {
+    let fill = match color {
+        Some(c) if ink => paint::ink(c, pal),
+        Some(c) => paint::hex(c).unwrap_or(pal.node_fill),
+        None => pal.node_fill,
+    };
+    div()
+        .id(id)
+        .size(px(24.))
+        .flex_none()
+        .rounded(t.radius_full)
+        .border_2()
+        .border_color(if on { t.accent } else { t.border })
+        .p(px(2.))
+        .cursor_pointer()
+        .hover(|s| s.border_color(t.text_faint))
+        .tooltip(Tooltip::text(tip))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .size_full()
+                .rounded(t.radius_full)
+                .bg(fill)
+                .when(color.is_none(), |d| d.border_1().border_color(t.border_strong).child(div().size_full().flex().items_center().justify_center().text_size(px(9.)).text_color(t.text_faint).child("A"))),
+        )
+}
+
+impl CanvasView {
+    fn render_block(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let d = &self.doc.data;
+        let summary = if self.error.is_some() { "No se puede leer".to_string() } else { d.summary() };
+        let empty = d.is_empty() && self.error.is_none();
+        let root = self.root.clone();
+        let mut body = div().relative().flex_1().min_h_0().overflow_hidden().bg(t.bg_content);
+        if let Some(e) = &self.error {
+            body = body.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.))
+                    .px(px(24.))
+                    .text_size(t.text_sm)
+                    .text_color(t.text_muted)
+                    .child(Icon::new(IconName::TriangleAlert).size(t.icon_lg).color(t.warning))
+                    .child("Este lienzo no se puede leer. Se deja tal cual, sin tocarlo.")
+                    .child(div().text_color(t.text_faint).text_size(t.text_xs).child(SharedString::from(e.clone()))),
+            );
+        } else {
+            body = body.child(self.surface(cx));
+            if empty {
+                body = body.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.))
+                        .text_color(t.text_faint)
+                        .text_size(t.text_sm)
+                        .child(Icon::new(IconName::Pencil).size(t.icon_xl).color(t.text_faint))
+                        .child("Lienzo vacío: ábrelo para dibujar, escribir y unir ideas"),
+                );
+            }
+        }
+        div()
+            .id("canvas-block")
+            .relative()
+            .w_full()
+            .h(px(BLOCK_H))
+            .my(px(4.))
+            .flex()
+            .flex_col()
+            .rounded(t.radius_lg)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface)
+            .overflow_hidden()
+            .child(canvas(move |b, _, _| root.set(b), |_, _, _, _| {}).absolute().size_full())
+            .child(
+                div()
+                    .h(px(crate::canvas_view::HEADER_H))
+                    .flex_none()
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(t.border_subtle)
+                    .child(glyph(Glyph::Shape(2), t.text_faint, 16.))
+                    .child(div().text_size(t.text_lg).text_color(t.text_strong).child("Lienzo"))
+                    .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(summary)))
+                    .child(
+                        text_button(t, "cv-open", Some(IconName::Maximize2), "Pantalla completa", false)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(CanvasEvent::Fullscreen(true)))),
+                    ),
+            )
+            .child(body)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .into_any_element()
+    }
+
+    fn render_top(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let d = &self.doc.data;
+        let searching = self.search.is_some();
+        div()
+            .h(px(52.))
+            .flex_none()
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .border_b_1()
+            .border_color(t.border_subtle)
+            .bg(t.bg_content)
+            .child(
+                text_button(t, "cv-back", Some(IconName::ArrowLeft), "Volver a la página", false)
+                    .tooltip(Tooltip::with_kbd("Volver a la página", "Esc"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(CanvasEvent::Fullscreen(false)))),
+            )
+            .child(sep(t))
+            .child(div().text_size(t.text_lg).text_color(t.text_strong).child("Lienzo"))
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if self.error.is_some() { "Solo lectura: no se puede leer".to_string() } else { d.summary() })))
+            .when(!self.read_only(), |row| {
+                row.child(
+                    text_button(t, "cv-tpl", Some(IconName::Sparkles), "Plantillas", self.popup == Some(Popup::Templates))
+                        .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Templates, cx))),
+                )
+            })
+            .child(
+                text_button(t, "cv-search", Some(IconName::Search), "Buscar", searching)
+                    .tooltip(Tooltip::with_kbd("Buscar texto en el lienzo", crate::wording::shortcut("Mod+F")))
+                    .on_click(cx.listener(|v, _, window, cx| if v.search.is_some() { v.close_search(window, cx) } else { v.open_search(window, cx) })),
+            )
+            .child(
+                text_button(t, "cv-export", Some(IconName::Download), "Exportar", self.popup == Some(Popup::Export))
+                    .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Export, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_tools(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let mut col = bar(t).flex_col();
+        let ep = self.tool_epoch;
+        let tools: [(Tool, Result<IconName, Glyph>); 10] = [
+            (Tool::Select, Err(Glyph::Pointer)),
+            (Tool::Hand, Err(Glyph::Hand)),
+            (Tool::Text, Ok(IconName::Type)),
+            (Tool::Shape, Err(shape_glyph(&self.shape))),
+            (Tool::Connector, Err(edge_glyph(&self.edge_style))),
+            (Tool::Pen, Ok(IconName::Pencil)),
+            (Tool::Marker, Ok(IconName::Highlighter)),
+            (Tool::Eraser, Err(Glyph::Eraser)),
+            (Tool::Image, Ok(IconName::Image)),
+            (Tool::Frame, Err(Glyph::Frame)),
+        ];
+        for (i, (tool, icon)) in tools.into_iter().enumerate() {
+            if i == 2 || i == 5 || i == 8 {
+                col = col.child(div().h(px(1.)).w(px(22.)).my(px(3.)).bg(t.border));
+            }
+            col = col.child(tool_button(t, ("cv-tool", i), icon, tool.label(), self.tool == tool, ep).on_click(cx.listener(move |v, _, _, cx| {
+                if tool == Tool::Shape && v.tool == Tool::Shape {
+                    v.toggle_popup(Popup::Shapes, cx);
+                } else if tool == Tool::Connector && v.tool == Tool::Connector {
+                    v.toggle_popup(Popup::EdgeStyle, cx);
+                } else {
+                    v.set_tool(tool, cx);
+                }
+            })));
+        }
+        div().absolute().left(px(14.)).top(px(14.)).child(slide_in(col, "cv-tools-in", t, Edge::Left, px(8.), t.motion_slow)).into_any_element()
+    }
+
+    /// The bar for the selection, or the pen's options.
+    fn render_context(&self, t: &Tokens, pal: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.read_only() {
+            return None;
+        }
+        let mut row = bar(t);
+        let key: &str;
+        if matches!(self.tool, Tool::Pen | Tool::Marker) {
+            key = "pen";
+            let marker = self.tool == Tool::Marker;
+            let cur = if marker { self.marker_color.clone() } else { self.pen_color.clone() };
+            for (i, (c, tip)) in ink_swatches(t, marker).into_iter().enumerate() {
+                let on = c.eq_ignore_ascii_case(&cur);
+                let c2 = c.clone();
+                row = row.child(swatch(t, pal, ("cv-ink", i), Some(&c), tip, on, true).on_click(cx.listener(move |v, _, _, cx| {
+                    if v.tool == Tool::Marker {
+                        v.marker_color = c2.clone();
+                    } else {
+                        v.pen_color = c2.clone();
+                    }
+                    cx.notify();
+                })));
+            }
+            if !marker {
+                row = row.child(sep(t));
+                for (i, (w, label)) in PEN_WIDTHS.iter().zip(["Fino", "Medio", "Grueso"]).enumerate() {
+                    let w = *w;
+                    row = row.child(text_button(t, ("cv-w", i), None, label, (self.pen_width - w).abs() < 1e-6).on_click(cx.listener(move |v, _, _, cx| {
+                        v.pen_width = w;
+                        cx.notify();
+                    })));
+                }
+            }
+        } else if let Some(eid) = self.sel_edge.clone() {
+            key = "edge";
+            let style = self.doc.data.edges.iter().find(|e| e.id == eid).map(|e| e.style.clone()).unwrap_or_default();
+            for (i, s) in [EdgeStyle::Straight, EdgeStyle::Arrow, EdgeStyle::Curve, EdgeStyle::Bezier].into_iter().enumerate() {
+                let on = s == style;
+                let s2 = s.clone();
+                row = row.child(tool_button(t, ("cv-es", i), Err(edge_glyph(&s)), s.label(), on, 0).on_click(cx.listener(move |v, _, _, cx| v.set_edge_kind(s2.clone(), cx))));
+            }
+            row = row
+                .child(sep(t))
+                .child(text_button(t, "cv-ecol", Some(IconName::Circle), "Color", self.popup == Some(Popup::Fill)).on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Fill, cx))))
+                .child(text_button(t, "cv-elabel", Some(IconName::Type), "Etiqueta", false).on_click(cx.listener(move |v, _, window, cx| v.start_edit(&eid, true, false, window, cx))))
+                .child(sep(t))
+                .child(IconButton::new("cv-edel", IconName::Trash2).tooltip("Eliminar conector (Supr)").on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx))));
+        } else if !self.sel.is_empty() || !self.sel_strokes.is_empty() {
+            key = "sel";
+            let d = &self.doc.data;
+            let nodes: Vec<&cv::Node> = d.nodes.iter().filter(|n| self.sel.contains(&n.id)).collect();
+            let shapes = nodes.iter().any(|n| n.ty == NodeType::Shape);
+            let locked = self.selection_locked();
+            let grouped = self.selection_grouped();
+            let cur = nodes.first().and_then(|n| n.color.clone());
+            let ns = self.sel_strokes.len();
+            row = row.child(div().px(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if nodes.is_empty() {
+                if ns == 1 { "Trazo".to_string() } else { format!("{ns} trazos") }
+            } else if ns > 0 {
+                format!("{} elementos", nodes.len() + ns)
+            } else if nodes.len() == 1 {
+                match nodes[0].ty {
+                    NodeType::Shape => nodes[0].shape.label().to_string(),
+                    NodeType::Text => "Nota".into(),
+                    NodeType::Image => "Imagen".into(),
+                    NodeType::Frame => "Marco".into(),
+                    NodeType::FolioBlock => "Bloque".into(),
+                    NodeType::Other(_) => "Elemento".into(),
+                }
+            } else {
+                format!("{} elementos", nodes.len())
+            })));
+            if !locked && !nodes.is_empty() {
+                let fill = match cur.as_deref() {
+                    Some(c) => paint::hex(c).unwrap_or(pal.node_fill),
+                    None => pal.node_fill,
+                };
+                // Pictures have no fill.
+                let fillable = nodes.iter().any(|n| n.ty != NodeType::Image);
+                row = row.when(fillable, |row| row.child(
+                    div()
+                        .id("cv-fill")
+                        .h(px(30.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(t.radius_sm)
+                        .cursor_pointer()
+                        .text_size(t.text_sm)
+                        .text_color(t.text_secondary)
+                        .when(self.popup == Some(Popup::Fill), |d| d.bg(t.accent_soft))
+                        .hover(|s| s.bg(t.surface_hover))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(div().size(px(14.)).rounded(t.radius_full).bg(fill).border_1().border_color(t.border_strong))
+                        .child("Relleno")
+                        .on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Fill, cx))),
+                ));
+                if shapes {
+                    let s = nodes.iter().find(|n| n.ty == NodeType::Shape).map(|n| n.shape.clone()).unwrap_or_default();
+                    row = row.child(tool_button(t, "cv-shape", Err(shape_glyph(&s)), "Cambiar forma", self.popup == Some(Popup::Shapes), 0).on_click(cx.listener(|v, _, _, cx| v.toggle_popup(Popup::Shapes, cx))));
+                }
+                if nodes.len() == 1 && nodes[0].ty != NodeType::Image {
+                    let id = nodes[0].id.clone();
+                    row = row.child(IconButton::new("cv-edit", IconName::Type).tooltip("Escribir (Intro o doble clic)").on_click(cx.listener(move |v, _, window, cx| v.start_edit(&id, false, false, window, cx))));
+                }
+                row = row
+                    .child(IconButton::new("cv-rot", IconName::RefreshCw).tooltip("Girar 15°").on_click(cx.listener(|v, _, _, cx| v.rotate_selection(cx))))
+                    .child(sep(t))
+                    .child(IconButton::new("cv-front", IconName::ArrowUp).tooltip("Traer al frente").on_click(cx.listener(|v, _, _, cx| v.reorder_selection(true, cx))))
+                    .child(IconButton::new("cv-back2", IconName::ArrowDown).tooltip("Enviar al fondo").on_click(cx.listener(|v, _, _, cx| v.reorder_selection(false, cx))));
+            }
+            if nodes.len() > 1 || grouped {
+                row = row.child(IconButton::new("cv-group", IconName::Layers).selected(grouped).tooltip(if grouped { "Desagrupar" } else { "Agrupar" }).on_click(cx.listener(|v, _, _, cx| v.toggle_group(cx))));
+            }
+            if !nodes.is_empty() {
+                row = row.child(IconButton::new("cv-lock", IconName::Lock).selected(locked).tooltip(if locked { "Desbloquear" } else { "Bloquear" }).on_click(cx.listener(|v, _, _, cx| v.toggle_lock(cx)))).child(sep(t));
+            }
+            row = row
+                .child(text_button(t, "cv-cut", None, "Cortar", false).tooltip(Tooltip::with_kbd("Cortar", crate::wording::shortcut("Mod+X"))).on_click(cx.listener(|v, _, _, cx| v.cut_selection(cx))))
+                .child(text_button(t, "cv-copy", None, "Copiar", false).tooltip(Tooltip::with_kbd("Copiar", crate::wording::shortcut("Mod+C"))).on_click(cx.listener(|v, _, _, cx| {
+                    v.copy_selection(cx);
+                })))
+                .child(IconButton::new("cv-dup", IconName::Copy).tooltip("Duplicar").on_click(cx.listener(|v, _, _, cx| v.duplicate_selection(cx))))
+                .when(!locked, |r| r.child(IconButton::new("cv-del", IconName::Trash2).tooltip("Eliminar (Supr)").on_click(cx.listener(|v, _, _, cx| v.delete_selection(cx)))));
+        } else {
+            return None;
+        }
+        let el = div().absolute().top(px(14.)).left_0().right_0().flex().justify_center().child(pop_in(row, SharedString::from(format!("cv-ctx-{key}")), t));
+        Some(el.into_any_element())
+    }
+
+    fn render_popup(&self, t: &Tokens, pal: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = self.popup?;
+        if p == Popup::Menu {
+            return self.render_menu(cx);
+        }
+        let card = |w: f32| div().w(px(w)).p(px(8.)).rounded(t.radius_lg).bg(t.surface_raised).border_1().border_color(t.border).shadow(t.shadow_raised()).occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let (el, top, right): (AnyElement, f32, bool) = match p {
+            Popup::Fill => {
+                let cur = self.sel_edge.as_ref().and_then(|e| self.doc.data.edges.iter().find(|x| &x.id == e)).map(|e| e.color.clone()).unwrap_or_else(|| self.sel.first().and_then(|id| self.doc.data.node(id)).and_then(|n| n.color.clone()));
+                let mut grid = div().flex().flex_wrap().gap(px(6.));
+                let edge = self.sel_edge.is_some();
+                let list: Vec<(Option<String>, &'static str)> = if edge {
+                    std::iter::once((None, "Automático (tema)")).chain(ink_swatches(t, false).into_iter().skip(1).map(|(c, n)| (Some(c), n))).collect()
+                } else {
+                    fill_swatches(t)
+                };
+                for (i, (c, tip)) in list.into_iter().enumerate() {
+                    let on = match (&c, &cur) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                        _ => false,
+                    };
+                    let c2 = c.clone();
+                    grid = grid.child(swatch(t, pal, ("cv-sw", i), c.as_deref(), tip, on, edge).on_click(cx.listener(move |v, _, _, cx| v.set_fill(c2.clone(), cx))));
+                }
+                (card(200.).child(div().pb(px(6.)).text_size(t.text_xs).text_color(t.text_faint).child(if self.sel_edge.is_some() { "Color del conector" } else { "Relleno" })).child(grid).into_any_element(), 62., false)
+            }
+            Popup::Shapes => {
+                let mut col = card(180.).flex().flex_col().gap(px(2.));
+                // The selected shape's kind (or the tool's, when nothing is selected).
+                let cur = self.sel.iter().filter_map(|id| self.doc.data.node(id)).find(|n| n.ty == NodeType::Shape).map(|n| n.shape.clone()).unwrap_or_else(|| self.shape.clone());
+                for (i, s) in [ShapeType::Rectangle, ShapeType::Ellipse, ShapeType::Diamond, ShapeType::Triangle].into_iter().enumerate() {
+                    let on = s == cur;
+                    let s2 = s.clone();
+                    col = col.child(
+                        div()
+                            .id(("cv-sh", i))
+                            .h(px(32.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .rounded(t.radius_sm)
+                            .cursor_pointer()
+                            .text_size(t.text_sm)
+                            .text_color(if on { t.accent } else { t.text })
+                            .hover(|d| d.bg(t.surface_hover))
+                            .child(glyph(shape_glyph(&s), if on { t.accent } else { t.text_secondary }, 18.))
+                            .child(s.label())
+                            .on_click(cx.listener(move |v, _, _, cx| v.set_shape_kind(s2.clone(), cx))),
+                    );
+                }
+                (col.into_any_element(), if self.sel.is_empty() { 120. } else { 62. }, false)
+            }
+            Popup::EdgeStyle => {
+                let mut col = card(180.).flex().flex_col().gap(px(2.));
+                for (i, s) in [EdgeStyle::Arrow, EdgeStyle::Straight, EdgeStyle::Curve, EdgeStyle::Bezier].into_iter().enumerate() {
+                    let on = s == self.edge_style;
+                    let s2 = s.clone();
+                    col = col.child(
+                        div()
+                            .id(("cv-esp", i))
+                            .h(px(32.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .rounded(t.radius_sm)
+                            .cursor_pointer()
+                            .text_size(t.text_sm)
+                            .text_color(if on { t.accent } else { t.text })
+                            .hover(|d| d.bg(t.surface_hover))
+                            .child(glyph(edge_glyph(&s), if on { t.accent } else { t.text_secondary }, 18.))
+                            .child(s.label())
+                            .on_click(cx.listener(move |v, _, _, cx| v.set_edge_kind(s2.clone(), cx))),
+                    );
+                }
+                (col.into_any_element(), 160., false)
+            }
+            Popup::Templates => {
+                let mut col = card(240.).flex().flex_col().gap(px(2.));
+                col = col.child(div().px(px(6.)).pb(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Se añaden en el centro de la vista"));
+                for (i, tpl) in Template::ALL.into_iter().enumerate() {
+                    col = col.child(
+                        div()
+                            .id(("cv-tp", i))
+                            .h(px(34.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .rounded(t.radius_sm)
+                            .cursor_pointer()
+                            .text_size(t.text_sm)
+                            .text_color(t.text)
+                            .hover(|d| d.bg(t.surface_hover))
+                            .child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint))
+                            .child(tpl.label())
+                            .on_click(cx.listener(move |v, _, _, cx| v.insert_template(tpl, cx))),
+                    );
+                }
+                (col.into_any_element(), 4., true)
+            }
+            Popup::Export => {
+                let mut col = card(240.).flex().flex_col().gap(px(2.));
+                for (i, (label, svg)) in [("Imagen PNG", false), ("Dibujo SVG", true)].into_iter().enumerate() {
+                    col = col.child(
+                        div()
+                            .id(("cv-ex", i))
+                            .h(px(34.))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .rounded(t.radius_sm)
+                            .cursor_pointer()
+                            .text_size(t.text_sm)
+                            .text_color(t.text)
+                            .hover(|d| d.bg(t.surface_hover))
+                            .child(Icon::new(IconName::Download).size(t.icon_sm).color(t.text_faint))
+                            .child(label)
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                v.popup = None;
+                                v.export(svg, cx);
+                            })),
+                    );
+                }
+                col = col.child(div().px(px(8.)).pt(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Fondo blanco, recortado al contenido"));
+                (col.into_any_element(), 4., true)
+            }
+            Popup::Menu => return None,
+        };
+        let wrap = div().absolute().top(px(top + if right { 0. } else { 0. }));
+        let wrap = if right { wrap.right(px(14.)) } else { wrap.left_0().right_0().flex().justify_center() };
+        Some(wrap.child(pop_in(div().child(el), replay_id("cv-pop", self.popup_epoch), t)).into_any_element())
+    }
+
+    fn render_corner(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let pct = format!("{:.0} %", self.cam.scale * 100.);
+        let zoom = bar(t)
+            .child(IconButton::new("cv-zout", IconName::Minus).tooltip("Alejar").on_click(cx.listener(|v, _, _, cx| v.zoom_by(0.8, cx))))
+            .child(
+                div()
+                    .id("cv-zpct")
+                    .w(px(56.))
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(t.radius_sm)
+                    .cursor_pointer()
+                    .text_size(t.text_xs)
+                    .text_color(t.text_secondary)
+                    .hover(|s| s.bg(t.surface_hover))
+                    .tooltip(Tooltip::text("Zoom al 100 %"))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(SharedString::from(pct))
+                    .on_click(cx.listener(|v, _, _, cx| v.zoom_reset(cx))),
+            )
+            .child(IconButton::new("cv-zin", IconName::Plus).tooltip("Acercar").on_click(cx.listener(|v, _, _, cx| v.zoom_by(1.25, cx))))
+            .child(sep(t))
+            .child(IconButton::new("cv-fit", IconName::Maximize2).tooltip("Ajustar a la vista (Mayús+1)").on_click(cx.listener(|v, _, _, cx| v.fit(cx))))
+            .child(IconButton::new("cv-grid", IconName::LayoutGrid).selected(self.grid).tooltip("Cuadrícula").on_click(cx.listener(|v, _, _, cx| {
+                v.grid = !v.grid;
+                cx.notify();
+            })));
+        let history = bar(t)
+            .child(IconButton::new("cv-undo", IconName::Undo2).disabled(!self.doc.can_undo() || self.read_only()).tooltip("Deshacer").on_click(cx.listener(|v, _, _, cx| v.undo(cx))))
+            .child(IconButton::new("cv-redo", IconName::Redo2).disabled(!self.doc.can_redo() || self.read_only()).tooltip("Rehacer").on_click(cx.listener(|v, _, _, cx| v.redo(cx))));
+        div()
+            .absolute()
+            .left(px(14.))
+            .right(px(14.))
+            .bottom(px(14.))
+            .flex()
+            .items_end()
+            .justify_between()
+            .child(history)
+            .child(zoom)
+            .into_any_element()
+    }
+
+    fn render_search(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = self.search.as_ref()?;
+        let count = if s.editor.read(cx).text().trim().is_empty() {
+            String::new()
+        } else if s.hits.is_empty() {
+            "Sin resultados".into()
+        } else {
+            format!("{} de {}", s.ix + 1, s.hits.len())
+        };
+        let el = bar(t)
+            .w(px(320.))
+            .px(px(10.))
+            .gap(px(8.))
+            .child(Icon::new(IconName::Search).size(t.icon_sm).color(t.text_faint))
+            .child(div().flex_1().min_w_0().text_size(t.text_sm).child(s.editor.clone()))
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).whitespace_nowrap().child(SharedString::from(count)))
+            .child(IconButton::new("cv-snext", IconName::ChevronDown).tooltip("Siguiente (Intro)").on_click(cx.listener(|v, _, _, cx| v.next_hit(cx))))
+            .child(IconButton::new("cv-sclose", IconName::X).tooltip("Cerrar (Esc)").on_click(cx.listener(|v, _, window, cx| v.close_search(window, cx))));
+        Some(div().absolute().top(px(14.)).right(px(14.)).child(pop_in(el, "cv-search-in", t)).into_any_element())
+    }
+
+    fn render_editor(&self, t: &Tokens, pal: &Pal) -> Option<AnyElement> {
+        let e = self.editing.as_ref()?;
+        let (b, _, shape) = self.editing_box()?;
+        let k = self.cam.scale as f32;
+        let (fill, text_c) = if e.edge {
+            (t.surface_raised, t.text)
+        } else {
+            match self.doc.data.node(&e.id) {
+                Some(n) => paint::node_colors(n, pal),
+                None => return None,
+            }
+        };
+        let fill = if fill.a < 0.5 { t.surface_raised } else { fill };
+        let pad = if e.edge { 6. } else { paint::PAD * k.clamp(0.5, 2.) };
+        let min_w = 160.;
+        let (w, h) = (f32::from(b.size.width).max(min_w), f32::from(b.size.height).max(40.));
+        let el = div()
+            .absolute()
+            .left(b.origin.x)
+            .top(b.origin.y)
+            .w(px(w))
+            .min_h(px(h))
+            .p(px(pad))
+            .rounded(t.radius_md)
+            .bg(fill)
+            .border_2()
+            .border_color(t.accent)
+            .shadow(t.shadow_raised())
+            .occlude()
+            .text_color(text_c)
+            .text_size(px((paint::FONT * k).clamp(11., 28.)))
+            .when(shape, |d| d.flex().flex_col().justify_center())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(e.editor.clone())
+            .child(div().pt(px(4.)).text_size(px(10.5)).text_color(paint::alpha(text_c, 0.55)).child("Intro: listo · Mayús+Intro: nueva línea"));
+        Some(el.into_any_element())
+    }
+
+    fn render_status(&self, t: &Tokens) -> Option<AnyElement> {
+        let (msg, at) = self.status.as_ref()?;
+        let el = div()
+            .absolute()
+            .bottom(px(70.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(pop_in(div().px(px(12.)).py(px(6.)).rounded(t.radius_full).bg(t.surface_raised).border_1().border_color(t.border).shadow(t.shadow_raised()).text_size(t.text_xs).text_color(t.text).child(SharedString::from(msg.clone())), replay_id("cv-status", self.status_n), t));
+        let _ = at;
+        Some(el.into_any_element())
+    }
+
+    fn render_full(&mut self, t: &Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let pal = Pal::of(t);
+        let _ = window;
+        let mut body = div().relative().flex_1().min_h_0().overflow_hidden().child(self.surface(cx));
+        if self.read_only() {
+            body = body.child(
+                div().absolute().top(px(14.)).left_0().right_0().flex().justify_center().child(
+                    bar(t).px(px(12.)).gap(px(8.)).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.warning)).child(SharedString::from(format!(
+                        "Este lienzo no se puede leer ({}). Se deja tal cual.",
+                        self.error.clone().unwrap_or_default()
+                    ))),
+                ),
+            );
+        } else {
+            body = body.child(self.render_tools(t, cx));
+            if let Some(c) = self.render_context(t, &pal, cx) {
+                body = body.child(c);
+            }
+            if self.doc.data.is_empty() && self.gesture.is_none() && self.editing.is_none() {
+                body = body.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.))
+                        .text_color(t.text_faint)
+                        .text_size(t.text_sm)
+                        .child("Doble clic para escribir una nota, o elige una herramienta a la izquierda")
+                        .child(div().text_size(t.text_xs).child(SharedString::from(format!("Espacio + arrastrar o la rueda del ratón mueven el lienzo; {} + rueda acerca y aleja", crate::wording::shortcut("Mod"))))),
+                );
+            }
+        }
+        body = body.child(self.render_corner(t, cx)).children(self.render_editor(t, &pal)).children(self.render_search(t, cx)).children(self.render_popup(t, &pal, cx)).children(self.render_status(t));
+        div()
+            .id("canvas-full")
+            .track_focus(&self.focus)
+            .key_context(CONTEXT)
+            .on_key_down(cx.listener(|v, ev: &KeyDownEvent, window, cx| v.on_key_down(ev, window, cx)))
+            .on_key_up(cx.listener(|v, ev: &KeyUpEvent, _, cx| v.on_key_up(ev, cx)))
+            .on_action(cx.listener(|v, _: &CanvasUndo, _, cx| v.undo(cx)))
+            .on_action(cx.listener(|v, _: &CanvasRedo, _, cx| v.redo(cx)))
+            .on_action(cx.listener(|v, _: &CanvasCopy, _, cx| {
+                if v.editing.is_none() {
+                    v.copy_selection(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &CanvasCut, _, cx| {
+                if v.editing.is_none() {
+                    v.cut_selection(cx);
+                }
+            }))
+            .on_action(cx.listener(|v, _: &CanvasPaste, window, cx| {
+                if v.editing.is_none() {
+                    v.paste(None, window, cx);
+                }
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.bg_content)
+            .child(self.render_top(t, cx))
+            .child(body)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .into_any_element()
+    }
+}
+
+impl Render for CanvasView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        if self.full { self.render_full(&t, window, cx) } else { self.render_block(&t, cx) }
+    }
+}
