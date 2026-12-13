@@ -673,6 +673,8 @@ impl FolioApp {
         self.bk.prefs = None;
         self.bk.list.clear();
         self.bk.open_error = None;
+        // A disconnected account waiting for «Deshacer» is forgotten now, with this notebook's writer.
+        self.integrations_leave(cx);
         // Everything queued for the old notebook is durable before the new one opens.
         if let Some(w) = self.writer_global.borrow_mut().take() {
             w.shutdown(Duration::from_secs(15));

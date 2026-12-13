@@ -416,3 +416,30 @@ fn get_404_is_not_found_and_secret_never_printed() {
     assert!(!format!("{r:?}").contains("tok-secreto"));
     assert!(!format!("{:?}", cred()).contains("tok-secreto"));
 }
+
+#[test]
+fn create_in_the_local_zone_keeps_the_local_hour() {
+    let f = Fake::new(|_| resp(201, json!({ "id": "AAMk=" })));
+    let p = provider(&f).with_local_zone(Some("Europe/Madrid".into()));
+    // 23:30 UTC on Monday is 01:30 on Tuesday in Madrid (summer, +2): the series starts on Tuesday.
+    let mut d = weekly();
+    d.start = When::Instant(utc_ms(2026, 6, 15, 23, 30));
+    d.end = Some(When::Instant(utc_ms(2026, 6, 16, 0, 30)));
+    p.write(&account(), "c1", &create_op(d), &cred()).unwrap();
+    let b = body(&f.log()[0]);
+    assert_eq!(b["start"], json!({ "dateTime": "2026-06-16T01:30:00", "timeZone": "Romance Standard Time" }));
+    assert_eq!(b["end"], json!({ "dateTime": "2026-06-16T02:30:00", "timeZone": "Romance Standard Time" }));
+    assert_eq!(b["recurrence"]["range"]["startDate"], json!("2026-06-16"));
+    assert_eq!(b["recurrence"]["range"]["recurrenceTimeZone"], json!("Romance Standard Time"));
+    // Winter: +1.
+    let f = Fake::new(|_| resp(200, json!({ "id": "AAMk=" })));
+    let p = provider(&f).with_local_zone(Some("Europe/Madrid".into()));
+    let d = ItemData::new("Invierno", When::Instant(utc_ms(2026, 12, 1, 9, 0)), Some(When::Instant(utc_ms(2026, 12, 1, 10, 0))));
+    p.write(&account(), "c1", &create_op(d), &cred()).unwrap();
+    assert_eq!(body(&f.log()[0])["start"], json!({ "dateTime": "2026-12-01T10:00:00", "timeZone": "Romance Standard Time" }));
+    // A zone the table does not know: UTC, as before.
+    let f = Fake::new(|_| resp(201, json!({ "id": "AAMk=" })));
+    let p = provider(&f).with_local_zone(Some("Pacific/Fiji".into()));
+    p.write(&account(), "c1", &create_op(weekly()), &cred()).unwrap();
+    assert_eq!(body(&f.log()[0])["start"]["timeZone"], json!("UTC"));
+}

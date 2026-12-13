@@ -20,7 +20,7 @@
 use super::super::ics::{self, Line, escape, fold_line, parse_duration_min, parse_line, stamp, unfold};
 use super::super::model::{ExternalItem, ItemData, ItemKind, Wall, When};
 use super::super::provider::Change;
-use super::super::tz::{builtin_offset, builtin_vtimezone, known_builtin};
+use super::super::tz::{builtin_vtimezone, known_builtin, wall_in};
 
 /// The items of one resource, as changes: first a `Remove` of the resource (so items gone from it
 /// go), then one `Upsert` per item.
@@ -162,13 +162,6 @@ fn usable_zone(z: Option<&str>) -> Option<String> {
 }
 
 /// Local wall time of `ms` in a built-in zone.
-fn wall_in(zone: &str, ms: i64) -> Wall {
-    let guess = Wall::from_ms(ms);
-    let off = builtin_offset(zone, guess).unwrap_or(0);
-    let w = Wall::from_ms(ms + i64::from(off) * 1000);
-    let off2 = builtin_offset(zone, w).unwrap_or(off);
-    Wall::from_ms(ms + i64::from(off2) * 1000)
-}
 
 /// One date or date-time property (`DTSTART`, `DTEND`, `EXDATE`) in the chosen zone.
 fn when_prop(name: &str, w: When, zone: Option<&str>) -> String {

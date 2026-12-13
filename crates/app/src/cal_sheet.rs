@@ -61,6 +61,8 @@ pub struct SheetInput {
     /// When the repetition cannot be changed here (an event of Outlook: each occurrence is its own
     /// event), this text replaces the selector.
     pub repeat_note: Option<&'static str>,
+    /// Calendars that keep a single reminder per event (Outlook): one chip, no «Añadir otro aviso».
+    pub one_alarm: Vec<String>,
 }
 
 /// What the sheet asks of the calendar screen.
@@ -939,6 +941,9 @@ impl EventSheet {
         let (rule, changed) = rule_to_save(self.input.data.rrule.as_deref(), touched);
         data.rrule = rule;
         data.alarms = normalize_alarms(self.alarms.iter().copied().filter(|x| Some(*x) != self.removing_alarm).collect());
+        if self.one_alarm() {
+            data.alarms.truncate(1);
+        }
         (data, changed)
     }
 
@@ -1399,8 +1404,14 @@ impl EventSheet {
         slide_in(panel, replay_id("fs-cust-in", 0), t, Edge::Top, px(6.), t.motion_slow).into_any_element()
     }
 
+    /// The chosen calendar keeps a single reminder (Outlook).
+    fn one_alarm(&self) -> bool {
+        self.input.one_alarm.contains(&self.calendar_id)
+    }
+
     fn render_alarms(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let all_day = self.span.all_day;
+        let one = self.one_alarm();
         let mut row = div().flex().flex_wrap().items_center().gap(px(6.)).min_h(px(34.));
         if self.alarms.is_empty() {
             row = row.child(div().mr(t.space_1).text_size(t.text_md).text_color(t.text_faint).child("Sin aviso"));
@@ -1436,6 +1447,12 @@ impl EventSheet {
                 chip.into_any_element()
             };
             row = row.child(el);
+        }
+        if one && !self.alarms.is_empty() {
+            // Outlook keeps one reminder: no second chip; with more (the calendar was changed), only the first stays.
+            let note = if self.alarms.len() > 1 { "Outlook guarda solo el primer aviso" } else { "Outlook guarda un solo aviso" };
+            let note = div().text_size(t.text_xs).text_color(t.text_faint).child(note);
+            return row.child(fade_in(note, ("fs-alarm-one", self.alarms.len()), t)).into_any_element();
         }
         let open = self.pop.is_some_and(|p| p.kind == PopKind::Alarm) && self.pop_presence.is_open();
         let add = div()

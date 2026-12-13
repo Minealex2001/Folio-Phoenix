@@ -433,7 +433,7 @@ impl FolioApp {
     }
 
     /// The notebook is closing: finish what «Integraciones» had pending and let it go.
-    fn integrations_leave(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn integrations_leave(&mut self, cx: &mut Context<Self>) {
         if let Some(i) = self.sec.integ.clone() {
             i.update(cx, |i, cx| i.set_ctx(None, cx));
         }

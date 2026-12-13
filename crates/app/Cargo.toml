@@ -41,6 +41,8 @@ dirs = "6"
 sha2 = "0.11"
 getrandom = "0.4"
 base64 = "0.22"
+# The system time zone (events of accounts are written in it).
+iana-time-zone = "0.1"
 
 # Tray icon, single instance, autostart entry (the same windows-sys gpui already pulls in).
 [target.'cfg(windows)'.dependencies]

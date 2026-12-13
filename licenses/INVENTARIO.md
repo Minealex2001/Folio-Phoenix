@@ -10,9 +10,9 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 400 | 433 | 561 |
+| folio | 401 | 434 | 562 |
 | folio-meeting-worker | 64 | 63 | 62 |
-| total (sin repetir) | | | 633 crates |
+| total (sin repetir) | | | 634 crates |
 
 ## Licencias elegidas (crates)
 
@@ -30,7 +30,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 3 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 531 |
+| MIT | 532 |
 | MIT OR Apache-2.0 | 17 |
 | MPL-2.0 | 1 |
 | Unicode-3.0 | 24 |
@@ -271,6 +271,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | http-body | 1.1.0 | MIT | todos | folio | https://github.com/hyperium/http-body |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/seanmonstar/httparse |
 | hybrid-array | 0.4.16 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/hybrid-array |
+| iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | todos | folio | https://github.com/strawlab/iana-time-zone |
 | icu_collections | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
 | icu_locale_core | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
 | icu_locale_fallback | 2.4.0 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |

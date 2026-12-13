@@ -127,6 +127,44 @@ fn lookup(n: &str) -> Option<(i32, Dst)> {
     None
 }
 
+/// Wall time in a built-in zone at the UTC instant `ms` (UTC when the zone is unknown).
+pub fn wall_in(zone: &str, ms: i64) -> Wall {
+    let guess = Wall::from_ms(ms);
+    let off = builtin_offset(zone, guess).unwrap_or(0);
+    let w = Wall::from_ms(ms + i64::from(off) * 1000);
+    let off2 = builtin_offset(zone, w).unwrap_or(off);
+    Wall::from_ms(ms + i64::from(off2) * 1000)
+}
+
+/// The Windows name of a built-in zone (CLDR `windowsZones`), which is what Microsoft Graph documents
+/// for `dateTimeTimeZone.timeZone`. A Windows name is returned as it is.
+pub fn windows_name(zone: &str) -> Option<&'static str> {
+    const MAP: &[(&str, &str)] = &[
+        ("Europe/Madrid", "Romance Standard Time"), ("Europe/Paris", "Romance Standard Time"),
+        ("Europe/Brussels", "Romance Standard Time"), ("Europe/Copenhagen", "Romance Standard Time"),
+        ("Europe/Berlin", "W. Europe Standard Time"), ("Europe/Rome", "W. Europe Standard Time"),
+        ("Europe/Amsterdam", "W. Europe Standard Time"), ("Europe/Vienna", "W. Europe Standard Time"),
+        ("Europe/Zurich", "W. Europe Standard Time"), ("Europe/Stockholm", "W. Europe Standard Time"),
+        ("Europe/Oslo", "W. Europe Standard Time"), ("Europe/Prague", "Central Europe Standard Time"),
+        ("Europe/Budapest", "Central Europe Standard Time"), ("Europe/Warsaw", "Central European Standard Time"),
+        ("Europe/London", "GMT Standard Time"), ("Europe/Dublin", "GMT Standard Time"), ("Europe/Lisbon", "GMT Standard Time"),
+        ("Atlantic/Canary", "GMT Standard Time"), ("Europe/Athens", "GTB Standard Time"), ("Europe/Bucharest", "GTB Standard Time"),
+        ("Europe/Helsinki", "FLE Standard Time"), ("Europe/Kiev", "FLE Standard Time"), ("Europe/Kyiv", "FLE Standard Time"),
+        ("UTC", "UTC"), ("Etc/UTC", "UTC"), ("America/New_York", "Eastern Standard Time"), ("America/Toronto", "Eastern Standard Time"),
+        ("America/Chicago", "Central Standard Time"), ("America/Denver", "Mountain Standard Time"),
+        ("America/Los_Angeles", "Pacific Standard Time"), ("America/Mexico_City", "Central Standard Time (Mexico)"),
+        ("America/Bogota", "SA Pacific Standard Time"), ("America/Lima", "SA Pacific Standard Time"),
+        ("America/Argentina/Buenos_Aires", "Argentina Standard Time"), ("America/Sao_Paulo", "E. South America Standard Time"),
+        ("Asia/Tokyo", "Tokyo Standard Time"), ("Asia/Shanghai", "China Standard Time"), ("Asia/Dubai", "Arabian Standard Time"),
+        ("Asia/Singapore", "Singapore Standard Time"), ("Asia/Kolkata", "India Standard Time"),
+    ];
+    let z = zone.trim();
+    if let Some((_, w)) = MAP.iter().find(|(i, _)| i.eq_ignore_ascii_case(z)) {
+        return Some(w);
+    }
+    MAP.iter().map(|(_, w)| *w).find(|w| w.eq_ignore_ascii_case(z))
+}
+
 /// Whether the built-in table knows this zone name.
 pub fn known_builtin(name: &str) -> bool {
     builtin(name).is_some()
@@ -247,5 +285,19 @@ mod tests {
         let fixed = TzDef { comps: vec![TzComp { start: Wall::new(0, 0), offset_to: -18_000, rule: None }] };
         assert_eq!(fixed.offset_at(w(6, 1, 0)), Some(-18_000));
         assert_eq!(TzDef::default().offset_at(w(6, 1, 0)), None);
+    }
+}
+
+#[cfg(test)]
+mod windows_names {
+    use super::*;
+
+    #[test]
+    fn every_builtin_iana_zone_has_a_windows_name() {
+        for z in ["Europe/Madrid", "Europe/London", "Europe/Kyiv", "America/New_York", "America/Los_Angeles", "Asia/Tokyo", "Asia/Kolkata", "UTC"] {
+            assert!(known_builtin(z) && windows_name(z).is_some(), "{z}");
+        }
+        assert_eq!(windows_name("Romance Standard Time"), Some("Romance Standard Time"));
+        assert_eq!(windows_name("Pacific/Fiji"), None);
     }
 }

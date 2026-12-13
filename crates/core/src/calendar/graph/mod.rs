@@ -77,6 +77,9 @@ pub struct GraphProvider {
     http: Arc<dyn HttpClient>,
     base: String,
     now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// The user's zone (a built-in one): new and changed events are written in it, so a series keeps
+    /// its local time across daylight saving changes. `None`: UTC.
+    zone: Option<String>,
 }
 
 fn system_now() -> i64 {
@@ -183,12 +186,18 @@ fn color_of_enum(c: &str) -> Option<&'static str> {
 
 impl GraphProvider {
     pub fn new(http: Arc<dyn HttpClient>) -> Self {
-        Self { http, base: BASE.to_string(), now_ms: Arc::new(system_now) }
+        Self { http, base: BASE.to_string(), now_ms: Arc::new(system_now), zone: None }
     }
 
     /// Another base URL (tests).
     pub fn with_base(mut self, url: impl Into<String>) -> Self {
         self.base = url.into().trim_end_matches('/').to_string();
+        self
+    }
+
+    /// The zone to write events in (an IANA or Windows name the built-in table knows; others: UTC).
+    pub fn with_local_zone(mut self, zone: Option<String>) -> Self {
+        self.zone = zone.filter(|z| super::tz::windows_name(z).is_some());
         self
     }
 
@@ -343,8 +352,24 @@ fn dt(ms: i64) -> Value {
     json!({ "dateTime": fmt_ms(ms), "timeZone": "UTC" })
 }
 
+/// An instant in the user's zone (Windows name), or in UTC.
+fn dt_in(zone: Option<&str>, ms: i64) -> Value {
+    match zone.and_then(|z| super::tz::windows_name(z).map(|w| (z, w))) {
+        Some((z, w)) => json!({ "dateTime": fmt_ms(super::tz::wall_in(z, ms).to_ms()), "timeZone": w }),
+        None => dt(ms),
+    }
+}
+
+/// The local day of a start (the first day of a series).
+fn local_day(zone: Option<&str>, w: When) -> i64 {
+    match (w, zone) {
+        (When::Instant(ms), Some(z)) => super::tz::wall_in(z, ms).day,
+        _ => day_of(w),
+    }
+}
+
 /// Fields of an event body shared by create and update (not body/location/recurrence).
-fn common_fields(d: &ItemData) -> serde_json::Map<String, Value> {
+fn common_fields(d: &ItemData, zone: Option<&str>) -> serde_json::Map<String, Value> {
     let mut m = serde_json::Map::new();
     m.insert("subject".into(), json!(d.title));
     if d.all_day() {
@@ -357,8 +382,8 @@ fn common_fields(d: &ItemData) -> serde_json::Map<String, Value> {
         let a = ms_of(d.start);
         let b = d.end.map(ms_of).filter(|b| *b > a).unwrap_or(a + 30 * 60_000);
         m.insert("isAllDay".into(), json!(false));
-        m.insert("start".into(), dt(a));
-        m.insert("end".into(), dt(b));
+        m.insert("start".into(), dt_in(zone, a));
+        m.insert("end".into(), dt_in(zone, b));
     }
     match d.alarms.first() {
         Some(a) => {
@@ -477,13 +502,18 @@ impl CalendarProvider for GraphProvider {
     fn write(&self, account: &Account, calendar_id: &str, op: &WriteOp, cred: &Credentials) -> Result<Written, FetchError> {
         match op {
             WriteOp::Create { data, .. } => {
-                let mut m = common_fields(data);
+                let zone = self.zone.as_deref();
+                let mut m = common_fields(data, zone);
                 m.insert("body".into(), json!({ "contentType": "text", "content": data.notes }));
                 if !data.location.is_empty() {
                     m.insert("location".into(), json!({ "displayName": data.location }));
                 }
                 if let Some(r) = &data.rrule {
-                    m.insert("recurrence".into(), recurrence::pattern_from_rrule(r, day_of(data.start))?);
+                    let mut rec = recurrence::pattern_from_rrule(r, local_day(zone, data.start))?;
+                    if let Some(w) = zone.and_then(super::tz::windows_name) {
+                        rec["range"]["recurrenceTimeZone"] = json!(w);
+                    }
+                    m.insert("recurrence".into(), rec);
                 }
                 if account.config.get("teams").and_then(Value::as_bool) == Some(true) && self.teams_allowed(calendar_id, cred)? {
                     m.insert("isOnlineMeeting".into(), json!(true));
@@ -494,7 +524,7 @@ impl CalendarProvider for GraphProvider {
                 Ok(Written { external_id: s(&v, "id").ok_or_else(bad_data)?.to_string(), etag: s(&v, "@odata.etag").map(str::to_string), sync: SyncStatus::Synced })
             }
             WriteOp::Update { id, etag, data, .. } => {
-                let mut m = common_fields(data);
+                let mut m = common_fields(data, self.zone.as_deref());
                 let raw: Option<Value> = data.raw.as_deref().and_then(|r| serde_json::from_str(r).ok());
                 let raw_s = |k: &str| raw.as_ref().and_then(|r| s(r, k)).map(str::to_string);
                 if raw_s("notes").map(|n| n.trim() != data.notes).unwrap_or(true) {

@@ -90,9 +90,21 @@ impl HttpClient for UreqClient {
 /// The account providers, added to the app's registry (`cal_data::registry`).
 pub fn register(reg: Registry) -> Registry {
     let http: Arc<dyn HttpClient> = Arc::new(UreqClient::new());
-    reg.with(Arc::new(CalDavProvider::caldav(http.clone())))
-        .with(Arc::new(CalDavProvider::icloud(http.clone())))
-        .with(Arc::new(graph_provider(http)))
+    let zone = local_zone();
+    reg.with(Arc::new(CalDavProvider::caldav(http.clone()).with_local_zone(zone.clone())))
+        .with(Arc::new(CalDavProvider::icloud(http.clone()).with_local_zone(zone.clone())))
+        .with(Arc::new(graph_provider(http).with_local_zone(zone)))
+}
+
+/// The system's zone, when the built-in zone table knows it: events of accounts are written in it, so
+/// a weekly meeting keeps its local hour across daylight saving changes. Otherwise (or unreadable):
+/// `None`, and they are written in UTC as before.
+pub fn local_zone() -> Option<String> {
+    #[cfg(debug_assertions)]
+    if let Ok(z) = std::env::var("FOLIO_TEST_ZONE") {
+        return Some(z).filter(|z| folio_core::calendar::tz::known_builtin(z));
+    }
+    iana_time_zone::get_timezone().ok().filter(|z| folio_core::calendar::tz::known_builtin(z))
 }
 
 fn graph_provider(http: Arc<dyn HttpClient>) -> GraphProvider {

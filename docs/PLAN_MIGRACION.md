@@ -754,12 +754,11 @@ Plan acordado con el dueño, por fases:
     - Probado en Linux contra Radicale usando cada control en la app. También hay una prueba automática de
       principio a fin, ignorada por defecto (`FOLIO_TEST_CALDAV_*`).
     - Sin probar: iCloud con una cuenta real. Windows y macOS: solo compila.
-    - Pendientes:
-      - Una cuenta guardada solo para la sesión sale «Al día» tras reiniciar hasta la siguiente
-        sincronización.
-      - Al cambiar de libreta durante los 8 s de «Deshacer» de una desconexión, se borra con el escritor
-        de la libreta anterior.
-      - Las horas se escriben en UTC: falta la zona IANA local.
+    - Pendientes resueltos (2026-12-13): una cuenta guardada solo para la sesión ya no sale «Al día» tras
+      reiniciar (la sincronización al abrir la marca enseguida «Volver a iniciar sesión»); cambiar de libreta
+      durante el «Deshacer» de una desconexión la termina antes de cerrar, con el escritor de esa libreta;
+      las horas se escriben en la zona del equipo (`iana-time-zone` + la tabla de `tz.rs`; si la zona no
+      está en la tabla, en UTC como antes).
   - Hecho (2026-12-12), Microsoft (Outlook.com, Microsoft 365, Exchange Online):
     - Inicio de sesión en el navegador (`ms_oauth.rs`): OAuth 2.0 con PKCE, respuesta en `localhost` con un
       puerto libre, ID de cliente del dueño (`docs/REGISTRO_MICROSOFT.md`), sin secreto. El token de
@@ -781,8 +780,9 @@ Plan acordado con el dueño, por fases:
       calendarView/delta` exista en v1.0 (si no, se usa el listado), el cuerpo real de un 410, que PATCH
       devuelva `@odata.etag`, los días completos con la zona UTC, Teams en un inquilino real. Windows y
       macOS: solo compila.
-    - Pendientes: solo se envía el primer aviso de un evento (Outlook tiene uno); horas en UTC como en
-      CalDAV.
+    - Outlook guarda un solo aviso por evento: la ficha lo dice y no ofrece «Añadir otro aviso» en sus
+      calendarios. Las horas se escriben en la zona del equipo con su nombre de Windows (lo que documenta
+      Graph para `timeZone`, mapeado según CLDR `windowsZones`) y la serie lleva `recurrenceTimeZone`.
   - Sincronización en segundo plano (`cal_sync.rs`, 2026-12-12, a petición del dueño): antes solo corría con
     la pantalla del calendario abierta y al abrir Folio esperaba a que venciera el intervalo. Ahora la
     lleva la app: al abrir o desbloquear la libreta trae todas las cuentas y suscripciones visibles (las
