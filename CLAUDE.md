@@ -339,6 +339,12 @@ Sin verificar o verde:
       `cal_locked.rs`), avisos sin contenido con ella bloqueada y avisos de tareas con hora (fase 4).
       Sin verificar: con ratón en Windows y macOS, tema claro y «Reducir movimiento», y ver el aviso del
       sistema en pantalla (en Linux solo se comprobó el texto lanzado).
+    - Reuniones desde el calendario (fase 3, `cal_meet.rs`): «Unirse y grabar» / «Grabar reunión» en la
+      tarjeta, «Crear reunión desde este evento» en la ficha, aviso al empezar, nota preparada antes,
+      pregunta al pasar la hora de fin (nunca se detiene sola), «Grabar sin preguntar» por calendario
+      (apagado) en Ajustes › Reuniones › «Desde el calendario». Falta 11.4 (no hay detección de llamadas).
+      Fallos conocidos: las tarjetas de aviso tapan el «+» y el selector de vista; tras reiniciar en el
+      minuto de inicio el aviso se repite; una vez la nota previa no se creó (sin reproducir).
 - **Grafo:** estados de error, vacío y bloqueo.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes
