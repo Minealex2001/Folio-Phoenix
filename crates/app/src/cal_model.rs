@@ -72,8 +72,7 @@ impl CalItem {
 
     /// First and last day (inclusive) the item touches.
     pub fn days(&self) -> (i64, i64) {
-        let last = if self.all_day || (self.end > self.start && self.end.min == 0) { self.end.day - 1 } else { self.end.day };
-        (self.start.day, last.max(self.start.day))
+        span_days(self.start, self.end, self.all_day)
     }
 
     /// Duration drawn in a time grid, at least [`MIN_EVENT_MIN`].
@@ -87,8 +86,15 @@ impl CalItem {
             Origin::Task => self.task.as_ref().is_some_and(|t| t.kind == TaskKind::Task),
             Origin::Event => true,
             // A series of an account changes through the sheet, which asks which times it applies to.
-            Origin::External => self.editable && !self.recurring,
+            // A series of an account asks which times the change applies to (see `cal_edit.rs`).
+            Origin::External => self.editable,
         }
+    }
+
+    /// Whether its multi-day bar can be dragged or stretched by its edges: own events and events of an
+    /// account that accepts changes; never subscriptions.
+    pub fn bar_draggable(&self) -> bool {
+        self.editable && matches!(self.origin, Origin::Event | Origin::External)
     }
 }
 
@@ -508,6 +514,51 @@ pub fn drop_span(day: i64, top_min: i64, dur: i64) -> (Wall, Wall) {
     let top = snap(top_min, SNAP_MIN).clamp(0, 1440 - dur.max(SNAP_MIN));
     let s = Wall::new(day, top as u32);
     (s, s.plus_minutes(dur))
+}
+
+/// First and last day (inclusive) of something from `start` to `end` (`all_day`: whole days, `end` is
+/// the midnight after the last one).
+pub fn span_days(start: Wall, end: Wall, all_day: bool) -> (i64, i64) {
+    let last = if all_day || (end > start && end.min == 0) { end.day - 1 } else { end.day };
+    (start.day, last.max(start.day))
+}
+
+/// What a drag of a multi-day bar does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarDrag {
+    /// The whole bar moves, keeping its length and times of day.
+    Move,
+    /// The first day changes.
+    Start,
+    /// The last day changes.
+    End,
+}
+
+/// The start and end an item ends up with after dragging its multi-day bar. `grab_day` is the day under the
+/// pointer when it was pressed and `day` the one under it now. Times of day are kept; `None` when nothing
+/// changes or the result would be empty (an edge dragged past the other one is held at it).
+pub fn bar_drag(it: &CalItem, kind: BarDrag, grab_day: i64, day: i64) -> Option<(Wall, Wall)> {
+    let (first, last) = it.days();
+    let (ns, ne) = match kind {
+        BarDrag::Move => {
+            let delta = day - grab_day;
+            (it.start.plus_minutes(delta * 1440), it.end.plus_minutes(delta * 1440))
+        }
+        BarDrag::Start => {
+            let d = day.min(last);
+            (Wall::new(d, if it.all_day { 0 } else { it.start.min }), it.end)
+        }
+        BarDrag::End => {
+            let d = day.max(first);
+            // A timed event that ends at midnight "ends" the day before: its last day is `end.day - 1`.
+            let end = if it.all_day || it.end.min == 0 { Wall::new(d + 1, 0) } else { Wall::new(d, it.end.min) };
+            (it.start, end)
+        }
+    };
+    if ns >= ne || (ns == it.start && ne == it.end) {
+        return None;
+    }
+    Some((ns, ne))
 }
 
 /// New end after dragging the bottom edge to `min` of the end's day: at least one step after the start.
@@ -999,5 +1050,55 @@ mod tests {
         assert_eq!(age_text(12 * 60_000), "hace 12 min");
         assert_eq!(age_text(3 * 3_600_000), "hace 3 h");
         assert_eq!(age_text(5 * 86_400_000), "hace 5 d");
+    }
+
+    #[test]
+    fn bar_drag_moves_and_stretches_by_days() {
+        let day = 20_000;
+        let mut trip = item(day, 0, 0, "Viaje");
+        trip.all_day = true;
+        trip.start = Wall::new(day, 0);
+        trip.end = Wall::new(day + 3, 0); // days day..=day+2
+        // Moving: by the distance between the pressed day and the drop day, keeping the length.
+        assert_eq!(bar_drag(&trip, BarDrag::Move, day + 1, day + 8), Some((Wall::new(day + 7, 0), Wall::new(day + 10, 0))));
+        assert_eq!(bar_drag(&trip, BarDrag::Move, day + 1, day - 2), Some((Wall::new(day - 3, 0), Wall::new(day, 0))));
+        assert_eq!(bar_drag(&trip, BarDrag::Move, day + 1, day + 1), None);
+        // Left edge: the first day; held at the last day when dragged past it.
+        assert_eq!(bar_drag(&trip, BarDrag::Start, day, day - 2), Some((Wall::new(day - 2, 0), trip.end)));
+        assert_eq!(bar_drag(&trip, BarDrag::Start, day, day + 1), Some((Wall::new(day + 1, 0), trip.end)));
+        assert_eq!(bar_drag(&trip, BarDrag::Start, day, day + 9), Some((Wall::new(day + 2, 0), trip.end)));
+        // Right edge: the last day is inclusive, so the end is the midnight after it.
+        assert_eq!(bar_drag(&trip, BarDrag::End, day + 2, day + 5), Some((trip.start, Wall::new(day + 6, 0))));
+        assert_eq!(bar_drag(&trip, BarDrag::End, day + 2, day - 4), Some((trip.start, Wall::new(day + 1, 0))));
+        assert_eq!(bar_drag(&trip, BarDrag::End, day + 2, day + 2), None);
+        // A timed event of 30 hours keeps its times of day.
+        let mut long = item(day, 9 * 60, 0, "Guardia");
+        long.end = Wall::new(day + 1, 15 * 60);
+        assert!(is_strip_bar(&long));
+        assert_eq!(bar_drag(&long, BarDrag::Move, day, day + 2), Some((Wall::new(day + 2, 9 * 60), Wall::new(day + 3, 15 * 60))));
+        assert_eq!(bar_drag(&long, BarDrag::Start, day, day - 1), Some((Wall::new(day - 1, 9 * 60), long.end)));
+        assert_eq!(bar_drag(&long, BarDrag::End, day + 1, day + 3), Some((long.start, Wall::new(day + 3, 15 * 60))));
+        // Ending at midnight counts the day before as the last one.
+        let mut night = item(day, 22 * 60, 0, "Turno");
+        night.end = Wall::new(day + 2, 0);
+        assert_eq!(night.days(), (day, day + 1));
+        assert_eq!(bar_drag(&night, BarDrag::End, day + 1, day + 3), Some((night.start, Wall::new(day + 4, 0))));
+        assert_eq!(span_days(Wall::new(day, 0), Wall::new(day + 3, 0), true), (day, day + 2));
+    }
+
+    #[test]
+    fn only_editable_events_drag_their_bars() {
+        let mut e = item(20_000, 600, 660, "x");
+        assert!(e.bar_draggable() && e.movable());
+        e.origin = Origin::External;
+        assert!(e.bar_draggable() && e.movable());
+        // A series of an account moves too (it asks which times first).
+        e.recurring = true;
+        assert!(e.movable());
+        e.editable = false;
+        assert!(!e.bar_draggable() && !e.movable());
+        e.origin = Origin::Task;
+        e.editable = true;
+        assert!(!e.bar_draggable());
     }
 }

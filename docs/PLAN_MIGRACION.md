@@ -707,13 +707,25 @@ Plan acordado con el dueño, por fases:
     - El clic abre la tarjeta.
     - «La semana empieza en» (Lunes, Sábado o Domingo) está en Ajustes › General y se aplica en vivo al
       mes, la semana, los minicalendarios, Inicio y la ficha.
-    - Sin hacer: arrastrar una barra o estirar su borde.
+    - Arrastrar una barra a otros días y estirar su borde izquierdo o derecho (mes y franja «Todo el día»
+      de la semana y el día), con previsualización, «Deshacer» y envío al servidor si es de una cuenta
+      editable. Las suscripciones y los eventos de cuenta sin permiso no se arrastran. Probado con ratón
+      (xdotool) en Linux: mover, estirar el borde derecho e izquierdo y deshacer en el mes; mover y
+      estirar en la franja de la semana; un clic sin mover sigue abriendo la tarjeta. Lógica de fechas en
+      `cal_model::bar_drag` (con pruebas).
   - «Crear reunión desde este evento» queda oculto hasta la fase 3, porque no hay unión con Reuniones.
   - Diferencias con el mockup:
     - Notas de una línea, porque `TextField` no tiene varias líneas.
     - Sin «×» en la cabecera de la ficha.
     - La pregunta de alcance es un diálogo, no un globo junto al puntero.
-    - Arrastrar una vez de una serie sigue moviendo toda la serie.
+    - Arrastrar o estirar una vez de una serie pregunta «Solo este / Este y los siguientes / Todos»
+      (`cal_edit::commit_drag`, la misma pregunta y la misma aplicación que al guardar desde la ficha);
+      Cancelar deja todo como estaba y el elemento vuelve con su animación. Probado con ratón en Linux
+      con una serie propia (mover en el mes con las tres opciones, estirar en la semana con «Todos»,
+      cancelar, «Deshacer») y con una serie de una cuenta CalDAV («Solo este», que saca la vez de la serie).
+      Una repetición de Microsoft se cambia sola, sin pregunta, como en la ficha: sin probar (no hay cuenta
+      real). Mover un evento de cuenta que no es serie y estirar uno, probados; las barras de series de
+      varios días, sin probar a mano.
   - Avisos fuera de Linux: Windows y macOS «solo compila». En Linux, el aviso se lanzó a su hora y llegó
     a `notify-rust`, pero el contenedor no tiene bus de sesión y no se pudo ver en pantalla.
 - **Cuentas (Google, Microsoft/Exchange, iCloud/CalDAV):** el dueño lo pidió el 2026-12-11. Investigación

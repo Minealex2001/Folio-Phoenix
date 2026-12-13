@@ -105,7 +105,24 @@ pub fn cal_color(t: &Tokens, key: &str) -> Hsla {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DragKind {
     Move,
+    /// The bottom edge of a block in the time grid.
     Resize,
+    /// A multi-day bar (month, «Todo el día» strip): moved by days.
+    BarMove,
+    /// The left or right edge of a multi-day bar: the first or the last day changes.
+    BarStart,
+    BarEnd,
+}
+
+impl DragKind {
+    fn bar(self) -> Option<m::BarDrag> {
+        match self {
+            DragKind::BarMove => Some(m::BarDrag::Move),
+            DragKind::BarStart => Some(m::BarDrag::Start),
+            DragKind::BarEnd => Some(m::BarDrag::End),
+            _ => None,
+        }
+    }
 }
 
 struct Drag {
@@ -116,6 +133,8 @@ struct Drag {
     moved: bool,
     /// Minutes between the item's start and where it was grabbed (time grid).
     grab_min: i64,
+    /// The day under the pointer when it was pressed (multi-day bars move by the distance from it).
+    grab_day: i64,
 }
 
 #[path = "cal_own.rs"]
@@ -880,7 +899,8 @@ impl CalendarScreen {
         } else {
             0
         };
-        self.drag = Some(Drag { item, kind, down: ev.position, pos: ev.position, moved: false, grab_min });
+        let grab_day = self.target(ev.position, 0).map(|(d, _)| d).unwrap_or(item.start.day);
+        self.drag = Some(Drag { item, kind, down: ev.position, pos: ev.position, moved: false, grab_min, grab_day });
         cx.notify();
     }
 
@@ -893,7 +913,7 @@ impl CalendarScreen {
         }
         d.pos = ev.position;
         let far = f32::from((ev.position.x - d.down.x).abs()).max(f32::from((ev.position.y - d.down.y).abs())) > DRAG_PX;
-        if far && (d.item.movable() || d.kind == DragKind::Resize) {
+        if far && (d.item.movable() || matches!(d.kind, DragKind::Resize | DragKind::BarStart | DragKind::BarEnd)) {
             d.moved = true;
         }
         if d.moved {
@@ -944,52 +964,41 @@ impl CalendarScreen {
         let Some((day, min)) = self.target(ev.position, d.grab_min) else { return };
         let it = d.item;
         match (d.kind, it.origin) {
-            (DragKind::Move, Origin::Event) => {
+            (DragKind::Move, Origin::Event | Origin::External) if it.movable() => {
                 let min = if it.all_day { None } else { min.map(|v| v as u32) };
                 // A drop on the very slot it came from changes nothing.
                 if day == it.start.day && min.is_none_or(|m| m == it.start.min) {
                     return;
                 }
+                let start = Wall::new(day, min.unwrap_or(it.start.min));
+                let end = start.plus_minutes(it.end.minutes_since(it.start));
                 let when = match min {
                     Some(m) => format!("{} · {}", day_short(day), hm(m)),
                     None => day_short(day),
                 };
-                self.change_event(it.id.clone(), format!("«{}» movido a {when}", it.title), move |e| {
-                    let mut e = e.clone();
-                    e.data = cal_data::move_data(&e.data, day, min)?;
-                    Some(e)
-                }, cx);
+                let (title, msg) = (format!("Mover «{}»", it.title), format!("«{}» movido a {when}", it.title));
+                self.commit_drag(it, start, end, true, title, msg, cx);
             }
-            (DragKind::Resize, Origin::Event) => {
+            (DragKind::Resize, Origin::Event | Origin::External) if it.movable() => {
                 let Some(min) = min else { return };
                 let end = resize_end(it.start, day, min.max(1));
-                if end == it.end {
+                if end == it.end || it.all_day {
                     return;
                 }
-                self.change_event(it.id.clone(), format!("«{}» ahora acaba a las {}", it.title, hm(end.min)), move |e| {
-                    let mut e = e.clone();
-                    e.data = cal_data::resize_data(&e.data, end)?;
-                    Some(e)
-                }, cx);
+                let (title, msg) = (format!("Cambiar la duración de «{}»", it.title), format!("«{}» ahora acaba a las {}", it.title, hm(end.min)));
+                let start = it.start;
+                self.commit_drag(it, start, end, false, title, msg, cx);
             }
-            (DragKind::Move, Origin::External) if it.movable() => {
-                let min = if it.all_day { None } else { min.map(|v| v as u32) };
-                if day == it.start.day && min.is_none_or(|m| m == it.start.min) {
-                    return;
-                }
-                let when = match min {
-                    Some(m) => format!("{} · {}", day_short(day), hm(m)),
-                    None => day_short(day),
+            (kind @ (DragKind::BarMove | DragKind::BarStart | DragKind::BarEnd), Origin::Event | Origin::External) if it.bar_draggable() => {
+                let Some(bar) = kind.bar() else { return };
+                let Some((start, end)) = m::bar_drag(&it, bar, d.grab_day, day) else { return };
+                let (first, last) = m::span_days(start, end, it.all_day);
+                let range = if first == last { day_short(first) } else { format!("{} – {}", day_short(first), day_short(last)) };
+                let (title, msg) = match bar {
+                    m::BarDrag::Move => (format!("Mover «{}»", it.title), format!("«{}» movido a {range}", it.title)),
+                    _ => (format!("Cambiar los días de «{}»", it.title), format!("«{}» ahora va del {range}", it.title)),
                 };
-                self.change_account_item(&it, format!("«{}» movido a {when}", it.title), move |d| cal_data::move_data(d, day, min), cx);
-            }
-            (DragKind::Resize, Origin::External) if it.movable() => {
-                let Some(min) = min else { return };
-                let end = resize_end(it.start, day, min.max(1));
-                if end == it.end {
-                    return;
-                }
-                self.change_account_item(&it, format!("«{}» ahora acaba a las {}", it.title, hm(end.min)), move |d| cal_data::resize_data(d, end), cx);
+                self.commit_drag(it, start, end, true, title, msg, cx);
             }
             (DragKind::Move, Origin::Task) => {
                 let Some(t) = &it.task else { return };
@@ -1153,8 +1162,15 @@ impl CalendarScreen {
             } else {
                 None
             };
+            let dragging = self.drag.as_ref().is_some_and(|d| d.moved && d.item.key == it.key);
+            let can_drag = it.bar_draggable();
+            let (item_l, item_r) = (it.clone(), it.clone());
+            let edge = |id: &'static str, left: bool| {
+                div().id(SharedString::from(format!("{id}-{}-{from}", it.key))).absolute().top_0().bottom_0().w(px(7.)).when(left, |d| d.left_0()).when(!left, |d| d.right_0()).cursor_col_resize()
+            };
             let el = div()
                 .id(SharedString::from(format!("cb-{}-{from}", it.key)))
+                .relative()
                 .flex()
                 .items_center()
                 .gap(t.space_1)
@@ -1167,15 +1183,31 @@ impl CalendarScreen {
                 .bg(mix(col, t.surface, 0.3))
                 .when(!b.cut_left, |d| d.rounded_l(t.radius_xs).border_l_2().border_color(col))
                 .when(!b.cut_right, |d| d.rounded_r(t.radius_xs))
+                .when(dragging, |d| d.opacity(0.4))
                 .cursor_pointer()
                 .hover(|s| s.opacity(0.85))
                 .when(b.cut_left, |d| d.child(Icon::new(IconName::ChevronLeft).size(t.icon_xs).color(t.text_muted)))
                 .child(div().flex_1().min_w_0().overflow_hidden().child(it.title.clone()))
                 .when_some(time, |d, tm| d.child(div().flex_none().text_color(t.text_muted).child(tm)))
                 .when(b.cut_right, |d| d.child(Icon::new(IconName::ChevronRight).size(t.icon_xs).color(t.text_muted)))
-                // A press must not reach the cell below (it would open the composer).
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.open_detail(item.clone(), ev.position(), cx)));
+                // The ends of a bar that is whole stretch it; a bar cut at the row's edge only moves.
+                .when(can_drag && !b.cut_left, |d| {
+                    d.child(edge("cbl", true).on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.press(item_l.clone(), DragKind::BarStart, ev, cx);
+                    })))
+                })
+                .when(can_drag && !b.cut_right, |d| {
+                    d.child(edge("cbr", false).on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.press(item_r.clone(), DragKind::BarEnd, ev, cx);
+                    })))
+                })
+                // A press must not reach the cell below (it would open the composer); a click opens the card on release.
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.press(item.clone(), DragKind::BarMove, ev, cx);
+                }));
             let el = self.settling(el, it, first_day, t);
             out.push(
                 div()
@@ -1190,6 +1222,48 @@ impl CalendarScreen {
             );
         }
         out
+    }
+
+    /// Where a multi-day bar being dragged would land, drawn over the row of `cols` days from `from`.
+    fn bar_ghost(&self, from: i64, cols: usize, top: Pixels, t: &Tokens) -> Option<AnyElement> {
+        let d = self.drag.as_ref().filter(|d| d.moved)?;
+        let bar = d.kind.bar()?;
+        let (day, _) = self.target(d.pos, d.grab_min)?;
+        let (ns, ne) = m::bar_drag(&d.item, bar, d.grab_day, day)?;
+        let (first, last) = m::span_days(ns, ne, d.item.all_day);
+        let (a, b) = (first.max(from), last.min(from + cols as i64 - 1));
+        if a > b {
+            return None;
+        }
+        let col = (a - from) as f32;
+        let span = (b - a + 1) as f32;
+        Some(
+            div()
+                .absolute()
+                .top(top)
+                .left(relative_pct(col / cols as f32))
+                .w(relative_pct(span / cols as f32))
+                .h(px(BAR_H))
+                .px(px(2.))
+                .child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .px(t.space_1_5)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(t.text_xs)
+                        .text_color(t.text_strong)
+                        .bg(t.accent_soft)
+                        .border_1()
+                        .border_color(t.accent)
+                        .when(first >= from, |d| d.rounded_l(t.radius_xs))
+                        .when(last < from + cols as i64, |d| d.rounded_r(t.radius_xs))
+                        .child(d.item.title.clone()),
+                )
+                .into_any_element(),
+        )
     }
 
     /// "50 citas · 22 tareas pendientes" for the loaded period.
@@ -1511,7 +1585,7 @@ impl CalendarScreen {
         let cell_h = if grid_h > 10. { grid_h / rows as f32 } else { 120. };
         // number row 24, 1 chip = control_snug (about 20) + 2 gap
         let fit = (((cell_h - 30.) / 22.).floor() as i64).max(0) as usize;
-        let drop_day = self.drag.as_ref().filter(|d| d.moved).and_then(|d| self.target(d.pos, d.grab_min)).map(|(d, _)| d);
+        let drop_day = self.drag.as_ref().filter(|d| d.moved && d.kind.bar().is_none()).and_then(|d| self.target(d.pos, d.grab_min)).map(|(d, _)| d);
 
         let heads = div().flex().flex_none().h(t.control_sm + t.space_1).children((0..7).map(|i| {
             div()
@@ -1610,6 +1684,7 @@ impl CalendarScreen {
             for bar in self.bar_layer(items, &bars, from + r * 7, 7, t.space_1 + px(24.), t, cx) {
                 row = row.child(bar);
             }
+            row = row.children(self.bar_ghost(from + r * 7, 7, t.space_1 + px(24.), t));
             body = body.child(row);
         }
         let cellref = self.grid.clone();
@@ -1720,6 +1795,9 @@ impl CalendarScreen {
             }
             for bar in this.bar_layer(items, &bars, from, n, px(2.), t, cx) {
                 cells = cells.child(bar);
+            }
+            if !tasks {
+                cells = cells.children(this.bar_ghost(from, n, px(2.), t));
             }
             let row = div()
                 .flex()

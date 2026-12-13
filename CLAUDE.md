@@ -334,8 +334,6 @@ Sin verificar o verde:
     La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
     con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
   - Pendientes:
-    - Arrastrar una vez de una serie mueve toda la serie.
-    - Las barras de varios días no se arrastran.
     - La vista bloqueada (`set_locked`) no la activa nadie.
 - **Grafo:** estados de error, vacío y bloqueo.
 

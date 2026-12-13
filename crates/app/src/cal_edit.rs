@@ -20,7 +20,8 @@ use crate::cal_sheet::{EventSheet, SheetEvent, SheetInput};
 /// A change to one occurrence of a series, waiting for its scope.
 #[derive(Clone)]
 enum Pending {
-    Save { id: String, calendar_id: String, data: ItemData, occ: Wall, rule_changed: bool, account: Option<String> },
+    /// `drag`: the change comes from dragging or stretching an occurrence: (dialog title, undo message).
+    Save { id: String, calendar_id: String, data: ItemData, occ: Wall, rule_changed: bool, account: Option<String>, drag: Option<(String, String)> },
     Delete { id: String, occ: Wall, title: String, account: Option<String> },
 }
 
@@ -59,6 +60,15 @@ pub fn at_wall(like: When, wall: Wall) -> When {
             When::Instant(ms - cal_data::offset_at(guess))
         }
     }
+}
+
+/// `d` with a new start and end (wall times of the display zone), each of the same kind as before. With
+/// `keep_open` an event that had no end keeps having none.
+pub fn retime(d: &ItemData, start: Wall, end: Wall, keep_open: bool) -> ItemData {
+    let mut out = d.clone();
+    out.start = at_wall(d.start, start);
+    out.end = if keep_open && d.end.is_none() { None } else { Some(at_wall(d.end.unwrap_or(d.start), end)) };
+    out
 }
 
 /// The series' data with the start and end of one of its occurrences (what the sheet shows).
@@ -214,7 +224,7 @@ impl CalendarScreen {
             }
             SheetEvent::Save { id: Some(id), calendar_id, data, occurrence: Some(occ), rule_changed } => {
                 let account = self.edit.account.clone();
-                self.ask_scope(Pending::Save { id: id.clone(), calendar_id: calendar_id.clone(), data: data.clone(), occ: *occ, rule_changed: *rule_changed, account }, cx);
+                self.ask_scope(Pending::Save { id: id.clone(), calendar_id: calendar_id.clone(), data: data.clone(), occ: *occ, rule_changed: *rule_changed, account, drag: None }, cx);
             }
             SheetEvent::Delete { id, occurrence: None } => {
                 self.close_sheet(window, cx);
@@ -249,10 +259,18 @@ impl CalendarScreen {
         }
     }
 
+    /// The scope question was dismissed: nothing changes, and a dragged item goes back to its place with its animation.
+    pub(super) fn cancel_scope(&mut self, cx: &mut Context<Self>) {
+        if let Some(Pending::Save { id, drag: Some(_), .. }) = self.edit.pending.take() {
+            self.settle(id);
+        }
+        self.close_scope(cx);
+    }
+
     /// Escape: the scope question, then the sheet's own handling. Returns whether it was used.
     pub(super) fn edit_escape(&mut self, cx: &mut Context<Self>) -> bool {
         if self.edit.scope_presence.is_open() {
-            self.close_scope(cx);
+            self.cancel_scope(cx);
             return true;
         }
         // The sheet handles its own keys (it has the keyboard).
@@ -264,6 +282,7 @@ impl CalendarScreen {
         self.close_scope(cx);
         self.close_sheet(window, cx);
         let (id, msg) = match &p {
+            Pending::Save { id, drag: Some((_, msg)), .. } => (id.clone(), msg.clone()),
             Pending::Save { id, data, .. } => (id.clone(), format!("Evento «{}» guardado", data.title)),
             Pending::Delete { id, .. } => (id.clone(), String::new()),
         };
@@ -324,6 +343,55 @@ impl CalendarScreen {
         );
     }
 
+    /// An event (or occurrence of a series) was dragged or stretched to `start`..`end`. A series asks
+    /// «Solo este / Este y los siguientes / Todos» first (cancelling changes nothing); Microsoft changes one
+    /// occurrence on its own, without asking. `title` heads the question and `message` is what «Deshacer» offers.
+    pub(super) fn commit_drag(&mut self, it: CalItem, start: Wall, end: Wall, keep_open: bool, title: String, message: String, cx: &mut Context<Self>) {
+        let account = (it.origin == Origin::External).then(|| self.account_source(&it.group)).flatten();
+        if it.origin == Origin::External && account.is_none() {
+            return;
+        }
+        let one_by_one = account.as_ref().is_some_and(|s| s.provider == "microsoft");
+        if !it.recurring || one_by_one {
+            self.change_one(&it, account.map(|s| s.id), start, end, keep_open, message, cx);
+            return;
+        }
+        // An occurrence of a series: read the series to see whether it really repeats (and for the question).
+        let (db, id, group, occ) = (self.db.clone(), it.id.clone(), it.group.clone(), it.start);
+        let acct = account.map(|s| s.id);
+        let src = acct.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    match &src {
+                        Some(src) => Ok(crate::cal_accounts::cached_item(&db, src, &id)?.map(|i| (i.data, group))),
+                        None => Ok::<_, anyhow::Error>(crate::opener::open_reader(&db)?.cal_get_event(&id)?.map(|e| (e.data, e.calendar_id))),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, move |this, cx| match res {
+                Ok(Some((master, calendar_id))) if master.rrule.is_some() => {
+                    let data = occurrence_data(&master, start, end);
+                    this.ask_scope(Pending::Save { id: it.id.clone(), calendar_id, data, occ, rule_changed: false, account: acct, drag: Some((title, message)) }, cx);
+                }
+                Ok(Some(_)) => this.change_one(&it, acct, start, end, keep_open, message, cx),
+                Ok(None) => cx.emit(CalEvent::Error("Ese evento ya no existe.".into())),
+                Err(e) => cx.emit(CalEvent::Error(format!("No se pudo leer el evento: {e:#}"))),
+            });
+        })
+        .detach();
+    }
+
+    /// Retime one event that is not a series (or one occurrence Microsoft keeps apart).
+    #[allow(clippy::too_many_arguments)]
+    fn change_one(&mut self, it: &CalItem, account: Option<String>, start: Wall, end: Wall, keep_open: bool, message: String, cx: &mut Context<Self>) {
+        if account.is_some() {
+            self.change_account_item(it, message, move |d| Some(retime(d, start, end, keep_open)), cx);
+        } else {
+            self.change_event(it.id.clone(), message, move |e| Some(OwnEvent { data: retime(&e.data, start, end, keep_open), ..e.clone() }), cx);
+        }
+    }
+
     pub(super) fn render_sheet(&self) -> Option<AnyElement> {
         if !self.edit.presence.mounted() {
             return None;
@@ -338,6 +406,7 @@ impl CalendarScreen {
         }
         let p = self.edit.pending.as_ref()?;
         let (title, rule_changed, delete) = match p {
+            Pending::Save { drag: Some((title, _)), .. } => (title.clone(), false, false),
             Pending::Save { data, rule_changed, .. } => (format!("Guardar «{}»", data.title), *rule_changed, false),
             Pending::Delete { title, .. } => (if title.is_empty() { "Eliminar el evento".to_string() } else { format!("Eliminar «{title}»") }, false, true),
         };
@@ -373,9 +442,9 @@ impl CalendarScreen {
             .layer(true)
             .leaving(!self.edit.scope_presence.is_open())
             .epoch(self.edit.scope_presence.epoch())
-            .on_backdrop_click(cx.listener(|this, _, _, cx| this.close_scope(cx)))
+            .on_backdrop_click(cx.listener(|this, _, _, cx| this.cancel_scope(cx)))
             .child(list)
-            .action(Button::new("sc-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close_scope(cx))));
+            .action(Button::new("sc-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.cancel_scope(cx))));
         Some(div().absolute().top_0().left_0().size_full().child(dlg).into_any_element())
     }
 }
@@ -383,6 +452,28 @@ impl CalendarScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cal_edit_retime_keeps_the_kind_of_time() {
+        let d = ItemData::new("Viaje", When::Date(100), Some(When::Date(103)));
+        let r = retime(&d, Wall::new(110, 0), Wall::new(112, 0), true);
+        assert_eq!((r.start, r.end), (When::Date(110), Some(When::Date(112))));
+        let t = ItemData::new("Cita", When::Floating(Wall::new(100, 600)), Some(When::Floating(Wall::new(100, 660))));
+        let r = retime(&t, Wall::new(101, 630), Wall::new(101, 720), false);
+        assert_eq!((r.start, r.end), (When::Floating(Wall::new(101, 630)), Some(When::Floating(Wall::new(101, 720)))));
+        // No end stays open when moving, and gets one when stretching.
+        let open = ItemData::new("Aviso", When::Floating(Wall::new(100, 600)), None);
+        assert_eq!(retime(&open, Wall::new(100, 700), Wall::new(100, 760), true).end, None);
+        assert_eq!(retime(&open, Wall::new(100, 600), Wall::new(100, 700), false).end, Some(When::Floating(Wall::new(100, 700))));
+        // An instant keeps being an instant.
+        let i = ItemData::new("Vuelo", When::Instant(utc_day_ms(100, 10)), Some(When::Instant(utc_day_ms(100, 12))));
+        let r = retime(&i, Wall::new(101, 600), Wall::new(101, 720), false);
+        assert!(matches!(r.start, When::Instant(_)) && matches!(r.end, Some(When::Instant(_))));
+    }
+
+    fn utc_day_ms(day: i64, hour: i64) -> i64 {
+        (day * 24 + hour) * 3_600_000
+    }
 
     #[test]
     fn cal_edit_occurrence_data_keeps_the_kind_of_time() {
