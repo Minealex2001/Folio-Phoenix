@@ -707,6 +707,7 @@ impl Render for FolioApp {
             .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(1, cx)))
             .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.cycle_tab(-1, cx)))
             .on_action(cx.listener(|this, _: &crate::meeting_card::OpenMeeting, _, cx| this.meet_open_current(cx)))
+            .on_action(cx.listener(|this, _: &crate::meeting_card::RecordMeetingHere, _, cx| this.cal_meet_record_current(cx)))
             .on_action(cx.listener(|this, _: &crate::meetings_glue::AddMeetingBookmark, _, cx| this.meet_live_cmd(crate::meeting_page::LiveCmd::Bookmark(crate::meeting::BookmarkType::Important), cx)))
             .on_action(cx.listener(|this, a: &crate::lock::LockNow, _, cx| this.lock_action(a, cx)))
             .on_action(cx.listener(|this, a: &crate::lock::OpenSettings, _, cx| this.settings_action(a, cx)))
@@ -738,11 +739,21 @@ impl Render for FolioApp {
         if let Some(search) = self.search.clone() {
             root = root.child(search);
         }
-        if let Some(toasts) = self.render_toasts(cx) {
-            root = root.child(toasts);
-        }
         self.register_window_hooks(window, cx);
         self.meet_window_hooks(window, cx);
+        // The meeting cards from the calendar (`cal_meet.rs`) and the toasts share the bottom-right
+        // corner, the cards above: at the top they covered the calendar's «+» and view switcher.
+        match self.cal_meet_overlay(cx) {
+            None => {
+                if let Some(toasts) = self.render_toasts(true, cx) {
+                    root = root.child(toasts);
+                }
+            }
+            Some(cards) => {
+                let toasts = self.render_toasts(false, cx);
+                root = root.child(div().absolute().right(t.space_4).bottom(t.space_4).flex().flex_col().items_end().gap(t.space_2).child(cards).children(toasts));
+            }
+        }
         for overlay in self.meet_overlays(cx) {
             root = root.child(overlay);
         }

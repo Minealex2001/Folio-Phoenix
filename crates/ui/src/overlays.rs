@@ -1449,6 +1449,8 @@ impl RenderOnce for Toast {
             IconButton::new(ElementId::Name(SharedString::from(format!("toast-dismiss-{key}"))), IconName::X).sm().on_click(move |e, w, cx| h(e, w, cx))
         });
         let toast = div()
+            // A click on a toast (its «Deshacer» included) must not reach what is under it.
+            .occlude()
             .w(t.toast_width)
             .flex()
             .items_center()
@@ -1525,6 +1527,8 @@ pub struct PaletteItem {
     /// Byte ranges of `detail` drawn stronger (search hits).
     detail_hits: Vec<std::ops::Range<usize>>,
     shortcut: Option<SharedString>,
+    /// Heading drawn above the row (the first result of a group).
+    section: Option<SharedString>,
     selected: bool,
     on_click: Option<ClickHandler>,
 }
@@ -1532,7 +1536,7 @@ pub struct PaletteItem {
 impl PaletteItem {
     /// A result with an icon and a title.
     pub fn new(icon: IconName, title: impl Into<SharedString>) -> Self {
-        Self { icon, title: title.into(), detail: None, detail_hits: Vec::new(), shortcut: None, selected: false, on_click: None }
+        Self { icon, title: title.into(), detail: None, detail_hits: Vec::new(), shortcut: None, section: None, selected: false, on_click: None }
     }
     /// Secondary text (path, notebook) after the title.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -1544,6 +1548,11 @@ impl PaletteItem {
         let d: SharedString = detail.into();
         self.detail_hits = hits.into_iter().filter(|r| r.start < r.end && r.end <= d.len() && d.is_char_boundary(r.start) && d.is_char_boundary(r.end)).collect();
         self.detail = Some(d);
+        self
+    }
+    /// A small heading above this row, to start a group of results.
+    pub fn section(mut self, label: impl Into<SharedString>) -> Self {
+        self.section = Some(label.into());
         self
     }
     /// Shortcut hint chip at the right.
@@ -1627,7 +1636,8 @@ impl RenderOnce for CommandPalette {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let query = self.query.filter(|q| !q.is_empty());
-        let rows = self.items.into_iter().enumerate().map(|(ix, item)| {
+        let rows = self.items.into_iter().enumerate().map(|(ix, mut item)| {
+            let section = item.section.take();
             let row = div()
                 .id(("palette-item", ix))
                 .h(t.control_lg + t.space_1)
@@ -1663,7 +1673,17 @@ impl RenderOnce for CommandPalette {
             } else {
                 (row, Feel::bg(t.surface_raised_hover, t.chip))
             };
-            interactive(row, &t, false, Some(item.on_click.unwrap_or_else(noop_handler)), feel)
+            let row = interactive(row, &t, false, Some(item.on_click.unwrap_or_else(noop_handler)), feel);
+            match section {
+                Some(label) => div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_0_5)
+                    .child(div().px(t.space_3).pt(t.space_2).pb(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).child(label))
+                    .child(row)
+                    .into_any_element(),
+                None => row.into_any_element(),
+            }
         });
         let palette = raised(&t)
             .w(self.width.unwrap_or(t.palette_width))

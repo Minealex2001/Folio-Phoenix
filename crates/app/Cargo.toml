@@ -18,13 +18,14 @@ folio-meeting = { path = "../meeting" }
 folio-interop = { path = "../interop" }
 # Build-time identity (Folio / Folio Nightly / Folio (desarrollo)) and updates.
 folio-update = { path = "../update" }
+folio-secrets = { path = "../secrets" }
 anyhow.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1"
 # Wipes passwords and keys held by the lock screen and dialogs (already used by folio-store).
 zeroize = "1"
 # Recovery-key sheet (pure Rust, embeds a subset of the bundled fonts).
-printpdf = { version = "0.8", default-features = false }
+printpdf = { version = "0.13", default-features = false, features = ["text_layout"] }
 gpui = "0.3.0"
 # Equation (LaTeX) and Mermaid blocks drawn natively (see crates/formula).
 folio-formula = { path = "../formula" }
@@ -44,6 +45,13 @@ dirs = "6"
 # made of. All already in the tree. Apache-2.0 OR MIT (resvg) / BSD-3-Clause (tiny-skia) / MIT OR Apache-2.0.
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 smallvec = "1"
+# Microsoft sign-in (OAuth 2.0 with PKCE): random verifier and state, its SHA-256 challenge in base64url.
+# The same versions folio-store and folio-update use. MIT OR Apache-2.0.
+sha2 = "0.11"
+getrandom = "0.4"
+base64 = "0.22"
+# The system time zone (events of accounts are written in it).
+iana-time-zone = "0.1"
 
 # Tray icon, single instance, autostart entry (the same windows-sys gpui already pulls in).
 [target.'cfg(windows)'.dependencies]

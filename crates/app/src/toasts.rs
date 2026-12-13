@@ -95,12 +95,14 @@ impl FolioApp {
     }
 
     /// The floating stack, or `None` when no toast is mounted.
-    pub(crate) fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The toasts; `floating`: pinned to the bottom-right corner (otherwise the caller places them, under
+    /// the meeting cards: `chrome.rs`).
+    pub(crate) fn render_toasts(&self, floating: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mounted: Vec<&ToastItem> = self.toasts.items.iter().filter(|t| t.presence.mounted()).collect();
         if mounted.is_empty() {
             return None;
         }
-        let mut stack = ToastStack::new().floating(true);
+        let mut stack = ToastStack::new().floating(floating);
         for t in mounted {
             let id = t.id;
             let mut toast = Toast::new(t.message.clone())

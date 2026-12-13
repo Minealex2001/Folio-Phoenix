@@ -32,6 +32,8 @@ const H_OPEN: f32 = 226.;
 const TAIL_LINES: f32 = 3.;
 const W_PILL: f32 = 236.;
 const H_PILL: f32 = 40.;
+/// Room for the end-of-event question under the open window's content.
+const H_ASK: f32 = 128.;
 
 pub struct PopupView {
     app: gpui::WeakEntity<FolioApp>,
@@ -41,6 +43,11 @@ pub struct PopupView {
     /// "Marcador" was just pressed: the state line says so for a moment (bumped per press, so the entrance replays).
     flash: Option<usize>,
     flash_epoch: usize,
+    /// The calendar's question at the end of the event (`cal_meet.rs`): the same one as in the tab strip.
+    ask: Option<crate::cal_meet::Ask>,
+    /// The window was folded when the question came: folded again once it is answered.
+    fold_after_ask: bool,
+    ask_epoch: usize,
 }
 
 impl PopupView {
@@ -80,8 +87,74 @@ impl PopupView {
 
     fn set_collapsed(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.collapsed = collapsed;
-        window.resize(if collapsed { size(px(W_PILL), px(H_PILL)) } else { size(px(W_OPEN), px(H_OPEN)) });
+        self.fit(window);
         cx.notify();
+    }
+
+    fn fit(&self, window: &mut Window) {
+        window.resize(match (self.collapsed, self.ask.is_some()) {
+            (true, _) => size(px(W_PILL), px(H_PILL)),
+            (false, false) => size(px(W_OPEN), px(H_OPEN)),
+            (false, true) => size(px(W_OPEN), px(H_OPEN + H_ASK)),
+        });
+    }
+
+    /// The end-of-event question appears (opening the window if it is folded) or goes. When the taller
+    /// window would leave its screen at the bottom, it returns where it must be instead: gpui cannot move a
+    /// window, so the app opens it again there (`meet_reopen_popup`).
+    pub fn set_ask(&mut self, ask: Option<crate::cal_meet::Ask>, window: &mut Window, cx: &mut Context<Self>) -> Option<Bounds<gpui::Pixels>> {
+        if ask == self.ask {
+            return None;
+        }
+        let was = self.ask.is_some();
+        self.ask = ask;
+        let mut moved = None;
+        match (was, self.ask.is_some()) {
+            (false, true) => {
+                self.ask_epoch += 1;
+                self.fold_after_ask = self.collapsed;
+                self.collapsed = false;
+                let now = window.bounds();
+                let want = size(px(W_OPEN), px(H_OPEN + H_ASK));
+                let screen = window.display(cx).map(|d| d.bounds());
+                if let Some(sc) = screen
+                    && now.origin.y + want.height > sc.origin.y + sc.size.height - px(48.)
+                {
+                    let y = (sc.origin.y + sc.size.height - want.height - px(96.)).max(sc.origin.y);
+                    let x = now.origin.x.min(sc.origin.x + sc.size.width - want.width - px(16.)).max(sc.origin.x);
+                    moved = Some(Bounds { origin: gpui::point(x, y), size: want });
+                }
+                self.fit(window);
+            }
+            (true, false) => {
+                self.collapsed = self.fold_after_ask;
+                self.fit(window);
+            }
+            _ => {}
+        }
+        cx.notify();
+        moved
+    }
+
+    /// Opened again at a new place for the question: it shows it from the start.
+    pub fn take_ask_state(&mut self, ask: Option<crate::cal_meet::Ask>, fold_after: bool) {
+        self.ask = ask;
+        self.fold_after_ask = fold_after;
+        self.collapsed = false;
+        self.ask_epoch += 1;
+    }
+
+    /// Whether it was folded before the question opened it.
+    pub fn fold_after_ask(&self) -> bool {
+        self.fold_after_ask
+    }
+
+    fn answer(&self, a: crate::cal_meet::Answer, cx: &mut Context<Self>) {
+        // deferred like `cmd`: the app answers by pushing the new state back into this window
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |app, cx| app.cal_meet_answer(a, cx)).ok();
+        });
     }
 }
 
@@ -266,7 +339,33 @@ impl Render for PopupView {
             })))
             .child(div().flex_1())
             .child(Button::new("pop-stop", "Detener").danger().sm().icon(IconName::Square).disabled(processing).on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Stop, cx))));
-        shell.id("popup-open").flex_col().px(t.space_3).pt(t.space_2).pb(t.space_3).gap(t.space_2_5).child(header).child(timer).child(line).child(actions).into_any_element()
+        let ask = self.ask.clone().map(|a| {
+            use crate::cal_meet::Answer;
+            let card = crate::cal_meet::ask_card(
+                &t,
+                "pop-ask",
+                &a,
+                cx.listener(|this, _, _, cx| this.answer(Answer::Stop, cx)),
+                cx.listener(|this, _, _, cx| this.answer(Answer::Snooze, cx)),
+                cx.listener(|this, _, _, cx| this.answer(Answer::Keep, cx)),
+            )
+            .flex_none()
+            .shadow_none();
+            folio_ui::motion::slide_in(card, folio_ui::motion::replay_id("pop-ask", self.ask_epoch), &t, folio_ui::motion::Edge::Top, t.space_1, t.motion_base)
+        });
+        shell
+            .id("popup-open")
+            .flex_col()
+            .px(t.space_3)
+            .pt(t.space_2)
+            .pb(t.space_3)
+            .gap(t.space_2_5)
+            .child(header)
+            .children(ask)
+            .child(timer)
+            .child(line)
+            .child(actions)
+            .into_any_element()
     }
 }
 
@@ -304,12 +403,21 @@ fn round_corners(window: &Window) {
 fn round_corners(_: &Window) {}
 
 /// Open the floating window. `collapsed` and `on_top` come from the settings.
-pub fn open(app: gpui::WeakEntity<FolioApp>, main: AnyWindowHandle, live: Option<Live>, collapsed: bool, on_top: bool, cx: &mut App) -> gpui::Task<anyhow::Result<WindowHandle<PopupView>>> {
+/// `at`: where (and how big) instead of the bottom right corner of the main screen.
+pub fn open(
+    app: gpui::WeakEntity<FolioApp>,
+    main: AnyWindowHandle,
+    live: Option<Live>,
+    collapsed: bool,
+    on_top: bool,
+    at: Option<Bounds<gpui::Pixels>>,
+    cx: &mut App,
+) -> gpui::Task<anyhow::Result<WindowHandle<PopupView>>> {
     let (w, h) = if collapsed { (W_PILL, H_PILL) } else { (W_OPEN, H_OPEN) };
     let screen = cx.primary_display().map(|d| d.bounds().size).unwrap_or(size(px(1280.), px(800.)));
     let origin = gpui::point(screen.width - px(w + 32.), screen.height - px(h + 96.));
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: size(px(w), px(h)) })),
+        window_bounds: Some(WindowBounds::Windowed(at.unwrap_or(Bounds { origin, size: size(px(w), px(h)) }))),
         titlebar: Some(TitlebarOptions { title: Some("Folio · Reunión".into()), appears_transparent: true, ..Default::default() }),
         // Never steals the keyboard from the application the user is in.
         focus: false,
@@ -322,6 +430,6 @@ pub fn open(app: gpui::WeakEntity<FolioApp>, main: AnyWindowHandle, live: Option
     };
     cx.open_window(opts, move |window, cx| -> Entity<PopupView> {
         round_corners(window);
-        cx.new(|_| PopupView { app, live, collapsed, main, flash: None, flash_epoch: 0 })
+        cx.new(|_| PopupView { app, live, collapsed, main, flash: None, flash_epoch: 0, ask: None, fold_after_ask: false, ask_epoch: 0 })
     })
 }

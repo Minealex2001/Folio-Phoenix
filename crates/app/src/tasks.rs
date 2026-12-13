@@ -423,6 +423,7 @@ impl TasksView {
         let sub = cx.subscribe_in(&field, window, |this, _, ev: &CaptureEvent, window, cx| match ev {
             CaptureEvent::Submit(task) => cx.emit(TasksEvent::AddTask(task.clone())),
             CaptureEvent::Escape => window.focus(&this.focus, cx),
+            CaptureEvent::Event(_) => {}
         });
         self.capture = Some(field);
         self._capture_sub = Some(sub);

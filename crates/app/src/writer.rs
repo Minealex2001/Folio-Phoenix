@@ -215,6 +215,13 @@ impl WriterHandle {
         Ok(Self { inner })
     }
 
+    /// A handle with no thread behind it: every write fails with «the writer is not running». For the
+    /// calendar of a locked notebook, which must not be able to write anything.
+    pub fn detached() -> Self {
+        let (tx, _rx) = channel();
+        Self { inner: Arc::new(Inner { tx, shared: Arc::new(Shared::default()), join: Mutex::new(None), stopped: AtomicBool::new(true) }) }
+    }
+
     fn send(&self, cmd: Cmd, count: u64) -> bool {
         let sh = &self.inner.shared;
         sh.sent.fetch_add(count, Ordering::SeqCst);

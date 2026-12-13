@@ -14,6 +14,9 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use crate::store::{Store, now_ms};
 
+mod accounts;
+pub use accounts::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
+
 const SEEDED_KEY: &str = "cal.seeded";
 
 fn bounds(d: &ItemData) -> (i64, Option<i64>) {
@@ -178,9 +181,10 @@ impl Store {
         Ok(())
     }
 
-    /// Delete a subscription and its cached items.
+    /// Delete a subscription, its cached items and its queued changes.
     pub fn cal_delete_source(&mut self, id: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM cal_outbox WHERE source_id = ?1", [id])?;
         tx.execute("DELETE FROM cal_source_items WHERE source_id = ?1", [id])?;
         tx.execute("DELETE FROM cal_sources WHERE id = ?1", [id])?;
         tx.commit()?;
@@ -231,6 +235,21 @@ impl Store {
               WHERE first_day < ?1 AND (last_day IS NULL OR last_day >= ?2)",
         )?;
         let mut q = st.query(params![to_day, from_day])?;
+        let mut out = Vec::new();
+        while let Some(r) = q.next()? {
+            let data: String = r.get(5)?;
+            let Ok(data) = serde_json::from_str::<ItemData>(&data) else { continue };
+            let kind = if r.get::<_, String>(2)? == "task" { ItemKind::Task } else { ItemKind::Event };
+            let sync = serde_json::from_str::<SyncStatus>(&r.get::<_, String>(4)?).unwrap_or(SyncStatus::Synced);
+            out.push((r.get(0)?, ExternalItem { external_id: r.get(1)?, kind, data, editable: r.get::<_, i64>(3)? != 0, sync }));
+        }
+        Ok(out)
+    }
+
+    /// Every cached item of every source, with its source id (for the search by title).
+    pub fn cal_source_items_all(&self) -> Result<Vec<(String, ExternalItem)>> {
+        let mut st = self.conn.prepare_cached("SELECT source_id, external_id, kind, editable, sync, data FROM cal_source_items")?;
+        let mut q = st.query([])?;
         let mut out = Vec::new();
         while let Some(r) = q.next()? {
             let data: String = r.get(5)?;

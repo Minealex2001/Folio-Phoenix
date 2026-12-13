@@ -62,8 +62,10 @@ jobs:
           cargo test --workspace --no-run
           cargo build -p folio-app
       - name: Tests (pure crates and the app's system pieces)
+        env:
+          FOLIO_TEST_KEYRING: "1"
         run: |
-          cargo test -p folio-core -p folio-store -p folio-update -p folio-sign
+          cargo test -p folio-core -p folio-store -p folio-update -p folio-sign -p folio-secrets
           cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS
       # Desbloqueo rápido: the real keychain (a throwaway default keychain), everything but Touch ID.
       - name: Quick unlock (keychain)
@@ -110,7 +112,7 @@ jobs:
           cargo build -p folio-app
       - name: Tests (pure crates and the app's system pieces)
         run: |
-          cargo test -p folio-core -p folio-store -p folio-update -p folio-sign
+          cargo test -p folio-core -p folio-store -p folio-update -p folio-sign -p folio-secrets
           cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS
       # On a virtual X display (software Vulkan): as on macOS, plus --background really withdraws the window
       # and a second launch maps it again (tools/ci/smoke.sh).

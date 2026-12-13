@@ -39,7 +39,7 @@ impl DatabaseView {
         };
         let locked = view.locked;
         let (year, month) = self.shown_month();
-        let (start, weeks) = crate::cal_model::month_grid(year, month);
+        let (start, weeks) = crate::cal_model::month_grid(year, month, 0);
         let today = self.today();
         let rows = view_rows(db, view, self.ctx, &self.search_text);
         let mut by_day: std::collections::HashMap<i64, Vec<usize>> = Default::default();

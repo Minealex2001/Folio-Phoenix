@@ -1242,7 +1242,7 @@ impl DatabaseView {
             head = head.child(div().flex_1().flex().justify_center().text_size(t.text_2xs).text_color(t.text_faint).child(d));
         }
         grid = grid.child(head);
-        let (start, weeks) = crate::cal_model::month_grid(y, m);
+        let (start, weeks) = crate::cal_model::month_grid(y, m, 0);
         for w in 0..weeks {
             let mut line = div().flex().gap(px(2.));
             for d in 0..7 {

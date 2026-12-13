@@ -14,6 +14,8 @@ use gpui::{
     prelude::*, px,
 };
 
+use crate::cal_home::EventHit;
+use crate::clock::Clock;
 use crate::editor::{EditorEvent, Nav, TextEditor};
 use crate::opener::open_reader;
 
@@ -38,6 +40,8 @@ pub enum SearchEvent {
     Close,
     Command(Command),
     Open { page_id: String, block_id: Option<String> },
+    /// Open the calendar on `day` with the detail card of the item `key`.
+    OpenEvent { day: i64, key: String },
 }
 
 struct Hit {
@@ -52,6 +56,9 @@ pub struct SearchView {
     db: PathBuf,
     titles: HashMap<String, String>,
     hits: Vec<Hit>,
+    events: Vec<EventHit>,
+    /// Today's year, for dates in the event rows.
+    year: i64,
     selected: usize,
     message: Option<String>,
     generation: u64,
@@ -82,6 +89,8 @@ impl SearchView {
             db,
             titles,
             hits: Vec::new(),
+            events: Vec::new(),
+            year: folio_store::queries::civil_from_days(Clock::now().today()).0,
             selected: 0,
             message: None,
             generation: 0,
@@ -102,7 +111,7 @@ impl SearchView {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let total = self.commands(cx).len() + self.hits.len();
+        let total = self.commands(cx).len() + self.hits.len() + self.events.len();
         if total == 0 {
             return;
         }
@@ -116,8 +125,11 @@ impl SearchView {
             cx.emit(SearchEvent::Command(*c));
             return;
         }
-        if let Some(h) = self.hits.get(self.selected - cmds.len().min(self.selected)) {
+        let at = self.selected - cmds.len().min(self.selected);
+        if let Some(h) = self.hits.get(at) {
             cx.emit(SearchEvent::Open { page_id: h.page_id.clone(), block_id: h.block_id.clone() });
+        } else if let Some(e) = self.events.get(at - self.hits.len()) {
+            cx.emit(SearchEvent::OpenEvent { day: e.day, key: e.key.clone() });
         }
     }
 
@@ -131,7 +143,12 @@ impl SearchView {
             cx.background_executor().timer(DEBOUNCE).await;
             let result = cx
                 .background_spawn(async move {
-                    open_reader(&db).and_then(|s| s.search(&query, MAX_HITS)).map_err(|e| format!("{e:#}"))
+                    let s = open_reader(&db).map_err(|e| format!("{e:#}"))?;
+                    let pages = s.search(&query, MAX_HITS).map_err(|e| format!("{e:#}"))?;
+                    // A calendar that cannot be read only leaves the events out.
+                    let events = crate::cal_home::search_events(&s, &query, &Clock::now(), &crate::cal_data::offset_at, crate::cal_home::MAX_EVENT_HITS)
+                        .unwrap_or_default();
+                    Ok::<_, String>((pages, events))
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -139,8 +156,10 @@ impl SearchView {
                     return;
                 }
                 match result {
-                    Ok(hits) => {
-                        this.message = hits.is_empty().then(|| "Sin resultados".to_string());
+                    Ok((hits, events)) => {
+                        this.message = (hits.is_empty() && events.is_empty()).then(|| "Sin resultados".to_string());
+                        this.events = events;
+                        this.year = folio_store::queries::civil_from_days(Clock::now().today()).0;
                         this.hits = hits
                             .into_iter()
                             .map(|h| Hit {
@@ -154,6 +173,7 @@ impl SearchView {
                     }
                     Err(e) => {
                         this.hits.clear();
+                        this.events.clear();
                         this.message = Some(format!("La búsqueda falló: {e}"));
                     }
                 }
@@ -203,6 +223,25 @@ impl Render for SearchView {
                 }));
                 if !detail.is_empty() {
                     item = item.detail_hits(detail, hits);
+                }
+                palette = palette.item(item);
+            }
+            let off = off + self.hits.len();
+            for (j, e) in self.events.iter().enumerate() {
+                let i = j + off;
+                let mut detail = crate::cal_home::hit_when(e, self.year);
+                if !e.place.is_empty() {
+                    detail = format!("{detail} · {}", e.place.replace('\n', " "));
+                }
+                let mut item = PaletteItem::new(IconName::Calendar, SharedString::from(e.title.clone()))
+                    .detail(detail)
+                    .selected(i == self.selected)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = i;
+                        this.open_selected(cx);
+                    }));
+                if j == 0 {
+                    item = item.section("Eventos");
                 }
                 palette = palette.item(item);
             }

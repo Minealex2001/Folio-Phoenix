@@ -240,6 +240,11 @@ fn html_and_pdf_exports() {
     export_to(&a, ExportFormat::Pdf, ExportScope::Page("raiz".into()), &p, false);
     let pdf = std::fs::read(&p).unwrap();
     assert!(pdf.starts_with(b"%PDF") && pdf.len() > 2000);
+    // Fonts are subset: far smaller than the three embedded font files.
+    assert!(pdf.len() < 400_000, "{} bytes", pdf.len());
+    if let Ok(out) = std::env::var("FOLIO_PDF_TEST_OUT") {
+        std::fs::write(Path::new(&out).join("page.pdf"), &pdf).unwrap();
+    }
     let r = export_to(&a, ExportFormat::Pdf, ExportScope::Notebook, &dir.path().join("pdfs"), false);
     assert_eq!(r.pages, 7);
 }

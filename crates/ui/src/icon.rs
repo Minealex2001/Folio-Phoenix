@@ -18,6 +18,14 @@ pub enum IconName {
     ArrowUpRight,
     AtSign,
     Bell,
+    BrandCaldav,
+    BrandGoogle,
+    BrandIcloud,
+    BrandMeet,
+    BrandMicrosoft,
+    BrandTeams,
+    BrandWebex,
+    BrandZoom,
     Bold,
     BookOpen,
     Calendar,
@@ -70,6 +78,7 @@ pub enum IconName {
     ListOrdered,
     LoaderCircle,
     Lock,
+    LogIn,
     LogOut,
     Maximize2,
     MessageSquare,
@@ -79,6 +88,7 @@ pub enum IconName {
     Moon,
     Music,
     PanelLeft,
+    Phone,
     PanelLeftClose,
     PanelRight,
     Paperclip,
@@ -118,6 +128,7 @@ pub enum IconName {
     Type,
     Underline,
     Undo2,
+    Unlink,
     Upload,
     User,
     Users,
@@ -139,6 +150,14 @@ impl IconName {
         IconName::ArrowUpRight,
         IconName::AtSign,
         IconName::Bell,
+        IconName::BrandCaldav,
+        IconName::BrandGoogle,
+        IconName::BrandIcloud,
+        IconName::BrandMeet,
+        IconName::BrandMicrosoft,
+        IconName::BrandTeams,
+        IconName::BrandWebex,
+        IconName::BrandZoom,
         IconName::Bold,
         IconName::BookOpen,
         IconName::Calendar,
@@ -191,6 +210,7 @@ impl IconName {
         IconName::ListOrdered,
         IconName::LoaderCircle,
         IconName::Lock,
+        IconName::LogIn,
         IconName::LogOut,
         IconName::Maximize2,
         IconName::MessageSquare,
@@ -200,6 +220,7 @@ impl IconName {
         IconName::Moon,
         IconName::Music,
         IconName::PanelLeft,
+        IconName::Phone,
         IconName::PanelLeftClose,
         IconName::PanelRight,
         IconName::Paperclip,
@@ -239,6 +260,7 @@ impl IconName {
         IconName::Type,
         IconName::Underline,
         IconName::Undo2,
+        IconName::Unlink,
         IconName::Upload,
         IconName::User,
         IconName::Users,
@@ -261,6 +283,10 @@ impl IconName {
             IconName::ArrowUpRight => "icons/arrow-up-right.svg",
             IconName::AtSign => "icons/at-sign.svg",
             IconName::Bell => "icons/bell.svg",
+            IconName::BrandMeet => "icons/brand-meet.svg",
+            IconName::BrandTeams => "icons/brand-teams.svg",
+            IconName::BrandWebex => "icons/brand-webex.svg",
+            IconName::BrandZoom => "icons/brand-zoom.svg",
             IconName::Bold => "icons/bold.svg",
             IconName::BookOpen => "icons/book-open.svg",
             IconName::Calendar => "icons/calendar.svg",
@@ -322,6 +348,7 @@ impl IconName {
             IconName::Moon => "icons/moon.svg",
             IconName::Music => "icons/music.svg",
             IconName::PanelLeft => "icons/panel-left.svg",
+            IconName::Phone => "icons/phone.svg",
             IconName::PanelLeftClose => "icons/panel-left-close.svg",
             IconName::PanelRight => "icons/panel-right.svg",
             IconName::Paperclip => "icons/paperclip.svg",
@@ -369,6 +396,12 @@ impl IconName {
             IconName::VolumeX => "icons/volume-x.svg",
             IconName::WifiOff => "icons/wifi-off.svg",
             IconName::X => "icons/x.svg",
+            IconName::BrandCaldav => "icons/brand-caldav.svg",
+            IconName::BrandGoogle => "icons/brand-google.svg",
+            IconName::BrandIcloud => "icons/brand-icloud.svg",
+            IconName::BrandMicrosoft => "icons/brand-microsoft.svg",
+            IconName::LogIn => "icons/log-in.svg",
+            IconName::Unlink => "icons/unlink.svg",
             IconName::Zap => "icons/zap.svg",
         }
     }
@@ -389,6 +422,10 @@ pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/arrow-up-right.svg" => include_bytes!("../assets/icons/arrow-up-right.svg"),
         "icons/at-sign.svg" => include_bytes!("../assets/icons/at-sign.svg"),
         "icons/bell.svg" => include_bytes!("../assets/icons/bell.svg"),
+        "icons/brand-meet.svg" => include_bytes!("../assets/icons/brand-meet.svg"),
+        "icons/brand-teams.svg" => include_bytes!("../assets/icons/brand-teams.svg"),
+        "icons/brand-webex.svg" => include_bytes!("../assets/icons/brand-webex.svg"),
+        "icons/brand-zoom.svg" => include_bytes!("../assets/icons/brand-zoom.svg"),
         "icons/bold.svg" => include_bytes!("../assets/icons/bold.svg"),
         "icons/book-open.svg" => include_bytes!("../assets/icons/book-open.svg"),
         "icons/calendar.svg" => include_bytes!("../assets/icons/calendar.svg"),
@@ -450,6 +487,7 @@ pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/moon.svg" => include_bytes!("../assets/icons/moon.svg"),
         "icons/music.svg" => include_bytes!("../assets/icons/music.svg"),
         "icons/panel-left.svg" => include_bytes!("../assets/icons/panel-left.svg"),
+        "icons/phone.svg" => include_bytes!("../assets/icons/phone.svg"),
         "icons/panel-left-close.svg" => include_bytes!("../assets/icons/panel-left-close.svg"),
         "icons/panel-right.svg" => include_bytes!("../assets/icons/panel-right.svg"),
         "icons/paperclip.svg" => include_bytes!("../assets/icons/paperclip.svg"),
@@ -494,8 +532,15 @@ pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/users.svg" => include_bytes!("../assets/icons/users.svg"),
         "icons/video.svg" => include_bytes!("../assets/icons/video.svg"),
         "icons/volume-2.svg" => include_bytes!("../assets/icons/volume-2.svg"),
+        "icons/volume-x.svg" => include_bytes!("../assets/icons/volume-x.svg"),
         "icons/wifi-off.svg" => include_bytes!("../assets/icons/wifi-off.svg"),
         "icons/x.svg" => include_bytes!("../assets/icons/x.svg"),
+        "icons/brand-caldav.svg" => include_bytes!("../assets/icons/brand-caldav.svg"),
+        "icons/brand-google.svg" => include_bytes!("../assets/icons/brand-google.svg"),
+        "icons/brand-icloud.svg" => include_bytes!("../assets/icons/brand-icloud.svg"),
+        "icons/brand-microsoft.svg" => include_bytes!("../assets/icons/brand-microsoft.svg"),
+        "icons/log-in.svg" => include_bytes!("../assets/icons/log-in.svg"),
+        "icons/unlink.svg" => include_bytes!("../assets/icons/unlink.svg"),
         "icons/zap.svg" => include_bytes!("../assets/icons/zap.svg"),
         _ => return None,
     })
@@ -563,5 +608,17 @@ impl RenderOnce for Icon {
             el
         };
         if self.opacity < 1. { el.opacity(self.opacity) } else { el }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_has_its_svg_embedded() {
+        for i in IconName::ALL {
+            assert!(icon_bytes(i.path()).is_some(), "{:?}: {} is not in icon_bytes", i, i.path());
+        }
     }
 }
