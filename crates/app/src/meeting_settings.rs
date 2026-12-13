@@ -318,6 +318,14 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
             "No preguntar. La grabación sigue hasta que la detengas tú."
         })
         .control(Switch::new("mc-end", p.cal_end_ask).on_change(edit(cx, |p, v: bool| p.cal_end_ask = v)));
+    let notes = SettingsRow::new("Abrir las notas en una pestaña")
+        .description("Dónde se abren las notas de la reunión al abrirlas desde el calendario o desde sus avisos.")
+        .control(
+            Segmented::new("mc-notes-tab", vec![(SharedString::from("Nueva"), None), (SharedString::from("La actual"), None)], if p.cal_notes_new_tab { 0 } else { 1 }).on_select({
+                let f = edit(cx, |p, ix: usize| p.cal_notes_new_tab = ix == 0);
+                move |ix, w, app| f(ix, w, app)
+            }),
+        );
 
     // «Grabar sin preguntar»: the calendars it applies to, a summary and the duty to tell the others
     let links = crate::cal_meet::links(cx);
@@ -404,7 +412,7 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
                 .flex_col()
                 .gap(t.space_3)
                 .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Lo que Folio hace por ti cuando un evento tiene enlace de videollamada. Funciona con cualquier calendario: los tuyos, las suscripciones y las cuentas conectadas."))
-                .child(SettingsGroup::new().row(warn).row(prep).row(end).row(auto)),
+                .child(SettingsGroup::new().row(warn).row(prep).row(end).row(notes).row(auto)),
         )
         .into_any_element()
 }

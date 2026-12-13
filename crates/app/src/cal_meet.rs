@@ -262,6 +262,11 @@ pub fn links(cx: &App) -> Links {
     cx.try_global::<Links>().cloned().unwrap_or_default()
 }
 
+/// Where an event's meeting notes open (Ajustes › Reuniones › «Abrir las notas en»).
+pub fn notes_dest(cx: &App) -> Dest {
+    if crate::meeting_prefs::get(cx).cal_notes_new_tab { Dest::NewTab } else { Dest::Current }
+}
+
 /// How far from its old time a moved occurrence is looked for.
 const MOVED_DAYS: i64 = 60;
 
@@ -872,7 +877,7 @@ impl FolioApp {
         let key = ev.key();
         if let Some(n) = self.calmeet.shown.notes.find(&ev).cloned() {
             if open {
-                self.go_to(&n.page_id, Dest::Current, None, false, cx);
+                self.go_to(&n.page_id, notes_dest(cx), None, false, cx);
             }
             return;
         }
@@ -907,14 +912,14 @@ impl FolioApp {
                         this.cal_meet_publish(cx);
                         let page = n.page_id.clone();
                         if open {
-                            this.after_tree.push(Box::new(move |this, cx| this.go_to(&page, Dest::Current, None, false, cx)));
+                            this.after_tree.push(Box::new(move |this, cx| this.go_to(&page, notes_dest(cx), None, false, cx)));
                             this.reload_tree(None, cx);
                         } else if fresh {
                             this.reload_tree(None, cx);
                             this.toast(
                                 format!("Nota preparada: «{}»", ev.title_text()),
                                 folio_ui::overlays::ToastTone::Neutral,
-                                Some(("Abrir", std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.go_to(&page, Dest::Current, None, false, cx)))),
+                                Some(("Abrir", std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.go_to(&page, notes_dest(cx), None, false, cx)))),
                                 cx,
                             );
                         }
@@ -929,7 +934,7 @@ impl FolioApp {
 
     /// Open an event's note.
     pub(crate) fn cal_meet_open_note(&mut self, page_id: &str, cx: &mut Context<Self>) {
-        self.go_to(page_id, Dest::Current, None, false, cx);
+        self.go_to(page_id, notes_dest(cx), None, false, cx);
     }
 
     // -- the end of the event ---------------------------------------------------------------------------

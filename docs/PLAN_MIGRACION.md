@@ -870,6 +870,9 @@ Plan acordado con el dueño, por fases:
         calendario o cuenta, el más cercano en ±60 días; `cal_meet::replacement`). Sin escribir nada:
         vale para eventos propios y de cuentas. La línea de fecha de la nota sigue con la hora antigua.
         Probado arrastrando una vez a otro día.
+      - Las notas abiertas desde el calendario o sus avisos van a una pestaña nueva; Ajustes › Reuniones ›
+        «Abrir las notas en una pestaña» (Nueva / La actual) lo cambia (dueño, 2026-12-13: «que lo pueda
+        elegir el usuario»). Antes sustituían a la página abierta. Probado las dos opciones en la app.
       - La ficha de un evento nuevo dice dónde se guarda según el calendario elegido en ese momento
         («Evento nuevo · se guarda en Outlook / iCloud / CalDAV»); uno ya guardado de una cuenta,
         «Calendario · Outlook · fecha».

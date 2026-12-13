@@ -345,7 +345,8 @@ Sin verificar o verde:
       (apagado) en Ajustes › Reuniones › «Desde el calendario». Falta 11.4 (no hay detección de llamadas).
       Las tarjetas van abajo a la derecha, encima de los avisos. Lo ya avisado (aquí y en `cal_alarms.rs`)
       se recuerda al reiniciar (`notified.rs`, solo hashes). Una vez movida con «Solo este» conserva su
-      nota (`cal_meet::replacement`, sin escribir nada).
+      nota (`cal_meet::replacement`, sin escribir nada). Las notas se abren en pestaña nueva salvo que el
+      usuario elija «La actual» en Ajustes › Reuniones.
 - **Grafo:** estados de error, vacío y bloqueo.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes

@@ -96,6 +96,8 @@ pub struct MeetingPrefs {
     pub cal_prep_min: u32,
     /// Ask whether to stop when the event's end passes during its recording (never stops by itself).
     pub cal_end_ask: bool,
+    /// The meeting notes opened from the calendar go in a new tab (otherwise in the tab shown).
+    pub cal_notes_new_tab: bool,
     /// «Grabar sin preguntar»: off by default; only for the calendars (ids) listed.
     pub cal_auto: bool,
     pub cal_auto_calendars: Vec<String>,
@@ -125,6 +127,7 @@ impl Default for MeetingPrefs {
             cal_prep: true,
             cal_prep_min: 5,
             cal_end_ask: true,
+            cal_notes_new_tab: true,
             cal_auto: false,
             cal_auto_calendars: Vec::new(),
         }
@@ -151,6 +154,7 @@ impl MeetingPrefs {
             "calPrep": self.cal_prep,
             "calPrepMin": self.cal_prep_min,
             "calEndAsk": self.cal_end_ask,
+            "calNotesNewTab": self.cal_notes_new_tab,
             "calAuto": self.cal_auto,
             "calAutoCalendars": self.cal_auto_calendars,
         })
@@ -179,6 +183,7 @@ impl MeetingPrefs {
             cal_prep: b("calPrep", d.cal_prep),
             cal_prep_min: v.get("calPrepMin").and_then(Value::as_u64).map(|n| n as u32).filter(|n| PREP_MINS.contains(n)).unwrap_or(d.cal_prep_min),
             cal_end_ask: b("calEndAsk", d.cal_end_ask),
+            cal_notes_new_tab: b("calNotesNewTab", d.cal_notes_new_tab),
             cal_auto: b("calAuto", d.cal_auto),
             cal_auto_calendars: v
                 .get("calAutoCalendars")
@@ -262,7 +267,7 @@ mod tests {
         assert!(d.popup_on_blur && d.popup_collapsed, "the popup opens by itself, collapsed");
         assert!(d.speakers, "voices are separated once the models are downloaded");
         assert!(!d.cal_auto && d.cal_auto_calendars.is_empty(), "Folio never records without asking unless the user turns it on");
-        assert!(d.cal_warn && d.cal_warn_min == 0 && d.cal_prep && d.cal_prep_min == 5 && d.cal_end_ask);
+        assert!(d.cal_warn && d.cal_warn_min == 0 && d.cal_prep && d.cal_prep_min == 5 && d.cal_end_ask && d.cal_notes_new_tab);
     }
 
     #[test]
