@@ -178,6 +178,40 @@ fn drive(b: &Block, links: &mut PageLinks) -> String {
 
 /// The whole HTML document of one page.
 pub fn page(title: &str, emoji: Option<&str>, blocks: &[Block], links: &mut PageLinks) -> String {
+    let body = blocks_html(blocks, links);
+    let heading = match emoji {
+        Some(e) if !e.is_empty() => format!("{} {}", esc(e), esc(title)),
+        _ => esc(title),
+    };
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Folio\">\n<title>{}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n<h1 class=\"title\">{heading}</h1>\n{body}</main>\n</body>\n</html>\n",
+        esc(title)
+    )
+}
+
+/// Columns side by side, each with its blocks; a template button as a button-like label over its
+/// blocks (what pressing it inserts).
+fn composite_html(b: &Block, links: &mut PageLinks) -> String {
+    use crate::composite::{self, Columns, Template};
+    if b.kind == composite::COLUMNS {
+        let c = Columns::load(&b.text, &mut String::new);
+        let mut h = String::from("<div class=\"cols\" style=\"display:flex;gap:1.5em;align-items:flex-start\">");
+        for col in &c.columns {
+            h.push_str(&format!("<div class=\"col\" style=\"flex:1;min-width:0\">\n{}</div>", blocks_html(&col.blocks, links)));
+        }
+        h.push_str("</div>");
+        return h;
+    }
+    let t = Template::load(&b.text);
+    format!(
+        "<div class=\"template\" style=\"border:1px dashed #b9b6a8;border-radius:8px;padding:.6em 1em;margin:.6em 0\"><p class=\"note\"><strong>{}</strong> · botón de plantilla</p>\n{}</div>",
+        esc(t.shown_label()),
+        blocks_html(&t.blocks, links)
+    )
+}
+
+/// The HTML of a list of blocks (a page body, a column).
+fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
     let mut body = String::new();
     let mut counters: Vec<u32> = Vec::new();
     for b in blocks {
@@ -239,6 +273,7 @@ pub fn page(title: &str, emoji: Option<&str>, blocks: &[Block], links: &mut Page
             "task" => task(b, links),
             "drive" => drive(b, links),
             "kanban" => "<p class=\"note\">Tablero Kanban: sus tarjetas son las tareas de esta página.</p>".into(),
+            "column_list" | "template_button" => composite_html(b, links),
             "meeting_note" => {
                 let mut h = format!("<h3>Reunión{}</h3>", if s(b, "meetingNoteTitle").is_empty() { String::new() } else { format!(": {}", esc(s(b, "meetingNoteTitle"))) });
                 if let Some(n) = b.extra.get("meetingNoteSummary").and_then(|v| v.get("narrative")).and_then(Value::as_str).filter(|n| !n.trim().is_empty()) {
@@ -259,12 +294,5 @@ pub fn page(title: &str, emoji: Option<&str>, blocks: &[Block], links: &mut Page
         body.push_str(&html);
         body.push('\n');
     }
-    let heading = match emoji {
-        Some(e) if !e.is_empty() => format!("{} {}", esc(e), esc(title)),
-        _ => esc(title),
-    };
-    format!(
-        "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"generator\" content=\"Folio\">\n<title>{}</title>\n<style>{CSS}</style>\n</head>\n<body>\n<main>\n<h1 class=\"title\">{heading}</h1>\n{body}</main>\n</body>\n</html>\n",
-        esc(title)
-    )
+    body
 }

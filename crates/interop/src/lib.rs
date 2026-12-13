@@ -11,6 +11,7 @@
 //! No GPUI and nothing platform specific: paths through `std::path`, file names safe on Windows,
 //! macOS and Linux. Imported content is untrusted: see `zipx` and `import` for the limits.
 
+pub mod composite;
 pub mod export;
 mod drive;
 mod frontmatter;

@@ -373,11 +373,57 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
     let mut doc = PdfDocument::new(title);
     let ids = [doc.add_font(&fonts.faces[0]), doc.add_font(&fonts.faces[1]), doc.add_font(&fonts.faces[2])];
     let mut w = Writer { fonts, ids, pages: Vec::new(), ops: Vec::new(), y: TOP, doc: &mut doc, missing: 0 };
-    let body = style(Face::Sans, BODY, INK);
-    let lh = BODY * 1.55;
     let t = if title.trim().is_empty() { "Sin título" } else { title };
     w.para(vec![(t.to_string(), style(Face::Serif, 24.0, INK))], LEFT, 32.0, None, false);
     w.y -= 10.0;
+    blocks_pdf(&mut w, blocks, links, 0.0);
+    let missing = w.missing;
+    let last = std::mem::take(&mut w.ops);
+    w.pages.push(last);
+    let pages: Vec<PdfPage> = std::mem::take(&mut w.pages).into_iter().map(|ops| {
+        let mut all = vec![];
+        all.extend(ops);
+        PdfPage::new(Mm(210.0), Mm(297.0), all)
+    }).collect();
+    if missing > 0 {
+        links.notes.add("PDF: caracteres sin glifo en las fuentes (emoji, CJK) omitidos", None);
+    }
+    let mut warnings = Vec::new();
+    let bytes = doc.with_pages(pages).save(&PdfSaveOptions::default(), &mut warnings);
+    anyhow::ensure!(bytes.starts_with(b"%PDF"), "no se pudo generar el PDF");
+    Ok(bytes)
+}
+
+/// Columns: one after the other under a small label (a PDF page is one flow); a template button:
+/// its label, then the blocks it inserts, indented.
+fn composite_pdf(w: &mut Writer, b: &Block, links: &mut PageLinks, x0: f32) {
+    use crate::composite::{self, Columns, Template};
+    let lh = BODY * 1.55;
+    let label = |w: &mut Writer, t: String| {
+        w.y -= 4.0;
+        w.para(vec![(t, style(Face::Italic, BODY * 0.85, FAINT))], x0, lh, None, false);
+    };
+    if b.kind == composite::COLUMNS {
+        let c = Columns::load(&b.text, &mut String::new);
+        let n = c.columns.len();
+        for (i, col) in c.columns.iter().enumerate() {
+            label(w, format!("Columna {} de {n}", i + 1));
+            blocks_pdf(w, &col.blocks, links, x0 - LEFT + 12.0);
+        }
+        return;
+    }
+    let t = Template::load(&b.text);
+    let mut st = style(Face::Sans, BODY, ACCENT);
+    st.bold = true;
+    w.y -= 3.0;
+    w.para(vec![(t.shown_label().to_string(), st), ("  · botón de plantilla".into(), style(Face::Sans, BODY * 0.85, FAINT))], x0, lh, Some(SOFT), false);
+    blocks_pdf(w, &t.blocks, links, x0 - LEFT + 12.0);
+}
+
+/// Draw a list of blocks (a page body, a column) `indent` points right of the margin.
+fn blocks_pdf(w: &mut Writer, blocks: &[Block], links: &mut PageLinks, indent: f32) {
+    let body = style(Face::Sans, BODY, INK);
+    let lh = BODY * 1.55;
     let mut counters: Vec<u32> = Vec::new();
     for b in blocks {
         let d = b.depth as usize;
@@ -388,7 +434,7 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
         } else {
             counters[d] = 0;
         }
-        let x0 = LEFT + (d as f32 * 18.0).min(180.0);
+        let x0 = LEFT + indent + (d as f32 * 18.0).min(180.0);
         let marker = |w: &mut Writer, m: &str, color| {
             let st = style(Face::Sans, BODY, color);
             let (m, mw) = w.measure(m, &st);
@@ -419,16 +465,16 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
                 w.para(runs(&b.text, &st, links), x0, size * 1.35, None, false);
             }
             "bullet" | "bulleted" | "toggle" => {
-                marker(&mut w, if b.kind == "toggle" { "▸" } else { "•" }, MUTED);
+                marker(&mut *w, if b.kind == "toggle" { "▸" } else { "•" }, MUTED);
                 w.para(runs(&b.text, &body, links), x0 + 18.0, lh, None, false);
             }
             "numbered" => {
-                marker(&mut w, &format!("{}.", counters[d]), MUTED);
+                marker(&mut *w, &format!("{}.", counters[d]), MUTED);
                 w.para(runs(&b.text, &body, links), x0 + 18.0, lh, None, false);
             }
             "todo" | "checkbox" => {
                 let done = b.checked == Some(true);
-                check(&mut w, done);
+                check(&mut *w, done);
                 let st = if done { Style { strike: true, ..style(Face::Sans, BODY, FAINT) } } else { body.clone() };
                 w.para(runs(&b.text, &st, links), x0 + 18.0, lh, None, false);
             }
@@ -436,7 +482,7 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
                 let m: serde_json::Map<String, Value> = serde_json::from_str(&b.text).ok().and_then(|v: Value| v.as_object().cloned()).unwrap_or_default();
                 let g = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
                 let done = g("status") == "done";
-                check(&mut w, done);
+                check(&mut *w, done);
                 let title = Some(g("title")).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Tarea sin título".into());
                 let mut r = runs(&title, &if done { style(Face::Sans, BODY, FAINT) } else { body.clone() }, links);
                 let mut meta = Vec::new();
@@ -577,10 +623,11 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
                 w.para(vec![("Archivos de Drive".into(), head)], x0, lh, Some(SOFT), false);
                 match tree(&b.text) {
                     Some(nodes) if nodes.is_empty() => w.para(vec![("Vacío".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
-                    Some(nodes) => walk(&mut w, &nodes, 0, x0, lh, links),
+                    Some(nodes) => walk(w, &nodes, 0, x0, lh, links),
                     None => w.para(vec![("(datos del bloque no legibles)".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
                 }
             }
+            "column_list" | "template_button" => composite_pdf(w, b, links, x0),
             "kanban" => w.para(vec![("Tablero Kanban: sus tarjetas son las tareas de esta página.".into(), style(Face::Italic, BODY, FAINT))], x0, lh, None, false),
             "meeting_note" => {
                 let mut st = style(Face::Serif, 13.0, INK);
@@ -605,21 +652,6 @@ pub fn page(fonts: &Fonts, title: &str, blocks: &[Block], links: &mut PageLinks)
             _ => {}
         }
     }
-    let missing = w.missing;
-    let last = std::mem::take(&mut w.ops);
-    w.pages.push(last);
-    let pages: Vec<PdfPage> = std::mem::take(&mut w.pages).into_iter().map(|ops| {
-        let mut all = vec![];
-        all.extend(ops);
-        PdfPage::new(Mm(210.0), Mm(297.0), all)
-    }).collect();
-    if missing > 0 {
-        links.notes.add("PDF: caracteres sin glifo en las fuentes (emoji, CJK) omitidos", None);
-    }
-    let mut warnings = Vec::new();
-    let bytes = doc.with_pages(pages).save(&PdfSaveOptions::default(), &mut warnings);
-    anyhow::ensure!(bytes.starts_with(b"%PDF"), "no se pudo generar el PDF");
-    Ok(bytes)
 }
 
 #[cfg(test)]

@@ -173,6 +173,8 @@ pub struct PageExt {
     pub copied: Option<u64>,
     /// State of the task, file, bookmark and appearance features (see `kinds.rs`).
     pub k: crate::kinds::KindsState,
+    /// Columns and template buttons: one view per block (see `composite_view.rs`).
+    pub composites: crate::composite_view::Composites,
 }
 
 impl PageExt {
@@ -199,6 +201,7 @@ impl PageExt {
             settle_epoch: 0,
             copied: None,
             k: crate::kinds::KindsState::new(),
+            composites: Default::default(),
         }
     }
 }

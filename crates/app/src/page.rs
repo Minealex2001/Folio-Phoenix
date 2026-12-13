@@ -1038,6 +1038,9 @@ impl PageView {
             self.start_task_editing(uid, None, window, cx);
             return;
         }
+        if crate::composite_view::is_composite(&self.doc.blocks[ix].kind) && self.focus_composite(uid, window, cx) {
+            return;
+        }
         if !self.doc.blocks[ix].kind.is_editable() {
             self.end_editing(Some(window), cx);
             return;
@@ -1920,7 +1923,9 @@ impl Render for PageView {
         if (self.rows_dirty || self.ext.k.boards_dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_boards(window, cx);
             self.refresh_drives(window, cx);
+            self.refresh_composites(window, cx);
         }
+        self.sync_composite_focus(window, cx);
         if self.rows_dirty {
             let m = cx.global::<Theme>().metrics();
             self.rebuild_rows(m);

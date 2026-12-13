@@ -140,6 +140,12 @@ pub fn is_block_clip(cx: &App, text: &str) -> bool {
     cx.try_global::<BlockClip>().is_some_and(|c| c.text == normalise(text))
 }
 
+/// The blocks of the last copy inside Folio, while the clipboard still holds that copy.
+pub fn clip_blocks(cx: &mut App) -> Option<Vec<Block>> {
+    let text = port(cx).read(cx).and_then(|i| i.text())?;
+    cx.try_global::<BlockClip>().filter(|c| c.text == normalise(&text)).map(|c| c.blocks.clone())
+}
+
 // -- state ---------------------------------------------------------------------------------
 
 /// A press in the empty area of the page that may turn into a drag over blocks.

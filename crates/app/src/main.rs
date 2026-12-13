@@ -75,6 +75,7 @@ mod kanban_view;
 mod drive_data;
 mod drive_view;
 mod drive_glue;
+mod composite_view;
 mod kanban_sheet;
 mod task_block;
 mod task_view;

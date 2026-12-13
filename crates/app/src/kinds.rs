@@ -77,11 +77,13 @@ pub struct KindUi {
     /// Drive blocks: the view, and whether it is shown full screen (the row keeps an empty frame).
     pub drive: Option<gpui::Entity<crate::drive_view::DriveView>>,
     pub drive_full: bool,
+    /// Columns and template buttons: the block's view (see `composite_view.rs`).
+    pub composite: Option<gpui::AnyView>,
 }
 
 /// Does this block use [`KindUi`]?
 fn needs_ui(name: &str) -> bool {
-    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban" | "drive")
+    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban" | "drive" | "column_list" | "template_button")
 }
 
 /// The data row `block` needs, asking for what is missing to be loaded (see `start_kind_loads`).
@@ -100,6 +102,10 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
         "drive" => {
             ui.drive = page.ext.k.drive.views.get(&block.uid).map(|(e, _)| e.clone());
             ui.drive_full = page.ext.k.drive.full.as_ref().is_some_and(|f| f.0 == block.uid);
+            return Some(ui);
+        }
+        "column_list" | "template_button" => {
+            ui.composite = page.composite_view(block.uid);
             return Some(ui);
         }
         "breadcrumb" => {
@@ -418,6 +424,8 @@ impl PageView {
             SlashAction::Video => KindSpec { name: "video", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Embed => KindSpec { name: "embed", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Drive => KindSpec { name: "drive", text: crate::drive_data::DriveData::default().encode(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Columns => KindSpec { name: "column_list", text: crate::composite_view::new_columns_text(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::TemplateButton => KindSpec { name: "template_button", text: folio_interop::composite::Template::default_new().encode(), extra: Vec::new(), pick: false, edit_title: false },
             _ => return None,
         })
     }
@@ -461,6 +469,8 @@ impl PageView {
                 self.pick_file_for(name, Some(uid), window, cx);
             } else if spec.edit_title {
                 self.start_task_editing(uid, None, window, cx);
+            } else if name == "column_list" {
+                self.composite_focus_first(uid, window, cx);
             }
         }
         true

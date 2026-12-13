@@ -38,6 +38,10 @@ pub enum SlashAction {
     Embed,
     /// Drive block: visual folders of attached files.
     Drive,
+    /// Two or three columns of blocks.
+    Columns,
+    /// A button that inserts a set of blocks.
+    TemplateButton,
     /// Inline command: insert today's date as text.
     InsertDate,
     /// Inline command: duplicate the previous block.
@@ -77,6 +81,8 @@ pub const ITEMS: &[SlashItem] = &[
     SlashItem { action: SlashAction::Video, label: "Vídeo", hint: "Adjunta un archivo de vídeo", keywords: "video vídeo pelicula mp4", icon: IconName::Video },
     SlashItem { action: SlashAction::Embed, label: "Incrustado", hint: "Tarjeta de una página o vídeo web", keywords: "embed incrustar youtube web iframe", icon: IconName::ExternalLink },
     SlashItem { action: SlashAction::Drive, label: "Archivos de Drive", hint: "Carpetas visuales con archivos adjuntos", keywords: "drive archivos files carpetas folders adjuntos almacenamiento", icon: IconName::FolderOpen },
+    SlashItem { action: SlashAction::Columns, label: "Columnas", hint: "Bloques en 2 o 3 columnas", keywords: "columns columnas column_list layout lado", icon: IconName::PanelLeft },
+    SlashItem { action: SlashAction::TemplateButton, label: "Botón de plantilla", hint: "Un botón que inserta bloques", keywords: "template button plantilla boton insertar repetir", icon: IconName::Layers },
     SlashItem { action: SlashAction::InsertDate, label: "Fecha de hoy", hint: "Inserta la fecha actual", keywords: "date fecha hoy today", icon: IconName::Calendar },
     SlashItem { action: SlashAction::DuplicatePrev, label: "Duplicar bloque anterior", hint: "Copia el bloque de arriba", keywords: "duplicate duplicar copiar", icon: IconName::Copy },
 ];

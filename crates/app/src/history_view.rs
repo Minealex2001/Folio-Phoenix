@@ -1051,6 +1051,7 @@ pub(crate) fn read_only_block(block: &DocBlock, theme: &Theme, struck: bool) -> 
                 None => "Archivos de Drive".to_string(),
             }))
             .into_any_element(),
+        Kind::Other(name) if folio_interop::composite::is_composite(name) => crate::composite_view::read_only(name, &block.source, theme),
         Kind::Other(name) => div()
             .px(px(12.))
             .py(px(8.))

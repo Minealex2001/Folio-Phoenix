@@ -237,6 +237,7 @@ fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
         "task" => (task_md(b), Some(2)),
         "kanban" => ("*Tablero Kanban: las tarjetas son las tareas de esta página.*".into(), None),
         "drive" => (drive_md(&b.text, rw), None),
+        "column_list" | "template_button" => (composite_md(b, rw), None),
         "meeting_note" => (meeting_md(b), None),
         "toc" => ("*Índice de la página*".into(), None),
         "breadcrumb" => ("*Ruta de la página*".into(), None),
@@ -289,6 +290,36 @@ fn stored_text(b: &Block, rw: &mut Rewrites) -> String {
         "drive" => crate::drive::rewrite_urls(&b.text, &mut |u| rw.address(u)),
         _ => rw.text(&b.text),
     }
+}
+
+/// Columns and template buttons: their inner blocks as Markdown, in order (a column after the
+/// other, under a small heading; a template's blocks quoted under its label). The block itself
+/// travels whole in the `folio-block` marker around this, so importing gives it back.
+fn composite_md(b: &Block, rw: &mut Rewrites) -> String {
+    use crate::composite::{self, Columns, Template};
+    let list = |blocks: &[Block], rw: &mut Rewrites| -> String {
+        let mut num = 0;
+        let mut out = Vec::new();
+        for ib in blocks {
+            num = if composite::canonical(&ib.kind) == "numbered" { num + 1 } else { 0 };
+            let (md, _) = match ib.kind.as_str() {
+                "equation" => (format!("$$\n{}\n$$", ib.text.trim()), None),
+                _ => readable(ib, num, rw),
+            };
+            out.push(md);
+        }
+        out.join("\n\n")
+    };
+    if b.kind == composite::COLUMNS {
+        let c = Columns::load(&b.text, &mut String::new);
+        let n = c.columns.len();
+        let parts: Vec<String> = c.columns.iter().enumerate().map(|(i, col)| format!("*Columna {} de {n}*\n\n{}", i + 1, list(&col.blocks, rw))).collect();
+        return parts.join("\n\n");
+    }
+    let t = Template::load(&b.text);
+    let inner = list(&t.blocks, rw);
+    let quoted: Vec<String> = inner.split('\n').map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") }).collect();
+    format!("**[{}]** *(botón de plantilla)*\n\n{}", t.shown_label().replace('[', "\\[").replace(']', "\\]"), quoted.join("\n"))
 }
 
 fn same_table(a: &Block, b: &Block) -> bool {
