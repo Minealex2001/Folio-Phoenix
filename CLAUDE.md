@@ -333,7 +333,8 @@ Sin verificar o verde:
     probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Falta Google.
     La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
     con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
-  - Pendientes:
+  - Hecho después (2026-12-13): arrastrar una repetición pregunta el alcance; las barras de varios días se
+    arrastran y se estiran; Inicio («Próximos eventos», captura de evento) y eventos en Ctrl+K.
     - Vista «libre/ocupado» con la libreta bloqueada (instantánea solo en memoria, `cal_snapshot.rs` y
       `cal_locked.rs`), avisos sin contenido con ella bloqueada y avisos de tareas con hora (fase 4).
       Sin verificar: con ratón en Windows y macOS, tema claro y «Reducir movimiento», y ver el aviso del

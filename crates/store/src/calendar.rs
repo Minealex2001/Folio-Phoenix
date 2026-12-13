@@ -246,6 +246,21 @@ impl Store {
         Ok(out)
     }
 
+    /// Every cached item of every source, with its source id (for the search by title).
+    pub fn cal_source_items_all(&self) -> Result<Vec<(String, ExternalItem)>> {
+        let mut st = self.conn.prepare_cached("SELECT source_id, external_id, kind, editable, sync, data FROM cal_source_items")?;
+        let mut q = st.query([])?;
+        let mut out = Vec::new();
+        while let Some(r) = q.next()? {
+            let data: String = r.get(5)?;
+            let Ok(data) = serde_json::from_str::<ItemData>(&data) else { continue };
+            let kind = if r.get::<_, String>(2)? == "task" { ItemKind::Task } else { ItemKind::Event };
+            let sync = serde_json::from_str::<SyncStatus>(&r.get::<_, String>(4)?).unwrap_or(SyncStatus::Synced);
+            out.push((r.get(0)?, ExternalItem { external_id: r.get(1)?, kind, data, editable: r.get::<_, i64>(3)? != 0, sync }));
+        }
+        Ok(out)
+    }
+
     /// Number of cached items per source (for the list: "23 eventos").
     pub fn cal_source_item_counts(&self) -> Result<Vec<(String, i64)>> {
         let mut st = self.conn.prepare_cached("SELECT source_id, COUNT(*) FROM cal_source_items GROUP BY source_id")?;

@@ -90,6 +90,11 @@ pub fn offset_at(utc_ms: i64) -> i64 {
 /// Read the calendar for days `[from, to)`. Blocking: run on the background executor.
 pub fn load(db: &Path, from: i64, to: i64, clock: &Clock, offset: &dyn Fn(i64) -> i64) -> Result<CalData> {
     let store = crate::opener::open_reader(db)?;
+    load_store(&store, from, to, clock, offset)
+}
+
+/// [`load`] on a connection the caller already has (Home reads the calendar with the rest of its data).
+pub fn load_store(store: &folio_store::Store, from: i64, to: i64, clock: &Clock, offset: &dyn Fn(i64) -> i64) -> Result<CalData> {
     let today = clock.today();
     let calendars = store.cal_calendars()?;
     let sources = store.cal_sources()?;
@@ -132,7 +137,7 @@ pub fn load(db: &Path, from: i64, to: i64, clock: &Clock, offset: &dyn Fn(i64) -
             items.push(ci);
         }
     }
-    let conflicts = crate::calendar_view::conflict::load(&store)?;
+    let conflicts = crate::calendar_view::conflict::load(store)?;
     let mut accounts = Vec::new();
     for a in store.cal_accounts()? {
         let ids = store.cal_account_sources(&a.account.id)?.into_iter().map(|(s, _)| s.id).collect();

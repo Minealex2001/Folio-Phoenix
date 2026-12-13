@@ -97,7 +97,12 @@ impl Screens {
             cx.subscribe(&cal_sync, |this, _, ev: &crate::cal_sync::CalSyncEvent, cx| match ev {
                 crate::cal_sync::CalSyncEvent::Report { ok: true, message } => this.toast_info(message.clone(), cx),
                 crate::cal_sync::CalSyncEvent::Report { ok: false, message } => this.toast_error(message.clone(), cx),
-                crate::cal_sync::CalSyncEvent::Changed => {}
+                crate::cal_sync::CalSyncEvent::Changed => {
+                    // New or changed events of an account or a subscription: Home's agenda follows.
+                    if this.screens.main == MainView::Home {
+                        this.refresh_screens(Duration::ZERO, cx);
+                    }
+                }
             }),
         ];
         Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
@@ -362,6 +367,53 @@ impl FolioApp {
         self.screens.calendar = Some(view);
     }
 
+    /// Show the calendar on `day` with the detail card of the item `key` open (from Home and the search).
+    pub(crate) fn open_calendar_at(&mut self, day: i64, key: String, cx: &mut Context<Self>) {
+        self.show_main(MainView::Calendar, cx);
+        if let Some(c) = self.screens.calendar.clone() {
+            c.update(cx, |c, cx| c.show_item(day, key, cx));
+        }
+    }
+
+    /// The quick-capture «Evento» of Home: put it on the first visible own calendar (made on first use),
+    /// say so with «Deshacer», and refresh what is on screen.
+    fn quick_add_event(&mut self, mut draft: crate::cal_composer::EventDraft, cx: &mut Context<Self>) {
+        let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
+        let title = draft.title.clone();
+        let task = cx.background_spawn(async move {
+            crate::cal_data::ensure_defaults(&writer)?;
+            let cals = open_reader(&db)?.cal_calendars()?;
+            let cal = cals.iter().find(|c| c.visible).or(cals.first()).ok_or_else(|| anyhow::anyhow!("no hay ningún calendario"))?;
+            draft.calendar_id = cal.id.clone();
+            let ev = folio_core::calendar::OwnEvent {
+                id: format!("ev_{}", crate::ids::uuid_v4()),
+                calendar_id: draft.calendar_id,
+                data: folio_core::calendar::ItemData::new(draft.title, draft.start, draft.end),
+            };
+            let id = ev.id.clone();
+            crate::cal_data::put_event(&writer, ev)?;
+            Ok::<_, anyhow::Error>((id, cal.name.clone()))
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok((id, cal)) => {
+                    let undo = CalUndo::Events { put: vec![], remove: vec![id] };
+                    this.toast(
+                        format!("Evento «{title}» creado en {cal}"),
+                        folio_ui::overlays::ToastTone::Neutral,
+                        Some(("Deshacer", std::rc::Rc::new(move |app: &mut FolioApp, cx: &mut Context<FolioApp>| app.undo_calendar(undo.clone(), cx)))),
+                        cx,
+                    );
+                    this.refresh_screens(Duration::ZERO, cx);
+                }
+                Err(e) => this.toast_error(format!("No se pudo crear el evento: {e:#}"), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn on_calendar_event(&mut self, ev: &CalEvent, cx: &mut Context<Self>) {
         match ev {
             CalEvent::OpenPage { page_id, block_id } => self.go_to(page_id, Dest::Current, Some(block_id.clone()), false, cx),
@@ -443,6 +495,8 @@ impl FolioApp {
                         if let Some(c) = this.screens.calendar.clone() {
                             c.update(cx, |c, cx| c.reload(cx));
                         }
+                        // Home's agenda and the dots of its minicalendar follow.
+                        this.refresh_screens(Duration::ZERO, cx);
                     })
                     .ok();
                 })
@@ -464,6 +518,9 @@ impl FolioApp {
             HomeEvent::Refresh => self.refresh_screens(Duration::ZERO, cx),
             HomeEvent::ShowTasks => self.show_main(MainView::Tasks, cx),
             HomeEvent::ShowMeetings => self.show_meetings(cx),
+            HomeEvent::ShowCalendar => self.show_main(MainView::Calendar, cx),
+            HomeEvent::OpenEvent { day, key } => self.open_calendar_at(*day, key.clone(), cx),
+            HomeEvent::AddEvent(draft) => self.quick_add_event(draft.clone(), cx),
         }
     }
 

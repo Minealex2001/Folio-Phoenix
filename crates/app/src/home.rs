@@ -6,7 +6,7 @@
 use folio_store::queries::days_from_civil;
 use folio_store::{Activity, ActivityKind, RecentPage, TaskItem, TaskPriority};
 use folio_ui::data::{MiniCalendar, QuickCapture};
-use folio_ui::motion::{Edge, slide_in};
+use folio_ui::motion::{Edge, replay_id, slide_in, stagger};
 use folio_ui::prelude::*;
 use folio_ui::surfaces::{EmptyState, StatCard}; 
 use folio_ui::{Tokens, tokens};
@@ -15,6 +15,9 @@ use gpui::{
     Window, div, prelude::*,
 };
 
+use crate::cal_home::AgendaRow;
+use crate::cal_model::hm;
+use crate::calendar_view::{cal_color, join_color, join_icon};
 use crate::clock::{Clock, due_label, greeting, long_date, relative, compact_date, step_month};
 use crate::capture::{CaptureEvent, CaptureField, NewTask};
 use crate::overview::{HomeData, HomeRequest};
@@ -32,6 +35,12 @@ pub enum HomeEvent {
     Refresh,
     ShowTasks,
     ShowMeetings,
+    ShowCalendar,
+    /// An event (or timed task) of «Próximos eventos» was clicked: open the calendar on its day with
+    /// its detail card (`key` is the calendar item's key).
+    OpenEvent { day: i64, key: String },
+    /// A line typed in the quick-capture event field.
+    AddEvent(crate::cal_composer::EventDraft),
 }
 
 pub struct HomeView {
@@ -46,6 +55,9 @@ pub struct HomeView {
     adding: bool,
     quick: Option<Entity<CaptureField>>,
     _quick_sub: Option<Subscription>,
+    adding_event: bool,
+    quick_event: Option<Entity<CaptureField>>,
+    _quick_event_sub: Option<Subscription>,
     /// Bumped whenever the screen is shown, so the card entrance plays again.
     epoch: usize,
 }
@@ -71,6 +83,9 @@ impl HomeView {
             adding: false,
             quick: None,
             _quick_sub: None,
+            adding_event: false,
+            quick_event: None,
+            _quick_event_sub: None,
             epoch: 0,
         }
     }
@@ -110,6 +125,7 @@ impl HomeView {
         self.data = None;
         self.selected_day = None;
         self.adding = false;
+        self.adding_event = false;
         cx.notify();
     }
 
@@ -125,8 +141,39 @@ impl HomeView {
         cx.emit(HomeEvent::OpenPage { page_id: page_id.to_string(), new_tab, block: None });
     }
 
+    /// Open the quick event line under the capture tiles (the task line closes).
+    fn begin_add_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.adding_event = true;
+        self.adding = false;
+        if self.quick_event.is_none() {
+            let field = cx.new(|cx| CaptureField::for_events("home-quick-event", "Nuevo evento… prueba «cena mañana 21:00»", window, cx));
+            let sub = cx.subscribe_in(&field, window, |this, _, ev: &CaptureEvent, _, cx| match ev {
+                CaptureEvent::Event(draft) => {
+                    this.adding_event = false;
+                    cx.emit(HomeEvent::AddEvent(draft.clone()));
+                    cx.notify();
+                }
+                CaptureEvent::Escape => {
+                    this.adding_event = false;
+                    cx.notify();
+                }
+                CaptureEvent::Submit(_) => {}
+            });
+            self.quick_event = Some(field);
+            self._quick_event_sub = Some(sub);
+        }
+        if let Some(f) = &self.quick_event {
+            f.update(cx, |f, cx| {
+                f.clear(window, cx);
+                f.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
     fn begin_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.adding = true;
+        self.adding_event = false;
         if self.quick.is_none() {
             let field = cx.new(|cx| CaptureField::new("home-quick-task", "Nueva tarea… prueba «mañana», p1, #etiqueta", window, cx));
             let sub = cx.subscribe_in(&field, window, |this, _, ev: &CaptureEvent, _, cx| match ev {
@@ -135,6 +182,7 @@ impl HomeView {
                     this.adding = false;
                     cx.notify();
                 }
+                CaptureEvent::Event(_) => {}
             });
             self.quick = Some(field);
             self._quick_sub = Some(sub);
@@ -252,6 +300,108 @@ impl HomeView {
         cx.notify();
     }
 
+    /// «9 de diciembre»-style heading of a group of the agenda: Hoy, Mañana or «lun 14 dic».
+    fn agenda_heading(&self, day: i64) -> String {
+        let today = self.clock.today();
+        match day - today {
+            0 => "Hoy".into(),
+            1 => "Mañana".into(),
+            _ => {
+                let wd = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"][crate::clock::weekday(day)];
+                format!("{wd} {}", compact_date(day, folio_store::queries::civil_from_days(today).0))
+            }
+        }
+    }
+
+    fn agenda_row(&self, r: &AgendaRow, i: usize, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let (day, key) = (r.day, r.key.clone());
+        let time = match (r.start_min, r.end_min) {
+            (Some(s), _) => hm(s),
+            (None, _) => "Todo el día".to_string(),
+        };
+        let epoch = self.epoch;
+        let color = cal_color(t, &r.color);
+        let mut row = div()
+            .id(SharedString::from(format!("home-event-{i}")))
+            .min_h(t.control_lg)
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .px(t.space_2)
+            .mx(-t.space_2)
+            .py(t.space_1)
+            .rounded(t.radius_sm)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.surface_hover))
+            .when(r.past, |d| d.opacity(0.55))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(HomeEvent::OpenEvent { day, key: key.clone() })))
+            .child(div().flex_none().w(gpui::px(66.)).whitespace_nowrap().text_size(t.text_xs).text_color(t.text_muted).child(time))
+            .child(div().flex_none().w(t.space_1).h(t.space_6).rounded(t.radius_full).bg(color))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().text_size(t.text_body).text_color(t.text_strong).child(title_or_untitled(&r.title)))
+                    .when(!r.place.is_empty(), |d| d.child(div().truncate().text_size(t.text_xs).text_color(t.text_faint).child(r.place.clone())))
+                    .when(r.task && r.place.is_empty(), |d| d.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Tarea"))),
+            );
+        if let Some(j) = r.join.clone().filter(|_| !r.past) {
+            row = row.child(
+                Button::new(SharedString::from(format!("home-join-{i}")), "Unirse")
+                    .sm()
+                    .brand(join_color(j.kind))
+                    .icon(join_icon(j.kind))
+                    .tooltip(format!("Unirse a {}", j.kind.name()))
+                    .on_click(move |_, _, cx| {
+                        // Only the link opens: the click must not also open the event.
+                        cx.stop_propagation();
+                        crate::kinds::open_url(cx, &j.url);
+                    }),
+            );
+        }
+        stagger(row, replay_id(format!("home-event-in-{i}-{}", r.key), epoch), t, i, std::time::Duration::from_millis(45), t.motion_slow).into_any_element()
+    }
+
+    fn agenda_card(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let mut card = Card::new()
+            .icon(IconName::Calendar)
+            .title("Próximos eventos")
+            .action(IconButton::new("home-open-calendar", IconName::ArrowRight).tooltip("Abrir el calendario").on_click(cx.listener(
+                |_, _, _, cx| cx.emit(HomeEvent::ShowCalendar),
+            )))
+            .flex_1()
+            .min_w(t.sidebar_width + t.space_10);
+        match &self.data {
+            None => {}
+            Some(d) if d.agenda.is_empty() => {
+                card = card.child(
+                    div().py(t.space_4).flex().flex_col().gap(t.space_2).child(
+                        div().text_size(t.text_sm).text_color(t.text_muted).child("No tienes eventos en los próximos días."),
+                    ).child(
+                        Button::new("home-empty-event", "Crear un evento").ghost().sm().icon(IconName::Plus).on_click(cx.listener(
+                            |this, _, window, cx| this.begin_add_event(window, cx),
+                        )),
+                    ),
+                );
+            }
+            Some(d) => {
+                let mut last = None;
+                for (i, r) in d.agenda.iter().enumerate() {
+                    if last != Some(r.day) {
+                        last = Some(r.day);
+                        card = card.child(
+                            div().pt(if i == 0 { gpui::px(0.) } else { t.space_2 }).pb(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).child(self.agenda_heading(r.day)),
+                        );
+                    }
+                    card = card.child(self.agenda_row(r, i, t, cx));
+                }
+            }
+        }
+        card.into_any_element()
+    }
+
     fn tasks_card(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let dated = self.data.as_ref().is_some_and(|d| d.today_is_dated);
         let mut card = Card::new()
@@ -332,7 +482,7 @@ impl HomeView {
     }
 
     fn activity_card(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let mut card = Card::new().icon(IconName::Activity).title("Actividad reciente");
+        let mut card = Card::new().icon(IconName::Activity).title("Actividad reciente").flex_1().min_w(t.sidebar_width + t.space_10);
         if let Some(d) = &self.data {
             if d.activity.is_empty() {
                 card = card.child(div().py(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child("Todavía no hay actividad."));
@@ -380,7 +530,8 @@ impl HomeView {
             .week_start(self.week_start)
             .today(in_month.then_some(td))
             .selected(selected)
-            .event_days(self.data.as_ref().map(|d| d.edit_days.clone()).unwrap_or_default())
+            .event_days(self.data.as_ref().map(|d| d.event_days.clone()).unwrap_or_default())
+            .note_days(self.data.as_ref().map(|d| d.edit_days.clone()).unwrap_or_default())
             .on_prev(cx.listener(|this, _, _, cx| this.set_month(-1, cx)))
             .on_next(cx.listener(|this, _, _, cx| this.set_month(1, cx)))
             .on_select({
@@ -390,8 +541,7 @@ impl HomeView {
         let capture = QuickCapture::new("home-capture")
             .on_note(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::NewNote)))
             .on_task(cx.listener(|this, _, window, cx| this.begin_add(window, cx)))
-            // There is no calendar of events yet.
-            .event_disabled(true);
+            .on_event(cx.listener(|this, _, window, cx| this.begin_add_event(window, cx)));
         let mut cap = Card::new().icon(IconName::Zap).title("Captura rápida").child(capture);
         if self.adding
             && let Some(editor) = &self.quick
@@ -406,6 +556,28 @@ impl HomeView {
                     .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Enter la añade a «Bandeja de entrada» · Esc cierra · {} abre Tareas", crate::wording::shortcut("Mod+Mayús+T")))),
             );
         }
+        if self.adding_event
+            && let Some(editor) = &self.quick_event
+        {
+            cap = cap.child(
+                div()
+                    .mt(t.space_3)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_1)
+                    .child(editor.clone())
+                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Enter lo crea en tu primer calendario (con hora, o de todo el día) · Esc cierra")),
+            );
+        }
+        let legend = div()
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .px(t.space_2)
+            .text_size(t.text_xs)
+            .text_color(t.text_faint)
+            .child(div().flex().items_center().gap(t.space_1).child(div().size(t.space_1).rounded(t.radius_full).bg(t.accent)).child("Eventos"))
+            .child(div().flex().items_center().gap(t.space_1).child(div().size(t.space_1).rounded(t.radius_full).bg(t.text_faint)).child("Notas editadas"));
         div()
             .flex()
             .flex_col()
@@ -413,6 +585,7 @@ impl HomeView {
             .w(t.side_panel_width)
             .flex_none()
             .child(calendar)
+            .child(legend)
             .child(cap)
             .into_any_element()
     }
@@ -454,8 +627,8 @@ impl Render for HomeView {
             );
         } else {
             left = left
-                .child(div().flex().flex_wrap().gap(t.space_3).child(self.tasks_card(&t, cx)).child(self.notes_card(&t, cx)))
-                .child(self.activity_card(&t, cx));
+                .child(div().flex().flex_wrap().gap(t.space_3).child(self.agenda_card(&t, cx)).child(self.tasks_card(&t, cx)))
+                .child(div().flex().flex_wrap().gap(t.space_3).child(self.notes_card(&t, cx)).child(self.activity_card(&t, cx)));
         }
         let left = enter(left.into_any_element(), "left", true);
         let right = enter(self.side_column(&t, cx), "right", false);

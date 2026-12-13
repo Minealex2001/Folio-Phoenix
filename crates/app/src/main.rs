@@ -68,6 +68,7 @@ mod cal_sync;
 mod cal_composer;
 mod cal_connect;
 mod cal_data;
+mod cal_home;
 mod calendar_view;
 mod cal_model;
 mod cal_sheet;

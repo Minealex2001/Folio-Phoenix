@@ -565,6 +565,7 @@ pub struct MiniCalendar {
     selected: Option<u32>,
     today: Option<u32>,
     event_days: Vec<u32>,
+    note_days: Vec<u32>,
     week_start: u32,
     on_prev: Option<ClickHandler>,
     on_next: Option<ClickHandler>,
@@ -581,6 +582,7 @@ impl MiniCalendar {
             selected: None,
             today: None,
             event_days: Vec::new(),
+            note_days: Vec::new(),
             week_start: 0,
             on_prev: None,
             on_next: None,
@@ -605,6 +607,11 @@ impl MiniCalendar {
     /// Days that have events (small dot).
     pub fn event_days(mut self, days: impl IntoIterator<Item = u32>) -> Self {
         self.event_days = days.into_iter().collect();
+        self
+    }
+    /// Days with something worth a quieter mark (edited notes): a small muted dot beside the event dot.
+    pub fn note_days(mut self, days: impl IntoIterator<Item = u32>) -> Self {
+        self.note_days = days.into_iter().collect();
         self
     }
     /// Called for the previous-month button.
@@ -664,7 +671,9 @@ impl RenderOnce for MiniCalendar {
                 let (base_bg, base_fg) = if is_today { (t.accent_soft, t.accent) } else { (t.accent.opacity(0.), t.text) };
                 let (accent, on_accent) = (t.accent, t.on_accent);
                 let has_event = self.event_days.contains(&day);
+                let has_note = self.note_days.contains(&day);
                 let dot = if selected { t.on_accent } else { t.accent };
+                let note_dot = if selected { t.on_accent.opacity(0.6) } else { t.text_faint };
                 let on_select = self.on_select.clone();
                 let click: Option<ClickHandler> = on_select.map(|h| -> ClickHandler { Rc::new(move |_, w, cx| h(day, w, cx)) });
                 let feel = if selected { Feel::none() } else { Feel::neutral(&t) };
@@ -681,14 +690,18 @@ impl RenderOnce for MiniCalendar {
                     .text_size(t.text_sm)
                     .when(selected || is_today, |d| d.font_weight(FontWeight::MEDIUM))
                     .child(day.to_string())
-                    .when(has_event, |d| {
+                    .when(has_event || has_note, |d| {
                         d.child(
                             div()
                                 .absolute()
                                 .bottom(t.space_0_5)
-                                .size(t.space_1)
-                                .rounded(t.radius_full)
-                                .bg(dot),
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .gap(t.space_0_5)
+                                .when(has_event, |r| r.child(div().size(t.space_1).rounded(t.radius_full).bg(dot)))
+                                .when(has_note, |r| r.child(div().size(t.space_1).rounded(t.radius_full).bg(note_dot))),
                         )
                     });
                 let cell = interactive(el, &t, false, click, feel);

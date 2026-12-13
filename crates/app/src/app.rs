@@ -1067,6 +1067,10 @@ impl FolioApp {
                 this.close_search(window, cx);
                 this.go_to(page_id, Dest::Current, block_id.clone(), false, cx);
             }
+            SearchEvent::OpenEvent { day, key } => {
+                this.close_search(window, cx);
+                this.open_calendar_at(*day, key.clone(), cx);
+            }
         })
         .detach();
         self.search = Some(view);

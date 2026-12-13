@@ -815,7 +815,31 @@ Plan acordado con el dueño, por fases:
     descripción del evento; y, cuando exista la detección de llamadas (aún no hay), nombrar la llamada con
     el evento en curso. Regla: **nunca graba sin preguntar**, salvo que el dueño active «Grabar sin
     preguntar» para un calendario. Mockup en la sección 11 del mockup del calendario. «Notas diarias» se quita (dueño, 2026-12-12: «lo veo redundante»).
-- **Fase 4** (hecha en `agent/lock`): avisos del sistema para eventos y tareas con hora, también con la
+  - **Búsqueda e Inicio (hecho y probado en Linux):**
+    - Inicio: tarjeta «Próximos eventos» (`cal_home.rs`, datos con el resto de Inicio en `overview.rs`):
+      hoy y mañana; si no hay nada, los primeros 3 días con algo en los próximos 14. Eventos de los
+      calendarios visibles (propios, suscripciones y cuentas, series ya expandidas) y tareas abiertas con
+      hora. Fila: hora (o «Todo el día»), barra del color del calendario, título, lugar; los de hoy ya
+      terminados se atenúan; «Unirse» con el color del servicio (`FOLIO_DEBUG_EXTERNAL=1` lo registra en
+      vez de abrir). Clic: abre el calendario en ese día con su tarjeta de detalle (`CalendarScreen::show_item`).
+      Entrada escalonada; estado vacío con «Crear un evento».
+    - Minicalendario de Inicio: dos marcas, punto de acento = días con eventos (nuevo) y punto gris
+      = días con notas editadas (lo que había); leyenda debajo. Decisión: así el clic en un día sigue
+      filtrando las notas de ese día y los eventos no la sustituyen.
+    - Captura rápida «Evento» habilitada: línea con fecha y hora en lenguaje natural (`dateparse`,
+      «cena mañana 21:00»; sin hora, de todo el día), se crea en el primer calendario propio visible, con
+      aviso y «Deshacer». Una línea de eventos solo muestra marcas de fecha y hora.
+    - Búsqueda (Ctrl+K): sección «Eventos» (hasta 6) con los eventos de calendarios visibles cuyo título o
+      lugar contiene todas las palabras (sin acentos ni mayúsculas); muestra la próxima ocurrencia (la última
+      si la serie acabó), con fecha y hora; Enter o clic abre el calendario en su día con la tarjeta. Se lee
+      fuera del hilo de la interfaz junto a la búsqueda de páginas (`search_events`, lee la caché entera).
+    - Pruebas unitarias: `cal_home` (agenda, ventanas, ocultos, series, tareas, días del mes, búsqueda),
+      `capture` (línea de evento), `overview`. En la app (Xvfb, xdotool): tarjeta, «Unirse» (no abre el
+      evento), clic en evento, crear evento y «Deshacer», búsqueda y abrir un evento.
+    - Sin probar: tema claro y «Reducir movimiento» en lo nuevo, Windows y macOS (solo compila), una
+      cuenta real, que la búsqueda recorra miles de eventos suscritos (se lee todo en cada búsqueda), «ñ»
+      al escribir (xdotool no la teclea), la tarjeta con ventana estrecha.
+- **Fase 4** (hecha y probada en Linux): avisos del sistema para eventos y tareas con hora, también con la
   libreta bloqueada.
   - Tareas (`cal_alarms.rs`): una tarea abierta con fecha y hora avisa a su hora con su título («Vence
     ahora · 16:00 · página»); una con solo fecha avisa a las 09:00 solo si tiene «Recordarme en la fecha

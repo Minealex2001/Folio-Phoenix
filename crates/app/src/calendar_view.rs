@@ -173,6 +173,8 @@ pub struct CalendarScreen {
     composer_pos: Point<Pixels>,
     composer_presence: Presence,
     detail: Option<CalItem>,
+    /// An item to open the detail card of as soon as the data that holds it has loaded (Home, search).
+    pending_open: Option<String>,
     detail_pos: Point<Pixels>,
     detail_presence: Presence,
     connect: Option<Entity<ConnectDialog>>,
@@ -254,6 +256,7 @@ impl CalendarScreen {
             composer_pos: point(px(0.), px(0.)),
             composer_presence: Presence::new(false),
             detail: None,
+            pending_open: None,
             detail_pos: point(px(0.), px(0.)),
             detail_presence: Presence::new(false),
             connect: None,
@@ -387,6 +390,7 @@ impl CalendarScreen {
                         this.set_conflicts(d.conflicts.clone(), cx);
                         this.data = Some(d);
                         this.error = None;
+                        this.open_pending(cx);
                     }
                     Err(e) => this.error = Some(format!("{e:#}")),
                 }
@@ -396,6 +400,25 @@ impl CalendarScreen {
             .ok();
         }));
         cx.notify();
+    }
+
+    /// Show `day` and open the detail card of the item `key` there (what Home and the search ask for).
+    /// The card opens once the period has loaded; if the item is gone by then, the day is simply shown.
+    pub fn show_item(&mut self, day: i64, key: String, cx: &mut Context<Self>) {
+        self.anchor = day;
+        self.agenda_sel = day;
+        self.pending_open = Some(key);
+        self.close_detail(cx);
+        self.bump(0);
+        self.reload(cx);
+        cx.notify();
+    }
+
+    fn open_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.pending_open.take() else { return };
+        let Some(item) = self.data.as_ref().and_then(|d| d.items.iter().find(|i| i.key == key)).cloned() else { return };
+        // Next to the middle of the screen: the card snaps inside the window.
+        self.open_detail(item, point(px(560.), px(240.)), cx);
     }
 
     /// Refresh one calendar now, by hand (with a message).
