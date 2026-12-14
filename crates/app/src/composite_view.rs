@@ -149,7 +149,8 @@ pub struct CompositeView {
     /// The `/` menu of the edited inner block (see `composite_slash.rs`).
     slash: Option<InnerSlash>,
     slash_presence: Presence,
-    slash_recent: std::collections::HashMap<&'static str, u32>,
+    /// Uses of each command this session, by command id.
+    slash_recent: std::collections::HashMap<String, u32>,
     /// What the menu showed last (drawn while it fades out) and where.
     slash_last: Vec<InnerItem>,
     slash_last_sel: usize,

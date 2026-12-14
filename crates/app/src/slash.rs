@@ -1,5 +1,7 @@
-//! The `/` menu: which block types it offers, how it filters them and when it
-//! opens. Pure logic, no GPUI types (the menu itself is drawn by `page_ext.rs`).
+//! The `/` menu: which commands it offers, how it filters them and when it opens. Pure logic,
+//! no GPUI drawing (the menu itself is drawn by `page_ext.rs`). The commands come from the
+//! extension registry (`folio_core::extensions`); this file only maps Folio's own to their
+//! native action and icon.
 //!
 //! Behaviour follows the Flutter app (`FEATURES.md` section 6): the list is
 //! filtered by what is typed after the `/`, types used recently come first,
@@ -8,9 +10,13 @@
 
 use std::collections::HashMap;
 
+use folio_core::extensions::{CommandDesc, Registry};
 use folio_ui::IconName;
 
-/// What choosing an entry does.
+pub use crate::registry::registry;
+
+/// How the page carries out Folio's own commands (see [`SlashAction::of_id`]). A command with
+/// no native action (an extension's) that makes a block is inserted generically.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SlashAction {
     Paragraph,
@@ -56,48 +62,68 @@ pub enum SlashAction {
     DuplicatePrev,
 }
 
-pub struct SlashItem {
-    pub action: SlashAction,
-    pub label: &'static str,
-    pub hint: &'static str,
-    /// Extra words the filter matches (Spanish and English, as the old app's keys).
-    pub keywords: &'static str,
+/// Folio's own commands: registry id, native action and icon.
+const NATIVE: &[(&str, SlashAction, IconName)] = &[
+    ("folio.command.paragraph", SlashAction::Paragraph, IconName::Type),
+    ("folio.command.h1", SlashAction::H1, IconName::Heading1),
+    ("folio.command.h2", SlashAction::H2, IconName::Heading2),
+    ("folio.command.h3", SlashAction::H3, IconName::Heading3),
+    ("folio.command.quote", SlashAction::Quote, IconName::Quote),
+    ("folio.command.divider", SlashAction::Divider, IconName::Minus),
+    ("folio.command.callout", SlashAction::Callout, IconName::Info),
+    ("folio.command.bullet", SlashAction::Bullet, IconName::List),
+    ("folio.command.numbered", SlashAction::Numbered, IconName::ListOrdered),
+    ("folio.command.todo", SlashAction::Todo, IconName::SquareCheck),
+    ("folio.command.toggle", SlashAction::Toggle, IconName::ChevronRight),
+    ("folio.command.image", SlashAction::Image, IconName::Image),
+    ("folio.command.code", SlashAction::Code, IconName::Code),
+    ("folio.command.table", SlashAction::Table, IconName::Table),
+    ("folio.command.task", SlashAction::Task, IconName::ListChecks),
+    ("folio.command.board", SlashAction::Board, IconName::LayoutGrid),
+    ("folio.command.database", SlashAction::Database, IconName::Table),
+    ("folio.command.canvas", SlashAction::Canvas, IconName::Pencil),
+    ("folio.command.equation", SlashAction::Equation, IconName::Hash),
+    ("folio.command.mermaid", SlashAction::Mermaid, IconName::GitBranch),
+    ("folio.command.bookmark", SlashAction::Bookmark, IconName::Link),
+    ("folio.command.file", SlashAction::File, IconName::Paperclip),
+    ("folio.command.audio", SlashAction::Audio, IconName::Music),
+    ("folio.command.video", SlashAction::Video, IconName::Video),
+    ("folio.command.embed", SlashAction::Embed, IconName::ExternalLink),
+    ("folio.command.drive", SlashAction::Drive, IconName::FolderOpen),
+    ("folio.command.columns", SlashAction::Columns, IconName::PanelLeft),
+    ("folio.command.template-button", SlashAction::TemplateButton, IconName::Layers),
+    ("folio.command.insert-date", SlashAction::InsertDate, IconName::Calendar),
+    ("folio.command.duplicate-previous", SlashAction::DuplicatePrev, IconName::Copy),
+];
+
+impl SlashAction {
+    /// The native action of one of Folio's own commands.
+    pub fn of_id(id: &str) -> Option<SlashAction> {
+        NATIVE.iter().find(|(i, ..)| *i == id).map(|(_, a, _)| *a)
+    }
+}
+
+/// Icon of a command: Folio's own have theirs, anything else the generic puzzle piece.
+pub fn icon(id: &str) -> IconName {
+    NATIVE.iter().find(|(i, ..)| *i == id).map_or(IconName::Puzzle, |(.., ic)| *ic)
+}
+
+/// One entry of the menu: a registered command and its icon.
+#[derive(Clone, Copy, Debug)]
+pub struct SlashItem<'a> {
+    pub cmd: &'a CommandDesc,
     pub icon: IconName,
 }
 
-/// Every entry, in the order of the old app's catalogue (basic text, lists, media, commands).
-pub const ITEMS: &[SlashItem] = &[
-    SlashItem { action: SlashAction::Paragraph, label: "Texto", hint: "Párrafo de texto", keywords: "paragraph text parrafo", icon: IconName::Type },
-    SlashItem { action: SlashAction::H1, label: "Título 1", hint: "Encabezado grande", keywords: "h1 heading titulo encabezado", icon: IconName::Heading1 },
-    SlashItem { action: SlashAction::H2, label: "Título 2", hint: "Encabezado mediano", keywords: "h2 heading titulo encabezado", icon: IconName::Heading2 },
-    SlashItem { action: SlashAction::H3, label: "Título 3", hint: "Encabezado pequeño", keywords: "h3 heading titulo encabezado", icon: IconName::Heading3 },
-    SlashItem { action: SlashAction::Quote, label: "Cita", hint: "Cita con barra lateral", keywords: "quote blockquote", icon: IconName::Quote },
-    SlashItem { action: SlashAction::Divider, label: "Separador", hint: "Línea horizontal", keywords: "divider rule linea hr", icon: IconName::Minus },
-    SlashItem { action: SlashAction::Callout, label: "Aviso", hint: "Texto destacado con icono", keywords: "callout nota aviso", icon: IconName::Info },
-    SlashItem { action: SlashAction::Bullet, label: "Lista", hint: "Lista de viñetas", keywords: "bullet list lista vinetas", icon: IconName::List },
-    SlashItem { action: SlashAction::Numbered, label: "Lista numerada", hint: "Lista con números", keywords: "numbered list ordered numerada", icon: IconName::ListOrdered },
-    SlashItem { action: SlashAction::Todo, label: "Tarea", hint: "Lista de tareas con casilla", keywords: "todo task checkbox tarea", icon: IconName::SquareCheck },
-    SlashItem { action: SlashAction::Toggle, label: "Desplegable", hint: "Sección que se pliega", keywords: "toggle collapse plegable", icon: IconName::ChevronRight },
-    SlashItem { action: SlashAction::Image, label: "Imagen", hint: "Imagen local o de una URL", keywords: "image picture foto imagen", icon: IconName::Image },
-    SlashItem { action: SlashAction::Code, label: "Código", hint: "Bloque de código", keywords: "code codigo snippet", icon: IconName::Code },
-    SlashItem { action: SlashAction::Table, label: "Tabla", hint: "Tabla editable", keywords: "table tabla grid", icon: IconName::Table },
-    SlashItem { action: SlashAction::Task, label: "Tarea con fecha", hint: "Tarea con fecha, prioridad y estado", keywords: "task tarea fecha date priority prioridad estado due vence", icon: IconName::ListChecks },
-    SlashItem { action: SlashAction::Board, label: "Tablero", hint: "Tablero Kanban con las tareas de la página", keywords: "kanban board tablero columnas tareas trello", icon: IconName::LayoutGrid },
-    SlashItem { action: SlashAction::Database, label: "Base de datos", hint: "Filas con propiedades y vistas de tabla, tablero, calendario…", keywords: "database base de datos tabla notion propiedades", icon: IconName::Table },
-    SlashItem { action: SlashAction::Canvas, label: "Lienzo", hint: "Lienzo infinito con notas, formas, conectores y dibujo", keywords: "canvas lienzo pizarra whiteboard dibujo diagrama mapa", icon: IconName::Pencil },
-    SlashItem { action: SlashAction::Equation, label: "Ecuación", hint: "Fórmula matemática en LaTeX", keywords: "equation ecuacion formula latex math matematicas tex katex", icon: IconName::Hash },
-    SlashItem { action: SlashAction::Mermaid, label: "Diagrama Mermaid", hint: "Diagrama de flujo, secuencia, Gantt…", keywords: "mermaid diagram diagrama flowchart flujo secuencia gantt grafico", icon: IconName::GitBranch },
-    SlashItem { action: SlashAction::Bookmark, label: "Marcador", hint: "Tarjeta con un enlace", keywords: "bookmark marcador enlace link url web", icon: IconName::Link },
-    SlashItem { action: SlashAction::File, label: "Archivo", hint: "Adjunta un archivo (PDF, documento...)", keywords: "file archivo adjunto attachment pdf documento", icon: IconName::Paperclip },
-    SlashItem { action: SlashAction::Audio, label: "Audio", hint: "Adjunta un archivo de audio", keywords: "audio sonido musica mp3 wav", icon: IconName::Music },
-    SlashItem { action: SlashAction::Video, label: "Vídeo", hint: "Adjunta un archivo de vídeo", keywords: "video vídeo pelicula mp4", icon: IconName::Video },
-    SlashItem { action: SlashAction::Embed, label: "Incrustado", hint: "Tarjeta de una página o vídeo web", keywords: "embed incrustar youtube web iframe", icon: IconName::ExternalLink },
-    SlashItem { action: SlashAction::Drive, label: "Archivos de Drive", hint: "Carpetas visuales con archivos adjuntos", keywords: "drive archivos files carpetas folders adjuntos almacenamiento", icon: IconName::FolderOpen },
-    SlashItem { action: SlashAction::Columns, label: "Columnas", hint: "Bloques en 2 o 3 columnas", keywords: "columns columnas column_list layout lado", icon: IconName::PanelLeft },
-    SlashItem { action: SlashAction::TemplateButton, label: "Botón de plantilla", hint: "Un botón que inserta bloques", keywords: "template button plantilla boton insertar repetir", icon: IconName::Layers },
-    SlashItem { action: SlashAction::InsertDate, label: "Fecha de hoy", hint: "Inserta la fecha actual", keywords: "date fecha hoy today", icon: IconName::Calendar },
-    SlashItem { action: SlashAction::DuplicatePrev, label: "Duplicar bloque anterior", hint: "Copia el bloque de arriba", keywords: "duplicate duplicar copiar", icon: IconName::Copy },
-];
+impl<'a> SlashItem<'a> {
+    pub fn id(&self) -> &'a str {
+        &self.cmd.id
+    }
+
+    pub fn label(&self) -> &'a str {
+        &self.cmd.label
+    }
+}
 
 /// Lowercase and drop the common Spanish accents, so "titulo" finds "Título".
 pub fn fold(s: &str) -> String {
@@ -115,23 +141,27 @@ pub fn fold(s: &str) -> String {
         .collect()
 }
 
-/// Entries matching `query`, most recently used first (then catalogue order).
-pub fn filter(query: &str, recent: &HashMap<SlashAction, u32>) -> Vec<&'static SlashItem> {
+/// Does a command match `q` (already [`fold`]ed): its label contains it or one of its words
+/// starts with it.
+pub fn matches(cmd: &CommandDesc, q: &str) -> bool {
+    q.is_empty() || fold(&cmd.label).contains(q) || cmd.keywords.iter().any(|k| fold(k).starts_with(q))
+}
+
+/// Entries matching `query`, most recently used first (then registration order). `recent`
+/// counts uses by command id.
+pub fn filter<'a>(reg: &'a Registry, query: &str, recent: &HashMap<String, u32>) -> Vec<SlashItem<'a>> {
+    filter_where(reg, query, recent, |_| true)
+}
+
+/// [`filter`] limited to the commands `keep` accepts (the menu inside columns).
+pub fn filter_where<'a>(reg: &'a Registry, query: &str, recent: &HashMap<String, u32>, keep: impl Fn(&CommandDesc) -> bool) -> Vec<SlashItem<'a>> {
     let q = fold(query.trim());
-    let mut hits: Vec<(usize, &SlashItem)> = ITEMS
-        .iter()
-        .enumerate()
-        .filter(|(_, it)| {
-            q.is_empty()
-                || fold(it.label).contains(&q)
-                || fold(it.keywords).split_whitespace().any(|k| k.starts_with(&q))
-        })
-        .collect();
-    hits.sort_by_key(|(i, it)| {
-        let prefix = q.is_empty() || fold(it.label).starts_with(&q);
-        (std::cmp::Reverse(recent.get(&it.action).copied().unwrap_or(0)), !prefix, *i)
+    let mut hits: Vec<(usize, &CommandDesc)> = reg.commands().filter(|c| keep(c)).enumerate().filter(|(_, c)| matches(c, &q)).collect();
+    hits.sort_by_key(|(i, c)| {
+        let prefix = q.is_empty() || fold(&c.label).starts_with(&q);
+        (std::cmp::Reverse(recent.get(&c.id).copied().unwrap_or(0)), !prefix, *i)
     });
-    hits.into_iter().map(|(_, it)| it).collect()
+    hits.into_iter().map(|(_, cmd)| SlashItem { cmd, icon: icon(&cmd.id) }).collect()
 }
 
 /// A `/` typed at the start of the text or after whitespace, with the caret
@@ -206,8 +236,8 @@ mod tests {
     #[test]
     fn filter_matches_label_keywords_and_ignores_accents() {
         let none = HashMap::new();
-        let labels = |q: &str| filter(q, &none).iter().map(|i| i.label).collect::<Vec<_>>();
-        assert_eq!(labels("").len(), ITEMS.len());
+        let labels = |q: &str| filter(registry(), q, &none).iter().map(|i| i.label()).collect::<Vec<_>>();
+        assert_eq!(labels("").len(), registry().commands().count());
         assert_eq!(labels("tabla")[0], "Tabla");
         assert!(labels("table").contains(&"Tabla"));
         assert_eq!(labels("kanban"), vec!["Tablero"]);
@@ -221,18 +251,58 @@ mod tests {
     #[test]
     fn recent_types_come_first_and_ties_keep_catalogue_order() {
         let mut recent = HashMap::new();
-        recent.insert(SlashAction::Table, 3);
-        recent.insert(SlashAction::Todo, 1);
-        let all = filter("", &recent);
-        assert_eq!(all[0].action, SlashAction::Table);
-        assert_eq!(all[1].action, SlashAction::Todo);
-        assert_eq!(all[2].action, SlashAction::Paragraph);
+        recent.insert("folio.command.table".to_string(), 3);
+        recent.insert("folio.command.todo".to_string(), 1);
+        let all = filter(registry(), "", &recent);
+        assert_eq!(all[0].id(), "folio.command.table");
+        assert_eq!(all[1].id(), "folio.command.todo");
+        assert_eq!(all[2].id(), "folio.command.paragraph");
     }
 
     #[test]
-    fn every_action_has_exactly_one_entry() {
+    fn every_command_of_folio_has_exactly_one_native_action() {
         let mut seen = std::collections::HashSet::new();
-        assert!(ITEMS.iter().all(|i| seen.insert(i.action)));
+        assert!(NATIVE.iter().all(|(_, a, _)| seen.insert(*a)));
+        let ids: Vec<&str> = registry().commands().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, NATIVE.iter().map(|(i, ..)| *i).collect::<Vec<_>>(), "same commands, same order");
+    }
+
+    /// A new command (an extension's) shows up, filters and sorts with no change to the menu.
+    #[test]
+    fn a_registered_command_needs_no_menu_change() {
+        use folio_core::extensions::{BlockCaps, BlockTypeDesc, CommandCategory, CommandTarget, Contributions, Fallback};
+        let mut reg = Registry::with_builtins();
+        let mut c = Contributions::new();
+        c.block_types.push(BlockTypeDesc {
+            id: "com.ejemplo.github.issue-block".into(),
+            type_name: "com.ejemplo.github.issue".into(),
+            aliases: Vec::new(),
+            label: "Incidencia".into(),
+            description: String::new(),
+            keywords: Vec::new(),
+            caps: BlockCaps { creatable: true, ..BlockCaps::OPAQUE },
+            fallback: Fallback::Placeholder,
+        });
+        c.commands.push(folio_core::extensions::CommandDesc {
+            id: "com.ejemplo.github.issues".into(),
+            label: "Incidencia de GitHub".into(),
+            hint: "Una incidencia enlazada".into(),
+            keywords: vec!["github".into(), "issue".into()],
+            category: CommandCategory::Advanced,
+            target: CommandTarget::InsertBlock { type_name: "com.ejemplo.github.issue".into() },
+        });
+        reg.register("com.ejemplo.github", c).unwrap();
+        let mut recent = HashMap::new();
+        let hits = filter(&reg, "git", &recent);
+        assert_eq!(hits.iter().map(|h| h.id()).collect::<Vec<_>>(), ["com.ejemplo.github.issues"]);
+        assert_eq!(hits[0].icon, IconName::Puzzle);
+        assert!(SlashAction::of_id(hits[0].id()).is_none());
+        assert_eq!(filter(&reg, "incid", &recent)[0].label(), "Incidencia de GitHub");
+        // Used once, it comes first.
+        recent.insert("com.ejemplo.github.issues".to_string(), 1);
+        assert_eq!(filter(&reg, "", &recent)[0].id(), "com.ejemplo.github.issues");
+        reg.unregister("com.ejemplo.github").unwrap();
+        assert!(filter(&reg, "github", &recent).is_empty());
     }
 
     #[test]

@@ -114,6 +114,7 @@ mod paste;
 mod page_code;
 mod image;
 mod page_ext;
+mod registry;
 mod slash;
 mod table;
 mod chrome;
