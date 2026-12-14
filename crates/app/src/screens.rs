@@ -73,6 +73,9 @@ pub struct Screens {
     local_gen: u64,
     /// Bumped on every screen change (restarts the entrance animation).
     epoch: usize,
+    /// Quill's full screen keeps its tab after a citation opened a page in a new tab: the tab strip shows it
+    /// (inactive) until it is closed.
+    pub quill_tab: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -108,7 +111,7 @@ impl Screens {
                 }
             }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, quill_tab: false, _subs: subs }
     }
 }
 

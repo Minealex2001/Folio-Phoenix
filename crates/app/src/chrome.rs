@@ -260,13 +260,23 @@ impl FolioApp {
                     .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
             );
         }
-        if self.screens.main == MainView::Quill {
+        // Quill's tab: while its full screen is shown, and kept (inactive) after a citation opened a page in
+        // a new tab, until it is closed.
+        if self.screens.main == MainView::Quill || self.screens.quill_tab {
+            let shown = self.screens.main == MainView::Quill;
             strip = strip.tab(
                 Tab::new("tab-quill", "Quill")
                     .icon(IconName::Sparkles)
-                    .active(true)
+                    .active(shown)
                     .max_width(t.sidebar_width)
-                    .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.show_main(MainView::Quill, cx)))
+                    .on_close(cx.listener(|this, _, _, cx| {
+                        this.screens.quill_tab = false;
+                        if this.screens.main == MainView::Quill {
+                            this.show_main(MainView::Page, cx);
+                        }
+                        cx.notify();
+                    })),
             );
         }
         if let Some(bar) = self.meet_bar(cx) {
@@ -781,7 +791,11 @@ impl Render for FolioApp {
                 root = root.child(div().absolute().right(t.space_4).bottom(t.space_4).flex().flex_col().items_end().gap(t.space_2).child(cards).children(toasts));
             }
         }
-        for overlay in self.meet_overlays(cx) {
+        let meet_overlays = self.meet_overlays(cx);
+        if self.meet.sheet.is_some() {
+            folio_ui::overlays::mark_modal(window, cx);
+        }
+        for overlay in meet_overlays {
             root = root.child(overlay);
         }
         for overlay in self.security_overlays(cx) {

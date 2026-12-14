@@ -598,13 +598,18 @@ impl QuillHub {
             ),
         );
         let Some(rec) = v.recommended.clone() else {
-            return col
-                .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Prueba con un servidor que ya tengas o con tu clave de un proveedor."))
-                .into_any_element();
+            col = col.child(div().text_size(t.text_sm).text_color(t.text_muted).child("Prueba con un servidor que ya tengas o con tu clave de un proveedor."));
+            // «Solo en segundo plano»: the search model still runs on the processor.
+            if let Some(e) = v.embedding.clone() {
+                col = col.child(self.setup_embedding_block(t, &e, cx));
+            }
+            return col.into_any_element();
         };
         let id = self.setup.engine_model.clone().unwrap_or(rec.id.clone());
         let model = engine_impl::catalog().into_iter().find(|m| m.id == id).unwrap_or(rec.clone());
         col = col.child(model_download_row(t, &model, id == rec.id, cx, "quill-setup-dl"));
+        // «Probar» answers here, next to the model it tried (the list below can be scrolled out of sight).
+        col = col.child(self.test_line(t));
         // The other chat models of the catalogue (a lighter one, or a bigger one at the user's risk).
         let others: Vec<_> = engine_impl::catalog().into_iter().filter(|m| !m.embedding).collect();
         if others.len() > 1 {
@@ -627,8 +632,22 @@ impl QuillHub {
             }
             col = col.child(list);
         }
-        col = col.child(self.test_line(t));
+        if let Some(e) = v.embedding.clone() {
+            col = col.child(self.setup_embedding_block(t, &e, cx));
+        }
         col.into_any_element()
+    }
+
+    /// «Búsqueda por significado»: the small search model, optional, downloaded here like the chat model.
+    fn setup_embedding_block(&mut self, t: &folio_ui::Tokens, e: &engine_impl::ModelChoice, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_1)
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Búsqueda por significado (opcional)"))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Con este modelo Quill encuentra notas por lo que dicen, no solo por las palabras exactas. Se ejecuta en este equipo."))
+            .child(model_download_row(t, e, false, cx, "quill-setup-dl-emb"))
+            .into_any_element()
     }
 
     fn setup_server_body(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {

@@ -1138,8 +1138,33 @@ impl Dialog {
 
 slots!(Dialog);
 
+/// Windows that drew a modal surface (a [`Dialog`] or a sheet) in their last frame. Tooltips read it.
+#[derive(Default)]
+struct ModalWindows(std::collections::HashSet<gpui::WindowId>);
+impl gpui::Global for ModalWindows {}
+
+/// Say that a modal surface covers this window in the frame being drawn: tooltips are hidden while it
+/// does. GPUI checks a shown tooltip against its element's bounds, not against what covers it, so a
+/// tooltip from under a dialog's backdrop would otherwise stay on top until the mouse leaves that
+/// element. [`Dialog`] calls this itself; call it from any other full-window modal (a sheet). The mark
+/// lasts until the next frame, when the modal marks it again while it is still drawn.
+pub fn mark_modal(window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    if cx.default_global::<ModalWindows>().0.insert(id) {
+        window.on_next_frame(move |_, cx| {
+            cx.default_global::<ModalWindows>().0.remove(&id);
+        });
+    }
+}
+
+/// Whether a modal surface covers this window (see [`mark_modal`]).
+pub fn modal_shown(window: &Window, cx: &App) -> bool {
+    cx.try_global::<ModalWindows>().is_some_and(|m| m.0.contains(&window.window_handle().window_id()))
+}
+
 impl RenderOnce for Dialog {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        mark_modal(window, cx);
         let t = tokens(cx).clone();
         // `occlude` keeps hover and clicks from reaching whatever sits under the backdrop; the
         // card occludes too, so a click on it never reaches the backdrop handler.
@@ -1162,6 +1187,7 @@ impl RenderOnce for Dialog {
             .occlude()
             .w(self.width.unwrap_or(t.dialog_width))
             .max_w(relative(0.94))
+            .max_h(relative(0.9))
             .rounded(t.radius_lg)
             .p(t.space_5)
             .flex()
@@ -1208,16 +1234,29 @@ impl RenderOnce for Dialog {
                 }
             })
             .child(
+                // The body scrolls when the card would not fit the window (the card is capped at 90 % of
+                // it; title and actions stay put). GPUI pitfall: a scrolling column whose only child is
+                // `flex_none`, or nothing overflows.
                 div()
+                    .id("dialog-body")
                     .flex()
                     .flex_col()
-                    .gap(t.space_2)
-                    .text_size(t.text_md)
-                    .line_height(relative(t.line_relaxed))
-                    .text_color(t.text_secondary)
-                    .children(self.children),
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .gap(t.space_2)
+                            .text_size(t.text_md)
+                            .line_height(relative(t.line_relaxed))
+                            .text_color(t.text_secondary)
+                            .children(self.children),
+                    ),
             )
-            .child(div().flex().justify_end().gap(t.space_2).pt(t.space_2).children(self.actions));
+            .child(div().flex().flex_none().justify_end().gap(t.space_2).pt(t.space_2).children(self.actions));
         // Entrance: backdrop fades, card pops. Leave: backdrop fades out (opacity only, so its
         // `absolute` positioning survives), card sinks.
         let el = if self.leaving {

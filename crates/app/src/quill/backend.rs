@@ -176,7 +176,7 @@ pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dy
     })?;
     let ms = t0.elapsed().as_millis();
     let said = text.trim().chars().take(40).collect::<String>();
-    Ok(if said.is_empty() { format!("Responde ({ms} ms).") } else { format!("Responde en {:.1} s: «{said}».", ms as f64 / 1000.) })
+    Ok(if said.is_empty() { format!("Responde ({ms} ms).") } else { format!("Responde en {} s: «{said}».", format!("{:.1}", ms as f64 / 1000.).replace('.', ",")) })
 }
 
 // -- asking ---------------------------------------------------------------------------------------
@@ -422,8 +422,15 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
     let mut last_report = Instant::now() - Duration::from_secs(10);
     let mut first = true;
     let cancel = CancelToken::new();
+    let mut was_paused = false;
     while !stop.load(Ordering::SeqCst) {
-        if pause.load(Ordering::SeqCst) {
+        let paused = pause.load(Ordering::SeqCst);
+        if paused != was_paused {
+            // A meeting records (or stopped): the index waits for the transcription, then goes on.
+            crate::diag::info(if paused { "quill: índice en pausa (grabación)" } else { "quill: índice reanudado" }, &[]);
+            was_paused = paused;
+        }
+        if paused {
             sleep_unless(&stop, Duration::from_millis(500));
             continue;
         }
@@ -550,5 +557,34 @@ mod tests {
         let a = folio_quill::ask::answer(&p, "¿Cuándo es la demo del lanzamiento?", &[], &sources, 20_000, &CancelToken::new(), &mut |_| {}).unwrap();
         assert!(!a.unknown, "{}", a.text);
         assert_eq!(a.citations.first().map(|c| c.n), Some(1), "{}", a.text);
+    }
+
+    /// A meeting records: the index loop does nothing until the recording stops, then catches up.
+    #[test]
+    fn the_index_waits_while_a_meeting_records() {
+        use std::sync::atomic::AtomicBool;
+        let d = tempfile::TempDir::new().unwrap();
+        let info = crate::opener::create_notebook(d.path(), "Pausa", "leaf", None, false).unwrap().info;
+        let writer = crate::writer::WriterHandle::spawn(&info.db, crate::writer::WriterOptions::default()).unwrap();
+        let (stop, pause) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
+        let (tx, rx) = futures::channel::mpsc::unbounded::<IndexReport>();
+        let (db, w, s2, p2) = (info.db.clone(), writer.clone(), stop.clone(), pause.clone());
+        let th = std::thread::spawn(move || index_loop(db, w, false, EngineHandle::default(), s2, p2, tx));
+        let mut rx = rx;
+        // recording: nothing is indexed and nothing is reported
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(rx.try_recv().is_err(), "the paused loop reported work");
+        assert_eq!(open_reader(&info.db).unwrap().quill_stats(None).unwrap().chunks, 0);
+        // the recording stops: the welcome page gets indexed
+        pause.store(false, Ordering::SeqCst);
+        let t0 = Instant::now();
+        let mut chunks = 0;
+        while t0.elapsed() < Duration::from_secs(20) && chunks == 0 {
+            std::thread::sleep(Duration::from_millis(200));
+            chunks = open_reader(&info.db).unwrap().quill_stats(None).unwrap().chunks;
+        }
+        assert!(chunks > 0, "the loop did not resume");
+        stop.store(true, Ordering::SeqCst);
+        th.join().unwrap();
     }
 }

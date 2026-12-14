@@ -71,6 +71,11 @@ pub fn catalog() -> Vec<ModelChoice> {
     catalog::all().map(ModelChoice::from).collect()
 }
 
+/// The search (embedding) model «Búsqueda por significado» uses.
+pub fn embedding_choice() -> Option<ModelChoice> {
+    catalog::by_id(catalog::DEFAULT_EMBED).map(ModelChoice::from)
+}
+
 pub fn dl_state(id: &str) -> DlView {
     let Some(m) = catalog::by_id(id) else { return DlView::Missing };
     let Some(dir) = llm_dir() else { return DlView::Missing };

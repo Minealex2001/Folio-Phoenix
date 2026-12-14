@@ -615,7 +615,11 @@ impl QuillHub {
             return false; // cancelled (or another conversation is shown)
         }
         let near = self.near_end();
-        let provider_now = self.prefs.provider;
+        // (In the debug test mode the fake provider may be playing another one: its cards name that one.)
+        let provider_now = match self.prefs.provider {
+            Some(ProviderKind::Fake) => super::backend::fake_as().or(Some(ProviderKind::Fake)),
+            p => p,
+        };
         let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) else {
             self.running = None;
             return false;
@@ -1176,8 +1180,16 @@ fn ask_thread(
         Some(_) => send(AskMsg::Step(format!("Leyendo {} fragmentos de la libreta", sources.len()))),
         None => send(AskMsg::Step("No encuentro nada sobre eso en la libreta".into())),
     }
-    let mut on_token = |tok: &str| send(AskMsg::Token(tok.to_string()));
-    match backend::answer(provider.as_ref(), &question, &history, &sources, &cancel, &mut on_token) {
+    // Time to the first token and to the whole answer, for the log (numbers only, never text).
+    let t0 = std::time::Instant::now();
+    let mut first: Option<u128> = None;
+    let mut on_token = |tok: &str| {
+        first.get_or_insert_with(|| t0.elapsed().as_millis());
+        send(AskMsg::Token(tok.to_string()))
+    };
+    let res = backend::answer(provider.as_ref(), &question, &history, &sources, &cancel, &mut on_token);
+    crate::diag::info("quill: tiempos", &[("primer_token_ms", (first.unwrap_or(0) as u64).into()), ("total_ms", (t0.elapsed().as_millis() as u64).into()), ("fuentes", sources.len().into()), ("vectores", embedder.is_some().into())]);
+    match res {
         Ok(a) => send(AskMsg::Done(a)),
         Err(e) => fail(e),
     }

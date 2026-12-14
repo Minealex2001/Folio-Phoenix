@@ -564,6 +564,8 @@ impl Render for SettingsView {
         if !self.presence.mounted() {
             return div().into_any_element();
         }
+        // a modal backdrop: no tooltip from underneath draws over it
+        folio_ui::overlays::mark_modal(window, cx);
         self.system = crate::prefs::system_appearance(window.appearance());
         if self.focus_request {
             self.focus_request = false;

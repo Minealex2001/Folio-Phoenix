@@ -406,7 +406,12 @@ impl QuillHub {
                 lines.push("Parte de la página abierta.".into());
             }
         } else {
-            lines.push(format!("El modelo ({}) se ejecutó en este equipo. La pregunta y los {} fragmentos que leyó no salieron de él.", if model.is_empty() { "local" } else { model }, turn.sent.passages));
+            let read = match turn.sent.passages {
+                0 => "La pregunta no salió de él.".to_string(),
+                1 => "La pregunta y el fragmento que leyó no salieron de él.".to_string(),
+                n => format!("La pregunta y los {n} fragmentos que leyó no salieron de él."),
+            };
+            lines.push(format!("El modelo ({}) se ejecutó en este equipo. {read}", if model.is_empty() { "local" } else { model }));
         }
         let mut col = div()
             .flex()
@@ -534,7 +539,8 @@ impl QuillHub {
                             .gap(t.space_0_5)
                             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(title))
                             .children((!body.is_empty()).then(|| div().text_size(t.text_sm).text_color(t.text_secondary).child(body)))
-                            .children((!message.trim().is_empty()).then(|| div().text_size(t.text_xs).text_color(t.text_faint).child(message.trim().to_string()))),
+                            // The provider's own words, when they add something (a rejected key always reads the same).
+                            .children((!message.trim().is_empty() && kind != ErrorKind::Auth).then(|| div().text_size(t.text_xs).text_color(t.text_faint).child(message.trim().to_string()))),
                     ),
             );
         if !actions.is_empty() {

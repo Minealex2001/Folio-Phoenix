@@ -81,7 +81,7 @@ impl QuillHub {
                 EngineStatus::Off => ("Descargado de la memoria. Se carga con la primera pregunta.".to_string(), false),
                 EngineStatus::Loading { first: true, .. } => ("Preparando el modelo por primera vez…".to_string(), true),
                 EngineStatus::Loading { .. } => ("Cargando el modelo…".to_string(), true),
-                EngineStatus::Ready { .. } => ("En memoria. Se descarga solo tras 5 minutos sin preguntas.".to_string(), true),
+                EngineStatus::Ready { .. } => (format!("En memoria. Se descarga solo tras {} sin preguntas.", super::engine_glue::idle_label()), true),
                 EngineStatus::Yielded => ("Descargado mientras se graba una reunión.".to_string(), false),
                 EngineStatus::Failed(e) => (format!("No arrancó: {e}"), false),
             };
@@ -148,15 +148,30 @@ impl QuillHub {
         } else {
             "Apagada: Quill busca solo por palabras.".to_string()
         };
-        col = col.child(
-            SettingsSection::new("Índice").child(
-                SettingsGroup::new().row(ix_row).row(
-                    SettingsRow::new("Búsqueda por significado en este equipo")
-                        .description(emb_desc)
-                        .control(Switch::new("quill-set-emb", p.local_embeddings).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.local_embeddings = on, cx)))),
-                ),
-            ),
+        let mut ix_group = SettingsGroup::new().row(ix_row).row(
+            SettingsRow::new("Búsqueda por significado en este equipo")
+                .description(emb_desc)
+                .control(Switch::new("quill-set-emb", p.local_embeddings).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.local_embeddings = on, cx)))),
         );
+        // Switched on without its model on disk: offer it here (once it downloads it is listed below).
+        if p.local_embeddings
+            && let Some(e) = engine_impl::embedding_choice()
+            && matches!(engine_impl::dl_state(&e.id), DlView::Missing)
+        {
+            let id = e.id.clone();
+            ix_group = ix_group.row(
+                SettingsRow::new(format!("Falta el modelo de búsqueda ({})", e.name))
+                    .description(format!("{} · se descarga una vez y vale para todas las libretas. Sin él, Quill busca por palabras.", crate::meeting_models::size_label(e.bytes)))
+                    .control(
+                        Button::new("quill-set-emb-dl", format!("Descargar ({})", crate::meeting_models::size_label(e.bytes)))
+                            .sm()
+                            .primary()
+                            .icon(IconName::Download)
+                            .on_click(cx.listener(move |this, _, _, cx| this.setup_download(id.clone(), cx))),
+                    ),
+            );
+        }
+        col = col.child(SettingsSection::new("Índice").child(ix_group));
 
         // -- models on disk
         let mut models = SettingsGroup::new();

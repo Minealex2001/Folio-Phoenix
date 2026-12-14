@@ -23,9 +23,17 @@ impl FolioApp {
                     self.toast_error("Esa página ya no existe o está en la papelera.", cx);
                     return;
                 }
-                // From the panel the conversation stays next to the page; from full screen the page opens
-                // in a new tab and the editor takes the main area.
-                let dest = if self.screens.main == MainView::Quill { Dest::NewTab } else { Dest::Current };
+                // From the panel the conversation stays next to the page (current tab). From full screen the
+                // page opens where Ajustes › Reuniones › «Abrir las notas en» says (the same choice as a
+                // meeting's notes): «Pestaña nueva» keeps Quill's tab next to it; «La actual» puts the page
+                // in Quill's place.
+                // (Quill's tab is not a page tab: either way the page gets a tab of its own, never the one of
+                // the page shown before Quill.)
+                let from_full = self.screens.main == MainView::Quill;
+                if from_full {
+                    self.screens.quill_tab = crate::cal_meet::notes_dest(cx) == Dest::NewTab;
+                }
+                let dest = if from_full { Dest::NewTab } else { Dest::Current };
                 self.go_to(page_id, dest, block_id.clone(), false, cx);
             }
             QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),

@@ -19,6 +19,30 @@ use super::prefs::QuillPrefs;
 /// while it answers).
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
 
+/// The idle unload in use: [`IDLE_UNLOAD`], or `FOLIO_QUILL_IDLE_SECS` in a debug build (test hook).
+fn idle_secs() -> u64 {
+    super::service::debug_env("FOLIO_QUILL_IDLE_SECS").and_then(|v| v.trim().parse::<u64>().ok()).filter(|s| *s > 0).unwrap_or(IDLE_UNLOAD.as_secs())
+}
+
+/// «5 minutos» (or the debug idle time), for Ajustes.
+pub fn idle_label() -> String {
+    match idle_secs() {
+        s if s % 60 == 0 && s >= 120 => format!("{} minutos", s / 60),
+        60 => "1 minuto".into(),
+        s => format!("{s} segundos"),
+    }
+}
+
+/// GPU memory left free on top of the model while a meeting records (context, compute buffers and a margin
+/// for the transcription, whose own model is already loaded when this is checked).
+const RECORDING_MARGIN_MIB: u64 = 1536;
+
+/// While a meeting records, the chat model is loaded only when the free GPU memory holds it with a margin
+/// (study §5 and §7: «si la VRAM libre no da para los dos, el motor se descarga»).
+pub fn fits_while_recording(usable_vram_mib: u64, model_bytes: u64) -> bool {
+    usable_vram_mib >= model_bytes / (1024 * 1024) + RECORDING_MARGIN_MIB
+}
+
 /// What the engine is doing, for Ajustes and the set-up flow.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum EngineStatus {
@@ -55,7 +79,7 @@ impl EngineHandle {
         if let Some(e) = &g.engine {
             return Ok(e.clone());
         }
-        let e = Engine::with_idle_secs(super::engine_impl::engine_paths()?, IDLE_UNLOAD.as_secs());
+        let e = Engine::with_idle_secs(super::engine_impl::engine_paths()?, idle_secs());
         g.engine = Some(e.clone());
         Ok(e)
     }
@@ -72,19 +96,29 @@ impl EngineHandle {
     /// The engine as a chat provider with `model` loaded (blocking: loads it when needed and says so through
     /// `step`: «Preparando el modelo por primera vez…» the very first time on this computer).
     pub fn chat_provider(&self, model: &str, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
-        if self.lock().held {
-            return Err(engine_error("Quill espera a que termine la grabación de la reunión para usar el motor de Folio."));
-        }
+        let held = self.lock().held;
         let engine = self.engine()?;
         let chat = super::engine_impl::chat(&engine, model)?;
         if engine.endpoint(Slot::Chat).is_none() {
+            // A meeting records: its transcription comes first. Load only if the GPU still has room for both.
+            if held {
+                step("Mirando si cabe junto a la grabación…");
+                let room = engine.status(Duration::from_secs(15)).ok().map(|s| folio_llm::hardware::usable_vram_mib(&folio_llm::hardware::Machine::from_status(&s)));
+                let need = super::engine_impl::model_path(model).map(|(m, _)| m.bytes).unwrap_or(u64::MAX);
+                let fits = room.is_some_and(|r| fits_while_recording(r, need));
+                crate::diag::info("quill: grabando, ¿cabe el modelo?", &[("libre_mib", room.unwrap_or(0).into()), ("cabe", fits.into())]);
+                if !fits {
+                    return Err(engine_error("Se está grabando una reunión y la tarjeta gráfica no tiene memoria libre para la transcripción y el modelo a la vez. Quill podrá responder al terminar la grabación."));
+                }
+            }
             let first = !super::engine_impl::warmed(model);
             step(if first { "Preparando el modelo por primera vez…" } else { "Cargando el modelo…" });
             self.lock().status = EngineStatus::Loading { model: model.to_string(), first };
+            let t0 = std::time::Instant::now();
             match chat.warm_up(cancel) {
                 Ok(_) => {
                     super::engine_impl::mark_warmed(model);
-                    crate::diag::info("quill: motor cargado", &[("primera_vez", first.into())]);
+                    crate::diag::info("quill: motor cargado", &[("primera_vez", first.into()), ("ms", (t0.elapsed().as_millis() as u64).into())]);
                 }
                 Err(e) => {
                     let mut g = self.lock();
@@ -213,4 +247,21 @@ pub fn models_dir() -> Option<PathBuf> {
 /// An engine error with the app's words.
 pub fn engine_error(msg: impl Into<String>) -> LlmError {
     LlmError::new(ErrorKind::Engine, msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// During a recording the chat model loads only with room to spare (the 4B model fits next to Whisper on a
+    /// 16 GB card; it does not on an 8 GB one that already holds Whisper).
+    #[test]
+    fn the_model_loads_during_a_recording_only_with_room_to_spare() {
+        let qwen4b = 3_032_091_584; // 2891 MiB
+        assert!(fits_while_recording(12_000, qwen4b));
+        assert!(fits_while_recording(2891 + 1536, qwen4b));
+        assert!(!fits_while_recording(2891 + 1535, qwen4b));
+        assert!(!fits_while_recording(3_500, qwen4b));
+        assert!(!fits_while_recording(0, qwen4b));
+    }
 }
