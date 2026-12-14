@@ -219,26 +219,32 @@ pub fn run(p: &dyn ChatProvider, cancel: &CancelToken) -> (Result<ChatDone, LlmE
 pub fn assert_cancel_mid_stream(p: &dyn ChatProvider, server: &Server) {
     let cancel = CancelToken::new();
     let c2 = cancel.clone();
-    let mut cancelled_at: Option<Instant> = None;
+    // When the cancel really happened (set by the thread that cancels: a sleeping thread can wake late on a
+    // loaded CI runner, so the time is taken after `cancel()`, not predicted).
+    let cancelled_at: std::sync::Arc<std::sync::Mutex<Option<Instant>>> = Default::default();
+    let mut started = false;
     let mut got = String::new();
     let r = p.chat(&request(), &cancel, &mut |ev| {
         if let ChatEvent::Token(t) = ev {
             got.push_str(&t);
-            if cancelled_at.is_none() {
+            if !started {
+                started = true;
                 // Cancel from another thread a bit later, while the server is stalled.
                 let c3 = c2.clone();
+                let at = cancelled_at.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(Duration::from_millis(150));
+                    let now = Instant::now();
                     c3.cancel();
+                    *at.lock().unwrap() = Some(now);
                 });
-                cancelled_at = Some(Instant::now() + Duration::from_millis(150));
             }
         }
     });
     let returned = Instant::now();
     assert_eq!(r.unwrap_err().kind, ErrorKind::Cancelled);
     assert!(!got.is_empty());
-    let latency = returned.saturating_duration_since(cancelled_at.unwrap());
+    let latency = returned.saturating_duration_since(cancelled_at.lock().unwrap().expect("cancelled"));
     assert!(latency < Duration::from_millis(200), "cancel took {latency:?}");
     // The server must see the connection closed soon after (that is what stops llama-server / Ollama).
     let deadline = Instant::now() + Duration::from_secs(2);
