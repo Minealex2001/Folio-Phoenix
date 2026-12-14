@@ -1,0 +1,19 @@
+[package]
+name = "folio-llm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Quill's model providers: embedded engine (llama-server via folio-llm-worker), Ollama, LM Studio, OpenAI, Anthropic, Gemini"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+zeroize = "1"
+# HTTPS client with rustls, the same ureq the rest of Folio uses. Blocking: callers run it on a background thread.
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+# --- engine / catalogue / download (owner: engine agent) ---
+sha2 = "0.11"
+
+[dev-dependencies]
+tempfile = "3"

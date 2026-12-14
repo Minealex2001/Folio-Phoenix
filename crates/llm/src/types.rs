@@ -1,0 +1,292 @@
+//! Shared types and the two traits every part of Quill codes against. Changing them is the architect's call.
+
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use zeroize::Zeroizing;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProviderKind {
+    /// Folio's own engine: bundled llama-server driven by folio-llm-worker, on 127.0.0.1.
+    Embedded,
+    Ollama,
+    LmStudio,
+    OpenAi,
+    Anthropic,
+    Gemini,
+    /// Deterministic provider for tests and CI (never offered in release builds' UI).
+    Fake,
+}
+
+impl ProviderKind {
+    /// Stable id for preferences and keyring keys.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Embedded => "embedded",
+            Self::Ollama => "ollama",
+            Self::LmStudio => "lmstudio",
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
+            Self::Fake => "fake",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<Self> {
+        Some(match s {
+            "embedded" => Self::Embedded,
+            "ollama" => Self::Ollama,
+            "lmstudio" => Self::LmStudio,
+            "openai" => Self::OpenAi,
+            "anthropic" => Self::Anthropic,
+            "gemini" => Self::Gemini,
+            "fake" => Self::Fake,
+            _ => return None,
+        })
+    }
+    /// Name shown to the user («Salió del equipo: OpenAI»).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Embedded => "Motor de Folio",
+            Self::Ollama => "Ollama",
+            Self::LmStudio => "LM Studio",
+            Self::OpenAi => "OpenAI",
+            Self::Anthropic => "Claude (Anthropic)",
+            Self::Gemini => "Gemini (Google)",
+            Self::Fake => "Proveedor de prueba",
+        }
+    }
+    pub fn needs_key(self) -> bool {
+        matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini)
+    }
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            Self::Embedded => "",
+            Self::Ollama => "http://127.0.0.1:11434/v1",
+            Self::LmStudio => "http://127.0.0.1:1234/v1",
+            Self::OpenAi => "https://api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com/v1",
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            Self::Fake => "",
+        }
+    }
+}
+
+/// Where a request goes: decides the «salió del equipo» line under each answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Egress {
+    /// Nothing left this computer (embedded engine, or a local server on a loopback address).
+    Local,
+    /// A server on another machine of the user's network (Ollama/LM Studio on a LAN host).
+    Network { host: String },
+    /// A cloud provider.
+    Cloud { provider: ProviderKind },
+}
+
+impl Egress {
+    /// The egress of a base URL: loopback → Local, else Network (local servers) — cloud providers override it.
+    pub fn of_url(url: &str) -> Self {
+        let rest = url.split("://").nth(1).unwrap_or(url);
+        let authority = rest.split('/').next().unwrap_or("").rsplit('@').next().unwrap_or("");
+        let host = if let Some(v6) = authority.strip_prefix('[') {
+            v6.split(']').next().unwrap_or("").to_string()
+        } else {
+            authority.split(':').next().unwrap_or("").to_string()
+        }
+        .to_ascii_lowercase();
+        if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.starts_with("127.") || host.is_empty() {
+            Self::Local
+        } else {
+            Self::Network { host }
+        }
+    }
+    pub fn left_machine(&self) -> bool {
+        !matches!(self, Self::Local)
+    }
+}
+
+/// Everything needed to talk to one provider. `Debug` never prints the key.
+#[derive(Clone)]
+pub struct ProviderConfig {
+    pub kind: ProviderKind,
+    /// Without trailing slash; OpenAI-compatible ones include `/v1`.
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Option<Zeroizing<String>>,
+    /// Connect + first byte; streaming reads use it as the idle timeout between chunks.
+    pub timeout: Duration,
+}
+
+impl fmt::Debug for ProviderConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderConfig")
+            .field("kind", &self.kind)
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<set>"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    System,
+    User,
+    Assistant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub role: Role,
+    pub content: String,
+}
+
+impl Message {
+    pub fn system(s: impl Into<String>) -> Self {
+        Self { role: Role::System, content: s.into() }
+    }
+    pub fn user(s: impl Into<String>) -> Self {
+        Self { role: Role::User, content: s.into() }
+    }
+    pub fn assistant(s: impl Into<String>) -> Self {
+        Self { role: Role::Assistant, content: s.into() }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatRequest {
+    /// System message(s) first. Providers that take the system prompt apart (Anthropic, Gemini) lift it out.
+    pub messages: Vec<Message>,
+    pub max_tokens: u32,
+    pub temperature: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatEvent {
+    /// A piece of the visible answer.
+    Token(String),
+    /// A piece of hidden reasoning (thinking models). Never shown by default, never stored.
+    Reasoning(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatDone {
+    pub usage: Option<Usage>,
+    /// Milliseconds to the first visible token.
+    pub ttft_ms: Option<u64>,
+    /// The provider stopped because of `max_tokens`.
+    pub truncated: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// Bad or missing key (401/403).
+    Auth,
+    /// 429 / quota.
+    RateLimit,
+    /// Could not connect, DNS, TLS, timeout.
+    Network,
+    /// The model does not exist on that server (404 on the model, Ollama «model not found»).
+    ModelNotFound,
+    /// The prompt does not fit.
+    ContextTooLong,
+    /// 5xx or an unparseable answer.
+    Server,
+    /// 400 for another reason.
+    BadRequest,
+    Cancelled,
+    /// The embedded engine is not installed / failed to start.
+    Engine,
+}
+
+/// Errors carry a short Spanish message for the UI; never the key, never the request body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LlmError {
+    pub kind: ErrorKind,
+    pub message: String,
+}
+
+impl LlmError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into() }
+    }
+    pub fn cancelled() -> Self {
+        Self::new(ErrorKind::Cancelled, "Cancelado")
+    }
+}
+
+impl fmt::Display for LlmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for LlmError {}
+
+/// Cooperative cancel flag shared between the UI and a running request.
+#[derive(Clone, Debug, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst)
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// A chat model. Blocking: `chat` returns when the answer ends, is cancelled (Err Cancelled) or fails.
+/// Cancelling must stop the request within ~200 ms and close the connection (servers then abort generation).
+pub trait ChatProvider: Send + Sync {
+    fn kind(&self) -> ProviderKind;
+    fn egress(&self) -> Egress;
+    fn model(&self) -> &str;
+    fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError>;
+    /// Models the server offers (for the picker); providers without a list return an empty vec.
+    fn list_models(&self) -> Result<Vec<String>, LlmError>;
+}
+
+/// A local embedding model. Never implemented by cloud providers: the index is built on this computer.
+pub trait Embedder: Send + Sync {
+    /// Stable id stored next to each vector (vectors of another model are ignored and rebuilt).
+    fn model_id(&self) -> &str;
+    fn dim(&self) -> usize;
+    /// `query` selects the query prefix of the model (EmbeddingGemma/Qwen3 use different ones for queries and documents).
+    fn embed(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn egress_of_urls() {
+        assert_eq!(Egress::of_url("http://127.0.0.1:11434/v1"), Egress::Local);
+        assert_eq!(Egress::of_url("http://localhost:1234/v1"), Egress::Local);
+        assert_eq!(Egress::of_url("http://[::1]:1234/v1"), Egress::Local);
+        assert_eq!(Egress::of_url("http://192.168.1.20:11434/v1"), Egress::Network { host: "192.168.1.20".into() });
+    }
+
+    #[test]
+    fn debug_hides_the_key() {
+        let c = ProviderConfig {
+            kind: ProviderKind::OpenAi,
+            base_url: "x".into(),
+            model: "m".into(),
+            api_key: Some(Zeroizing::new("sk-secret".into())),
+            timeout: Duration::from_secs(1),
+        };
+        assert!(!format!("{c:?}").contains("sk-secret"));
+    }
+}
