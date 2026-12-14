@@ -77,7 +77,7 @@ enum Cat {
 const CATS: [(Cat, IconName, &str, &str); 10] = [
     (Cat::General, IconName::SlidersHorizontal, "General", crate::wording::general_search_words()),
     (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
-    (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
+    (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura barra de formato flotante negrita"),
     (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
     (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
     (Cat::Quill, IconName::Quill, "Quill e IA", "asistente inteligencia artificial"),
@@ -433,14 +433,28 @@ impl SettingsView {
             cx.emit(SettingsEvent::PanelOpen(v));
             cx.notify();
         }));
+        let bar = Segmented::new(
+            "set-format-bar",
+            crate::prefs::FormatBar::ALL.iter().map(|f| (f.label().into(), None)).collect(),
+            crate::prefs::FormatBar::ALL.iter().position(|f| *f == self.settings.format_bar).unwrap_or(2),
+        )
+        .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+            this.change(|s| s.format_bar = crate::prefs::FormatBar::ALL[i.min(2)], cx)
+        }));
         let drive = crate::drive_dialogs::delete_originals_section(self.settings.drive_delete_originals, Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.drive_delete_originals = v, cx)));
         div()
             .flex()
             .flex_col()
             .gap(t.space_6)
-            .child(SettingsSection::new("Editor").child(SettingsGroup::new().row(
-                SettingsRow::new("Panel lateral").description("Enlaces, esquema e historial de la página, a la derecha del texto.").control(sw),
-            )))
+            .child(SettingsSection::new("Editor").child(
+                SettingsGroup::new()
+                    .row(SettingsRow::new("Panel lateral").description("Enlaces, esquema e historial de la página, a la derecha del texto.").control(sw))
+                    .row(
+                        SettingsRow::new("Barra de formato")
+                            .description("Quill, negrita, cursiva, código y enlace: en la barra de arriba, flotando sobre el texto seleccionado o en los dos sitios.")
+                            .control(bar),
+                    ),
+            ))
             .child(drive)
             .into_any_element()
     }

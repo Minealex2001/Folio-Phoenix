@@ -293,6 +293,7 @@ impl FolioApp {
             (p.can_undo(), p.can_redo(), p.editing_block())
         };
         let text_block = editing.as_ref().is_some_and(|(_, k)| k.is_text());
+        let top_format = crate::prefs::FormatBar::current(cx).top();
         let kind = editing.as_ref().map(|(_, k)| k.clone());
         let label = kind.as_ref().map(BlockChoice::label_of).unwrap_or("Texto");
         let is = |c: BlockChoice| kind.as_ref().is_some_and(|k| k.same_family(&c.kind()));
@@ -329,11 +330,18 @@ impl FolioApp {
                     let at = point(ev.position().x - px(24.), ev.position().y + px(18.));
                     this.open_menu(MenuKind::BlockType, at, cx);
                 },
-            )))
-            .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip("Negrita").disabled(!text_block).on_click(format(Format::Bold)))
-            .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip("Cursiva").disabled(!text_block).on_click(format(Format::Italic)))
-            .child(ToolbarButton::new("tb-code", IconName::Code).tooltip("Código en línea").disabled(!text_block).on_click(format(Format::Code)))
-            .child(ToolbarButton::new("tb-link", IconName::Link).tooltip("Enlace").disabled(!text_block).on_click(format(Format::Link)))
+            )));
+        // Bold to link (and Quill below) live here unless the user keeps them only floating (Ajustes › Editor).
+        let toolbar = if top_format {
+            toolbar
+                .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip("Negrita").disabled(!text_block).on_click(format(Format::Bold)))
+                .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip("Cursiva").disabled(!text_block).on_click(format(Format::Italic)))
+                .child(ToolbarButton::new("tb-code", IconName::Code).tooltip("Código en línea").disabled(!text_block).on_click(format(Format::Code)))
+                .child(ToolbarButton::new("tb-link", IconName::Link).tooltip("Enlace").disabled(!text_block).on_click(format(Format::Link)))
+        } else {
+            toolbar
+        };
+        let toolbar = toolbar
             .child(ToolbarSeparator)
             .child(
                 ToolbarButton::new("tb-list", IconName::List)
@@ -351,7 +359,7 @@ impl FolioApp {
             );
         // Quill on the selection (or the line): only while Quill is on; without a model it opens its set-up.
         let quill = crate::quill::inline_view::status(cx);
-        let toolbar = if quill.on() {
+        let toolbar = if quill.on() && top_format {
             let selecting = self.page.read(cx).selecting();
             let tip = format!("Quill sobre la selección ({})", crate::wording::shortcut("Mod+J"));
             toolbar.child(ToolbarSeparator).child(

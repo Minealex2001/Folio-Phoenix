@@ -18,6 +18,50 @@ pub enum AppearancePref {
     Light,
 }
 
+/// Where the text format bar (Quill, bold, italic, code, link) lives in the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatBar {
+    /// In the fixed toolbar at the top of the page.
+    Top,
+    /// Floating just above the selected text.
+    Float,
+    /// In both places (default).
+    Both,
+}
+
+impl FormatBar {
+    pub const ALL: [FormatBar; 3] = [FormatBar::Top, FormatBar::Float, FormatBar::Both];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FormatBar::Top => "Arriba",
+            FormatBar::Float => "Flotante",
+            FormatBar::Both => "Las dos",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            FormatBar::Top => "top",
+            FormatBar::Float => "float",
+            FormatBar::Both => "both",
+        }
+    }
+
+    pub fn top(self) -> bool {
+        self != FormatBar::Float
+    }
+
+    pub fn floating(self) -> bool {
+        self != FormatBar::Top
+    }
+
+    /// The one in force (from the app's settings).
+    pub fn current(cx: &gpui::App) -> Self {
+        cx.try_global::<PrefsGlobal>().map(|g| g.0.format_bar).unwrap_or(FormatBar::Both)
+    }
+}
+
 /// The four accents offered (each is a semantic hue of the tokens, so it reads well in both looks).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accent {
@@ -97,6 +141,8 @@ pub struct Settings {
     /// Drive block: delete the original files from the disk once they are in the notebook (old app:
     /// `driveDeleteOriginalsOnUpload`, off by default).
     pub drive_delete_originals: bool,
+    /// Where the editor's format bar goes: at the top, floating over the selection, or both (default).
+    pub format_bar: FormatBar,
 }
 
 /// The week starts the user can pick, as weekday numbers (Monday = 0).
@@ -160,6 +206,7 @@ impl Default for Settings {
             week_start: 0,
             crash_reports: false,
             drive_delete_originals: false,
+            format_bar: FormatBar::Both,
         }
     }
 }
@@ -186,6 +233,7 @@ impl Settings {
             "onboarding": self.first_run.as_ref().map(FirstRunMark::to_json),
             "crashReports": self.crash_reports,
             "driveDeleteOriginalsOnUpload": self.drive_delete_originals,
+            "formatBar": self.format_bar.key(),
         })
     }
 
@@ -218,6 +266,9 @@ impl Settings {
         }
         if let Some(n) = v.get("weekStart").and_then(Value::as_u64).map(|n| n as u32).filter(|n| WEEK_STARTS.iter().any(|(w, _)| w == n)) {
             s.week_start = n;
+        }
+        if let Some(f) = v.get("formatBar").and_then(Value::as_str).and_then(|k| FormatBar::ALL.into_iter().find(|f| f.key() == k)) {
+            s.format_bar = f;
         }
         s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
         s
@@ -336,6 +387,18 @@ mod tests {
         let l = Settings::from_json(&v);
         assert_eq!(l.auto_lock_minutes, Some(60));
         assert!(!l.remote_images);
+    }
+
+    #[test]
+    fn format_bar_round_trips_and_defaults_to_both() {
+        assert_eq!(Settings::default().format_bar, FormatBar::Both);
+        for f in FormatBar::ALL {
+            let s = Settings { format_bar: f, ..Settings::default() };
+            assert_eq!(Settings::from_json(&s.to_json()).format_bar, f);
+        }
+        assert_eq!(Settings::from_json(&json!({"formatBar": "sideways"})).format_bar, FormatBar::Both);
+        assert!(FormatBar::Top.top() && !FormatBar::Top.floating());
+        assert!(!FormatBar::Float.top() && FormatBar::Float.floating());
     }
 
     #[test]

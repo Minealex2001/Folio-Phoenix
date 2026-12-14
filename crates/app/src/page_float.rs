@@ -12,7 +12,7 @@ use crate::page::{Format, PageView};
 impl PageView {
     pub(crate) fn render_format_float(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // Only on text blocks, never on the title, and not while a menu or Quill's own UI is up.
-        if !self.editing_block().is_some_and(|(_, k)| k.is_text()) || self.quill.busy() || self.ext.slash.is_some() || self.ext.menu.is_some() {
+        if !crate::prefs::FormatBar::current(cx).floating() || !self.editing_block().is_some_and(|(_, k)| k.is_text()) || self.quill.busy() || self.ext.slash.is_some() || self.ext.menu.is_some() {
             return None;
         }
         let editor = self.editor.as_ref()?.0.read(cx);
