@@ -1244,7 +1244,8 @@ impl ConnectDialog {
             .child(self.choice(t, "microsoft", "Outlook y Microsoft 365", 2, cx))
             .child(self.choice(t, "google", "Llegará cuando Google apruebe Folio", 3, cx))
             .child(div().my(t.space_1).h(px(1.)).bg(t.border_subtle))
-            .child(self.choice(t, "ics", "Solo lectura, por dirección web", 4, cx));
+            .child(self.choice(t, crate::syscal::PROVIDER, "Solo lectura, las cuentas que ya tienes en este equipo", 4, cx))
+            .child(self.choice(t, "ics", "Solo lectura, por dirección web", 5, cx));
         if !self.accounts.is_empty() {
             let mut list = div().flex().flex_col().gap(t.space_2);
             for a in &self.accounts {
@@ -1279,7 +1280,7 @@ impl ConnectDialog {
                                 .flex()
                                 .flex_col()
                                 .gap(t.space_1)
-                                .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(format!("{} · {}", a.display(), provider_name(a.provider()))))
+                                .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(crate::cal_data::account_heading(a.provider(), a.display())))
                                 .child(cals),
                         ),
                 );

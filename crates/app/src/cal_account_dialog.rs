@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use folio_core::calendar::{Account, AccountStatus, FetchErrorKind, Registry, RemoteCalendar, Source};
+use folio_core::calendar::{Account, AccountStatus, FetchError, FetchErrorKind, Registry, RemoteCalendar, Source};
 use folio_core::calendar::model::PALETTE;
 use folio_secrets::Place;
 use folio_store::StoredAccount;
@@ -57,6 +57,7 @@ pub fn provider_name(p: &str) -> &'static str {
         "microsoft" => "Microsoft",
         "google" => "Google",
         "ics" => "Suscripciones ICS",
+        crate::syscal::PROVIDER => crate::wording::system_calendar_name(),
         _ => "Calendario",
     }
 }
@@ -67,6 +68,7 @@ pub fn provider_where(p: &str) -> &'static str {
         "icloud" => "iCloud",
         "microsoft" => "Microsoft",
         "google" => "Google",
+        crate::syscal::PROVIDER => "el calendario del sistema",
         _ => "el servidor",
     }
 }
@@ -79,6 +81,7 @@ pub fn provider_icon(p: &str) -> IconName {
         "microsoft" => IconName::BrandMicrosoft,
         "google" => IconName::BrandGoogle,
         "ics" => IconName::Link,
+        crate::syscal::PROVIDER => IconName::Monitor,
         _ => IconName::Calendar,
     }
 }
@@ -90,6 +93,7 @@ pub fn provider_tint(t: &Tokens, p: &str) -> Hsla {
         "caldav" => t.success,
         "google" => t.danger,
         "ics" => t.warning,
+        crate::syscal::PROVIDER => t.violet,
         _ => t.text_muted,
     }
 }
@@ -205,6 +209,25 @@ pub enum AcctHealth {
     Syncing,
     Reauth,
     Error,
+    /// The system calendar without the system's permission (it comes back from the system's
+    /// settings, not from a new sign-in).
+    NoAccess,
+}
+
+/// The title of a system calendar that cannot be read for lack of permission.
+pub const NO_ACCESS_TITLE: &str = "Sin permiso para leer el calendario";
+
+/// The permission error of a system calendar, as its account shows it: the text under the status
+/// line. `None`: it is not a system calendar or it has the permission.
+pub fn no_access_detail(row: &AccountRow) -> Option<String> {
+    if !crate::syscal::is_system(row.provider()) {
+        return None;
+    }
+    let (kind, msg) = row.sources.iter().filter(|s| s.visible).find_map(|s| s.last_error.as_deref()).map(unpack_error)?;
+    if kind != "auth" {
+        return None;
+    }
+    Some(if msg == crate::syscal::NO_ACCESS { crate::wording::system_calendar_where_to_allow().to_string() } else { format!("{msg}.") })
 }
 
 /// The status line of an account: its state, the line, and the error (for «No se pudo sincronizar»).
@@ -214,6 +237,9 @@ pub fn account_health(row: &AccountRow, syncing: bool, now: i64) -> (AcctHealth,
     }
     if row.stored.status == AccountStatus::Reauth {
         return (AcctHealth::Reauth, "Hay que volver a iniciar sesión".into(), None);
+    }
+    if let Some(d) = no_access_detail(row) {
+        return (AcctHealth::NoAccess, NO_ACCESS_TITLE.into(), Some(d));
     }
     let last_ok = row.sources.iter().filter_map(|s| s.last_ok_ms).max();
     let err = row
@@ -237,12 +263,57 @@ pub fn account_health(row: &AccountRow, syncing: bool, now: i64) -> (AcctHealth,
 /// account, the same user and the same server address. Connecting it twice would show every
 /// event twice.
 pub fn already_connected(existing: &[Account], new: &Account) -> bool {
+    if crate::syscal::is_system(&new.provider) {
+        // There is one system: connecting it twice would show every event twice.
+        return existing.iter().any(|a| crate::syscal::is_system(&a.provider));
+    }
     let key = |a: &Account| {
         let url = a.config.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().trim_end_matches('/').to_lowercase();
         (a.provider.clone(), cal_accounts::account_user(a).trim().to_lowercase(), url)
     };
     let k = key(new);
     existing.iter().any(|a| key(a) == k)
+}
+
+/// Why the system calendar could not be read when connecting it (or checking it again).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SysProblem {
+    /// The permission was refused (or taken away): the system's privacy settings give it back.
+    Denied,
+    /// A policy (MDM, parental controls, a group policy) does not let the user give it.
+    Restricted(String),
+    /// This system has nothing to read (or its calendar service is missing).
+    Unavailable(String),
+}
+
+/// What a failed connection of the system calendar means for the dialog. `None`: an ordinary error.
+pub fn sys_problem(e: &FetchError) -> Option<SysProblem> {
+    match e.kind {
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired if e.message == crate::syscal::NO_ACCESS => Some(SysProblem::Denied),
+        FetchErrorKind::Auth | FetchErrorKind::AuthExpired => Some(SysProblem::Restricted(e.message.clone())),
+        FetchErrorKind::Config => Some(SysProblem::Unavailable(e.message.clone())),
+        _ => None,
+    }
+}
+
+/// Set once the system said it has no privacy page to open: the button is not offered again.
+static NO_PRIVACY_PAGE: AtomicBool = AtomicBool::new(false);
+
+/// Whether «Abrir ajustes de privacidad» is offered.
+pub fn privacy_page_offered() -> bool {
+    !NO_PRIVACY_PAGE.load(Ordering::Relaxed)
+}
+
+/// Open the system's privacy settings for calendars, off the UI thread. The answer is whether the
+/// system has such a page (when not, the button is not offered any more).
+pub fn open_privacy_page(cx: &gpui::App) -> Task<bool> {
+    cx.background_spawn(async move {
+        let ok = crate::syscal::backend().open_settings();
+        if !ok {
+            NO_PRIVACY_PAGE.store(true, Ordering::Relaxed);
+        }
+        ok
+    })
 }
 
 /// Every account of a notebook with its calendars. Blocking.
@@ -389,6 +460,9 @@ pub struct CalAccountDialog {
     ms_stop: Option<Arc<AtomicBool>>,
     ms_url: Option<String>,
     copied: bool,
+    // system calendar
+    sys_problem: Option<SysProblem>,
+    sys_epoch: usize,
     _subs: Vec<Subscription>,
     row_subs: Vec<Subscription>,
 }
@@ -470,6 +544,8 @@ impl CalAccountDialog {
             ms_stop: None,
             ms_url: None,
             copied: false,
+            sys_problem: None,
+            sys_epoch: 0,
             _subs: subs,
             row_subs: Vec::new(),
         }
@@ -478,7 +554,7 @@ impl CalAccountDialog {
     /// «Conectar iCloud» / «Conectar CalDAV».
     pub fn connect(ctx: AccountCtx, provider: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let me = Self::base(ctx, provider, Purpose::Connect, Step::Form, window, cx);
-        if cal_accounts::is_oauth(provider) {
+        if cal_accounts::is_oauth(provider) || crate::syscal::is_system(provider) {
             window.focus(&me.focus, cx);
             return me;
         }
@@ -707,11 +783,91 @@ impl CalAccountDialog {
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.step {
+            Step::Form if self.is_system() => self.sys_go(window, cx),
             Step::Form if cal_accounts::is_oauth(&self.provider) => self.ms_go(window, cx),
             Step::Form => self.check(window, cx),
             Step::Pick => self.save(cx),
             _ => {}
         }
+    }
+
+    fn is_system(&self) -> bool {
+        crate::syscal::is_system(&self.provider)
+    }
+
+    /// «Dar acceso» / «Volver a comprobar»: ask the system for the permission (it may show its own
+    /// prompt; this waits for the answer in the background) and list its calendars.
+    fn sys_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = None;
+        self.token += 1;
+        let token = self.token;
+        self.go(Step::Checking, false, cx);
+        window.focus(&self.focus, cx);
+        let (reg, db) = (self.ctx.registry.clone(), self.ctx.db.clone());
+        cx.spawn(async move |this, cx| {
+            // `Err(None)`: this notebook has it already.
+            let res: Result<(Found, Vec<String>), Option<FetchError>> = cx
+                .background_spawn(async move {
+                    let existing: Vec<Account> = crate::opener::open_reader(&db).ok().and_then(|r| r.cal_accounts().ok()).unwrap_or_default().into_iter().map(|s| s.account).collect();
+                    let draft = Account { id: String::new(), provider: crate::syscal::PROVIDER.into(), display: String::new(), config: serde_json::json!({}) };
+                    if already_connected(&existing, &draft) {
+                        return Err(None);
+                    }
+                    let found = cal_accounts::sign_in_system(&reg).map_err(Some)?;
+                    Ok((found, used_colors(&db)))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.token != token {
+                    return;
+                }
+                match res {
+                    Ok((found, _)) if found.calendars.is_empty() => {
+                        this.sys_problem = None;
+                        this.error = Some("El sistema no tiene ningún calendario todavía. Añade allí una cuenta y vuelve a intentarlo.".into());
+                        this.error_epoch += 1;
+                        this.go(Step::Form, true, cx);
+                    }
+                    Ok((found, used)) => {
+                        this.sys_problem = None;
+                        this.signed_in(found, used, cx);
+                    }
+                    Err(None) => {
+                        this.sys_problem = None;
+                        this.error = Some("El calendario del sistema ya está conectado en esta libreta. Para cambiar sus calendarios, usa «Configurar».".into());
+                        this.error_epoch += 1;
+                        this.go(Step::Form, true, cx);
+                    }
+                    Err(Some(e)) => {
+                        match sys_problem(&e) {
+                            Some(p) => {
+                                this.sys_problem = Some(p);
+                                this.sys_epoch += 1;
+                            }
+                            None => {
+                                this.sys_problem = None;
+                                this.error = Some(e.message);
+                                this.error_epoch += 1;
+                            }
+                        }
+                        this.go(Step::Form, true, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// «Abrir ajustes de privacidad»: when the system has no such page, the button goes away and
+    /// the text already says where to look.
+    fn open_privacy(&mut self, cx: &mut Context<Self>) {
+        let task = open_privacy_page(cx);
+        cx.spawn(async move |this, cx| {
+            let _ = task.await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
 
     fn field(&self, f: FormField) -> &Entity<TextField> {
@@ -1087,6 +1243,7 @@ pub fn status_el(t: &Tokens, health: AcctHealth, text: String, id: SharedString)
     let (icon, color) = match health {
         AcctHealth::Syncing => (Icon::new(IconName::RefreshCw).size(t.icon_xs).color(t.info).spin(true), t.text_muted),
         AcctHealth::Reauth => (Icon::new(IconName::TriangleAlert).size(t.icon_xs).color(t.warning), t.warning),
+        AcctHealth::NoAccess => (Icon::new(IconName::Lock).size(t.icon_xs).color(t.warning), t.warning),
         AcctHealth::Error => (Icon::new(IconName::CircleAlert).size(t.icon_xs).color(t.danger), t.danger_text),
         AcctHealth::Ok => (Icon::new(IconName::CircleCheck).size(t.icon_xs).color(t.accent_text), t.text_muted),
         AcctHealth::Never => (Icon::new(IconName::Clock).size(t.icon_xs).color(t.text_faint), t.text_muted),
@@ -1109,7 +1266,9 @@ impl CalAccountDialog {
 
     fn subtitle(&self) -> String {
         match (&self.purpose, self.step) {
+            (Purpose::Configure, _) if self.is_system() => "Solo lectura · en este equipo".into(),
             (Purpose::Configure, _) => provider_name(&self.provider).into(),
+            (_, Step::Pick | Step::Saving) if self.is_system() => format!("{} · solo lectura", provider_name(&self.provider)),
             (Purpose::Reauth(_), _) if self.provider == "icloud" => "Apple ha cerrado la sesión de esta cuenta".into(),
             (Purpose::Reauth(s), _) if self.provider == "microsoft" => s.account.display.clone(),
             (Purpose::Reauth(_), _) => "El servidor ha rechazado la sesión".into(),
@@ -1119,6 +1278,7 @@ impl CalAccountDialog {
             }
             _ if self.provider == "icloud" => "Calendario de Apple".into(),
             _ if self.provider == "microsoft" => "Outlook.com, Microsoft 365 y Exchange Online".into(),
+            _ if self.is_system() => "Solo lectura".into(),
             _ => "Nextcloud, Fastmail, Radicale y servidores propios".into(),
         }
     }
@@ -1168,6 +1328,67 @@ impl CalAccountDialog {
         col.child(ul).child(div().pt(t.space_1).flex().justify_center().child(go)).children(self.error_note(t)).into_any_element()
     }
 
+    /// The system calendar, first step: what Folio will read and that the system asks; or, after a
+    /// refusal, why it cannot read and what to do.
+    fn render_sys_start(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(p) = &self.sys_problem {
+            let (icon, tint, title, text): (IconName, Hsla, &str, String) = match p {
+                SysProblem::Denied => (IconName::Lock, t.warning, NO_ACCESS_TITLE, format!("El sistema no deja a Folio leer tus calendarios. {}", crate::wording::system_calendar_where_to_allow())),
+                SysProblem::Restricted(m) => (IconName::ShieldCheck, t.warning, "No se puede dar acceso en este equipo", format!("{m}. Pregunta a quien administra este equipo.")),
+                SysProblem::Unavailable(m) => (IconName::CircleAlert, t.text_muted, "No se puede leer el calendario del sistema", format!("{m}.")),
+            };
+            let ring = div().size(px(52.)).rounded(t.radius_full).bg(tint.opacity(0.14)).flex().items_center().justify_center().child(Icon::new(icon).size(px(24.)).color(tint));
+            let col = div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(t.space_2)
+                .py(t.space_3)
+                .child(ring)
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(title))
+                .child(div().text_size(t.text_sm).text_color(t.text_muted).max_w(px(400.)).text_center().child(text))
+                .children((*p == SysProblem::Denied && privacy_page_offered()).then(|| {
+                    div().pt(t.space_2).child(
+                        Button::new("acct-sys-privacy", "Abrir ajustes de privacidad").outline().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx))),
+                    )
+                }));
+            // Replays at every new answer («Volver a comprobar» that is still refused shakes it in again).
+            return div()
+                .flex()
+                .flex_col()
+                .gap(t.space_3)
+                .child(slide_in(col, replay_id("acct-sys-problem", self.sys_epoch), t, Edge::Top, px(6.), t.motion_slow))
+                .children(self.error_note(t))
+                .into_any_element();
+        }
+        let mut col = div().flex().flex_col().gap(t.space_3).child(div().text_size(t.text_sm).text_color(t.text_secondary).child(
+            "Folio leerá los calendarios que ya tienes en este equipo, con todas sus cuentas (también las del trabajo). Tú eliges cuáles ver.",
+        ));
+        let points = [
+            (IconName::Eye, "Solo lectura: Folio no crea, cambia ni borra nada en ellos."),
+            (IconName::Lock, "Nada sale de este equipo: se leen aquí, sin pasar por ningún servidor."),
+            (IconName::RefreshCw, "Se ponen al día solos cada pocos minutos mientras Folio está abierto."),
+        ];
+        let mut ul = div().flex().flex_col().gap(t.space_1_5);
+        for (i, (icon, text)) in points.into_iter().enumerate() {
+            let li = div()
+                .flex()
+                .items_start()
+                .gap(t.space_2)
+                .text_size(t.text_sm)
+                .text_color(t.text_secondary)
+                .child(Icon::new(icon).size(t.icon_sm).color(t.accent_text))
+                .child(div().min_w_0().child(text));
+            ul = ul.child(stagger(li, replay_id(format!("acct-sys-pt-{i}"), self.step_epoch), t, i, Duration::from_millis(60), t.motion_base));
+        }
+        col = col.child(ul);
+        let prompt = crate::wording::system_calendar_prompt();
+        if !prompt.is_empty() {
+            col = col.child(fade_in(Callout::new().tone(CalloutTone::Info).icon(IconName::Info).text(prompt), replay_id("acct-sys-prompt", self.step_epoch), t));
+        }
+        col.children(self.error_note(t)).into_any_element()
+    }
+
     /// Microsoft: «Tu organización tiene que aprobar Folio».
     fn render_admin(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let ring = div()
@@ -1210,6 +1431,9 @@ impl CalAccountDialog {
     fn render_form(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         if cal_accounts::is_oauth(&self.provider) {
             return self.render_ms_start(t, cx);
+        }
+        if self.is_system() {
+            return self.render_sys_start(t, cx);
         }
         let reauth = matches!(self.purpose, Purpose::Reauth(_));
         let mut col = div().flex().flex_col().gap(t.space_3);
@@ -1319,6 +1543,13 @@ impl CalAccountDialog {
                 "Continúa en el navegador".into(),
                 "Hemos abierto la página de Microsoft. Vuelve aquí cuando termines.".into(),
             ),
+            _ if self.is_system() && !crate::wording::system_calendar_prompt().is_empty() => (
+                IconName::RefreshCw,
+                t.info,
+                "Esperando el permiso del sistema…".into(),
+                "Si el sistema te pregunta, responde en su ventana. Folio solo leerá tus calendarios.".into(),
+            ),
+            _ if self.is_system() => (IconName::RefreshCw, t.info, "Buscando calendarios…".into(), "Folio los lee en este equipo, sin pasar por ningún servidor.".into()),
             _ if self.provider == "icloud" => (
                 IconName::RefreshCw,
                 t.info,
@@ -1346,7 +1577,7 @@ impl CalAccountDialog {
             .child(ring)
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(title))
             .child(div().text_size(t.text_sm).text_color(t.text_muted).max_w(px(380.)).text_center().child(text));
-        if self.step == Step::Checking && self.provider != "icloud" {
+        if self.step == Step::Checking && self.provider != "icloud" && !self.is_system() {
             col = col.child(div().pt(t.space_2).child(self.render_steps(t, None)));
         }
         col.into_any_element()
@@ -1479,13 +1710,15 @@ impl CalAccountDialog {
                     .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Donde se guardan los eventos que crees en Folio.")),
             )
             .child(select);
+        let any_writable = self.rows.iter().any(|r| r.remote.writable);
         div()
             .flex()
             .flex_col()
             .gap(t.space_3)
             .child(div().text_size(t.text_sm).child(format!("Hemos encontrado {}. Elige cuáles ver en Folio; podrás cambiarlo cuando quieras.", calendars_text(n))))
             .child(list)
-            .child(default)
+            // Read-only calendars only (the system's): new events cannot go to any of them.
+            .when(any_writable, |d| d.child(default))
             .children(self.error_note(t))
             .into_any_element()
     }
@@ -1520,7 +1753,25 @@ impl CalAccountDialog {
                     .child(status_el(t, health, text, "acct-cfg-status".into()))
                     .children(detail.map(|d| div().text_size(t.text_xs).text_color(t.text_muted).child(d))),
             )
-            .child(if health == AcctHealth::Reauth {
+            .child(if health == AcctHealth::NoAccess {
+                // The permission comes back from the system's settings; then check again here.
+                let again = Button::new("acct-cfg-recheck", "Volver a comprobar").sm().icon(IconName::RefreshCw).disabled(self.syncing).on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(id) = this.account.as_ref().map(|a| a.id().to_string()) {
+                        this.syncing = true;
+                        cx.emit(AccountDialogEvent::SyncNow(id));
+                        cx.notify();
+                    }
+                }));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    .children(privacy_page_offered().then(|| {
+                        Button::new("acct-cfg-privacy", "Abrir ajustes de privacidad").outline().sm().icon(IconName::ExternalLink).on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx)))
+                    }))
+                    .child(again)
+                    .into_any_element()
+            } else if health == AcctHealth::Reauth {
                 // The account needs a new password: offer it right here, in place of syncing.
                 Button::new("acct-cfg-signin", "Volver a iniciar sesión")
                     .sm()
@@ -1576,6 +1827,7 @@ impl CalAccountDialog {
                         .child(vis)
                         .child(sw)
                         .child(div().flex_1().min_w_0().when(!s.visible, |d| d.opacity(0.55)).children(name))
+                        .children((!cal_accounts::writable(s)).then(|| Chip::new("Solo lectura").icon(IconName::Lock)))
                         .child(div().flex_none().text_size(t.text_xs).text_color(t.text_faint).child(crate::cal_connect::events_text(count))),
                 );
             if self.cfg_palette.as_deref() == Some(s.id.as_str()) {
@@ -1623,15 +1875,17 @@ impl CalAccountDialog {
                 )
                 .child(control)
         };
+        let any_writable = row.sources.iter().any(cal_accounts::writable);
+        let every_desc = if self.is_system() { "Con Folio abierto. Se lee en este equipo, sin conexión." } else { "Con Folio abierto. Los cambios que hagas tú se envían al momento." };
         let settings = div()
             .flex()
             .flex_col()
             .rounded(t.radius_md)
             .border_1()
             .border_color(t.border)
-            .child(setting("Calendario para eventos nuevos", "Donde se guardan los eventos que crees en Folio.", select))
-            .child(div().h(px(1.)).bg(t.border_subtle))
-            .child(setting("Sincronizar cada", "Con Folio abierto. Los cambios que hagas tú se envían al momento.", seg.into_any_element()))
+            // Read-only calendars only (the system's): new events cannot go to any of them.
+            .when(any_writable, |d| d.child(setting("Calendario para eventos nuevos", "Donde se guardan los eventos que crees en Folio.", select)).child(div().h(px(1.)).bg(t.border_subtle)))
+            .child(setting("Sincronizar cada", every_desc, seg.into_any_element()))
             .when(self.provider == "microsoft", |d| {
                 let on = teams_on(&row.stored.account);
                 let me = cx.entity();
@@ -1644,8 +1898,14 @@ impl CalAccountDialog {
             });
 
         let place = cal_accounts::account_place(&row.stored.account);
-        let (ptitle, ptext) = acct_secrets::place_text(place);
+        let (ptitle, ptext) = if self.is_system() {
+            ("Sin contraseña".to_string(), "Folio lee el calendario con el permiso del sistema y no guarda ninguna clave. Nada sale de este equipo.".to_string())
+        } else {
+            let (a, b) = acct_secrets::place_text(place);
+            (a.to_string(), b.to_string())
+        };
         let (tone, picon) = match place {
+            _ if self.is_system() => (CalloutTone::Accent, IconName::ShieldCheck),
             Place::Keyring => (CalloutTone::Accent, IconName::KeyRound),
             Place::Notebook => (CalloutTone::Accent, IconName::Lock),
             Place::Session => (CalloutTone::Warning, IconName::TriangleAlert),
@@ -1692,7 +1952,7 @@ impl CalAccountDialog {
             .child(hint(t, format!("El nombre y el color solo cambian en Folio; en {where_} no se toca nada.")))
             .child(section("AJUSTES DE LA CUENTA".into(), None))
             .child(settings)
-            .child(section("DÓNDE SE GUARDA EL ACCESO".into(), None))
+            .child(section(if self.is_system() { "ACCESO".into() } else { "DÓNDE SE GUARDA EL ACCESO".into() }, None))
             .child(store)
             .child(section("ZONA DE PELIGRO".into(), None))
             .child(danger)
@@ -1776,7 +2036,21 @@ impl Render for CalAccountDialog {
             }))
             .child(body);
         let oauth = cal_accounts::is_oauth(&self.provider);
+        let system = self.is_system();
         dlg = match self.step {
+            Step::Form if system => match &self.sys_problem {
+                None => dlg
+                    .action(div().flex_1())
+                    .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .action(Button::new("acct-sys-go", crate::wording::system_calendar_go()).primary().on_click(cx.listener(|this, _, window, cx| this.sys_go(window, cx)))),
+                Some(SysProblem::Unavailable(_)) => dlg.action(div().flex_1()).action(Button::new("acct-cancel", "Cerrar").primary().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
+                Some(p) => {
+                    let _ = p;
+                    dlg.action(div().flex_1())
+                    .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx))))
+                    .action(Button::new("acct-sys-again", "Volver a comprobar").primary().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, window, cx| this.sys_go(window, cx))))
+                }
+            },
             Step::Form if oauth => dlg
                 .action(div().flex_1())
                 .action(Button::new("acct-cancel", "Cancelar").outline().on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
@@ -1837,6 +2111,11 @@ impl Render for CalAccountDialog {
                         None => 0,
                     };
                     fields[next].update(cx, |f, cx| f.focus(window, cx));
+                    cx.stop_propagation();
+                }
+                // «Dar acceso» / «Volver a comprobar» (not «Cerrar»: nothing to retry there).
+                "enter" if this.step == Step::Form && this.is_system() && !matches!(this.sys_problem, Some(SysProblem::Unavailable(_))) => {
+                    this.sys_go(window, cx);
                     cx.stop_propagation();
                 }
                 "enter" if this.step == Step::Pick => {
@@ -1944,5 +2223,66 @@ mod tests {
         // A hidden calendar that fails does not mark the account.
         s.visible = false;
         assert_eq!(account_health(&row(AccountStatus::Ok, vec![s]), false, now).0, AcctHealth::Ok);
+    }
+
+    fn system_row(sources: Vec<Source>) -> AccountRow {
+        let account = Account { id: "s".into(), provider: crate::syscal::PROVIDER.into(), display: crate::wording::system_calendar_name().into(), config: serde_json::json!({}) };
+        AccountRow { stored: StoredAccount { account, status: AccountStatus::Ok, last_error: None, sort: 0 }, sources, counts: HashMap::new() }
+    }
+
+    #[test]
+    fn integ_a_system_calendar_without_permission_says_so_and_never_asks_to_sign_in() {
+        let now = 10_000_000;
+        let mut s = crate::cal_data::new_source(crate::syscal::PROVIDER, "Trabajo", serde_json::json!({"writable": false}), "info", 5, 0);
+        s.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Auth, crate::syscal::NO_ACCESS));
+        s.last_attempt_ms = Some(now - 60_000);
+        let (h, text, detail) = account_health(&system_row(vec![s.clone()]), false, now);
+        assert_eq!(h, AcctHealth::NoAccess);
+        assert_eq!(text, NO_ACCESS_TITLE);
+        assert_eq!(detail.as_deref(), Some(crate::wording::system_calendar_where_to_allow()));
+        // A policy: its own words.
+        s.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Auth, "Una directiva de este equipo no deja dar acceso al calendario"));
+        assert_eq!(account_health(&system_row(vec![s.clone()]), false, now).2.as_deref(), Some("Una directiva de este equipo no deja dar acceso al calendario."));
+        // Any other error of the system calendar is an ordinary «No se pudo sincronizar».
+        s.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Config, "No hay calendario del sistema en este equipo"));
+        assert_eq!(account_health(&system_row(vec![s.clone()]), false, now).0, AcctHealth::Error);
+        // A permission error of another kind of account is not this.
+        let mut c = s.clone();
+        c.last_error = Some(crate::cal_model::pack_error(FetchErrorKind::Auth, crate::syscal::NO_ACCESS));
+        assert_eq!(account_health(&row(AccountStatus::Ok, vec![c]), false, now).0, AcctHealth::Error);
+        // Back to normal after a good sync.
+        s.last_error = None;
+        s.last_ok_ms = Some(now);
+        assert_eq!(account_health(&system_row(vec![s]), false, now).0, AcctHealth::Ok);
+    }
+
+    #[test]
+    fn integ_the_system_calendar_is_connected_once_and_named_by_the_system() {
+        let sys = |id: &str| Account { id: id.into(), provider: crate::syscal::PROVIDER.into(), display: String::new(), config: serde_json::json!({}) };
+        let caldav = Account { id: "c".into(), provider: "caldav".into(), display: "ana".into(), config: serde_json::json!({"user": "ana"}) };
+        assert!(!already_connected(std::slice::from_ref(&caldav), &sys("new")));
+        assert!(already_connected(&[caldav, sys("old")], &sys("new")));
+        assert_eq!(provider_name(crate::syscal::PROVIDER), crate::wording::system_calendar_name());
+        assert_eq!(provider_where(crate::syscal::PROVIDER), "el calendario del sistema");
+        assert_eq!(crate::cal_data::account_heading(crate::syscal::PROVIDER, "Calendario de macOS"), "Calendario de macOS");
+        assert_eq!(crate::cal_data::account_heading("icloud", "ana@icloud.com"), "ana@icloud.com · iCloud");
+    }
+
+    #[test]
+    fn integ_system_errors_map_to_what_the_dialog_offers() {
+        use folio_core::calendar::FetchError as E;
+        assert_eq!(sys_problem(&E::new(FetchErrorKind::Auth, crate::syscal::NO_ACCESS)), Some(SysProblem::Denied));
+        assert_eq!(sys_problem(&E::new(FetchErrorKind::Auth, "directiva")), Some(SysProblem::Restricted("directiva".into())));
+        assert_eq!(sys_problem(&E::new(FetchErrorKind::Config, "nada")), Some(SysProblem::Unavailable("nada".into())));
+        assert_eq!(sys_problem(&E::new(FetchErrorKind::Other, "x")), None);
+        for (access, want) in [("denied", Some(SysProblem::Denied)), ("restricted", Some(SysProblem::Restricted(String::new()))), ("unavailable", Some(SysProblem::Unavailable(String::new())))] {
+            let reg = Registry::new().with(Arc::new(crate::syscal::SystemProvider::new(Arc::new(crate::syscal::Fake::new(crate::syscal::FakeFile { access: access.into(), calendars: vec![] })))));
+            let got = cal_accounts::sign_in_system(&reg).err().and_then(|e| sys_problem(&e));
+            let same = match (&got, &want) {
+                (Some(SysProblem::Restricted(_)), Some(SysProblem::Restricted(_))) | (Some(SysProblem::Unavailable(_)), Some(SysProblem::Unavailable(_))) => true,
+                (a, b) => a == b,
+            };
+            assert!(same, "{access}: {got:?}");
+        }
     }
 }

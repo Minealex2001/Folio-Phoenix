@@ -31,7 +31,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   # Unit tests of the system pieces whose logic needs no desktop (entry files, socket, paths, URLs, time).
-  APP_UNIT_TESTS: "autostart:: instance:: shell:: paths:: tray:: clock:: wording:: file_assoc:: diag:: crash:: prefs:: quick_unlock::"
+  APP_UNIT_TESTS: "autostart:: instance:: shell:: paths:: tray:: clock:: wording:: file_assoc:: diag:: crash:: prefs:: quick_unlock:: syscal::"
 
 jobs:
   windows:
@@ -50,6 +50,13 @@ jobs:
         run: cargo test --workspace --no-run
       - name: Tests (whole workspace)
         run: cargo test --workspace --no-fail-fast -- --test-threads=4
+      # Calendario del sistema: whether Windows opens its appointment store to an unpackaged exe. Prints
+      # only how the request went (granted / HRESULT / timed out) and counts, never names or titles. The
+      # probe has its own timeouts; the step's limit and continue-on-error keep it from ever failing the job.
+      - name: System calendar probe
+        continue-on-error: true
+        timeout-minutes: 10
+        run: cargo test -p folio-app --bin folio -- --ignored --nocapture real_system_calendar_probe
 
   macos:
     runs-on: macos-latest
@@ -74,6 +81,11 @@ jobs:
         run: |
           cargo test -p folio-core -p folio-store -p folio-update -p folio-sign -p folio-secrets
           cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS
+      # Calendario del sistema: the real EventKit answering (its unit tests run above, in APP_UNIT_TESTS).
+      # The probe never prompts and never fails for a missing permission; it prints only the status (and,
+      # if already granted, how many calendars: no names, no events).
+      - name: System calendar (EventKit)
+        run: cargo test -p folio-app --bin folio -- --ignored --nocapture real_system_calendar_probe
       # Desbloqueo rápido: the real keychain (a throwaway default keychain), everything but Touch ID.
       - name: Quick unlock (keychain)
         run: |
@@ -166,7 +178,7 @@ jobs:
             libasound2-dev libpipewire-0.3-dev libfontconfig-dev libfreetype-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev \
             libvulkan-dev libdbus-1-dev xvfb mesa-vulkan-drivers x11-utils desktop-file-utils shared-mime-info \
-            dbus gnome-keyring xdotool imagemagick
+            dbus gnome-keyring xdotool imagemagick evolution-data-server
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build (app and every test target)
@@ -192,6 +204,11 @@ jobs:
           sleep 2
           FOLIO_BIN=target/debug/folio DISPLAY=:98 SHOTS="$RUNNER_TEMP/quick-unlock" \
             dbus-run-session -- tools/ci/quick_unlock_keyring.sh
+      # «Calendario del sistema» with a real Evolution Data Server (3.x from Ubuntu) on a private session bus,
+      # a throwaway HOME and invented events: calendars() lists the local calendar and events() returns a
+      # timed, an all-day and a repeating event (with a time zone, an exception and a moved occurrence).
+      - name: System calendar (Evolution Data Server, end to end)
+        run: tools/ci/eds_round_trip.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
