@@ -294,6 +294,7 @@ impl Fake {
     pub fn from_file(path: &std::path::Path) -> Self {
         Self { path: Some(path.to_path_buf()), fixed: None }
     }
+    #[cfg(test)]
     pub fn new(file: FakeFile) -> Self {
         Self { path: None, fixed: Some(file) }
     }
