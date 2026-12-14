@@ -75,7 +75,9 @@ fn glyph_element() -> Result<&'static str, Error> {
 }
 
 /// An Icon Composer document (the `.icon` folder Xcode 26 opens and `actool` compiles), as
-/// `(relative path, contents)`: `icon.json` and the glyph as one SVG layer in `Assets/`. The plate is
+/// `(relative path, contents)`: `icon.json` and the glyph as one PNG layer (1024 px, transparent around
+/// it) in `Assets/`. Not an SVG layer: actool cut an SVG layer to its paths' geometry, leaving out the
+/// half of the stroke (and the round caps) that lies outside it. The plate is
 /// not a layer: on macOS 26+ the system draws the icon's shape and fills it with `fill`, so the glyph is
 /// scaled to keep its size against the shape (in `folio.svg` the plate is 896 px of the 1024 canvas).
 /// No Liquid Glass and no shadow, so it looks like the icon of the other systems. The keys are the
@@ -95,7 +97,7 @@ pub fn icon_composer() -> Result<Vec<(&'static str, Vec<u8>)>, Error> {
       "layers" : [
         {{
           "glass" : false,
-          "image-name" : "glyph.svg",
+          "image-name" : "glyph.png",
           "name" : "glyph"
         }}
       ],
@@ -123,7 +125,10 @@ pub fn icon_composer() -> Result<Vec<(&'static str, Vec<u8>)>, Error> {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\">\n  <g transform=\"translate({shift:.3} {shift:.3}) scale({k:.6})\">\n    {}\n  </g>\n</svg>\n",
         glyph_element()?
     );
-    Ok(vec![("icon.json", json.into_bytes()), ("Assets/glyph.svg", glyph.into_bytes())])
+    let tree = resvg::usvg::Tree::from_str(&glyph, &resvg::usvg::Options::default())?;
+    let mut pixmap = tiny_skia::Pixmap::new(1024, 1024).ok_or("empty icon size")?;
+    resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+    Ok(vec![("icon.json", json.into_bytes()), ("Assets/glyph.png", pixmap.encode_png()?)])
 }
 
 /// A `.ico` holding the given PNG images (each `(size, png bytes)`, size at most 256).
@@ -226,7 +231,7 @@ mod tests {
         assert!(d.join("hicolor/512x512/apps/folio.png").is_file());
         assert!(d.join("folio.iconset/icon_512x512@2x.png").is_file());
         assert!(d.join("AppIcon.icon/icon.json").is_file());
-        assert!(d.join("AppIcon.icon/Assets/glyph.svg").is_file());
+        assert!(d.join("AppIcon.icon/Assets/glyph.png").is_file());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -246,17 +251,25 @@ mod tests {
         let json = std::str::from_utf8(&doc[0].1).unwrap();
         // #1b1c19, the plate of folio.svg
         assert!(json.contains("\"solid\" : \"srgb:0.10588,0.10980,0.09804,1.00000\""), "{json}");
-        assert!(json.contains("\"image-name\" : \"glyph.svg\""));
-        assert_eq!(doc[1].0, "Assets/glyph.svg");
-        // the layer is a valid SVG with the glyph and no plate
-        let svg = std::str::from_utf8(&doc[1].1).unwrap();
-        assert!(svg.contains("id=\"glyph\"") && !svg.contains("<rect"));
-        let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).unwrap();
-        assert_eq!(tree.size().width(), 1024.0);
-        // the glyph is centred: its bounding box centre is near the centre of the canvas
-        let b = tree.root().abs_bounding_box();
-        let (cx, cy) = (b.x() + b.width() / 2.0, b.y() + b.height() / 2.0);
+        assert!(json.contains("\"image-name\" : \"glyph.png\""));
+        assert_eq!(doc[1].0, "Assets/glyph.png");
+        // the layer: 1024 px, no plate (transparent corners and centre background), the whole glyph
+        // with its round caps inside the canvas, centred
+        let pm = tiny_skia::Pixmap::decode_png(&doc[1].1).unwrap();
+        assert_eq!((pm.width(), pm.height()), (1024, 1024));
+        assert_eq!(pm.pixel(0, 0).unwrap().alpha(), 0);
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for y in 0..1024 {
+            for x in 0..1024 {
+                if pm.pixel(x, y).unwrap().alpha() > 0 {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+        }
+        assert!(x0 > 40 && y0 > 40 && x1 < 984 && y1 < 984, "{x0} {y0} {x1} {y1}");
+        let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
         assert!((cx - 512.0).abs() < 20.0 && (cy - 512.0).abs() < 20.0, "{cx} {cy}");
-        assert!(b.width() > 450.0 && b.width() < 800.0, "{}", b.width());
+        let w = (x1 - x0) as f32;
+        assert!(w > 500.0 && w < 800.0, "{w}");
     }
 }
