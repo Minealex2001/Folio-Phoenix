@@ -206,7 +206,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §11 a §14 Selección, arrastre, duplicado y apariencia | 15 | 14 | 1 | 0 | 0 | 0 |
 | §15 y §16 Historial y deshacer | 11 | 9 | 2 | 0 | 0 | 0 |
 | §17 a §19 Medios y pegado | 15 | 6 | 5 | 4 | 0 | 0 |
-| §20 y §50 Reuniones | 21 | 14 | 2 | 5 | 0 | 0 |
+| §20 y §50 Reuniones | 24 | 17 | 2 | 5 | 0 | 0 |
 | §21 Colaboración en tiempo real | 7 | 0 | 0 | 7 | 0 | 0 |
 | §22 Sincronización P2P entre dispositivos | 12 | 0 | 0 | 11 | 1 | 0 |
 | §23, §24 y §49 Quill | 49 | 0 | 0 | 49 | 0 | 0 |
@@ -225,7 +225,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §46 y §47 Personalización avanzada | 23 | 1 | 0 | 2 | 20 | 0 |
 | §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 3 | 0 | 4 | 3 | 13 |
 | Funciones que FEATURES.md menciona de paso | 14 | 5 | 1 | 8 | 0 | 0 |
-| **Total** | **598** | **241** | **47** | **246** | **42** | **22** |
+| **Total** | **601** | **244** | **47** | **246** | **42** | **22** |
 
 ### §1 Plataformas
 
@@ -487,7 +487,10 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 20, 50 | Historial global de reuniones, con búsqueda y filtros | Hecho | | |
 | 20, 50 | Preparación previa: resumen y agenda antes de la reunión | A medias | Nota preparada desde el calendario; el resumen escrito por IA depende de Quill | Beta |
 | 20, 50 | Sugerir empezar la nota al detectar una reunión | Hecho | Por calendario y por «Llamada detectada» | |
-| 20, 50 | Marcadores en la línea de tiempo del audio | Hecho | | |
+| 20, 50 | Marcadores en la línea de tiempo del audio | Hecho | El tipo se elige al marcar desde la página, la barra y la ventana flotante; después de la reunión se añaden, se cambian, se anotan y se quitan | |
+| 20 | Silenciar el micrófono o el audio del sistema mientras se graba | Hecho | El reloj sigue y el tramo silenciado se graba como silencio. Protocolo del motor 4: un motor antiguo avisa y sigue grabando. Probado con fuentes de fichero, no con dispositivos reales | |
+| 20 | Cambiar el nombre de una reunión terminada | Hecho | Desde la cabecera o la lista; si la página se llamaba igual, cambia con ella, y al renombrar la página la reunión la sigue | |
+| 20 | Borrar una reunión o solo su audio, con confirmación | Hecho | Si es su propia página va a la papelera; si la página tiene más contenido se guarda antes una versión en el historial. Borrar solo el audio, sin probar en la app (el motor simulado no guarda audio) | |
 | 20, 50 | Métricas: tiempo de palabra por hablante y duración | Falta | | Beta |
 
 ### §21 Colaboración en tiempo real

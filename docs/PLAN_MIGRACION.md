@@ -341,6 +341,27 @@ Reglas comunes:
 
 **Riesgos.** La calidad de transcripción depende también del tamaño del modelo y del hardware, no solo del idioma; captura de audio del sistema por plataforma (Windows primero); compilar las dependencias nativas (cmake).
 
+**Repaso del 2026-12-14 (bloque 1, pedido por el dueño: «está bastante simple»).**
+- Silenciar el micrófono y el audio del sistema por separado mientras se graba, desde la tira de la página, la
+  barra de la tira de pestañas y la ventana flotante (también plegada). El reloj sigue y lo silenciado se graba
+  como silencio, así que la línea de tiempo no se descoloca. En el motor: `Command::Mute`, protocolo 4
+  (`crates/meeting/src/{proto,session,worker}.rs`); un motor con protocolo anterior avisa de que no puede y
+  sigue grabando. «Silenciar altavoces» se interpretó como dejar de grabar el audio del sistema: Folio no
+  toca el volumen del equipo.
+- «En pausa» visible en la tira, la barra, la cabecera de la transcripción, la lista y la ventana flotante.
+- Al marcar, un aviso con el tipo para cambiarlo durante unos segundos (aviso con fila extra:
+  `Toast::below`, `toasts::toast_with`); en la ventana flotante, un selector en su sitio.
+- Reunión terminada: cambiar el nombre (cabecera y menú «⋯» de la lista; se sincroniza con el título de la
+  página en los dos sentidos cuando se llamaban igual), añadir marcadores en la posición del reproductor o
+  de la línea elegida, cambiarles el tipo, escribirles una nota y quitarlos.
+- Borrar la reunión o solo su audio, con confirmación: si la reunión es toda la página, la página va a la
+  papelera; si la página tiene más contenido, se guarda antes una versión en su historial y solo se quita
+  el bloque.
+- Sin probar: silenciar con dispositivos reales y el motor real (solo con fuentes de fichero en las
+  pruebas del motor), borrar solo el audio en la app, macOS y Linux (solo compila), el atajo Ctrl+Shift+B.
+  El diario del motor guarda el tipo original del marcador: tras recuperar una grabación interrumpida, un
+  marcador cambiado de tipo vuelve a «Importante».
+
 ### Fase 6. Paridad tipo Notion/Obsidian/AppFlowy
 
 **Objetivo.** Igualar funciones de "app de notas completa" que no son el núcleo del editor.

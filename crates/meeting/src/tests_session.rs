@@ -207,6 +207,46 @@ fn pause_drops_audio_from_the_recording_and_bookmarks_are_journalled() {
 }
 
 #[test]
+fn a_muted_track_records_silence_and_keeps_its_timeline() {
+    let d = tempfile::tempdir().unwrap();
+    let model = fake_model(d.path());
+    // 8 s at 4x = 2 s of wall time. The first tone (3.0-4.5 s, wall 0.75-1.1 s) falls while the
+    // microphone is muted; the second (6.5-7.5 s, wall 1.6-1.9 s) after it comes back.
+    let mic = file(d.path(), "mic.wav", 8_000, &[(3_000, 1_500), (6_500, 1_000)]);
+    let sess = d.path().join("s");
+    let mut h = Harness::new();
+    h.send(&start(&sess, Some(mic), None, 4.0, &model));
+    h.until(5, |e| matches!(e, Event::Started { .. }));
+    h.send(&Command::Mute { lane: Lane::Mic, on: true });
+    // pausing while muted does not unmute
+    std::thread::sleep(Duration::from_millis(200));
+    h.send(&Command::Pause);
+    h.send(&Command::Resume);
+    std::thread::sleep(Duration::from_millis(1_150));
+    h.send(&Command::Mute { lane: Lane::Mic, on: false });
+    let fin = h.until(20, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. }));
+    let Event::Finished { lines, audio, duration_ms, .. } = fin else { panic!("{fin:?}") };
+    assert!((7_600..=8_000).contains(&duration_ms), "the clock went on while muted: {duration_ms}");
+    let mic_lines: Vec<&Line> = lines.iter().filter(|l| l.lane == Lane::Mic).collect();
+    assert_eq!(mic_lines.len(), 1, "only the tone after unmuting is heard: {lines:?}");
+    assert!(mic_lines[0].start_ms >= 5_800, "{lines:?}");
+    // the kept audio is silent where the track was muted, and has the second tone
+    let a = crate::wav::read(&audio.unwrap()).unwrap();
+    let s = &a.samples;
+    assert!(s[3_100 * 16..4_400 * 16].iter().all(|x| *x == 0.0), "muted span kept nothing");
+    assert!(s[(6_600 * 16).min(s.len())..(7_400 * 16).min(s.len())].iter().any(|x| *x != 0.0), "the unmuted tone is kept");
+    h.close();
+}
+
+#[test]
+fn mute_goes_over_the_wire() {
+    let c = Command::Mute { lane: Lane::System, on: true };
+    let j = serde_json::to_string(&c).unwrap();
+    assert_eq!(j, r#"{"cmd":"mute","lane":"system","on":true}"#);
+    assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), c);
+}
+
+#[test]
 fn stop_mid_way_and_a_missing_model_and_a_second_start_are_handled() {
     let d = tempfile::tempdir().unwrap();
     let model = fake_model(d.path());

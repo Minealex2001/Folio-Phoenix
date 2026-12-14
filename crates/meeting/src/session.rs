@@ -32,6 +32,8 @@ pub enum Ctl {
     Pause,
     Resume,
     Bookmark(String),
+    /// Silence one track (`true`) or bring it back.
+    Mute(Lane, bool),
     Meta(Value),
     Stop,
 }
@@ -377,6 +379,8 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
     let mut seg_t0 = origin;
     let mut seg_n = segs.iter().map(|s| s.0).max().unwrap_or(0);
     let mut paused = false;
+    // muted tracks: [mic, system]
+    let mut muted = [false; 2];
     let mut stop = false;
     let mut last_level = Instant::now();
     let (mut lvl_m, mut lvl_s): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
@@ -405,6 +409,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
             match ctl.try_recv() {
                 Ok(Ctl::Pause) => paused = true,
                 Ok(Ctl::Resume) => paused = false,
+                Ok(Ctl::Mute(lane, on)) => muted[lane.index()] = on,
                 Ok(Ctl::Bookmark(kind)) => {
                     let at = (t_samples * 1000 / SEG_RATE as u64) as i64;
                     let _ = core.journal.add(&Rec::Bookmark { at_ms: at, kind }, false);
@@ -421,7 +426,14 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
                 }
             }
         }
-        let pulled = source.pull();
+        let mut pulled = source.pull();
+        // a muted track records silence: zeroed here, before anything keeps, measures or transcribes it
+        if muted[0] {
+            pulled.mic.iter_mut().for_each(|x| *x = 0.0);
+        }
+        if muted[1] {
+            pulled.system.iter_mut().for_each(|x| *x = 0.0);
+        }
         for (kind, message) in pulled.problems {
             if kind == ProblemKind::Recovered {
                 told.retain(|k| !matches!(k, ProblemKind::MicLost | ProblemKind::SystemLost));

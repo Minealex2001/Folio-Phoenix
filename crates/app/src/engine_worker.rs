@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use folio_meeting::journal;
 use folio_meeting::models::ModelSpec;
-use folio_meeting::proto::{Command as Cmd, Event, ProblemKind, RecoverArgs, Source, StartArgs, Step as WStep, WorkerStatus};
+use folio_meeting::proto::{Command as Cmd, Event, Lane, ProblemKind, RecoverArgs, Source, StartArgs, Step as WStep, WorkerStatus};
 use serde_json::{Value, json};
 
 use crate::engine::{EngineChoice, EngineError, EngineEvent, EngineStatus, MeetingEngine, ModelInfo, Recoverable, StartConfig, Step};
@@ -45,6 +45,8 @@ pub fn worker_exe() -> Option<PathBuf> {
 pub struct Info {
     pub status: Option<WorkerStatus>,
     pub version: Option<String>,
+    /// Protocol version the worker speaks (its `hello`).
+    pub protocol: Option<u32>,
     /// The worker could not be started.
     pub broken: Option<String>,
 }
@@ -172,6 +174,8 @@ struct Session {
     start: StartArgs,
     mode: Mode,
     paused: bool,
+    /// Muted tracks [mic, system]; sent again to a restarted worker.
+    muted: [bool; 2],
     elapsed_ms: i64,
     crashes: Vec<Instant>,
     model_name: String,
@@ -303,16 +307,26 @@ impl WorkerEngine {
             Mode::Stopping | Mode::Recovering => Cmd::Recover(RecoverArgs { dir: s.dir.clone(), model: s.start.model.clone(), model_name: s.start.model_name.clone(), gpu: s.start.gpu, language: s.start.language.clone(), speakers: s.start.speakers.clone() }),
         };
         let paused = s.paused && s.mode == Mode::Recording;
+        let muted = if s.mode == Mode::Recording { s.muted } else { [false; 2] };
         self.out.push(EngineEvent::Problem(EngineError::Restarted));
         self.send(&cmd);
         if paused {
             self.send(&Cmd::Pause);
         }
+        // a muted track stays muted in the new worker
+        for (lane, on) in [(Lane::Mic, muted[0]), (Lane::System, muted[1])] {
+            if on {
+                self.send(&Cmd::Mute { lane, on });
+            }
+        }
     }
 
     fn handle(&mut self, e: Event) {
         match e {
-            Event::Hello { version, .. } => set_info(|i| i.version = Some(version)),
+            Event::Hello { version, protocol, .. } => set_info(|i| {
+                i.version = Some(version);
+                i.protocol = Some(protocol);
+            }),
             Event::Status(st) => set_info(|i| i.status = Some(st)),
             Event::Started { .. } | Event::Pong => {}
             Event::Ready { backend, device, model, load_ms } => {
@@ -450,8 +464,20 @@ impl MeetingEngine for WorkerEngine {
         self.send(&Cmd::Bookmark { kind: kind.stored().into() });
     }
 
-    fn set_muted(&mut self, _mic: bool, _on: bool) {
-        // INTERFAZ: lo implementa el encargo del motor (orden `mute` del protocolo 4).
+    fn set_muted(&mut self, mic: bool, on: bool) {
+        // a worker older than protocol 4 would keep recording the track: say so instead of pretending
+        if info().protocol.is_some_and(|p| p < 4) {
+            self.out.push(EngineEvent::Problem(EngineError::Other("El motor de reuniones instalado no puede silenciar una pista: se sigue grabando. Actualiza Folio.".into())));
+            return;
+        }
+        let lane = if mic { Lane::Mic } else { Lane::System };
+        if let Some(s) = self.session.as_mut() {
+            if s.mode != Mode::Recording {
+                return;
+            }
+            s.muted[lane.index()] = on;
+        }
+        self.send(&Cmd::Mute { lane, on });
     }
 
     fn stop(&mut self) {
@@ -628,7 +654,7 @@ impl WorkerEngine {
             }
         }
         self.finished = None;
-        self.session = Some(Session { id, dir, start, mode: Mode::Recording, paused: false, elapsed_ms: 0, crashes: Vec::new(), model_name: m.name.into() });
+        self.session = Some(Session { id, dir, start, mode: Mode::Recording, paused: false, muted: [false; 2], elapsed_ms: 0, crashes: Vec::new(), model_name: m.name.into() });
         Ok(())
     }
 
@@ -693,7 +719,7 @@ impl WorkerEngine {
         self.ensure()?.send(&Cmd::Recover(args));
         let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: m.name.into(), gpu, language: st.language, live: false, meta: st.meta, speakers };
         self.finished = None;
-        self.session = Some(Session { id: session_id.into(), dir, start, mode: Mode::Recovering, paused: false, elapsed_ms: kept, crashes: Vec::new(), model_name: m.name.into() });
+        self.session = Some(Session { id: session_id.into(), dir, start, mode: Mode::Recovering, paused: false, muted: [false; 2], elapsed_ms: kept, crashes: Vec::new(), model_name: m.name.into() });
         Ok(())
     }
 

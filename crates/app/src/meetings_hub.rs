@@ -19,6 +19,7 @@ use crate::meeting::{Filter, Meeting, clock, fingerprint, length_label, search_t
 use crate::meetings_ui::{fingerprint_row, highlighted, minute_link, open_actions_label, speaker_colors};
 
 /// What the hub asks the app to do.
+#[derive(Clone)]
 pub enum HubEvent {
     /// Open a meeting's page; `at_ms` jumps the transcript to that minute, `segment` to that turn.
     Open { page_id: String, segment: Option<usize> },
@@ -26,6 +27,10 @@ pub enum HubEvent {
     New,
     /// "Abrir la reunión" of the one in progress.
     OpenLive,
+    /// A row's «⋯» menu: open the meeting with its name being edited.
+    Rename { page_id: String },
+    /// A row's «⋯» menu: delete its audio (`audio_only`) or the meeting (asks first).
+    Delete { page_id: String, audio_only: bool },
 }
 
 /// One meeting of the list.
@@ -122,6 +127,9 @@ pub struct LiveInfo {
     pub bookmarks: usize,
     pub level: f32,
     pub paused: bool,
+    /// Muted tracks (only those recorded).
+    pub mic_muted: bool,
+    pub system_muted: bool,
     pub page_id: String,
 }
 
@@ -154,6 +162,8 @@ pub struct MeetingsHub {
     /// over the rows and takes the clicks and the wheel that would reach them.
     menu_kind: &'static str,
     menu_at: gpui::Point<gpui::Pixels>,
+    /// The row whose «⋯» menu is open (`menu_kind == "row"`): its page and whether it has audio.
+    menu_row: Option<(String, bool)>,
     menu: Presence,
     /// Which menu a press outside just closed and when: that press's release is the pill's click and
     /// must not open it again.
@@ -193,6 +203,7 @@ impl MeetingsHub {
             clock: Clock::now(),
             menu_kind: "",
             menu_at: gpui::Point::default(),
+            menu_row: None,
             menu: Presence::new(false),
             menu_dismissed: None,
             focus: cx.focus_handle(),
@@ -244,6 +255,16 @@ impl MeetingsHub {
     pub fn replace(&mut self, e: Entry, cx: &mut Context<Self>) {
         if let Some(slot) = self.entries.iter_mut().find(|x| x.page_id == e.page_id) {
             *slot = e;
+            self.rebuild();
+            cx.notify();
+        }
+    }
+
+    /// The meetings of these pages are gone (deleted, or their page went to the trash).
+    pub fn remove_page(&mut self, page_ids: &[String], cx: &mut Context<Self>) {
+        let n = self.entries.len();
+        self.entries.retain(|e| !page_ids.contains(&e.page_id));
+        if self.entries.len() != n {
             self.rebuild();
             cx.notify();
         }
@@ -356,6 +377,52 @@ impl MeetingsHub {
         }
     }
 
+    /// The «⋯» menu of a meeting row.
+    fn row_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = tokens(cx).clone();
+        let Some((page_id, has_audio)) = self.menu_row.clone() else { return div().into_any_element() };
+        let mut col = div()
+            .id("menu-row")
+            .min_w(px(220.))
+            .flex()
+            .flex_col()
+            .p(t.space_1)
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface_raised)
+            .shadow_lg()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default());
+        let item = |id: &'static str, label: &'static str, icon: IconName, danger: bool, ev: HubEvent, cx: &mut Context<Self>| {
+            let hover = t.surface_hover;
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(t.space_2)
+                .px(t.space_2)
+                .py(t.space_1_5)
+                .rounded(t.radius_sm)
+                .text_size(t.text_sm)
+                .text_color(if danger { t.danger_text } else { t.text })
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(Icon::new(icon).size(t.icon_sm).color(if danger { t.danger } else { t.text_muted }))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_menu(cx);
+                    cx.emit(ev.clone());
+                }))
+        };
+        col = col.child(item("row-rename", "Cambiar el nombre", IconName::Pencil, false, HubEvent::Rename { page_id: page_id.clone() }, cx));
+        if has_audio {
+            col = col.child(item("row-del-audio", "Borrar solo el audio…", IconName::VolumeX, false, HubEvent::Delete { page_id: page_id.clone(), audio_only: true }, cx));
+        }
+        col = col.child(div().h(px(1.)).my(t.space_1).bg(t.border_subtle));
+        col = col.child(item("row-del", "Borrar la reunión…", IconName::Trash2, true, HubEvent::Delete { page_id, audio_only: false }, cx));
+        col.into_any_element()
+    }
+
     fn choices_menu(&self, kind: &'static str, items: Vec<String>, current: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
         let none_label = if kind == "person" { "Cualquier persona" } else { "Cualquier etiqueta" };
@@ -449,7 +516,17 @@ impl MeetingsHub {
                         div()
                             .text_size(t.text_sm)
                             .text_color(t.text_muted)
-                            .child(SharedString::from(format!("Grabando en este equipo · {} {}", l.bookmarks, if l.bookmarks == 1 { "marcador" } else { "marcadores" }))),
+                            .child(SharedString::from(format!(
+                                "Grabando en este equipo · {} {}{}",
+                                l.bookmarks,
+                                if l.bookmarks == 1 { "marcador" } else { "marcadores" },
+                                match (l.mic_muted, l.system_muted) {
+                                    (true, true) => " · micrófono y audio del sistema silenciados",
+                                    (true, false) => " · micrófono silenciado",
+                                    (false, true) => " · audio del sistema silenciado",
+                                    _ => "",
+                                }
+                            ))),
                     ),
             )
             // at rest while paused: the engine's last level would otherwise stay lit
@@ -605,8 +682,52 @@ impl MeetingsHub {
 
         let (col, right) = if narrow { (col.child(right), None) } else { (col, Some(right)) };
         let hover = t.surface_hover;
+        let (menu_page, has_audio) = (page_id.clone(), m.audio.is_some());
+        let menu_open = self.menu.is_open() && self.menu_kind == "row" && self.menu_row.as_ref().is_some_and(|(p, _)| *p == page_id);
+        let more = div()
+            .flex_none()
+            .opacity(if menu_open { 1. } else { 0. })
+            .group_hover("meeting-row", |s| s.opacity(1.))
+            .child(
+                div()
+                    .id(SharedString::from(format!("meeting-more-{i}")))
+                    .size(t.control_sm)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(t.radius_sm)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(t.surface_raised_hover))
+                    .tooltip(folio_ui::primitives::Tooltip::text("Más"))
+                    .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if this.menu.is_open() && this.menu_kind == "row" && this.menu_row.as_ref().is_some_and(|(p, _)| *p == menu_page) {
+                            this.close_menu(cx);
+                            return;
+                        }
+                        if this.menu_dismissed.is_some_and(|(k, at)| k == "row" && at.elapsed() < std::time::Duration::from_millis(900)) && this.menu_row.as_ref().is_some_and(|(p, _)| *p == menu_page) {
+                            this.menu_dismissed = None;
+                            return;
+                        }
+                        this.menu_kind = "row";
+                        this.menu_row = Some((menu_page.clone(), has_audio));
+                        this.menu_at = ev.position() + gpui::point(px(-200.), px(14.));
+                        let hold = tokens(cx).motion_base;
+                        if this.menu.is_open() {
+                            this.menu.set(false, std::time::Duration::ZERO, cx);
+                        }
+                        this.menu.set(true, hold, cx);
+                        if !this.focus.contains_focused(window, cx) {
+                            this.focus.focus(window, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(Icon::new(IconName::Ellipsis).size(t.icon_sm).color(t.text_muted)),
+            );
         div()
             .id(SharedString::from(format!("meeting-{i}")))
+            .group("meeting-row")
             .w_full()
             .flex()
             .items_start()
@@ -620,6 +741,7 @@ impl MeetingsHub {
             .child(left)
             .child(col)
             .children(right)
+            .child(more)
             .into_any_element()
     }
 }
@@ -678,8 +800,12 @@ impl Render for MeetingsHub {
         // The open menu is a floating layer (above the rows, blocks the mouse behind it, closes on a
         // press outside or Escape) with its own entrance and exit.
         let menu_layer = if self.menu.mounted() {
-            let (items, current) = if self.menu_kind == "person" { (self.people(), f.person.clone()) } else { (self.tags(), f.tag.clone()) };
-            let content = self.choices_menu(self.menu_kind, items, current, cx);
+            let content = if self.menu_kind == "row" {
+                self.row_menu(cx)
+            } else {
+                let (items, current) = if self.menu_kind == "person" { (self.people(), f.person.clone()) } else { (self.tags(), f.tag.clone()) };
+                self.choices_menu(self.menu_kind, items, current, cx)
+            };
             let view = cx.entity();
             folio_ui::overlays::floating_presence_passive(self.menu_at, content, &self.menu, move |_, cx| view.update(cx, |v, cx| v.dismiss_menu(cx)))
         } else {

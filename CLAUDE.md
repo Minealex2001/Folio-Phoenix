@@ -263,6 +263,10 @@ dispositivo e idioma, scroll de Ajustes, hoja que bloquea el fondo, ventana flot
 
 Sin verificar o verde:
 
+- **Reuniones, bloque 1 del repaso** (2026-12-14, detalle en `docs/PLAN_MIGRACION.md`, fase 5): silenciar
+  micrófono y audio del sistema al grabar (protocolo del worker 4: recompilar con `./x.ps1 worker`), «En
+  pausa» visible, tipo de marcador desde cualquier sitio, renombrar la reunión (sincronizada con la página),
+  editar y quitar marcadores después, borrar la reunión o su audio. Bloques 2 y 3 del repaso, sin empezar.
 - **Reuniones** (pasada de calidad hecha el 2026-12-10: niveles en vivo en la hoja, «Página vinculada» como
   selector, reproducción por trozos, ventana mínima 960×600, descarga de modelo probada de principio a
   fin). Queda: grabar y transcribir con el motor real y con un dispositivo no predeterminado (solo lo puede

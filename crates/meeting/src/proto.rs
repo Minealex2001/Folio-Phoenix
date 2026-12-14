@@ -11,7 +11,9 @@ use serde_json::Value;
 /// `monitor` with a `log` line and nothing else: the levels just stay at rest.
 /// 3: `speakers` in `start` / `recover` and `speaker` on lines. Both optional: an older worker ignores
 /// `speakers` and its lines stay "Otros"; an older app ignores `speaker`.
-pub const PROTOCOL: u32 = 3;
+/// 4: `mute` (one track records silence while recording). An older worker answers it with a `log`
+/// line and keeps recording that track: the app checks `hello.protocol` before offering it.
+pub const PROTOCOL: u32 = 4;
 
 /// Which track a line or a level comes from. The microphone is "Tú", the system output "Otros".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -109,6 +111,9 @@ pub enum Command {
     Pause,
     Resume,
     Bookmark { kind: String },
+    /// Mute (`on`) or unmute one track while recording: it keeps its timeline but records silence, so
+    /// nothing of it is kept, transcribed or separated, and its level is 0. Survives pause / resume.
+    Mute { lane: Lane, on: bool },
     /// Extra data for the journal (the page made for the meeting).
     Meta { meta: Value },
     /// Stop recording, finish transcribing, write the audio, then `finished`.

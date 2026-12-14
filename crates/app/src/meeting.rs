@@ -538,6 +538,57 @@ pub fn add_bookmark(block: &mut Block, b: &Bookmark) {
     }
 }
 
+/// Change bookmark `id`: its type and / or its label (trimmed, at most 80 characters; empty removes it).
+/// Returns whether it exists and changed.
+pub fn update_bookmark(block: &mut Block, id: &str, kind: Option<BookmarkType>, label: Option<&str>) -> bool {
+    let Some(Value::Array(a)) = block.extra.get_mut("meetingNoteBookmarks") else { return false };
+    let Some(Value::Object(m)) = a.iter_mut().find(|v| v.get("id").and_then(Value::as_str) == Some(id)) else { return false };
+    let mut changed = false;
+    if let Some(k) = kind
+        && m.get("type").and_then(Value::as_str) != Some(k.stored())
+    {
+        m.insert("type".into(), k.stored().into());
+        changed = true;
+    }
+    if let Some(l) = label {
+        let l: String = l.trim().chars().take(80).collect();
+        let old = m.get("label").and_then(Value::as_str).unwrap_or("").to_string();
+        if l != old {
+            if l.is_empty() {
+                m.remove("label");
+            } else {
+                m.insert("label".into(), l.into());
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Remove bookmark `id`. Returns whether it was there.
+pub fn remove_bookmark(block: &mut Block, id: &str) -> bool {
+    let Some(Value::Array(a)) = block.extra.get_mut("meetingNoteBookmarks") else { return false };
+    let n = a.len();
+    a.retain(|v| v.get("id").and_then(Value::as_str) != Some(id));
+    a.len() != n
+}
+
+/// A bookmark id not used yet in this meeting (`bm-<at>-<n>`).
+pub fn new_bookmark_id(block: &Block, at_ms: i64) -> String {
+    let used: Vec<String> = Meeting::from_block(block).map(|m| m.bookmarks.into_iter().map(|b| b.id).collect()).unwrap_or_default();
+    (1..).map(|n| format!("bm-{at_ms}-{n}")).find(|id| !used.contains(id)).unwrap_or_default()
+}
+
+/// The meeting's own title. Trimmed; empty or longer than 200 characters is refused (false), as is no change.
+pub fn set_title(block: &mut Block, title: &str) -> bool {
+    let t = title.trim().replace(['\n', '\r'], " ");
+    if t.is_empty() || t.chars().count() > 200 || block.extra.get("meetingNoteTitle").and_then(Value::as_str) == Some(t.as_str()) {
+        return false;
+    }
+    block.extra.insert("meetingNoteTitle".into(), t.into());
+    true
+}
+
 /// Mark action `index` as made into the task `task_block_id`.
 pub fn set_action_task(block: &mut Block, index: usize, task_block_id: &str) -> bool {
     let Some(Value::Object(sm)) = block.extra.get_mut("meetingNoteSummary") else { return false };
@@ -909,5 +960,35 @@ mod tests {
         let p = parse_transcript("sin etiqueta\nUna frase muy larga que no es una etiqueta de hablante: algo");
         assert_eq!(p[0].speaker, "");
         assert_eq!(p[1].speaker, "");
+    }
+
+    #[test]
+    fn titles_and_bookmarks_are_edited_in_place() {
+        let mut b = new_block("m".into(), "Revisión", None);
+        assert!(!set_title(&mut b, "  "));
+        assert!(!set_title(&mut b, "Revisión"));
+        assert!(set_title(&mut b, "  Revisión\nsemanal "));
+        assert_eq!(Meeting::from_block(&b).unwrap().title.as_deref(), Some("Revisión semanal"));
+        assert!(!set_title(&mut b, &"x".repeat(201)));
+
+        let id1 = new_bookmark_id(&b, 5_000);
+        add_bookmark(&mut b, &Bookmark { id: id1.clone(), at_ms: 5_000, kind: BookmarkType::Important, label: String::new(), created_at_ms: None });
+        let id2 = new_bookmark_id(&b, 5_000);
+        assert_ne!(id1, id2, "two at the same time get different ids");
+        add_bookmark(&mut b, &Bookmark { id: id2.clone(), at_ms: 1_000, kind: BookmarkType::Note, label: String::new(), created_at_ms: None });
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!(m.bookmarks.iter().map(|x| x.at_ms).collect::<Vec<_>>(), vec![1_000, 5_000], "sorted by time");
+
+        assert!(update_bookmark(&mut b, &id1, Some(BookmarkType::Decision), Some("  Margen del 10 % ")));
+        assert!(!update_bookmark(&mut b, &id1, Some(BookmarkType::Decision), Some("Margen del 10 %")), "no change");
+        let bm = Meeting::from_block(&b).unwrap().bookmarks.into_iter().find(|x| x.id == id1).unwrap();
+        assert_eq!((bm.kind, bm.label.as_str()), (BookmarkType::Decision, "Margen del 10 %"));
+        assert!(update_bookmark(&mut b, &id1, None, Some("")));
+        assert!(Meeting::from_block(&b).unwrap().bookmarks.iter().all(|x| x.label.is_empty()));
+        assert!(!update_bookmark(&mut b, "nope", Some(BookmarkType::Note), None));
+
+        assert!(remove_bookmark(&mut b, &id2));
+        assert!(!remove_bookmark(&mut b, &id2));
+        assert_eq!(Meeting::from_block(&b).unwrap().bookmarks.len(), 1);
     }
 }

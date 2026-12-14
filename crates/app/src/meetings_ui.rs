@@ -2,9 +2,10 @@
 //! level meters, minute links, highlighted snippets and the cards of the states frame.
 //! Colours and sizes come from the design tokens only.
 
-use folio_ui::primitives::{Button, Tone};
+use folio_ui::primitives::{Button, Tone, Tooltip};
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::prelude::*;
+use gpui::AnimationExt as _;
 use gpui::{AnyElement, ClickEvent, ElementId, Hsla, SharedString, Window, div, px};
 
 use crate::engine::EngineError;
@@ -92,6 +93,118 @@ pub fn level_bars(t: &Tokens, level: f32, n: usize, tone: Tone, height: gpui::Pi
             div().w(px(2.5)).h(h).rounded(px(1.)).bg(c)
         }))
         .into_any_element()
+}
+
+/// Icon and tooltip of a track's mute toggle: `mic` = the microphone, else the system output.
+pub fn mute_icon(mic: bool, muted: bool) -> IconName {
+    match (mic, muted) {
+        (true, false) => IconName::Mic,
+        (true, true) => IconName::MicOff,
+        (false, false) => IconName::Volume2,
+        (false, true) => IconName::VolumeX,
+    }
+}
+
+pub fn mute_tooltip(mic: bool, muted: bool) -> &'static str {
+    match (mic, muted) {
+        (true, false) => "Silenciar el micrófono",
+        (true, true) => "Activar el micrófono",
+        (false, false) => "Silenciar el audio del sistema",
+        (false, true) => "Activar el audio del sistema",
+    }
+}
+
+/// A recorded track while recording: its mute toggle with its own meter. Muted, the icon is crossed out,
+/// the pill turns warning-coloured and says «Silenciado» instead of moving bars. `compact` drops the
+/// word (tight places: the floating window). The caller adds the click and the tooltip.
+pub fn track_toggle(t: &Tokens, id: impl Into<ElementId>, mic: bool, level: f32, muted: bool, disabled: bool, compact: bool) -> gpui::Stateful<gpui::Div> {
+    let id: ElementId = id.into();
+    let still = t.reduce_motion;
+    let icon_color = if muted { t.warning } else { t.text_secondary };
+    // the icon pops when the state changes (the id carries the state, so the animation runs again)
+    let icon = div().flex_none().child(Icon::new(mute_icon(mic, muted)).size(t.icon_sm).color(icon_color)).with_animation(
+        SharedString::from(format!("mute-icon-{id}-{muted}")),
+        gpui::Animation::new(t.motion_fast).with_easing(gpui::ease_out_quint()),
+        move |d, v| if still { d } else { d.opacity(0.4 + 0.6 * v) },
+    );
+    let meter: AnyElement = if muted {
+        if compact {
+            div().into_any_element()
+        } else {
+            div().flex_none().text_size(t.text_xs).text_color(t.warning).child("Silenciado").into_any_element()
+        }
+    } else {
+        level_bars(t, level, if compact { 6 } else { 10 }, Tone::Danger, px(14.))
+    };
+    let (bg, border) = if muted { (t.warning_soft, t.warning_border) } else { (gpui::transparent_black(), t.border) };
+    let hover = if muted { t.warning_soft } else { t.surface_hover };
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.space_1_5)
+        .h(t.control_sm)
+        .px(t.space_2)
+        .rounded(t.radius_full)
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .when(disabled, |d| d.opacity(0.5))
+        .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+        .tooltip(Tooltip::text(mute_tooltip(mic, muted)))
+        .child(icon)
+        .child(meter)
+}
+
+/// «En pausa»: the recording is paused (nothing is being recorded). Fades in.
+pub fn paused_badge(t: &Tokens) -> AnyElement {
+    let still = t.reduce_motion;
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.space_1_5)
+        .px(t.space_2)
+        .py(px(1.))
+        .rounded(t.radius_full)
+        .bg(t.warning_soft)
+        .text_size(t.text_xs)
+        .text_color(t.warning)
+        .child(Icon::new(IconName::Pause).size(t.icon_xs).color(t.warning))
+        .child("En pausa")
+        .with_animation("paused-badge", gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()), move |d, v| if still { d } else { d.opacity(v) })
+        .into_any_element()
+}
+
+/// The types of a bookmark as small chips, `current` lit. `on_pick` makes each chip's click.
+pub fn bookmark_kind_chips(
+    t: &Tokens,
+    prefix: &str,
+    current: crate::meeting::BookmarkType,
+    on_pick: impl Fn(crate::meeting::BookmarkType) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>,
+) -> gpui::Div {
+    div().flex().flex_wrap().items_center().gap(t.space_1).children(crate::meeting::BookmarkType::ALL.into_iter().map(|k| {
+        let on = k == current;
+        let hover = if on { t.accent_soft } else { t.surface_hover };
+        div()
+            .id(SharedString::from(format!("{prefix}-{}", k.stored())))
+            .flex_none()
+            .h(px(22.))
+            .px(t.space_2)
+            .flex()
+            .items_center()
+            .rounded(t.radius_full)
+            .border_1()
+            .border_color(if on { t.accent_border } else { t.border })
+            .bg(if on { t.accent_soft } else { gpui::transparent_black() })
+            .text_size(t.text_xs)
+            .text_color(if on { t.accent_text } else { t.text_secondary })
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(on_pick(k))
+            .child(k.label())
+    }))
 }
 
 /// `mm:ss` in the mono font: a clickable minute link when `on_click` is given.

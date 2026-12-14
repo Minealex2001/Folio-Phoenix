@@ -25,7 +25,7 @@ use crate::meeting::{
     self, Bookmark, BookmarkType, Hit, Meeting, Segment, clock as fmt_clock, export_markdown, fingerprint, length_label, search_transcript, speaker_shares,
 };
 use crate::meeting_live::{Live, Phase};
-use crate::meetings_ui::{level_bars, minute_link, speaker_chip, speaker_colors};
+use crate::meetings_ui::{minute_link, speaker_chip, speaker_colors};
 use crate::page::PageView;
 
 /// The turn's text with the search hits marked. One styled text, so it wraps like the plain one (the hub's
@@ -44,6 +44,8 @@ pub enum LiveCmd {
     Bookmark(BookmarkType),
     /// Mute (`on`) or unmute the microphone (`mic`) or the system output while recording.
     Mute { mic: bool, on: bool },
+    /// Change the type of the bookmark just made ([`crate::meeting_live::Live::mark`]).
+    Retype(BookmarkType),
 }
 
 pub enum MeetingEvent {
@@ -60,6 +62,10 @@ pub enum MeetingEvent {
     Live(LiveCmd),
     /// Open the page in the editor (to write notes).
     OpenNotes,
+    /// The meeting's own title changed (its header).
+    Rename(String),
+    /// Ask to delete the meeting's audio (`true`) or the whole meeting.
+    Delete { audio_only: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +76,11 @@ enum Pop {
     Due(usize),
     Assignee(usize),
     BookmarkKind,
+    /// The «⋯» menu of the header.
+    More,
+    /// A stored bookmark: its type menu, or its label being written.
+    MarkKind(String),
+    MarkLabel(String),
 }
 
 enum Row {
@@ -96,6 +107,13 @@ pub struct MeetingPage {
     rows: Vec<Row>,
     selected: Option<usize>,
     pop: Pop,
+    /// The meeting's title is being edited in the header.
+    editing_title: bool,
+    /// Start editing the title once the meeting is shown (the hub's «Cambiar el nombre»).
+    want_title_edit: bool,
+    title_field: Entity<TextField>,
+    /// The label of a bookmark being written.
+    mark_field: Entity<TextField>,
     notice: Option<(SharedString, Instant)>,
     scroll: gpui::ScrollHandle,
     /// The meeting's audio for playback.
@@ -137,6 +155,30 @@ impl MeetingPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextField::plain("meeting-search", "Buscar en la transcripción", cx).icon(IconName::Search).max_chars(120));
         let rename = cx.new(|cx| TextField::plain("meeting-rename", "Nuevo nombre", cx).max_chars(30));
+        let title_field = cx.new(|cx| TextField::plain("meeting-title", "Nombre de la reunión", cx).max_chars(200));
+        let mark_field = cx.new(|cx| TextField::plain("meeting-mark-label", "Qué pasó aquí", cx).max_chars(80));
+        let s3 = cx.subscribe(&title_field, |this, f, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit => {
+                let v = f.read(cx).value().to_string();
+                this.commit_title(&v, cx);
+            }
+            FieldEvent::Escape => {
+                this.editing_title = false;
+                cx.notify();
+            }
+            _ => {}
+        });
+        let s4 = cx.subscribe(&mark_field, |this, f, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit => {
+                let v = f.read(cx).value().to_string();
+                this.commit_mark_label(&v, cx);
+            }
+            FieldEvent::Escape => {
+                this.pop = Pop::None;
+                cx.notify();
+            }
+            _ => {}
+        });
         let s1 = cx.subscribe(&search, |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Changed => {
                 this.query = f.read(cx).value().to_string();
@@ -170,6 +212,10 @@ impl MeetingPage {
             rows: Vec::new(),
             selected: None,
             pop: Pop::None,
+            editing_title: false,
+            want_title_edit: false,
+            title_field,
+            mark_field,
             notice: None,
             scroll: gpui::ScrollHandle::new(),
             audio: AudioState::None,
@@ -184,7 +230,7 @@ impl MeetingPage {
             partial_len: 0,
             follow_play: true,
             last_played: None,
-            _subs: vec![s1, s2],
+            _subs: vec![s1, s2, s3, s4],
         }
     }
 
@@ -215,6 +261,7 @@ impl MeetingPage {
             self.search.update(cx, |f, cx| f.clear(cx));
             self.selected = None;
             self.pop = Pop::None;
+            self.editing_title = false;
         }
         self.page_id = page_id.to_string();
         self.page_title = page_title.to_string();
@@ -230,6 +277,30 @@ impl MeetingPage {
         self.meeting = Meeting::from_block(&b);
         self.block = Some(b);
         cx.notify();
+    }
+
+    /// Edit the title as soon as the meeting being opened is shown.
+    pub fn edit_title_when_loaded(&mut self, cx: &mut Context<Self>) {
+        self.want_title_edit = true;
+        cx.notify();
+    }
+
+    /// The block changed outside (renamed): show it, with the page's current name.
+    pub fn replace_block(&mut self, b: Block, page_title: &str, cx: &mut Context<Self>) {
+        self.page_title = page_title.to_string();
+        self.meeting = Meeting::from_block(&b);
+        self.block = Some(b);
+        self.editing_title = false;
+        self.rebuild_rows();
+        cx.notify();
+    }
+
+    /// The audio was deleted: the player goes, the transcript stays.
+    pub fn drop_audio(&mut self, b: Block, page_title: &str, cx: &mut Context<Self>) {
+        self.player = None;
+        self.tick = None;
+        self.audio = AudioState::None;
+        self.replace_block(b, page_title, cx);
     }
 
     /// Forget the shown meeting (another one is loading).
@@ -550,6 +621,85 @@ impl MeetingPage {
         .detach();
     }
 
+    fn start_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.title();
+        self.editing_title = true;
+        self.pop = Pop::None;
+        self.title_field.update(cx, |f, cx| {
+            f.set_value(&title, cx);
+            f.select_all(cx);
+            f.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn commit_title(&mut self, v: &str, cx: &mut Context<Self>) {
+        let v = v.trim();
+        if v.is_empty() {
+            self.title_field.update(cx, |f, cx| f.fail(cx));
+            return;
+        }
+        self.editing_title = false;
+        if v != self.title() {
+            cx.emit(MeetingEvent::Rename(v.to_string()));
+        }
+        cx.notify();
+    }
+
+    /// Where a bookmark added now goes: the playback position, else the selected turn.
+    fn mark_here_ms(&self) -> Option<i64> {
+        if let Some(p) = &self.player {
+            return Some(p.position_ms());
+        }
+        self.selected.and_then(|i| self.segments().get(i).and_then(|s| s.start_ms))
+    }
+
+    fn add_mark_here(&mut self, cx: &mut Context<Self>) {
+        let (Some(at), Some(mut b)) = (self.mark_here_ms(), self.block.clone()) else { return };
+        let id = meeting::new_bookmark_id(&b, at);
+        meeting::add_bookmark(&mut b, &Bookmark { id, at_ms: at, kind: BookmarkType::Important, label: String::new(), created_at_ms: Some(self.clock.now_ms) });
+        self.set_block_and_save(b, cx);
+        self.notify_text(&format!("Marcador añadido a las {}", fmt_clock(at)), cx);
+    }
+
+    fn retype_mark(&mut self, id: &str, kind: BookmarkType, cx: &mut Context<Self>) {
+        self.pop = Pop::None;
+        let Some(mut b) = self.block.clone() else { return };
+        if meeting::update_bookmark(&mut b, id, Some(kind), None) {
+            self.set_block_and_save(b, cx);
+        }
+        cx.notify();
+    }
+
+    fn start_mark_label(&mut self, id: &str, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.pop = Pop::MarkLabel(id.to_string());
+        self.mark_field.update(cx, |f, cx| {
+            f.set_value(label, cx);
+            f.select_all(cx);
+            f.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn commit_mark_label(&mut self, v: &str, cx: &mut Context<Self>) {
+        let Pop::MarkLabel(id) = self.pop.clone() else { return };
+        self.pop = Pop::None;
+        let Some(mut b) = self.block.clone() else { return };
+        if meeting::update_bookmark(&mut b, &id, None, Some(v)) {
+            self.set_block_and_save(b, cx);
+        }
+        cx.notify();
+    }
+
+    fn remove_mark(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(mut b) = self.block.clone() else { return };
+        if meeting::remove_bookmark(&mut b, id) {
+            self.pop = Pop::None;
+            self.set_block_and_save(b, cx);
+            self.notify_text("Marcador quitado", cx);
+        }
+    }
+
     fn apply_rename(&mut self, cx: &mut Context<Self>) {
         let Pop::Speaker(old) = self.pop.clone() else { return };
         let new = self.rename.read(cx).value().trim().to_string();
@@ -654,6 +804,27 @@ impl MeetingPage {
             .children(icon.map(|i| Icon::new(i).size(t.icon_sm).color(t.text_muted)))
             .child(SharedString::from(label.to_string()))
             .on_click(cx.listener(move |this, _, _, cx| on(this, cx)))
+            .into_any_element()
+    }
+
+    /// [`Self::menu_item`] whose action needs the window (to focus a field).
+    fn menu_item_w(&self, t: &folio_ui::Tokens, id: SharedString, label: &str, icon: Option<IconName>, on: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
+        let hover = t.surface_hover;
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .px(t.space_2)
+            .py(t.space_1_5)
+            .rounded(t.radius_sm)
+            .text_size(t.text_sm)
+            .text_color(t.text)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .children(icon.map(|i| Icon::new(i).size(t.icon_sm).color(t.text_muted)))
+            .child(SharedString::from(label.to_string()))
+            .on_click(cx.listener(move |this, _, window, cx| on(this, window, cx)))
             .into_any_element()
     }
 
@@ -762,25 +933,85 @@ impl MeetingPage {
         for (i, a) in sm.actions.iter().enumerate() {
             out.push(self.action_card(t, i, a, &m, cx));
         }
-        // Bookmarks
-        if !m.bookmarks.is_empty() {
-            out.push(self.section_title(t, "Marcadores", Some(m.bookmarks.len()), None));
-            let mut c = div().flex().flex_col().gap(t.space_1);
-            for (i, b) in m.bookmarks.iter().enumerate() {
-                let at = b.at_ms;
-                c = c.child(
+        // Bookmarks: added at the playback position (or the selected turn), retyped, labelled, removed
+        let here = self.mark_here_ms();
+        let add = Button::new("bm-add", "Añadir marcador aquí")
+            .ghost()
+            .sm()
+            .icon(IconName::Pin)
+            .disabled(here.is_none())
+            .tooltip(match here {
+                Some(at) => format!("A las {}", fmt_clock(at)),
+                None => "Reproduce el audio o elige una línea de la transcripción".to_string(),
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.add_mark_here(cx)));
+        out.push(self.section_title(t, "Marcadores", (!m.bookmarks.is_empty()).then_some(m.bookmarks.len()), Some(add.into_any_element())));
+        if m.bookmarks.is_empty() {
+            out.push(div().text_size(t.text_sm).text_color(t.text_faint).child("No hay marcadores. Reproduce el audio o elige una línea y añade uno en ese momento.").into_any_element());
+        }
+        let mut c = div().flex().flex_col().gap(t.space_1);
+        for (i, b) in m.bookmarks.iter().enumerate() {
+            let at = b.at_ms;
+            let (id1, id2, id3, label) = (b.id.clone(), b.id.clone(), b.id.clone(), b.label.clone());
+            let editing = self.pop == Pop::MarkLabel(b.id.clone());
+            let kind_open = self.pop == Pop::MarkKind(b.id.clone());
+            let kind = div()
+                .relative()
+                .flex_none()
+                .child(
                     div()
-                        .id(SharedString::from(format!("bm-row-{i}")))
-                        .flex()
-                        .items_center()
-                        .gap(t.space_3)
+                        .id(SharedString::from(format!("bm-kind-{i}")))
                         .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.jump_to(at, cx)))
-                        .child(self.minute(t, format!("bm-{i}"), b.at_ms, cx))
-                        .child(Chip::new(b.kind.label()).icon(IconName::Pin))
-                        .child(div().flex_1().min_w_0().truncate().text_color(t.text_secondary).child(SharedString::from(b.label.clone()))),
-                );
-            }
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pop = if this.pop == Pop::MarkKind(id1.clone()) { Pop::None } else { Pop::MarkKind(id1.clone()) };
+                            cx.notify();
+                        }))
+                        .child(Chip::new(b.kind.label()).icon(IconName::Pin)),
+                )
+                .children(kind_open.then(|| {
+                    let mut p = self.popover(t, "pop-bm-kind", 170.);
+                    for k in BookmarkType::ALL {
+                        let id = b.id.clone();
+                        p = p.child(self.menu_item(t, SharedString::from(format!("bmk-{i}-{}", k.stored())), k.label(), Some(if k == b.kind { IconName::Check } else { IconName::Pin }), move |this, cx| this.retype_mark(&id, k, cx), cx));
+                    }
+                    gpui::deferred(p).with_priority(2).into_any_element()
+                }));
+            let text: AnyElement = if editing {
+                div().flex_1().min_w_0().child(self.mark_field.clone()).into_any_element()
+            } else {
+                div()
+                    .id(SharedString::from(format!("bm-label-{i}")))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .cursor_text()
+                    .text_color(if label.is_empty() { t.text_faint } else { t.text_secondary })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.start_mark_label(&id2, &label, window, cx);
+                    }))
+                    .child(SharedString::from(if b.label.is_empty() { "Añadir una nota".to_string() } else { b.label.clone() }))
+                    .into_any_element()
+            };
+            c = c.child(
+                div()
+                    .id(SharedString::from(format!("bm-row-{i}")))
+                    .group("bm-row")
+                    .flex()
+                    .items_center()
+                    .gap(t.space_3)
+                    .min_h(t.control_sm)
+                    .child(self.minute(t, format!("bm-{i}"), at, cx))
+                    .child(kind)
+                    .child(text)
+                    .child(
+                        div().flex_none().opacity(if editing { 1. } else { 0.6 }).group_hover("bm-row", |s| s.opacity(1.)).child(
+                            IconButton::new(SharedString::from(format!("bm-del-{i}")), IconName::X).sm().tooltip("Quitar el marcador").on_click(cx.listener(move |this, _, _, cx| this.remove_mark(&id3, cx))),
+                        ),
+                    ),
+            );
+        }
+        if !m.bookmarks.is_empty() {
             out.push(c.into_any_element());
         }
         out
@@ -985,17 +1216,85 @@ impl MeetingPage {
                     .child(Icon::new(IconName::ChevronRight).size(t.icon_xs).color(t.text_faint))
                     .child(SharedString::from(self.title())),
             )
-            .child(div().font_family(t.serif.clone()).text_size(t.text_title).line_height(t.text_title * t.line_tight).text_color(t.text_strong).child(SharedString::from(self.title())))
+            .child(self.title_view(t, cx))
             .child(div().text_size(t.text_xl).text_color(t.text_muted).child(SharedString::from(if sub.is_empty() { "Reunión".to_string() } else { sub.join(" · ") })))
             .child(props)
             .child(
-                div().flex().flex_wrap().items_center().gap(t.space_2).child(export).child(
+                div().flex().flex_wrap().items_center().gap(t.space_2).child(export).child(self.more_menu(t, cx)).child(
                     Button::new("copy-tr", "Copiar transcripción").ghost().sm().icon(IconName::Copy).disabled(transcript.is_empty()).on_click(cx.listener(move |this, _, _, cx| {
                         cx.emit(MeetingEvent::CopyText(transcript.clone()));
                         this.notify_text("Transcripción copiada", cx);
                     })),
                 ).child(Button::new("open-notes", "Abrir notas de la página").ghost().sm().icon(IconName::FileText).on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::OpenNotes)))),
             )
+            .into_any_element()
+    }
+
+    /// The meeting's name: click to rename it (Enter keeps, Esc leaves it as it was).
+    fn title_view(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        if self.editing_title {
+            return slide_in(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    .child(div().flex_1().min_w_0().max_w(px(560.)).child(self.title_field.clone()))
+                    .child(Button::new("title-save", "Guardar").primary().sm().on_click(cx.listener(|this, _, _, cx| {
+                        let v = this.title_field.read(cx).value().to_string();
+                        this.commit_title(&v, cx);
+                    })))
+                    .child(Button::new("title-cancel", "Cancelar").ghost().sm().on_click(cx.listener(|this, _, _, cx| {
+                        this.editing_title = false;
+                        cx.notify();
+                    }))),
+                "meeting-title-edit",
+                t,
+                Edge::Top,
+                t.space_1,
+                t.motion_fast,
+            )
+            .into_any_element();
+        }
+        let faint = t.text_faint;
+        div()
+            .id("meeting-title")
+            .group("meeting-title")
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .cursor_text()
+            .tooltip(Tooltip::text("Cambiar el nombre"))
+            .on_click(cx.listener(|this, _, window, cx| this.start_title_edit(window, cx)))
+            .child(div().font_family(t.serif.clone()).text_size(t.text_title).line_height(t.text_title * t.line_tight).text_color(t.text_strong).child(SharedString::from(self.title())))
+            .child(div().flex_none().opacity(0.).group_hover("meeting-title", |s| s.opacity(1.)).child(Icon::new(IconName::Pencil).size(t.icon_sm).color(faint)))
+            .into_any_element()
+    }
+
+    /// «⋯»: rename, delete the audio, delete the meeting.
+    fn more_menu(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let has_audio = self.meeting.as_ref().is_some_and(|m| m.audio.is_some());
+        div()
+            .relative()
+            .child(IconButton::new("meeting-more", IconName::Ellipsis).sm().tooltip("Más").on_click(cx.listener(|this, _, _, cx| {
+                this.pop = if this.pop == Pop::More { Pop::None } else { Pop::More };
+                cx.notify();
+            })))
+            .children((self.pop == Pop::More).then(|| {
+                let mut p = self.popover(t, "pop-more", 230.).child(self.menu_item_w(t, "more-rename".into(), "Cambiar el nombre", Some(IconName::Pencil), |this, window, cx| this.start_title_edit(window, cx), cx));
+                if has_audio {
+                    p = p.child(self.menu_item(t, "more-del-audio".into(), "Borrar solo el audio…", Some(IconName::VolumeX), |this, cx| {
+                        this.pop = Pop::None;
+                        cx.emit(MeetingEvent::Delete { audio_only: true });
+                        cx.notify();
+                    }, cx));
+                }
+                p = p.child(div().h(px(1.)).my(t.space_1).bg(t.border_subtle)).child(self.menu_item(t, "more-del".into(), "Borrar la reunión…", Some(IconName::Trash2), |this, cx| {
+                    this.pop = Pop::None;
+                    cx.emit(MeetingEvent::Delete { audio_only: false });
+                    cx.notify();
+                }, cx));
+                gpui::deferred(p).with_priority(2).into_any_element()
+            }))
             .into_any_element()
     }
 
@@ -1196,8 +1495,12 @@ impl MeetingPage {
                 .items_center()
                 .gap(t.space_2)
                 .child(div().flex_none().whitespace_nowrap().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child("Transcripción"))
-                .children(live.map(|_| {
-                    div().flex_none().flex().items_center().gap(t.space_1_5).px(t.space_2).py(px(1.)).rounded(t.radius_full).bg(t.danger_soft).text_size(t.text_xs).text_color(t.danger_text).child(StatusDot::new(Tone::Danger).pulsing(true)).child("En directo")
+                .children(live.map(|l| {
+                    if l.phase == Phase::Paused {
+                        crate::meetings_ui::paused_badge(t)
+                    } else {
+                        div().flex_none().flex().items_center().gap(t.space_1_5).px(t.space_2).py(px(1.)).rounded(t.radius_full).bg(t.danger_soft).text_size(t.text_xs).text_color(t.danger_text).child(StatusDot::new(Tone::Danger).pulsing(true)).child("En directo").into_any_element()
+                    }
                 })),
         );
         if live.is_some() && speakers_after_stop(cx) {
@@ -1542,12 +1845,26 @@ impl MeetingPage {
     /// Live controls over the transcript while recording (the tab-strip bar has the same ones).
     fn live_strip(&self, t: &folio_ui::Tokens, l: &Live, cx: &mut Context<Self>) -> AnyElement {
         let paused = l.phase == Phase::Paused;
+        let track = |mic: bool, cx: &mut Context<Self>| {
+            let (level, muted) = if mic { (l.mic, l.mic_muted) } else { (l.system, l.system_muted) };
+            crate::meetings_ui::track_toggle(t, if mic { "lv-mute-mic" } else { "lv-mute-sys" }, mic, if paused { 0. } else { level }, muted, false, false)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(MeetingEvent::Live(LiveCmd::Mute { mic, on: !muted }))))
+        };
         div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(t.space_3)
-            .child(div().font_family(t.mono.clone()).text_size(t.text_lg).text_color(t.danger_text).child(SharedString::from(fmt_clock(l.elapsed_ms))))
-            .child(level_bars(t, l.mic.max(l.system), 24, Tone::Danger, px(16.)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    .child(div().font_family(t.mono.clone()).text_size(t.text_lg).text_color(if paused { t.text_muted } else { t.danger_text }).child(SharedString::from(fmt_clock(l.elapsed_ms))))
+                    .children(paused.then(|| crate::meetings_ui::paused_badge(t))),
+            )
+            .when(l.mic_on, |d| d.child(track(true, cx)))
+            .when(l.system_on, |d| d.child(track(false, cx)))
             .child(
                 Button::new("lv-pause", if paused { "Reanudar" } else { "Pausar" })
                     .outline()
@@ -1575,8 +1892,12 @@ impl MeetingPage {
 }
 
 impl Render for MeetingPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        if self.want_title_edit && self.meeting.is_some() && !self.page_id.is_empty() && self.live.as_ref().is_none_or(|l| !l.is_active()) {
+            self.want_title_edit = false;
+            self.start_title_edit(window, cx);
+        }
         let _ = mix;
         if self.page_id.is_empty() {
             return div().size_full().into_any_element();

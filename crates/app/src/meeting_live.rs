@@ -27,6 +27,14 @@ pub struct StepState {
     pub done: bool,
 }
 
+/// The bookmark just added: its type can still be changed from the confirmation (toast, popup).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub id: String,
+    pub at_ms: i64,
+    pub kind: BookmarkType,
+}
+
 #[derive(Clone, Debug)]
 pub struct Live {
     pub page_id: String,
@@ -53,6 +61,8 @@ pub struct Live {
     /// Tracks muted right now (they record silence; the clock goes on).
     pub mic_muted: bool,
     pub system_muted: bool,
+    /// The bookmark just added, while its confirmation is up.
+    pub mark: Option<Mark>,
 }
 
 impl Live {
@@ -78,6 +88,7 @@ impl Live {
             system_on: true,
             mic_muted: false,
             system_muted: false,
+            mark: None,
         }
     }
 
@@ -151,6 +162,31 @@ impl Live {
         self.bookmarks.push(Bookmark { id, at_ms, kind, label: String::new(), created_at_ms: Some(self.started_ms + at_ms) });
     }
 
+    /// Add a bookmark the user just made and keep it as [`Live::mark`] (its type can be changed for a
+    /// moment). Returns its id.
+    pub fn mark(&mut self, at_ms: i64, kind: BookmarkType) -> String {
+        self.add_bookmark(at_ms, kind);
+        let id = self.bookmarks.last().map(|b| b.id.clone()).unwrap_or_default();
+        self.mark = Some(Mark { id: id.clone(), at_ms, kind });
+        id
+    }
+
+    /// Change the type of the bookmark just made. False when there is none.
+    pub fn retype_mark(&mut self, kind: BookmarkType) -> bool {
+        let Some(m) = self.mark.as_mut() else { return false };
+        let Some(b) = self.bookmarks.iter_mut().find(|b| b.id == m.id) else { return false };
+        b.kind = kind;
+        m.kind = kind;
+        true
+    }
+
+    /// The confirmation of bookmark `id` is over (a newer one keeps its own).
+    pub fn end_mark(&mut self, id: &str) {
+        if self.mark.as_ref().is_some_and(|m| m.id == id) {
+            self.mark = None;
+        }
+    }
+
     /// Overall processing progress, 0..=1, over the steps the engine owns.
     pub fn processing_fraction(&self) -> f32 {
         let own: Vec<&StepState> = self.steps.iter().filter(|s| s.step != Step::Summary).collect();
@@ -212,6 +248,31 @@ mod tests {
         assert_eq!(l.phase, Phase::Done);
         assert!(l.steps[1].done && !l.steps[2].done, "Quill's step is never completed by the engine");
         assert_eq!(l.result.as_ref().unwrap().2, 77);
+    }
+
+    #[test]
+    fn the_bookmark_just_made_can_change_type_until_its_confirmation_ends() {
+        let mut l = live();
+        let a = l.mark(3_000, BookmarkType::Important);
+        assert!(l.retype_mark(BookmarkType::Decision));
+        assert_eq!(l.bookmarks[0].kind, BookmarkType::Decision);
+        let b = l.mark(8_000, BookmarkType::Important);
+        assert_ne!(a, b);
+        // the first one's timer ends: the newer confirmation stays
+        l.end_mark(&a);
+        assert!(l.mark.is_some());
+        assert!(l.retype_mark(BookmarkType::Question));
+        assert_eq!((l.bookmarks[0].kind, l.bookmarks[1].kind), (BookmarkType::Decision, BookmarkType::Question));
+        l.end_mark(&b);
+        assert!(l.mark.is_none() && !l.retype_mark(BookmarkType::Note));
+    }
+
+    #[test]
+    fn a_muted_track_shows_no_level() {
+        let mut l = live();
+        l.mic_muted = true;
+        l.apply(EngineEvent::Level { mic: 0.7, system: 0.4 });
+        assert_eq!((l.mic, l.system), (0., 0.4));
     }
 
     #[test]
