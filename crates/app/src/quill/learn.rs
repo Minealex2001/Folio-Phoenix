@@ -682,6 +682,20 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             continue;
         }
         let Some(cfg) = cfg else { continue };
+        // Memories from before classes existed (or added by hand): give them a class and a topic, a batch per look,
+        // so the profile is right (memory::profile).
+        if open_reader(&db).and_then(|s| memory::unclassified(&s)).is_ok_and(|v| !v.is_empty()) {
+            let cancel = CancelToken::new();
+            shared.lock().cancel = Some(cancel.clone());
+            if let Ok(p) = make_provider(&cfg.setup, &engine, &cancel) {
+                match memory::classify_pending(&WriterAccess(writer.clone()), p.as_ref(), &cancel) {
+                    Ok(n) => crate::diag::info("quill: recuerdos clasificados", &[("n", (n as u64).into())]),
+                    Err(e) => crate::diag::warn("quill: clasificar recuerdos falló", &[("tipo", super::service::error_word(e.kind).into())]),
+                }
+                engine.touch();
+            }
+            shared.lock().cancel = None;
+        }
         let now = now_ms();
         let cands = match open_reader(&db).and_then(|s| scan(&s, now, &timing)) {
             Ok(c) => c,

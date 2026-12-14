@@ -109,6 +109,11 @@ pub struct UiTurn {
     pub acts: super::changes::TurnActs,
     /// What Quill saved in its memory during this turn (shown as the «Quill aprendió…» bar under it).
     pub memory: Vec<super::learn::LearnNotice>,
+    /// attachments: the pictures sent with this question, and the pages that were its context (the open page,
+    /// `open_page`, and the attached ones), shown above its bubble.
+    pub images: Vec<super::attachments::ChatImage>,
+    pub pages: Vec<OpenPage>,
+    pub open_page: Option<String>,
 }
 
 
@@ -127,6 +132,8 @@ pub struct Chat {
     /// The user took the page off as context («Quitar»): the conversation asks the whole notebook.
     pub page_off: bool,
     pub turns: Vec<UiTurn>,
+    /// attachments: pages attached to the conversation (stored with it; given like the open page).
+    pub pages: Vec<OpenPage>,
     /// Bumped when another conversation is shown (replays the entrance).
     pub epoch: usize,
 }
@@ -206,15 +213,8 @@ pub struct QuillHub {
     pub(crate) key_field: Entity<TextField>,
     /// «Avanzado › Dirección del servidor» in the set-up flow.
     pub(crate) url_field: Entity<TextField>,
-    /// The same, in Ajustes › Quill (its own field: both can be on screen).
-    pub(crate) set_url_field: Entity<TextField>,
-    /// Ajustes › Quill › «Avanzado» is open; checking the address; why it was refused.
-    pub(crate) set_url_open: bool,
-    pub(crate) set_url_busy: bool,
-    pub(crate) set_url_error: Option<String>,
-    /// Ajustes › Quill › «Región»: why the region just chosen did not answer (`true`: OpenAI's EU endpoint refused
-    /// the key, so «Usar la región Global» is offered).
-    pub(crate) set_region_problem: Option<(String, bool)>,
+    /// Several connections: the chip's menu, removing one (connections.rs).
+    pub(crate) conns: super::connections::ConnUi,
     /// The panel shows the conversation list instead of the conversation.
     pub(crate) panel_history: bool,
     /// The conversation being renamed in the list.
@@ -242,6 +242,11 @@ pub struct QuillHub {
     // -- memory (learn.rs, memory_view.rs, memory_import.rs) --
     pub(crate) mem: super::memory_view::MemState,
     pub(crate) learner: super::learn::Learner,
+    // -- attachments and dictation (attachments.rs, dictation.rs) --
+    pub(crate) compose: super::attachments::Compose,
+    pub(crate) dictation: super::dictation::Dictation,
+    /// The transcription model offered for download after a dictation that could not start.
+    pub(crate) dictation_model: Option<&'static folio_meeting::models::ModelSpec>,
     _subs: Vec<Subscription>,
 }
 
@@ -273,25 +278,17 @@ pub fn debug_env(name: &str) -> Option<String> {
 
 impl QuillHub {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare());
-        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare());
+        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta… (@ para añadir páginas)", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
+        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta… (@ para añadir páginas)", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
         let conv_query = cx.new(|cx| TextField::plain("quill-conv-search", "Buscar conversaciones", cx).icon(folio_ui::IconName::Search).max_chars(80));
         let rename_field = cx.new(|cx| TextField::plain("quill-rename", "Nombre de la conversación", cx).max_chars(120));
         let key_field = cx.new(|cx| TextField::secret("quill-key", "Pega aquí tu clave", cx).max_chars(400));
         let url_field = cx.new(|cx| TextField::plain("quill-url", "https://…", cx).max_chars(300));
-        let set_url_field = cx.new(|cx| TextField::plain("quill-set-url", "https://…", cx).max_chars(300));
+        let conns = super::connections::ConnUi::new(cx);
         let subs = vec![
             cx.subscribe(&url_field, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Changed => this.setup_url_edited(false, cx),
                 FieldEvent::Submit => this.setup_url_edited(true, cx),
-                FieldEvent::Escape => {}
-            }),
-            cx.subscribe(&set_url_field, |this, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Changed => {
-                    this.set_url_error = None;
-                    cx.notify();
-                }
-                FieldEvent::Submit => this.settings_save_url(cx),
                 FieldEvent::Escape => {}
             }),
             cx.subscribe(&key_field, |this, _, ev: &FieldEvent, cx| {
@@ -318,11 +315,12 @@ impl QuillHub {
                 FieldEvent::Changed => {}
             }),
         ];
+        let mut subs = subs;
+        subs.extend(super::attachments::subscribe(&input_panel, &input_full, cx));
         let mut prefs = prefs::get(cx);
         if fake_mode() {
-            // The fake provider stands in for a configured Quill; nothing is written to quill.json.
-            prefs.enabled = true;
-            prefs.provider.get_or_insert(ProviderKind::Fake);
+            // The fake provider stands in for a configured Quill (one more connection, active if none is).
+            prefs.ensure_fake();
         }
         Self {
             prefs,
@@ -340,11 +338,7 @@ impl QuillHub {
             rename_field,
             key_field,
             url_field,
-            set_url_field,
-            set_url_open: false,
-            set_url_busy: false,
-            set_url_error: None,
-            set_region_problem: None,
+            conns,
             panel_history: false,
             renaming: None,
             scroll_panel: ScrollHandle::new(),
@@ -365,6 +359,9 @@ impl QuillHub {
             convs_task: None,
             mem: super::memory_view::MemState::new(cx),
             learner: Default::default(),
+            compose: Default::default(),
+            dictation: Default::default(),
+            dictation_model: None,
             _subs: subs,
         }
     }
@@ -394,10 +391,11 @@ impl QuillHub {
         // memory: its own list and learner per notebook
         self.memory_notebook_changed(cx);
         self.learn_sync(cx);
-        if self.prefs.enabled && self.prefs.provider.is_some_and(|k| k.needs_key()) {
+        if self.prefs.enabled && self.prefs.connections.iter().any(|c| c.kind.needs_key()) {
             // Which keys are saved (Ajustes shows it); the keyring is read off the UI thread, and only
             // once Quill is in use.
-            std::thread::spawn(super::keys::refresh_all);
+            let refs = self.prefs.connections.iter().map(super::keys::KeyRef::of).collect();
+            std::thread::spawn(move || super::keys::refresh_all(refs));
         }
         cx.notify();
     }
@@ -407,6 +405,8 @@ impl QuillHub {
         let mut changed = false;
         if self.open_page != open_page {
             self.open_page = open_page;
+            // attachments: the «@» list reads the pages again next time (one may have been created or renamed)
+            self.pages_changed();
             changed = true;
         }
         if self.recording != recording {
@@ -424,6 +424,7 @@ impl QuillHub {
             if locked {
                 self.cancel(cx);
                 self.close_sheets(cx);
+                self.dictation_cancel(cx);
             }
             changed = true;
         }
@@ -453,8 +454,7 @@ impl QuillHub {
     pub fn reload_prefs(&mut self, cx: &mut Context<Self>) {
         let mut p = prefs::get(cx);
         if fake_mode() {
-            p.enabled = true;
-            p.provider.get_or_insert(ProviderKind::Fake);
+            p.ensure_fake();
         }
         // The index also runs for the local MCP server (`buscar`), with Quill off (mcp_glue.rs).
         let was_enabled = self.prefs.enabled || self.prefs.mcp.enabled;
@@ -540,11 +540,17 @@ impl QuillHub {
         match ev {
             FieldEvent::Submit => self.submit(surface, cx),
             FieldEvent::Escape => {
-                if self.running.is_some() {
+                if self.compose.menu.is_some() {
+                    self.close_attach_menu(cx);
+                } else if self.compose.viewing.is_some() {
+                    self.view_image(None, cx);
+                } else if self.dictation.active() {
+                    self.dictation_toggle(surface, cx);
+                } else if self.running.is_some() {
                     self.cancel(cx);
                 }
             }
-            FieldEvent::Changed => cx.notify(),
+            FieldEvent::Changed => self.composer_changed(surface, cx),
         }
     }
 
@@ -565,7 +571,7 @@ impl QuillHub {
             return;
         }
         let text = self.input(surface).read(cx).value().trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || self.images_block_send(cx) || self.dictation.active() {
             return;
         }
         if self.ask(text, surface, cx) {
@@ -595,6 +601,8 @@ impl QuillHub {
         }
         let id = self.next_turn;
         self.next_turn += 1;
+        let images = self.take_images();
+        let open_page = self.context_page(surface).map(|p| p.page_id);
         self.chat.turns.push(UiTurn {
             id,
             question,
@@ -604,7 +612,17 @@ impl QuillHub {
             stored: false,
             acts: Default::default(),
             memory: Vec::new(),
+            images,
+            pages: self.chat.pages.clone(),
+            open_page,
         });
+        // the open page first among the question's pages
+        if let Some(p) = self.context_page(surface) {
+            if let Some(t) = self.chat.turns.last_mut() {
+                t.pages.retain(|x| x.page_id != p.page_id);
+                t.pages.insert(0, p);
+            }
+        }
         self.run_turn(id, surface, cx);
         true
     }
@@ -675,6 +693,8 @@ impl QuillHub {
         let question = t.question.clone();
         let history = self.history_before(turn);
         let open = self.context_page(surface);
+        let attached: Vec<OpenPage> = t.pages.iter().filter(|p| Some(&p.page_id) != t.open_page.as_ref()).cloned().collect();
+        let images: Vec<folio_llm::ImagePart> = t.images.iter().map(|i| i.part()).collect();
         let Some(mut setup) = backend::ProviderSetup::from_prefs(&self.prefs) else {
             // No provider (the gate cards show the set-up); never a stand-in.
             if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
@@ -702,7 +722,7 @@ impl QuillHub {
         let vcache = self.vcache.clone();
         std::thread::Builder::new()
             .name("folio-quill-ask".into())
-            .spawn(move || ask_thread(nb.db, vcache, question, history, open, setup, embed, engine, host, job_cancel, tx))
+            .spawn(move || ask_thread(nb.db, vcache, question, history, open, attached, images, setup, embed, engine, host, job_cancel, tx))
             .ok();
         crate::diag::info("quill: pregunta", &[("proveedor", setup_word(&self.prefs).into()), ("contexto", self.context_page(surface).is_some().into())]);
         let task = cx.spawn(async move |this, cx| {
@@ -778,6 +798,9 @@ impl QuillHub {
                 crate::diag::info("quill: respuesta", &[("citas", a.citations.len().into()), ("no_lo_se", a.unknown.into()), ("salio", a.egress.left_machine().into())]);
                 let mut stored = StoredTurn::from_answer(&t.question, &a, t.sent.clone());
                 stored.acts = t.acts.clone();
+                stored.images = t.images.clone();
+                stored.pages = t.pages.clone();
+                stored.open_page = t.open_page.clone();
                 if matches!(a.egress, Egress::Cloud { .. }) {
                     stored.region = region_now;
                     stored.via = via_now;
@@ -830,11 +853,12 @@ impl QuillHub {
         let conv = self.chat.conv_id.clone();
         let title = if self.chat.title.is_empty() { title_from(&stored.question) } else { self.chat.title.clone() };
         let context = if self.chat.page_off { None } else { self.chat.pinned_page.clone().or_else(|| self.open_page.clone()).map(|p| p.page_id) };
+        let pages = self.chat.pages.clone();
         let epoch = self.chat.epoch;
         let task = cx.background_spawn(async move {
             let id = match conv {
                 Some(id) => id,
-                None => backend::create_conversation(&nb.writer, &title, context.as_deref())?,
+                None => backend::create_conversation(&nb.writer, &title, context.as_deref(), &pages)?,
             };
             let msg_id = backend::append_turn(&nb.writer, &id, &stored)?;
             Ok::<_, anyhow::Error>((id, title, msg_id))
@@ -920,11 +944,12 @@ impl QuillHub {
         };
         let task = cx.background_spawn(async move {
             let turns = backend::load_conversation(&nb.db, &id)?;
+            let pages = backend::conversation_pages(&nb.db, &id).unwrap_or_default();
             let page = match meta.and_then(|m| m.context_page) {
                 Some(pid) => backend::page_title(&nb.db, &pid).ok().flatten().map(|title| OpenPage { page_id: pid, title }),
                 None => None,
             };
-            Ok::<_, anyhow::Error>((turns, page))
+            Ok::<_, anyhow::Error>((turns, page, pages))
         });
         cx.spawn(async move |this, cx| {
             let res = task.await;
@@ -933,8 +958,9 @@ impl QuillHub {
                     return;
                 }
                 match res {
-                    Ok((turns, page)) => {
+                    Ok((turns, page, pages)) => {
                         this.chat.pinned_page = page;
+                        this.chat.pages = pages;
                         for st in turns {
                             let id = this.next_turn;
                             this.next_turn += 1;
@@ -1180,10 +1206,18 @@ impl QuillHub {
 
     // -- set-up --------------------------------------------------------------------------------
 
+    /// The set-up flow. With a connection in use whose way matches `start` (or with no `start`), it changes that
+    /// connection («Cambiar la clave», «Elegir otro modelo»); otherwise it adds one.
     pub fn open_setup(&mut self, start: Option<super::setup::Path>, cx: &mut Context<Self>) {
-        self.setup = super::setup::Setup::start(start, &self.prefs);
+        let editing = self.prefs.active_connection().filter(|c| start.is_none() || start == Some(super::setup::path_of(c.kind)));
+        self.setup = super::setup::Setup::start(start, &self.prefs, editing.as_ref());
+        self.show_setup(cx);
+    }
+
+    pub(crate) fn show_setup(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_slow;
         self.setup_presence.set(true, hold, cx);
+        self.setup_name_reset(cx);
         self.setup_enter(cx);
         cx.notify();
     }
@@ -1192,6 +1226,10 @@ impl QuillHub {
         let hold = tokens(cx).motion_base;
         self.setup_presence.set(false, hold, cx);
         self.setup.cancel_work();
+        // A key saved for a connection that was never added does not stay in the keyring.
+        if let Some(r) = self.setup.take_orphan_key() {
+            std::thread::spawn(move || super::keys::delete(&r));
+        }
         cx.notify();
     }
 }
@@ -1341,6 +1379,8 @@ fn ask_thread(
     question: String,
     history: Vec<Turn>,
     open: Option<OpenPage>,
+    attached: Vec<OpenPage>,
+    images: Vec<folio_llm::ImagePart>,
     setup: backend::ProviderSetup,
     embed: bool,
     engine: super::engine_glue::EngineHandle,
@@ -1365,13 +1405,15 @@ fn ask_thread(
     }
     send(AskMsg::Step("Buscando en la libreta…".into()));
     let embedder = if embed { engine.embedder() } else { None };
-    let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &setup, &cancel) {
+    let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &attached, &setup, &cancel) {
         Ok(s) => s,
         Err(e) => return fail(e),
     };
-    // memory: pinned memories and the closest to the question (none in a temporary chat)
+    // memory: the profile (always, in the system prompt), then pinned memories and the closest to the question
+    // (none in a temporary chat)
     let budget = super::memory_view::memory_budget(backend::context_tokens(&setup));
-    sources.extend(super::memory_view::memory_sources_for(&db, embedder.as_deref(), &question, host.temporary, budget, &cancel));
+    let memory = super::memory_view::memory_for(&db, embedder.as_deref(), &question, host.temporary, budget, &cancel);
+    sources.extend(memory.sources);
     folio_quill::renumber(&mut sources);
     if cancel.is_cancelled() {
         return fail(LlmError::cancelled());
@@ -1412,7 +1454,7 @@ fn ask_thread(
     let mut on_event = |ev: folio_quill::agent::AgentEvent| {
         let _ = ev_tx.unbounded_send(super::host::HostMsg::Event(ev));
     };
-    let res = backend::answer(provider.as_ref(), &question, &history, &sources, backend::context_tokens(&setup), &mut chat_host, &cancel, &mut on_token, &mut on_event);
+    let res = backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, backend::context_tokens(&setup), &mut chat_host, &cancel, &mut on_token, &mut on_event);
     drop(chat_host);
     drop(ev_tx);
     let _ = pump.join();

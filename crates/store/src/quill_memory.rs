@@ -68,6 +68,8 @@ pub struct QuillNewMemory {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub pinned: bool,
+    /// Kept as `extra` (Quill writes its class and topic there: `clase`, `tema`).
+    pub extra: Map<String, Value>,
 }
 
 /// What [`Store::quill_memory_list`] returns.
@@ -203,9 +205,9 @@ impl Store {
         anyhow::ensure!(!text.is_empty(), "empty memory");
         let now = now_ms();
         self.conn.execute(
-            "INSERT INTO quill_memories(text, source_kind, source_id, source_label, created_at, updated_at, pinned, provider, model)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)",
-            params![text, m.source_kind, m.source_id, m.source_label, now, m.pinned as i64, m.provider, m.model],
+            "INSERT INTO quill_memories(text, source_kind, source_id, source_label, created_at, updated_at, pinned, provider, model, extra)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9)",
+            params![text, m.source_kind, m.source_id, m.source_label, now, m.pinned as i64, m.provider, m.model, Value::Object(m.extra.clone()).to_string()],
         )?;
         let id = self.conn.last_insert_rowid();
         Ok(self.quill_memory(id)?.expect("just inserted"))
@@ -245,6 +247,11 @@ impl Store {
     /// Record who extracted the latest text of a memory (after an update by extraction).
     pub fn quill_memory_set_origin(&mut self, id: i64, provider: Option<&str>, model: Option<&str>) -> Result<bool> {
         Ok(self.conn.execute("UPDATE quill_memories SET provider = ?1, model = ?2 WHERE id = ?3", params![provider, model, id])? > 0)
+    }
+
+    /// Replace a memory's `extra` (its class and topic); `updated_at` does not change.
+    pub fn quill_memory_set_extra(&mut self, id: i64, extra: &Map<String, Value>) -> Result<bool> {
+        Ok(self.conn.execute("UPDATE quill_memories SET extra = ?1 WHERE id = ?2", params![Value::Object(extra.clone()).to_string(), id])? > 0)
     }
 
     pub fn quill_memory_set_pinned(&mut self, id: i64, pinned: bool) -> Result<bool> {

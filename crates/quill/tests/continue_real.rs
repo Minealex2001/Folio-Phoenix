@@ -44,7 +44,7 @@ fn real_cut_answer_goes_on() {
     let opts = AskOptions { max_tokens: 64, temperature: 0.0, ..AskOptions::default() };
     let mut shown = String::new();
     let steps: Vec<String> = (1..=12).map(|i| format!("Paso {i}: revisar el apartado {i} del informe y anotar las dudas del apartado {i}.")).collect();
-    let src = Source { n: 1, kind: SourceKind::Page, page_id: Some("p".into()), block_id: Some("b".into()), event_id: None, title: "Lista de pasos".into(), text: steps.join("\n"), from_open_page: true };
+    let src = Source { n: 1, kind: SourceKind::Page, page_id: Some("p".into()), block_id: Some("b".into()), event_id: None, title: "Lista de pasos".into(), text: steps.join("\n"), from_open_page: true, attached: false, dates: String::new() };
     let a = answer_with(&Logged(&chat), "¿Cuáles son los pasos de la Lista de pasos? Dímelos todos.", &[], &[src], 20_000, &opts, &CancelToken::new(), &mut |t| shown.push_str(t)).unwrap();
     eprintln!("streamed:\n{shown}\n---\nanswer ({} chars, truncated {}):\n{}", a.text.len(), a.truncated, a.text);
     assert!(!a.truncated, "still cut after going on");

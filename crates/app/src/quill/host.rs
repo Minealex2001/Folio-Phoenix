@@ -330,6 +330,10 @@ impl ChatHost {
             return ToolOutcome::error("El recuerdo es demasiado largo: resúmelo en una frase.");
         }
         let replace = arg_id("sustituye").filter(|id| *id > 0);
+        let arg_s = |k: &str| call.arguments.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        // Without a type, something the user tells about himself counts as a current fact.
+        let class = arg_s("tipo").as_deref().and_then(folio_quill::memory::MemoryClass::parse).unwrap_or(folio_quill::memory::MemoryClass::Fact);
+        let tag = folio_quill::memory::Tag::new(Some(class), arg_s("tema").as_deref());
         // The vector, outside the writer (like the learner does).
         let vec = self.embedder.as_ref().and_then(|e| e.embed(std::slice::from_ref(&text), false, &self.cancel).ok().and_then(|mut v| v.pop()).map(|v| (e.model_id().to_string(), v)));
         let conv = self.conversation_id.clone();
@@ -339,9 +343,18 @@ impl ChatHost {
                 Some(id) => s.quill_memory(id)?.filter(|m| m.deleted_at.is_none()),
                 None => None,
             };
+            // A profile memory replaces the one of its topic (one city, one budget…), so they never pile up.
+            let old = match (old, tag.topic.as_deref().filter(|_| class.is_profile())) {
+                (None, Some(topic)) => folio_quill::memory::same_topic(s, topic)?,
+                (old, _) => old,
+            };
             let (id, replaced) = match old {
                 Some(m) => {
-                    s.quill_memory_set_text(m.id, &t2, false)?;
+                    // The user said it in the chat: it wins even over a memory edited by hand (which stays «edited»).
+                    s.quill_memory_set_text(m.id, &t2, m.edited)?;
+                    let mut extra = m.extra.clone();
+                    tag.write(&mut extra);
+                    s.quill_memory_set_extra(m.id, &extra)?;
                     (m.id, Some(m.text))
                 }
                 None => {
@@ -353,6 +366,7 @@ impl ChatHost {
                         provider: None,
                         model: None,
                         pinned: false,
+                        extra: tag.extra(),
                     })?;
                     (m.id, None)
                 }

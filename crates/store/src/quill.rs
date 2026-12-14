@@ -169,6 +169,11 @@ pub struct QuillMessagePatch {
     pub extra: Option<Map<String, Value>>,
 }
 
+/// The `attachment_refs.page_id` a conversation's pictures are referenced by.
+pub fn quill_ref_page(conversation_id: &str) -> String {
+    format!("quill:{conversation_id}")
+}
+
 // ------------------------------------------------------------------ full-text query
 
 /// Spanish (and a few English) words that carry no meaning for retrieval.
@@ -509,6 +514,18 @@ impl Store {
     }
 
     /// The chunks of a live page (its own text, tasks and meetings), in page order.
+    /// When a page was created and last edited (unix ms; `None` when unknown): `createdAt` of its meta, and its
+    /// newest op, else the meta's `updatedAt`. Quill dates the passages it gives the model with them.
+    pub fn quill_page_dates(&self, page_id: &str) -> Result<(Option<i64>, Option<i64>)> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT CAST(strftime('%s', json_extract(p.extra, '$.createdAt')) AS INTEGER) * 1000,
+                    COALESCE((SELECT MAX(o.ts) FROM ops o WHERE o.page_id = p.id),
+                             CAST(strftime('%s', json_extract(p.extra, '$.updatedAt')) AS INTEGER) * 1000)
+               FROM pages p WHERE p.id = ?1",
+        )?;
+        Ok(st.query_row([page_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.unwrap_or((None, None)))
+    }
+
     pub fn quill_chunks_of_page(&self, page_id: &str) -> Result<Vec<QuillChunkRow>> {
         let mut st = self.conn.prepare_cached(&format!(
             "SELECT {CHUNK_COLS} FROM quill_chunks c WHERE c.source_kind = 'page' AND c.source_id = ?1 AND {LIVE} ORDER BY c.ord"
@@ -653,9 +670,25 @@ impl Store {
         )? > 0)
     }
 
-    /// Delete a conversation and its messages.
+    /// Keep a picture attached to a question of a conversation: stored like any attachment (encrypted with an
+    /// encrypted notebook) and referenced by the conversation (`attachment_refs` with page `quill:<id>`), so it
+    /// lives as long as the conversation and goes with it.
+    pub fn quill_add_chat_image(&mut self, conversation_id: &str, bytes: &[u8], mime: &str) -> Result<crate::AttachmentInfo> {
+        let ext = match mime {
+            "image/png" => "png",
+            "image/webp" => "webp",
+            _ => "jpg",
+        };
+        let info = self.add_attachment_bytes(bytes, Some(&format!("imagen.{ext}")), Some(mime))?;
+        self.add_attachment_ref(&info.hash, &quill_ref_page(conversation_id), "images")?;
+        Ok(info)
+    }
+
+    /// Delete a conversation and its messages (its pictures lose their reference; the attachments' clean-up
+    /// removes them later).
     pub fn quill_delete_conversation(&mut self, id: &str) -> Result<bool> {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM attachment_refs WHERE page_id = ?1", [quill_ref_page(id)])?;
         tx.execute("DELETE FROM quill_messages WHERE conversation_id = ?1", [id])?;
         let n = tx.execute("DELETE FROM quill_conversations WHERE id = ?1", [id])?;
         tx.commit()?;
@@ -985,5 +1018,19 @@ mod tests {
         assert!(s.quill_delete_conversation(&a.id).unwrap());
         assert!(s.quill_messages(&a.id).unwrap().is_empty());
         assert!(s.quill_append_message(&a.id, &QuillNewMessage::default()).is_err());
+    }
+
+    #[test]
+    fn chat_images_live_with_their_conversation() {
+        let (_d, mut s) = store();
+        let c = s.quill_create_conversation("Con imagen", "chat", None, &Map::new()).unwrap();
+        let info = s.quill_add_chat_image(&c.id, b"\xff\xd8\xffjpeg", "image/jpeg").unwrap();
+        assert_eq!(s.read_attachment(&info.hash).unwrap(), b"\xff\xd8\xffjpeg");
+        assert_eq!(s.attachment_refs(&info.hash).unwrap().len(), 1);
+        // kept while the conversation exists, unreferenced (and collectable) once it is deleted
+        assert_eq!(s.gc_attachments(std::time::Duration::ZERO).unwrap().removed, 0);
+        assert!(s.quill_delete_conversation(&c.id).unwrap());
+        assert!(s.attachment_refs(&info.hash).unwrap().is_empty());
+        assert_eq!(s.gc_attachments(std::time::Duration::ZERO).unwrap().removed, 1);
     }
 }

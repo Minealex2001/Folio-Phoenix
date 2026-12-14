@@ -143,7 +143,18 @@ impl FakeProvider {
     }
 
     /// The answer `Cite` gives for these messages (without streaming).
+    /// With pictures in the question it first says how many it got (tests check that they reached the provider).
     pub fn answer_for(messages: &[Message]) -> String {
+        let seen = messages.iter().rev().find(|m| m.role == Role::User).map_or(0, |m| m.images.len());
+        let text = Self::answer_text(messages);
+        match seen {
+            0 => text,
+            1 => format!("Veo 1 imagen. {text}"),
+            n => format!("Veo {n} imágenes. {text}"),
+        }
+    }
+
+    fn answer_text(messages: &[Message]) -> String {
         let mut sources = Vec::new();
         for m in messages {
             sources.extend(find_sources(&m.content));

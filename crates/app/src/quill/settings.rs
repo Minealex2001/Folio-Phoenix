@@ -1,19 +1,20 @@
-//! Ajustes › Quill (mockup f-set): on/off, the model and where it runs, the key, the permission given to
-//! each cloud provider, the notebook's index, local meaning search, the engine and its models on disk.
+//! Ajustes › Quill (mockup f-set): on/off, the connections (each with its key, region or address and models;
+//! added, changed and removed here, picked from the chat's chip), the permission given to each cloud provider,
+//! the notebook's index, local meaning search, the engine and its models on disk.
 
-use folio_llm::{ProviderKind, Region};
+use folio_llm::ProviderKind;
 use folio_ui::forms::{Segmented, SettingsGroup, SettingsRow, SettingsSection};
 use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::prelude::*;
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Window, div};
+use gpui::{AnyElement, Context, SharedString, Window, div};
 
 use super::engine_glue::EngineStatus;
 use super::engine_impl::{self, DlView};
 use super::keys::{self, KeyPlace};
 use super::service::{QuillHub, needs_consent};
 use super::setup::Path as SetupPath;
-use super::view::run_blocking;
+use super::prefs::{Connection, ENGINE_ID};
 
 impl QuillHub {
     /// Only the sub-page of Ajustes › «Quill e IA» that is selected (`super::settings_page`); Ajustes draws its title.
@@ -124,103 +125,47 @@ impl QuillHub {
             .into_any_element()
     }
 
-    /// «Modelo y proveedor»: provider and model, key, region, «Avanzado», and the permission of each cloud provider.
+    /// «Modelo y proveedor»: the connections (each with its provider, where it sends, its key and its models;
+    /// «Usar», «Cambiar…», «Eliminar»), «Añadir conexión», the engine in memory, and the permission of each cloud
+    /// provider.
     fn settings_model(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
-        let hub = cx.entity();
         let p = self.prefs.clone();
         let mut col = div().flex().flex_col().gap(t.space_6).w_full();
 
-        // -- the model
-        let (title, desc) = match p.provider {
-            None => ("Sin elegir".to_string(), "Quill necesita un modelo para responder.".to_string()),
-            Some(k) => {
-                let model = super::service::model_display(k, &p.model_for(k));
-                let where_ = match k {
-                    ProviderKind::Embedded => "En este equipo, con el motor de Folio. Nada sale del equipo.".to_string(),
-                    ProviderKind::Ollama | ProviderKind::LmStudio => format!("En este equipo, con {}. Nada sale del equipo.", k.label()),
-                    ProviderKind::Fake => "Proveedor de prueba (solo en desarrollo): no usa ningún modelo.".to_string(),
-                    _ => {
-                        let url = p.base_url_for(k);
-                        match super::service::endpoint_of(k, &url) {
-                            (_, Some(host)) => format!("Con tu clave de {}. Lo que Quill lea para responder va a {host}, una dirección que pusiste tú.", k.label()),
-                            (region, None) => format!(
-                                "Con tu clave de {}. Lo que Quill lea para responder va a {}{}.{}",
-                                k.label(),
-                                k.label(),
-                                super::service::region_suffix(region),
-                                super::service::provider_note(k, region).filter(|_| super::service::no_eu_notice(k).is_none()).map(|n| format!(" {n}")).unwrap_or_default()
-                            ),
-                        }
-                    }
-                };
-                (if model.is_empty() { k.label().to_string() } else { format!("{model} · {}", k.label()) }, where_)
+        // -- the connections
+        let engine_models = super::connections::engine_models();
+        let mut list = div().flex().flex_col().gap(t.space_2).w_full();
+        let leaving = self.conns.leaving.as_ref().filter(|l| l.2.mounted()).map(|l| (l.0.clone(), l.1));
+        let all = p.all_connections();
+        for (i, c) in all.iter().enumerate() {
+            // the one just removed leaves from where it was (index among the saved ones, after the engine)
+            if let Some((gone, at)) = &leaving
+                && i == at + 1
+            {
+                list = list.children(self.render_leaving_connection(gone, &t, cx));
             }
-        };
-        let mut model_group = SettingsGroup::new().row(
-            SettingsRow::new(title).description(desc).control(Button::new("quill-set-change", "Cambiar…").sm().on_click(cx.listener(|this, _, _, cx| this.open_setup(None, cx)))),
-        );
-        if let Some(k) = p.provider.filter(|k| k.needs_key()) {
-            let place = keys::known(k);
-            let desc = match place {
-                Some(pl) => keys::place_text(pl),
-                None => "No hay ninguna clave guardada.".to_string(),
-            };
-            let mut ctl = div().flex().gap(t.space_2).child(Button::new("quill-set-key", if place.is_some() { "Reemplazar" } else { "Añadir" }).sm().on_click(cx.listener(|this, _, _, cx| this.open_setup(Some(SetupPath::Key), cx))));
-            if place.is_some() {
-                ctl = ctl.child(Button::new("quill-set-unkey", "Quitar").sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
-                    std::thread::spawn(move || keys::delete(k));
-                    cx.emit(super::service::QuillEvent::Toast { message: "Clave quitada.".into(), error: false });
-                    this.reload_prefs(cx);
-                })));
-            }
-            let badge = match place {
-                Some(KeyPlace::Session) => Some(StatusChip::new("Solo en esta sesión").tone(Tone::Warning)),
-                _ => None,
-            };
-            let mut row = SettingsRow::new(format!("Clave de {}", k.label())).description(desc).control(ctl);
-            if let Some(b) = badge {
-                row = row.badge(b);
-            }
-            model_group = model_group.row(row);
-            // The region, for providers that offer several, unless the user set their own address.
-            let regions = k.regions();
-            if !regions.is_empty() && p.custom_url(k).is_none() {
-                let cur = p.region_for(k);
-                let sel = regions.iter().position(|r| Some(*r) == cur).unwrap_or(0);
-                let h = hub.clone();
-                let mut row = SettingsRow::new("Región")
-                    .description(super::service::provider_note(k, cur).unwrap_or_default())
-                    .control(Segmented::new("quill-set-region", regions.iter().map(|r| (r.label().into(), None)).collect(), sel).on_select(move |i, _, cx| {
-                        let r = regions[i];
-                        h.update(cx, |this, cx| this.settings_region(k, r, cx));
-                    }));
-                if let Some((msg, eu_refused)) = self.set_region_problem.clone() {
-                    let mut body = div().flex().flex_col().items_start().gap(t.space_2).child(div().text_size(t.text_sm).text_color(t.text).child(msg));
-                    if eu_refused {
-                        body = body.child(
-                            Button::new("quill-set-use-global", "Usar la región Global")
-                                .sm()
-                                .on_click(cx.listener(move |this, _, _, cx| this.settings_region(k, Region::Global, cx))),
-                        );
-                    }
-                    row = row.below(fade_in(
-                        folio_ui::surfaces::Callout::new().tone(folio_ui::surfaces::CalloutTone::Danger).icon(IconName::CircleAlert).child(body),
-                        replay_id("quill-set-region-problem", 0),
-                        &t,
-                    ));
-                }
-                model_group = model_group.row(row);
-            }
-            // No EU option: said where it is seen, not only in the sentence above.
-            if let Some(n) = super::service::no_eu_notice(k).filter(|_| p.custom_url(k).is_none()) {
-                model_group = model_group.row(
-                    SettingsRow::new("Fuera de la Unión Europea")
-                        .below(folio_ui::surfaces::Callout::new().tone(folio_ui::surfaces::CalloutTone::Warning).icon(IconName::TriangleAlert).text(n)),
-                );
-            }
-            model_group = model_group.row(self.settings_address_row(k, &t, cx));
+            list = list.child(self.connection_card(c, &engine_models, &t, cx));
         }
+        if let Some((gone, at)) = &leaving
+            && *at + 1 >= all.len()
+        {
+            list = list.children(self.render_leaving_connection(gone, &t, cx));
+        }
+        list = list.child(
+            div().flex().pt(t.space_1).child(
+                Button::new("quill-set-add-conn", "Añadir conexión").sm().icon(IconName::Plus).on_click(cx.listener(|this, _, _, cx| this.open_add_connection(cx))),
+            ),
+        );
+        col = col.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.space_3)
+                .child(div().text_size(t.text_sm).text_color(t.text_muted).child("Cada conexión es un proveedor con su clave, su región o su dirección, y los modelos que quieras tener a mano. Cambias de modelo desde el chat; las preguntas que ya se están respondiendo siguen con el suyo."))
+                .child(list),
+        );
+
         if p.provider == Some(ProviderKind::Embedded) {
             let status = self.engine.status();
             let (s, loaded) = match &status {
@@ -231,16 +176,17 @@ impl QuillHub {
                 EngineStatus::Yielded => ("Descargado mientras se graba una reunión.".to_string(), false),
                 EngineStatus::Failed(e) => (format!("No arrancó: {e}"), false),
             };
-            model_group = model_group.row(
-                SettingsRow::new("Motor de Folio")
-                    .description(s)
-                    .control(Button::new("quill-set-unload", "Descargar de la memoria").sm().ghost().disabled(!loaded).on_click(cx.listener(|this, _, _, cx| {
-                        this.engine.unload();
-                        cx.notify();
-                    }))),
+            col = col.child(
+                SettingsGroup::new().row(
+                    SettingsRow::new("Motor de Folio en memoria")
+                        .description(s)
+                        .control(Button::new("quill-set-unload", "Descargar de la memoria").sm().ghost().disabled(!loaded).on_click(cx.listener(|this, _, _, cx| {
+                            this.engine.unload();
+                            cx.notify();
+                        }))),
+                ),
             );
         }
-        col = col.child(model_group);
 
         // -- consent per cloud provider
         let mut privacy = SettingsGroup::new();
@@ -257,6 +203,131 @@ impl QuillHub {
         }
         col = col.child(SettingsSection::new("Privacidad").child(privacy));
         col.into_any_element()
+    }
+
+    /// One connection in Ajustes: name, provider, where it sends, key, models; «Usar», «Cambiar…», «Eliminar».
+    fn connection_card(&mut self, c: &Connection, engine_models: &[String], t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let p = &self.prefs;
+        let active = p.active.as_ref().filter(|a| a.connection == c.id);
+        let is_engine = c.id == ENGINE_ID;
+        let models: Vec<String> = if is_engine {
+            engine_models.to_vec()
+        } else if c.is_local_server() {
+            self.conns.servers.get(&c.id).and_then(|r| r.as_ref().ok()).cloned().filter(|l| !l.is_empty()).unwrap_or_else(|| c.models.clone())
+        } else {
+            c.models.clone()
+        };
+        let shown: Vec<String> = models.iter().map(|m| super::service::model_display(c.kind, m)).collect();
+        let models_line = match (shown.len(), is_engine) {
+            (0, true) => "Ningún modelo descargado.".to_string(),
+            (0, false) => "Sin modelos.".to_string(),
+            (_, _) => shown.join(" · "),
+        };
+        let where_ = c.where_();
+        let mut facts: Vec<String> = vec![c.kind.label().to_string()];
+        match &where_ {
+            super::prefs::Where::Local => facts.push("en este equipo, nada sale de él".into()),
+            super::prefs::Where::Own(h) => facts.push(format!("va a {h}, una dirección tuya")),
+            w => {
+                let region = c.region_for().filter(|_| !c.kind.regions().is_empty());
+                facts.push(match region {
+                    Some(r) => format!("región {}", r.label()),
+                    None => w.label().to_string(),
+                });
+            }
+        }
+        if c.kind.needs_key() {
+            facts.push(match keys::known(&c.id) {
+                Some(KeyPlace::Keyring) => "clave guardada".into(),
+                Some(KeyPlace::Session) => "clave solo en esta sesión".into(),
+                None => "sin clave".into(),
+            });
+        }
+        let (cu, ce, cd) = (c.id.clone(), c.id.clone(), c.id.clone());
+        let mut buttons = div().flex().flex_none().items_center().gap(t.space_1_5);
+        if active.is_none() {
+            buttons = buttons.child(Button::new(SharedString::from(format!("quill-conn-use-{}", c.id)), "Usar").sm().on_click(cx.listener(move |this, _, _, cx| this.use_connection(&cu, cx))));
+        }
+        buttons = buttons.child(Button::new(SharedString::from(format!("quill-conn-edit-{}", c.id)), "Cambiar…").sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
+            if ce == ENGINE_ID {
+                this.setup = super::setup::Setup::start(Some(SetupPath::Engine), &this.prefs, None);
+                this.show_setup(cx);
+            } else {
+                this.open_edit_connection(&ce, cx);
+            }
+        })));
+        if !is_engine {
+            buttons = buttons.child(
+                IconButton::new(SharedString::from(format!("quill-conn-del-{}", c.id)), IconName::Trash2).sm().tooltip("Eliminar").on_click(cx.listener(move |this, _, _, cx| this.ask_delete_connection(&cd, cx))),
+            );
+        }
+        let on = active.is_some();
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .child(Icon::new(super::connections::kind_icon(c.kind)).size(t.icon_md).color(if on { t.accent_text } else { t.text_muted }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_0_5)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_2)
+                            .child(div().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(c.display_name()))
+                            .children(on.then(|| fade_in(div().flex_none().child(StatusChip::new("En uso").tone(Tone::Accent).icon(IconName::Check)), replay_id(format!("quill-conn-on-{}", c.id), self.conns.active_epoch), t))),
+                    )
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(facts.join(" · ")))
+                    .child(div().text_size(t.text_xs).text_color(t.text_faint).child(match active {
+                        Some(a) if !a.model.is_empty() => format!("Modelos: {models_line} · en uso: {}", super::service::model_display(c.kind, &a.model)),
+                        _ => format!("Modelos: {models_line}"),
+                    })),
+            )
+            .child(buttons);
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .p(t.space_3)
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(if on { t.accent_soft } else { t.border })
+            .bg(if on { t.surface_sunken } else { t.bg_content })
+            .child(head);
+        // Where it sends, said where it is seen: the notice of a provider with no EU option, the region's note.
+        if c.custom_url().is_none() {
+            if let Some(n) = super::service::no_eu_notice(c.kind) {
+                card = card.child(Callout::new().tone(folio_ui::surfaces::CalloutTone::Warning).icon(IconName::TriangleAlert).text(n));
+            } else if let Some(n) = super::service::provider_note(c.kind, c.region_for()) {
+                card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child(n));
+            }
+        } else if c.kind.needs_key() {
+            card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Con una dirección propia, Folio no sabe dónde se procesa."));
+        }
+        // New rows (and the first paint of the page) come in; the rest stay still.
+        fade_in(card, replay_id(format!("quill-conn-{}", c.id), 0), t).into_any_element()
+    }
+
+    /// The connection just removed, fading out where it was.
+    fn render_leaving_connection(&mut self, c: &Connection, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_, _, presence) = self.conns.leaving.as_ref()?;
+        let el = div()
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .p(t.space_3)
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(t.border)
+            .child(Icon::new(super::connections::kind_icon(c.kind)).size(t.icon_md).color(t.text_faint))
+            .child(div().flex_1().min_w_0().truncate().text_color(t.text_muted).child(c.display_name()))
+            .id(SharedString::from(format!("quill-conn-gone-{}", c.id)));
+        folio_ui::motion::present(presence, el, format!("quill-conn-gone-{}", c.id), t, folio_ui::motion::Edge::Left, gpui::px(8.), cx)
     }
 
     /// «Índice y motor»: the notebook's index, meaning search and the engine's models on disk.
@@ -383,148 +454,6 @@ impl QuillHub {
         }
         col = col.child(SettingsSection::new("Modelos en este equipo").child(models));
         col.into_any_element()
-    }
-}
-
-impl QuillHub {
-    /// «Región» in Ajustes: saved, then checked against the model in use (each region serves its own models).
-    fn settings_region(&mut self, kind: ProviderKind, r: Region, cx: &mut Context<Self>) {
-        self.change_prefs(|p| {
-            p.regions.insert(kind.id().to_string(), r.id().to_string());
-        }, cx);
-        let url = self.prefs.base_url_for(kind);
-        // The address editor, if open, follows the region.
-        let shown = url.clone();
-        self.set_url_field.update(cx, |f, cx| f.set_value(&shown, cx));
-        let model = self.prefs.model_for(kind);
-        let url_checked = url.clone();
-        self.set_region_problem = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let res = run_blocking(move || {
-                let key = keys::load(kind);
-                super::backend::list_models(kind, &url, key.as_deref().map(|s| s.as_str()))
-            })
-            .await;
-            this.update(cx, |this, cx| {
-                // Said under «Región» (a toast would sit behind the Ajustes window).
-                this.set_region_problem = match res {
-                    Ok(list) if model.is_empty() || list.iter().any(|m| m.trim_start_matches("models/") == model) => None,
-                    Ok(_) => Some((format!("{} no ofrece {} en la región {}. Elige otro modelo en «Cambiar…».", kind.label(), super::service::model_display(kind, &model), r.label()), false)),
-                    Err(e) if super::service::eu_key_refused(kind, &url_checked, e.kind) => Some((super::service::EU_KEY_REFUSED.to_string(), true)),
-                    Err(e) => Some((format!("No se pudo comprobar la región {}: {}", r.label(), e.message), false)),
-                };
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// «Avanzado › Dirección del servidor» in Ajustes (folded): the official address of the region, or the user's own.
-    fn settings_address_row(&mut self, kind: ProviderKind, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> SettingsRow {
-        let custom = self.prefs.custom_url(kind);
-        let current = self.prefs.base_url_for(kind);
-        if !self.set_url_open {
-            let desc = match &custom {
-                Some(u) => format!("{u} (tuya). Folio no sabe dónde se procesa con ella."),
-                None => format!("{current} (oficial)."),
-            };
-            return SettingsRow::new("Avanzado: dirección del servidor").description(desc).control(
-                Button::new("quill-set-url-open", "Cambiar…").sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
-                    let url = this.prefs.base_url_for(kind);
-                    this.set_url_field.update(cx, |f, cx| f.set_value(&url, cx));
-                    this.set_url_error = None;
-                    this.set_url_open = true;
-                    cx.notify();
-                })),
-            );
-        }
-        let hint = self.set_url_error.clone().unwrap_or_else(|| {
-            format!("Solo para un proxy o una pasarela que hable la API de {}. Al guardar, Folio la comprueba pidiendo la lista de modelos.", kind.label())
-        });
-        let field = div()
-            .flex()
-            .flex_col()
-            .gap(t.space_1)
-                        .child(self.set_url_field.clone())
-            .child(div().text_size(t.text_xs).text_color(if self.set_url_error.is_some() { t.danger } else { t.text_faint }).child(hint));
-        let buttons = div()
-            .flex()
-            .gap(t.space_2)
-            .child(Button::new("quill-set-url-save", if self.set_url_busy { "Comprobando…" } else { "Guardar" }).sm().primary().disabled(self.set_url_busy).on_click(cx.listener(|this, _, _, cx| this.settings_save_url(cx))))
-            .child(Button::new("quill-set-url-reset", "Restablecer").sm().ghost().disabled(custom.is_none() || self.set_url_busy).on_click(cx.listener(move |this, _, _, cx| {
-                this.change_prefs(|p| {
-                    p.custom_urls.remove(kind.id());
-                }, cx);
-                let url = this.prefs.base_url_for(kind);
-                this.set_url_field.update(cx, |f, cx| f.set_value(&url, cx));
-                this.set_url_error = None;
-                cx.notify();
-            })))
-            .child(Button::new("quill-set-url-close", "Cerrar").sm().ghost().on_click(cx.listener(|this, _, _, cx| {
-                this.set_url_open = false;
-                cx.notify();
-            })));
-        SettingsRow::new("Avanzado: dirección del servidor")
-            .description(format!("Oficial: {}", self.prefs.official_url(kind)))
-            .below(fade_in(div().flex().flex_col().gap(t.space_2).child(field).child(buttons), replay_id("quill-set-url", 0), t))
-    }
-
-    /// Saves the address typed in Ajustes once the provider answers there with its list of models.
-    pub(crate) fn settings_save_url(&mut self, cx: &mut Context<Self>) {
-        let Some(kind) = self.prefs.provider.filter(|k| k.needs_key()) else { return };
-        let typed = self.set_url_field.read(cx).value().trim().trim_end_matches('/').to_string();
-        let official = self.prefs.official_url(kind);
-        if typed.is_empty() || typed == official {
-            self.change_prefs(|p| {
-                p.custom_urls.remove(kind.id());
-            }, cx);
-            self.set_url_open = false;
-            cx.notify();
-            return;
-        }
-        let url = match super::prefs::check_server_url(&typed) {
-            Ok(u) => u,
-            Err(e) => {
-                self.set_url_error = Some(e.into());
-                cx.notify();
-                return;
-            }
-        };
-        self.set_url_busy = true;
-        self.set_url_error = None;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let u = url.clone();
-            let res = run_blocking(move || {
-                let key = keys::load(kind);
-                super::backend::list_models(kind, &u, key.as_deref().map(|s| s.as_str()))
-            })
-            .await;
-            this.update(cx, |this, cx| {
-                this.set_url_busy = false;
-                match res {
-                    Ok(_) => {
-                        this.change_prefs(|p| {
-                            if super::prefs::is_official(kind, &url) {
-                                p.custom_urls.remove(kind.id());
-                                if let Some(r) = Region::of_url(&url).filter(|r| kind.regions().contains(r)) {
-                                    p.regions.insert(kind.id().to_string(), r.id().to_string());
-                                }
-                            } else {
-                                p.custom_urls.insert(kind.id().to_string(), url.clone());
-                            }
-                        }, cx);
-                        this.set_url_open = false;
-                    }
-                    Err(e) => this.set_url_error = Some(format!("No responde como {}: {}", kind.label(), e.message)),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 }
 

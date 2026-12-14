@@ -268,22 +268,24 @@ impl MemState {
     }
 }
 
-/// The memories given with a question (hook for backend.rs, on the question's thread): pinned ones and the
-/// closest to the question, within `budget_chars`, as sources of kind «memoria» (numbered with the others).
+/// The memory given with a question (hook for backend.rs, on the question's thread): the user's profile
+/// (restrictions, preferences, current facts; always, for the system prompt) and, as sources of kind «memoria»
+/// (numbered with the others), pinned memories and the closest to the question within `budget_chars`.
 /// Empty for the temporary chat, without a notebook, or if the memory cannot be read.
-pub fn memory_sources_for(db: &Path, embedder: Option<&dyn Embedder>, question: &str, temporary: bool, budget_chars: usize, cancel: &CancelToken) -> Vec<Source> {
+pub fn memory_for(db: &Path, embedder: Option<&dyn Embedder>, question: &str, temporary: bool, budget_chars: usize, cancel: &CancelToken) -> folio_quill::memory::MemoryContext {
     if temporary || budget_chars == 0 {
-        return Vec::new();
+        return Default::default();
     }
     let qv = embedder.and_then(|e| folio_quill::retrieve::query_vector(e, question, cancel).ok());
-    match open_reader(db).and_then(|s| folio_quill::memory::select_for_question(&s, qv.as_ref(), question, budget_chars)) {
+    match open_reader(db).and_then(|s| folio_quill::memory::select(&s, qv.as_ref(), question, budget_chars)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("[folio] quill: could not read the memory: {e:#}");
-            Vec::new()
+            Default::default()
         }
     }
 }
+
 
 /// The character budget for memories given the model's context (tokens): about a tenth of it, 800..4000.
 pub fn memory_budget(context_tokens: usize) -> usize {
@@ -599,6 +601,7 @@ impl QuillHub {
             provider: None,
             model: None,
             pinned: false,
+            extra: Default::default(),
         };
         let task = self.mem_job(cx, move |s| s.quill_memory_add(&new).map(|m| m.id));
         cx.spawn(async move |this, cx| {

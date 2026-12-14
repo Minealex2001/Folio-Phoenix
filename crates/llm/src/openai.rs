@@ -146,12 +146,31 @@ impl OpenAiCompat {
         if self.cfg.kind == ProviderKind::Mistral { mistral_id(id) } else { id.to_string() }
     }
 
+    /// A user message with pictures as content parts, pictures first:
+    /// - OpenAI (<https://developers.openai.com/api/docs/guides/images-vision>), Meta
+    ///   (<https://dev.meta.ai/docs/media-understanding>), LM Studio and llama-server
+    ///   (<https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md>, OpenAI-compatible):
+    ///   `{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,…"}}`.
+    /// - Mistral (<https://docs.mistral.ai/capabilities/vision/>) and Ollama
+    ///   (<https://docs.ollama.com/api/openai-compatibility>): `image_url` is the data URL itself, a string.
+    fn user_parts(&self, m: &Message) -> Vec<Value> {
+        let plain = matches!(self.cfg.kind, ProviderKind::Mistral | ProviderKind::Ollama);
+        let mut parts: Vec<Value> = m
+            .images
+            .iter()
+            .map(|i| if plain { json!({ "type": "image_url", "image_url": i.data_url() }) } else { json!({ "type": "image_url", "image_url": { "url": i.data_url() } }) })
+            .collect();
+        parts.push(json!({ "type": "text", "text": m.content }));
+        parts
+    }
+
     fn body(&self, req: &ChatRequest, with_temperature: bool) -> Vec<u8> {
         let messages: Vec<Value> = req
             .messages
             .iter()
             .map(|m| match m.role {
                 Role::System => json!({ "role": "system", "content": m.content }),
+                Role::User if !m.images.is_empty() => json!({ "role": "user", "content": self.user_parts(m) }),
                 Role::User => json!({ "role": "user", "content": m.content }),
                 Role::Assistant if m.tool_calls.is_empty() => json!({ "role": "assistant", "content": m.content }),
                 Role::Assistant => {

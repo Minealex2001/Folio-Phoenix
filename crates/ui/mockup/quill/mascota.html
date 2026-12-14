@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Folio: Quill, mascota, botón flotante y sugerencias vivas (maqueta)</title>
+<style>
+:root{
+  --bg-window:#111210;--bg:#181917;--chrome:#141513;--raised:#232421;--raised-h:#2c2d29;--chip:#262724;--hover:#242522;
+  --b:#2a2b27;--b-strong:#33342f;--t:#e9e8e1;--t2:#b3b2a8;--t3:#7d7c74;--ac:#a9c06a;--ac-soft:rgba(169,192,106,.12);
+  --leaf:#95a866;--ink:#1c1c19;--body:#fbf8f5;
+  --e-out:cubic-bezier(.22,.8,.24,1);--e-emph:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-window);color:var(--t);font:14px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:32px}
+h1{font:600 22px/1.2 Georgia,serif;margin:0 0 6px}
+.lead{color:var(--t2);max-width:980px;margin:0 0 26px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr));gap:26px;max-width:1300px}
+.frame{background:var(--bg);border:1px solid var(--b);border-radius:14px;padding:20px 22px 22px;position:relative;overflow:hidden}
+.frame h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);margin:0 0 4px;font-weight:600}
+.note{color:var(--t2);font-size:13px;margin:0 0 14px}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.btns button{background:var(--chip);color:var(--t);border:1px solid var(--b-strong);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit;font-size:12.5px}
+.btns button.on{border-color:var(--ac);color:var(--ac);background:var(--ac-soft)}
+.btns button:hover{background:var(--hover)}
+
+/* ---------------------------------------------------------------- the mascot */
+.quill{display:block;overflow:visible}
+.quill .outline{fill:none;stroke:var(--ink);stroke-width:7;stroke-linecap:round;stroke-linejoin:round}
+.quill .body{fill:var(--body)}
+.quill .leaf{fill:var(--leaf)}
+.quill .ink{fill:var(--ink)}
+.quill .line{stroke:var(--leaf);stroke-width:7;stroke-linecap:round;fill:none}
+.quill .brow{stroke:var(--ink);stroke-width:4.5;stroke-linecap:round;fill:none}
+.quill .rib{stroke:var(--ink);stroke-width:4;stroke-linecap:round;fill:none}
+.quill g{transform-box:view-box}
+/* every part has its own pivot */
+.q-whole{transform-origin:100px 182px}
+.q-leaf{transform-origin:118px 68px}
+.q-eyes{transform-origin:100px 112px;transform:translate(var(--lx,0px),var(--ly,0px));transition:transform .25s var(--e-out)}
+.q-eye{transform-box:fill-box;transform-origin:center}
+.q-brow{transform-origin:93px 86px}
+.q-lines path{opacity:0}
+.q-happy,.q-closed,.q-dots,.q-zz,.q-spark{opacity:0}
+
+/* idle: breathe, sway the leaf, blink */
+.quill .q-whole{animation:breathe 3.4s ease-in-out infinite}
+.quill .q-leaf{animation:sway 3s ease-in-out infinite}
+.quill .q-eye{animation:blink 5.2s infinite}
+.quill .q-eye.r{animation-delay:.04s}
+@keyframes breathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.025,.965)}}
+@keyframes sway{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(5deg)}}
+@keyframes blink{0%,46%,50%,100%{transform:scaleY(1)}48%{transform:scaleY(.1)}}
+
+/* hover / greeting: a hop and the three lines */
+.quill.hello .q-whole{animation:hop .7s var(--e-emph) 1, breathe 3.4s ease-in-out .7s infinite}
+.quill.hello .q-lines path{animation:pop .9s var(--e-out) both}
+.quill.hello .q-lines path:nth-child(2){animation-delay:.07s}
+.quill.hello .q-lines path:nth-child(3){animation-delay:.14s}
+@keyframes hop{0%{transform:translateY(0) scale(1,1)}25%{transform:translateY(0) scale(1.08,.9)}55%{transform:translateY(-14px) scale(.96,1.05)}80%{transform:translateY(0) scale(1.05,.94)}100%{transform:translateY(0) scale(1,1)}}
+@keyframes pop{0%{opacity:0;transform:translate(10px,10px)}40%{opacity:1}100%{opacity:0;transform:translate(-4px,-4px)}}
+
+/* thinking: eyes up, brow raised, leaf wiggles, three dots */
+.quill.thinking .q-eyes{transform:translate(4px,-6px);transition:transform .3s var(--e-out)}
+.quill.thinking .q-brow{transform:translateY(-4px) rotate(-6deg);transition:transform .3s var(--e-out)}
+.quill.thinking .q-leaf{animation:wiggle .5s ease-in-out infinite}
+.quill.thinking .q-dots{opacity:1}
+.quill.thinking .q-dots circle{animation:dot 1.1s ease-in-out infinite}
+.quill.thinking .q-dots circle:nth-child(2){animation-delay:.15s}
+.quill.thinking .q-dots circle:nth-child(3){animation-delay:.3s}
+@keyframes wiggle{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(9deg)}}
+@keyframes dot{0%,100%{transform:translateY(0);opacity:.35}40%{transform:translateY(-6px);opacity:1}}
+
+/* writing: quick nods while the answer streams */
+.quill.writing .q-whole{animation:nod .42s ease-in-out infinite}
+.quill.writing .q-leaf{animation:sway .84s ease-in-out infinite}
+.quill.writing .q-eyes{transform:translate(-3px,5px)}
+@keyframes nod{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(2px) rotate(-2deg)}}
+
+/* listening (dictation): the body follows the voice level */
+.quill.listening .q-whole{animation:none;transform:scale(calc(1 + var(--lv,0)*.06),calc(1 - var(--lv,0)*.05))}
+.quill.listening .q-lines path{opacity:calc(var(--lv,0));transform:translate(calc(var(--lv,0)*-3px),calc(var(--lv,0)*-3px))}
+.quill.listening .q-leaf{animation:sway 1.6s ease-in-out infinite}
+
+/* happy (done, learnt something): ^ ^ eyes, a hop, a sparkle */
+.quill.happy .q-eye{opacity:0}
+.quill.happy .q-happy{opacity:1}
+.quill.happy .q-whole{animation:hop .8s var(--e-emph) 2}
+.quill.happy .q-spark{animation:spark 1.2s var(--e-out) 2}
+@keyframes spark{0%{opacity:0;transform:scale(.3) rotate(0)}40%{opacity:1;transform:scale(1.1) rotate(40deg)}100%{opacity:0;transform:scale(.6) rotate(90deg)}}
+.q-spark{transform-box:fill-box;transform-origin:center}
+
+/* sleeping (long idle): closed eyes, slow breath, zZ */
+.quill.sleeping .q-eye{opacity:0}
+.quill.sleeping .q-closed{opacity:1}
+.quill.sleeping .q-whole{animation:breathe 5.5s ease-in-out infinite}
+.quill.sleeping .q-leaf{animation:droop 5.5s ease-in-out infinite}
+.quill.sleeping .q-zz{opacity:1}
+.quill.sleeping .q-zz text{animation:zz 3.2s linear infinite}
+.quill.sleeping .q-zz text:nth-child(2){animation-delay:1.6s}
+@keyframes droop{0%,100%{transform:rotate(14deg)}50%{transform:rotate(19deg)}}
+@keyframes zz{0%{opacity:0;transform:translate(0,0)}20%{opacity:1}100%{opacity:0;transform:translate(16px,-26px)}}
+
+/* oops (error): a shake, a drop */
+.quill.oops .q-whole{animation:shake .5s ease-in-out 2}
+.quill.oops .q-brow{transform:rotate(10deg) translateY(2px)}
+.quill.oops .q-leaf{transform:rotate(22deg)}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px) rotate(-3deg)}75%{transform:translateX(5px) rotate(3deg)}}
+
+@media (prefers-reduced-motion:reduce){
+  .quill *{animation:none!important;transition:none!important}
+  .quill.reduce-keep .q-eye{animation:blink 5.2s infinite!important} /* blinking is not «motion»: kept */
+}
+
+/* ---------------------------------------------------------------- frame 1: stage */
+.stage{display:flex;gap:26px;align-items:flex-end;flex-wrap:wrap}
+.stage .big{width:200px;height:200px;border-radius:20px;background:var(--chrome);border:1px solid var(--b);display:grid;place-items:center}
+.stage .big.light{background:#f5f4ef}
+.sizes{display:flex;gap:18px;align-items:flex-end}
+.sizes figure{margin:0;text-align:center;color:var(--t3);font-size:11px}
+.states{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:18px}
+.states figure{margin:0;background:var(--chrome);border:1px solid var(--b);border-radius:12px;padding:10px 6px 8px;text-align:center;font-size:12px;color:var(--t2)}
+.states figure b{display:block;color:var(--t);font-weight:600;font-size:12.5px}
+.states svg{width:78px;height:78px;margin:0 auto 4px}
+
+/* ---------------------------------------------------------------- frame 2: empty chat */
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:8px 0 6px}
+.empty .face{position:relative;width:92px;height:92px}
+.empty h3{font:500 22px/1.2 Georgia,serif;margin:6px 0 4px}
+.empty .sub{color:var(--t2);font-size:13px;max-width:460px;margin:0 0 14px}
+.sugg{width:100%;display:flex;flex-direction:column;gap:2px}
+.srow{position:relative;height:38px;border-radius:9px;overflow:hidden;cursor:pointer}
+.srow:hover{background:var(--hover)}
+.sitem{position:absolute;inset:0;display:flex;align-items:center;gap:11px;padding:0 10px;text-align:left;color:var(--t);font-size:13.5px;transition:transform .42s var(--e-out),opacity .42s var(--e-out)}
+.sitem>span:first-of-type{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sitem .why{margin-left:auto;padding-left:8px;color:var(--t3);font-size:11.5px;white-space:nowrap}
+.sitem.out{transform:translateY(-16px);opacity:0}
+.sitem.in{transform:translateY(16px);opacity:0}
+svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none;color:var(--t2)}
+.srow:hover svg.i{color:var(--ac)}
+.composer{width:100%;margin-top:14px;border:1px solid var(--b-strong);border-radius:16px;background:#141513;padding:12px 14px 8px;color:var(--t3);text-align:left}
+.composer .bar{display:flex;gap:10px;margin-top:10px;align-items:center}
+.composer .send{margin-left:auto;width:30px;height:30px;border-radius:10px;background:var(--chip);display:grid;place-items:center}
+
+/* ---------------------------------------------------------------- frame 3: corner */
+.app{position:relative;height:470px;border-radius:12px;border:1px solid var(--b);background:var(--bg);overflow:hidden;display:flex}
+.side{width:150px;background:var(--chrome);border-right:1px solid var(--b);padding:12px;color:var(--t3);font-size:12px}
+.side div{padding:5px 6px;border-radius:6px}
+.page{flex:1;padding:26px 30px;color:var(--t2)}
+.page h4{font:500 24px/1.2 Georgia,serif;color:var(--t);margin:0 0 12px}
+.page p{margin:0 0 9px;max-width:420px}
+.status{position:absolute;left:0;right:0;bottom:0;height:24px;border-top:1px solid var(--b);background:var(--chrome);font-size:11px;color:var(--t3);display:flex;align-items:center;padding:0 10px}
+.fab{position:absolute;right:16px;bottom:38px;width:52px;height:52px;border-radius:50%;background:var(--raised);border:1px solid var(--b-strong);
+  box-shadow:0 8px 24px rgba(0,0,0,.45);display:grid;place-items:center;cursor:pointer;transition:transform .2s var(--e-out),box-shadow .2s}
+.fab:hover{transform:translateY(-2px) scale(1.04);box-shadow:0 12px 30px rgba(0,0,0,.55)}
+.fab svg{width:40px;height:40px}
+.fab .badge{position:absolute;top:-2px;right:-2px;width:12px;height:12px;border-radius:50%;background:var(--ac);border:2px solid var(--bg)}
+.tip{position:absolute;right:76px;bottom:48px;background:var(--raised);border:1px solid var(--b-strong);border-radius:10px;padding:7px 11px;font-size:12.5px;color:var(--t);
+  box-shadow:0 8px 24px rgba(0,0,0,.45);white-space:nowrap;animation:tipin .3s var(--e-out) both}
+.tip span{color:var(--t3)}
+@keyframes tipin{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+.mini{position:absolute;right:16px;bottom:38px;width:340px;height:390px;border-radius:16px;background:var(--raised);border:1px solid var(--b-strong);
+  box-shadow:0 18px 50px rgba(0,0,0,.6);transform-origin:100% 100%;display:flex;flex-direction:column;overflow:hidden;
+  transition:transform .32s var(--e-emph),opacity .22s var(--e-out)}
+.mini.closed{transform:scale(.14);opacity:0;pointer-events:none}
+.mini .hd{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--b);font-size:13px}
+.mini .hd svg.q{width:26px;height:26px}
+.mini .hd .sp{flex:1}
+.mini .hd .ib{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--t2);cursor:pointer}
+.mini .hd .ib:hover{background:var(--hover)}
+.mini .bd{flex:1;padding:12px;display:flex;flex-direction:column;justify-content:flex-end;gap:6px}
+.mini .bd .srow{height:34px}
+.mini .bd .sitem{font-size:13px}
+.mini .hi{display:flex;flex-direction:column;align-items:center;gap:4px;padding:18px 12px 0;color:var(--t);font:500 16px/1.3 Georgia,serif;text-align:center}
+.mini .in{margin:0 12px 12px;border:1px solid var(--b-strong);border-radius:12px;padding:9px 12px;color:var(--t3);font-size:13px;background:#141513}
+.menu{position:absolute;right:76px;bottom:40px;width:230px;background:var(--raised);border:1px solid var(--b-strong);border-radius:10px;padding:5px;box-shadow:0 12px 32px rgba(0,0,0,.5);font-size:13px;animation:tipin .2s var(--e-out) both}
+.menu div{padding:6px 9px;border-radius:7px;display:flex;align-items:center;gap:9px}
+.menu div:hover{background:var(--hover)}
+.menu hr{border:0;border-top:1px solid var(--b);margin:4px 2px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<!-- Quill, in pieces: each <g> is animated on its own (the app does the same with one SVG per piece and a transform) -->
+<symbol id="quill" viewBox="0 0 200 200" overflow="visible">
+  <g class="q-lines"><path class="line" d="M44 22 L50 40"/><path class="line" d="M24 40 L38 51"/><path class="line" d="M14 64 L31 67"/></g>
+  <g class="q-whole">
+    <g class="q-leaf"><g transform="translate(118 68) scale(1.3) translate(-118 -68)">
+      <path class="leaf" d="M116 70 C110 44 128 22 172 12 C170 34 160 56 142 66 L148 74 C140 76 128 78 116 70 Z"/>
+      <path class="outline" d="M116 70 C110 44 128 22 172 12 C170 34 160 56 142 66 L148 74 C140 76 128 78 116 70 Z"/>
+      <path class="rib" d="M120 68 C130 52 144 38 158 28"/>
+    </g></g>
+    <path class="body" d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z"/>
+    <path class="outline" d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z"/>
+    <path class="q-brow brow" d="M80 92 C86 84 98 82 106 88"/>
+    <g class="q-eyes">
+      <ellipse class="q-eye l ink" cx="88" cy="110" rx="6" ry="12" transform="rotate(18 88 110)"/>
+      <ellipse class="q-eye r ink" cx="112" cy="118" rx="6" ry="12" transform="rotate(18 112 118)"/>
+      <path class="q-happy brow" d="M80 114 Q88 104 96 114 M104 122 Q112 112 120 122"/>
+      <path class="q-closed brow" d="M80 112 Q88 118 96 112 M104 120 Q112 126 120 120"/>
+    </g>
+    <g class="q-dots ink"><circle cx="132" cy="46" r="4"/><circle cx="146" cy="40" r="4"/><circle cx="160" cy="34" r="4"/></g>
+  </g>
+  <path class="q-spark" fill="var(--leaf)" d="M40 96 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 l10 -4 Z"/>
+  <g class="q-zz" fill="var(--t2)" font-family="Georgia,serif" font-weight="700"><text x="150" y="60" font-size="18">z</text><text x="150" y="60" font-size="13">z</text></g>
+</symbol>
+<symbol id="i-cal" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8M16 17H8"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.8a.5.5 0 0 0-.8-.4L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="i-brain" viewBox="0 0 24 24"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/></symbol>
+<symbol id="i-lang" viewBox="0 0 24 24"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="i-max" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+<symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M9.9 4.2A10 10 0 0 1 12 4c6.4 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A17 17 0 0 0 2 12s3.6 8 10 8a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
+</defs></svg>
+
+<h1>Quill: mascota, botón flotante y sugerencias vivas</h1>
+<p class="lead">Quill pasa a ser el personaje del dibujo, hecho por piezas (cuerpo, ojos, ceja, hoja y rayitas) para que cada una se mueva por su cuenta. Siempre está vivo: respira, parpadea, mueve la hoja y te sigue con la mirada; cambia de gesto según lo que hace. Vive en la esquina inferior derecha, como el de Notion, y en la pantalla de Quill. Las sugerencias salen de tu libreta y van cambiando.</p>
+
+<div class="grid">
+
+<div class="frame">
+  <h2>1 · Quill y sus gestos</h2>
+  <p class="note">Pasa el ratón por la caja grande: te mira. Elige un gesto para verlo. Con «Reducir movimiento» se queda quieto (solo parpadea).</p>
+  <div class="stage">
+    <div class="big" id="bigbox"><svg class="quill" id="big" width="150" height="150"><use href="#quill"/></svg></div>
+    <div class="big light"><svg class="quill" width="150" height="150"><use href="#quill"/></svg></div>
+    <div class="sizes">
+      <figure><svg class="quill" width="64" height="64"><use href="#quill"/></svg>64</figure>
+      <figure><svg class="quill" width="40" height="40"><use href="#quill"/></svg>40</figure>
+      <figure><svg class="quill" width="24" height="24"><use href="#quill"/></svg>24</figure>
+    </div>
+  </div>
+  <div class="btns" id="statebtns">
+    <button data-s="" class="on">En reposo</button><button data-s="hello">Hola (al pasar el ratón)</button><button data-s="thinking">Pensando</button>
+    <button data-s="writing">Escribiendo</button><button data-s="listening">Escuchando (dictado)</button><button data-s="happy">Contento (hecho / aprendió algo)</button>
+    <button data-s="oops">Ups (error)</button><button data-s="sleeping">Dormido (sin uso un rato)</button>
+  </div>
+  <div class="states">
+    <figure><svg class="quill thinking"><use href="#quill"/></svg><b>Pensando</b>buscando en la libreta</figure>
+    <figure><svg class="quill writing"><use href="#quill"/></svg><b>Escribiendo</b>mientras sale la respuesta</figure>
+    <figure><svg class="quill happy"><use href="#quill"/></svg><b>Contento</b>cambio hecho, recuerdo nuevo</figure>
+    <figure><svg class="quill sleeping"><use href="#quill"/></svg><b>Dormido</b>tras 10 min sin uso</figure>
+  </div>
+</div>
+
+<div class="frame">
+  <h2>2 · Pantalla de Quill: sugerencias que cambian</h2>
+  <p class="note">Salen de lo que tienes ahora: la página abierta, la próxima reunión, tareas que vencen, la última reunión, tu memoria, la hora y el día. Cada pocos segundos una se cambia por otra, de una en una; al pasar el ratón se paran. A la derecha, en pequeño, por qué te la sugiere.</p>
+  <div class="empty">
+    <div class="face"><svg class="quill" id="face" width="92" height="92"><use href="#quill"/></svg></div>
+    <h3>¿En qué te ayudo?</h3>
+    <div class="sub">Pregunta lo que quieras sobre «Libreta de prueba». Quill busca en tus páginas, tareas, reuniones y eventos, y te dice de dónde lo saca.</div>
+    <div class="sugg" id="sugg"></div>
+    <div class="composer">Pregunta o pide lo que quieras a tu libreta… (@ para añadir páginas)
+      <div class="bar"><svg class="i"><use href="#i-plus"/></svg><svg class="i"><use href="#i-at"/></svg><svg class="i"><use href="#i-mic"/></svg><span class="send"><svg class="i"><use href="#i-up"/></svg></span></div></div>
+  </div>
+</div>
+
+<div class="frame" style="grid-column:1/-1">
+  <h2>3 · En la esquina: Quill flotante</h2>
+  <p class="note">Abajo a la derecha, encima de la barra de estado, en todas las pantallas salvo la propia de Quill (y se esconde si el panel de Quill ya está abierto). Al pasar el ratón saluda y dice qué puede hacer aquí. Clic: un chat pequeño que sale de él, con las sugerencias de esta página, y botones para pasarlo al panel o a pantalla completa. Mientras responde se le ve pensar y escribir; si aprendió algo, un punto verde. Clic derecho: ocultarlo.</p>
+  <div class="app">
+    <div class="side"><div>Inicio</div><div>Notas</div><div>Tareas</div><div>Calendario</div><div>Reuniones</div><div>Quill</div></div>
+    <div class="page"><h4>Plan de lanzamiento</h4><p>Objetivo: lanzar la versión 2 el 3 de febrero con la campaña de marketing.</p><p>Riesgos: el proveedor de pagos todavía no ha firmado; la web nueva depende del equipo de diseño.</p><p>Próximos pasos: cerrar el presupuesto con finanzas y preparar la demo para ventas.</p></div>
+    <div class="status">Guardado</div>
+    <div class="tip" id="tip" style="display:none">Pregúntame sobre «Plan de lanzamiento» <span>· clic</span></div>
+    <div class="menu" id="menu" style="display:none">
+      <div><svg class="i"><use href="#i-panel"/></svg>Abrir en el panel</div>
+      <div><svg class="i"><use href="#i-eyeoff"/></svg>Ocultar en esta página</div>
+      <div><svg class="i"><use href="#i-eyeoff"/></svg>Ocultar siempre</div>
+      <hr><div><svg class="i"><use href="#i-gear"/></svg>Ajustes de Quill…</div>
+    </div>
+    <div class="mini closed" id="mini">
+      <div class="hd"><svg class="quill q" id="minif"><use href="#quill"/></svg><b>Quill</b><span class="sp"></span>
+        <span class="ib" title="Pasar al panel"><svg class="i"><use href="#i-panel"/></svg></span>
+        <span class="ib" title="Pantalla completa"><svg class="i"><use href="#i-max"/></svg></span>
+        <span class="ib" id="minix" title="Cerrar"><svg class="i"><use href="#i-x"/></svg></span></div>
+      <div class="hi"><svg class="quill" id="minihi" width="64" height="64"></svg><div>¿Qué hacemos con «Plan de lanzamiento»?</div></div><div class="bd" id="minisugg"></div>
+      <div class="in">Pregunta sobre «Plan de lanzamiento»…</div>
+    </div>
+    <div class="fab" id="fab"><svg class="quill" id="fabq"><use href="#quill"/></svg><span class="badge" id="badge" style="display:none"></span></div>
+  </div>
+  <div class="btns">
+    <button onclick="setFab('thinking')">Simular: pensando</button><button onclick="setFab('writing')">Simular: escribiendo</button>
+    <button onclick="setFab('happy');document.getElementById('badge').style.display=''">Simular: aprendió algo</button><button onclick="setFab('')">En reposo</button>
+  </div>
+</div>
+
+</div>
+
+<script>
+// Each mascot gets its own copy of the pieces (styles do not reach inside <use>).
+const QSRC=document.getElementById('quill');
+document.querySelectorAll('svg.quill').forEach(q=>{q.setAttribute('viewBox','0 0 200 200');q.setAttribute('overflow','visible');q.innerHTML=QSRC.innerHTML;});
+// ---------------------------------------------------------------- state buttons (frame 1)
+const big=document.getElementById('big');
+document.querySelectorAll('#statebtns button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#statebtns button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
+  big.setAttribute('class','quill '+b.dataset.s);
+});
+// listening: fake voice level
+let t=0;setInterval(()=>{t+=.25;const lv=Math.max(0,Math.sin(t)*.5+Math.sin(t*2.7)*.35+.2);document.querySelectorAll('.quill.listening').forEach(q=>q.style.setProperty('--lv',lv.toFixed(2)))},90);
+// eyes follow the pointer (each mascot looks at it, a few px at most)
+document.addEventListener('mousemove',e=>{
+  document.querySelectorAll('svg.quill').forEach(q=>{
+    if(/thinking|writing|sleeping|happy/.test(q.getAttribute('class')))return;
+    const r=q.getBoundingClientRect();const cx=r.left+r.width/2,cy=r.top+r.height/2;
+    const dx=e.clientX-cx,dy=e.clientY-cy,d=Math.hypot(dx,dy)||1,k=Math.min(1,d/300);
+    q.style.setProperty('--lx',(dx/d*k*4).toFixed(1)+'px');q.style.setProperty('--ly',(dy/d*k*4).toFixed(1)+'px');
+  });
+});
+// ---------------------------------------------------------------- dynamic suggestions (frame 2)
+const POOL=[
+  ['file','Resume «Plan de lanzamiento»','página abierta'],
+  ['cal','Prepara mi reunión de las 11:00 con Marketing','dentro de 40 min'],
+  ['alert','¿Qué tengo atrasado?','3 tareas vencidas'],
+  ['check','¿Qué vence mañana?','2 tareas'],
+  ['video','¿Qué se decidió en «Reunión con ventas»?','ayer'],
+  ['sun','Plan para hoy','buenos días'],
+  ['history','¿Qué he cambiado esta semana?','12 páginas editadas'],
+  ['lang','Traduce «Plan de lanzamiento» al inglés','página abierta'],
+  ['brain','¿Qué sabes de mí?','tu memoria'],
+];
+const row=(p)=>`<svg class="i"><use href="#i-${p[0]}"/></svg><span>${p[1]}</span><span class="why">${p[2]}</span>`;
+function mountSugg(el,n){
+  el.innerHTML='';const shown=POOL.slice(0,n);let next=n;
+  shown.forEach(p=>{const r=document.createElement('div');r.className='srow';r.innerHTML=`<div class="sitem">${row(p)}</div>`;el.appendChild(r)});
+  let paused=false;el.onmouseenter=()=>paused=true;el.onmouseleave=()=>paused=false;
+  let slot=0;
+  setInterval(()=>{
+    if(paused||matchMedia('(prefers-reduced-motion: reduce)').matches&&false)return;
+    const r=el.children[slot%n];slot++;const old=r.querySelector('.sitem');
+    const p=POOL[next%POOL.length];next++;
+    const nu=document.createElement('div');nu.className='sitem in';nu.innerHTML=row(p);r.appendChild(nu);
+    requestAnimationFrame(()=>{old.classList.add('out');nu.classList.remove('in')});
+    setTimeout(()=>old.remove(),450);
+  },2600);
+}
+mountSugg(document.getElementById('sugg'),4);
+mountSugg(document.getElementById('minisugg'),3);
+// greet when hovering the face
+const face=document.getElementById('face');face.parentElement.onmouseenter=()=>{face.setAttribute('class','quill hello');setTimeout(()=>face.setAttribute('class','quill'),1600)};
+// ---------------------------------------------------------------- corner (frame 3)
+const fab=document.getElementById('fab'),fabq=document.getElementById('fabq'),tip=document.getElementById('tip'),mini=document.getElementById('mini'),menu=document.getElementById('menu');
+function setFab(s){fabq.setAttribute('class','quill '+s);document.getElementById('minif').setAttribute('class','quill q '+s)}
+fab.onmouseenter=()=>{if(!mini.classList.contains('closed'))return;tip.style.display='';if(!/thinking|writing/.test(fabq.getAttribute('class')))setFab('hello')};
+fab.onmouseleave=()=>{tip.style.display='none';if(/hello/.test(fabq.getAttribute('class')))setTimeout(()=>setFab(''),900)};
+fab.onclick=()=>{tip.style.display='none';menu.style.display='none';document.getElementById('badge').style.display='none';mini.classList.remove('closed');fab.style.opacity='0'};
+document.getElementById('minix').onclick=()=>{mini.classList.add('closed');fab.style.opacity='1'};
+fab.oncontextmenu=e=>{e.preventDefault();tip.style.display='none';menu.style.display=menu.style.display?'':'none'};
+</script>
+<style>
+/* eyes follow the pointer: the vars are set per mascot by the script */
+svg.quill{--lx:0px;--ly:0px}
+</style>
+</body>
+</html>

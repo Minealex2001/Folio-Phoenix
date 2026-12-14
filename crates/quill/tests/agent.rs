@@ -480,7 +480,8 @@ fn learning_adds_dedupes_updates_and_protects_edits() {
     let s = Mutex::new(s);
     let edited = s.lock().unwrap().quill_memory_add(&QuillNewMemory { text: "El usuario toma té por las mañanas".into(), source_kind: "chat".into(), ..Default::default() }).unwrap();
     s.lock().unwrap().quill_memory_set_text(edited.id, "El usuario toma café con el desayuno", true).unwrap();
-    let old = s.lock().unwrap().quill_memory_add(&QuillNewMemory { text: "El usuario vive en Madrid".into(), source_kind: "chat".into(), ..Default::default() }).unwrap();
+    // Learnt from an earlier note (a note may update what another note said; never what the user said in a chat).
+    let old = s.lock().unwrap().quill_memory_add(&QuillNewMemory { text: "El usuario vive en Madrid".into(), source_kind: "page".into(), ..Default::default() }).unwrap();
 
     let reply = format!(
         "Aquí van:\n```json\n[{{\"op\":\"añadir\",\"texto\":\"Lucía lleva el lanzamiento de Faro.\"}},\

@@ -76,8 +76,19 @@ pub fn embedding_choice() -> Option<ModelChoice> {
     catalog::by_id(catalog::DEFAULT_EMBED).map(ModelChoice::from)
 }
 
+/// A model of the catalogue or a vision projector (`catalog::PROJECTORS`) by id.
+fn find(id: &str) -> Option<&'static ModelSpec> {
+    catalog::by_id(id).or_else(|| catalog::PROJECTORS.iter().map(|(_, p)| p).find(|p| p.id == id))
+}
+
+/// The vision projector of a chat model and whether it is on disk: `None` when the model does not see pictures.
+pub fn vision(chat_id: &str) -> Option<(&'static ModelSpec, bool)> {
+    let p = catalog::vision_for(chat_id)?;
+    Some((p, model_ready(p.id)))
+}
+
 pub fn dl_state(id: &str) -> DlView {
-    let Some(m) = catalog::by_id(id) else { return DlView::Missing };
+    let Some(m) = find(id) else { return DlView::Missing };
     let Some(dir) = llm_dir() else { return DlView::Missing };
     {
         let mut dl = DL.lock().unwrap_or_else(|e| e.into_inner());
@@ -119,7 +130,7 @@ pub fn any_downloading() -> bool {
 
 /// Start or resume a download (the running one, of another model, is paused first).
 pub fn download(id: &str) {
-    let (Some(m), Some(dir)) = (catalog::by_id(id), llm_dir()) else { return };
+    let (Some(m), Some(dir)) = (find(id), llm_dir()) else { return };
     let mut dl = DL.lock().unwrap_or_else(|e| e.into_inner());
     if dl.as_ref().is_some_and(|d| d.model.id == m.id && !d.finished()) {
         return;
@@ -140,7 +151,7 @@ pub fn pause() {
 }
 
 pub fn delete(id: &str) -> Result<(), String> {
-    let (Some(m), Some(dir)) = (catalog::by_id(id), llm_dir()) else { return Ok(()) };
+    let (Some(m), Some(dir)) = (find(id), llm_dir()) else { return Ok(()) };
     {
         let mut dl = DL.lock().unwrap_or_else(|e| e.into_inner());
         if dl.as_ref().is_some_and(|d| d.model.id == m.id) {
@@ -153,7 +164,7 @@ pub fn delete(id: &str) -> Result<(), String> {
 }
 
 pub fn model_ready(id: &str) -> bool {
-    match (catalog::by_id(id), llm_dir()) {
+    match (find(id), llm_dir()) {
         (Some(m), Some(dir)) => download::on_disk(&dir, m) == OnDisk::Ready,
         _ => false,
     }
@@ -174,6 +185,11 @@ pub fn mark_warmed(model: &str) {
 pub fn model_path(id: &str) -> Option<(&'static ModelSpec, PathBuf)> {
     let (m, dir) = (catalog::by_id(id)?, llm_dir()?);
     (download::on_disk(&dir, m) == OnDisk::Ready).then(|| (m, download::path(&dir, m)))
+}
+
+fn model_path_of(m: &'static ModelSpec) -> Option<PathBuf> {
+    let dir = llm_dir()?;
+    (download::on_disk(&dir, m) == OnDisk::Ready).then(|| download::path(&dir, m))
 }
 
 /// The engine's files next to Folio (`folio-llm-worker` and `llama/`); `None` when this build has none.
@@ -235,7 +251,9 @@ pub fn chat(engine: &Engine, model: &str) -> Result<EngineChat, LlmError> {
         return Err(engine_error("El modelo no está descargado. Descárgalo en Ajustes › Quill."));
     };
     let make: folio_llm::engine::MakeProvider = Arc::new(folio_llm::provider_for);
-    Ok(EngineChat::new(engine.clone(), spec.name, path, LoadOptions::for_model(spec), make))
+    // The vision projector, when it is on disk: the model then sees the pictures of a question.
+    let mmproj = catalog::vision_for(spec.id).and_then(|p| model_path_of(p));
+    Ok(EngineChat::new(engine.clone(), spec.name, path, LoadOptions { mmproj, ..LoadOptions::for_model(spec) }, make))
 }
 
 /// The local search model, when it is on disk.

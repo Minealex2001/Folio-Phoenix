@@ -32,6 +32,8 @@ pub struct Spec {
     pub threads: Option<u32>,
     pub pooling: Option<Pooling>,
     pub reasoning: Option<bool>,
+    /// Chat: the vision projector (`--mmproj`, <https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md>).
+    pub mmproj: Option<PathBuf>,
 }
 
 impl Spec {
@@ -65,6 +67,9 @@ impl Spec {
                 a.push("--jinja".into());
                 if let Some(r) = self.reasoning {
                     a.extend(["--reasoning".into(), if r { "on" } else { "off" }.into()]);
+                }
+                if let Some(p) = &self.mmproj {
+                    a.extend(["--mmproj".into(), p.to_string_lossy().into_owned()]);
                 }
             }
             Slot::Embed => {
@@ -374,7 +379,7 @@ mod tests {
 
     #[test]
     fn arguments_keep_the_key_out_and_bind_loopback() {
-        let s = Spec { slot: Slot::Embed, model: "m.gguf".into(), ctx: 2048, gpu_layers: -1, threads: Some(4), pooling: Some(Pooling::Last), reasoning: Some(false) };
+        let s = Spec { slot: Slot::Embed, model: "m.gguf".into(), ctx: 2048, gpu_layers: -1, threads: Some(4), pooling: Some(Pooling::Last), reasoning: Some(false), mmproj: None };
         let a = s.args(1234).join(" ");
         assert!(!a.contains("--reasoning"), "chat only");
         assert!(a.contains("--host 127.0.0.1 --port 1234"));
@@ -382,8 +387,11 @@ mod tests {
         assert!(a.contains("--pooling last") && a.contains("-t 4") && a.contains("-ngl 999"));
         assert!(a.contains("--no-webui") && a.contains("--offline") && a.contains("--no-slots"));
         assert!(!a.contains("api-key"));
-        let c = Spec { slot: Slot::Chat, gpu_layers: 0, ..s };
+        let c = Spec { slot: Slot::Chat, gpu_layers: 0, ..s.clone() };
         assert!(c.args(1).join(" ").contains("--jinja") && c.args(1).join(" ").contains("-ngl 0") && c.args(1).join(" ").contains("--reasoning off"));
+        assert!(!c.args(1).join(" ").contains("--mmproj"));
+        let v = Spec { mmproj: Some("mmproj.gguf".into()), ..c };
+        assert!(v.args(1).join(" ").contains("--mmproj mmproj.gguf"));
         assert_eq!(random_key().len(), 64);
         assert_ne!(random_key(), random_key());
     }

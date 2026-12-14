@@ -8,7 +8,9 @@ use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::surfaces::{CalloutTone, EmptyState};
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, HighlightStyle, InteractiveText, SharedString, StyledText, Window, div, px, relative};
+use gpui::{AnimationExt, AnyElement, Context, ExternalPaths, FontWeight, HighlightStyle, InteractiveText, ObjectFit, SharedString, StyledText, Window, div, px, relative};
+
+use super::attachments::{ChatImage, DraftImage, PageHit};
 
 use super::answer_text::{self, ParaKind};
 use super::service::{QuillHub, Surface, TurnState, UiTurn};
@@ -180,7 +182,8 @@ impl QuillHub {
 
     fn render_turn(&mut self, turn: &UiTurn, last: bool, surface: Surface, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         // The question just sent rises from the composer into the conversation.
-        let q = slide_in(div().flex().flex_col().child(ChatBubble::new(turn.question.clone())), replay_id("quill-q", turn.id as usize), t, Edge::Bottom, px(if last { 14. } else { 6. }), t.motion_slow);
+        let att = self.render_question_attachments(turn, t, cx);
+        let q = slide_in(div().flex().flex_col().gap(t.space_1_5).children(att).child(ChatBubble::new(turn.question.clone())), replay_id("quill-q", turn.id as usize), t, Edge::Bottom, px(if last { 14. } else { 6. }), t.motion_slow);
         let mut answer = div().flex().flex_col().gap(t.space_2_5);
         // actions: what Quill read and wants to change, with its permission cards
         if let Some(steps) = self.render_steps(turn, t, cx) {
@@ -387,7 +390,11 @@ impl QuillHub {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_citation(&cc, cx))),
             );
         }
-        let (icon, label, color) = egress_label(egress, place, t);
+        let (icon, mut label, color) = egress_label(egress, place, t);
+        // pictures that went with the question are said on the line itself
+        if egress.left_machine() && !turn.images.is_empty() {
+            label.push_str(if turn.images.len() == 1 { ", con la imagen" } else { ", con las imágenes" });
+        }
         let _ = provider;
         let open = self.egress_open == Some(turn.id);
         let id = turn.id;
@@ -436,6 +443,15 @@ impl QuillHub {
             });
             if turn.sent.from_open_page {
                 lines.push("Parte de la página abierta.".into());
+            }
+            let attached = turn.pages.iter().filter(|p| Some(&p.page_id) != turn.open_page.as_ref()).count();
+            if attached > 0 {
+                lines.push(if attached == 1 { "Parte de la página que añadiste.".into() } else { format!("Parte de las {attached} páginas que añadiste.") });
+            }
+            match turn.images.len() {
+                0 => {}
+                1 => lines.push("La imagen que adjuntaste.".into()),
+                n => lines.push(format!("Las {n} imágenes que adjuntaste.")),
             }
         } else {
             let read = match turn.sent.passages {
@@ -600,118 +616,749 @@ impl QuillHub {
         card.into_any_element()
     }
 
-    /// The question box: the field, send (or stop), and below it what Quill is looking at.
+    /// The question box (mockup `adjuntos.html`): pictures and page cards above the text, then the text (or the
+    /// dictation line), then the bar with «+», «@», the microphone and send. Below it, a short note when needed.
     fn render_composer(&mut self, surface: Surface, t: &folio_ui::Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let sid = surface as usize;
+        self.want_page_info(cx);
         let input = self.input(surface).clone();
         let empty = input.read(cx).value().trim().is_empty();
         let focused = input.read(cx).is_focused(window);
         let busy = self.busy();
+        let dictating = self.dictation.active() && self.dictation.surface == surface;
+        let blocked = self.compose.loading() || dictating;
         // The send button: empty → ready → «Detener», each change pops in.
         let (state, action) = if busy {
-            (2usize, IconButton::new(("quill-stop", surface as usize), IconName::Square).filled().tooltip("Detener").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element())
+            (2usize, IconButton::new(("quill-stop", sid), IconName::Square).filled().tooltip("Detener").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element())
         } else {
             (
-                usize::from(!empty),
-                IconButton::new(("quill-send", surface as usize), IconName::ArrowUp)
+                usize::from(!empty && !blocked),
+                IconButton::new(("quill-send", sid), IconName::ArrowUp)
                     .filled()
-                    .disabled(empty)
+                    .disabled(empty || blocked)
                     .tooltip("Preguntar (Intro). Mayús+Intro: otra línea")
                     .on_click(cx.listener(move |this, _, _, cx| this.submit(surface, cx)))
                     .into_any_element(),
             )
         };
-        let action = folio_ui::motion::pop_in(div().flex_none().child(action), replay_id(SharedString::from(format!("quill-send-state-{}", surface as usize)), state), t);
-        let ctx = self.context_page(surface);
-        let mut foot = div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).min_w_0();
-        if self.chat.temporary {
-            foot = foot.child(Icon::new(IconName::Clock).size(t.icon_xs).color(t.info)).child(div().text_color(t.info).child("Temporal"));
-            foot = foot.child("·");
+        let action = folio_ui::motion::pop_in(div().flex_none().child(action), replay_id(SharedString::from(format!("quill-send-state-{sid}")), state), t);
+
+        // -- the tray: pictures in their own row, then the page cards --
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let images = self.compose.images.clone();
+        let leaving = self.compose.leaving_images.clone();
+        if !images.is_empty() || !leaving.is_empty() {
+            let mut row = div().flex().flex_wrap().items_end().gap(t.space_2);
+            for img in &images {
+                row = row.child(self.draft_preview(surface, img, false, t, cx));
+            }
+            for img in &leaving {
+                row = row.child(self.draft_preview(surface, img, true, t, cx));
+            }
+            rows.push(row.into_any_element());
         }
-        let offered = self.page_offered(surface);
-        let sid = surface as usize;
-        foot = foot.child(match (&ctx, &offered) {
-            // The page is the context: its name and a cross to take it off.
-            (Some(p), _) => div()
-                .flex()
-                .items_center()
-                .gap(t.space_1)
-                .min_w_0()
-                .child(Icon::new(IconName::FileText).size(t.icon_xs).color(t.text_faint))
-                .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(format!("Junto a «{}»", p.title)))
-                .child(
-                    div()
-                        .id(("quill-ctx-drop", sid))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(16.))
-                        .rounded(t.radius_sm)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(t.surface_hover))
-                        .tooltip(Tooltip::text("Quitar la página: preguntar a toda la libreta"))
-                        .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_faint))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_page_off(true, cx))),
-                ),
-            // Taken off: the whole notebook, and a way back.
-            (None, Some(p)) => div()
-                .flex()
-                .items_center()
-                .gap(t.space_1)
-                .min_w_0()
-                .child(div().flex_none().child("Toda la libreta ·"))
-                .child(
-                    div()
-                        .id(("quill-ctx-add", sid))
-                        .flex()
-                        .items_center()
-                        .gap(t.space_1)
-                        .min_w_0()
-                        .cursor_pointer()
-                        .text_color(t.text_secondary)
-                        .hover(|s| s.text_color(t.accent_text))
-                        .child(Icon::new(IconName::Plus).size(t.icon_xs))
-                        .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(format!("Añadir «{}»", p.title)))
-                        .on_click(cx.listener(|this, _, _, cx| this.set_page_off(false, cx))),
-                ),
-            (None, None) => div().child("Toda la libreta"),
-        });
-        if self.recording {
-            foot = foot.child("·").child(div().text_color(t.warning).child("Grabando una reunión: el índice espera"));
+        let mut cards: Vec<AnyElement> = Vec::new();
+        if let Some(p) = self.page_offered(surface) {
+            let on = self.context_page(surface).is_some();
+            let info = self.page_info(&p.page_id).cloned();
+            cards.push(if on {
+                let sub = match info.as_ref().map(|i| i.path.clone()).filter(|s| !s.is_empty()) {
+                    Some(path) => format!(" · {path}"),
+                    None => String::new(),
+                };
+                self.page_card(
+                    SharedString::from(format!("quill-open-card-{sid}")),
+                    &p.page_id,
+                    &p.title,
+                    info.as_ref(),
+                    Some(("Abierta".into(), sub)),
+                    true,
+                    Some(Box::new(|this: &mut Self, cx: &mut Context<Self>| this.set_page_off(true, cx))),
+                    "Quitar la página abierta: preguntar sin ella",
+                    t,
+                    cx,
+                )
+            } else {
+                self.ghost_card(surface, &p.title, t, cx)
+            });
         }
-        // The box: the text area (it grows by itself) and the button at its foot; the border follows the focus.
-        let (border, ring) = (t.border, t.accent);
-        let frame = div()
+        let open_id = self.context_page(surface).map(|p| p.page_id);
+        for p in self.chat.pages.clone() {
+            if Some(&p.page_id) == open_id.as_ref() {
+                continue;
+            }
+            let info = self.page_info(&p.page_id).cloned();
+            let sub = info.as_ref().map(|i| if i.path.is_empty() { "Libreta".to_string() } else { i.path.clone() }).unwrap_or_default();
+            let id = p.page_id.clone();
+            cards.push(self.page_card(
+                SharedString::from(format!("quill-page-card-{sid}-{}", p.page_id)),
+                &p.page_id,
+                &p.title,
+                info.as_ref(),
+                Some((String::new(), sub)),
+                false,
+                Some(Box::new(move |this: &mut Self, cx: &mut Context<Self>| this.remove_page(&id, cx))),
+                "Quitar esta página de la conversación",
+                t,
+                cx,
+            ));
+        }
+        for p in self.compose.leaving_pages.clone() {
+            let info = self.page_info(&p.page_id).cloned();
+            let card = self.page_card(SharedString::from(format!("quill-page-gone-{sid}-{}", p.page_id)), &p.page_id, &p.title, info.as_ref(), Some((String::new(), String::new())), false, None, "", t, cx);
+            cards.push(collapse(card, SharedString::from(format!("quill-page-leave-{sid}-{}", p.page_id)), px(230.), t));
+        }
+        if !cards.is_empty() {
+            rows.push(div().flex().flex_wrap().items_center().gap(t.space_2).children(cards).into_any_element());
+        }
+        let tray = (!rows.is_empty()).then(|| div().flex().flex_col().gap(t.space_2).px(t.space_2_5).pt(t.space_2_5).children(rows));
+
+        // -- the text, or the dictation line --
+        let text = if dictating {
+            div()
+                .flex()
+                .flex_col()
+                .child(self.dictation_line(surface, t))
+                // the field stays (hidden) so Esc and the focus keep working
+                .child(div().h(px(0.)).overflow_hidden().child(input))
+                .into_any_element()
+        } else {
+            div().px(t.space_3_5).pt(t.space_2_5).pb(t.space_1).child(input).into_any_element()
+        };
+
+        // -- the bar --
+        let menu_open = self.compose.menu == Some(surface);
+        let picker_open = self.compose.picker.as_ref().is_some_and(|p| p.surface == surface);
+        let mic_why = super::dictation::unavailable(self);
+        let mic = if dictating {
+            let listening = self.dictation.listening();
+            IconButton::new(("quill-dict-stop", sid), if listening { IconName::Square } else { IconName::LoaderCircle })
+                .selected(true)
+                .spin(!listening)
+                .disabled(!listening)
+                .tooltip(if listening { "Parar y escribir lo dictado (Esc)" } else { "Transcribiendo en tu equipo…" })
+                .on_click(cx.listener(move |this, _, _, cx| this.dictation_toggle(surface, cx)))
+        } else {
+            IconButton::new(("quill-dict", sid), IconName::Mic)
+                .disabled(mic_why.is_some() || (self.dictation.active() && self.dictation.surface != surface))
+                .tooltip(mic_why.unwrap_or_else(|| "Dictar: se transcribe en tu equipo y no se envía solo".into()))
+                .on_click(cx.listener(move |this, _, _, cx| this.dictation_toggle(surface, cx)))
+        };
+        let bar = div()
             .flex()
-            .items_end()
-            .gap(t.space_2)
+            .items_center()
+            .gap(t.space_0_5)
+            .px(t.space_2)
+            .pt(t.space_1_5)
+            .pb(t.space_2)
+            .child(
+                IconButton::new(("quill-attach", sid), IconName::Plus)
+                    .selected(menu_open)
+                    .tooltip("Adjuntar una imagen o una página")
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_attach_menu(surface, cx))),
+            )
+            .child(
+                IconButton::new(("quill-mention", sid), IconName::AtSign)
+                    .selected(picker_open)
+                    .tooltip("Añadir una página (@)")
+                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_mention(surface, window, cx))),
+            )
+            .child(mic)
+            .child(div().flex_1())
+            .child(action);
+
+        // The box; the border follows the focus, and lights up while a picture is dragged over it.
+        let (border, ring) = (t.border_strong, t.accent);
+        let accent_soft = t.accent_faint;
+        let frame = div()
+            .id(("quill-composer", sid))
+            .flex()
+            .flex_col()
             .w_full()
-            .pl(t.space_3)
-            .pr(t.space_1_5)
-            .py(t.space_1_5)
-            .rounded(t.radius_lg)
+            .rounded(px(16.))
             .border_1()
             .bg(t.surface_sunken)
-            .child(div().flex_1().min_w_0().py(px(3.)).child(input))
-            .child(action);
-        let frame = folio_ui::motion::tween_bool(frame, SharedString::from(format!("quill-composer-focus-{}", surface as usize)), t, focused, t.motion_base, 0., move |d, p| {
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(accent_soft).border_color(ring))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.on_drop_paths(paths.paths().to_vec(), cx)))
+            .children(tray)
+            .child(text)
+            .child(bar);
+        let frame = folio_ui::motion::tween_bool(frame, SharedString::from(format!("quill-composer-focus-{sid}")), t, focused || dictating, t.motion_base, 0., move |d, p| {
             d.border_color(folio_ui::motion::blend(border, ring, p.clamp(0., 1.)))
+        });
+
+        // Popovers rise above the box.
+        let mut boxed = div().relative().w_full().child(frame);
+        if menu_open {
+            boxed = boxed.child(self.attach_menu(surface, t, cx));
+        }
+        if picker_open {
+            boxed = boxed.child(self.page_picker(surface, t, cx));
+        }
+
+        // -- below the box: temporary chat, what goes with the question, a meeting recording --
+        let mut foot = div().flex().flex_wrap().items_center().gap(t.space_1_5).px(t.space_1).text_size(t.text_xs).text_color(t.text_faint).min_w_0();
+        let mut has_foot = false;
+        if self.chat.temporary {
+            foot = foot.child(Icon::new(IconName::Clock).size(t.icon_xs).color(t.info)).child(div().text_color(t.info).child("Temporal"));
+            has_foot = true;
+        }
+        let n_pages = self.chat.pages.iter().filter(|p| Some(&p.page_id) != open_id.as_ref()).count() + usize::from(open_id.is_some());
+        let n_img = self.compose.images.len();
+        if n_pages + n_img > 1 {
+            if has_foot {
+                foot = foot.child("·");
+            }
+            let mut parts = Vec::new();
+            if n_pages > 0 {
+                parts.push(if n_pages == 1 { "1 página".to_string() } else { format!("{n_pages} páginas") });
+            }
+            if n_img > 0 {
+                parts.push(if n_img == 1 { "1 imagen".to_string() } else { format!("{n_img} imágenes") });
+            }
+            foot = foot.child(format!("{} · y el resto de la libreta", parts.join(" · ")));
+            has_foot = true;
+        }
+        if self.recording {
+            if has_foot {
+                foot = foot.child("·");
+            }
+            foot = foot.child(div().text_color(t.warning).child("Grabando una reunión: el índice espera"));
+            has_foot = true;
+        }
+        let notice = self.compose.notice.clone().map(|n| {
+            let mut row = div().flex().items_center().gap(t.space_2).px(t.space_1).text_size(t.text_xs).text_color(t.text_secondary);
+            row = row.child(Icon::new(IconName::Info).size(t.icon_xs).color(t.text_muted)).child(div().flex_1().min_w_0().child(n));
+            if matches!(self.vision(), super::attachments::Vision::NeedsPart { .. }) && !super::engine_impl::any_downloading() {
+                row = row.child(Button::new(("quill-vision-dl", sid), "Descargar").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.download_vision(cx))));
+            }
+            if self.dictation_model.is_some() {
+                row = row.child(Button::new(("quill-dict-dl", sid), "Descargar").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.dictation_download(cx))));
+            }
+            row = row.child(
+                div()
+                    .id(("quill-notice-x", sid))
+                    .flex_none()
+                    .p(px(2.))
+                    .rounded(t.radius_xs)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover))
+                    .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_faint))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.compose.notice = None;
+                        this.dictation_model = None;
+                        cx.notify();
+                    })),
+            );
+            fade_in(row, SharedString::from(format!("quill-notice-{sid}")), t)
         });
         let (px_x, pb) = if surface == Surface::Full { (t.space_6, t.space_5) } else { (t.space_3_5, t.space_3) };
         let mut inner = div().flex().flex_col().gap(t.space_1_5).w_full();
         if surface == Surface::Full {
             inner = inner.max_w(px(720.)).mx_auto();
         }
-        div()
+        let mut root = div()
             .flex_none()
             .px(px_x)
             .pt(t.space_2)
             .pb(pb)
             .border_t_1()
             .border_color(t.border_subtle)
-            .child(inner.child(frame).child(foot))
+            .child(inner.children(notice).child(boxed).when(has_foot, |d| d.child(foot)));
+        if let Some(img) = self.compose.viewing.clone() {
+            root = root.child(self.image_viewer(&img, t, window, cx));
+        }
+        root.into_any_element()
+    }
+
+    /// A picture in the composer: a 112×78 preview (cropped to fill) with its name and size, the spinner while
+    /// it is prepared; on hover, enlarge (top left) and ✕ (top right).
+    fn draft_preview(&mut self, surface: Surface, item: &DraftImage, leaving: bool, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let key = item.key();
+        let sid = surface as usize;
+        let ready = match item {
+            DraftImage::Ready(i) => Some(i.clone()),
+            DraftImage::Loading { .. } => None,
+        };
+        let group = SharedString::from(format!("quill-thumb-{sid}-{key}"));
+        let prev = image_box(ready.as_ref(), px(112.), px(78.), ready.as_ref().map(|i| i.label.clone()).unwrap_or_else(|| "Preparando…".into()), t);
+        let mut el = div().relative().flex_none().group(group.clone()).child(prev);
+        if !leaving {
+            if let Some(img) = ready.clone() {
+                el = el.child(
+                    div()
+                        .id(SharedString::from(format!("quill-thumb-zoom-{sid}-{key}")))
+                        .absolute()
+                        .top(px(5.))
+                        .left(px(5.))
+                        .size(px(20.))
+                        .rounded(px(6.))
+                        .bg(gpui::black().opacity(0.55))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .opacity(0.)
+                        .group_hover(group.clone(), |s| s.opacity(1.))
+                        .tooltip(Tooltip::text("Ver más grande"))
+                        .child(Icon::new(IconName::Maximize2).size(t.icon_xs).color(gpui::white()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.view_image(Some(img.clone()), cx))),
+                );
+            }
+            el = el.child(remove_x(SharedString::from(format!("quill-thumb-x-{sid}-{key}")), group.clone(), "Quitar la imagen", t).on_click(cx.listener(move |this, _, _, cx| this.remove_image(key, cx))));
+        }
+        if leaving {
+            collapse(el, SharedString::from(format!("quill-thumb-leave-{sid}-{key}")), px(112.), t)
+        } else {
+            folio_ui::motion::pop_in(el, SharedString::from(format!("quill-thumb-in-{sid}-{key}")), t).into_any_element()
+        }
+    }
+
+    /// A page card (46 px): its icon in a tinted square, the title, and a second line (`sub`: an accent part
+    /// and the rest). With `on_remove`, a ✕ on hover.
+    #[allow(clippy::too_many_arguments)]
+    fn page_card(
+        &mut self,
+        id: SharedString,
+        page_id: &str,
+        title: &str,
+        info: Option<&PageHit>,
+        sub: Option<(String, String)>,
+        accent: bool,
+        on_remove: Option<Box<dyn Fn(&mut Self, &mut Context<Self>) + 'static>>,
+        remove_tip: &'static str,
+        t: &folio_ui::Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let group = SharedString::from(format!("{id}-g"));
+        let pid = page_id.to_string();
+        let mut text = div().flex().flex_col().min_w_0().child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).overflow_hidden().text_ellipsis().whitespace_nowrap().child(title.to_string()));
+        if let Some((hot, rest)) = sub.filter(|(a, b)| !a.is_empty() || !b.is_empty()) {
+            text = text.child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .text_size(t.text_caption)
+                    .text_color(t.text_faint)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .when(!hot.is_empty(), |d| d.child(div().flex_none().text_color(t.accent_text).child(hot)))
+                    .child(div().min_w_0().overflow_hidden().text_ellipsis().child(rest)),
+            );
+        }
+        let mut card = div()
+            .id(id.clone())
+            .group(group.clone())
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(9.))
+            .h(px(46.))
+            .max_w(px(230.))
+            .pl(t.space_1_5)
+            .pr(t.space_3)
+            .rounded(px(10.))
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface_raised)
+            .cursor_pointer()
+            .hover(|s| s.bg(t.surface_raised_hover).border_color(t.border_strong))
+            .tooltip(Tooltip::text("Abrir la página"))
+            .child(page_icon(info, accent, px(34.), px(8.), t))
+            .child(text)
+            .on_click(cx.listener(move |this, _, _, cx| this.open_page_card(&pid, cx)));
+        if let Some(f) = on_remove {
+            card = card.child(remove_x(SharedString::from(format!("{id}-x")), group, remove_tip, t).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                f(this, cx)
+            })));
+        }
+        folio_ui::motion::pop_in(card, SharedString::from(format!("{id}-in")), t).into_any_element()
+    }
+
+    /// The open page while it is not the context: a dashed card that adds it back.
+    fn ghost_card(&mut self, surface: Surface, title: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let sid = surface as usize;
+        let el = div()
+            .id(("quill-ghost-card", sid))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(9.))
+            .h(px(46.))
+            .max_w(px(260.))
+            .pl(t.space_1_5)
+            .pr(t.space_3)
+            .rounded(px(10.))
+            .border_1()
+            .border_dashed()
+            .border_color(t.border_strong)
+            .text_color(t.text_secondary)
+            .cursor_pointer()
+            .hover(|s| s.border_color(t.accent_border).text_color(t.text_strong))
+            .tooltip(Tooltip::text("Añadir la página abierta como contexto"))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(34.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(t.border_strong)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Plus).size(t.icon_md).color(t.text_faint)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(div().text_size(t.text_sm).overflow_hidden().text_ellipsis().whitespace_nowrap().child(title.to_string()))
+                    .child(div().text_size(t.text_caption).text_color(t.text_faint).whitespace_nowrap().child("Página abierta · clic para añadir")),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.set_page_off(false, cx)));
+        fade_in(el, replay_id(SharedString::from(format!("quill-ghost-{sid}")), usize::from(self.chat.page_off)), t).into_any_element()
+    }
+
+    /// Recording: a red dot, the live level and «0:07 · Escuchando… se transcribe en tu equipo».
+    fn dictation_line(&self, surface: Surface, t: &folio_ui::Tokens) -> AnyElement {
+        let sid = surface as usize;
+        let listening = self.dictation.listening();
+        let mut bars = div().flex().items_center().gap(px(2.)).h(px(16.));
+        let levels = &self.dictation.levels;
+        for i in 0..5 {
+            // the last five levels, newest on the right; a little floor so the bars never vanish
+            let v = levels.len().checked_sub(5 - i).and_then(|j| levels.get(j)).copied().unwrap_or(0.);
+            let h = 4. + 11. * (v * 2.5).clamp(0., 1.);
+            bars = bars.child(div().w(px(3.)).h(px(h)).rounded(px(2.)).bg(t.accent));
+        }
+        let text = if listening { format!("{} · Escuchando… se transcribe en tu equipo", self.dictation.clock()) } else { "Transcribiendo en tu equipo…".to_string() };
+        let dot = div().flex_none().size(px(8.)).rounded_full().bg(t.danger);
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .px(t.space_3_5)
+            .pt(t.space_2_5)
+            .pb(t.space_1)
+            .text_size(t.text_md)
+            .text_color(t.text_secondary)
+            .child(folio_ui::motion::pulse(dot, SharedString::from(format!("quill-dict-dot-{sid}")), t, 0.35))
+            .when(listening, |d| d.child(bars))
+            .child(text)
             .into_any_element()
     }
+
+    /// The «+» menu: Imagen…, Página…, and the open page as a switch.
+    fn attach_menu(&mut self, surface: Surface, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let sid = surface as usize;
+        let mut pop = popover(t).w(px(300.));
+        let vision = self.vision();
+        let downloading = matches!(vision, super::attachments::Vision::NeedsPart { .. }) && super::engine_impl::any_downloading();
+        let (img_sub, img_on) = match &vision {
+            super::attachments::Vision::Yes => ("También puedes pegarla o arrastrarla".to_string(), true),
+            super::attachments::Vision::No(why) => (why.clone(), false),
+            super::attachments::Vision::NeedsPart { mb, .. } if downloading => (format!("Descargando la parte de visión ({mb} MB)…"), false),
+            super::attachments::Vision::NeedsPart { mb, .. } => (format!("Descargar antes la parte de visión ({mb} MB)"), true),
+        };
+        let needs_part = matches!(vision, super::attachments::Vision::NeedsPart { .. });
+        pop = pop.child(
+            menu_row(("quill-menu-image", sid), IconName::Image, "Imagen…", &img_sub, None, false, !img_on, t).when(img_on, |d| {
+                d.on_click(cx.listener(move |this, _, window, cx| {
+                    if needs_part {
+                        this.compose.menu = None;
+                        this.download_vision(cx);
+                    } else {
+                        this.pick_images(window, cx);
+                    }
+                }))
+            }),
+        );
+        pop = pop.child(menu_row(("quill-menu-page", sid), IconName::FileText, "Página…", "Buscar en la libreta", Some("@"), false, false, t).on_click(cx.listener(move |this, _, window, cx| this.start_mention(surface, window, cx))));
+        if let Some(p) = self.page_offered(surface) {
+            let on = self.context_page(surface).is_some();
+            pop = pop.child(menu_row(("quill-menu-open", sid), IconName::Eye, "Página abierta", &p.title, None, on, false, t).on_click(cx.listener(move |this, _, _, cx| {
+                this.compose.menu = None;
+                this.set_page_off(on, cx);
+            })));
+        }
+        let pop = pop.on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_attach_menu(cx)));
+        div().absolute().left_0().bottom(relative(1.)).pb(t.space_1_5).child(folio_ui::motion::pop_in(pop, SharedString::from(format!("quill-menu-{sid}")), t)).into_any_element()
+    }
+
+    /// The «@» list above the box: the pages matching what follows the «@», ↑↓ and Intro.
+    fn page_picker(&mut self, surface: Surface, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let sid = surface as usize;
+        let sel = self.compose.picker.as_ref().map(|p| p.sel).unwrap_or(0);
+        let hits = self.picker_hits();
+        let open_id = self.page_offered(surface).map(|p| p.page_id);
+        let attached: Vec<String> = self.chat.pages.iter().map(|p| p.page_id.clone()).chain(self.context_page(surface).map(|p| p.page_id)).collect();
+        let mut pop = popover(t).w(px(330.)).child(div().px(t.space_2).pt(t.space_1_5).pb(t.space_1).text_size(t.text_caption).text_color(t.text_faint).child("PÁGINAS"));
+        if self.compose.pages.is_none() {
+            pop = pop.child(div().px(t.space_2).py(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child("Buscando páginas…"));
+        } else if hits.is_empty() {
+            pop = pop.child(div().px(t.space_2).py(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child("Ninguna página se llama así"));
+        }
+        for (i, h) in hits.into_iter().enumerate() {
+            let is_open = open_id.as_deref() == Some(h.id.as_str());
+            let sub = match (h.path.is_empty(), is_open) {
+                (true, true) => "Abierta".to_string(),
+                (true, false) => "Libreta".to_string(),
+                (false, true) => format!("{} · abierta", h.path),
+                (false, false) => h.path.clone(),
+            };
+            let already = attached.contains(&h.id);
+            let hit = h.clone();
+            let row = div()
+                .id(SharedString::from(format!("quill-pick-{sid}-{}", h.id)))
+                .flex()
+                .items_center()
+                .gap(t.space_2_5)
+                .px(t.space_2)
+                .py(px(7.))
+                .rounded(t.radius_md)
+                .cursor_pointer()
+                .when(i == sel, |d| d.bg(t.surface_hover))
+                .hover(|s| s.bg(t.surface_hover))
+                .capture_any_mouse_down(|_, window, _| window.prevent_default())
+                .child(page_icon(Some(&h), false, px(26.), px(6.), t))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_size(t.text_sm).text_color(t.text_strong).overflow_hidden().text_ellipsis().whitespace_nowrap().child(h.title.clone()))
+                        .child(div().text_size(t.text_caption).text_color(t.text_faint).overflow_hidden().text_ellipsis().whitespace_nowrap().child(sub)),
+                )
+                .when(already, |d| d.child(Icon::new(IconName::Check).size(t.icon_sm).color(t.accent_text)))
+                .when(i == sel && !already, |d| d.child(Kbd::new("Intro")))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_page(surface, hit.clone(), cx)));
+            pop = pop.child(row);
+        }
+        let pop = pop.on_mouse_down_out(cx.listener(move |this, _, _, cx| this.picker_click_out(surface, cx)));
+        div().absolute().left_0().bottom(relative(1.)).pb(t.space_1_5).child(folio_ui::motion::pop_in(pop, SharedString::from(format!("quill-picker-{sid}")), t)).into_any_element()
+    }
+
+    /// The larger view of a picture, over the whole window; a click or Esc closes it.
+    fn image_viewer(&mut self, img: &ChatImage, t: &folio_ui::Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let size = window.viewport_size();
+        let (mw, mh) = ((size.width - px(96.)).max(px(100.)), (size.height - px(120.)).max(px(100.)));
+        let (w, h) = (img.width.max(1) as f32, img.height.max(1) as f32);
+        let scale = (f32::from(mw) / w).min(f32::from(mh) / h).min(1.);
+        let (vw, vh) = (px(w * scale), px(h * scale));
+        let fh = self.compose.viewer_focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if !fh.is_focused(window) {
+            window.focus(&fh, cx);
+        }
+        let body = div()
+            .id("quill-image-viewer")
+            .track_focus(&fh)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    this.view_image(None, cx);
+                }
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(t.space_3)
+            .bg(gpui::black().opacity(0.72))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.view_image(None, cx)))
+            .child(div().w(vw).h(vh).rounded(t.radius_lg).overflow_hidden().child(gpui::img(img.image.clone()).size_full().object_fit(ObjectFit::Contain)))
+            .child(div().text_size(t.text_xs).text_color(gpui::white().opacity(0.8)).child(format!("{} · {}×{} · clic o Esc para cerrar", img.label, img.width, img.height)));
+        crate::drive_viewer::window_layer(window, fade_in(body, "quill-image-viewer-in", t))
+    }
+
+    /// What went with a question, above its bubble: the pictures (220×150, right-aligned, a click enlarges
+    /// them), then the pages (small cards; a click opens them).
+    fn render_question_attachments(&mut self, turn: &UiTurn, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if turn.images.is_empty() && turn.pages.is_empty() {
+            return None;
+        }
+        let mut col = div().flex().flex_col().items_end().gap(t.space_1_5);
+        if !turn.images.is_empty() {
+            let (w, h) = if turn.images.len() == 1 { (px(220.), px(150.)) } else { (px(150.), px(104.)) };
+            let mut row = div().flex().flex_wrap().justify_end().gap(t.space_1_5);
+            for img in &turn.images {
+                let i2 = img.clone();
+                let name = img.name();
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!("quill-q-img-{}-{}", turn.id, img.key)))
+                        .cursor_pointer()
+                        .tooltip(Tooltip::text("Ver más grande"))
+                        .child(image_box(Some(img), w, h, name, t))
+                        .on_click(cx.listener(move |this, _, _, cx| this.view_image(Some(i2.clone()), cx))),
+                );
+            }
+            col = col.child(row);
+        }
+        if !turn.pages.is_empty() {
+            let mut row = div().flex().flex_wrap().justify_end().gap(t.space_1_5);
+            for p in &turn.pages {
+                let info = self.page_info(&p.page_id).cloned();
+                let open = turn.open_page.as_deref() == Some(p.page_id.as_str());
+                let pid = p.page_id.clone();
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!("quill-q-page-{}-{}", turn.id, p.page_id)))
+                        .flex()
+                        .items_center()
+                        .gap(t.space_2)
+                        .h(px(38.))
+                        .max_w(px(200.))
+                        .pl(t.space_1)
+                        .pr(t.space_2_5)
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(t.border)
+                        .bg(t.surface_raised)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.surface_raised_hover).border_color(t.border_strong))
+                        .tooltip(Tooltip::text("Abrir la página"))
+                        .child(page_icon(info.as_ref(), open, px(28.), px(7.), t))
+                        .child(div().min_w_0().text_size(t.text_sm).text_color(t.text_strong).overflow_hidden().text_ellipsis().whitespace_nowrap().child(p.title.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_page_card(&pid, cx))),
+                );
+            }
+            col = col.child(row);
+        }
+        Some(col.into_any_element())
+    }
+}
+
+/// A picture cropped to fill `w`×`h`, with a dark gradient at the foot holding `label`; without a picture,
+/// a dark box with the spinner (being prepared).
+fn image_box(img: Option<&ChatImage>, w: gpui::Pixels, h: gpui::Pixels, label: String, t: &folio_ui::Tokens) -> gpui::Div {
+    let mut b = div().relative().flex_none().w(w).h(h).rounded(px(10.)).overflow_hidden().border_1().border_color(t.border_strong).bg(t.surface_raised);
+    match img {
+        Some(i) => b = b.child(gpui::img(i.image.clone()).size_full().object_fit(ObjectFit::Cover)),
+        None => {
+            b = b.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::black().opacity(0.45))
+                    .child(Icon::new(IconName::LoaderCircle).size(t.icon_lg).color(gpui::white()).spin(true)),
+            )
+        }
+    }
+    if !label.is_empty() {
+        b = b.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .pt(px(14.))
+                .pb(px(4.))
+                .px(px(7.))
+                .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::black().opacity(0.), 0.), gpui::linear_color_stop(gpui::black().opacity(0.65), 1.)))
+                .text_size(px(10.5))
+                .text_color(gpui::white())
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(label),
+        );
+    }
+    b
+}
+
+/// The ✕ circle on the top-right corner of a card or picture, shown while the pointer is over it.
+fn remove_x(id: SharedString, group: SharedString, tip: &'static str, t: &folio_ui::Tokens) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .absolute()
+        .top(px(-7.))
+        .right(px(-7.))
+        .size(px(20.))
+        .rounded_full()
+        .bg(t.surface_raised_hover)
+        .border_1()
+        .border_color(t.border_strong)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .opacity(0.)
+        .group_hover(group, |s| s.opacity(1.))
+        .hover(|s| s.bg(t.surface_hover))
+        .tooltip(Tooltip::text(tip))
+        .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_strong))
+}
+
+/// The page's own icon (the one the user set), else the file icon (the video icon for a meeting's page), in a
+/// tinted square; `accent` for the open page.
+fn page_icon(info: Option<&PageHit>, accent: bool, size: gpui::Pixels, radius: gpui::Pixels, t: &folio_ui::Tokens) -> AnyElement {
+    let (bg, fg) = if accent { (t.accent_soft, t.accent_text) } else { (t.surface_hover, t.text_secondary) };
+    let inner: AnyElement = match info.and_then(|i| i.emoji.clone()) {
+        Some(e) => div().text_size(size * 0.5).child(e).into_any_element(),
+        None => Icon::new(if info.is_some_and(|i| i.meeting) { IconName::Video } else { IconName::FileText }).size(if size > px(30.) { t.icon_md } else { t.icon_sm }).color(fg).into_any_element(),
+    };
+    div().flex_none().size(size).rounded(radius).bg(bg).flex().items_center().justify_center().child(inner).into_any_element()
+}
+
+/// The box of the «+» menu and the «@» list.
+fn popover(t: &folio_ui::Tokens) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .p(t.space_1_5)
+        .rounded(t.radius_lg)
+        .border_1()
+        .border_color(t.border_strong)
+        .bg(t.surface_raised)
+        .shadow(t.shadow_raised())
+        .occlude()
+}
+
+/// A row of the «+» menu: icon, label, hint below, and a key or a check on the right.
+#[allow(clippy::too_many_arguments)]
+fn menu_row(id: impl Into<gpui::ElementId>, icon: IconName, label: &str, hint: &str, key: Option<&'static str>, check: bool, disabled: bool, t: &folio_ui::Tokens) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(t.space_2_5)
+        .px(t.space_2)
+        .py(px(7.))
+        .rounded(t.radius_md)
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
+        .when(disabled, |d| d.opacity(0.5))
+        .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
+        .child(div().flex_none().size(px(26.)).rounded(px(6.)).bg(t.surface_hover).flex().items_center().justify_center().child(Icon::new(icon).size(t.icon_sm).color(t.text_secondary)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_size(t.text_sm).text_color(t.text_strong).child(label.to_string()))
+                .child(div().text_size(t.text_caption).text_color(t.text_faint).overflow_hidden().text_ellipsis().whitespace_nowrap().child(hint.to_string())),
+        )
+        .children(key.map(Kbd::new))
+        .when(check, |d| d.child(Icon::new(IconName::Check).size(t.icon_sm).color(t.accent_text)))
+}
+
+/// A card or picture on its way out: it fades and its width closes so the others slide over.
+fn collapse(el: impl IntoElement + 'static, id: SharedString, width: gpui::Pixels, t: &folio_ui::Tokens) -> AnyElement {
+    div()
+        .flex_none()
+        .overflow_hidden()
+        .child(el)
+        .with_animation(id, folio_ui::motion::anim(t, t.motion_base, t.ease_in), move |d, v| d.max_w(width * (1. - v)).opacity(1. - v))
+        .into_any_element()
 }
 
 /// «El motor de Folio» inside a sentence: «el motor de Folio» (names like «OpenAI» stay as they are).

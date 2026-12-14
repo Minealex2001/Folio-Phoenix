@@ -65,6 +65,9 @@ pub enum Cmd {
         /// Give up loading after this many seconds (default 300: a first run compiles GPU shaders).
         #[serde(default)]
         timeout_secs: Option<u64>,
+        /// Chat: the model's vision projector (`--mmproj`), so it takes pictures. Missing: text only.
+        #[serde(default)]
+        mmproj: Option<PathBuf>,
     },
     Unload {
         slot: Slot,
@@ -173,7 +176,7 @@ mod tests {
         let c: Cmd = serde_json::from_str(r#"{"cmd":"load","slot":"embed","model":"m.gguf","pooling":"last"}"#).unwrap();
         assert_eq!(
             c,
-            Cmd::Load { slot: Slot::Embed, model: "m.gguf".into(), ctx: 8192, gpu_layers: -1, threads: None, pooling: Some(Pooling::Last), reasoning: None, idle_secs: None, timeout_secs: None }
+            Cmd::Load { slot: Slot::Embed, model: "m.gguf".into(), ctx: 8192, gpu_layers: -1, threads: None, pooling: Some(Pooling::Last), reasoning: None, idle_secs: None, timeout_secs: None, mmproj: None }
         );
         assert_eq!(serde_json::from_str::<Cmd>(r#"{"cmd":"touch","slot":"chat"}"#).unwrap(), Cmd::Touch { slot: Slot::Chat });
         assert!(serde_json::from_str::<Cmd>(r#"{"cmd":"load","slot":"other","model":"m"}"#).is_err());

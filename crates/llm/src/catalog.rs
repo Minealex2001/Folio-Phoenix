@@ -12,6 +12,8 @@ use crate::engine::Pooling;
 pub enum Role {
     Chat,
     Embedding,
+    /// A chat model's vision projector (`mmproj`): with it, llama-server lets that model see pictures.
+    Projector,
 }
 
 /// How tools are called with this model (study §3): through llama-server's native tool calls, or as JSON
@@ -214,6 +216,85 @@ pub const EMBED_MODELS: [ModelSpec; 2] = [
     },
 ];
 
+/// The vision projectors (`mmproj`) of the chat models that see pictures, from the same `ggml-org` repository and
+/// commit as the model (sizes and SHA-256 of `https://huggingface.co/api/models/<repo>/tree/<commit>`, read on
+/// 2026-12-14). llama-server loads one with `--mmproj` and then takes `image_url` parts in Chat Completions
+/// (<https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md>). Q8_0, the smaller of the two the repo
+/// offers. gpt-oss 20B is text only: no projector.
+pub const PROJECTORS: [(&str, ModelSpec); 3] = [
+    (
+        "gemma-4-12b-it-q4_0",
+        ModelSpec {
+            id: "mmproj-gemma-4-12b-it-q8_0",
+            name: "Visión de Gemma 4 12B",
+            label: "Para que el modelo vea imágenes",
+            repo: "ggml-org/gemma-4-12B-it-GGUF",
+            revision: "501d13dba70e3c02b1b12c78fd9e6b08ad413960",
+            file: "mmproj-gemma-4-12B-it-Q8_0.gguf",
+            bytes: 158_987_648,
+            sha256: "6b1088334bda27d7f293dcf426c0efaf1f1f20b65415ea354b695dbed9a0d65d",
+            license: APACHE,
+            license_url: "https://huggingface.co/google/gemma-4-12B-it",
+            role: Role::Projector,
+            ctx: 0,
+            needs_gpu: false,
+            vram_mib: 0,
+            tier: None,
+            call_mode: None,
+            embed: None,
+        },
+    ),
+    (
+        "qwen3.5-4b-q4_k_m",
+        ModelSpec {
+            id: "mmproj-qwen3.5-4b-q8_0",
+            name: "Visión de Qwen3.5 4B",
+            label: "Para que el modelo vea imágenes",
+            repo: "ggml-org/Qwen3.5-4B-GGUF",
+            revision: "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+            file: "mmproj-Qwen3.5-4B-Q8_0.gguf",
+            bytes: 366_894_560,
+            sha256: "5a5ba634d46f9888599963bfc52194eadf099e1efdbee46d71957d911cf62654",
+            license: APACHE,
+            license_url: "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
+            role: Role::Projector,
+            ctx: 0,
+            needs_gpu: false,
+            vram_mib: 0,
+            tier: None,
+            call_mode: None,
+            embed: None,
+        },
+    ),
+    (
+        "qwen3.5-0.8b-q8_0",
+        ModelSpec {
+            id: "mmproj-qwen3.5-0.8b-q8_0",
+            name: "Visión de Qwen3.5 0.8B",
+            label: "Para que el modelo vea imágenes",
+            repo: "ggml-org/Qwen3.5-0.8B-GGUF",
+            revision: "1c0b5292de5ccd62235595d1557c0d70d46c3d9d",
+            file: "mmproj-Qwen3.5-0.8B-Q8_0.gguf",
+            bytes: 115_923_616,
+            sha256: "6c956be1be0cedf25f0c0452c0ec3d084608a5207ffca064f28ced88ace4d84d",
+            license: APACHE,
+            license_url: "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE",
+            role: Role::Projector,
+            ctx: 0,
+            needs_gpu: false,
+            vram_mib: 0,
+            tier: None,
+            call_mode: None,
+            embed: None,
+        },
+    ),
+];
+
+/// The vision projector of a chat model of the catalogue, if it has one (`None`: the model does not see pictures).
+pub fn vision_for(chat_id: &str) -> Option<&'static ModelSpec> {
+    PROJECTORS.iter().find(|(id, _)| *id == chat_id).map(|(_, p)| p)
+}
+
 pub const DEFAULT_CHAT: &str = "gemma-4-12b-it-q4_0";
 pub const LIGHT_CHAT: &str = "qwen3.5-4b-q4_k_m";
 pub const LARGE_CHAT: &str = "gpt-oss-20b-mxfp4";
@@ -257,6 +338,12 @@ mod tests {
             assert!(by_id(id).is_some(), "{id}");
         }
         assert_eq!(get(DEFAULT_CHAT).tier, Some(Tier::Default));
+        for (chat, p) in &PROJECTORS {
+            let m = get(chat);
+            assert_eq!((p.repo, p.revision, p.role), (m.repo, m.revision, Role::Projector), "{chat}");
+            assert!(p.file.starts_with("mmproj-") && p.sha256.len() == 64 && by_id(p.id).is_none());
+        }
+        assert!(vision_for(DEFAULT_CHAT).is_some() && vision_for(LARGE_CHAT).is_none());
         assert_eq!(get(DEFAULT_EMBED).embed.unwrap().dim, 768);
     }
 }

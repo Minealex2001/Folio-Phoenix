@@ -395,10 +395,16 @@ devuelve un trozo y dice desde qué bloque seguir.",
             name: T_GUARDAR_RECUERDO,
             description: "Guarda en la memoria de Quill algo que el usuario te cuenta de sí mismo o te pide que recuerdes \
 (dónde vive, a qué se dedica, gustos, personas, preferencias). Una frase corta en tercera persona, por ejemplo «Vive en Madrid». \
-Si contradice o pone al día un recuerdo que ya existe, pasa su id en «sustituye» en vez de guardar uno nuevo.",
+Un recuerdo de perfil (restricción, preferencia o dato) sustituye al que ya haya con el mismo tema; si pone al día otro recuerdo \
+concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
             parameters: obj(
-                json!({"texto": s("El recuerdo, una frase corta en tercera persona."), "sustituye": int("Id de un recuerdo que este pone al día (atributo recuerdo=… de una fuente de memoria). Vacío: uno nuevo.")}),
-                &["texto"],
+                json!({
+                    "texto": s("El recuerdo, una frase corta en tercera persona, completa (si sustituye a otro, con lo que siga siendo verdad)."),
+                    "tipo": {"type": "string", "description": "restriccion: salud, alergias, dieta, límites como un presupuesto. preferencia: cómo quiere las cosas (estilo y formato de las respuestas, idioma, herramientas). dato: algo vigente de él (ciudad, trabajo, equipos, personas, mascotas). episodio: algo que pasó.", "enum": ["restriccion", "preferencia", "dato", "episodio"]},
+                    "tema": s("Si no es un episodio: tema corto y genérico (ciudad, sistema operativo, lenguaje de programación, presupuesto, alergias, estilo de respuesta, mascota…)."),
+                    "sustituye": int("Id de un recuerdo que este pone al día (en el perfil o atributo recuerdo=… de una fuente de memoria). Vacío: uno nuevo.")
+                }),
+                &["texto", "tipo"],
             ),
             action: None,
         },

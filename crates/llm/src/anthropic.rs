@@ -149,6 +149,14 @@ pub(crate) fn encode(s: &str) -> String {
 /// The conversation in Messages API form: plain turns as strings; an assistant turn with calls as `text` +
 /// `tool_use` blocks; consecutive tool results merged into one `user` message of `tool_result` blocks, with a user
 /// text that follows them appended after the results (the API wants them in one message, results first).
+/// The pictures of a user message as `image` blocks, before its text as the docs advise:
+/// <https://platform.claude.com/docs/en/build-with-claude/vision> —
+/// `{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"…"}}` (JPEG, PNG, GIF, WebP;
+/// 10 MB per image, 8000×8000 px at most).
+fn image_blocks(m: &Message) -> Vec<Value> {
+    m.images.iter().map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.mime, "data": i.base64() } })).collect()
+}
+
 fn history(messages: &[Message]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     // Whether the last entry of `out` is a user message of tool results that can take more blocks.
@@ -171,8 +179,15 @@ fn history(messages: &[Message]) -> Vec<Value> {
             }
             Role::User if open_results => {
                 if let Some(Value::Array(blocks)) = out.last_mut().and_then(|v| v.get_mut("content")) {
+                    blocks.extend(image_blocks(m));
                     blocks.push(json!({ "type": "text", "text": m.content }));
                 }
+                open_results = false;
+            }
+            Role::User if !m.images.is_empty() => {
+                let mut blocks = image_blocks(m);
+                blocks.push(json!({ "type": "text", "text": m.content }));
+                out.push(json!({ "role": "user", "content": blocks }));
                 open_results = false;
             }
             Role::Assistant if !m.tool_calls.is_empty() => {

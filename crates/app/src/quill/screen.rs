@@ -65,7 +65,7 @@ impl QuillHub {
             .border_b_1()
             .border_color(t.border_subtle)
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(title))
-            .child(super::panel::model_chip(self, &t, cx))
+            .child(self.render_model_chip(Surface::Full, cx))
             .child(
                 Button::new("quill-f-panel", "Seguir en el panel")
                     .sm()

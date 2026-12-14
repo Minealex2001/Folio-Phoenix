@@ -18,6 +18,7 @@
 //!   questions) go to `<server>/<host>/<path>`, a local stand-in (`backend::test_wire_url`).
 
 pub mod answer_text;
+pub(crate) mod attachments;
 mod backend;
 // Actions with permission: the chat's tool host, the permission card (reusable) and the list of changes.
 pub mod changes;
@@ -25,6 +26,9 @@ pub mod host;
 pub mod permission_card;
 mod chat;
 mod consent;
+mod dictation;
+// Several connections and models: the chip's menu, using and removing connections.
+mod connections;
 mod engine_glue;
 mod engine_impl;
 mod glue;

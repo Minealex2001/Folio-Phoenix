@@ -27,7 +27,7 @@
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Folio graba el micrófono durante las reuniones que tú empiezas y las transcribe en este equipo.</string>
+    <string>Folio usa el micrófono en las reuniones que tú empiezas y cuando dictas a Quill, y lo transcribe en este equipo.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Folio graba el audio del sistema (lo que dicen los demás en la llamada) durante las reuniones que tú empiezas y lo transcribe en este equipo.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>

@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Folio: Quill, adjuntos y páginas como contexto (maqueta)</title>
+<style>
+:root{
+  --bg-window:#111210;--bg:#181917;--raised:#232421;--raised-h:#2c2d29;--chip:#262724;--hover:#242522;
+  --b:#2a2b27;--b-subtle:#222320;--b-strong:#33342f;
+  --t:#e9e8e1;--t2:#b3b2a8;--t3:#7d7c74;--ac:#a9c06a;--ac-soft:rgba(169,192,106,.12);--ac-b:rgba(169,192,106,.35);
+  --info:#8fb6d9;--amber:#d9a066;
+  --e-out:cubic-bezier(.22,.8,.24,1);--e-emph:cubic-bezier(.34,1.56,.64,1);--d:160ms;--d-slow:240ms;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-window);color:var(--t);font:14px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:32px}
+h1{font:600 22px/1.2 Georgia,serif;margin:0 0 6px}
+.lead{color:var(--t2);max-width:900px;margin:0 0 28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,540px),1fr));gap:28px;max-width:1300px}
+.frame{background:var(--bg);border:1px solid var(--b);border-radius:14px;padding:20px 22px 22px;position:relative}
+.frame h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);margin:0 0 4px;font-weight:600}
+.frame p.note{color:var(--t2);font-size:13px;margin:0 0 16px}
+.ref{font-size:12px;color:var(--t3);margin-top:12px}
+.ref b{color:var(--t2);font-weight:600}
+
+/* composer */
+.composer{border:1px solid var(--b-strong);border-radius:16px;background:#141513;transition:border-color var(--d)}
+.composer.focus{border-color:var(--ac)}
+.tray{display:flex;flex-wrap:wrap;gap:8px;padding:10px 10px 0}
+.input{padding:10px 14px 4px;min-height:24px;color:var(--t)}
+.input .ph{color:var(--t3)}
+.input .mention{color:var(--ac);background:var(--ac-soft);border-radius:4px;padding:0 3px}
+.bar{display:flex;align-items:center;gap:2px;padding:6px 8px 8px}
+.ib{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--t2);cursor:pointer;position:relative}
+.ib:hover{background:var(--hover);color:var(--t)}
+.ib.on{background:var(--ac-soft);color:var(--ac)}
+.spacer{flex:1}
+.send{width:32px;height:32px;border-radius:10px;background:var(--ac);color:#161a0c;display:grid;place-items:center}
+.send.off{background:var(--chip);color:var(--t3)}
+.foot{display:flex;gap:6px;align-items:center;color:var(--t3);font-size:12px;margin-top:8px;padding-left:4px}
+
+/* page card (ChatGPT/Claude style: inside the box) */
+.card{display:flex;align-items:center;gap:9px;height:46px;padding:0 12px 0 6px;border-radius:10px;background:var(--raised);
+  border:1px solid var(--b);max-width:230px;position:relative;cursor:default;
+  animation:cin var(--d-slow) var(--e-emph) both}
+.card:hover{background:var(--raised-h);border-color:var(--b-strong)}
+.card .ico{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;font-size:17px;flex:none;background:#2d2f29}
+.card .ico.ac{background:var(--ac-soft);color:var(--ac)}
+.card .tx{min-width:0;display:flex;flex-direction:column;line-height:1.2}
+.card .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:550}
+.card .st{font-size:11.5px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .st .open{color:var(--ac)}
+.x{position:absolute;top:-7px;right:-7px;width:20px;height:20px;border-radius:50%;background:#3a3b36;border:1px solid var(--b-strong);
+  display:grid;place-items:center;font-size:11px;color:var(--t);opacity:0;transform:scale(.8);transition:opacity var(--d),transform var(--d) var(--e-out);cursor:pointer}
+.card:hover .x,.thumb:hover .x,.show-x .x{opacity:1;transform:none}
+/* the open page, offered but not attached: a ghost card that turns solid when clicked (Copilot «archivo actual») */
+.card.ghost{background:transparent;border:1px dashed var(--b-strong);color:var(--t2)}
+.card.ghost .ico{background:transparent;border:1px dashed var(--b-strong);font-size:15px;color:var(--t3)}
+.card.ghost:hover{border-color:var(--ac-b);color:var(--t)}
+/* images: square thumbnails */
+.thumb{width:46px;height:46px;border-radius:10px;border:1px solid var(--b);position:relative;flex:none;
+  background:linear-gradient(135deg,#59644a,#2f3a4f);animation:cin var(--d-slow) var(--e-emph) both}
+.thumb.b{background:linear-gradient(160deg,#c9b38a,#6d5a3f 60%,#2b2a26)}
+.thumb.loading::after{content:"";position:absolute;inset:0;border-radius:10px;background:rgba(0,0,0,.45)}
+.thumb.loading::before{content:"";position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.25);border-top-color:#fff;animation:spin .8s linear infinite;z-index:1}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes cin{from{opacity:0;transform:scale(.9) translateY(4px)}to{opacity:1;transform:none}}
+.leaving{animation:cout var(--d) var(--e-out) forwards}
+@keyframes cout{to{opacity:0;transform:scale(.9);max-width:0;padding:0;margin:0 -4px;border-width:0}}
+
+/* popovers */
+.pop{position:absolute;background:var(--raised);border:1px solid var(--b-strong);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.5);
+  padding:6px;width:330px;animation:pin var(--d) var(--e-out) both}
+@keyframes pin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.pop .sh{font-size:11px;color:var(--t3);text-transform:uppercase;letter-spacing:.06em;padding:6px 8px 4px}
+.row{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer}
+.row:hover,.row.sel{background:var(--hover)}
+.row .ri{width:26px;height:26px;border-radius:6px;background:#2d2f29;display:grid;place-items:center;font-size:14px;flex:none}
+.row .rt{flex:1;min-width:0}
+.row .rt div:first-child{font-size:13px}
+.row .rt div:last-child{font-size:11.5px;color:var(--t3)}
+.row .kbd{font-size:11px;color:var(--t3);border:1px solid var(--b-strong);border-radius:4px;padding:0 5px}
+.row .chk{color:var(--ac);font-size:13px}
+.row.dis{opacity:.5}
+.search{display:flex;align-items:center;gap:8px;padding:6px 8px 8px;border-bottom:1px solid var(--b);margin:-6px -6px 4px;padding:10px 14px;color:var(--t3)}
+
+/* conversation bubble */
+.bubble-wrap{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.bubble-att{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.bubble-att .card{height:38px;max-width:200px}
+.bubble-att .card .ico{width:28px;height:28px;font-size:14px}
+
+.bubble{background:#2b3020;border-radius:14px;padding:9px 14px;max-width:420px}
+.answer{color:var(--t);margin-top:14px;font-size:14px}
+.cite{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--t2);background:var(--chip);border-radius:6px;padding:1px 7px;margin-top:8px}
+
+.demo-btns{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.demo-btns button{background:var(--chip);color:var(--t);border:1px solid var(--b-strong);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit;font-size:12.5px}
+.demo-btns button:hover{background:var(--hover)}
+.mic-live{display:flex;align-items:center;gap:8px;padding:10px 14px 4px;color:var(--t2)}
+.lv{display:flex;gap:2px;align-items:center;height:16px}
+.lv i{width:3px;border-radius:2px;background:var(--ac);animation:lv 0.9s ease-in-out infinite}
+.lv i:nth-child(2){animation-delay:.1s}.lv i:nth-child(3){animation-delay:.25s}.lv i:nth-child(4){animation-delay:.4s}.lv i:nth-child(5){animation-delay:.15s}
+@keyframes lv{0%,100%{height:4px}50%{height:15px}}
+.rec{width:8px;height:8px;border-radius:50%;background:#e5735f;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.i.s{width:13px;height:13px}
+svg.i.l{width:18px;height:18px}
+.card .ico{color:var(--t2)}
+.card .ico.ac{color:var(--ac)}
+.row .ri{color:var(--t2)}
+/* image previews: real-looking screenshots, landscape */
+.thumb{width:auto;height:auto;padding:0;overflow:visible;background:none;border:none}
+.prev{width:112px;height:78px;border-radius:10px;border:1px solid var(--b-strong);overflow:hidden;position:relative;display:block}
+.prev svg.shot{width:100%;height:100%;display:block}
+.prev .meta{position:absolute;left:0;right:0;bottom:0;padding:14px 7px 4px;font-size:10.5px;color:#fff;
+  background:linear-gradient(transparent,rgba(0,0,0,.65));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prev .zoom{position:absolute;top:5px;left:5px;width:20px;height:20px;border-radius:6px;background:rgba(0,0,0,.55);display:grid;place-items:center;color:#fff;opacity:0;transition:opacity var(--d)}
+.thumb:hover .zoom{opacity:1}
+.thumb.loading .prev::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.thumb.loading .prev::before{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px;border-radius:50%;
+  border:2px solid rgba(255,255,255,.25);border-top-color:#fff;animation:spin .8s linear infinite;z-index:1}
+.thumb.loading::before,.thumb.loading::after{display:none}
+.tray{align-items:flex-end}
+.bubble-att .prev{width:220px;height:150px}
+.bubble-att .prev.small{width:150px;height:104px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8M16 13H8M16 17H8"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18"/></symbol>
+<symbol id="i-video" viewBox="0 0 24 24"><path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.8a.5.5 0 0 0-.8-.4L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
+<symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/></symbol>
+<symbol id="i-check-square" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.4 3.6a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+<symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+</defs></svg>
+<h1>Quill: adjuntos y páginas como contexto</h1>
+<p class="lead">Todo lo que acompaña a la pregunta vive <b>dentro de la caja de escribir</b>, como en ChatGPT y Claude: tarjetas con icono, nombre y tipo, y la ✕ al pasar el ratón. La página abierta es una sugerencia (como el «archivo actual» de Copilot): punteada mientras no está, sólida cuando sí. «@» menciona páginas (Notion AI, Cursor). Las imágenes se ven como vista previa, con su nombre; al pasar el ratón, ampliar y ✕.</p>
+
+<div class="grid">
+
+<!-- 1 -->
+<div class="frame">
+  <h2>1 · Vacía, con la página abierta sugerida</h2>
+  <p class="note">La página abierta aparece punteada: un clic la añade. No se añade sola si el usuario la quitó.</p>
+  <div class="composer">
+    <div class="tray">
+      <div class="card ghost"><div class="ico"><svg class="i"><use href="#i-plus"/></svg></div><div class="tx"><div class="tt">Plan de lanzamiento</div><div class="st">Página abierta · clic para añadir</div></div></div>
+    </div>
+    <div class="input"><span class="ph">Pregunta o pide lo que quieras a tu libreta…  (@ para añadir páginas)</span></div>
+    <div class="bar">
+      <div class="ib" title="Adjuntar"><svg class="i"><use href="#i-plus"/></svg></div><div class="ib" title="Mencionar una página"><svg class="i"><use href="#i-at"/></svg></div><div class="ib" title="Dictar"><svg class="i"><use href="#i-mic"/></svg></div>
+      <div class="spacer"></div><div class="send off"><svg class="i"><use href="#i-up"/></svg></div>
+    </div>
+  </div>
+  <div class="ref"><b>Referencia:</b> GitHub Copilot Chat (archivo actual como chip conmutable), Claude (adjuntos dentro de la caja).</div>
+</div>
+
+<!-- 2 -->
+<div class="frame">
+  <h2>2 · Con páginas e imágenes</h2>
+  <p class="note">La página abierta, ya añadida, lleva «Abierta» en verde. Las demás dicen dónde están. Hover: ✕ en la esquina.</p>
+  <div class="composer focus">
+    <div class="tray show-x imgs">
+      <div class="thumb"><div class="prev"><svg class="shot" viewBox="0 0 224 156" preserveAspectRatio="xMidYMid slice"><rect width="224" height="156" fill="#1c1d1a"/><rect x="0" y="0" width="224" height="16" fill="#232421"/><circle cx="8" cy="8" r="2.5" fill="#e5735f"/><circle cx="16" cy="8" r="2.5" fill="#d9a066"/><circle cx="24" cy="8" r="2.5" fill="#a9c06a"/><g fill="#2a2b27"><rect x="8" y="24" width="64" height="124" rx="4"/><rect x="80" y="24" width="64" height="124" rx="4"/><rect x="152" y="24" width="64" height="124" rx="4"/></g><g fill="#33342f"><rect x="13" y="38" width="54" height="22" rx="3"/><rect x="13" y="64" width="54" height="22" rx="3"/><rect x="85" y="38" width="54" height="22" rx="3"/><rect x="157" y="38" width="54" height="22" rx="3"/><rect x="157" y="64" width="54" height="22" rx="3"/><rect x="157" y="90" width="54" height="22" rx="3"/></g><g fill="#a9c06a"><rect x="13" y="29" width="26" height="4" rx="2"/></g><g fill="#8fb6d9"><rect x="85" y="29" width="30" height="4" rx="2"/></g><g fill="#d9a066"><rect x="157" y="29" width="22" height="4" rx="2"/></g><g fill="#55564f"><rect x="17" y="43" width="40" height="3" rx="1.5"/><rect x="17" y="69" width="30" height="3" rx="1.5"/><rect x="89" y="43" width="36" height="3" rx="1.5"/><rect x="161" y="43" width="42" height="3" rx="1.5"/><rect x="161" y="69" width="28" height="3" rx="1.5"/><rect x="161" y="95" width="38" height="3" rx="1.5"/></g></svg><div class="meta">tablero.png · 340 KB</div><div class="zoom"><svg class="i s"><use href="#i-expand"/></svg></div></div><div class="x"><svg class="i s"><use href="#i-x"/></svg></div></div>
+      <div class="thumb loading"><div class="prev"><svg class="shot" viewBox="0 0 224 156" preserveAspectRatio="xMidYMid slice"><rect width="224" height="156" fill="#f3f1ea"/><rect x="12" y="12" width="90" height="8" rx="3" fill="#2b2a26"/><rect x="12" y="26" width="60" height="5" rx="2" fill="#9a988e"/><g fill="#5f7a2e"><rect x="22" y="96" width="18" height="44" rx="2"/><rect x="52" y="74" width="18" height="66" rx="2"/><rect x="82" y="58" width="18" height="82" rx="2"/><rect x="112" y="84" width="18" height="56" rx="2"/></g><g fill="#2f6f9f"><rect x="142" y="66" width="18" height="74" rx="2"/><rect x="172" y="44" width="18" height="96" rx="2"/></g><path d="M12 140h200" stroke="#c4c3b9"/></svg><div class="meta">Pegada · ventas.png</div><div class="zoom"><svg class="i s"><use href="#i-expand"/></svg></div></div></div>
+    </div>
+    <div class="tray show-x" id="tray2">
+      <div class="card"><div class="ico ac"><svg class="i"><use href="#i-file"/></svg></div><div class="tx"><div class="tt">Plan de lanzamiento</div><div class="st"><span class="open">Abierta</span> · Proyectos</div></div><div class="x"><svg class="i s"><use href="#i-x"/></svg></div></div>
+      <div class="card"><div class="ico"><svg class="i"><use href="#i-video"/></svg></div><div class="tx"><div class="tt">Reunión con ventas 12/12</div><div class="st">Reuniones</div></div><div class="x"><svg class="i s"><use href="#i-x"/></svg></div></div>
+      <div class="card"><div class="ico"><svg class="i"><use href="#i-wallet"/></svg></div><div class="tx"><div class="tt">Presupuesto 2027</div><div class="st">Finanzas › Planes</div></div><div class="x"><svg class="i s"><use href="#i-x"/></svg></div></div>
+    </div>
+    <div class="input">Compara el plan con lo que se habló en la reunión y con esta captura del tablero|</div>
+    <div class="bar">
+      <div class="ib"><svg class="i"><use href="#i-plus"/></svg></div><div class="ib"><svg class="i"><use href="#i-at"/></svg></div><div class="ib"><svg class="i"><use href="#i-mic"/></svg></div>
+      <div class="spacer"></div><div class="send"><svg class="i"><use href="#i-up"/></svg></div>
+    </div>
+  </div>
+  <div class="foot">3 páginas · 2 imágenes · y el resto de la libreta</div>
+  <div class="demo-btns"><button onclick="addCard()">Añadir página (animación)</button><button onclick="removeLast()">Quitar la última</button></div>
+  <div class="ref"><b>Referencia:</b> ChatGPT (tarjetas de fichero con icono y tipo, ✕ arriba a la derecha), Claude (miniaturas con carga).</div>
+</div>
+
+<!-- 3 -->
+<div class="frame" style="min-height:430px">
+  <h2>3 · «@» para mencionar una página</h2>
+  <p class="note">Al escribir «@» sale el buscador encima de la caja; ↑↓ e Intro. La mención queda en el texto y además como tarjeta.</p>
+  <div style="position:relative;height:250px">
+    <div class="pop" style="left:0;bottom:0">
+      <div class="sh">Páginas</div>
+      <div class="row sel"><div class="ri"><svg class="i"><use href="#i-wallet"/></svg></div><div class="rt"><div>Presupuesto 2027</div><div>Finanzas › Planes · editada ayer</div></div><span class="kbd">Intro</span></div>
+      <div class="row"><div class="ri"><svg class="i"><use href="#i-chart"/></svg></div><div class="rt"><div>Presupuesto marketing</div><div>Marketing</div></div></div>
+      <div class="row"><div class="ri"><svg class="i"><use href="#i-file"/></svg></div><div class="rt"><div>Plan de lanzamiento</div><div>Proyectos · abierta</div></div><span class="chk"><svg class="i"><use href="#i-check"/></svg></span></div>
+      <div class="row"><div class="ri"><svg class="i"><use href="#i-video"/></svg></div><div class="rt"><div>Reunión de presupuesto</div><div>Reuniones · 3 dic</div></div></div>
+    </div>
+  </div>
+  <div class="composer focus" style="margin-top:8px">
+    <div class="input">¿Cuadra lo del <span class="mention">@presu</span>|</div>
+    <div class="bar"><div class="ib"><svg class="i"><use href="#i-plus"/></svg></div><div class="ib on"><svg class="i"><use href="#i-at"/></svg></div><div class="ib"><svg class="i"><use href="#i-mic"/></svg></div><div class="spacer"></div><div class="send"><svg class="i"><use href="#i-up"/></svg></div></div>
+  </div>
+  <div class="ref"><b>Referencia:</b> Notion AI y Cursor (menciones «@» con buscador en línea).</div>
+</div>
+
+<!-- 4 -->
+<div class="frame" style="min-height:430px">
+  <h2>4 · Menú «＋»</h2>
+  <p class="note">Imagen, captura pegada o arrastrada, página, y la página abierta como interruptor. Si el modelo no ve imágenes, la opción lo dice.</p>
+  <div style="position:relative;height:250px">
+    <div class="pop" style="left:0;bottom:0;width:300px">
+      <div class="row"><div class="ri"><svg class="i"><use href="#i-image"/></svg></div><div class="rt"><div>Imagen…</div><div>También puedes pegarla o arrastrarla</div></div></div>
+      <div class="row"><div class="ri"><svg class="i"><use href="#i-file"/></svg></div><div class="rt"><div>Página…</div><div>Buscar en la libreta</div></div><span class="kbd">@</span></div>
+      <div class="row"><div class="ri"><svg class="i"><use href="#i-eye"/></svg></div><div class="rt"><div>Página abierta</div><div>Plan de lanzamiento</div></div><span class="chk"><svg class="i"><use href="#i-check"/></svg></span></div>
+      <div style="height:1px;background:var(--b);margin:4px 6px"></div>
+      <div class="row dis"><div class="ri"><svg class="i"><use href="#i-image"/></svg></div><div class="rt"><div>Imagen…</div><div>Qwen3.5 0.8B no ve imágenes</div></div></div>
+    </div>
+  </div>
+  <div class="composer" style="margin-top:8px">
+    <div class="input"><span class="ph">Pregunta o pide lo que quieras a tu libreta…</span></div>
+    <div class="bar"><div class="ib on"><svg class="i"><use href="#i-plus"/></svg></div><div class="ib"><svg class="i"><use href="#i-at"/></svg></div><div class="ib"><svg class="i"><use href="#i-mic"/></svg></div><div class="spacer"></div><div class="send off"><svg class="i"><use href="#i-up"/></svg></div></div>
+  </div>
+  <div class="ref"><b>Referencia:</b> ChatGPT y Gemini (menú «＋» con tipos de adjunto).</div>
+</div>
+
+<!-- 5 -->
+<div class="frame">
+  <h2>5 · En la conversación</h2>
+  <p class="note">Lo adjuntado va encima de la burbuja, en pequeño; clic en una página la abre. Las páginas siguen como contexto en las preguntas siguientes hasta quitarlas.</p>
+  <div class="bubble-wrap">
+    <div class="bubble-att"><div class="thumb"><div class="prev"><svg class="shot" viewBox="0 0 224 156" preserveAspectRatio="xMidYMid slice"><rect width="224" height="156" fill="#1c1d1a"/><rect x="0" y="0" width="224" height="16" fill="#232421"/><circle cx="8" cy="8" r="2.5" fill="#e5735f"/><circle cx="16" cy="8" r="2.5" fill="#d9a066"/><circle cx="24" cy="8" r="2.5" fill="#a9c06a"/><g fill="#2a2b27"><rect x="8" y="24" width="64" height="124" rx="4"/><rect x="80" y="24" width="64" height="124" rx="4"/><rect x="152" y="24" width="64" height="124" rx="4"/></g><g fill="#33342f"><rect x="13" y="38" width="54" height="22" rx="3"/><rect x="13" y="64" width="54" height="22" rx="3"/><rect x="85" y="38" width="54" height="22" rx="3"/><rect x="157" y="38" width="54" height="22" rx="3"/><rect x="157" y="64" width="54" height="22" rx="3"/><rect x="157" y="90" width="54" height="22" rx="3"/></g><g fill="#a9c06a"><rect x="13" y="29" width="26" height="4" rx="2"/></g><g fill="#8fb6d9"><rect x="85" y="29" width="30" height="4" rx="2"/></g><g fill="#d9a066"><rect x="157" y="29" width="22" height="4" rx="2"/></g><g fill="#55564f"><rect x="17" y="43" width="40" height="3" rx="1.5"/><rect x="17" y="69" width="30" height="3" rx="1.5"/><rect x="89" y="43" width="36" height="3" rx="1.5"/><rect x="161" y="43" width="42" height="3" rx="1.5"/><rect x="161" y="69" width="28" height="3" rx="1.5"/><rect x="161" y="95" width="38" height="3" rx="1.5"/></g></svg><div class="meta">tablero.png</div><div class="zoom"><svg class="i s"><use href="#i-expand"/></svg></div></div></div></div>
+    <div class="bubble-att">
+      <div class="card"><div class="ico ac"><svg class="i"><use href="#i-file"/></svg></div><div class="tx"><div class="tt">Plan de lanzamiento</div></div></div>
+      <div class="card"><div class="ico"><svg class="i"><use href="#i-video"/></svg></div><div class="tx"><div class="tt">Reunión con ventas</div></div></div>
+    </div>
+    <div class="bubble">Compara el plan con lo que se habló en la reunión y con esta captura</div>
+  </div>
+  <div class="answer">El plan fija el lanzamiento el 3 de febrero [1], pero en la reunión se habló de marzo [2]… </div>
+  <span class="cite">1 · Plan de lanzamiento</span> <span class="cite">2 · Reunión con ventas</span>
+</div>
+
+<!-- 6 -->
+<div class="frame">
+  <h2>6 · Dictando</h2>
+  <p class="note">El micrófono sustituye la línea de texto por el nivel y el tiempo; al parar, el texto aparece para revisarlo (nunca se envía solo).</p>
+  <div class="composer focus">
+    <div class="tray"><div class="card"><div class="ico ac"><svg class="i"><use href="#i-file"/></svg></div><div class="tx"><div class="tt">Plan de lanzamiento</div><div class="st"><span class="open">Abierta</span></div></div></div></div>
+    <div class="mic-live"><span class="rec"></span><span class="lv"><i></i><i></i><i></i><i></i><i></i></span><span>0:07 · Escuchando… se transcribe en tu equipo</span></div>
+    <div class="bar"><div class="ib"><svg class="i"><use href="#i-plus"/></svg></div><div class="ib"><svg class="i"><use href="#i-at"/></svg></div><div class="ib on"><svg class="i"><use href="#i-stop"/></svg></div><div class="spacer"></div><div class="send off"><svg class="i"><use href="#i-up"/></svg></div></div>
+  </div>
+</div>
+
+</div>
+<script>
+const names=[["pen","Notas de producto","Producto"],["check-square","Tareas de enero","Tareas"],["book","Lecturas","Personal"]];let i=0;
+function addCard(){const t=document.getElementById('tray2');const n=names[i++%names.length];const d=document.createElement('div');d.className='card';
+d.innerHTML=`<div class="ico"><svg class="i"><use href="#i-${n[0]}"/></svg></div><div class="tx"><div class="tt">${n[1]}</div><div class="st">${n[2]}</div></div><div class="x"><svg class="i s"><use href="#i-x"/></svg></div>`;
+t.appendChild(d);}
+function removeLast(){const c=[...document.querySelectorAll('#tray2 .card')].pop();if(!c)return;c.classList.add('leaving');setTimeout(()=>c.remove(),170);}
+document.addEventListener('click',e=>{const xb=e.target.closest('.x');if(xb){const c=xb.parentElement;c.classList.add('leaving');setTimeout(()=>c.remove(),170);}});
+</script>
+</body>
+</html>

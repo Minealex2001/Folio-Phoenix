@@ -216,8 +216,8 @@ fn main() {
 
 fn handle(cmd: Cmd, opts: &Arc<Opts>, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, out: &Out) {
     match cmd {
-        Cmd::Load { slot, model, ctx, gpu_layers, threads, pooling, reasoning, idle_secs, timeout_secs } => {
-            let spec = Spec { slot, model, ctx: ctx.clamp(256, 1 << 20), gpu_layers, threads, pooling, reasoning };
+        Cmd::Load { slot, model, ctx, gpu_layers, threads, pooling, reasoning, idle_secs, timeout_secs, mmproj } => {
+            let spec = Spec { slot, model, ctx: ctx.clamp(256, 1 << 20), gpu_layers, threads, pooling, reasoning, mmproj };
             let idle = idle_secs.map(Duration::from_secs).unwrap_or(opts.idle);
             match slots.get_mut(&slot) {
                 Some(Slotted::Loaded { run, spec: s, last, idle: i }) if *s == spec => {

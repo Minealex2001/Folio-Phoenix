@@ -90,6 +90,18 @@ pub fn day_es(day: i64) -> String {
     format!("{}, {d} de {} de {y}", WEEKDAYS_ES[weekday(day) as usize % 7], MONTHS_ES[(m as usize).clamp(1, 12) - 1])
 }
 
+/// Today (UTC) as days since 1970-01-01.
+pub fn today_utc() -> i64 {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    ms.div_euclid(86_400_000)
+}
+
+/// A day without its weekday: «3 de marzo de 2025».
+pub fn date_es(day: i64) -> String {
+    let (y, m, d) = civil_from_days(day);
+    format!("{d} de {} de {y}", MONTHS_ES[(m as usize).clamp(1, 12) - 1])
+}
+
 fn hhmm(min: u32) -> String {
     format!("{:02}:{:02}", min / 60, min % 60)
 }

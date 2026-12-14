@@ -19,11 +19,15 @@ pub struct AskOptions {
     pub temperature: f32,
     /// Characters of earlier turns kept in the prompt.
     pub history_chars: usize,
+    /// Pictures the user attached to this question (sent with it; earlier turns' pictures are not sent again).
+    pub images: Vec<folio_llm::ImagePart>,
+    /// The user's profile from the memory (`memory::profile`), always in the system prompt. Empty in a temporary chat.
+    pub profile: Vec<crate::memory::ProfileFact>,
 }
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: 6_000 }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: 6_000, images: Vec::new(), profile: Vec::new() }
     }
 }
 
@@ -60,7 +64,10 @@ pub fn answer_with(
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
 ) -> Result<Answer, LlmError> {
-    let mut req = ChatRequest { messages: build_messages(question, history, sources, today, opts.history_chars), max_tokens: opts.max_tokens, temperature: opts.temperature, ..Default::default() };
+    let mut messages = build_messages(question, history, sources, today, opts.history_chars);
+    crate::prompt::add_profile(&mut messages, &opts.profile);
+    crate::prompt::attach_images(&mut messages, &opts.images);
+    let mut req = ChatRequest { messages, max_tokens: opts.max_tokens, temperature: opts.temperature, ..Default::default() };
     let mut raw = String::new();
     let mut continued = 0usize;
     let done = loop {
@@ -102,16 +109,19 @@ pub fn answer_with_tools(
     on_token: &mut dyn FnMut(&str),
     on_event: &mut dyn FnMut(AgentEvent),
 ) -> Result<TurnResult, LlmError> {
+    let mut messages = build_messages_tools(question, history, sources, today, opts.history_chars);
+    crate::prompt::add_profile(&mut messages, &opts.profile);
+    crate::prompt::attach_images(&mut messages, &opts.images);
     let input = TurnInput {
         request: ChatRequest {
-            messages: build_messages_tools(question, history, sources, today, opts.history_chars),
+            messages,
             max_tokens: opts.max_tokens,
             temperature: opts.temperature,
             ..Default::default()
         },
         sources: sources.to_vec(),
         taint: Taint::default(),
-        read_only_system: Some(system_prompt(today)),
+        read_only_system: Some(system_prompt(today) + &crate::prompt::profile_block(&opts.profile)),
     };
     run_turn(provider, &input, tools, host, cancel, on_token, on_event)
 }
@@ -128,7 +138,10 @@ pub fn postprocess(raw: &str, sources: &[Source]) -> (String, Vec<Citation>, boo
         let inner_end = after.find(']');
         let marker = inner_end.and_then(|e| {
             let inner = &after[..e];
-            let ok = !inner.trim().is_empty() && inner.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' ' || c == ';');
+            // Digits, or a made-up marker for the profile («[perfil]», «[memoria]»), which is dropped.
+            let word = inner.trim().to_lowercase();
+            let made_up = word.starts_with("perfil") || word.starts_with("memoria") || word == "recuerdo";
+            let ok = made_up || (!inner.trim().is_empty() && inner.chars().all(|c| c.is_ascii_digit() || c == ',' || c == ' ' || c == ';'));
             // `[2](url)` is a Markdown link, not a citation.
             let link = after[e + 1..].starts_with('(');
             (ok && !link).then_some((e, inner))
@@ -206,6 +219,8 @@ pub fn citations_to_json(c: &[Citation]) -> Value {
                     "title": s.title,
                     "text": s.text,
                     "openPage": s.from_open_page,
+                    "attached": s.attached,
+                    "dates": s.dates,
                 })
             })
             .collect(),
@@ -231,6 +246,8 @@ pub fn citations_from_json(v: &Value) -> Vec<Citation> {
                     title: s(o, "title").unwrap_or_default(),
                     text: s(o, "text").unwrap_or_default(),
                     from_open_page: o.get("openPage").and_then(Value::as_bool).unwrap_or(false),
+                    attached: o.get("attached").and_then(Value::as_bool).unwrap_or(false),
+                    dates: s(o, "dates").unwrap_or_default(),
                 },
             })
         })
@@ -260,7 +277,7 @@ mod tests {
     use super::*;
 
     fn src(n: u32) -> Source {
-        Source { n, kind: SourceKind::Page, page_id: Some(format!("p{n}")), block_id: None, event_id: None, title: format!("T{n}"), text: "x".into(), from_open_page: false }
+        Source { n, kind: SourceKind::Page, page_id: Some(format!("p{n}")), block_id: None, event_id: None, title: format!("T{n}"), text: "x".into(), from_open_page: false, attached: false, dates: String::new() }
     }
 
     #[test]

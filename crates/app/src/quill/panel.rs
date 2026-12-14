@@ -2,7 +2,6 @@
 //! conversation and «a pantalla completa», then the same conversation the full screen shows, with the
 //! open page as context.
 
-use folio_llm::ProviderKind;
 use folio_ui::motion::{fade_in, replay_id, tween_bool};
 use folio_ui::prelude::*;
 use gpui::prelude::*;
@@ -46,7 +45,7 @@ impl QuillHub {
 
     fn render_panel_bar(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let ready = self.nb.is_some() && !self.locked && self.prefs.configured();
-        let chip = model_chip(self, t, cx);
+        let chip = self.render_model_chip(Surface::Panel, cx);
         let mut bar = div().flex_none().flex().items_center().gap(t.space_0_5).h(px(40.)).px(t.space_2_5).border_b_1().border_color(t.border_subtle).child(chip).child(div().flex_1());
         // memory: the brain opens Quill › Memoria
         if self.nb.is_some() && !self.locked {
@@ -193,46 +192,4 @@ impl QuillHub {
     pub(crate) fn finish_rename_now(&mut self, cx: &mut Context<Self>) {
         self.finish_rename(cx);
     }
-}
-
-/// «Modelo · proveedor» at the left of the bar: opens Ajustes › Quill.
-pub(crate) fn model_chip(h: &QuillHub, t: &folio_ui::Tokens, cx: &mut Context<QuillHub>) -> AnyElement {
-    let label = match (h.prefs.configured(), h.prefs.provider) {
-        (true, Some(k)) => {
-            let m = h.prefs.model_for(k);
-            let posing = super::backend::fake_as();
-            match (k, posing) {
-                (ProviderKind::Fake, Some(p)) => format!("{} · prueba", p.label()),
-                (ProviderKind::Fake, None) => "Proveedor de prueba".to_string(),
-                (ProviderKind::Embedded, _) => format!("{} · en este equipo", short_model(&super::service::model_display(k, &m))),
-                _ => format!("{} · {}", short_model(&m), k.label()),
-            }
-        }
-        _ if !h.prefs.enabled => "Apagado".to_string(),
-        _ => "Sin modelo".to_string(),
-    };
-    div()
-        .id("quill-model-chip")
-        .flex()
-        .items_center()
-        .gap(t.space_1_5)
-        .min_w_0()
-        .h(px(28.))
-        .px(t.space_2)
-        .rounded(t.radius_sm)
-        .cursor_pointer()
-        .hover(|s| s.bg(t.surface_hover))
-        .text_size(t.text_xs)
-        .text_color(t.text_secondary)
-        .child(Icon::new(IconName::Sparkles).size(t.icon_xs).color(t.accent_text))
-        .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-        .child(Icon::new(IconName::ChevronDown).size(t.icon_xs).color(t.text_faint))
-        .tooltip(Tooltip::text("Modelo de Quill (Ajustes)"))
-        .on_click(cx.listener(|_, _, _, cx| cx.emit(super::service::QuillEvent::OpenSettings)))
-        .into_any_element()
-}
-
-fn short_model(m: &str) -> String {
-    let m = m.rsplit('/').next().unwrap_or(m);
-    if m.chars().count() > 22 { format!("{}…", m.chars().take(21).collect::<String>()) } else { m.to_string() }
 }

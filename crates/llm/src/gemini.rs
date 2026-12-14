@@ -174,6 +174,13 @@ fn response_object(content: &str) -> Value {
 /// The conversation as `contents`: a model turn with calls as text + `functionCall` parts (each with its id and
 /// thought signature back where they came), consecutive tool results as one `user` content of `functionResponse`
 /// parts, and a user text right after them added to that content.
+/// The pictures of a user message as `inlineData` parts: <https://aistudio.google.com/api-reference/generate-content>
+/// (`Part.inlineData` = `Blob {mimeType, data}`, base64); the whole request inline stays under 20 MB
+/// (<https://aistudio.google.com/docs/image-understanding>), which the app's limits keep.
+fn image_parts(m: &Message) -> Vec<Value> {
+    m.images.iter().map(|i| json!({ "inlineData": { "mimeType": i.mime, "data": i.base64() } })).collect()
+}
+
 fn history(messages: &[Message]) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     let mut open_results = false;
@@ -198,8 +205,15 @@ fn history(messages: &[Message]) -> Vec<Value> {
             }
             Role::User if open_results => {
                 if let Some(Value::Array(parts)) = out.last_mut().and_then(|v| v.get_mut("parts")) {
+                    parts.extend(image_parts(m));
                     parts.push(json!({ "text": m.content }));
                 }
+                open_results = false;
+            }
+            Role::User if !m.images.is_empty() => {
+                let mut parts = image_parts(m);
+                parts.push(json!({ "text": m.content }));
+                out.push(json!({ "role": "user", "parts": parts }));
                 open_results = false;
             }
             Role::Assistant if !m.tool_calls.is_empty() => {
