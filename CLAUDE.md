@@ -209,6 +209,8 @@ del evento externo y su proveedor.
   cuando termina, con `tools/ci/update-index.sh`), y en `cloud/**` solo se hace el instalador de macOS si el
   commit dice `[instalador-mac]` (la CI sigue compilando y probando macOS). Un job atascado se relanza con
   `gh run rerun <id> --failed`.
+- Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
+  (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
 - El ejecutable `target\debug\folio.exe` queda bloqueado mientras corre: cerrar tu propio proceso
   (comprobando PID y ruta) antes de compilar y reabrirlo después con `--open-largest` para el dueño.
 - Fusionar trabajo de agentes: `git merge --squash <rama>`, resolver conflictos conservando ambos lados,
