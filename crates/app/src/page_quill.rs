@@ -384,12 +384,7 @@ impl PageView {
         }
         // selected blocks: whole blocks (a run without gaps)
         if self.selecting() {
-            let picked: Vec<usize> = self.visible.iter().copied().filter(|&i| self.is_selected(i)).collect();
-            let text: Vec<usize> = picked.iter().copied().filter(|&i| self.doc.blocks[i].kind.is_text()).collect();
-            let contiguous = picked.windows(2).all(|w| self.visible_pos(w[1]) == self.visible_pos(w[0]).map(|p| p + 1));
-            if text.is_empty() || !contiguous || text.len() != picked.len() {
-                return;
-            }
+            let Some(text) = self.quill_sel_blocks() else { return };
             let old = text.iter().filter_map(|&i| block_line(&self.doc.blocks[i])).collect::<Vec<_>>().join("\n");
             let uids: Vec<u64> = text.iter().map(|&i| self.doc.blocks[i].uid).collect();
             let pos = self.quill_anchor_below(*text.last().unwrap_or(&0));
@@ -419,6 +414,13 @@ impl PageView {
             .map(|b| point(b.left(), b.bottom() + px(6.)))
             .unwrap_or_else(|| self.quill_anchor_below(ix));
         self.quill_open_menu(target, pos, false, window, cx);
+    }
+
+    /// The selected blocks Quill can work on: a run of text blocks without gaps (None otherwise).
+    pub(crate) fn quill_sel_blocks(&self) -> Option<Vec<usize>> {
+        let picked: Vec<usize> = self.visible.iter().copied().filter(|&i| self.is_selected(i)).collect();
+        let contiguous = picked.windows(2).all(|w| self.visible_pos(w[1]) == self.visible_pos(w[0]).map(|p| p + 1));
+        (!picked.is_empty() && contiguous && picked.iter().all(|&i| self.doc.blocks[i].kind.is_text())).then_some(picked)
     }
 
     /// Window position under block `ix` (where a menu opens when there is no caret).
