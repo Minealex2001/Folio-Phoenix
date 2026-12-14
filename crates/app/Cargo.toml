@@ -37,8 +37,9 @@ printpdf = { version = "0.13", default-features = false, features = ["text_layou
 gpui = "0.3.0"
 # Equation (LaTeX) and Mermaid blocks drawn natively (see crates/formula).
 folio-formula = { path = "../formula" }
-# Frames of the drawings handed to GPUI as bitmaps (the image crate GPUI already uses). MIT OR Apache-2.0.
-image = { version = "0.25", default-features = false }
+# Frames of the drawings handed to GPUI as bitmaps (the image crate GPUI already uses), and Quill's pictures
+# (decoded, made smaller and encoded before they are sent: quill/attachments.rs). MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 gpui_platform = "0.3.0"
 # The native handle of the floating meeting window, to ask Windows for rounded corners (already used by gpui).
 raw-window-handle = "0.6"

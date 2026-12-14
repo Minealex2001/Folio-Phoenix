@@ -146,12 +146,24 @@ impl FolioApp {
         let recording = self.meet.is_recording();
         let locked = self.is_locked();
         let full = self.screens.main == MainView::Quill;
+        // «Quill en la esquina» (corner.rs): on every screen but Quill's own, not while the panel shows Quill,
+        // with a notebook open and unlocked, unless the user hid it (always or on this page) or turned Quill off.
+        let corner = {
+            let h = self.quill.hub.read(cx);
+            let panel_quill = self.panel.is_open() && self.panel_tab == super::TAB_QUILL && matches!(self.screens.main, MainView::Page | MainView::Preview);
+            let page_id = page.as_ref().map(|p| p.page_id.as_str());
+            let turned_off = !h.prefs.enabled && h.prefs.provider.is_some();
+            h.nb.is_some() && !locked && !full && !panel_quill && !turned_off && h.prefs.corner.shown_on(page_id)
+        };
         let h = self.quill.hub.read(cx);
-        if h.open_page != page || h.recording != recording || h.locked != locked || h.full != full {
+        if h.open_page != page || h.recording != recording || h.locked != locked || h.full != full || h.look.corner_mounted() != corner {
             self.quill.hub.update(cx, |h, cx| {
                 h.set_context(page, recording, locked, cx);
                 h.set_full(full, cx);
+                h.set_corner_shown(corner, cx);
             });
+            // the corner sits in the chrome's bottom-right column
+            cx.notify();
         }
     }
 

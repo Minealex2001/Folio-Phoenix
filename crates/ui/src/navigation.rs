@@ -1239,7 +1239,7 @@ fn assembled_sidebar(t: &Tokens) -> impl IntoElement {
                 .child(NavItem::new("asm-tasks", IconName::CircleCheck, "Tareas").counter("3").on_click(noop))
                 .child(NavItem::new("asm-cal", IconName::Calendar, "Calendario").on_click(noop))
                 .child(NavItem::new("asm-meet", IconName::Video, "Reuniones").on_click(noop))
-                .child(NavItem::new("asm-quill", IconName::Sparkles, "Quill").on_click(noop)),
+                .child(NavItem::new("asm-quill", IconName::Quill, "Quill").on_click(noop)),
         )
         .header(SidebarSeparator)
         .body(SectionHeader::new("Espacios").action("asm-new-space", noop))

@@ -30,7 +30,7 @@ const NAV: [(&str, IconName); 6] = [
     ("Tareas", IconName::CircleCheck),
     ("Calendario", IconName::Calendar),
     ("Reuniones", IconName::Video),
-    ("Quill", IconName::Sparkles),
+    ("Quill", IconName::Quill),
 ];
 
 /// The outline panel lists at most this many headings (a 10,000-block page has hundreds).
@@ -266,7 +266,7 @@ impl FolioApp {
             let shown = self.screens.main == MainView::Quill;
             strip = strip.tab(
                 Tab::new("tab-quill", "Quill")
-                    .icon(IconName::Sparkles)
+                    .icon(IconName::Quill)
                     .active(shown)
                     .max_width(t.sidebar_width)
                     .on_click(cx.listener(|this, _, _, cx| this.show_main(MainView::Quill, cx)))
@@ -293,6 +293,7 @@ impl FolioApp {
             (p.can_undo(), p.can_redo(), p.editing_block())
         };
         let text_block = editing.as_ref().is_some_and(|(_, k)| k.is_text());
+        let top_format = crate::prefs::FormatBar::current(cx).top();
         let kind = editing.as_ref().map(|(_, k)| k.clone());
         let label = kind.as_ref().map(BlockChoice::label_of).unwrap_or("Texto");
         let is = |c: BlockChoice| kind.as_ref().is_some_and(|k| k.same_family(&c.kind()));
@@ -329,11 +330,18 @@ impl FolioApp {
                     let at = point(ev.position().x - px(24.), ev.position().y + px(18.));
                     this.open_menu(MenuKind::BlockType, at, cx);
                 },
-            )))
-            .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip("Negrita").disabled(!text_block).on_click(format(Format::Bold)))
-            .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip("Cursiva").disabled(!text_block).on_click(format(Format::Italic)))
-            .child(ToolbarButton::new("tb-code", IconName::Code).tooltip("Código en línea").disabled(!text_block).on_click(format(Format::Code)))
-            .child(ToolbarButton::new("tb-link", IconName::Link).tooltip("Enlace").disabled(!text_block).on_click(format(Format::Link)))
+            )));
+        // Bold to link (and Quill below) live here unless the user keeps them only floating (Ajustes › Editor).
+        let toolbar = if top_format {
+            toolbar
+                .child(ToolbarButton::new("tb-bold", IconName::Bold).tooltip("Negrita").disabled(!text_block).on_click(format(Format::Bold)))
+                .child(ToolbarButton::new("tb-italic", IconName::Italic).tooltip("Cursiva").disabled(!text_block).on_click(format(Format::Italic)))
+                .child(ToolbarButton::new("tb-code", IconName::Code).tooltip("Código en línea").disabled(!text_block).on_click(format(Format::Code)))
+                .child(ToolbarButton::new("tb-link", IconName::Link).tooltip("Enlace").disabled(!text_block).on_click(format(Format::Link)))
+        } else {
+            toolbar
+        };
+        let toolbar = toolbar
             .child(ToolbarSeparator)
             .child(
                 ToolbarButton::new("tb-list", IconName::List)
@@ -348,7 +356,22 @@ impl FolioApp {
                     .selected(is(BlockChoice::Todo))
                     .disabled(!text_block)
                     .on_click(list_button(BlockChoice::Todo)),
+            );
+        // Quill on the selection (or the line): only while Quill is on; without a model it opens its set-up.
+        let quill = crate::quill::inline_view::status(cx);
+        let toolbar = if quill.on() && top_format {
+            let selecting = self.page.read(cx).selecting();
+            let tip = format!("Quill sobre la selección ({})", crate::wording::shortcut("Mod+J"));
+            toolbar.child(ToolbarSeparator).child(
+                ToolbarButton::new("tb-quill", IconName::Quill)
+                    .tooltip(tip)
+                    .disabled(!(text_block || selecting))
+                    .on_click(cx.listener(|this, _, window, cx| this.page.update(cx, |p, cx| p.quill_invoke(window, cx)))),
             )
+        } else {
+            toolbar
+        };
+        let toolbar = toolbar
             .right(
                 ToolbarButton::new("tb-graph", IconName::GitBranch)
                     .tooltip("Vista de grafo")
@@ -432,7 +455,7 @@ impl FolioApp {
         let open = self.panel.is_open();
         let rail_ix = if self.panel_tab == quill_tab { 0 } else { self.panel_tab + 1 };
         let rail = PanelRail::new([
-            RailItem::new(IconName::Sparkles, "Quill"),
+            RailItem::new(IconName::Quill, "Quill"),
             RailItem::new(IconName::List, "Esquema"),
             RailItem::new(IconName::History, "Historial"),
             RailItem::new(IconName::Link, "Enlaces").dot(link_count > 0),
@@ -806,13 +829,34 @@ impl Render for FolioApp {
         self.meet_window_hooks(window, cx);
         // The meeting cards from the calendar (`cal_meet.rs`) and the toasts share the bottom-right
         // corner, the cards above: at the top they covered the calendar's «+» and view switcher.
-        match self.cal_meet_overlay(cx) {
-            None => {
+        // «Quill en la esquina» (quill/corner.rs) goes under them, over the status bar (and left of the side
+        // panel when it is open): the cards and the toasts stack above it, so nothing overlaps.
+        let corner = self.quill.hub.read(cx).look.corner_mounted();
+        match (self.cal_meet_overlay(cx), corner) {
+            (cards, true) => {
+                let toasts = self.render_toasts(false, cx);
+                let panel = self.panel.is_open() && matches!(self.screens.main, MainView::Page | MainView::Preview);
+                let right = if panel { t.side_panel_width + t.space_4 } else { t.space_4 };
+                root = root.child(
+                    div()
+                        .absolute()
+                        .right(right)
+                        .bottom(t.status_bar_height + t.space_3)
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(t.space_2)
+                        .children(cards)
+                        .children(toasts)
+                        .child(self.quill.corner.clone()),
+                );
+            }
+            (None, false) => {
                 if let Some(toasts) = self.render_toasts(true, cx) {
                     root = root.child(toasts);
                 }
             }
-            Some(cards) => {
+            (Some(cards), false) => {
                 let toasts = self.render_toasts(false, cx);
                 root = root.child(div().absolute().right(t.space_4).bottom(t.space_4).flex().flex_col().items_end().gap(t.space_2).child(cards).children(toasts));
             }
@@ -832,7 +876,15 @@ impl Render for FolioApp {
         // Questions of the local MCP server (quill/mcp_glue.rs): a client, a page to read, a change.
         root = root.child(self.quill.mcp_dialogs.clone());
         // Painted last: marks the end of the frame's CPU work.
-        root.child(canvas(|_, _, _| (), move |_, _, _, _| perf.borrow_mut().end_frame()).absolute().size_0())
+        // (and tells Quill's mascots that a frame was drawn: one no longer painted stops its clock)
+        root.child(
+            canvas(|_, _, _| (), move |_, _, window, cx| {
+                perf.borrow_mut().end_frame();
+                crate::quill::mascot::frame_drawn(window, cx);
+            })
+            .absolute()
+            .size_0(),
+        )
     }
 }
 

@@ -75,6 +75,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("shift-z"), Redo, Some(CONTEXT)),
     ]);
     crate::selection::bind_keys(cx);
+    crate::page_quill::bind_keys(cx);
 }
 
 pub enum PageState {
@@ -275,6 +276,8 @@ pub struct PageView {
     pub(crate) ext: crate::page_ext::PageExt,
     /// Selected blocks (see `selection.rs`).
     pub(crate) sel: crate::selection::SelState,
+    /// Quill inside the editor: menu, prompt bar, proposal (see `page_quill.rs`).
+    pub(crate) quill: crate::page_quill::InlineState,
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
@@ -441,6 +444,7 @@ impl PageView {
             restore_scroll: None,
             ext: crate::page_ext::PageExt::new(),
             sel: Default::default(),
+            quill: Default::default(),
         }
     }
 
@@ -488,6 +492,7 @@ impl PageView {
         self.ext.db.dirty = true;
         self.last_change = Instant::now();
         self.send_changes();
+        self.quill_check(cx);
         cx.emit(PageEvent::Changed);
         cx.notify();
     }
@@ -530,6 +535,7 @@ impl PageView {
         cx: &mut Context<Self>,
     ) {
         self.flush_canvases(cx);
+        self.quill_reset(cx);
         self.title = title;
         self.emoji = emoji;
         self.page_id = page_id;
@@ -1148,6 +1154,7 @@ impl PageView {
             }
         });
         self.editing = Some(uid);
+        self.quill_hint_for(ix, cx);
         crate::trace!(
             "start_editing block {ix} row {:?} reveal {reveal}; list top {:?}; row bounds {:?}",
             self.row_for_block(ix),
@@ -1361,6 +1368,12 @@ impl PageView {
                 self.paste_blocks(window, cx);
             }
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
+            EditorEvent::QuillSpace => {
+                if let Some(uid) = self.editing {
+                    self.quill_open_bar(uid, window, cx);
+                }
+            }
+            EditorEvent::Enter | EditorEvent::Escape if self.quill_editor_key(ev, window, cx) => {}
             EditorEvent::Enter => self.on_enter(window, cx),
             EditorEvent::BackspaceAtStart => self.on_backspace_at_start(window, cx),
             EditorEvent::DeleteAtEnd => self.on_delete_at_end(window, cx),
@@ -1372,7 +1385,8 @@ impl PageView {
             }
             EditorEvent::Escape => self.end_editing(Some(window), cx),
             EditorEvent::Blurred => {
-                if self.editing.is_some() {
+                // (the Quill menu's field took the focus: the selection it is about stays loaded)
+                if self.editing.is_some() && !self.quill_holds_editor() {
                     self.end_editing(None, cx);
                 }
             }
@@ -1737,7 +1751,7 @@ impl PageView {
         }
     }
 
-    pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens) -> AnyElement {
+    pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens, cx: &App) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
             self.render_header(theme, weak)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
@@ -1797,6 +1811,7 @@ impl PageView {
                 },
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
+            let el = self.quill_row(block, el, weak, cx);
             match self.landed {
                 Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
                 _ => el,
@@ -2065,7 +2080,7 @@ impl Render for PageView {
                     let theme = cx.global::<Theme>();
                     let tk = folio_ui::tokens(cx);
                     let t = Instant::now();
-                    let el = view.read(cx).render_row(row, &weak, theme, tk);
+                    let el = view.read(cx).render_row(row, &weak, theme, tk, cx);
                     if crate::formula_view::has_work() {
                         crate::formula_view::frame(&weak, window, cx);
                     }
@@ -2145,6 +2160,8 @@ impl Render for PageView {
                     .children(self.render_drag_layer(cx))
                     .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
+                    .children(self.render_quill_menu(cx))
+                    .children(self.render_format_float(cx))
                     .children(self.render_board_full(cx))
                     .children(self.render_drive_full(cx))
                     .children(self.render_db_full(cx))
@@ -2192,6 +2209,8 @@ impl Render for PageView {
             .on_action(cx.listener(Self::on_sel_step_down))
             .on_action(cx.listener(Self::on_move_up))
             .on_action(cx.listener(Self::on_move_down))
+            .on_action(cx.listener(Self::on_quill_inline))
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| this.quill_key_down(ev, window, cx)))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| this.on_sel_key(ev, window, cx)))
             // Blocks stop propagation of their own presses, so what reaches
             // here is the empty area of the page.

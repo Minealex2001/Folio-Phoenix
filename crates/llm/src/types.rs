@@ -72,6 +72,25 @@ impl ProviderKind {
             Self::Fake => "Proveedor de prueba",
         }
     }
+    /// Whether this provider's API takes pictures in a chat request (the model chosen may still not see them:
+    /// local servers answer an error then). Read in the providers' docs (2026-12-14):
+    /// - OpenAI: <https://developers.openai.com/api/docs/guides/images-vision> (base64 data URLs; PNG, JPEG, WebP,
+    ///   non-animated GIF).
+    /// - Anthropic: <https://platform.claude.com/docs/en/build-with-claude/vision> (`image` blocks, base64; JPEG,
+    ///   PNG, GIF, WebP; 10 MB per image, 8000 px per side).
+    /// - Gemini: <https://aistudio.google.com/api-reference/generate-content> (`inlineData` parts; 20 MB per request
+    ///   inline, <https://aistudio.google.com/docs/image-understanding>).
+    /// - Mistral: <https://docs.mistral.ai/capabilities/vision/> (`image_url` data URLs; 10 MB, 8 images per request;
+    ///   Large 3/4, Medium 3.1, Small 3.2, Ministral 3).
+    /// - Meta: <https://dev.meta.ai/docs/media-understanding> (Chat Completions `image_url` data URLs, up to 50).
+    /// - DeepSeek: <https://api-docs.deepseek.com/> documents text-only chat: no images.
+    /// - Ollama: <https://docs.ollama.com/api/openai-compatibility> («Image content: Base64 encoded image»), with a
+    ///   vision model. LM Studio: OpenAI-compatible, with a vision model.
+    /// - Folio's engine: llama-server with the model's `mmproj` (<https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md>);
+    ///   whether the chosen model has one is `catalog::vision_for`.
+    pub fn sees_images(self) -> bool {
+        !matches!(self, Self::DeepSeek)
+    }
     pub fn needs_key(self) -> bool {
         matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Mistral | Self::Meta | Self::DeepSeek)
     }
@@ -271,6 +290,40 @@ pub struct Message {
     pub tool_calls: Vec<ToolCall>,
     /// `Role::Tool` messages: the id of the call this answers.
     pub tool_call_id: Option<String>,
+    /// User messages: pictures that go with the text (content parts). Each provider sends them its own way
+    /// (OpenAI-compatible `image_url` data URLs, Anthropic `image` blocks, Gemini `inlineData` parts); providers
+    /// that do not see images are never given any (the app says so before sending, [`ProviderKind::sees_images`]).
+    pub images: Vec<ImagePart>,
+}
+
+/// A picture inside a message: the encoded bytes (JPEG, PNG or WebP, already downscaled by the app) and their
+/// MIME type. Never logged: `Debug` prints only the type and the size.
+#[derive(Clone, PartialEq)]
+pub struct ImagePart {
+    /// `image/jpeg`, `image/png` or `image/webp`.
+    pub mime: String,
+    pub data: Arc<Vec<u8>>,
+}
+
+impl ImagePart {
+    pub fn new(mime: impl Into<String>, data: Vec<u8>) -> Self {
+        Self { mime: mime.into(), data: Arc::new(data) }
+    }
+    /// The bytes in standard base64 (what every API takes inline).
+    pub fn base64(&self) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(self.data.as_slice())
+    }
+    /// `data:<mime>;base64,<…>`.
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.base64())
+    }
+}
+
+impl fmt::Debug for ImagePart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ImagePart({}, {} bytes)", self.mime, self.data.len())
+    }
 }
 
 impl Message {
@@ -279,6 +332,10 @@ impl Message {
     }
     pub fn user(s: impl Into<String>) -> Self {
         Self { role: Role::User, content: s.into(), ..Default::default() }
+    }
+    /// A user message with pictures.
+    pub fn user_with_images(s: impl Into<String>, images: Vec<ImagePart>) -> Self {
+        Self { role: Role::User, content: s.into(), images, ..Default::default() }
     }
     pub fn assistant(s: impl Into<String>) -> Self {
         Self { role: Role::Assistant, content: s.into(), ..Default::default() }
@@ -325,11 +382,15 @@ pub struct ChatRequest {
     /// `tools`, Anthropic `tools`, Gemini `functionDeclarations`); a server or model without tools answers
     /// `LlmError` of kind `Unsupported` so the caller can retry without them.
     pub tools: Vec<ToolSpec>,
+    /// The context (tokens) the model should run with, when the provider lets the request choose it: Ollama's
+    /// native `options.num_ctx` (the level of Ajustes › Quill). `None`: the server's own. Folio's engine gets it at
+    /// load time (`LoadOptions::ctx`, llama-server `-c`) and the cloud has a fixed one, so the others ignore it.
+    pub context_tokens: Option<u32>,
 }
 
 impl Default for ChatRequest {
     fn default() -> Self {
-        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new() }
+        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new(), context_tokens: None }
     }
 }
 

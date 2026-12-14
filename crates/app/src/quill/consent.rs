@@ -18,6 +18,10 @@ impl QuillHub {
         if let Some(el) = self.render_consent(cx) {
             return Some(el);
         }
+        // connections: «Eliminar» a connection (Ajustes)
+        if let Some(el) = self.render_conn_delete(cx) {
+            return Some(el);
+        }
         if self.delete_presence.mounted() {
             let title = self.delete_target.as_ref().map(|d| d.1.clone()).unwrap_or_default();
             let title = if title.trim().is_empty() { "Sin título".to_string() } else { title };
@@ -46,7 +50,7 @@ impl QuillHub {
         // Where it will really go: the address the set-up flow is testing, or the saved one.
         let url = match ask.then {
             AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
-            AfterConsent::Ask(..) => self.prefs.base_url_for(ask.kind),
+            AfterConsent::Ask(..) | AfterConsent::Inline => self.prefs.base_url_for(ask.kind),
         };
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
@@ -83,7 +87,8 @@ impl QuillHub {
             .border_color(t.border_subtle)
             .child(item(IconName::MessageSquare, "Tu pregunta".into(), "Y las anteriores de la misma conversación, para que entienda el hilo."))
             .child(item(IconName::FileText, format!("Unos pocos fragmentos de «{nb}»"), "Los párrafos que Quill encuentre sobre lo que preguntas, no la libreta entera."))
-            .child(item(IconName::PanelRight, "Parte de la página abierta".into(), "Si preguntas desde el panel, junto a una página."));
+            .child(item(IconName::PanelRight, "Parte de las páginas que añadas".into(), "La página abierta y las que añadas a la conversación con «@» o con «+»."))
+            .child(item(IconName::Image, "Las imágenes que adjuntes".into(), "Solo con la pregunta a la que las adjuntas, reducidas de tamaño."));
         let never = div()
             .flex()
             .items_start()
@@ -96,6 +101,7 @@ impl QuillHub {
         let then = match ask.then {
             AfterConsent::Ask(..) => "Permitir y preguntar",
             AfterConsent::Test => "Permitir y probar",
+            AfterConsent::Inline => "Permitir y escribir",
         };
         // With the user's own address it goes to that host, not to the provider: say so first.
         let to = if via.is_some() { host.clone() } else { format!("{name} ({host})") };

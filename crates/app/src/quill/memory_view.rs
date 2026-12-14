@@ -268,22 +268,24 @@ impl MemState {
     }
 }
 
-/// The memories given with a question (hook for backend.rs, on the question's thread): pinned ones and the
-/// closest to the question, within `budget_chars`, as sources of kind «memoria» (numbered with the others).
+/// The memory given with a question (hook for backend.rs, on the question's thread): the user's profile
+/// (restrictions, preferences, current facts; always, for the system prompt) and, as sources of kind «memoria»
+/// (numbered with the others), pinned memories and the closest to the question within `budget_chars`.
 /// Empty for the temporary chat, without a notebook, or if the memory cannot be read.
-pub fn memory_sources_for(db: &Path, embedder: Option<&dyn Embedder>, question: &str, temporary: bool, budget_chars: usize, cancel: &CancelToken) -> Vec<Source> {
+pub fn memory_for(db: &Path, embedder: Option<&dyn Embedder>, question: &str, temporary: bool, budget_chars: usize, cancel: &CancelToken) -> folio_quill::memory::MemoryContext {
     if temporary || budget_chars == 0 {
-        return Vec::new();
+        return Default::default();
     }
     let qv = embedder.and_then(|e| folio_quill::retrieve::query_vector(e, question, cancel).ok());
-    match open_reader(db).and_then(|s| folio_quill::memory::select_for_question(&s, qv.as_ref(), question, budget_chars)) {
+    match open_reader(db).and_then(|s| folio_quill::memory::select(&s, qv.as_ref(), question, budget_chars)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("[folio] quill: could not read the memory: {e:#}");
-            Vec::new()
+            Default::default()
         }
     }
 }
+
 
 /// The character budget for memories given the model's context (tokens): about a tenth of it, 800..4000.
 pub fn memory_budget(context_tokens: usize) -> usize {
@@ -599,6 +601,7 @@ impl QuillHub {
             provider: None,
             model: None,
             pinned: false,
+            extra: Default::default(),
         };
         let task = self.mem_job(cx, move |s| s.quill_memory_add(&new).map(|m| m.id));
         cx.spawn(async move |this, cx| {
@@ -1267,4 +1270,36 @@ mod tests {
         assert_eq!(day_label(clock.now_ms - 86_400_000, &clock), "ayer");
         assert!(day_label(clock.now_ms - 30 * 86_400_000, &clock).chars().any(|c| c.is_ascii_digit()));
     }
+}
+
+impl QuillHub {
+    /// Quill saved, updated or forgot a memory in the chat (host.rs): mark it, refresh the memory screen and say
+    /// so at once (a toast with «Ver»; the memory screen shows its own bar).
+    pub(crate) fn memory_from_chat(&mut self, turn: u64, m: super::host::MemoryMsg, cx: &mut Context<Self>) {
+        use super::host::MemoryMsg;
+        let (message, ids) = match m {
+            MemoryMsg::Saved { id, text, replaced: Some(old) } => (format!("Quill actualizó un recuerdo: «{}» (antes «{}»)", short(&text), short(&old)), vec![id]),
+            MemoryMsg::Saved { id, text, replaced: None } => (format!("Quill lo recordará: «{}»", short(&text)), vec![id]),
+            MemoryMsg::Forgot { text, .. } => (format!("Quill olvidó: «{}»", short(&text)), Vec::new()),
+        };
+        self.mem.fresh.extend(ids.iter().copied());
+        let ids_empty = ids.is_empty();
+        // The «Quill aprendió…» bar under the turn, like the learning ones.
+        if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
+            let epoch = t.memory.len() + 1;
+            t.memory.push(super::learn::LearnNotice { count: ids.len(), message: Some(message), first: None, ids, epoch });
+        }
+        // the mascot is happy when it saves (or updates) a memory
+        if !ids_empty {
+            self.look_happy(cx);
+        }
+        self.memory_reload(cx);
+        cx.notify();
+    }
+}
+
+/// A memory cut for a toast (about one line).
+fn short(s: &str) -> String {
+    let s = s.trim();
+    if s.chars().count() <= 70 { s.to_string() } else { format!("{}…", s.chars().take(69).collect::<String>().trim_end()) }
 }

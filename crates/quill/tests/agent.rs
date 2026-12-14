@@ -8,7 +8,7 @@ use folio_core::Block;
 use folio_core::calendar::date::days_from_civil;
 use folio_llm::{CancelToken, ChatDone, ChatEvent, ChatProvider, ChatRequest, Egress, Embedder, ErrorKind, LlmError, ProviderKind, Role, ToolCall};
 use folio_quill::actions::{self, PlanCtx};
-use folio_quill::agent::{AgentEvent, ChangeRef, MAX_STEPS, NOTE_NO_TOOLS, ToolHost, ToolOutcome};
+use folio_quill::agent::{AgentEvent, CONTINUE_PROMPT, ChangeRef, MAX_CONTINUATIONS, MAX_STEPS, NOTE_NO_TOOLS, ToolHost, ToolOutcome};
 use folio_quill::ask::{AskOptions, answer_with_tools};
 use folio_quill::memory::{self, LearnSource, MemorySourceKind};
 use folio_quill::read_tools::{ReadCtx, run_read};
@@ -48,6 +48,8 @@ fn today() -> i64 {
 
 enum Step {
     Text(&'static str),
+    /// Text that stops at the length limit.
+    Cut(&'static str),
     Calls(Vec<(&'static str, Value)>),
     Fail(ErrorKind),
 }
@@ -88,6 +90,10 @@ impl ChatProvider for Script {
                     on_event(ChatEvent::Token(piece.into()));
                 }
                 Ok(ChatDone::default())
+            }
+            Step::Cut(t) => {
+                on_event(ChatEvent::Token(t.into()));
+                Ok(ChatDone { truncated: true, ..Default::default() })
             }
             Step::Calls(calls) => Ok(ChatDone {
                 tool_calls: calls
@@ -229,6 +235,57 @@ fn loop_reads_changes_renumbers_and_cites() {
     let tool_msg = second.last().unwrap();
     assert_eq!(tool_msg.role, Role::Tool);
     assert!(tool_msg.content.contains(&format!("<fuente n=\"{}\"", k + 1)), "{}", tool_msg.content);
+}
+
+#[test]
+fn a_cut_answer_goes_on_by_itself() {
+    let (_d, mut s) = store();
+    let script = Script::new(vec![Step::Cut("Primera parte, "), Step::Cut("segunda parte, "), Step::Text("y fin.")]);
+    let mut host = Host::new(&mut s, true);
+    let mut shown = String::new();
+    let r = answer_with_tools(&script, "¿Largo?", &[], &[], today(), &AskOptions::default(), &tools::specs(), &mut host, &CancelToken::new(), &mut |t| shown.push_str(t), &mut |_| {}).unwrap();
+    assert_eq!(r.answer.text, "Primera parte, segunda parte, y fin.");
+    assert_eq!(shown, "Primera parte, segunda parte, y fin.");
+    assert!(!r.answer.truncated, "the user must not see «se cortó» when it went on");
+    let reqs = script.requests();
+    assert_eq!(reqs.len(), 3);
+    let last = &reqs[2].messages;
+    assert_eq!(last[last.len() - 1].content, CONTINUE_PROMPT);
+    assert_eq!(last[last.len() - 2].role, Role::Assistant);
+    assert_eq!(last[last.len() - 2].content, "segunda parte, ");
+    assert_eq!(last[last.len() - 4].content, "Primera parte, ");
+}
+
+#[test]
+fn a_cut_answer_stops_going_on_after_the_limit() {
+    let (_d, mut s) = store();
+    let script = Script::new((0..=MAX_CONTINUATIONS).map(|_| Step::Cut("más ")).collect());
+    let mut host = Host::new(&mut s, true);
+    let r = answer_with_tools(&script, "?", &[], &[], today(), &AskOptions::default(), &tools::specs(), &mut host, &CancelToken::new(), &mut |_| {}, &mut |_| {}).unwrap();
+    assert!(r.answer.truncated);
+    assert_eq!(script.requests().len(), MAX_CONTINUATIONS + 1);
+}
+
+#[test]
+fn folios_engine_continues_its_own_message() {
+    let mut req = ChatRequest { messages: vec![folio_llm::Message::user("?")], ..Default::default() };
+    folio_quill::agent::push_continuation(&mut req, ProviderKind::Embedded, "Uno, ", "Uno, ", true);
+    folio_quill::agent::push_continuation(&mut req, ProviderKind::Embedded, "Uno, dos, ", "dos, ", false);
+    assert_eq!(req.messages.len(), 2, "one unfinished assistant message, no «sigue»");
+    assert_eq!(req.messages[1].role, Role::Assistant);
+    assert_eq!(req.messages[1].content, "Uno, dos, ");
+    let mut req = ChatRequest { messages: vec![folio_llm::Message::user("?")], ..Default::default() };
+    folio_quill::agent::push_continuation(&mut req, ProviderKind::Mistral, "Uno, ", "Uno, ", true);
+    assert_eq!(req.messages.len(), 3);
+    assert_eq!(req.messages[2].content, CONTINUE_PROMPT);
+}
+
+#[test]
+fn answer_room_follows_the_context() {
+    assert_eq!(AskOptions::for_context(16_384).max_tokens, 4096);
+    assert_eq!(AskOptions::for_context(4096).max_tokens, 819);
+    assert_eq!(AskOptions::for_context(8192).max_tokens, 1638);
+    assert_eq!(AskOptions::for_context(1_000_000).max_tokens, 8192);
 }
 
 #[test]
@@ -424,7 +481,8 @@ fn learning_adds_dedupes_updates_and_protects_edits() {
     let s = Mutex::new(s);
     let edited = s.lock().unwrap().quill_memory_add(&QuillNewMemory { text: "El usuario toma té por las mañanas".into(), source_kind: "chat".into(), ..Default::default() }).unwrap();
     s.lock().unwrap().quill_memory_set_text(edited.id, "El usuario toma café con el desayuno", true).unwrap();
-    let old = s.lock().unwrap().quill_memory_add(&QuillNewMemory { text: "El usuario vive en Madrid".into(), source_kind: "chat".into(), ..Default::default() }).unwrap();
+    // Learnt from an earlier note (a note may update what another note said; never what the user said in a chat).
+    let old = s.lock().unwrap().quill_memory_add(&QuillNewMemory { text: "El usuario vive en Madrid".into(), source_kind: "page".into(), ..Default::default() }).unwrap();
 
     let reply = format!(
         "Aquí van:\n```json\n[{{\"op\":\"añadir\",\"texto\":\"Lucía lleva el lanzamiento de Faro.\"}},\
@@ -496,4 +554,15 @@ fn memories_given_with_a_question_fit_the_budget_and_are_cited() {
     assert_eq!(a.citations[0].source.memory_id(), Some(pinned));
     let json = folio_quill::ask::citations_to_json(&a.citations);
     assert_eq!(folio_quill::ask::citations_from_json(&json), a.citations);
+}
+
+#[test]
+fn memory_sources_carry_their_id_for_updating() {
+    let s = Source::memory(42, "Recuerdo de un chat", "Vive en Valencia");
+    let el = folio_quill::prompt::source_element(&s, true);
+    assert!(el.contains("recuerdo=\"42\""), "{el}");
+    assert!(!el.contains("bloque="), "{el}");
+    let sys = folio_quill::prompt::system_prompt_tools(today());
+    assert!(sys.contains("guardar_recuerdo") && sys.contains("sustituye"));
+    assert!(sys.contains("no pregunta nada"));
 }

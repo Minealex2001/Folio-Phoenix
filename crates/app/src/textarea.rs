@@ -46,6 +46,16 @@ use crate::text;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AreaFocus(pub bool);
 
+/// A navigation key the owner asked for ([`TextArea::set_owner_keys`]): `up`, `down`, `enter`, `tab` or `escape`,
+/// sent instead of moving the caret or submitting (a suggestion list open under the caret uses them).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AreaKey(pub &'static str);
+
+/// Ctrl+V (⌘V) with pictures or files in the clipboard, in a box that takes them ([`TextArea::accept_pastes`]): the
+/// clipboard's entries, for the owner. Text in the same clipboard is not pasted then.
+#[derive(Clone, Debug)]
+pub struct AreaPaste(pub Vec<gpui::ClipboardEntry>);
+
 /// What Enter does and whether line breaks exist (see the module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -335,10 +345,18 @@ pub struct TextArea {
     shake_epoch: usize,
     /// The height follows the lines at once (inside a list that measures its rows).
     steady: bool,
+    /// Ranges of the text drawn in the accent colour on a soft background (mentions).
+    highlights: Vec<Range<usize>>,
+    /// Up, down, Enter, Tab and Escape go to the owner as [`AreaKey`].
+    owner_keys: bool,
+    /// Pictures and files pasted go to the owner as [`AreaPaste`].
+    accept_pastes: bool,
 }
 
 impl EventEmitter<FieldEvent> for TextArea {}
 impl EventEmitter<AreaFocus> for TextArea {}
+impl EventEmitter<AreaKey> for TextArea {}
+impl EventEmitter<AreaPaste> for TextArea {}
 
 impl Focusable for TextArea {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
@@ -372,6 +390,9 @@ impl TextArea {
             invalid: false,
             shake_epoch: 0,
             steady: false,
+            highlights: Vec::new(),
+            owner_keys: false,
+            accept_pastes: false,
         };
         if let Some(d) = test_draft() {
             me.value = d.replace('\n', " ");
@@ -435,6 +456,46 @@ impl TextArea {
         &self.value
     }
 
+    /// Pictures and files pasted are given to the owner ([`AreaPaste`]) instead of being ignored.
+    pub fn accept_pastes(mut self) -> Self {
+        self.accept_pastes = true;
+        self
+    }
+
+    /// The caret (a byte offset of the value).
+    pub fn caret(&self) -> usize {
+        self.cur.caret.head.min(self.value.len())
+    }
+
+    /// Draw these ranges of the value highlighted (mentions); ranges that do not fit the text are dropped.
+    pub fn set_highlights(&mut self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
+        let ok: Vec<Range<usize>> =
+            ranges.into_iter().filter(|r| r.start < r.end && r.end <= self.value.len() && self.value.is_char_boundary(r.start) && self.value.is_char_boundary(r.end)).collect();
+        if ok != self.highlights {
+            self.highlights = ok;
+            cx.notify();
+        }
+    }
+
+    /// Send up, down, Enter, Tab and Escape to the owner ([`AreaKey`]) while `on`.
+    pub fn set_owner_keys(&mut self, on: bool) {
+        self.owner_keys = on;
+    }
+
+    /// Replace `range` of the value by `text` (undoable); the caret goes after it.
+    pub fn replace_range(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        if range.end > self.value.len() || !self.value.is_char_boundary(range.start) || !self.value.is_char_boundary(range.end) {
+            return;
+        }
+        self.cur.caret = Caret { anchor: range.start, head: range.end };
+        self.replace_selection(&clean_for(self.mode, text), EditKind::Other, cx);
+    }
+
+    /// Put `text` at the caret (replacing the selection), as typed text that can be undone: dictation.
+    pub fn insert_at_caret(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.replace_selection(&clean_for(self.mode, text), EditKind::Other, cx);
+    }
+
     /// Select the whole text (typing then replaces it).
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.cur.caret = Caret { anchor: 0, head: self.value.len() };
@@ -456,6 +517,7 @@ impl TextArea {
     pub fn set_value(&mut self, text: &str, cx: &mut Context<Self>) {
         self.history.record(self.snap(), EditKind::Other, Instant::now());
         self.value = clean_for(self.mode, text).chars().take(self.max_chars).collect();
+        self.highlights.clear();
         self.cur = Cursor::at(self.value.len());
         self.marked.clear();
         self.reveal = true;
@@ -471,6 +533,7 @@ impl TextArea {
         }
         self.history.record(self.snap(), EditKind::Other, Instant::now());
         self.value.clear();
+        self.highlights.clear();
         self.marked.clear();
         self.cur = Cursor::default();
         self.scroll_y = px(0.);
@@ -488,6 +551,7 @@ impl TextArea {
     }
 
     fn restore(&mut self, s: Snap, cx: &mut Context<Self>) {
+        self.highlights.clear();
         self.value = s.text;
         self.cur = Cursor { caret: s.caret, goal_x: None, upstream: false };
         self.cur.caret.clamp(&self.value);
@@ -509,6 +573,8 @@ impl TextArea {
             return;
         }
         self.history.record(self.snap(), kind, Instant::now());
+        // highlights are of the old text: the owner sets them again on `Changed`
+        self.highlights.clear();
         self.value.replace_range(r.clone(), &clean);
         self.cur = Cursor::at(r.start + clean.len());
         self.reveal = true;
@@ -545,6 +611,21 @@ impl TextArea {
         let word = if mac { m.alt } else { m.control };
         let len = self.value.len();
         let key = ev.keystroke.key.as_str();
+        if self.owner_keys && self.marked.is_empty() && !m.shift && !cmd && !m.alt {
+            let owned = match key {
+                "up" => Some("up"),
+                "down" => Some("down"),
+                "enter" => Some("enter"),
+                "tab" => Some("tab"),
+                "escape" => Some("escape"),
+                _ => None,
+            };
+            if let Some(k) = owned {
+                cx.emit(AreaKey(k));
+                cx.stop_propagation();
+                return;
+            }
+        }
         match key {
             // While composing, Enter belongs to the IME (it commits the composition).
             "enter" => match enter_action(self.mode, !self.marked.is_empty(), m.shift, cmd) {
@@ -573,7 +654,21 @@ impl TextArea {
                 }
             }
             "v" if cmd => {
-                if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                let item = cx.read_from_clipboard();
+                if self.accept_pastes {
+                    let rich: Vec<gpui::ClipboardEntry> = item
+                        .iter()
+                        .flat_map(|i| i.entries().iter())
+                        .filter(|e| matches!(e, gpui::ClipboardEntry::Image(_) | gpui::ClipboardEntry::ExternalPaths(_)))
+                        .cloned()
+                        .collect();
+                    if !rich.is_empty() {
+                        cx.emit(AreaPaste(rich));
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                if let Some(t) = item.and_then(|c| c.text()) {
                     self.replace_selection(&clean_for(self.mode, &t), EditKind::Other, cx);
                 }
             }
@@ -840,6 +935,8 @@ impl Render for TextArea {
         });
         let upstream = self.cur.upstream;
         let (accent, selection_bg, text_color) = (t.accent, t.accent.opacity(0.3), t.text);
+        let (hl_color, hl_bg) = (t.accent_text, t.accent_soft);
+        let highlights: Vec<Range<usize>> = self.highlights.iter().map(|r| self.display_offset(r.start)..self.display_offset(r.end)).collect();
         let lh = (t.text_md * 1.5).round();
         let shown_lines = self.lines.clamp(1, self.max_lines);
         let target_h = f32::from(lh) * shown_lines as f32;
@@ -912,6 +1009,25 @@ impl Render for TextArea {
                                         .into_iter()
                                         .filter(|r| r.len > 0)
                                         .collect()
+                                }
+                                _ if highlights.iter().any(|h| h.start < l.end && h.end > l.start) => {
+                                    // mentions: accent text on a soft background
+                                    let mut v = Vec::new();
+                                    let mut at = l.start;
+                                    for h in highlights.iter().filter(|h| h.start < l.end && h.end > l.start) {
+                                        let (hs, he) = (h.start.max(l.start), h.end.min(l.end));
+                                        if hs > at {
+                                            v.push(run(hs - at));
+                                        }
+                                        if he > hs.max(at) {
+                                            v.push(TextRun { color: hl_color, background_color: Some(hl_bg), ..run(he - hs.max(at)) });
+                                        }
+                                        at = he.max(at);
+                                    }
+                                    if l.end > at {
+                                        v.push(run(l.end - at));
+                                    }
+                                    v
                                 }
                                 _ => vec![run(s.len())],
                             };

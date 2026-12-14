@@ -373,6 +373,7 @@ impl FolioApp {
         crate::meeting_prefs::init(settings_dir.clone(), cx);
         crate::quill::prefs::init(settings_dir.clone(), cx);
         let quill = crate::quill::Quill::new(cx);
+        crate::quill::inline_view::install(&quill.hub, cx);
         crate::notified::init(settings_dir.as_deref(), crate::clock::Clock::now().now_ms);
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());

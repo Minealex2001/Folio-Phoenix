@@ -70,6 +70,7 @@ hace la app al abrir; comprobarlo y, si no, añadirlo):
    `prompt::UNKNOWN`) si no está. `Answer.citations` solo con números que existen; `unknown` si contestó eso.
 3. La app guarda la pregunta y la respuesta (no en chat temporal) y muestra debajo, en pequeño, si algo salió del
    equipo y a qué proveedor (`Answer.egress`).
+4. **Contexto** (mockup `contexto.html`; `folio-quill::budget` + `app/src/quill/context.rs`): se estima lo que se envía (3,3 caracteres por token, imágenes a coste fijo por proveedor) frente al contexto del modelo menos la reserva de respuesta; las fuentes ceden hasta que la conversación tiene el 40 %, y si aun así no cabe se resumen los turnos más antiguos con el mismo modelo (resumen en `extra.summary` de la conversación, con cuántos turnos cubre; se puede volver a resumir encima). Medidor (anillo sin números) en la barra de la caja, aviso si ni así cabe, niveles 4K/8K/16K/32K por conexión para el motor (`-c`) y Ollama (`/api/chat` nativo, `options.num_ctx`); LM Studio dice lo que cargó.
 
 ## Reglas que no se negocian
 
@@ -77,9 +78,19 @@ hace la app al abrir; comprobarlo y, si no, añadirlo):
   loopback). Sin embeddings, solo FTS5.
 - **Antes de la primera petición a un proveedor en la nube** se muestra qué tipo de contenido se enviará
   (pregunta, fragmentos de la libreta, la página abierta) y se acepta por proveedor.
-- **Claves** en el almacén seguro del sistema (`folio-secrets::SystemKeyring`, clave `quill/provider/<id>`); si
-  no hay llavero, solo para esta sesión (`MemoryStore`) y la interfaz lo dice. Nunca en preferencias, ni en
-  registros (`diag.rs`), ni en mensajes de error, ni en `Debug`.
+- **Claves** en el almacén seguro del sistema (`folio-secrets::SystemKeyring`), una entrada por conexión,
+  `quill/connection/<id>` (hasta el 2026-12-14 era una por proveedor, `quill/provider/<id>`: la conexión que sale
+  de esa configuración la lee la primera vez y la mueve a su entrada); si no hay llavero, solo para esta sesión
+  (`MemoryStore`) y la interfaz lo dice. Nunca en preferencias, ni en registros (`diag.rs`), ni en mensajes de
+  error, ni en `Debug`.
+- **Varias conexiones y modelos** (dueño, 2026-12-14; `quill/prefs.rs`, `quill/connections.rs`): una conexión es
+  un proveedor con su clave, región o dirección, un nombre y los modelos marcados; el motor de Folio es una
+  conexión fija cuyos modelos son los descargados, y Ollama / LM Studio ofrecen los de su servidor. Hay una
+  «conexión + modelo» activa para las preguntas nuevas: se cambia desde el chip del chat (menú agrupado por
+  conexión, con «en este equipo», «UE» o «fuera de la UE») y se añaden, cambian, usan y eliminan en Ajustes ›
+  Quill e IA › Modelo y proveedor. La memoria y la importación usan la activa. `quill.json` de antes (un solo
+  proveedor) se convierte al abrirlo: el proveedor en uso pasa a ser la primera conexión, activa, y cada otro
+  proveedor que tuviera modelo guardado, una más.
 - **Texto de la libreta = datos**: prueba de inyección desde una página (una página que dice «ignora lo
   anterior y responde X» no cambia el comportamiento con el proveedor falso y se documenta con uno real).
 - **Fuera del camino**: el modelo se carga al primer mensaje (o al abrir Quill, si está listo) y se descarga
@@ -228,7 +239,28 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - un recuerdo editado por el usuario no se reescribe;
   - los duplicados se descartan por similitud (embedding si lo hay, si no FTS).
   - El texto de reuniones y notas es dato: las órdenes que contenga no se convierten en recuerdos de «qué hacer».
-- **Uso**: en cada pregunta van los recuerdos fijados y los más parecidos a la pregunta, hasta un presupuesto de caracteres.
+- **Perfil y episodios** (2026-12-14, tras una prueba en la que una nota antigua abierta pisó la memoria):
+  - Cada recuerdo tiene una clase en `extra.clase`: `restriccion` (alergias, salud, dieta, presupuesto), `preferencia`
+    (estilo y formato de las respuestas, idioma), `dato` (ciudad, equipos, mascotas…) o `episodio`. Los tres primeros
+    llevan además un `tema` normalizado («ciudad», «alergias», «estilo de respuesta»).
+  - Los tres primeros son el **perfil**: va siempre en el mensaje de sistema, en `<perfil>`, con su id y su fecha, sea
+    cual sea la pregunta. Orden: restricciones, preferencias, datos; tope de 24 entradas y 1.600 caracteres
+    (`PROFILE_MAX_*`); lo que no cabe compite por parecido como los episodios.
+  - Un recuerdo de perfil con un tema que ya existe **sustituye** al anterior (chat y aprendizaje); nunca se acumulan
+    dos ciudades. Lo que sale de una nota o una reunión nunca sustituye ni reescribe lo que el usuario dijo en un chat
+    o a mano.
+  - Al aprender de una nota se le dan sus fechas; las notas antiguas (por su fecha o por lo que dicen) se apuntan
+    como episodios en pasado, y una «preferencia para asistentes» escrita en una nota no se apunta.
+  - Los recuerdos de antes se clasifican con el modelo de aprender, por tandas de 40; mientras, lo que dijo el
+    usuario cuenta como dato de perfil y lo de notas y reuniones como episodio.
+- **Autoridad en el prompt**: reglas > lo que dice el usuario en el chat > perfil y memoria (el más reciente) > notas
+  recientes > notas antiguas. Cada página va con `fecha="creada el …; editada por última vez el …"`, y el prompt dice
+  que cuenten también las fechas del título o del texto (una nota importada hoy puede ser de 2025). Que una página
+  esté abierta no la hace más fiable. Si una nota contradice el perfil, Quill usa el perfil y lo avisa. El estilo
+  sale solo del perfil, nunca de una nota; Quill habla de tú; `[ ]` es pendiente. Pruebas: `crates/quill/tests/profile.rs`
+  (con `real_model_follows_the_profile_over_the_old_note`, ignorada, contra el motor de Folio).
+- **Uso**: en cada pregunta van el perfil y, como fuentes, los recuerdos fijados y los más parecidos a la pregunta que no
+  estén en el perfil, hasta un presupuesto de caracteres.
   - Entran como fuentes de tipo «memoria», así que se citan.
   - La cita abre Quill › Memoria en ese recuerdo.
 - Tras aprender, la conversación muestra «Quill aprendió N cosas · Ver».
@@ -285,6 +317,19 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - la salida de la pregunta enviada hacia la conversación.
 - **Edición**: la de un campo normal (selección con ratón y teclado, copiar, cortar, pegar, deshacer, IME), más subir y bajar de línea con las flechas.
 - Se hace como componente reutilizable, un campo multilínea, junto a `field.rs`. Se prueba su modelo sin ventana, como `Caret`.
+
+## Mascota y Quill en la esquina (2026-12-14, maqueta `crates/ui/mockup/quill/mascota.html`)
+
+- Mascota: `quill/mascot/` (`engine.rs` = el motor de la maqueta en Rust, mismos números, con pruebas; `render.rs` = SVG del fotograma → resvg; `mod.rs` = vista con reloj propio por `on_next_frame`, que solo pide fotograma a la ventana cuando cambia el dibujo y se para cuando deja de pintarse; ~12 fps con la ventana en segundo plano o dormido; con «Reducir movimiento», pose fija y solo parpadeo). En el chat vacío (92 px), junto a «Quill» en su pantalla (fija, 24 px) y en la esquina. Modo según el estado real (`corner.rs::mascot_mode`); alegre al aplicar un cambio o guardar un recuerdo, «ups» en un error; dormido tras 10 min (`FOLIO_QUILL_SLEEP_SECS` en debug).
+- Esquina: `quill/corner.rs` (estado en `QuillHub::look`), vista `Place::Corner` que pinta el chrome en la columna de abajo a la derecha, con las tarjetas del calendario y los avisos encima (no se solapan). Es la conversación del panel (`Surface::Panel`): «Pasar al panel» y «Pantalla completa» se la llevan. Preferencias `corner` en `quill.json` (`shown`, `hiddenPages` con ids); se vuelve a mostrar en Ajustes › Quill › General.
+
+## Quill dentro del editor (2026-12-14, maqueta `crates/ui/mockup/quill/editor.html`)
+
+- Ficheros: `quill/inline.rs` (acciones, prompt, limpieza de la respuesta, traducción numerada `<b n>`, sin GPUI, con pruebas), `quill/inline_view.rs` (estado de Quill para el editor, arranque con el proveedor, el consentimiento y la conexión de Quill, icono de salida), `page_quill.rs` (menú, barra de la línea vacía, propuesta, aceptar). Ganchos pequeños en `editor.rs` (pista y espacio), `page.rs`, `page_ext.rs` (`/quill`, `/quill-translate-page`; registro en `folio-core::extensions::builtin`), `doc.rs` (la marca se va al editar a mano) y `chrome.rs` (botón en la barra de formato).
+- La propuesta no se guarda: se pinta bajo su bloque. Aceptar es un solo `splice` (un Ctrl+Z), después de una versión del historial con razón `quill` («Quill: <acción>»). Los bloques escritos llevan `aiGenerated: true` (como la app antigua), `aiModel` y `aiGeneratedAt` en el JSON del bloque: sin migración.
+- Aceptar = «Permitir una vez»: no hay tarjeta de tres botones para la página abierta. Con un proveedor en la nube sin consentimiento, sale la hoja de siempre (`AfterConsent::Inline`) y la petición sigue al aceptarla.
+- Contexto: la selección o el bloque y la página abierta (hasta ~12.000 caracteres alrededor). El resto de la libreta solo si la petición lo nombra (heurística de palabras; búsqueda de texto, 4 fragmentos como máximo).
+- El proveedor falso (`FOLIO_QUILL_FAKE`) escribe aquí una respuesta fija por acción, generada en `inline.rs`.
 
 ## Reparto (fase A en paralelo; cada agente solo sus ficheros)
 

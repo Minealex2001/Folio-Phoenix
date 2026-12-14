@@ -154,6 +154,8 @@ pub enum EditorEvent {
     PasteBlocks,
     /// Ctrl+click on a folded link or page mention: its address, as written (cleaned).
     OpenLink { url: String },
+    /// Space typed in an empty block whose host asked for it (`set_hint`): Quill's prompt bar instead of a space.
+    QuillSpace,
 }
 
 /// Keys the editor hands to the page while a menu is open instead of acting on them.
@@ -309,6 +311,10 @@ pub struct TextEditor {
     smart_paste: bool,
     /// Faint text shown while the editor is empty (fields such as quick capture or a filter).
     placeholder: Option<SharedString>,
+    /// The page's hint for the empty block being edited («…o espacio para Quill»); reset by `load`.
+    hint: Option<SharedString>,
+    /// Space in an empty text emits `QuillSpace` instead of typing (reset by `load`).
+    quill_space: bool,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -335,6 +341,8 @@ impl TextEditor {
             code: None,
             smart_paste: true,
             placeholder: None,
+            hint: None,
+            quill_space: false,
             _subs: vec![blur],
         }
     }
@@ -350,6 +358,13 @@ impl TextEditor {
     /// Faint text shown while the editor is empty.
     pub fn set_placeholder(&mut self, text: impl Into<SharedString>) {
         self.placeholder = Some(text.into());
+    }
+
+    /// The hint of the block just loaded (shown while it is empty) and whether Space there opens Quill. Call
+    /// after `load`, which clears both.
+    pub fn set_hint(&mut self, hint: Option<SharedString>, quill_space: bool) {
+        self.hint = hint;
+        self.quill_space = quill_space;
     }
 
     pub fn set_smart_paste(&mut self, on: bool) {
@@ -394,6 +409,21 @@ impl TextEditor {
         Some(Bounds::new(layout.bounds.origin + at, size(px(1.), layout.line_height)))
     }
 
+    /// Window bounds of the selected text's first line (from the selection start to its end on that
+    /// line, or to the line's right edge when it goes on), as of the last paint. None without a
+    /// selection or while the mouse is still dragging it (the floating format bar waits for the release).
+    pub fn selection_bounds(&self) -> Option<Bounds<Pixels>> {
+        if self.selected_range.is_empty() || self.is_selecting {
+            return None;
+        }
+        let layout = self.layout.as_ref()?;
+        let s = layout.position_for_index(self.selected_range.start);
+        let e = layout.position_for_index(self.selected_range.end);
+        let o = layout.bounds.origin;
+        let right = if e.y == s.y { e.x } else { layout.bounds.size.width };
+        Some(Bounds::from_corners(o + s, o + point(right.max(s.x + px(1.)), s.y + layout.line_height)))
+    }
+
     /// Which links are folded for the current selection: all but those with the caret, a selection
     /// end or the composition strictly inside. Block text only (not titles, not code).
     fn fold(&self) -> Fold {
@@ -434,6 +464,8 @@ impl TextEditor {
         cx: &mut Context<Self>,
     ) {
         self.content = text;
+        self.hint = None;
+        self.quill_space = false;
         self.reparse();
         let a = text::snap_down(&self.content, sel.start.min(sel.end));
         let b = text::snap_down(&self.content, sel.start.max(sel.end));
@@ -1018,6 +1050,10 @@ impl TextEditor {
             .unwrap_or(self.selected_range.clone());
         let range = text::clamp_char(&self.content, range.start)
             ..text::clamp_char(&self.content, range.end.max(range.start));
+        if typed && new_text == " " && !explicit && !was_composing && self.quill_space && self.content.is_empty() && self.code.is_none() {
+            cx.emit(EditorEvent::QuillSpace);
+            return;
+        }
         self.content.replace_range(range.clone(), new_text);
         let c = range.start + new_text.len();
         self.selected_range = c..c;
@@ -1226,7 +1262,7 @@ impl Render for TextEditor {
                 None => d.mx(px(-8.)).px(px(8.)).rounded(theme.radius_small).bg(theme.editor_bg),
             })
             // Under the text layer, so the caret is painted over it.
-            .when_some(self.placeholder.clone().filter(|_| self.content.is_empty() && self.marked_range.is_none()), |d, p| {
+            .when_some(self.placeholder.clone().or_else(|| self.hint.clone()).filter(|_| self.content.is_empty() && self.marked_range.is_none()), |d, p| {
                 let inset = if self.code.is_some() { px(0.) } else { px(8.) };
                 d.relative().child(
                     div()

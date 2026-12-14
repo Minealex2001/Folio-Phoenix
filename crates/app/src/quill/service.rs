@@ -26,7 +26,6 @@ use crate::textarea::{AreaFocus, TextArea};
 /// Longest question accepted (characters).
 pub const MAX_QUESTION: usize = 4000;
 /// Earlier turns given to the model as conversation history.
-const HISTORY_TURNS: usize = 6;
 
 /// What the hub asks of the app.
 pub enum QuillEvent {
@@ -79,6 +78,12 @@ impl PartialEq for NbCtx {
 pub struct Sent {
     pub passages: usize,
     pub from_open_page: bool,
+    /// Estimated tokens of the sources sent (the context meter uses the last one).
+    pub sources_tokens: usize,
+    /// The conversation's summary went with the question (instead of its oldest turns).
+    pub with_summary: bool,
+    /// Turns this question summarised before answering (0: none).
+    pub compacted: usize,
 }
 
 /// The state of one answer.
@@ -107,6 +112,13 @@ pub struct UiTurn {
     pub stored: bool,
     /// Tool rows, permission cards and changes of the turn (changes.rs).
     pub acts: super::changes::TurnActs,
+    /// What Quill saved in its memory during this turn (shown as the «Quill aprendió…» bar under it).
+    pub memory: Vec<super::learn::LearnNotice>,
+    /// attachments: the pictures sent with this question, and the pages that were its context (the open page,
+    /// `open_page`, and the attached ones), shown above its bubble.
+    pub images: Vec<super::attachments::ChatImage>,
+    pub pages: Vec<OpenPage>,
+    pub open_page: Option<String>,
 }
 
 
@@ -122,9 +134,15 @@ pub struct Chat {
     pub pinned_page: Option<OpenPage>,
     /// It came from the panel (the full screen says so on top).
     pub from_panel: bool,
+    /// The user took the page off as context («Quitar»): the conversation asks the whole notebook.
+    pub page_off: bool,
     pub turns: Vec<UiTurn>,
+    /// attachments: pages attached to the conversation (stored with it; given like the open page).
+    pub pages: Vec<OpenPage>,
     /// Bumped when another conversation is shown (replays the entrance).
     pub epoch: usize,
+    /// The summary of its oldest turns, when it did not fit in the model's context (`context.rs`).
+    pub summary: Option<super::context::ChatSummary>,
 }
 
 struct Running {
@@ -151,6 +169,8 @@ pub enum AfterConsent {
     Ask(String, Surface),
     /// Run the set-up flow's test.
     Test,
+    /// A request from inside the editor (`inline.rs`): the page waiting for it sends it once accepted.
+    Inline,
 }
 
 /// The index of the open notebook, as Ajustes shows it.
@@ -173,6 +193,8 @@ enum AskMsg {
     Failed(LlmError),
     /// Tools, permission cards and changes (host.rs).
     Host(super::host::HostMsg),
+    /// The conversation was summarised to fit (`context.rs`): the summary and how many turns it now covers.
+    Compacted { text: String, covers: usize, egress: Egress },
 }
 
 /// The background indexer of one notebook.
@@ -185,6 +207,9 @@ struct Indexer {
 pub struct QuillHub {
     pub(crate) prefs: QuillPrefs,
     pub(crate) nb: Option<NbCtx>,
+    /// The live suggestions of the empty chat, one list per surface (suggest.rs).
+    pub(crate) sugg_full: Entity<super::suggest::SuggestionList>,
+    pub(crate) sugg_panel: Entity<super::suggest::SuggestionList>,
     /// The page open in the editor (the panel's context).
     pub(crate) open_page: Option<OpenPage>,
     pub(crate) recording: bool,
@@ -202,15 +227,8 @@ pub struct QuillHub {
     pub(crate) key_field: Entity<TextField>,
     /// «Avanzado › Dirección del servidor» in the set-up flow.
     pub(crate) url_field: Entity<TextField>,
-    /// The same, in Ajustes › Quill (its own field: both can be on screen).
-    pub(crate) set_url_field: Entity<TextField>,
-    /// Ajustes › Quill › «Avanzado» is open; checking the address; why it was refused.
-    pub(crate) set_url_open: bool,
-    pub(crate) set_url_busy: bool,
-    pub(crate) set_url_error: Option<String>,
-    /// Ajustes › Quill › «Región»: why the region just chosen did not answer (`true`: OpenAI's EU endpoint refused
-    /// the key, so «Usar la región Global» is offered).
-    pub(crate) set_region_problem: Option<(String, bool)>,
+    /// Several connections: the chip's menu, removing one (connections.rs).
+    pub(crate) conns: super::connections::ConnUi,
     /// The panel shows the conversation list instead of the conversation.
     pub(crate) panel_history: bool,
     /// The conversation being renamed in the list.
@@ -226,8 +244,6 @@ pub struct QuillHub {
     pub(crate) delete_presence: Presence,
     pub(crate) setup: super::setup::Setup,
     pub(crate) setup_presence: Presence,
-    /// The answer whose «qué salió del equipo» detail is open (turn id).
-    pub(crate) egress_open: Option<u64>,
     // -- background --
     indexer: Option<Indexer>,
     /// The open notebook's vectors in memory (questions search them in milliseconds).
@@ -238,6 +254,15 @@ pub struct QuillHub {
     // -- memory (learn.rs, memory_view.rs, memory_import.rs) --
     pub(crate) mem: super::memory_view::MemState,
     pub(crate) learner: super::learn::Learner,
+    // -- attachments and dictation (attachments.rs, dictation.rs) --
+    pub(crate) compose: super::attachments::Compose,
+    pub(crate) dictation: super::dictation::Dictation,
+    /// The transcription model offered for download after a dictation that could not start.
+    pub(crate) dictation_model: Option<&'static folio_meeting::models::ModelSpec>,
+    /// The mascots, what moves them, and «Quill en la esquina» (corner.rs).
+    pub(crate) look: super::corner::Look,
+    /// The context meter and compactions (`context.rs`).
+    pub(crate) ctx: super::context::CtxState,
     _subs: Vec<Subscription>,
 }
 
@@ -269,25 +294,17 @@ pub fn debug_env(name: &str) -> Option<String> {
 
 impl QuillHub {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare());
-        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare());
+        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta… (@ para añadir páginas)", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
+        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta… (@ para añadir páginas)", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare().accept_pastes());
         let conv_query = cx.new(|cx| TextField::plain("quill-conv-search", "Buscar conversaciones", cx).icon(folio_ui::IconName::Search).max_chars(80));
         let rename_field = cx.new(|cx| TextField::plain("quill-rename", "Nombre de la conversación", cx).max_chars(120));
         let key_field = cx.new(|cx| TextField::secret("quill-key", "Pega aquí tu clave", cx).max_chars(400));
         let url_field = cx.new(|cx| TextField::plain("quill-url", "https://…", cx).max_chars(300));
-        let set_url_field = cx.new(|cx| TextField::plain("quill-set-url", "https://…", cx).max_chars(300));
+        let conns = super::connections::ConnUi::new(cx);
         let subs = vec![
             cx.subscribe(&url_field, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Changed => this.setup_url_edited(false, cx),
                 FieldEvent::Submit => this.setup_url_edited(true, cx),
-                FieldEvent::Escape => {}
-            }),
-            cx.subscribe(&set_url_field, |this, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Changed => {
-                    this.set_url_error = None;
-                    cx.notify();
-                }
-                FieldEvent::Submit => this.settings_save_url(cx),
                 FieldEvent::Escape => {}
             }),
             cx.subscribe(&key_field, |this, _, ev: &FieldEvent, cx| {
@@ -314,15 +331,28 @@ impl QuillHub {
                 FieldEvent::Changed => {}
             }),
         ];
+        let mut subs = subs;
+        subs.extend(super::attachments::subscribe(&input_panel, &input_full, cx));
         let mut prefs = prefs::get(cx);
         if fake_mode() {
-            // The fake provider stands in for a configured Quill; nothing is written to quill.json.
-            prefs.enabled = true;
-            prefs.provider.get_or_insert(ProviderKind::Fake);
+            // The fake provider stands in for a configured Quill (one more connection, active if none is).
+            prefs.ensure_fake();
         }
+        let sugg_full = cx.new(|cx| super::suggest::SuggestionList::new(4, cx));
+        let sugg_panel = cx.new(|cx| super::suggest::SuggestionList::new(3, cx).compact(true));
+        subs.push(cx.subscribe(&sugg_full, |this, _, ev: &super::suggest::SuggestionEvent, cx| {
+            let super::suggest::SuggestionEvent::Picked(q) = ev;
+            this.ask(q.clone(), Surface::Full, cx);
+        }));
+        subs.push(cx.subscribe(&sugg_panel, |this, _, ev: &super::suggest::SuggestionEvent, cx| {
+            let super::suggest::SuggestionEvent::Picked(q) = ev;
+            this.ask(q.clone(), Surface::Panel, cx);
+        }));
         Self {
             prefs,
             nb: None,
+            sugg_full,
+            sugg_panel,
             open_page: None,
             recording: false,
             locked: false,
@@ -336,11 +366,7 @@ impl QuillHub {
             rename_field,
             key_field,
             url_field,
-            set_url_field,
-            set_url_open: false,
-            set_url_busy: false,
-            set_url_error: None,
-            set_region_problem: None,
+            conns,
             panel_history: false,
             renaming: None,
             scroll_panel: ScrollHandle::new(),
@@ -353,7 +379,6 @@ impl QuillHub {
             delete_presence: Presence::new(false),
             setup: Default::default(),
             setup_presence: Presence::new(false),
-            egress_open: None,
             indexer: None,
             vcache: Default::default(),
             index: IndexView::default(),
@@ -361,6 +386,11 @@ impl QuillHub {
             convs_task: None,
             mem: super::memory_view::MemState::new(cx),
             learner: Default::default(),
+            compose: Default::default(),
+            dictation: Default::default(),
+            dictation_model: None,
+            look: super::corner::Look::new(cx),
+            ctx: Default::default(),
             _subs: subs,
         }
     }
@@ -390,10 +420,11 @@ impl QuillHub {
         // memory: its own list and learner per notebook
         self.memory_notebook_changed(cx);
         self.learn_sync(cx);
-        if self.prefs.enabled && self.prefs.provider.is_some_and(|k| k.needs_key()) {
+        if self.prefs.enabled && self.prefs.connections.iter().any(|c| c.kind.needs_key()) {
             // Which keys are saved (Ajustes shows it); the keyring is read off the UI thread, and only
             // once Quill is in use.
-            std::thread::spawn(super::keys::refresh_all);
+            let refs = self.prefs.connections.iter().map(super::keys::KeyRef::of).collect();
+            std::thread::spawn(move || super::keys::refresh_all(refs));
         }
         cx.notify();
     }
@@ -403,6 +434,8 @@ impl QuillHub {
         let mut changed = false;
         if self.open_page != open_page {
             self.open_page = open_page;
+            // attachments: the «@» list reads the pages again next time (one may have been created or renamed)
+            self.pages_changed();
             changed = true;
         }
         if self.recording != recording {
@@ -420,6 +453,7 @@ impl QuillHub {
             if locked {
                 self.cancel(cx);
                 self.close_sheets(cx);
+                self.dictation_cancel(cx);
             }
             changed = true;
         }
@@ -449,8 +483,7 @@ impl QuillHub {
     pub fn reload_prefs(&mut self, cx: &mut Context<Self>) {
         let mut p = prefs::get(cx);
         if fake_mode() {
-            p.enabled = true;
-            p.provider.get_or_insert(ProviderKind::Fake);
+            p.ensure_fake();
         }
         // The index also runs for the local MCP server (`buscar`), with Quill off (mcp_glue.rs).
         let was_enabled = self.prefs.enabled || self.prefs.mcp.enabled;
@@ -484,9 +517,25 @@ impl QuillHub {
     /// The page given as context: in the panel the one in the editor; once the conversation went full
     /// screen, the one it had then.
     pub fn context_page(&self, surface: Surface) -> Option<OpenPage> {
+        if self.chat.page_off {
+            return None;
+        }
+        self.page_offered(surface)
+    }
+
+    /// The page that would be the context (also when the user took it off: «Añadir» brings it back).
+    pub fn page_offered(&self, surface: Surface) -> Option<OpenPage> {
         match surface {
             Surface::Panel => self.open_page.clone(),
             Surface::Full => self.chat.pinned_page.clone(),
+        }
+    }
+
+    /// «Quitar» / «Añadir» the page as context of this conversation.
+    pub fn set_page_off(&mut self, off: bool, cx: &mut Context<Self>) {
+        if self.chat.page_off != off {
+            self.chat.page_off = off;
+            cx.notify();
         }
     }
 
@@ -520,11 +569,22 @@ impl QuillHub {
         match ev {
             FieldEvent::Submit => self.submit(surface, cx),
             FieldEvent::Escape => {
-                if self.running.is_some() {
+                if self.compose.menu.is_some() {
+                    self.close_attach_menu(cx);
+                } else if self.compose.viewing.is_some() {
+                    self.view_image(None, cx);
+                } else if self.dictation.active() {
+                    self.dictation_toggle(surface, cx);
+                } else if self.running.is_some() {
                     self.cancel(cx);
+                } else if surface == Surface::Panel && self.corner_is_open() {
+                    self.close_corner(cx);
                 }
             }
-            FieldEvent::Changed => cx.notify(),
+            FieldEvent::Changed => {
+                self.quill_touch(cx);
+                self.composer_changed(surface, cx)
+            }
         }
     }
 
@@ -536,16 +596,16 @@ impl QuillHub {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.running.is_some()
+        self.running.is_some() || self.ctx.compacting.is_some()
     }
 
     /// Send what the composer of `surface` holds.
     pub fn submit(&mut self, surface: Surface, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        if self.busy() || self.ctx_too_big(surface, cx) {
             return;
         }
         let text = self.input(surface).read(cx).value().trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || self.images_block_send(cx) || self.dictation.active() {
             return;
         }
         if self.ask(text, surface, cx) {
@@ -559,6 +619,7 @@ impl QuillHub {
         if self.nb.is_none() || self.locked {
             return false;
         }
+        self.quill_touch(cx);
         if !self.prefs.configured() {
             self.open_setup(None, cx);
             return false;
@@ -575,6 +636,8 @@ impl QuillHub {
         }
         let id = self.next_turn;
         self.next_turn += 1;
+        let images = self.take_images();
+        let open_page = self.context_page(surface).map(|p| p.page_id);
         self.chat.turns.push(UiTurn {
             id,
             question,
@@ -583,7 +646,18 @@ impl QuillHub {
             sent: Sent::default(),
             stored: false,
             acts: Default::default(),
+            memory: Vec::new(),
+            images,
+            pages: self.chat.pages.clone(),
+            open_page,
         });
+        // the open page first among the question's pages
+        if let Some(p) = self.context_page(surface) {
+            if let Some(t) = self.chat.turns.last_mut() {
+                t.pages.retain(|x| x.page_id != p.page_id);
+                t.pages.insert(0, p);
+            }
+        }
         self.run_turn(id, surface, cx);
         true
     }
@@ -616,6 +690,7 @@ impl QuillHub {
 
     /// Stop the answer being written; what came so far stays.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.cancel_compaction(cx);
         let Some(r) = self.running.take() else { return };
         r.cancel.cancel();
         let mut stopped = None;
@@ -635,25 +710,18 @@ impl QuillHub {
         cx.notify();
     }
 
-    fn history_before(&self, turn: u64) -> Vec<Turn> {
-        let done: Vec<Turn> = self
-            .chat
-            .turns
-            .iter()
-            .take_while(|t| t.id != turn)
-            .filter(|t| matches!(t.state, TurnState::Done { .. }))
-            .map(|t| Turn { question: t.question.clone(), answer: t.text.clone() })
-            .collect();
-        let skip = done.len().saturating_sub(HISTORY_TURNS);
-        done.into_iter().skip(skip).collect()
-    }
 
     fn run_turn(&mut self, turn: u64, surface: Surface, cx: &mut Context<Self>) {
         let Some(nb) = self.nb.clone() else { return };
         let Some(t) = self.chat.turns.iter().find(|t| t.id == turn) else { return };
         let question = t.question.clone();
-        let history = self.history_before(turn);
+        // the whole conversation not covered by its summary: the budget decides what fits (`context.rs`)
+        let (history, titled, summary) = self.history_parts(Some(turn));
+        let covers = summary.as_ref().map(|s| s.covers).unwrap_or(0).min(history.len());
+        let past = Past { history: history[covers..].to_vec(), titled: titled[covers..].to_vec(), summary: summary.map(|s| s.text), covers };
         let open = self.context_page(surface);
+        let attached: Vec<OpenPage> = t.pages.iter().filter(|p| Some(&p.page_id) != t.open_page.as_ref()).cloned().collect();
+        let images: Vec<folio_llm::ImagePart> = t.images.iter().map(|i| i.part()).collect();
         let Some(mut setup) = backend::ProviderSetup::from_prefs(&self.prefs) else {
             // No provider (the gate cards show the set-up); never a stand-in.
             if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
@@ -681,7 +749,7 @@ impl QuillHub {
         let vcache = self.vcache.clone();
         std::thread::Builder::new()
             .name("folio-quill-ask".into())
-            .spawn(move || ask_thread(nb.db, vcache, question, history, open, setup, embed, engine, host, job_cancel, tx))
+            .spawn(move || ask_thread(nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx))
             .ok();
         crate::diag::info("quill: pregunta", &[("proveedor", setup_word(&self.prefs).into()), ("contexto", self.context_page(surface).is_some().into())]);
         let task = cx.spawn(async move |this, cx| {
@@ -711,6 +779,13 @@ impl QuillHub {
             p => p,
         };
         let msg = match msg {
+            AskMsg::Compacted { text, covers, egress } => {
+                if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
+                    t.sent.compacted = covers - self.chat.summary.as_ref().map(|s| s.covers).unwrap_or(0);
+                }
+                self.summary_made(text, covers, egress, cx);
+                return true;
+            }
             AskMsg::Host(m) => {
                 let near = self.near_end();
                 self.on_host_msg(turn, m, cx);
@@ -726,6 +801,8 @@ impl QuillHub {
             return false;
         };
         let mut to_store: Option<StoredTurn> = None;
+        // Some(failed) when the answer ended
+        let mut finished: Option<bool> = None;
         let over = match msg {
             AskMsg::Step(s) => {
                 if !matches!(t.state, TurnState::Streaming) {
@@ -737,6 +814,7 @@ impl QuillHub {
                 t.sent = s;
                 false
             }
+            AskMsg::Compacted { .. } => false,
             AskMsg::Token(tok) => {
                 t.text.push_str(&tok);
                 t.state = TurnState::Streaming;
@@ -757,11 +835,15 @@ impl QuillHub {
                 crate::diag::info("quill: respuesta", &[("citas", a.citations.len().into()), ("no_lo_se", a.unknown.into()), ("salio", a.egress.left_machine().into())]);
                 let mut stored = StoredTurn::from_answer(&t.question, &a, t.sent.clone());
                 stored.acts = t.acts.clone();
+                stored.images = t.images.clone();
+                stored.pages = t.pages.clone();
+                stored.open_page = t.open_page.clone();
                 if matches!(a.egress, Egress::Cloud { .. }) {
                     stored.region = region_now;
                     stored.via = via_now;
                 }
                 to_store = Some(stored);
+                finished = Some(false);
                 true
             }
             AskMsg::Host(_) => false,
@@ -770,12 +852,22 @@ impl QuillHub {
                 t.state = if e.kind == ErrorKind::Cancelled {
                     TurnState::Cancelled
                 } else {
-                    TurnState::Failed { kind: e.kind, message: e.message.clone(), provider }
+                    TurnState::Failed { kind: e.kind, message: if e.kind == ErrorKind::ContextTooLong { super::context::too_long_message(&e.message, &t.question) } else { e.message.clone() }, provider }
                 };
                 crate::diag::warn("quill: fallo", &[("tipo", error_word(e.kind).into())]);
+                finished = Some(e.kind != ErrorKind::Cancelled);
                 true
             }
         };
+        // the mascots: an error is an «oops»; an answer finished with the small chat closed, the green dot
+        match finished {
+            Some(true) => {
+                self.look_cue(super::mascot::Gesture::Oops, cx);
+                self.look_finished(cx);
+            }
+            Some(false) => self.look_finished(cx),
+            None => {}
+        }
         if over {
             self.running = None;
             self.engine.touch();
@@ -808,12 +900,13 @@ impl QuillHub {
         let Some(nb) = self.nb.clone() else { return };
         let conv = self.chat.conv_id.clone();
         let title = if self.chat.title.is_empty() { title_from(&stored.question) } else { self.chat.title.clone() };
-        let context = self.chat.pinned_page.clone().or_else(|| self.open_page.clone()).map(|p| p.page_id);
+        let context = if self.chat.page_off { None } else { self.chat.pinned_page.clone().or_else(|| self.open_page.clone()).map(|p| p.page_id) };
+        let pages = self.chat.pages.clone();
         let epoch = self.chat.epoch;
         let task = cx.background_spawn(async move {
             let id = match conv {
                 Some(id) => id,
-                None => backend::create_conversation(&nb.writer, &title, context.as_deref())?,
+                None => backend::create_conversation(&nb.writer, &title, context.as_deref(), &pages)?,
             };
             let msg_id = backend::append_turn(&nb.writer, &id, &stored)?;
             Ok::<_, anyhow::Error>((id, title, msg_id))
@@ -825,6 +918,10 @@ impl QuillHub {
                     if this.chat.epoch == epoch {
                         this.chat.conv_id = Some(id);
                         this.chat.title = title;
+                        // a summary made before the conversation existed in the notebook
+                        if this.chat.summary.as_ref().is_some_and(|s| !s.saved) {
+                            this.save_summary(cx);
+                        }
                         if let Some(t) = this.chat.turns.iter_mut().find(|t| t.id == turn) {
                             t.stored = true;
                             t.acts.msg_id = Some(msg_id);
@@ -899,11 +996,13 @@ impl QuillHub {
         };
         let task = cx.background_spawn(async move {
             let turns = backend::load_conversation(&nb.db, &id)?;
+            let pages = backend::conversation_pages(&nb.db, &id).unwrap_or_default();
+            let summary = backend::conversation_summary(&nb.db, &id).unwrap_or_default();
             let page = match meta.and_then(|m| m.context_page) {
                 Some(pid) => backend::page_title(&nb.db, &pid).ok().flatten().map(|title| OpenPage { page_id: pid, title }),
                 None => None,
             };
-            Ok::<_, anyhow::Error>((turns, page))
+            Ok::<_, anyhow::Error>((turns, page, pages, summary))
         });
         cx.spawn(async move |this, cx| {
             let res = task.await;
@@ -912,8 +1011,10 @@ impl QuillHub {
                     return;
                 }
                 match res {
-                    Ok((turns, page)) => {
+                    Ok((turns, page, pages, summary)) => {
                         this.chat.pinned_page = page;
+                        this.chat.pages = pages;
+                        this.chat.summary = summary;
                         for st in turns {
                             let id = this.next_turn;
                             this.next_turn += 1;
@@ -1064,6 +1165,7 @@ impl QuillHub {
                 }
             }
             AfterConsent::Test => self.setup_test(cx),
+            AfterConsent::Inline => {}
         }
     }
 
@@ -1084,7 +1186,6 @@ impl QuillHub {
         if self.setup_presence.is_open() {
             self.setup_presence.set(false, hold, cx);
         }
-        self.egress_open = None;
     }
 
 
@@ -1159,10 +1260,18 @@ impl QuillHub {
 
     // -- set-up --------------------------------------------------------------------------------
 
+    /// The set-up flow. With a connection in use whose way matches `start` (or with no `start`), it changes that
+    /// connection («Cambiar la clave», «Elegir otro modelo»); otherwise it adds one.
     pub fn open_setup(&mut self, start: Option<super::setup::Path>, cx: &mut Context<Self>) {
-        self.setup = super::setup::Setup::start(start, &self.prefs);
+        let editing = self.prefs.active_connection().filter(|c| start.is_none() || start == Some(super::setup::path_of(c.kind)));
+        self.setup = super::setup::Setup::start(start, &self.prefs, editing.as_ref());
+        self.show_setup(cx);
+    }
+
+    pub(crate) fn show_setup(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_slow;
         self.setup_presence.set(true, hold, cx);
+        self.setup_name_reset(cx);
         self.setup_enter(cx);
         cx.notify();
     }
@@ -1171,6 +1280,10 @@ impl QuillHub {
         let hold = tokens(cx).motion_base;
         self.setup_presence.set(false, hold, cx);
         self.setup.cancel_work();
+        // A key saved for a connection that was never added does not stay in the keyring.
+        if let Some(r) = self.setup.take_orphan_key() {
+            std::thread::spawn(move || super::keys::delete(&r));
+        }
         cx.notify();
     }
 }
@@ -1312,14 +1425,25 @@ fn fold(s: &str) -> String {
     s.to_lowercase().chars().map(|c| match c { 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n', _ => c }).collect()
 }
 
+/// The conversation before a question: its turns not covered by the summary (as sent, and with their markers turned
+/// into titles for a new summary), the summary and how many turns it covers.
+struct Past {
+    history: Vec<Turn>,
+    titled: Vec<Turn>,
+    summary: Option<String>,
+    covers: usize,
+}
+
 /// The question's thread: retrieve, start the model if needed, stream the answer.
 #[allow(clippy::too_many_arguments)]
 fn ask_thread(
     db: PathBuf,
     vcache: Arc<std::sync::Mutex<folio_quill::retrieve::VectorCache>>,
     question: String,
-    history: Vec<Turn>,
+    past: Past,
     open: Option<OpenPage>,
+    attached: Vec<OpenPage>,
+    images: Vec<folio_llm::ImagePart>,
     setup: backend::ProviderSetup,
     embed: bool,
     engine: super::engine_glue::EngineHandle,
@@ -1344,18 +1468,54 @@ fn ask_thread(
     }
     send(AskMsg::Step("Buscando en la libreta…".into()));
     let embedder = if embed { engine.embedder() } else { None };
-    let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &setup, &cancel) {
+    let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &attached, &setup, &cancel) {
         Ok(s) => s,
         Err(e) => return fail(e),
     };
-    // memory: pinned memories and the closest to the question (none in a temporary chat)
+    // memory: the profile (always, in the system prompt), then pinned memories and the closest to the question
+    // (none in a temporary chat)
     let budget = super::memory_view::memory_budget(backend::context_tokens(&setup));
-    sources.extend(super::memory_view::memory_sources_for(&db, embedder.as_deref(), &question, host.temporary, budget, &cancel));
+    let memory = super::memory_view::memory_for(&db, embedder.as_deref(), &question, host.temporary, budget, &cancel);
+    sources.extend(memory.sources);
     folio_quill::renumber(&mut sources);
     if cancel.is_cancelled() {
         return fail(LlmError::cancelled());
     }
-    send(AskMsg::Sent(Sent { passages: sources.len(), from_open_page: sources.iter().any(|s| s.from_open_page) }));
+    // what fits in the model's context: sources give way to the conversation; a conversation too long is summarised
+    // (oldest turns first, with the same model); when not even that fits, the question is not sent
+    let context = backend::context_tokens(&setup);
+    let Past { mut history, titled, mut summary, covers } = past;
+    let kind = provider.kind();
+    let mut need = super::context::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &history, true);
+    let tools = super::context::tools_fit(&need);
+    if !tools {
+        need = super::context::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &history, false);
+    }
+    let mut compacted = 0;
+    match need.plan() {
+        folio_quill::budget::Plan::TooBig { .. } => {
+            let model = model_display(setup.kind, &setup.model);
+            let pages = attached.len() + usize::from(open.is_some());
+            return fail(LlmError::new(ErrorKind::ContextTooLong, folio_quill::budget::too_big_message(&model, images.len(), pages)));
+        }
+        folio_quill::budget::Plan::Compact { fold, sources: keep } => {
+            send(AskMsg::Step(super::context::COMPACTING.into()));
+            let fold = fold.min(titled.len());
+            match folio_quill::budget::summarize(provider.as_ref(), summary.as_deref(), &titled[..fold], Some(context as u32), &cancel) {
+                Ok(text) => {
+                    send(AskMsg::Compacted { text: text.clone(), covers: covers + fold, egress: provider.egress() });
+                    summary = Some(text);
+                    history.drain(..fold);
+                    compacted = fold;
+                }
+                Err(e) => return fail(e),
+            }
+            sources.truncate(keep);
+        }
+        folio_quill::budget::Plan::Fits { sources: keep } => sources.truncate(keep),
+    }
+    let sources_tokens: usize = sources.iter().map(|s| folio_quill::budget::tokens(&folio_quill::prompt::source_element(s, true))).sum();
+    send(AskMsg::Sent(Sent { passages: sources.len(), from_open_page: sources.iter().any(|s| s.from_open_page), sources_tokens, with_summary: summary.is_some(), compacted }));
     match sources.first() {
         Some(s) if sources.len() == 1 => send(AskMsg::Step(format!("Leyendo «{}»", s.title))),
         Some(_) => send(AskMsg::Step(format!("Leyendo {} fragmentos de la libreta", sources.len()))),
@@ -1381,6 +1541,7 @@ fn ask_thread(
         writer: host.writer,
         embedder: embedder.clone(),
         conversation_id: host.conversation_id,
+        temporary: host.temporary,
         appearance: host.appearance,
         rules: host.rules,
         cancel: cancel.clone(),
@@ -1390,7 +1551,7 @@ fn ask_thread(
     let mut on_event = |ev: folio_quill::agent::AgentEvent| {
         let _ = ev_tx.unbounded_send(super::host::HostMsg::Event(ev));
     };
-    let res = backend::answer(provider.as_ref(), &question, &history, &sources, &mut chat_host, &cancel, &mut on_token, &mut on_event);
+    let res = backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, &mut chat_host, &cancel, &mut on_token, &mut on_event);
     drop(chat_host);
     drop(ev_tx);
     let _ = pump.join();

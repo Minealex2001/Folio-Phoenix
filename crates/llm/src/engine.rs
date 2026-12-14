@@ -118,11 +118,13 @@ pub struct LoadOptions {
     pub timeout: Duration,
     /// Cancels the wait (and the load).
     pub cancel: Option<CancelToken>,
+    /// Chat: the model's vision projector (`catalog::vision_for`), when it is on disk: the model then sees pictures.
+    pub mmproj: Option<PathBuf>,
 }
 
 impl Default for LoadOptions {
     fn default() -> Self {
-        Self { ctx: 8192, gpu_layers: -1, threads: None, pooling: None, reasoning: None, idle_secs: None, timeout: Duration::from_secs(300), cancel: None }
+        Self { ctx: 8192, gpu_layers: -1, threads: None, pooling: None, reasoning: None, idle_secs: None, timeout: Duration::from_secs(300), cancel: None, mmproj: None }
     }
 }
 
@@ -139,7 +141,7 @@ impl LoadOptions {
     }
 
     fn key(&self) -> LoadKey {
-        LoadKey { ctx: self.ctx, gpu_layers: self.gpu_layers, threads: self.threads, pooling: self.pooling, reasoning: self.reasoning }
+        LoadKey { ctx: self.ctx, gpu_layers: self.gpu_layers, threads: self.threads, pooling: self.pooling, reasoning: self.reasoning, mmproj: self.mmproj.is_some() }
     }
 }
 
@@ -150,6 +152,7 @@ struct LoadKey {
     threads: Option<u32>,
     pooling: Option<Pooling>,
     reasoning: Option<bool>,
+    mmproj: bool,
 }
 
 /// A loaded slot: where it listens and its key. `Debug` never prints the key.
@@ -207,7 +210,7 @@ pub struct WorkerStatus {
 #[derive(Serialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum Cmd<'a> {
-    Load { slot: Slot, model: &'a Path, ctx: u32, gpu_layers: i32, threads: Option<u32>, pooling: Option<Pooling>, reasoning: Option<bool>, idle_secs: Option<u64>, timeout_secs: u64 },
+    Load { slot: Slot, model: &'a Path, ctx: u32, gpu_layers: i32, threads: Option<u32>, pooling: Option<Pooling>, reasoning: Option<bool>, idle_secs: Option<u64>, timeout_secs: u64, #[serde(skip_serializing_if = "Option::is_none")] mmproj: Option<&'a Path> },
     Unload { slot: Slot },
     Touch { slot: Slot },
     Status,
@@ -453,6 +456,7 @@ impl Engine {
                         reasoning: opts.reasoning,
                         idle_secs: opts.idle_secs,
                         timeout_secs: opts.timeout.as_secs().max(1),
+                        mmproj: opts.mmproj.as_deref(),
                     };
                     if let Err(e) = self.send(&cmd, true) {
                         self.st().slots.remove(&slot);
@@ -878,7 +882,7 @@ mod tests {
 
     #[test]
     fn events_and_commands_match_the_worker() {
-        let l = serde_json::to_string(&Cmd::Load { slot: Slot::Embed, model: Path::new("m.gguf"), ctx: 2048, gpu_layers: -1, threads: None, pooling: Some(Pooling::Last), reasoning: None, idle_secs: Some(5), timeout_secs: 60 }).unwrap();
+        let l = serde_json::to_string(&Cmd::Load { slot: Slot::Embed, model: Path::new("m.gguf"), ctx: 2048, gpu_layers: -1, threads: None, pooling: Some(Pooling::Last), reasoning: None, idle_secs: Some(5), timeout_secs: 60, mmproj: None }).unwrap();
         assert_eq!(l, r#"{"cmd":"load","slot":"embed","model":"m.gguf","ctx":2048,"gpu_layers":-1,"threads":null,"pooling":"last","reasoning":null,"idle_secs":5,"timeout_secs":60}"#);
         let s = r#"{"ev":"status","version":"0.1.0","protocol":1,"server_found":true,"server_ok":true,"devices":[{"id":"Vulkan0","name":"RTX","total_mib":16000,"free_mib":15000}],"ram_mib":65000,"avx2":true,"os":"windows","arch":"x86_64","slots":[]}"#;
         assert!(matches!(serde_json::from_str::<Ev>(s), Ok(Ev::Status(st)) if st.devices[0].free_mib == 15000));

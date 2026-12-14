@@ -14,6 +14,7 @@
 //! | `fake-tool:<name>[:<json>][\|<name>[:<json>]…]` | [`FakeScript::Tools`]: with tools offered, the first round (no tool result since the last user message) calls those tools, all in the same turn (parallel), with that JSON as arguments (`{}` if omitted; the JSON can't contain `\|`); the next round answers like `fake`, using the tool results as sources too, and if nothing matches, «La herramienta «name» respondió: <start of the result>.». Without tools offered, like `fake` |
 //! | `fake-tool-badjson:<name>` | like `fake-tool:<name>` but the arguments are not valid JSON (`ToolCall::valid_json` false) |
 //! | `fake-tool-loop:<name>[:<json>]` | [`FakeScript::ToolLoop`]: calls the tool in every round and never answers (to test the round limit) |
+//! | (any, compaction)      | a request whose last user message has `<conversación>` gets [`FakeProvider::summary_for`] |
 //! | `fake-notools`         | [`FakeScript::NoTools`]: with tools offered fails with [`ErrorKind::ToolsUnsupported`]; without them, like `fake` |
 //!
 //! In the app (debug builds only) the model comes from `FOLIO_QUILL_FAKE_MODEL`, e.g.
@@ -143,7 +144,18 @@ impl FakeProvider {
     }
 
     /// The answer `Cite` gives for these messages (without streaming).
+    /// With pictures in the question it first says how many it got (tests check that they reached the provider).
     pub fn answer_for(messages: &[Message]) -> String {
+        let seen = messages.iter().rev().find(|m| m.role == Role::User).map_or(0, |m| m.images.len());
+        let text = Self::answer_text(messages);
+        match seen {
+            0 => text,
+            1 => format!("Veo 1 imagen. {text}"),
+            n => format!("Veo {n} imágenes. {text}"),
+        }
+    }
+
+    fn answer_text(messages: &[Message]) -> String {
         let mut sources = Vec::new();
         for m in messages {
             sources.extend(find_sources(&m.content));
@@ -178,6 +190,27 @@ impl FakeProvider {
             snippet.push('…');
         }
         format!("La herramienta «{name}» respondió: {snippet}.")
+    }
+
+    /// The answer to a compaction request (a user message with `<conversación>…</conversación>`): the bullets of
+    /// `<resumen_anterior>` kept, then «- Preguntaste: «…».» for each `Usuario:` line (its first 60 characters).
+    pub fn summary_for(messages: &[Message]) -> Option<String> {
+        let user = messages.iter().rev().find(|m| m.role == Role::User)?;
+        let conv_start = user.content.find("<conversación>")?;
+        let mut out: Vec<String> = Vec::new();
+        if let (Some(a), Some(b)) = (user.content.find("<resumen_anterior>"), user.content.find("</resumen_anterior>")) {
+            out.extend(user.content[a + "<resumen_anterior>".len()..b].lines().map(str::trim).filter(|l| l.starts_with("- ")).map(str::to_string));
+        }
+        for line in user.content[conv_start..].lines() {
+            if let Some(q) = line.strip_prefix("Usuario: ") {
+                let mut q: String = q.trim().chars().take(60).collect();
+                if line.trim().chars().count() > "Usuario: ".len() + 60 {
+                    q.push('…');
+                }
+                out.push(format!("- Preguntaste: «{q}»."));
+            }
+        }
+        Some(out.join("\n"))
     }
 
     /// Sleeps `d` in small steps; `Err(Cancelled)` as soon as the token is cancelled.
@@ -258,6 +291,12 @@ impl ChatProvider for FakeProvider {
                 truncated: false,
                 tool_calls,
             });
+        }
+        // A compaction request (folio-quill's `budget::summarize`): a deterministic summary, whatever the script
+        // (except errors and `fake-slow`, so a slow or failing compaction can be tried too).
+        if let Some(summary) = Self::summary_for(&req.messages).filter(|_| !matches!(self.script, FakeScript::Error(_) | FakeScript::Slow)) {
+            let n = self.stream(&summary, cancel, started, &mut ttft, on_event)?;
+            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: n }), ttft_ms: ttft, truncated: false, tool_calls: Vec::new() });
         }
         let completion_tokens = match &self.script {
             FakeScript::Error(kind) => return Err(fake_error(*kind)),

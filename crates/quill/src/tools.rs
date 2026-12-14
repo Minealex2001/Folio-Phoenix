@@ -134,7 +134,7 @@ impl Taint {
 impl ToolDef {
     /// A read (never asks).
     pub fn is_read(&self) -> bool {
-        self.action.is_none()
+        self.action.is_none() && !is_memory_write(self.name)
     }
 }
 
@@ -292,6 +292,14 @@ pub const T_LISTAR_PAGINAS: &str = "listar_paginas";
 pub const T_LISTAR_TAREAS: &str = "listar_tareas";
 pub const T_LISTAR_EVENTOS: &str = "listar_eventos";
 pub const T_RECORDAR: &str = "recordar";
+pub const T_GUARDAR_RECUERDO: &str = "guardar_recuerdo";
+pub const T_OLVIDAR_RECUERDO: &str = "olvidar_recuerdo";
+
+/// Tools that write Quill's memory (not the notebook): they never show a card, but only what the user says
+/// in the chat may use them (a turn that read a meeting or a web page cannot), and MCP clients don't get them.
+pub fn is_memory_write(name: &str) -> bool {
+    name == T_GUARDAR_RECUERDO || name == T_OLVIDAR_RECUERDO
+}
 pub const T_ANADIR_BLOQUES: &str = "anadir_bloques";
 pub const T_EDITAR_BLOQUE: &str = "editar_bloque";
 pub const T_BORRAR_BLOQUES: &str = "borrar_bloques";
@@ -381,6 +389,29 @@ devuelve un trozo y dice desde qué bloque seguir.",
             name: T_RECORDAR,
             description: "Busca en la memoria de Quill (lo que ha aprendido del usuario en chats, notas y reuniones).",
             parameters: obj(json!({"consulta": s("De qué quieres acordarte."), "limite": int("Máximo de recuerdos (1-20, por defecto 8).")}), &["consulta"]),
+            action: None,
+        },
+        ToolDef {
+            name: T_GUARDAR_RECUERDO,
+            description: "Guarda en la memoria de Quill algo que el usuario te cuenta de sí mismo o te pide que recuerdes \
+(dónde vive, a qué se dedica, gustos, personas, preferencias). Una frase corta en tercera persona, por ejemplo «Vive en Madrid». \
+Un recuerdo de perfil (restricción, preferencia o dato) sustituye al que ya haya con el mismo tema; si pone al día otro recuerdo \
+concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
+            parameters: obj(
+                json!({
+                    "texto": s("El recuerdo, una frase corta en tercera persona, completa (si sustituye a otro, con lo que siga siendo verdad)."),
+                    "tipo": {"type": "string", "description": "restriccion: salud, alergias, dieta, límites como un presupuesto. preferencia: cómo quiere las cosas (estilo y formato de las respuestas, idioma, herramientas). dato: algo vigente de él (ciudad, trabajo, equipos, personas, mascotas). episodio: algo que pasó.", "enum": ["restriccion", "preferencia", "dato", "episodio"]},
+                    "tema": s("Si no es un episodio: tema corto y genérico (ciudad, sistema operativo, lenguaje de programación, presupuesto, alergias, estilo de respuesta, mascota…)."),
+                    "sustituye": int("Id de un recuerdo que este pone al día (en el perfil o atributo recuerdo=… de una fuente de memoria). Vacío: uno nuevo.")
+                }),
+                &["texto", "tipo"],
+            ),
+            action: None,
+        },
+        ToolDef {
+            name: T_OLVIDAR_RECUERDO,
+            description: "Olvida un recuerdo de la memoria de Quill porque el usuario lo pide o porque ya no es cierto y no hay nada que lo sustituya.",
+            parameters: obj(json!({"id": int("Id del recuerdo (atributo recuerdo=… de una fuente de memoria).")}), &["id"]),
             action: None,
         },
         // ---------------------------------------------------------------- changes
@@ -561,6 +592,8 @@ pub fn describe_call(call: &ToolCall) -> String {
         T_LISTAR_TAREAS => "Mirando las tareas".into(),
         T_LISTAR_EVENTOS => "Mirando el calendario".into(),
         T_RECORDAR => format!("Recordando {}", quoted(arg_str(call, "consulta"))),
+        T_GUARDAR_RECUERDO => format!("Guardando en la memoria {}", quoted(arg_str(call, "texto"))),
+        T_OLVIDAR_RECUERDO => "Olvidando un recuerdo".into(),
         T_ANADIR_BLOQUES => "Añadir contenido a una página".into(),
         T_EDITAR_BLOQUE => "Cambiar un bloque".into(),
         T_BORRAR_BLOQUES => "Quitar bloques".into(),
@@ -616,7 +649,7 @@ mod tests {
     #[test]
     fn registry_is_closed_and_well_formed() {
         let names: Vec<&str> = all().iter().map(|t| t.name).collect();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 21);
         let mut dedup = names.clone();
         dedup.sort();
         dedup.dedup();
@@ -632,7 +665,8 @@ mod tests {
         assert_eq!(find(T_VACIAR_PAPELERA).unwrap().action, Some(Action::DeleteForever));
         assert!(find("delete_everything").is_none());
         assert_eq!(read_specs().len(), 6);
-        assert_eq!(specs().len(), 19);
+        assert_eq!(specs().len(), 21);
+        assert!(is_memory_write(T_GUARDAR_RECUERDO) && is_memory_write(T_OLVIDAR_RECUERDO) && !is_memory_write(T_RECORDAR));
     }
 
     #[test]

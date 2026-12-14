@@ -181,6 +181,9 @@ struct Session {
     model_name: String,
 }
 
+/// Dictation sessions: `<temp>/folio-dictado`, emptied after each one (see `quill::dictation`).
+const DICTATION_DIR: &str = "folio-dictado";
+
 pub struct WorkerEngine {
     exe: PathBuf,
     sessions: PathBuf,
@@ -199,6 +202,8 @@ pub struct WorkerEngine {
     /// What the levels monitor was last asked to open (`None`: closed).
     monitor: Option<Source>,
     monitor_levels: Option<(f32, f32)>,
+    /// Record from this instead of the chosen devices (dictation's test hook, `quill::dictation`).
+    source_override: Option<Source>,
 }
 
 impl WorkerEngine {
@@ -219,7 +224,30 @@ impl WorkerEngine {
             lost_mic: true,
             monitor: None,
             monitor_levels: None,
+            source_override: None,
         }
+    }
+
+    /// Dictation in Quill's composer: the same worker, models and devices as Meetings, but its sessions in a
+    /// folder of their own (deleted after each one: they never show up as meetings to recover) and, for tests,
+    /// another source than the devices.
+    /// The folder dictation sessions go in (inside the system's temporary folder).
+    pub fn dictation_dir() -> PathBuf {
+        std::env::temp_dir().join(DICTATION_DIR)
+    }
+
+    pub fn for_dictation(exe: PathBuf, data_dir: &Path, sessions: PathBuf, source: Option<Source>) -> Self {
+        let mut e = Self::new(exe, data_dir);
+        e.sessions = sessions;
+        e.source_override = source;
+        e
+    }
+
+    /// The transcription model dictation would use (any one already on disk first) and its state.
+    pub fn model_state(&self) -> (&'static ModelSpec, ModelState) {
+        let m = self.model();
+        let m = meeting_models::any_ready(m).unwrap_or(m);
+        (m, meeting_models::state(m))
     }
 
     fn ensure(&mut self) -> Result<&mut Proc, EngineError> {
@@ -400,7 +428,11 @@ impl WorkerEngine {
     }
 
     fn model_args(&self) -> Result<(&'static ModelSpec, PathBuf), EngineError> {
-        let m = self.model();
+        let mut m = self.model();
+        // dictation takes any transcription model already on this computer before asking for a download
+        if self.source_override.is_some() || self.sessions.ends_with(DICTATION_DIR) {
+            m = meeting_models::any_ready(m).unwrap_or(m);
+        }
         if meeting_models::state(m) != ModelState::Ready {
             return Err(EngineError::ModelMissing { name: m.name.into(), size_mb: m.size_mb() });
         }
@@ -631,7 +663,7 @@ impl WorkerEngine {
         let start = StartArgs {
             dir: dir.clone(),
             resume: false,
-            source: match files_source() {
+            source: match self.source_override.clone().or_else(files_source) {
                 Some(s) => {
                     eprintln!("[folio] meeting source: files (FOLIO_MEETING_FILES), not the devices");
                     s

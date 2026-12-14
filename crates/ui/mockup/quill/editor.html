@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Folio: Quill dentro del editor (maqueta)</title>
+<style>
+:root{--bg-window:#111210;--bg:#181917;--chrome:#141513;--raised:#232421;--chip:#262724;--hover:#242522;--b:#2a2b27;--b-strong:#33342f;
+--t:#e9e8e1;--t2:#b3b2a8;--t3:#7d7c74;--ac:#a9c06a;--ac-soft:rgba(169,192,106,.12);--ac-line:rgba(169,192,106,.45);--warn:#d6a756;--err:#d9776b;--e-out:cubic-bezier(.22,.8,.24,1)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-window);color:var(--t);font:14px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:32px}
+h1{font:600 22px/1.2 Georgia,serif;margin:0 0 6px}
+.lead{color:var(--t2);max-width:1000px;margin:0 0 10px}
+.top{display:flex;gap:10px;align-items:center;margin-bottom:24px;color:var(--t3);font-size:12.5px}
+.top button,.btns button{background:var(--chip);color:var(--t);border:1px solid var(--b-strong);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit;font-size:12.5px}
+.top button.on{border-color:var(--ac);color:var(--ac)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr));gap:26px;max-width:1320px}
+.frame{background:var(--bg);border:1px solid var(--b);border-radius:14px;padding:20px 22px 22px;position:relative}
+.frame h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);margin:0 0 4px;font-weight:600}
+.note{color:var(--t2);font-size:13px;margin:0 0 14px}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.q{width:16px;height:16px;flex:none;color:currentColor}
+kbd{font:11px/1 "Segoe UI",system-ui;border:1px solid var(--b-strong);border-bottom-width:2px;border-radius:4px;padding:2px 5px;color:var(--t2);background:var(--chip)}
+
+/* the page */
+.page{background:#161715;border:1px solid var(--b);border-radius:10px;padding:26px 34px 30px 46px;min-height:300px;position:relative;font-size:14.5px;line-height:1.6}
+.page .ttl{font:600 26px/1.2 Georgia,serif;margin:0 0 14px}
+.blk{position:relative;margin:2px 0;padding:1px 0}
+.blk .g{position:absolute;left:-26px;top:4px;color:var(--t3);opacity:0;transition:opacity .2s}
+.sel{background:rgba(120,150,220,.28);border-radius:2px}
+.caret{display:inline-block;width:1.5px;height:1.1em;background:var(--t);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.ph{color:var(--t3)}
+
+/* floating format toolbar with Quill */
+.fmt{position:absolute;display:flex;align-items:center;gap:2px;padding:4px;background:var(--raised);border:1px solid var(--b-strong);border-radius:10px;box-shadow:0 12px 34px rgba(0,0,0,.5);z-index:4;
+  animation:pop .16s var(--e-out)}
+.fmt button{border:0;background:none;color:var(--t2);height:28px;min-width:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;font:inherit;font-size:13px;padding:0 6px}
+.fmt button:hover{background:var(--hover);color:var(--t)}
+.fmt .sep{width:1px;height:18px;background:var(--b-strong);margin:0 3px}
+.fmt .ask{color:var(--ac)}
+.fmt .ask.open{background:var(--ac-soft)}
+@keyframes pop{from{opacity:0;transform:translateY(4px) scale(.98)}to{opacity:1;transform:none}}
+
+/* Quill menu */
+.qm{position:absolute;width:330px;background:var(--raised);border:1px solid var(--b-strong);border-radius:12px;box-shadow:0 16px 44px rgba(0,0,0,.55);z-index:5;overflow:hidden;
+  animation:pop .18s var(--e-out);transform-origin:top left}
+.qm .in{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--b);color:var(--t3);font-size:13.5px}
+.qm .in input{flex:1;background:none;border:0;outline:0;color:var(--t);font:inherit}
+.qm .grp{padding:6px 0}
+.qm .lbl{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--t3);padding:4px 12px 2px}
+.qm .it{display:flex;align-items:center;gap:10px;padding:6px 12px;cursor:pointer;color:var(--t2);font-size:13.5px}
+.qm .it span.k{margin-left:auto;color:var(--t3);font-size:12px}
+.qm .it:hover,.qm .it.hl{background:var(--hover);color:var(--t)}
+.qm .foot{border-top:1px solid var(--b);padding:7px 12px;font-size:11.5px;color:var(--t3);display:flex;gap:6px;align-items:center}
+
+/* slash menu */
+.sl{position:absolute;width:300px;background:var(--raised);border:1px solid var(--b-strong);border-radius:12px;box-shadow:0 16px 44px rgba(0,0,0,.55);z-index:5;padding:6px 0;animation:pop .16s var(--e-out)}
+.sl .it{display:flex;gap:10px;align-items:center;padding:6px 12px;color:var(--t2);font-size:13.5px;cursor:pointer}
+.sl .it small{display:block;color:var(--t3);font-size:12px}
+.sl .it.hl{background:var(--hover);color:var(--t)}
+.sl .ic{width:30px;height:30px;border-radius:8px;border:1px solid var(--b-strong);display:grid;place-items:center;color:var(--t2);flex:none}
+.sl .it.hl .ic{border-color:var(--ac-line);color:var(--ac)}
+
+/* inline prompt bar */
+.pbar{display:flex;align-items:center;gap:10px;border:1px solid var(--ac-line);background:#1a1c17;border-radius:12px;padding:8px 10px 8px 12px;margin:6px 0;box-shadow:0 0 0 4px rgba(169,192,106,.06);
+  animation:grow .22s var(--e-out)}
+@keyframes grow{from{opacity:0;transform:scaleY(.6)}to{opacity:1;transform:none}}
+.pbar input{flex:1;background:none;border:0;outline:0;color:var(--t);font:inherit;font-size:14px}
+.pbar .go{width:28px;height:28px;border-radius:9px;background:#5d6b3a;display:grid;place-items:center;color:#e9e8e1;border:0;cursor:pointer}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px 2px}
+.chips span{font-size:12.5px;color:var(--t2);border:1px solid var(--b-strong);border-radius:99px;padding:3px 10px;cursor:pointer;transition:border-color .15s,color .15s}
+.chips span:hover{border-color:var(--ac-line);color:var(--t)}
+
+/* proposal */
+.prop{position:relative;border-left:2px solid var(--ac);background:linear-gradient(90deg,rgba(169,192,106,.09),rgba(169,192,106,.02));border-radius:0 8px 8px 0;padding:6px 12px 6px 14px;margin:6px 0;animation:grow .2s var(--e-out)}
+.prop .txt p{margin:0 0 6px}
+.prop ul{margin:0 0 6px;padding-left:20px}
+.old{color:var(--t3);text-decoration:line-through;text-decoration-color:rgba(217,119,107,.6)}
+.new{background:rgba(169,192,106,.16);border-radius:3px}
+.pen{display:inline-block;width:16px;height:16px;vertical-align:-3px;margin-left:2px;animation:bob .9s ease-in-out infinite}
+@keyframes bob{50%{transform:translate(1px,-2px) rotate(-6deg)}}
+.act{display:flex;align-items:center;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(169,192,106,.18);font-size:12.5px;color:var(--t3);flex-wrap:wrap}
+.act button{display:flex;align-items:center;gap:6px;background:var(--chip);border:1px solid var(--b-strong);color:var(--t);border-radius:8px;padding:4px 10px;font:inherit;font-size:12.5px;cursor:pointer}
+.act button.pri{background:#5d6b3a;border-color:#5d6b3a}
+.act button:hover{border-color:var(--ac-line)}
+.act .sp{flex:1}
+.act .eg{display:flex;align-items:center;gap:5px;color:var(--t3)}
+.act input{background:#141513;border:1px solid var(--b-strong);border-radius:8px;color:var(--t);font:inherit;font-size:12.5px;padding:4px 9px;width:200px;outline:0}
+.thinking{display:flex;align-items:center;gap:8px;color:var(--t3);font-size:13px}
+.thinking i{width:12px;height:12px;border-radius:50%;border:2px solid var(--b-strong);border-top-color:var(--ac);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* accepted block mark */
+.mark{position:absolute;left:-26px;top:5px;color:var(--ac);opacity:.75;transition:opacity .3s}
+.flash{animation:flash 1.2s var(--e-out)}
+@keyframes flash{from{background:rgba(169,192,106,.22)}to{background:transparent}}
+.tip{position:absolute;left:-30px;top:-36px;z-index:3;white-space:nowrap;background:var(--raised);border:1px solid var(--b-strong);border-radius:8px;padding:4px 9px;font-size:12px;color:var(--t2);box-shadow:0 8px 24px rgba(0,0,0,.45)}
+
+.rules{margin-top:26px;max-width:1320px;background:var(--bg);border:1px solid var(--b);border-radius:14px;padding:18px 22px;color:var(--t2);font-size:13px}
+.rules h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);margin:0 0 8px;font-weight:600}
+.rules ul{margin:0;padding-left:18px}.rules li{margin:3px 0}
+.rules b{color:var(--t)}
+body.reduce *{animation:none!important;transition:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="quill" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" transform="translate(12 12.3) scale(0.118) translate(-100 -96.5)" stroke-width="16"><path d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z"/><path d="M118 58 C112 36 130 18 172 12 C172 36 158 54 134 60 Z"/><ellipse cx="84" cy="114" rx="12" ry="20" fill="currentColor" stroke="none" transform="rotate(18 84 114)"/><ellipse cx="118" cy="122" rx="12" ry="20" fill="currentColor" stroke="none" transform="rotate(18 118 122)"/></g></symbol>
+  <symbol id="feather" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.67 19a2 2 0 0 0 1.416-.588l6.154-6.172a6 6 0 0 0-8.49-8.49L5.586 9.914A2 2 0 0 0 5 11.328V18a1 1 0 0 0 1 1z"/><path d="M16 8 2 22"/><path d="M17.5 15H9"/></g></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></g></symbol>
+</svg>
+
+<h1>Quill dentro del editor</h1>
+<p class="lead">Quill sin salir de la página: sobre lo que seleccionas, en una línea vacía con espacio o con <code>/quill</code>. Lo que escribe llega siempre como <b>propuesta</b> en la página, que aceptas, descartas, reintentas o ajustas. Nada cambia hasta que aceptas, y aceptar se deshace con Ctrl+Z como cualquier cambio. La app antigua tenía «Ask Quill» en la barra, <code>/ai translate</code> y una marca en los bloques escritos por la IA; aquí están las tres, más la propuesta antes de escribir.</p>
+<div class="top">Prueba cada marco con sus botones.<span style="flex:1"></span><button id="rm">Reducir movimiento</button></div>
+
+<div class="grid">
+
+<!-- 1. selection -->
+<div class="frame" id="f1">
+  <h2>1 · Sobre una selección</h2>
+  <p class="note">La barra de formato gana un botón con la silueta de Quill. Abre un menú con un campo libre y acciones rápidas; las que cambian el texto proponen un reemplazo marcado.</p>
+  <div class="page" id="p1" style="min-height:520px">
+    <div class="ttl">Plan de lanzamiento</div>
+    <div class="blk">Objetivo: abrir la beta a los primeros 500 usuarios antes de fin de mes.</div>
+    <div class="blk" id="b1"><span id="s1">la idea es que la gente pruebe las libretas cifradas y nos digan que falla porque no tenemos muchos equipos para probar y algunas cosas solo pasan en macOS</span></div>
+    <div class="blk">Riesgos: firma de código sin certificados todavía.</div>
+  </div>
+  <div class="btns"><button data-a="f1-sel">1. Seleccionar el párrafo</button><button data-a="f1-menu">2. Pulsar Quill</button><button data-a="f1-run">3. «Mejorar redacción»</button><button data-a="f1-reset">Reiniciar</button></div>
+</div>
+
+<!-- 2. empty line -->
+<div class="frame" id="f2">
+  <h2>2 · En una línea vacía: espacio o /quill</h2>
+  <p class="note">En una línea vacía, la pista «Espacio para Quill» (como hace Notion). Espacio, o <code>/quill</code> en el menú de bloques, abre una barra de petición dentro de la página, con sugerencias según dónde estás.</p>
+  <div class="page" id="p2">
+    <div class="ttl">Reunión con diseño</div>
+    <div class="blk">Hablamos del panel derecho y de la mascota de Quill.</div>
+    <div class="blk">Quedó pendiente revisar los iconos y el tema claro.</div>
+    <div class="blk" id="b2"><span class="caret"></span><span class="ph"> Escribe, «/» para bloques o espacio para Quill</span></div>
+  </div>
+  <div class="btns"><button data-a="f2-slash">Escribir «/qui»</button><button data-a="f2-bar">Pulsar espacio</button><button data-a="f2-run">«Saca las tareas»</button><button data-a="f2-reset">Reiniciar</button></div>
+</div>
+
+<!-- 3. proposal -->
+<div class="frame" id="f3">
+  <h2>3 · La propuesta</h2>
+  <p class="note">Mientras escribe, la pluma de la mascota va al final del texto. Al terminar: <b>Aceptar</b> (Enter), <b>Descartar</b> (Esc), <b>Reintentar</b> y <b>Ajustar…</b> («más corto», «en inglés»…). El icono de salida es el mismo que en el chat.</p>
+  <div class="page" id="p3">
+    <div class="ttl">Notas de la semana</div>
+    <div class="blk">Lunes: revisión de la CI de macOS, sigue lenta.</div>
+    <div class="blk">Martes: nueva maqueta del contexto aprobada.</div>
+    <div id="slot3"></div>
+  </div>
+  <div class="btns"><button data-a="f3-run">Pedir «Resume la semana»</button><button data-a="f3-adj">Ajustar…</button><button data-a="f3-ok">Aceptar</button><button data-a="f3-no">Descartar</button><button data-a="f3-reset">Reiniciar</button></div>
+</div>
+
+<!-- 4. after -->
+<div class="frame" id="f4">
+  <h2>4 · Después de aceptar</h2>
+  <p class="note">El texto aceptado destella y queda una silueta pequeña en el margen («Escrito por Quill · modelo · hace 2 min»). Desaparece en cuanto lo editas a mano, como en la app antigua. Ctrl+Z lo deshace de una vez y queda en el historial de la página.</p>
+  <div class="page" id="p4">
+    <div class="ttl">Notas de la semana</div>
+    <div class="blk">Lunes: revisión de la CI de macOS, sigue lenta.</div>
+    <div class="blk" id="b4"><span class="mark" id="m4"><svg class="q"><use href="#quill"/></svg></span>Resumen: la CI de macOS sigue siendo el cuello de botella y la maqueta del contexto ya está aprobada; queda revisar iconos y tema claro.</div>
+  </div>
+  <div class="btns"><button data-a="f4-hover">Pasar el ratón por la marca</button><button data-a="f4-edit">Editarlo a mano</button><button data-a="f4-reset">Reiniciar</button></div>
+</div>
+
+</div>
+
+<div class="rules">
+  <h2>Reglas</h2>
+  <ul>
+    <li><b>Permisos.</b> Lo que pides desde el editor sobre tu página no lleva la tarjeta de tres botones: la propuesta ya es la pregunta y «Aceptar» es «Permitir una vez». Si Quill quiere tocar <b>otra</b> página o borrar, se usa la tarjeta de permisos de siempre.</li>
+    <li><b>Contexto.</b> La selección (o el bloque y su entorno) y la página abierta; con el resto de la libreta solo si la petición lo necesita, con citas como en el chat. Las peticiones salen de los mismos proveedores y el mismo modelo elegido en Quill.</li>
+    <li><b>Mientras escribe</b> se puede seguir editando en otra parte de la página; Esc cancela. Si borras la línea donde iba la propuesta, se descarta.</li>
+    <li><b>Sin modelo configurado</b>, el botón abre la configuración de Quill. Con Quill apagado no aparece ni el botón, ni la pista de la línea vacía, ni <code>/quill</code>.</li>
+    <li><b>Atajos:</b> Ctrl+J abre Quill sobre la selección o la línea actual; Enter acepta; Esc descarta.</li>
+    <li><b>Movimiento:</b> la barra y los menús aparecen con un pequeño salto; la propuesta crece; aceptar destella. Con «Reducir movimiento», todo aparece sin animar y la pluma queda quieta.</li>
+  </ul>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const Q='<svg class="q"><use href="#quill"/></svg>';
+const I=(d)=>`<svg class="i" viewBox="0 0 24 24">${d}</svg>`;
+const ic={wand:I('<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/>'),
+ short:I('<path d="M3 6h18M3 12h12M3 18h8"/>'),lang:I('<path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/>'),
+ tasks:I('<path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/>'),help:I('<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>'),
+ send:I('<path d="M12 19V5M5 12l7-7 7 7"/>'),retry:I('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>'),x:I('<path d="M18 6 6 18M6 6l12 12"/>'),
+ check:I('<path d="M20 6 9 17l-5-5"/>'),sl:I('<path d="M3 12h18M3 6h18M3 18h18"/>')};
+let reduce=false;
+const sleep=ms=>new Promise(r=>setTimeout(r,reduce?0:ms));
+$('#rm').onclick=e=>{reduce=!reduce;document.body.classList.toggle('reduce',reduce);e.target.classList.toggle('on',reduce)};
+
+async function stream(el,html,speed=14){ // types the text word by word, the pen follows the end
+  const words=html.split(/(\s+)/);let out='';
+  for(const w of words){out+=w;el.innerHTML=out+'<span class="pen" style="color:var(--ac)"><svg class="q" viewBox="0 0 24 24"><use href="#feather"/></svg></span>';if(!reduce)await sleep(speed+Math.random()*30)}
+  el.innerHTML=out;
+}
+const eg=`<span class="eg" title="Todo se quedó en este equipo · Modelo: Qwen3.5 4B (motor de Folio)">${'<svg class="i" viewBox="0 0 24 24"><use href="#shield"/></svg>'}</span>`;
+
+/* ---- frame 1 ---- */
+const s1text=$('#s1').textContent;
+function f1reset(){$('#b1').innerHTML=`<span id="s1">${s1text}</span>`;document.querySelectorAll('#p1 .fmt,#p1 .qm').forEach(n=>n.remove())}
+function f1sel(){f1reset();$('#s1').classList.add('sel');
+  const b=$('#b1');const fmt=document.createElement('div');fmt.className='fmt';fmt.style.left='60px';fmt.style.top=(b.offsetTop-44)+'px';
+  fmt.innerHTML=`<button class="ask" id="ask1">${Q} Quill</button><span class="sep"></span><button><b>B</b></button><button><i>I</i></button><button><s>S</s></button><button style="font-family:monospace">&lt;/&gt;</button><button>${I('<path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 1 1 0 10h-2M8 12h8"/>')}</button><button>@</button>`;
+  $('#p1').appendChild(fmt);$('#ask1').onclick=f1menu}
+function f1menu(){if(!$('#p1 .fmt'))f1sel();$('#ask1').classList.add('open');$('#p1 .qm')?.remove();
+  const b=$('#b1');const m=document.createElement('div');m.className='qm';m.style.left='60px';m.style.top=(b.offsetTop+b.offsetHeight+6)+'px';
+  m.innerHTML=`<div class="in">${Q}<input placeholder="Pide algo sobre la selección…"></div>
+  <div class="grp"><div class="lbl">Cambiar el texto</div>
+   <div class="it hl" id="imp">${ic.wand} Mejorar redacción<span class="k">Enter</span></div>
+   <div class="it">${ic.short} Más corto</div>
+   <div class="it">${ic.lang} Traducir a…<span class="k">›</span></div></div>
+  <div class="grp"><div class="lbl">Añadir debajo</div>
+   <div class="it">${ic.tasks} Convertir en tareas</div>
+   <div class="it">${ic.help} Explicar</div></div>
+  <div class="foot">Qwen3.5 4B · en este equipo<span style="flex:1"></span><kbd>Ctrl</kbd><kbd>J</kbd></div>`;
+  $('#p1').appendChild(m);m.querySelector('#imp').onclick=f1run}
+async function f1run(){document.querySelectorAll('#p1 .fmt,#p1 .qm').forEach(n=>n.remove());
+  const b=$('#b1');b.innerHTML=`<div class="prop"><div class="old">${s1text}</div><div class="txt new" id="n1"></div><div class="thinking" id="t1"><i></i>Quill está escribiendo…</div></div>`;
+  await sleep(500);$('#t1').remove();
+  await stream($('#n1'),'Queremos que prueben las libretas cifradas y nos cuenten qué falla: tenemos pocos equipos para probar y algunos fallos solo aparecen en macOS.');
+  b.querySelector('.prop').insertAdjacentHTML('beforeend',`<div class="act"><button class="pri" id="ok1">${ic.check} Reemplazar <kbd>Enter</kbd></button><button id="no1">${ic.x} Descartar <kbd>Esc</kbd></button><button>${ic.retry} Reintentar</button><button>Ajustar…</button><span class="sp"></span>${eg}</div>`);
+  $('#ok1').onclick=()=>{b.innerHTML=`<span class="mark">${Q}</span>Queremos que prueben las libretas cifradas y nos cuenten qué falla: tenemos pocos equipos para probar y algunos fallos solo aparecen en macOS.`;b.classList.remove('flash');void b.offsetWidth;b.classList.add('flash')};
+  $('#no1').onclick=f1reset}
+
+/* ---- frame 2 ---- */
+const b2html=$('#b2').innerHTML;
+function f2reset(){$('#b2').innerHTML=b2html;document.querySelectorAll('#p2 .sl').forEach(n=>n.remove())}
+function f2slash(){f2reset();const b=$('#b2');b.innerHTML='/qui<span class="caret"></span>';
+  const m=document.createElement('div');m.className='sl';m.style.left='46px';m.style.top=(b.offsetTop+b.offsetHeight+4)+'px';
+  m.innerHTML=`<div class="it hl" id="slq"><span class="ic">${Q}</span><div>Quill<small>Pide que escriba aquí</small></div></div>
+  <div class="it"><span class="ic">${ic.lang}</span><div>Quill: traducir la página<small>Cada bloque con su traducción debajo</small></div></div>
+  <div class="it"><span class="ic">${ic.sl}</span><div>Cita<small>Bloque de cita</small></div></div>`;
+  $('#p2').appendChild(m);m.querySelector('#slq').onclick=f2bar}
+function f2bar(){document.querySelectorAll('#p2 .sl').forEach(n=>n.remove());const b=$('#b2');
+  b.innerHTML=`<div class="pbar">${Q}<input id="in2" placeholder="Pide a Quill que escriba… (Esc para cerrar)"><button class="go" id="go2">${ic.send}</button></div>
+  <div class="chips"><span id="c2">Saca las tareas de esta nota</span><span>Continúa escribiendo</span><span>Resume la página</span><span>Prepara el orden del día</span></div>`;
+  $('#c2').onclick=f2run;$('#go2').onclick=f2run}
+async function f2run(){if(!$('#pbar, #b2 .pbar'))f2bar();$('#in2').value='Saca las tareas de esta nota';await sleep(250);
+  const b=$('#b2');b.innerHTML=`<div class="prop"><div class="thinking" id="t2"><i></i>Leyendo la página…</div><div class="txt" id="n2"></div></div>`;
+  await sleep(600);$('#t2').remove();const n=$('#n2');
+  const items=['Revisar los iconos del panel derecho','Revisar el tema claro de la mascota'];let html='';
+  for(const it of items){html+=`<div style="display:flex;gap:8px;align-items:center"><span style="width:14px;height:14px;border:1.5px solid var(--t3);border-radius:4px;flex:none"></span>${it}</div>`;n.innerHTML=html;await sleep(380)}
+  b.querySelector('.prop').insertAdjacentHTML('beforeend',`<div class="act"><button class="pri" id="ok2">${ic.check} Insertar 2 tareas <kbd>Enter</kbd></button><button id="no2">${ic.x} Descartar <kbd>Esc</kbd></button><button>${ic.retry} Reintentar</button><button>Ajustar…</button><span class="sp"></span>${eg}</div>`);
+  $('#no2').onclick=f2reset;$('#ok2').onclick=()=>{b.innerHTML=items.map(i=>`<div class="blk flash" style="display:flex;gap:8px;align-items:center"><span class="mark">${Q}</span><span style="width:14px;height:14px;border:1.5px solid var(--t3);border-radius:4px;flex:none"></span>${i}</div>`).join('')}}
+
+/* ---- frame 3 ---- */
+function f3reset(){$('#slot3').innerHTML=''}
+let f3busy=false;
+async function f3run(text){if(f3busy)return;f3busy=true;
+  $('#slot3').innerHTML=`<div class="prop"><div class="thinking" id="t3"><i></i>Quill está escribiendo…</div><div class="txt" id="n3"></div></div>`;
+  await sleep(450);$('#t3')?.remove();
+  await stream($('#n3'),text||'Resumen: la CI de macOS sigue siendo el cuello de botella y la maqueta del contexto ya está aprobada; queda revisar iconos y tema claro.');
+  $('#slot3 .prop').insertAdjacentHTML('beforeend',`<div class="act"><button class="pri" id="ok3">${ic.check} Aceptar <kbd>Enter</kbd></button><button id="no3">${ic.x} Descartar <kbd>Esc</kbd></button><button id="re3">${ic.retry} Reintentar</button><button id="adj3">Ajustar…</button><span class="sp"></span>${eg}</div>`);
+  $('#ok3').onclick=f3ok;$('#no3').onclick=f3reset;$('#re3').onclick=()=>f3run();$('#adj3').onclick=f3adj;f3busy=false}
+function f3adj(){const a=$('#slot3 .act');if(!a){return}
+  a.innerHTML=`<input id="adjin" placeholder="Más corto, en inglés, en lista…" value="Más corto"><button class="pri" id="adjgo">${ic.send} Rehacer</button><button id="adjx">Cancelar</button>`;
+  $('#adjgo').onclick=()=>f3run('Resumen: macOS frena la CI; el contexto, aprobado.');$('#adjx').onclick=()=>f3run()}
+function f3ok(){const t=$('#n3').innerHTML;$('#slot3').innerHTML=`<div class="blk flash"><span class="mark">${Q}</span>${t}</div>`}
+
+/* ---- frame 4 ---- */
+const b4html=$('#b4').innerHTML;
+function f4reset(){$('#b4').innerHTML=b4html}
+function f4hover(){f4reset();$('#b4').insertAdjacentHTML('beforeend','<span class="tip">Escrito por Quill · Qwen3.5 4B · hace 2 min · Ctrl+Z lo deshace</span>')}
+function f4edit(){f4reset();const m=$('#m4');m.style.opacity=0;setTimeout(()=>m.remove(),reduce?0:300);
+  $('#b4').insertAdjacentHTML('beforeend',' Añadido a mano<span class="caret"></span>')}
+
+const A={'f1-sel':f1sel,'f1-menu':f1menu,'f1-run':async()=>{if(!$('#p1 .qm'))f1menu();await sleep(300);f1run()},'f1-reset':f1reset,
+ 'f2-slash':f2slash,'f2-bar':f2bar,'f2-run':f2run,'f2-reset':f2reset,
+ 'f3-run':()=>f3run(),'f3-adj':f3adj,'f3-ok':()=>{if($('#n3'))f3ok()},'f3-no':f3reset,'f3-reset':f3reset,
+ 'f4-hover':f4hover,'f4-edit':f4edit,'f4-reset':f4reset};
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>A[b.dataset.a]());
+// #demo: every frame in its final state at once (for screenshots)
+if(location.hash==='#demo'){reduce=true;document.body.classList.add('reduce');f1menu();f2run();f3run();f4hover();}
+</script>
+</body>
+</html>

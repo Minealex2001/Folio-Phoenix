@@ -208,7 +208,7 @@ pub fn rrf(rankings: &[Vec<i64>]) -> HashMap<i64, f64> {
     score
 }
 
-fn to_source(r: &QuillChunkRow, from_open_page: bool) -> Source {
+fn to_source(r: &QuillChunkRow, from_open_page: bool, attached: bool) -> Source {
     let c = &r.chunk;
     Source {
         n: 0,
@@ -219,6 +219,8 @@ fn to_source(r: &QuillChunkRow, from_open_page: bool) -> Source {
         title: c.title.clone(),
         text: c.text.clone(),
         from_open_page,
+        attached,
+        dates: String::new(),
     }
 }
 
@@ -231,6 +233,33 @@ pub fn retrieve_with(
     cache: Option<&mut VectorCache>,
     question: &str,
     open: Option<&OpenPage>,
+    opts: &RetrieveOptions,
+    cancel: &CancelToken,
+) -> Result<Vec<Source>> {
+    retrieve_pages(store, qv, cache, question, open, &[], opts, cancel)
+}
+
+/// How much of the budget each context page (the open one and the attached ones) may take: the open page's
+/// share for one page; with more, up to two thirds of the budget split evenly between them.
+pub fn page_share(opts: &RetrieveOptions, pages: usize) -> usize {
+    if pages == 0 {
+        return 0;
+    }
+    let total = opts.open_page_chars.saturating_mul(pages).min((opts.budget_chars * 2 / 3).max(opts.open_page_chars)).min(opts.budget_chars);
+    total / pages
+}
+
+/// [`retrieve_with`] with pages the user attached to the conversation: like the open page, each one is given
+/// first (its best chunks, then the rest in page order) within an even share of the budget ([`page_share`]),
+/// its passages marked `attached`; the rest of the notebook is searched as usual after them.
+#[allow(clippy::too_many_arguments)]
+pub fn retrieve_pages(
+    store: &Store,
+    qv: Option<&QueryVector>,
+    cache: Option<&mut VectorCache>,
+    question: &str,
+    open: Option<&OpenPage>,
+    attached: &[OpenPage],
     opts: &RetrieveOptions,
     cancel: &CancelToken,
 ) -> Result<Vec<Source>> {
@@ -254,26 +283,35 @@ pub fn retrieve_with(
     let mut out: Vec<Source> = Vec::new();
     let mut used = 0usize;
 
-    // 1. The open page: its best-scoring chunks first, then the rest in page order, within its share.
-    let open_id = open.map(|o| o.page_id.as_str());
-    if let Some(pid) = open_id {
+    // 1. The context pages (the open one first, then the attached ones): each one's best-scoring chunks first,
+    //    then the rest in page order, within its share.
+    let mut pages: Vec<(&str, bool)> = Vec::new();
+    if let Some(o) = open {
+        pages.push((o.page_id.as_str(), true));
+    }
+    for a in attached {
+        if !pages.iter().any(|(id, _)| *id == a.page_id) {
+            pages.push((a.page_id.as_str(), false));
+        }
+    }
+    let share = page_share(opts, pages.len());
+    for (pid, is_open) in &pages {
         let mut own = store.quill_chunks_of_page(pid)?;
         own.sort_by(|a, b| {
             let (sa, sb) = (score.get(&a.id).copied().unwrap_or(0.0), score.get(&b.id).copied().unwrap_or(0.0));
             sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal).then(a.ord.cmp(&b.ord))
         });
-        let cap = opts.open_page_chars.min(opts.budget_chars);
         let mut own_used = 0usize;
         for r in &own {
             let len = r.chunk.text.chars().count();
-            if own_used > 0 && own_used + len > cap {
+            if own_used > 0 && own_used + len > share {
                 continue;
             }
             if out.len() >= opts.max_sources {
                 break;
             }
             own_used += len;
-            out.push(to_source(r, true));
+            out.push(to_source(r, *is_open, !*is_open));
         }
         used += own_used;
     }
@@ -287,7 +325,7 @@ pub fn retrieve_with(
             break;
         }
         let Some(r) = rows.get(&id) else { continue };
-        if open_id.is_some() && r.chunk.page_id.as_deref() == open_id {
+        if r.chunk.page_id.as_deref().is_some_and(|p| pages.iter().any(|(id, _)| *id == p)) {
             continue;
         }
         let key = format!("{}:{}", r.source_kind, r.source_id);
@@ -301,10 +339,74 @@ pub fn retrieve_with(
         }
         *n += 1;
         used += len;
-        out.push(to_source(r, false));
+        out.push(to_source(r, false, false));
     }
     for (i, s) in out.iter_mut().enumerate() {
         s.n = i as u32 + 1;
     }
+    date_sources(store, &mut out);
     Ok(out)
+}
+
+/// When a page was created and last edited, in Spanish («creada el 3 de marzo de 2025; editada el 14 de
+/// diciembre de 2026»); empty when the notebook does not know. Created later than edited cannot happen; the
+/// same day is said once.
+pub fn page_dates_es(store: &Store, page_id: &str) -> String {
+    let (created, edited) = store.quill_page_dates(page_id).unwrap_or((None, None));
+    let day = |ms: i64| ms.div_euclid(86_400_000);
+    match (created.map(day), edited.map(day)) {
+        (Some(c), Some(e)) if c == e => format!("creada y editada el {}", crate::chunk::date_es(c)),
+        (Some(c), Some(e)) => format!("creada el {}; editada por última vez el {}", crate::chunk::date_es(c), crate::chunk::date_es(e)),
+        (Some(c), None) => format!("creada el {}", crate::chunk::date_es(c)),
+        (None, Some(e)) => format!("editada por última vez el {}", crate::chunk::date_es(e)),
+        (None, None) => String::new(),
+    }
+}
+
+/// Fill [`Source::dates`] of the passages that come from a page (once per page). When the title or the passage
+/// names an earlier year («Perfil (2025)», «marzo de 2025»), that is said too: a note created or imported today
+/// can be about years ago, and small models only trust what is written next to the text.
+pub fn date_sources(store: &Store, sources: &mut [Source]) {
+    let this_year = folio_core::calendar::date::civil_from_days(crate::chunk::today_utc()).0 as i32;
+    let mut known: HashMap<String, String> = HashMap::new();
+    for s in sources.iter_mut() {
+        if s.kind == SourceKind::Memory || !s.dates.is_empty() {
+            continue;
+        }
+        let Some(p) = s.page_id.clone() else { continue };
+        let mut d = known.entry(p).or_insert_with_key(|p| page_dates_es(store, p)).clone();
+        if let Some(y) = earlier_year(&format!("{}\n{}", s.title, s.text), this_year) {
+            if !d.is_empty() {
+                d.push_str("; ");
+            }
+            d.push_str(&format!("su contenido es de {y}, puede estar desfasado"));
+        }
+        s.dates = d;
+    }
+}
+
+/// The newest year before `this_year` named in `text` (four digits on their own, 1970..), if any. A year of
+/// `this_year` or later anywhere means the text is current: then `None`.
+pub fn earlier_year(text: &str, this_year: i32) -> Option<i32> {
+    let mut best: Option<i32> = None;
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i + 4 <= b.len() {
+        let w = &b[i..i + 4];
+        let before = i == 0 || !b[i - 1].is_ascii_alphanumeric();
+        let after = i + 4 == b.len() || !b[i + 4].is_ascii_alphanumeric();
+        if before && after && w.iter().all(u8::is_ascii_digit) {
+            let y: i32 = std::str::from_utf8(w).ok()?.parse().ok()?;
+            if y >= this_year && y <= this_year + 1 {
+                return None;
+            }
+            if (1970..this_year).contains(&y) {
+                best = Some(best.map_or(y, |b| b.max(y)));
+            }
+            i += 4;
+            continue;
+        }
+        i += 1;
+    }
+    best
 }

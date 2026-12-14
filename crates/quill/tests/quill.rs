@@ -345,6 +345,47 @@ fn vectors_find_what_words_miss_and_rrf_fuses() {
 }
 
 #[test]
+fn attached_pages_come_first_marked_and_share_the_budget() {
+    let (_d, mut s) = store();
+    let (open, _) = page(&mut s, "Notas de hoy", &["Nada que ver con la pregunta."]);
+    let (a, _) = page(&mut s, "Presupuesto", &["Gastos de viaje: 300 euros.", "Material: 120 euros."]);
+    let (b, _) = page(&mut s, "Plan", &["Lanzamiento en marzo."]);
+    page(&mut s, "Otra", &["Presupuesto de marzo para viajes."]);
+    index(&mut s);
+    let op = OpenPage { page_id: open.clone(), title: "Notas de hoy".into() };
+    let att = vec![OpenPage { page_id: a.clone(), title: "Presupuesto".into() }, OpenPage { page_id: b.clone(), title: "Plan".into() }, op.clone()];
+    let opts = RetrieveOptions { budget_chars: 100_000, max_sources: 50, ..RetrieveOptions::default() };
+    let r = folio_quill::retrieve::retrieve_pages(&s, None, None, "presupuesto viajes", Some(&op), &att, &opts, &CancelToken::new()).unwrap();
+    // the open page first, then each attached page (the open one is not repeated), then the rest of the notebook
+    assert!(r[0].from_open_page && !r[0].attached);
+    let attached: Vec<&str> = r.iter().filter(|x| x.attached).filter_map(|x| x.page_id.as_deref()).collect();
+    assert!(attached.contains(&a.as_str()) && attached.contains(&b.as_str()) && !attached.contains(&open.as_str()));
+    assert!(r.iter().any(|x| !x.attached && !x.from_open_page && x.title == "Otra"), "the rest is still searched");
+    let first_rest = r.iter().position(|x| !x.attached && !x.from_open_page).unwrap();
+    assert!(r[first_rest..].iter().all(|x| !x.attached && !x.from_open_page));
+    // shares: one page gets the open page's share; three split at most two thirds of the budget
+    let o = RetrieveOptions { budget_chars: 12_000, open_page_chars: 4_000, ..RetrieveOptions::default() };
+    assert_eq!(folio_quill::retrieve::page_share(&o, 1), 4_000);
+    assert_eq!(folio_quill::retrieve::page_share(&o, 2), 4_000);
+    assert_eq!(folio_quill::retrieve::page_share(&o, 4), 2_000);
+    // the prompt marks them
+    let block = folio_quill::prompt::sources_block_ids(&r);
+    assert!(block.contains("adjunta=\"sí\"") && block.contains("abierta=\"sí\""));
+    assert!(system_prompt(0).contains("adjunta=\"sí\""));
+}
+
+#[test]
+fn images_go_with_the_question_only() {
+    let img = folio_llm::ImagePart::new("image/jpeg", vec![1, 2, 3]);
+    let mut msgs = folio_quill::prompt::build_messages("¿Qué es esto?", &[folio_quill::Turn { question: "antes".into(), answer: "vale".into() }], &[], 0, 6000);
+    folio_quill::prompt::attach_images(&mut msgs, &[img.clone(), img]);
+    let last = msgs.last().unwrap();
+    assert_eq!(last.images.len(), 2);
+    assert!(last.content.contains("2 imágenes"));
+    assert!(msgs[..msgs.len() - 1].iter().all(|m| m.images.is_empty()));
+}
+
+#[test]
 fn open_page_comes_first_and_caps_apply() {
     let (_d, mut s) = store();
     let (open, _) = page(&mut s, "Notas de hoy", &["Nada que ver con la pregunta."]);

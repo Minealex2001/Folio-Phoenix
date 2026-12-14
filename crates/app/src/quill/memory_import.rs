@@ -363,6 +363,7 @@ impl QuillHub {
                     provider: provider.clone(),
                     model: model.clone(),
                     pinned: false,
+                    extra: Default::default(),
                 })?;
                 ids.push(m.id);
             }

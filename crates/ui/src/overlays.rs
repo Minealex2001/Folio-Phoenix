@@ -1963,7 +1963,7 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
                 .child(
                     div().h(px(220.)).flex().child(
                         PanelRail::new([
-                            RailItem::new(IconName::Sparkles, "Quill"),
+                            RailItem::new(IconName::Quill, "Quill"),
                             RailItem::new(IconName::List, "Esquema"),
                             RailItem::new(IconName::History, "Historial"),
                             RailItem::new(IconName::Link, "Enlaces").dot(true),

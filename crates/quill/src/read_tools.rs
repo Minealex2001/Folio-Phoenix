@@ -197,6 +197,8 @@ fn leer_pagina(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx)
         title: page.title.clone(),
         text: if lines.is_empty() { "(página vacía)".into() } else { lines.join("\n") },
         from_open_page: false,
+        attached: false,
+        dates: crate::retrieve::page_dates_es(store, &page.id),
     };
     let meta = json!({"herramienta": tools::T_LEER_PAGINA, "pagina": page.id, "bloques": blocks.len(), "desde": from, "hasta": to, "siguiente": next});
     let mut out = result(meta, sources_block_ids(std::slice::from_ref(&src)), vec![src]);
@@ -274,6 +276,8 @@ fn task_source(t: &TaskItem) -> Source {
         title: t.page_title.clone(),
         text: lines.join("\n"),
         from_open_page: false,
+        attached: false,
+        dates: String::new(),
     }
 }
 
@@ -356,7 +360,7 @@ fn listar_eventos(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadC
             }
             found.push((
                 (o.start.day, o.start.min),
-                Source { n: 0, kind: SourceKind::Event, page_id: None, block_id: None, event_id: Some(id.clone()), title, text: lines.join("\n"), from_open_page: false },
+                Source { n: 0, kind: SourceKind::Event, page_id: None, block_id: None, event_id: Some(id.clone()), title, text: lines.join("\n"), from_open_page: false, attached: false, dates: String::new() },
             ));
         }
     };

@@ -91,7 +91,7 @@ fn ollama_reasoning_field_and_no_key() {
         + "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1,\"total_tokens\":6}}\n\n"
         + "data: [DONE]\n\n";
     let server = Server::start(vec![Reply::sse(&s)]);
-    let p = provider_for(config(ProviderKind::Ollama, &server.base, "llama3.2", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &server.base, "llama3.2", None));
     let (r, text, reasoning) = run(p.as_ref(), &CancelToken::new());
     assert_eq!(r.unwrap().usage, Some(Usage { prompt_tokens: 5, completion_tokens: 1 }));
     assert_eq!((text.as_str(), reasoning.as_str()), ("Sí", "Hmm"));
@@ -112,7 +112,7 @@ fn lm_studio_stream_without_done_after_finish_is_accepted() {
 fn stream_closed_before_finish_is_a_cut() {
     let s = chunk(r#"{"content":"Medio"}"#, "null");
     let server = Server::start(vec![Reply::sse(&s)]);
-    let p = provider_for(config(ProviderKind::Ollama, &server.base, "m", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &server.base, "m", None));
     let (r, text, _) = run(p.as_ref(), &CancelToken::new());
     assert_eq!(text, "Medio");
     assert_eq!(r.unwrap_err().kind, ErrorKind::Network);
@@ -122,7 +122,7 @@ fn stream_closed_before_finish_is_a_cut() {
 fn connection_cut_mid_stream() {
     let s = chunk(r#"{"content":"Medio"}"#, "null");
     let server = Server::start(vec![Reply::sse(&s).then(End::Cut)]);
-    let p = provider_for(config(ProviderKind::Ollama, &server.base, "m", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &server.base, "m", None));
     let e = run(p.as_ref(), &CancelToken::new()).0.unwrap_err();
     assert_eq!(e.kind, ErrorKind::Network);
     assert!(e.message.contains("Se cortó"), "{}", e.message);
@@ -132,7 +132,7 @@ fn connection_cut_mid_stream() {
 fn error_inside_the_stream() {
     let s = chunk(r#"{"content":"a"}"#, "null") + "data: {\"error\":{\"message\":\"model is overloaded\",\"type\":\"server_error\",\"code\":503}}\n\n";
     let server = Server::start(vec![Reply::sse(&s)]);
-    let p = provider_for(config(ProviderKind::Ollama, &server.base, "m", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &server.base, "m", None));
     assert_eq!(run(p.as_ref(), &CancelToken::new()).0.unwrap_err().kind, ErrorKind::Server);
 }
 
@@ -165,10 +165,10 @@ fn http_errors_are_mapped_and_never_show_the_key() {
 #[test]
 fn ollama_model_not_found() {
     let server = Server::start(vec![Reply::json(404, r#"{"error":{"message":"model \"nope\" not found, try pulling it first","type":"api_error"}}"#)]);
-    let p = provider_for(config(ProviderKind::Ollama, &server.base, "nope", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &server.base, "nope", None));
     let e = run(p.as_ref(), &CancelToken::new()).0.unwrap_err();
     assert_eq!(e.kind, ErrorKind::ModelNotFound);
-    assert!(e.message.contains("nope") && e.message.contains("Ollama"), "{}", e.message);
+    assert!(e.message.contains("nope") && e.message.contains("LM Studio"), "{}", e.message);
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn cancel_while_waiting_for_headers() {
         let _keep = listener.accept();
         std::thread::sleep(Duration::from_secs(10));
     });
-    let p = provider_for(config(ProviderKind::Ollama, &base, "m", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &base, "m", None));
     let cancel = CancelToken::new();
     let c2 = cancel.clone();
     std::thread::spawn(move || {
@@ -216,7 +216,7 @@ fn cancel_while_waiting_for_headers() {
 fn idle_timeout_between_chunks() {
     let s = chunk(r#"{"content":"a"}"#, "null");
     let server = Server::start(vec![Reply::sse(&s).then(End::Stall)]);
-    let mut cfg = config(ProviderKind::Ollama, &server.base, "m", None);
+    let mut cfg = config(ProviderKind::LmStudio, &server.base, "m", None);
     cfg.timeout = Duration::from_millis(300);
     let p = provider_for(cfg);
     let t = Instant::now();
@@ -262,6 +262,6 @@ fn list_models_auth_error_hides_key() {
 
 #[test]
 fn lan_server_egress() {
-    let p = provider_for(config(ProviderKind::Ollama, "http://192.168.1.20:11434/v1", "m", None));
+    let p = provider_for(config(ProviderKind::LmStudio, "http://192.168.1.20:11434/v1", "m", None));
     assert_eq!(p.egress(), Egress::Network { host: "192.168.1.20".into() });
 }

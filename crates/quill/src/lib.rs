@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod agent;
 pub mod ask;
+pub mod budget;
 pub mod chunk;
 pub mod index;
 pub mod memory;
@@ -67,12 +68,17 @@ pub struct Source {
     pub text: String,
     /// The passage is (part of) the page open in the editor.
     pub from_open_page: bool,
+    /// The passage is (part of) a page the user attached to the conversation («Añadir página…», «@»).
+    pub attached: bool,
+    /// When it was written, in Spanish, as given to the model in `fecha="…"` («creada el …; editada el …»,
+    /// «guardado el …»). Empty when unknown.
+    pub dates: String,
 }
 
 impl Source {
     /// A memory as a source: its id goes in `block_id` (memories have no page; see [`Source::memory_id`]).
     pub fn memory(id: i64, title: impl Into<String>, text: impl Into<String>) -> Self {
-        Source { n: 0, kind: SourceKind::Memory, page_id: None, block_id: Some(id.to_string()), event_id: None, title: title.into(), text: text.into(), from_open_page: false }
+        Source { n: 0, kind: SourceKind::Memory, page_id: None, block_id: Some(id.to_string()), event_id: None, title: title.into(), text: text.into(), from_open_page: false, attached: false, dates: String::new() }
     }
 
     /// The memory a [`SourceKind::Memory`] source stands for.

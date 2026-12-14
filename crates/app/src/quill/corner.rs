@@ -1,0 +1,547 @@
+//! Quill's face and «Quill en la esquina» (mockup `crates/ui/mockup/quill/mascota.html`, frames 1 to 3).
+//!
+//! `Look` (owned by the hub) holds the mascots and what moves them: the mode comes from the real state of the
+//! conversation (searching → magnifier, the answer coming in → quill pen, dictating → headphones with the
+//! microphone's level, 10 minutes unused → asleep), and the gestures from what just happened (a change done or a
+//! memory saved → happy, an error → oops, hovered → hello).
+//!
+//! The corner: a round button over the status bar, bottom right, on every screen but Quill's own (and not while
+//! Quill's tab of the panel is open). Hover: what it can do here and a hello. Click: a small chat that grows
+//! from it. It is the panel's conversation (`Surface::Panel`: the page open is the context, the draft and the
+//! answers are the same), so «Pasar al panel» and «Pantalla completa» take it along. Right click: open in the
+//! panel, hide on this page, hide always, Ajustes. The chrome decides whether it is shown (`set_corner_shown`)
+//! and stacks the calendar's cards and the toasts above it, so nothing overlaps.
+
+use std::time::{Duration, Instant};
+
+use folio_ui::motion::{Edge, anim, fade_in, present, replay_id, slide_in, tween_bool};
+use folio_ui::prelude::*;
+use gpui::prelude::*;
+use gpui::{AnimationExt, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, Task, Window, div, px, relative};
+
+use super::dictation::DictState;
+use super::mascot::{Gesture, Mascot, Mode};
+use super::service::{QuillEvent, QuillHub, Surface, TurnState};
+
+/// The button and the mascot in it.
+const BTN: f32 = 52.;
+const BTN_FACE: f32 = 40.;
+/// The chat that grows from the button.
+const CHAT_W: f32 = 340.;
+const CHAT_H: f32 = 400.;
+/// Mascot sizes: the empty chat's, the small chat's greeting and its header.
+pub const FACE: f32 = 92.;
+const HI: f32 = 64.;
+const HEAD: f32 = 26.;
+
+/// Without use for this long, Quill falls asleep.
+fn sleep_after() -> Duration {
+    // Test hook (debug builds only): `FOLIO_QUILL_SLEEP_SECS=<s>`.
+    super::service::debug_env("FOLIO_QUILL_SLEEP_SECS").and_then(|v| v.trim().parse::<u64>().ok()).filter(|s| *s > 0).map(Duration::from_secs).unwrap_or(Duration::from_secs(600))
+}
+
+/// The mascots, what moves them, and the corner's state.
+pub struct Look {
+    /// The empty chat's face, full screen and panel (two: they may both be built in one frame).
+    pub(crate) face_full: Entity<Mascot>,
+    pub(crate) face_panel: Entity<Mascot>,
+    /// Next to «Quill» on its screen: still (the face below is the one that moves).
+    pub(crate) mark: Entity<Mascot>,
+    btn: Entity<Mascot>,
+    head: Entity<Mascot>,
+    hi: Entity<Mascot>,
+    cue_seq: u64,
+    cue: Option<(Gesture, Instant)>,
+    last_use: Instant,
+    sleepy: bool,
+    _sleep: Option<Task<()>>,
+    /// The chrome shows the corner (the button).
+    shown: Presence,
+    /// The small chat is open.
+    open: Presence,
+    /// The pointer is over the button (the tooltip).
+    tip: bool,
+    menu: Presence,
+    /// Quill learnt or finished something with the small chat closed.
+    badge: bool,
+    /// The conversation is being drawn inside the small chat (`render_conversation` asks).
+    pub(crate) in_corner: bool,
+}
+
+use folio_ui::motion::Presence;
+
+impl Look {
+    pub fn new(cx: &mut Context<QuillHub>) -> Self {
+        let mk = |size: f32, cx: &mut Context<QuillHub>| cx.new(|_| Mascot::new(size));
+        let face_full = mk(FACE, cx);
+        let face_panel = mk(FACE, cx);
+        let mark = cx.new(|_| Mascot::still(24.));
+        let btn = mk(BTN_FACE, cx);
+        let head = mk(HEAD, cx);
+        let hi = mk(HI, cx);
+        // falls asleep after a while without use (checked now and then; nothing repaints meanwhile)
+        let every = (sleep_after() / 2).min(Duration::from_secs(15)).max(Duration::from_secs(1));
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(every).await;
+                if this.update(cx, |h, cx| h.look_check_sleep(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            face_full,
+            face_panel,
+            mark,
+            btn,
+            head,
+            hi,
+            cue_seq: 0,
+            cue: None,
+            last_use: Instant::now(),
+            sleepy: false,
+            _sleep: Some(task),
+            shown: Presence::new(false),
+            open: Presence::new(false),
+            tip: false,
+            menu: Presence::new(false),
+            badge: false,
+            in_corner: false,
+        }
+    }
+
+    pub fn corner_mounted(&self) -> bool {
+        self.shown.mounted()
+    }
+}
+
+impl QuillHub {
+    // -- what moves the mascots -------------------------------------------------------------------
+
+    /// Quill is being used (asked, typed, hovered): it wakes up.
+    pub(crate) fn quill_touch(&mut self, cx: &mut Context<Self>) {
+        self.look.last_use = Instant::now();
+        if self.look.sleepy {
+            self.look.sleepy = false;
+            cx.notify();
+        }
+    }
+
+    fn look_check_sleep(&mut self, cx: &mut Context<Self>) {
+        let sleepy = self.look.last_use.elapsed() >= sleep_after() && !self.busy() && !self.dictation.active();
+        if sleepy != self.look.sleepy {
+            self.look.sleepy = sleepy;
+            cx.notify();
+        }
+    }
+
+    /// A gesture for the mascots on screen.
+    pub(crate) fn look_cue(&mut self, g: Gesture, cx: &mut Context<Self>) {
+        self.look.cue_seq += 1;
+        self.look.cue = Some((g, Instant::now()));
+        self.look.last_use = Instant::now();
+        self.look.sleepy = false;
+        cx.notify();
+    }
+
+    /// Something finished (an answer, a change, a memory) while the small chat is closed: the green dot.
+    pub(crate) fn look_finished(&mut self, cx: &mut Context<Self>) {
+        if self.look.shown.is_open() && !self.look.open.is_open() && !self.look.badge {
+            self.look.badge = true;
+            cx.notify();
+        }
+    }
+
+    /// A change Quill was allowed to make is done, or it saved a memory: happy (and the dot if closed).
+    pub(crate) fn look_happy(&mut self, cx: &mut Context<Self>) {
+        self.look_cue(Gesture::Happy, cx);
+        self.look_finished(cx);
+    }
+
+    /// What Quill is doing now.
+    pub(crate) fn mascot_mode(&self) -> Mode {
+        if self.dictation.listening() {
+            return Mode::Listening;
+        }
+        if matches!(self.dictation.state, DictState::Transcribing) {
+            return Mode::Thinking;
+        }
+        if self.busy() {
+            return match self.chat.turns.last().map(|t| (&t.state, t.acts.waiting())) {
+                // waiting for the user's answer on a permission card
+                Some((TurnState::Working(_), true)) => Mode::Idle,
+                Some((TurnState::Streaming, _)) => Mode::Writing,
+                _ => Mode::Thinking,
+            };
+        }
+        if self.look.sleepy { Mode::Sleeping } else { Mode::Idle }
+    }
+
+    /// Give a mascot the mode, the microphone's level and the latest gesture.
+    fn drive(&self, m: &Entity<Mascot>, cx: &mut App) {
+        let mode = self.mascot_mode();
+        // as the composer's bars show it
+        let level = self.dictation.levels.last().map(|v| (v * 2.5).clamp(0., 1.)).unwrap_or(0.);
+        let (seq, cue) = (self.look.cue_seq, self.look.cue);
+        m.update(cx, |m, cx| {
+            m.set_level(level);
+            m.set_mode(mode, cx);
+            m.take_cue(seq, cue, cx);
+        });
+    }
+
+    /// A mascot that says hello when hovered (and wakes up).
+    pub(crate) fn mascot_face(&mut self, m: Entity<Mascot>, id: impl Into<SharedString>, cx: &mut Context<Self>) -> AnyElement {
+        self.drive(&m, cx);
+        let id: SharedString = id.into();
+        let mm = m.clone();
+        div()
+            .id(id)
+            .flex_none()
+            .child(m)
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    this.greet(&mm, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn greet(&mut self, m: &Entity<Mascot>, cx: &mut Context<Self>) {
+        self.quill_touch(cx);
+        let mode = self.mascot_mode();
+        m.update(cx, |m, cx| {
+            if matches!(m.mode(), Mode::Idle | Mode::Sleeping) && mode == Mode::Idle {
+                m.set_mode(Mode::Idle, cx);
+                m.play(Gesture::Hello, cx);
+            }
+        });
+    }
+
+    // -- the corner ---------------------------------------------------------------------------------
+
+    /// The chrome shows the corner or not (another screen, the panel's Quill tab, hidden by the user).
+    pub fn set_corner_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.look.shown.is_open() == shown {
+            return;
+        }
+        let hold = tokens(cx).motion_base;
+        self.look.shown.set(shown, hold, cx);
+        if !shown {
+            // gone with it: the small chat, the tooltip and the menu
+            self.look.open = Presence::new(false);
+            self.look.menu = Presence::new(false);
+            self.look.tip = false;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn corner_is_open(&self) -> bool {
+        self.look.open.is_open()
+    }
+
+    fn open_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.look.tip = false;
+        self.look.menu.set(false, hold, cx);
+        self.look.badge = false;
+        self.panel_history = false;
+        self.look.open.set(true, hold, cx);
+        self.quill_touch(cx);
+        // it greets as it opens (the mockup waits for the chat to grow)
+        let hi = self.look.hi.clone();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            hi.update(cx, |m, cx| {
+                if m.mode() == Mode::Idle {
+                    m.play(Gesture::Hello, cx)
+                }
+            });
+        })
+        .detach();
+        let input = self.input(Surface::Panel).clone();
+        input.update(cx, |a, cx| a.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Close the small chat (the conversation stays: it is the panel's).
+    pub(crate) fn close_corner(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.look.open.set(false, hold, cx);
+        cx.notify();
+    }
+
+    fn close_corner_now(&mut self) {
+        self.look.open = Presence::new(false);
+        self.look.menu = Presence::new(false);
+        self.look.tip = false;
+    }
+
+    fn corner_menu_action(&mut self, what: MenuItem, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.look.menu.set(false, hold, cx);
+        match what {
+            MenuItem::Panel => {
+                self.close_corner_now();
+                self.go_panel(cx);
+            }
+            MenuItem::HidePage => {
+                if let Some(p) = self.open_page.clone() {
+                    self.change_prefs(
+                        |q| {
+                            if !q.corner.hidden_pages.contains(&p.page_id) {
+                                q.corner.hidden_pages.push(p.page_id.clone());
+                            }
+                        },
+                        cx,
+                    );
+                    cx.emit(QuillEvent::Toast { message: "Quill no aparecerá en la esquina de esta página. Puedes volver a mostrarlo en Ajustes › Quill.".into(), error: false });
+                }
+            }
+            MenuItem::HideAlways => {
+                self.change_prefs(|q| q.corner.shown = false, cx);
+                cx.emit(QuillEvent::Toast { message: "Quill ya no aparece en la esquina. Puedes volver a mostrarlo en Ajustes › Quill.".into(), error: false });
+            }
+            // «General», where «Quill en la esquina» is
+            MenuItem::Settings => cx.emit(QuillEvent::OpenSettingsPage(super::SettingsPage::General)),
+        }
+    }
+
+    /// The corner (button, tooltip, menu and the small chat), or nothing while it is not shown.
+    pub(crate) fn render_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.look.shown.mounted() {
+            return None;
+        }
+        let t = tokens(cx).clone();
+        let chat = self.look.open.mounted();
+        let (w, h) = if chat { (CHAT_W, CHAT_H) } else { (BTN, BTN) };
+        let mut root = div().relative().flex_none().w(px(w)).h(px(h));
+        if chat {
+            root = root.child(self.render_corner_chat(&t, window, cx));
+        }
+        root = root.child(self.render_corner_button(&t, cx));
+        if self.look.tip && !chat && !self.look.menu.mounted() {
+            let what = match &self.open_page {
+                Some(p) => format!("Pregúntame sobre «{}»", p.title),
+                None => "Pregúntame lo que quieras".to_string(),
+            };
+            let tip = div()
+                .whitespace_nowrap()
+                .px(px(11.))
+                .py(px(7.))
+                .rounded(t.radius_md)
+                .bg(t.surface_raised)
+                .border_1()
+                .border_color(t.border_strong)
+                .shadow(t.shadow_raised())
+                .text_size(t.text_sm)
+                .text_color(t.text)
+                .child(what)
+                .child(div().text_color(t.text_faint).child(" · clic"))
+                .flex();
+            // (the slide positions its element relatively: the absolute placement goes on a wrapper)
+            root = root.child(div().absolute().right(px(BTN + 12.)).bottom(px(10.)).child(slide_in(tip, "quill-corner-tip", &t, Edge::Right, px(8.), t.motion_slow)));
+        }
+        if let Some(menu) = self.render_corner_menu(&t, cx) {
+            root = root.child(menu);
+        }
+        present(&self.look.shown, root.id("quill-corner"), "quill-corner-in", &t, Edge::Bottom, px(10.), cx)
+    }
+
+    fn render_corner_button(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let face = self.look.btn.clone();
+        self.drive(&face, cx);
+        let open = self.look.open.is_open();
+        let hover_m = face.clone();
+        let mut b = div()
+            .id("quill-corner-btn")
+            .size(px(BTN))
+            .rounded_full()
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow(t.shadow_raised())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(face)
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if this.look.open.is_open() {
+                    return;
+                }
+                this.look.tip = *hovered;
+                if *hovered {
+                    this.greet(&hover_m, cx);
+                }
+                cx.notify();
+            }));
+        if self.look.badge {
+            b = b.child(div().absolute().top(px(-2.)).right(px(-2.)).size(px(12.)).rounded_full().bg(t.accent).border_2().border_color(t.bg_content));
+        }
+        if !open {
+            b = b
+                .cursor_pointer()
+                .hover(|s| s.bg(t.surface_raised_hover))
+                .on_click(cx.listener(|this, _, window, cx| this.open_corner(window, cx)))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.look.tip = false;
+                        let hold = tokens(cx).motion_base;
+                        this.look.menu.toggle(hold, cx);
+                    }),
+                );
+        }
+        // lifts a little when hovered; fades out while the chat is open (it grows from here)
+        let lift = tween_bool(b, "quill-corner-lift", t, self.look.tip && !open, t.motion_base, 0.2, |e, v| e.mb(px(2. * v)));
+        let fade = tween_bool(div().absolute().right_0().bottom_0().child(lift), "quill-corner-fade", t, open, t.motion_base, 0., |e, v| e.opacity(1. - v.clamp(0., 1.)));
+        fade.into_any_element()
+    }
+
+    fn render_corner_menu(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.look.menu.mounted() {
+            return None;
+        }
+        let has_page = self.open_page.is_some();
+        let mut col = div()
+            .id("quill-corner-menu")
+            .w(px(230.))
+            .p(px(5.))
+            .flex()
+            .flex_col()
+            .rounded(t.radius_md)
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow(t.shadow_raised())
+            .text_size(t.text_md)
+            .text_color(t.text)
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                let hold = tokens(cx).motion_base;
+                this.look.menu.set(false, hold, cx);
+            }));
+        let rows: [(MenuItem, IconName, &str, bool); 3] = [
+            (MenuItem::Panel, IconName::PanelRight, "Abrir en el panel", true),
+            (MenuItem::HidePage, IconName::EyeOff, "Ocultar en esta página", has_page),
+            (MenuItem::HideAlways, IconName::EyeOff, "Ocultar siempre", true),
+        ];
+        for (i, (item, icon, label, on)) in rows.into_iter().enumerate() {
+            col = col.child(menu_row(("quill-corner-mi", i), icon, label, on, t).when(on, |d| d.on_click(cx.listener(move |this, _, _, cx| this.corner_menu_action(item, cx)))));
+        }
+        col = col.child(div().my(px(4.)).mx(px(2.)).h(px(1.)).bg(t.border_subtle));
+        col = col.child(menu_row(("quill-corner-mi", 9usize), IconName::Settings, "Ajustes de Quill…", true, t).on_click(cx.listener(|this, _, _, cx| this.corner_menu_action(MenuItem::Settings, cx))));
+        let menu = present(&self.look.menu, col, "quill-corner-menu-p", t, Edge::Right, px(8.), cx)?;
+        Some(div().absolute().right(px(BTN + 12.)).bottom(px(2.)).child(menu).into_any_element())
+    }
+
+    fn render_corner_chat(&mut self, t: &folio_ui::Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let head = self.look.head.clone();
+        let head = self.mascot_face(head, "quill-corner-head", cx);
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .h(px(46.))
+            .pl(t.space_3)
+            .pr(t.space_2)
+            .border_b_1()
+            .border_color(t.border_subtle)
+            .child(head)
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child("Quill"))
+            .child(div().flex_1())
+            .child(IconButton::new("quill-c-panel", IconName::PanelRight).sm().tooltip("Pasar al panel").on_click(cx.listener(|this, _, _, cx| {
+                this.close_corner_now();
+                this.go_panel(cx);
+            })))
+            .child(IconButton::new("quill-c-full", IconName::Maximize2).sm().tooltip("Pantalla completa").on_click(cx.listener(|this, _, _, cx| {
+                this.close_corner_now();
+                this.go_full(cx);
+            })))
+            .child(IconButton::new("quill-c-close", IconName::X).sm().tooltip("Cerrar").on_click(cx.listener(|this, _, _, cx| this.close_corner(cx))));
+        self.look.in_corner = true;
+        let body = self.render_conversation(Surface::Panel, window, cx);
+        self.look.in_corner = false;
+        let inner = div().absolute().right_0().bottom_0().w(px(CHAT_W)).h(px(CHAT_H)).flex().flex_col().child(header).child(div().flex_1().min_h_0().flex().flex_col().child(body));
+        let frame = div()
+            .id("quill-corner-chat")
+            .absolute()
+            .right_0()
+            .bottom_0()
+            .w(px(CHAT_W))
+            .h(px(CHAT_H))
+            .overflow_hidden()
+            .rounded(px(16.))
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border_strong)
+            .shadow(t.shadow_raised())
+            .occlude()
+            .child(inner);
+        // it grows out of the button's corner (GPUI cannot scale a div: the frame's size grows, its content
+        // stays put, anchored at the bottom right) and goes back the same way
+        let opening = self.look.open.is_open();
+        let still = t.reduce_motion;
+        let (dur, ease) = if opening { (Duration::from_millis(320), t.ease_emphasized) } else { (Duration::from_millis(220), t.ease_in) };
+        frame
+            .with_animation(replay_id("quill-corner-chat-a", self.look.open.epoch()), anim(t, dur, ease), move |e, v| {
+                let p = if opening { v } else { 1. - v };
+                let k = if still { 1. } else { p.max(0.) };
+                e.w(px(BTN + (CHAT_W - BTN) * k)).h(px(BTN + (CHAT_H - BTN) * k)).opacity((p * 1.6).clamp(0., 1.))
+            })
+            .into_any_element()
+    }
+
+    /// The small chat before the first question: Quill says hello, the suggestions for this page, and the
+    /// composer below (drawn by `render_conversation`).
+    pub(crate) fn render_corner_greeting(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let hi = self.look.hi.clone();
+        let face = self.mascot_face(hi, "quill-corner-hi", cx);
+        let page = self.context_page(Surface::Panel);
+        let line = match &page {
+            Some(p) => format!("¿Qué hacemos con «{}»?", p.title),
+            None => "¿En qué te ayudo?".to_string(),
+        };
+        // the panel's live suggestions (suggest.rs): the same conversation, the same page
+        let sugg_ctx = match (&self.nb, self.locked) {
+            (Some(nb), false) => Some(super::suggest::SuggestContext { db: nb.db.clone(), page }),
+            _ => None,
+        };
+        let sugg = self.sugg_panel.clone();
+        sugg.update(cx, |l, cx| l.set_context(sugg_ctx, cx));
+        let body = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(t.space_1)
+            .child(face)
+            .child(div().text_center().font_family(t.title_family()).text_size(t.text_xl).line_height(relative(1.3)).text_color(t.text_strong).child(line))
+            .child(div().pt(t.space_3).w_full().child(sugg));
+        fade_in(body, replay_id("quill-corner-hi-in", self.look.open.epoch()), t).into_any_element()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum MenuItem {
+    Panel,
+    HidePage,
+    HideAlways,
+    Settings,
+}
+
+fn menu_row(id: impl Into<gpui::ElementId>, icon: IconName, label: &str, enabled: bool, t: &folio_ui::Tokens) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .px(px(9.))
+        .py(px(6.))
+        .rounded(t.radius_sm)
+        .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
+        .when(!enabled, |d| d.opacity(t.disabled_opacity))
+        .child(Icon::new(icon).size(t.icon_sm).color(t.text_muted))
+        .child(label.to_string())
+}

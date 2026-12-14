@@ -31,6 +31,11 @@ pub struct ProviderSetup {
     pub kind: ProviderKind,
     pub base_url: String,
     pub model: String,
+    /// Whose key (the connection's keyring entry).
+    pub key: super::keys::KeyRef,
+    /// The context level chosen for the connection (Folio's engine: llama-server `-c`; Ollama: `options.num_ctx`).
+    /// `None`: the default (see `context::context_tokens`).
+    pub context: Option<u32>,
 }
 
 impl ProviderSetup {
@@ -40,10 +45,17 @@ impl ProviderSetup {
         Self::resolve(p, super::service::fake_mode())
     }
 
+    /// The active connection and model.
     pub fn resolve(p: &QuillPrefs, fake_ok: bool) -> Option<Self> {
         let kind = p.provider.filter(|k| *k != ProviderKind::Fake || fake_ok)?;
         let model = if kind == ProviderKind::Fake && p.model_for(kind).is_empty() { fake_model() } else { p.model_for(kind) };
-        Some(Self { kind, base_url: p.base_url_for(kind), model })
+        let key = match p.active_connection().filter(|c| c.kind == kind) {
+            Some(c) => super::keys::KeyRef::of(&c),
+            // (Preferences built by hand in tests: the provider's old entry.)
+            None => super::keys::KeyRef { id: String::new(), kind, legacy: true },
+        };
+        let context = if super::context::has_levels(kind) || kind == ProviderKind::Fake { super::context::chosen_level(p, &key.id) } else { None };
+        Some(Self { kind, base_url: p.base_url_for(kind), model, key, context })
     }
 }
 
@@ -89,16 +101,48 @@ pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &Canc
         return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún modelo elegido."));
     }
     if kind == ProviderKind::Embedded {
-        return engine.chat_provider(&setup.model, cancel, step);
+        return engine.chat_provider(&setup.model, super::context::context_tokens(setup) as u32, cancel, step);
     }
     let mut cfg = ProviderConfig { kind, base_url: test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: None, timeout: timeout_for(kind) };
     if kind.needs_key() {
-        match super::keys::load(kind) {
+        match super::keys::load(&setup.key) {
             Some(k) => cfg.api_key = Some(k),
             None => return Err(LlmError::new(ErrorKind::Auth, format!("Falta la clave de {}.", kind.label()))),
         }
     }
-    Ok(folio_llm::provider_for(cfg))
+    let provider = folio_llm::provider_for(cfg);
+    if kind == ProviderKind::Ollama {
+        // every request of this connection (answers, learning, summaries) runs with its level: Ollama reloads the model
+        // when `num_ctx` changes, so they must all agree
+        return Ok(Box::new(WithContext { inner: provider, context: super::context::context_tokens(setup) as u32 }));
+    }
+    Ok(provider)
+}
+
+/// A provider whose requests carry the connection's context (`ChatRequest::context_tokens`, Ollama's `num_ctx`).
+struct WithContext {
+    inner: Box<dyn ChatProvider>,
+    context: u32,
+}
+
+impl ChatProvider for WithContext {
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+    fn egress(&self) -> Egress {
+        self.inner.egress()
+    }
+    fn model(&self) -> &str {
+        self.inner.model()
+    }
+    fn chat(&self, req: &folio_llm::ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(folio_llm::ChatEvent)) -> Result<folio_llm::ChatDone, LlmError> {
+        let mut req = req.clone();
+        req.context_tokens = Some(self.context);
+        self.inner.chat(&req, cancel, on_event)
+    }
+    fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        self.inner.list_models()
+    }
 }
 
 /// Test hook (debug builds only): with `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<port>`, a cloud address
@@ -218,6 +262,7 @@ pub fn retrieve(
     cache: &Mutex<VectorCache>,
     question: &str,
     open: Option<&OpenPage>,
+    attached: &[OpenPage],
     setup: &ProviderSetup,
     cancel: &CancelToken,
 ) -> Result<Vec<Source>, LlmError> {
@@ -236,7 +281,7 @@ pub fn retrieve(
     })?;
     let opts = folio_quill::retrieve::RetrieveOptions::for_context(context_tokens(setup));
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    folio_quill::retrieve::retrieve_with(&store, qv.as_ref(), Some(&mut cache), question, open, &opts, cancel).map_err(|e| match e.downcast::<LlmError>() {
+    folio_quill::retrieve::retrieve_pages(&store, qv.as_ref(), Some(&mut cache), question, open, attached, &opts, cancel).map_err(|e| match e.downcast::<LlmError>() {
         Ok(l) => l,
         Err(e) => {
             eprintln!("[folio] quill: retrieval failed: {e:#}");
@@ -245,14 +290,10 @@ pub fn retrieve(
     })
 }
 
-/// The context the model is used with (tokens): the catalogue's for Folio's engine; a prudent 8k for
-/// local servers (their default context is often small); 32k for cloud models.
+/// The context the model is used with (tokens): see `context::context_tokens` (levels, what LM Studio loaded,
+/// 32K for cloud models).
 pub fn context_tokens(setup: &ProviderSetup) -> usize {
-    match setup.kind {
-        ProviderKind::Embedded => folio_llm::catalog::by_id(&setup.model).map(|m| m.ctx as usize).unwrap_or(8192),
-        ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::Fake => 8192,
-        _ => 32_768,
-    }
+    super::context::context_tokens(setup)
 }
 
 /// What the question's thread needs to build its tool host (host.rs).
@@ -274,13 +315,22 @@ pub fn answer(
     question: &str,
     history: &[Turn],
     sources: &[Source],
+    images: Vec<folio_llm::ImagePart>,
+    profile: Vec<folio_quill::memory::ProfileFact>,
+    context_tokens: usize,
+    summary: Option<String>,
+    tools: bool,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
     on_event: &mut dyn FnMut(folio_quill::agent::AgentEvent),
 ) -> Result<Answer, LlmError> {
     let today = crate::clock::Clock::now().today();
-    let opts = folio_quill::ask::AskOptions::default();
+    let opts = folio_quill::ask::AskOptions { images, profile, summary, context_tokens: Some(context_tokens as u32), ..folio_quill::ask::AskOptions::for_context(context_tokens) };
+    if !tools {
+        // a small context (Bajo, 4K): the tools' descriptions would take most of it; Quill only answers
+        return folio_quill::ask::answer_with(provider, question, history, sources, today, &opts, cancel, on_token);
+    }
     let specs = folio_quill::tools::specs();
     let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
     if r.tools_unavailable {
@@ -324,6 +374,10 @@ pub struct StoredTurn {
     pub sent: Sent,
     /// Tool rows, cards and changes (changes come from `quill_changes` when loading).
     pub acts: super::changes::TurnActs,
+    /// attachments: the question's pictures (stored as attachments of the conversation) and its context pages.
+    pub images: Vec<super::attachments::ChatImage>,
+    pub pages: Vec<OpenPage>,
+    pub open_page: Option<String>,
 }
 
 impl StoredTurn {
@@ -342,6 +396,9 @@ impl StoredTurn {
             truncated: false,
             sent: t.sent.clone(),
             acts: t.acts.clone(),
+            images: t.images.clone(),
+            pages: t.pages.clone(),
+            open_page: t.open_page.clone(),
         }
     }
 
@@ -359,6 +416,9 @@ impl StoredTurn {
             truncated: a.truncated,
             sent,
             acts: Default::default(),
+            images: Vec::new(),
+            pages: Vec::new(),
+            open_page: None,
         }
     }
 
@@ -371,6 +431,10 @@ impl StoredTurn {
             sent: self.sent,
             stored: true,
             acts: self.acts,
+            memory: Vec::new(),
+            images: self.images,
+            pages: self.pages,
+            open_page: self.open_page,
         }
     }
 }
@@ -386,15 +450,105 @@ fn job<T: Send + 'static>(writer: &WriterHandle, f: impl FnOnce(&mut Store) -> R
     writer.run_job_now("quill", f).recv_timeout(WAIT).map_err(|_| anyhow!("la libreta no respondió a tiempo"))?.map_err(|e| anyhow!(e))
 }
 
-pub fn create_conversation(writer: &WriterHandle, title: &str, context_page: Option<&str>) -> Result<String> {
+pub fn create_conversation(writer: &WriterHandle, title: &str, context_page: Option<&str>, pages: &[OpenPage]) -> Result<String> {
     let (title, ctx) = (title.to_string(), context_page.map(str::to_string));
-    job(writer, move |s| Ok(s.quill_create_conversation(&title, CONV_KIND, ctx.as_deref(), &Map::new())?.id))
+    let mut extra = Map::new();
+    if !pages.is_empty() {
+        extra.insert("pages".into(), pages_json(pages));
+    }
+    job(writer, move |s| Ok(s.quill_create_conversation(&title, CONV_KIND, ctx.as_deref(), &extra)?.id))
+}
+
+fn pages_json(pages: &[OpenPage]) -> Value {
+    Value::Array(pages.iter().map(|p| json!({ "id": p.page_id, "title": p.title })).collect())
+}
+
+fn pages_from_json(v: Option<&Value>) -> Vec<OpenPage> {
+    v.and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| Some(OpenPage { page_id: p.get("id")?.as_str()?.to_string(), title: p.get("title").and_then(Value::as_str).unwrap_or_default().to_string() }))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// attachments: the pages attached to a stored conversation.
+pub fn conversation_pages(db: &Path, id: &str) -> Result<Vec<OpenPage>> {
+    let store = open_reader(db)?;
+    let Some(c) = store.quill_conversation(id)? else { return Ok(Vec::new()) };
+    // titles as they are now (a page renamed since keeps its card right)
+    Ok(pages_from_json(c.extra.get("pages"))
+        .into_iter()
+        .map(|mut p| {
+            if let Ok(Some(src)) = store.quill_page_source(&p.page_id) {
+                p.title = super::host::title_or(&src.title);
+            }
+            p
+        })
+        .collect())
+}
+
+/// The conversation's summary (`extra.summary`: text, how many turns it covers, when, where it was made), if any.
+pub fn conversation_summary(db: &Path, id: &str) -> Result<Option<super::context::ChatSummary>> {
+    let store = open_reader(db)?;
+    let Some(c) = store.quill_conversation(id)? else { return Ok(None) };
+    Ok(summary_from_json(c.extra.get("summary")))
+}
+
+pub fn summary_from_json(v: Option<&Value>) -> Option<super::context::ChatSummary> {
+    let v = v?;
+    let text = v.get("text")?.as_str()?.trim().to_string();
+    let covers = v.get("turns")?.as_u64()? as usize;
+    (!text.is_empty() && covers > 0).then(|| super::context::ChatSummary {
+        text,
+        covers,
+        at: v.get("at").and_then(Value::as_i64).unwrap_or(0),
+        egress: v.get("egress").and_then(folio_quill::ask::egress_from_json).unwrap_or(Egress::Local),
+        saved: true,
+    })
+}
+
+pub fn summary_to_json(s: &super::context::ChatSummary) -> Value {
+    json!({ "text": s.text, "turns": s.covers, "at": s.at, "egress": folio_quill::ask::egress_to_json(&s.egress) })
+}
+
+/// Keep the conversation's summary with it (in the notebook, encrypted like it). Replaces the previous one.
+pub fn save_summary(writer: &WriterHandle, id: &str, summary: &super::context::ChatSummary) -> Result<()> {
+    let (id, v) = (id.to_string(), summary_to_json(summary));
+    job(writer, move |s| {
+        let Some(c) = s.quill_conversation(&id)? else { return Ok(()) };
+        let mut extra = c.extra.clone();
+        extra.insert("summary".into(), v);
+        s.quill_update_conversation(&id, c.context_page_id.as_deref(), &extra)?;
+        Ok(())
+    })
+}
+
+/// attachments: keep the conversation's pages (its context page and other data stay).
+pub fn set_conversation_pages(writer: &WriterHandle, id: &str, pages: &[OpenPage]) -> Result<()> {
+    let (id, v) = (id.to_string(), pages_json(pages));
+    job(writer, move |s| {
+        let Some(c) = s.quill_conversation(&id)? else { return Ok(()) };
+        let mut extra = c.extra.clone();
+        extra.insert("pages".into(), v);
+        s.quill_update_conversation(&id, c.context_page_id.as_deref(), &extra)?;
+        Ok(())
+    })
 }
 
 /// Store a question and its answer; returns the answer's message id (the turn's changes are linked to it).
 pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<i64> {
     let conv = conv.to_string();
-    let user = QuillNewMessage {
+    let mut user_extra = Map::new();
+    if !t.pages.is_empty() {
+        user_extra.insert("pages".into(), pages_json(&t.pages));
+    }
+    if let Some(o) = &t.open_page {
+        user_extra.insert("openPage".into(), Value::String(o.clone()));
+    }
+    let images: Vec<(Option<String>, String, Arc<Vec<u8>>, String)> = t.images.iter().map(|i| (i.hash.clone(), i.mime.clone(), i.data.clone(), i.name())).collect();
+    let mut user = QuillNewMessage {
         role: "user".into(),
         text: t.question.clone(),
         citations: Value::Array(Vec::new()),
@@ -402,13 +556,20 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
         provider: None,
         model: None,
         status: folio_store::QUILL_MSG_DONE.into(),
-        extra: Map::new(),
+        extra: user_extra,
     };
     let mut extra = Map::new();
     extra.insert("unknown".into(), Value::Bool(t.unknown));
     extra.insert("truncated".into(), Value::Bool(t.truncated));
     extra.insert("sentPassages".into(), json!(t.sent.passages));
     extra.insert("sentOpenPage".into(), Value::Bool(t.sent.from_open_page));
+    extra.insert("sentSourcesTokens".into(), json!(t.sent.sources_tokens));
+    if t.sent.with_summary {
+        extra.insert("sentSummary".into(), Value::Bool(true));
+    }
+    if t.sent.compacted > 0 {
+        extra.insert("compacted".into(), json!(t.sent.compacted));
+    }
     if let Some(r) = t.region {
         extra.insert("region".into(), Value::String(r.id().into()));
     }
@@ -430,6 +591,18 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
         extra,
     };
     job(writer, move |s| {
+        // the pictures first: stored as attachments of the conversation, the message keeps their hashes
+        if !images.is_empty() {
+            let mut list = Vec::new();
+            for (hash, mime, data, name) in &images {
+                let hash = match hash {
+                    Some(h) => h.clone(),
+                    None => s.quill_add_chat_image(&conv, data, mime)?.hash,
+                };
+                list.push(json!({ "hash": hash, "mime": mime, "name": name }));
+            }
+            user.extra.insert("images".into(), Value::Array(list));
+        }
         s.quill_append_message(&conv, &user)?;
         let m = s.quill_append_message(&conv, &assistant)?;
         if !change_ids.is_empty() {
@@ -444,9 +617,23 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
     let msgs = store.quill_messages(id)?;
     let mut out = Vec::new();
     let mut question: Option<String> = None;
+    let mut asked: (Vec<super::attachments::ChatImage>, Vec<OpenPage>, Option<String>) = Default::default();
+    let mut key = 1_000_000u64;
     for m in msgs {
         match m.role.as_str() {
-            "user" => question = Some(m.text),
+            "user" => {
+                let mut imgs = Vec::new();
+                for i in m.extra.get("images").and_then(Value::as_array).into_iter().flatten() {
+                    let (Some(hash), mime) = (i.get("hash").and_then(Value::as_str), i.get("mime").and_then(Value::as_str).unwrap_or("image/jpeg")) else { continue };
+                    key += 1;
+                    match store.read_attachment(hash).ok().and_then(|b| super::attachments::ChatImage::stored(key, b, mime, hash.to_string(), i.get("name").and_then(Value::as_str).unwrap_or_default())) {
+                        Some(img) => imgs.push(img),
+                        None => eprintln!("[folio] quill: a picture of the conversation could not be read"),
+                    }
+                }
+                asked = (imgs, pages_from_json(m.extra.get("pages")), m.extra.get("openPage").and_then(Value::as_str).map(str::to_string));
+                question = Some(m.text)
+            }
             "assistant" => {
                 let Some(q) = question.take() else { continue };
                 if m.status != folio_store::QUILL_MSG_DONE {
@@ -473,8 +660,14 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                     sent: Sent {
                         passages: m.extra.get("sentPassages").and_then(Value::as_u64).unwrap_or(0) as usize,
                         from_open_page: b("sentOpenPage"),
+                        sources_tokens: m.extra.get("sentSourcesTokens").and_then(Value::as_u64).unwrap_or(0) as usize,
+                        with_summary: b("sentSummary"),
+                        compacted: m.extra.get("compacted").and_then(Value::as_u64).unwrap_or(0) as usize,
                     },
                     acts,
+                    images: std::mem::take(&mut asked.0),
+                    pages: std::mem::take(&mut asked.1),
+                    open_page: asked.2.take(),
                 });
             }
             _ => {}
@@ -612,7 +805,7 @@ mod tests {
     use folio_quill::SourceKind;
 
     fn src(n: u32, text: &str) -> Source {
-        Source { n, kind: SourceKind::Page, page_id: Some("p".into()), block_id: Some(format!("b{n}")), event_id: None, title: "Lanzamiento".into(), text: text.into(), from_open_page: false }
+        Source { n, kind: SourceKind::Page, page_id: Some("p".into()), block_id: Some(format!("b{n}")), event_id: None, title: "Lanzamiento".into(), text: text.into(), from_open_page: false, attached: false, dates: String::new() }
     }
 
     /// The fake provider is a debug-only test hook: a release build builds none, whatever is set.
@@ -650,7 +843,7 @@ mod tests {
         assert!(ProviderSetup::from_prefs(&p).is_none());
         assert!(!p.configured());
         let engine = EngineHandle::default();
-        let setup = ProviderSetup { kind: ProviderKind::Fake, base_url: String::new(), model: "fake".into() };
+        let setup = ProviderSetup { kind: ProviderKind::Fake, base_url: String::new(), model: "fake".into(), key: super::super::keys::KeyRef { id: String::new(), kind: ProviderKind::Fake, legacy: false }, context: None };
         assert!(make_provider(&setup, &engine, &CancelToken::new(), &mut |_| {}).is_err());
     }
 

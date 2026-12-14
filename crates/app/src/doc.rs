@@ -142,6 +142,10 @@ impl Doc {
         };
         let mut nb = old.clone();
         nb.source = new_text.to_string();
+        // Edited by hand: no longer «written by Quill» (the old app cleared `aiGenerated` the same way).
+        for k in [crate::page_quill::MARK, crate::page_quill::MARK_MODEL, crate::page_quill::MARK_AT] {
+            nb.extra.remove(k);
+        }
         self.splice(
             ix,
             1,
@@ -969,6 +973,21 @@ mod tests {
         assert_eq!(d.blocks.len(), 1);
         assert!(d.blocks[0].source.is_empty());
         assert!(d.delete_subtree(5, 5).is_none());
+    }
+
+    #[test]
+    fn editing_by_hand_drops_the_quill_mark() {
+        let mut d = doc(&[("paragraph", "Escrito por Quill")]);
+        for (k, v) in [("aiGenerated", serde_json::json!(true)), ("aiModel", serde_json::json!("m")), ("aiGeneratedAt", serde_json::json!(1))] {
+            d.blocks[0].extra.insert(k.into(), v);
+        }
+        d.blocks[0].extra.insert("color".into(), serde_json::json!("red"));
+        d.edit_text(0, "Escrito por Quill.", 17..17, 18..18, true, 0);
+        let x = &d.blocks[0].extra;
+        assert!(!x.contains_key("aiGenerated") && !x.contains_key("aiModel") && !x.contains_key("aiGeneratedAt"));
+        assert_eq!(x.get("color"), Some(&serde_json::json!("red")), "other fields stay");
+        d.undo();
+        assert_eq!(d.blocks[0].extra.get("aiGenerated"), Some(&serde_json::json!(true)), "undo brings the mark back");
     }
 
     #[test]

@@ -29,6 +29,7 @@ foreach ($s in $Seq.Split('|')) {
   elseif ($s -like 'key:*') { [W]::PostMessage($h,0x100,[IntPtr][int]$s.Substring(4),[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 120 }
   elseif ($s -like 'hold:*') { $xy=$s.Substring(5).Split(','); $l=[IntPtr]((([int]$xy[1]-29) -shl 16) -bor ([int]$xy[0]-8)); [W]::PostMessage($h,0x200,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 200; [W]::PostMessage($h,0x201,[IntPtr]1,$l)|Out-Null; Start-Sleep -Milliseconds 500; [W]::PostMessage($h,0x202,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 80 }
   elseif ($s -like 'rhold:*') { $xy=$s.Substring(6).Split(','); $l=[IntPtr]((([int]$xy[1]-29) -shl 16) -bor ([int]$xy[0]-8)); [W]::PostMessage($h,0x200,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 200; [W]::PostMessage($h,0x204,[IntPtr]2,$l)|Out-Null; Start-Sleep -Milliseconds 400; [W]::PostMessage($h,0x205,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 100 }
+  elseif ($s -like 'move:*') { $xy=$s.Substring(5).Split(','); $l=[IntPtr]((([int]$xy[1]-29) -shl 16) -bor ([int]$xy[0]-8)); [W]::PostMessage($h,0x200,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 120 }
   elseif ($s -eq 'esc') { [W]::PostMessage($h,0x100,[IntPtr]27,[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 80 }
   elseif ($s -like 'text:*') { foreach ($c in $s.Substring(5).ToCharArray()) { [W]::PostMessage($h,0x102,[IntPtr][int]$c,[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 25 } }
   elseif ($s -eq 'min') { [W]::PostMessage($h,0x112,[IntPtr]0xF020,[IntPtr]0)|Out-Null; Start-Sleep -Milliseconds 800 }

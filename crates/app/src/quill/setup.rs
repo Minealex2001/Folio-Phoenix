@@ -4,6 +4,10 @@
 //! a local server the user already runs (Ollama / LM Studio: detect, pick a model, test); or the user's own
 //! key for OpenAI, Claude or Gemini (key field, pick a model, test). The old app had a provider list in
 //! Ajustes with the key in plain text; here the key goes to the system keyring (`keys.rs`).
+//!
+//! The flow adds a connection, or changes one (`Setup::editing`: «Cambiar…» in Ajustes, «Cambiar la clave» in
+//! the chat): its key (one keyring entry per connection), region, address, name and, with a key, the models the
+//! chip offers for it (several can be ticked).
 
 use std::time::Duration;
 
@@ -19,7 +23,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Task, div, px, relativ
 
 use super::backend::{self, ProviderSetup};
 use super::engine_impl::{self, DlView, Verdict};
-use super::keys::{self, KeyPlace};
+use super::keys::{self, KeyPlace, KeyRef};
 use super::service::{AfterConsent, QuillEvent, QuillHub, needs_consent};
 use super::view::run_blocking;
 
@@ -41,6 +45,14 @@ pub enum Stage {
 
 #[derive(Default)]
 pub struct Setup {
+    /// The connection being changed (`None`: adding one).
+    pub editing: Option<super::prefs::Connection>,
+    /// The id the key is saved under: the edited connection's, or a fresh one for the connection being added.
+    pub conn_id: String,
+    /// A key was saved under `conn_id` for a connection not added yet (removed if the flow is left).
+    orphan_key: Option<KeyRef>,
+    /// With a key: the models ticked for the chip (`model` is the one «Probar» tries and «Usar» picks).
+    pub enabled: Vec<String>,
     pub stage: Stage,
     pub path: Option<Path>,
     /// Bumped on every stage change (replays the entrance) and to drop stale answers.
@@ -86,23 +98,56 @@ pub struct Setup {
     poll: Option<Task<()>>,
 }
 
+/// The way of the set-up flow a provider belongs to.
+pub fn path_of(kind: ProviderKind) -> Path {
+    match kind {
+        ProviderKind::Embedded => Path::Engine,
+        ProviderKind::Ollama | ProviderKind::LmStudio => Path::Server,
+        ProviderKind::Fake => Path::Fake,
+        _ => Path::Key,
+    }
+}
+
 impl Setup {
-    pub fn start(path: Option<Path>, prefs: &super::prefs::QuillPrefs) -> Self {
-        let mut s = Self { path: path.or(match prefs.provider {
-            Some(ProviderKind::Embedded) => Some(Path::Engine),
-            Some(ProviderKind::Ollama | ProviderKind::LmStudio) => Some(Path::Server),
-            Some(ProviderKind::Fake) => Some(Path::Fake),
-            Some(k) if k.needs_key() => Some(Path::Key),
-            _ => None,
-        }), ..Default::default() };
-        if path.is_some() {
-            s.stage = Stage::Detail;
-        }
-        if let Some(k) = prefs.provider.filter(|k| k.needs_key()) {
-            s.key_kind = Some(k);
-            s.model = prefs.model_for(k);
+    /// Adding (`editing` `None`: from the first step, or straight at `path`), or changing `editing`.
+    pub fn start(path: Option<Path>, prefs: &super::prefs::QuillPrefs, editing: Option<&super::prefs::Connection>) -> Self {
+        let mut s = Self { path, ..Default::default() };
+        match editing {
+            Some(c) => {
+                s.path = Some(path_of(c.kind));
+                s.stage = Stage::Detail;
+                s.conn_id = c.id.clone();
+                s.editing = Some(c.clone());
+                s.enabled = c.models.clone();
+                s.model = match &prefs.active {
+                    Some(a) if a.connection == c.id => a.model.clone(),
+                    _ => c.models.first().cloned().unwrap_or_default(),
+                };
+                if c.kind.needs_key() {
+                    s.key_kind = Some(c.kind);
+                }
+                if c.is_local_server() {
+                    s.server = Some(c.kind);
+                }
+            }
+            None => {
+                s.conn_id = super::prefs::new_id();
+                if path.is_some() {
+                    s.stage = Stage::Detail;
+                }
+            }
         }
         s
+    }
+
+    /// The key reference of the connection being added or changed.
+    pub fn key_ref(&self, kind: ProviderKind) -> KeyRef {
+        KeyRef { id: self.conn_id.clone(), kind, legacy: self.editing.as_ref().is_some_and(|c| c.legacy_key && c.kind == kind) }
+    }
+
+    /// The key saved for a connection that was never added (the flow is being left).
+    pub fn take_orphan_key(&mut self) -> Option<KeyRef> {
+        self.orphan_key.take()
     }
 
     /// The provider's official address for the chosen region.
@@ -255,12 +300,20 @@ impl QuillHub {
         self.setup.scanning = true;
         self.setup.servers.clear();
         let epoch = self.setup.epoch;
-        let custom = self.prefs.base_url.clone();
+        // The edited connection's address, else the one of a saved connection of that server, else the default.
+        let only = self.setup.editing.as_ref().map(|c| c.kind);
+        let urls: Vec<(ProviderKind, String)> = [ProviderKind::Ollama, ProviderKind::LmStudio]
+            .into_iter()
+            .filter(|k| only.is_none_or(|o| o == *k))
+            .map(|k| {
+                let c = self.setup.editing.clone().filter(|c| c.kind == k).or_else(|| self.prefs.connections.iter().find(|c| c.kind == k).cloned());
+                (k, c.map(|c| c.base_url()).unwrap_or_else(|| k.default_base_url().to_string()))
+            })
+            .collect();
         self.setup.work = Some(cx.spawn(async move |this, cx| {
             let found = run_blocking(move || {
                 let mut out = Vec::new();
-                for kind in [ProviderKind::Ollama, ProviderKind::LmStudio] {
-                    let url = if !custom.trim().is_empty() && kind == ProviderKind::Ollama { custom.trim().to_string() } else { kind.default_base_url().to_string() };
+                for (kind, url) in urls {
                     let res = backend::list_models(kind, &url, None).map_err(|e| e.message);
                     out.push((kind, url, res));
                 }
@@ -272,7 +325,7 @@ impl QuillHub {
                     return;
                 }
                 this.setup.scanning = false;
-                let current = this.prefs.provider.filter(|k| matches!(k, ProviderKind::Ollama | ProviderKind::LmStudio));
+                let current = this.setup.server.or(this.prefs.provider).filter(|k| matches!(k, ProviderKind::Ollama | ProviderKind::LmStudio));
                 let first_ok = found.iter().find(|(_, _, r)| r.as_ref().is_ok_and(|m| !m.is_empty())).map(|f| f.0);
                 this.setup.server = current.filter(|c| found.iter().any(|f| f.0 == *c && f.2.is_ok())).or(first_ok);
                 this.setup.servers = found;
@@ -287,7 +340,7 @@ impl QuillHub {
     fn setup_pick_server_model(&mut self, _cx: &mut Context<Self>) {
         let Some(kind) = self.setup.server else { return };
         let models: Vec<String> = self.setup.servers.iter().find(|s| s.0 == kind).and_then(|s| s.2.clone().ok()).unwrap_or_default();
-        let current = self.prefs.model_for(kind);
+        let current = if models.contains(&self.setup.model) { self.setup.model.clone() } else { self.prefs.model_for(kind) };
         self.setup.model = if models.contains(&current) { current } else { models.first().cloned().unwrap_or_default() };
         self.setup.models = models;
     }
@@ -302,31 +355,41 @@ impl QuillHub {
     // -- own key --
 
     pub(crate) fn setup_key_kind(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
+        // A key saved for another provider while adding is not this one's: it goes.
+        if let Some(r) = self.setup.orphan_key.take_if(|r| r.kind != kind) {
+            std::thread::spawn(move || keys::delete(&r));
+        }
+        let from = self.setup.editing.clone().filter(|c| c.kind == kind);
         self.setup.key_kind = Some(kind);
         self.setup.key_error = None;
         self.setup.models.clear();
         self.setup.models_error = None;
         self.setup.test = None;
-        self.setup.model = self.prefs.model_for(kind);
+        if from.is_none() {
+            self.setup.model.clear();
+            self.setup.enabled.clear();
+        }
         self.setup.recommended.clear();
-        self.setup.region = self.prefs.region_for(kind);
+        self.setup.region = from.as_ref().and_then(|c| c.region_for()).or_else(|| kind.default_region());
         self.setup.url_error = None;
         self.setup.eu_refused = false;
-        let custom = self.prefs.custom_url(kind);
+        let custom = from.as_ref().and_then(|c| c.custom_url());
         self.setup.advanced = custom.is_some();
         self.setup.custom_url = custom.unwrap_or_else(|| self.setup.official_url(kind));
         let url = self.setup.custom_url.clone();
         self.url_field.update(cx, |f, cx| f.set_value(&url, cx));
         self.key_field.update(cx, |f, cx| f.clear(cx));
         let epoch = self.setup.epoch;
-        self.setup.key_place = keys::known(kind);
+        let r = self.setup.key_ref(kind);
+        self.setup.key_place = keys::known(&r.id);
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let has = run_blocking(move || keys::load(kind).is_some()).await;
+            let id = r.id.clone();
+            let has = run_blocking(move || keys::load(&r).is_some()).await;
             this.update(cx, |this, cx| {
                 if this.setup.epoch != epoch || this.setup.key_kind != Some(kind) {
                     return;
                 }
-                this.setup.key_place = if has { keys::known(kind) } else { None };
+                this.setup.key_place = if has { keys::known(&id) } else { None };
                 if has {
                     this.setup_list_key_models(cx);
                 }
@@ -349,13 +412,18 @@ impl QuillHub {
         self.setup.key_busy = true;
         self.setup.key_error = None;
         cx.notify();
+        let r = self.setup.key_ref(kind);
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let res = run_blocking(move || keys::save(kind, &key)).await;
+            let saved = r.clone();
+            let res = run_blocking(move || keys::save(&r, &key)).await;
             this.update(cx, |this, cx| {
                 this.setup.key_busy = false;
                 match res {
                     Ok(place) => {
                         this.setup.key_place = Some(place);
+                        if this.setup.editing.is_none() {
+                            this.setup.orphan_key = Some(saved);
+                        }
                         this.key_field.update(cx, |f, cx| f.clear(cx));
                         this.setup_list_key_models(cx);
                     }
@@ -372,7 +440,9 @@ impl QuillHub {
         self.setup.key_place = None;
         self.setup.models.clear();
         self.setup.test = None;
-        std::thread::spawn(move || keys::delete(kind));
+        let r = self.setup.key_ref(kind);
+        self.setup.orphan_key = None;
+        std::thread::spawn(move || keys::delete(&r));
         cx.notify();
     }
 
@@ -397,9 +467,10 @@ impl QuillHub {
         self.setup.list_epoch += 1;
         let (epoch, list_epoch) = (self.setup.epoch, self.setup.list_epoch);
         let url_used = url.clone();
+        let r = self.setup.key_ref(kind);
         self.setup.work = Some(cx.spawn(async move |this, cx| {
             let res = run_blocking(move || {
-                let key = keys::load(kind);
+                let key = keys::load(&r);
                 backend::list_models(kind, &url, key.as_deref().map(|s| s.as_str()))
             })
             .await;
@@ -418,7 +489,13 @@ impl QuillHub {
                 };
                 this.setup.models = picker.all().cloned().collect();
                 this.setup.recommended = picker.recommended;
-                this.setup.model = picker.selected;
+                // Adding: the recommended model starts ticked. Changing: the ticked ones stay.
+                if this.setup.enabled.is_empty() && !picker.selected.is_empty() {
+                    this.setup.enabled.push(picker.selected.clone());
+                }
+                if this.setup.model.is_empty() || !this.setup.enabled.contains(&this.setup.model) {
+                    this.setup.model = this.setup.enabled.first().cloned().unwrap_or(picker.selected);
+                }
                 cx.notify();
             })
             .ok();
@@ -427,9 +504,35 @@ impl QuillHub {
 
     // -- test and finish --
 
+    /// A model row: the model «Probar» tries and «Usar» picks (with a key it is also ticked for the chip).
     pub(crate) fn setup_pick_model(&mut self, m: String, cx: &mut Context<Self>) {
+        if self.setup.path == Some(Path::Key) && !self.setup.enabled.contains(&m) {
+            self.setup.enabled.push(m.clone());
+        }
         self.setup.model = m;
         self.setup.test = None;
+        cx.notify();
+    }
+
+    /// A model's tick (with a key): offered in the chip or not. At least one stays ticked; unticking the chosen
+    /// one moves the choice to another ticked one.
+    pub(crate) fn setup_toggle_model(&mut self, m: String, cx: &mut Context<Self>) {
+        match self.setup.enabled.iter().position(|x| *x == m) {
+            Some(i) if self.setup.enabled.len() > 1 => {
+                self.setup.enabled.remove(i);
+                if self.setup.model == m {
+                    self.setup.model = self.setup.enabled.first().cloned().unwrap_or_default();
+                    self.setup.test = None;
+                }
+            }
+            Some(_) => {}
+            None => {
+                self.setup.enabled.push(m.clone());
+                if self.setup.model.is_empty() {
+                    self.setup.model = m;
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -445,7 +548,7 @@ impl QuillHub {
             k if k.needs_key() => self.setup.key_url(k).ok()?,
             _ => kind.default_base_url().into(),
         };
-        Some(ProviderSetup { kind, base_url, model: self.setup.model.clone() })
+        Some(ProviderSetup { kind, base_url, model: self.setup.model.clone(), key: self.setup.key_ref(kind), context: None })
     }
 
     /// «Probar»: a tiny request (nothing of the notebook). A cloud provider asks for consent first.
@@ -508,40 +611,88 @@ impl QuillHub {
         cx.notify();
     }
 
-    /// «Usar …»: Quill is on, with this provider and model.
-    pub(crate) fn setup_finish(&mut self, cx: &mut Context<Self>) {
-        let Some(target) = self.setup_target() else { return };
+    /// The «Nombre» field shows the edited connection's own name (empty: the default one is used).
+    pub(crate) fn setup_name_reset(&mut self, cx: &mut Context<Self>) {
+        let name = self.setup.editing.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+        self.conns.name_field.update(cx, |f, cx| f.set_value(&name, cx));
+    }
+
+    /// The connection the flow would save: the edited one changed, or a new one (a local server already saved at
+    /// the same address is the same connection; Folio's engine is always the built-in one).
+    pub(crate) fn setup_connection(&self, cx: &gpui::App) -> Option<(super::prefs::Connection, String)> {
+        use super::prefs::{Connection, ENGINE_ID, FAKE_ID};
+        let target = self.setup_target()?;
         let (kind, model, url) = (target.kind, target.model.clone(), target.base_url.clone());
-        let region = self.setup.region.filter(|r| kind.regions().contains(r));
+        let name = self.conns.name_field.read(cx).value().trim().to_string();
+        let mut c = match (&self.setup.editing, kind) {
+            (_, ProviderKind::Embedded) => return Some((Connection::engine(), model)),
+            (Some(e), _) if e.kind == kind => e.clone(),
+            (_, ProviderKind::Fake) => self.prefs.connection(FAKE_ID).unwrap_or(Connection { id: FAKE_ID.into(), ..Connection::new(kind) }),
+            (_, k) if matches!(k, ProviderKind::Ollama | ProviderKind::LmStudio) => {
+                self.prefs.connections.iter().find(|c| c.kind == k && c.base_url() == url).cloned().unwrap_or_else(|| Connection { id: self.setup.conn_id.clone(), ..Connection::new(k) })
+            }
+            (_, k) => Connection { id: self.setup.conn_id.clone(), ..Connection::new(k) },
+        };
+        debug_assert!(c.id != ENGINE_ID);
+        c.name = name;
+        if matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) {
+            c.url = if url == kind.default_base_url() { String::new() } else { url };
+            if !c.models.contains(&model) {
+                c.models.insert(0, model.clone());
+            }
+        } else if kind.needs_key() {
+            // An official address (of any region) is saved as its region, never as an address of the user's own.
+            if super::prefs::is_official(kind, &url) {
+                c.url.clear();
+                c.region = Region::of_url(&url).filter(|r| kind.regions().contains(r)).or(self.setup.region.filter(|r| kind.regions().contains(r)));
+            } else {
+                c.url = url;
+                // The region chosen stays, for when the address is reset.
+                c.region = self.setup.region.filter(|r| kind.regions().contains(r));
+            }
+            c.models = self.setup.enabled.clone();
+            if !c.models.contains(&model) {
+                c.models.insert(0, model.clone());
+            }
+        } else if !c.models.contains(&model) {
+            c.models.push(model.clone());
+        }
+        Some((c, model))
+    }
+
+    /// «Usar …» (adding: the new connection becomes the one in use) or «Guardar» (changing: the one in use stays,
+    /// unless it was this connection, which then uses the model chosen here).
+    pub(crate) fn setup_finish(&mut self, cx: &mut Context<Self>) {
+        let Some((conn, model)) = self.setup_connection(cx) else { return };
+        let adding = self.setup.editing.is_none();
+        let was_active = self.prefs.active.as_ref().is_some_and(|a| self.setup.editing.as_ref().is_some_and(|e| e.id == a.connection));
+        let kind = conn.kind;
+        let id = conn.id.clone();
+        let name = conn.display_name();
+        let is_engine = id == super::prefs::ENGINE_ID;
         self.change_prefs(
             |p| {
                 p.enabled = true;
-                p.provider = Some(kind);
-                p.models.insert(kind.id().to_string(), model.clone());
-                if matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) {
-                    p.base_url = if url == kind.default_base_url() { String::new() } else { url.clone() };
+                if !is_engine {
+                    p.upsert_connection(conn);
                 }
-                if kind.needs_key() {
-                    // An official address (of any region) is saved as its region, never as a custom address.
-                    if super::prefs::is_official(kind, &url) {
-                        p.custom_urls.remove(kind.id());
-                        if let Some(r) = Region::of_url(&url).filter(|r| kind.regions().contains(r)) {
-                            p.regions.insert(kind.id().to_string(), r.id().to_string());
-                        }
-                    } else {
-                        p.custom_urls.insert(kind.id().to_string(), url.clone());
-                        // The region chosen stays, for when the address is reset.
-                        if let Some(r) = region {
-                            p.regions.insert(kind.id().to_string(), r.id().to_string());
-                        }
-                    }
+                if adding || was_active || is_engine || p.active.is_none() {
+                    p.set_active(&id, &model);
                 }
             },
             cx,
         );
-        crate::diag::info("quill: configurado", &[("proveedor", kind.id().into())]);
+        // The key now belongs to a saved connection.
+        self.setup.orphan_key = None;
+        self.conns.active_epoch += 1;
+        crate::diag::info(if adding { "quill: conexión añadida" } else { "quill: conexión cambiada" }, &[("proveedor", kind.id().into())]);
         self.close_setup(cx);
-        cx.emit(QuillEvent::Toast { message: format!("Quill usa {} con {}.", super::service::model_display(kind, &model), kind.label()), error: false });
+        let message = if adding || was_active || is_engine {
+            format!("Quill usa {} con {name}.", super::service::model_display(kind, &model))
+        } else {
+            format!("«{name}» guardada.")
+        };
+        cx.emit(QuillEvent::Toast { message, error: false });
     }
 
     // -- render --
@@ -552,8 +703,13 @@ impl QuillHub {
         }
         let t = tokens(cx).clone();
         let leaving = !self.setup_presence.is_open();
+        let editing = self.setup.editing.clone();
         let (title, subtitle): (SharedString, SharedString) = match (self.setup.stage, self.setup.path) {
-            (Stage::Choose, _) | (_, None) => ("Con qué piensa Quill".into(), "Elige dónde se ejecuta el modelo. Lo puedes cambiar cuando quieras en Ajustes › Quill.".into()),
+            _ if editing.as_ref().is_some_and(|e| e.id != super::prefs::ENGINE_ID) => {
+                let e = editing.clone().unwrap_or_else(super::prefs::Connection::engine);
+                (format!("Cambiar «{}»", e.display_name()).into(), format!("{} · la clave, la región, la dirección, el nombre y los modelos que ofrece Quill.", e.kind.label()).into())
+            }
+            (Stage::Choose, _) | (_, None) => ("Añadir una conexión".into(), "Elige dónde se ejecuta el modelo. Puedes tener varias y cambiar de una a otra desde el chat o en Ajustes › Quill.".into()),
             (Stage::Detail, Some(p)) => (path_label(p).into(), match p {
                 Path::Engine => "Folio trae su propio motor: el modelo se descarga una vez y todo se queda en este equipo.",
                 Path::Server => "Ollama o LM Studio, si ya los usas en este equipo. Nada sale de él.",
@@ -591,15 +747,24 @@ impl QuillHub {
             }
             Stage::Detail => {
                 let ready = self.setup_target().is_some() && self.setup_can_finish();
-                let use_label = match self.setup.path {
-                    Some(Path::Engine) => "Usar el motor de Folio".to_string(),
-                    _ => match self.setup.kind() {
-                        Some(k) => format!("Usar {}", k.label()),
-                        None => "Usar".into(),
+                let use_label = match (self.setup.path, &editing) {
+                    (Some(Path::Engine), _) => "Usar el motor de Folio".to_string(),
+                    (_, Some(_)) => "Guardar".to_string(),
+                    _ => match self.setup_connection(cx) {
+                        Some((c, _)) => format!("Usar {}", c.display_name()),
+                        None => match self.setup.kind() {
+                            Some(k) => format!("Usar {}", k.label()),
+                            None => "Usar".into(),
+                        },
                     },
                 };
+                let back = if editing.is_some() {
+                    Button::new("quill-setup-back", "Cancelar").ghost().on_click(cx.listener(|this, _, _, cx| this.close_setup(cx)))
+                } else {
+                    Button::new("quill-setup-back", "Atrás").ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.setup_back(cx)))
+                };
                 d = d
-                    .action(Button::new("quill-setup-back", "Atrás").ghost().icon(IconName::ArrowLeft).on_click(cx.listener(|this, _, _, cx| this.setup_back(cx))))
+                    .action(back)
                     .action(
                         Button::new("quill-setup-test", if self.setup.testing { "Probando…" } else { "Probar" })
                             .outline()
@@ -615,7 +780,7 @@ impl QuillHub {
     fn setup_can_finish(&self) -> bool {
         match self.setup.path {
             Some(Path::Engine) => self.setup.engine_model.as_deref().is_some_and(engine_impl::model_ready),
-            Some(Path::Key) => self.setup.key_place.is_some(),
+            Some(Path::Key) => self.setup.key_place.is_some() && !self.setup.enabled.is_empty(),
             _ => true,
         }
     }
@@ -782,6 +947,9 @@ impl QuillHub {
             }
         }
         col = col.child(div().flex().child(Button::new("quill-setup-rescan", "Buscar de nuevo").sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_scan(cx)))));
+        if self.setup.server.is_some() {
+            col = col.child(self.setup_name_block(t, cx));
+        }
         col.into_any_element()
     }
 
@@ -815,7 +983,8 @@ impl QuillHub {
             }
             grid = grid.child(row);
         }
-        let mut col = div().flex().flex_col().gap(t.space_3).child(grid).child(self.setup_region_block(kind, t, cx));
+        let editing = self.setup.editing.is_some();
+        let mut col = div().flex().flex_col().gap(t.space_3).when(!editing, |d| d.child(grid)).child(self.setup_region_block(kind, t, cx));
         match self.setup.key_place {
             Some(place) => {
                 col = col.child(
@@ -878,7 +1047,7 @@ impl QuillHub {
             }
         }
         // («Probar» answers under the model list, `setup_models_list`.)
-        col.child(self.setup_advanced_block(kind, t, cx)).into_any_element()
+        col.child(self.setup_name_block(t, cx)).child(self.setup_advanced_block(kind, t, cx)).into_any_element()
     }
 
     /// The region selector (providers with several) and what is true about where the provider processes.
@@ -1013,8 +1182,27 @@ impl QuillHub {
         col.into_any_element()
     }
 
-    /// The models to pick from (radio rows).
+    /// «Nombre»: how the connection is called in the chip and Ajustes (empty: the default one).
+    fn setup_name_block(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let default = self
+            .setup_target()
+            .map(|tg| super::prefs::Connection::default_name(tg.kind, self.setup.region, tg.kind.needs_key() && !super::prefs::is_official(tg.kind, &tg.base_url)))
+            .or_else(|| self.setup.kind().map(|k| super::prefs::Connection::default_name(k, self.setup.region, false)))
+            .unwrap_or_default();
+        let _ = cx;
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_1)
+            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Nombre"))
+            .child(self.conns.name_field.clone())
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Opcional. Si lo dejas vacío se llama «{default}». Útil para distinguir dos claves del mismo proveedor.")))
+            .into_any_element()
+    }
+
+    /// The models to pick from: radio rows; with a key, also a tick per model for the chip.
     fn setup_models_list(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let multi = self.setup.path == Some(Path::Key);
         let mut list = div().id("quill-setup-models").flex().flex_col().max_h(px(220.)).overflow_y_scroll().rounded(t.radius_md).border_1().border_color(t.border).bg(t.surface_sunken);
         let recommended = self.setup.recommended.clone();
         let header = |text: &'static str| {
@@ -1039,8 +1227,20 @@ impl QuillHub {
                     .cursor_pointer()
                     .when(on, |d| d.bg(t.accent_soft))
                     .hover(|s| s.bg(t.surface_hover))
-                    .child(Radio::new(("quill-setup-model-r", i), on))
-                    .child(div().flex_1().min_w_0().text_color(if on { t.text_strong } else { t.text }).child(m))
+                    .when(multi, |d| {
+                        let ticked = self.setup.enabled.contains(&m);
+                        let hub = cx.entity();
+                        let tm = m.clone();
+                        d.child(
+                            div()
+                                .id(("quill-setup-model-tick-hit", i))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(Checkbox::new(("quill-setup-model-tick", i), ticked).on_change(move |_, _, cx| hub.update(cx, |this, cx| this.setup_toggle_model(tm.clone(), cx)))),
+                        )
+                    })
+                    .when(!multi, |d| d.child(Radio::new(("quill-setup-model-r", i), on)))
+                    .child(div().flex_1().min_w_0().text_color(if on { t.text_strong } else { t.text }).child(m.clone()))
+                    .children((multi && on).then(|| div().flex_none().text_size(t.text_2xs).text_color(t.accent_text).child("Se prueba y se usa")))
                     .children(note.map(|n| div().flex_none().text_size(t.text_xs).text_color(t.text_muted).child(n)))
                     .children((i == 0 && note.is_some()).then(|| StatusChip::new("Recomendado").tone(Tone::Accent).icon(IconName::Sparkles)))
                     .on_click(cx.listener(move |this, _, _, cx| this.setup_pick_model(pick.clone(), cx))),
@@ -1050,7 +1250,8 @@ impl QuillHub {
             .flex()
             .flex_col()
             .gap(t.space_1_5)
-            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Modelo"))
+            .child(div().text_size(t.text_sm).text_color(t.text_secondary).child(if multi { "Modelos" } else { "Modelo" }))
+            .children(multi.then(|| div().text_size(t.text_xs).text_color(t.text_faint).child("Marca los que quieras tener a mano en Quill; cambias de uno a otro desde el chat.")))
             .child(list)
             .child(self.test_line(t))
             .into_any_element()

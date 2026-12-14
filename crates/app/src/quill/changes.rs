@@ -328,6 +328,7 @@ impl QuillHub {
                     a.auto(&call_id, action, Resolution::AutoAlways);
                 }
             }
+            HostMsg::Memory(m) => self.memory_from_chat(turn, m, cx),
             HostMsg::Refused { call_id, action } => {
                 if let Some(a) = self.acts_of(turn) {
                     a.auto(&call_id, action, Resolution::AutoNever);
@@ -341,6 +342,8 @@ impl QuillHub {
                 if let Some(acts) = self.acts_of(turn) {
                     acts.applied(&a);
                 }
+                // a change done: the mascot is happy
+                self.look_happy(cx);
             }
             HostMsg::Rule(action, rule) => {
                 self.change_prefs(|p| p.set_rule(action, rule), cx);

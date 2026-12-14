@@ -12,12 +12,14 @@
 //! - `FOLIO_QUILL_FAKE_TAINT=1`: every read counts as text of a meeting (the permission card's «No» variant).
 //! - `FOLIO_TEST_AREA_DRAFT=<texto con \n>`: multi-line text areas (`crate::textarea`) start with that text.
 //! - `FOLIO_QUILL_FAKE_DELAY_MS=<ms>`: pause between streamed words (40 by default).
+//! - `FOLIO_QUILL_SLEEP_SECS=<s>`: the mascot falls asleep after that long unused (10 min by default; corner.rs).
 //! - `FOLIO_QUILL_FAKE_AS=<mistral|openai|anthropic|gemini|meta|deepseek|ollama|lmstudio>`: the fake plays that provider (its
 //!   consent sheet, its «salió del equipo» line), still with no network.
 //! - `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<port>`: requests to `https://<host>/<path>` (model lists, «Probar»,
 //!   questions) go to `<server>/<host>/<path>`, a local stand-in (`backend::test_wire_url`).
 
 pub mod answer_text;
+pub(crate) mod attachments;
 mod backend;
 // Actions with permission: the chat's tool host, the permission card (reusable) and the list of changes.
 pub mod changes;
@@ -25,6 +27,13 @@ pub mod host;
 pub mod permission_card;
 mod chat;
 mod consent;
+pub(crate) mod context;
+// Quill's face (the mascot of the approved mockup) and «Quill en la esquina».
+pub mod corner;
+pub mod mascot;
+mod dictation;
+// Several connections and models: the chip's menu, using and removing connections.
+mod connections;
 mod engine_glue;
 mod engine_impl;
 mod glue;
@@ -44,6 +53,11 @@ mod screen;
 pub mod service;
 mod settings;
 mod setup;
+mod temporary;
+pub mod suggest;
+// Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.
+pub mod inline;
+pub mod inline_view;
 mod view;
 
 use gpui::{AnyElement, App, AppContext, Context, Entity, Global, IntoElement};
@@ -61,6 +75,8 @@ pub struct Quill {
     pub panel: Entity<QuillView>,
     pub full: Entity<QuillView>,
     pub overlays: Entity<QuillView>,
+    /// «Quill en la esquina» (`corner.rs`): drawn by the chrome, bottom right.
+    pub corner: Entity<QuillView>,
     #[allow(dead_code)]
     pub settings: Entity<QuillView>,
     /// The local MCP server (`mcp_glue.rs`) and its questions over the window.
@@ -81,10 +97,11 @@ impl Quill {
         let panel = mk(Place::Panel, cx);
         let full = mk(Place::Full, cx);
         let overlays = mk(Place::Overlays, cx);
+        let corner = mk(Place::Corner, cx);
         let settings = mk(Place::Settings, cx);
         cx.set_global(SettingsPane(settings.clone()));
         let (mcp, mcp_dialogs) = mcp_glue::create(hub.clone(), cx);
-        Self { hub, panel, full, overlays, settings, mcp, mcp_dialogs }
+        Self { hub, panel, full, overlays, corner, settings, mcp, mcp_dialogs }
     }
 }
 
