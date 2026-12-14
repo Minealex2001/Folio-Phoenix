@@ -403,7 +403,7 @@ pub(crate) fn run_stream(
                     return Err(LlmError::cancelled());
                 }
                 let (usage, truncated) = result?;
-                return Ok(ChatDone { usage, ttft_ms, truncated });
+                return Ok(ChatDone { usage, ttft_ms, truncated, tool_calls: Vec::new() });
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {

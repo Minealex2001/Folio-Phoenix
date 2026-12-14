@@ -4,11 +4,13 @@
 //! Flow of one question: [`retrieve::retrieve`] (store locked briefly) → [`ask::answer`] (no lock; streams from a
 //! [`folio_llm::ChatProvider`]) → the app stores the turn with `Store::quill_*`.
 
+pub mod agent;
 pub mod ask;
 pub mod chunk;
 pub mod index;
 pub mod prompt;
 pub mod retrieve;
+pub mod tools;
 
 use folio_llm::{Egress, ProviderKind};
 

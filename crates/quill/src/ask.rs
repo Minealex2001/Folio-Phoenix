@@ -49,7 +49,7 @@ pub fn answer_with(
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
 ) -> Result<Answer, LlmError> {
-    let req = ChatRequest { messages: build_messages(question, history, sources, today, opts.history_chars), max_tokens: opts.max_tokens, temperature: opts.temperature };
+    let req = ChatRequest { messages: build_messages(question, history, sources, today, opts.history_chars), max_tokens: opts.max_tokens, temperature: opts.temperature, ..Default::default() };
     let mut raw = String::new();
     let done = provider.chat(&req, cancel, &mut |ev| {
         if let ChatEvent::Token(t) = ev {

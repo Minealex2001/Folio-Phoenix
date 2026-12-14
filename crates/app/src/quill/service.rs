@@ -1118,6 +1118,7 @@ pub(crate) fn error_word(k: ErrorKind) -> &'static str {
         ErrorKind::BadRequest => "bad_request",
         ErrorKind::Cancelled => "cancelled",
         ErrorKind::Engine => "engine",
+        ErrorKind::ToolsUnsupported => "tools",
     }
 }
 

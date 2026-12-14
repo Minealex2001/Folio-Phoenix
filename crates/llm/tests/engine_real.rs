@@ -136,7 +136,7 @@ fn real_engine() {
     eprintln!("chat load: {:.2} s (pid {})", ep.load_secs, ep.pid);
 
     // -- a short streamed answer
-    let req = |q: &str, n| ChatRequest { messages: vec![Message::system("Responde en español, muy breve."), Message::user(q)], max_tokens: n, temperature: 0.0 };
+    let req = |q: &str, n| ChatRequest { messages: vec![Message::system("Responde en español, muy breve."), Message::user(q)], max_tokens: n, temperature: 0.0, ..Default::default() };
     let mut text = String::new();
     let mut reasoning = 0usize;
     let t = Instant::now();

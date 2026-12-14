@@ -55,6 +55,8 @@ pub enum SnapshotReason {
     Auto,
     /// Taken right before a restore, so the restore can be undone.
     BeforeRestore,
+    /// Taken right before Quill (or an MCP client) changed the page; the label says what it did.
+    Quill,
 }
 
 impl SnapshotReason {
@@ -63,12 +65,14 @@ impl SnapshotReason {
             SnapshotReason::Manual => "manual",
             SnapshotReason::Auto => "auto",
             SnapshotReason::BeforeRestore => "before_restore",
+            SnapshotReason::Quill => "quill",
         }
     }
     fn parse(s: &str) -> Self {
         match s {
             "auto" => SnapshotReason::Auto,
             "before_restore" => SnapshotReason::BeforeRestore,
+            "quill" => SnapshotReason::Quill,
             _ => SnapshotReason::Manual,
         }
     }

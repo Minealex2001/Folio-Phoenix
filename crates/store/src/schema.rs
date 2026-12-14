@@ -415,6 +415,72 @@ CREATE TRIGGER quill_items_ad AFTER DELETE ON cal_source_items BEGIN
 END;
 ";
 
+/// Quill, second delivery (docs/QUILL_ARQUITECTURA.md, «Memoria, acciones y MCP»). Inside the notebook, so
+/// encrypted with it; nothing here crosses notebooks.
+/// - `quill_memories`: automatic memory. One atomic fact per row, with where it came from. `deleted_at` keeps a
+///   deleted memory for the undo and for 30 days (never injected, never shown but in the undo).
+/// - `quill_changes`: every change Quill made (one row per tool call that changed something), with what undoes it.
+/// - `quill_mcp_readable`: pages an MCP client may read without asking (a page covers its subtree).
+const QUILL_MEMORY: &str = "
+CREATE TABLE quill_memories (
+  id           INTEGER PRIMARY KEY,
+  text         TEXT NOT NULL,
+  source_kind  TEXT NOT NULL,                -- chat | page | meeting | manual
+  source_id    TEXT,                         -- conversation id, page id, meeting block id
+  source_label TEXT NOT NULL DEFAULT '',     -- title at the time (shown when the source is gone)
+  created_at   INTEGER NOT NULL,             -- unix ms
+  updated_at   INTEGER NOT NULL,
+  pinned       INTEGER NOT NULL DEFAULT 0,   -- always injected
+  edited       INTEGER NOT NULL DEFAULT 0,   -- the user edited it: extraction never rewrites it
+  deleted_at   INTEGER,
+  provider     TEXT,                         -- who extracted it (egress shown on the memory screen)
+  model        TEXT,
+  vec_model    TEXT,                         -- embedding of text (NULL until embedded)
+  vec          BLOB,
+  extra        TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX quill_memories_live ON quill_memories(updated_at) WHERE deleted_at IS NULL;
+CREATE INDEX quill_memories_source ON quill_memories(source_kind, source_id);
+CREATE VIRTUAL TABLE quill_memories_fts USING fts5(
+  text, content='quill_memories', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER quill_memories_ai AFTER INSERT ON quill_memories BEGIN
+  INSERT INTO quill_memories_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER quill_memories_ad AFTER DELETE ON quill_memories BEGIN
+  INSERT INTO quill_memories_fts(quill_memories_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER quill_memories_au AFTER UPDATE OF text ON quill_memories BEGIN
+  INSERT INTO quill_memories_fts(quill_memories_fts, rowid, text) VALUES ('delete', old.id, old.text);
+  INSERT INTO quill_memories_fts(rowid, text) VALUES (new.id, new.text);
+END;
+-- What each source has already taught (so a page or chat is not learnt twice): its content hash when learnt.
+CREATE TABLE quill_learnt (
+  source_kind TEXT NOT NULL,
+  source_id   TEXT NOT NULL,
+  hash        TEXT NOT NULL,
+  learnt_at   INTEGER NOT NULL,
+  PRIMARY KEY (source_kind, source_id)
+) WITHOUT ROWID;
+CREATE TABLE quill_changes (
+  id              INTEGER PRIMARY KEY,
+  conversation_id TEXT,                      -- NULL: an MCP client (see client)
+  message_id      INTEGER,                   -- the assistant message of the turn
+  client          TEXT,                      -- MCP client name, NULL for Quill's own chat
+  action          TEXT NOT NULL,             -- folio_quill::tools::Action id
+  tool            TEXT NOT NULL,
+  page_id         TEXT,                      -- main page touched (for «Ver historial»)
+  summary         TEXT NOT NULL,             -- one line, Spanish, shown in the list of changes
+  permission      TEXT NOT NULL,             -- once | always
+  undo            TEXT NOT NULL,             -- JSON: folio_quill::actions::Undo
+  snapshot_id     INTEGER,                   -- page history snapshot taken just before (reason 'quill')
+  state           TEXT NOT NULL DEFAULT 'applied', -- applied | undone
+  created_at      INTEGER NOT NULL
+);
+CREATE INDEX quill_changes_turn ON quill_changes(message_id);
+CREATE INDEX quill_changes_recent ON quill_changes(created_at);
+CREATE TABLE quill_mcp_readable (page_id TEXT PRIMARY KEY, added_at INTEGER NOT NULL) WITHOUT ROWID;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -424,6 +490,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "calendar", sql: CALENDAR },
     Migration { name: "accounts", sql: ACCOUNTS },
     Migration { name: "quill", sql: QUILL },
+    Migration { name: "quill_memory", sql: QUILL_MEMORY },
 ];
 
 pub fn latest_version() -> i64 {

@@ -166,6 +166,7 @@ pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dy
         messages: vec![folio_llm::Message::system("Responde con una sola palabra."), folio_llm::Message::user("Di «hola».")],
         max_tokens: 16,
         temperature: 0.0,
+        ..Default::default()
     };
     let t0 = Instant::now();
     let mut text = String::new();

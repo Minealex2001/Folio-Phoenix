@@ -20,6 +20,7 @@ fn ask(p: &dyn ChatProvider, prompt: &str) -> (Result<ChatDone, LlmError>, Vec<S
         messages: vec![Message::system("Responde solo con las fuentes."), Message::user(prompt)],
         max_tokens: 100,
         temperature: 0.0,
+        ..Default::default()
     };
     let mut tokens = Vec::new();
     let mut reasoning = String::new();
@@ -94,7 +95,7 @@ fn slow_script_stops_on_cancel() {
     let p = fake("fake-slow");
     let cancel = CancelToken::new();
     let c2 = cancel.clone();
-    let req = ChatRequest { messages: vec![Message::user("hola")], max_tokens: 10, temperature: 0.0 };
+    let req = ChatRequest { messages: vec![Message::user("hola")], max_tokens: 10, temperature: 0.0, ..Default::default() };
     let mut n = 0;
     let t = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(200));

@@ -77,6 +77,7 @@ impl OpenAiCompat {
                     Role::System => "system",
                     Role::User => "user",
                     Role::Assistant => "assistant",
+                    Role::Tool => "tool",
                 };
                 json!({ "role": role, "content": m.content })
             })

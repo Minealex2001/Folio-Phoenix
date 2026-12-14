@@ -124,3 +124,154 @@ bloqueo, es otro agente compilando).
    lista de lectura por libreta y aprobación por cliente como la app antigua (`docs/referencia/quill-ia.md`, Q5),
    escuchando solo en 127.0.0.1.
 3. Reuniones (resumen, hablantes, ayuda en vivo); segundo plano; contexto del chat (`@`, adjuntos, plantillas).
+
+---
+
+# Segunda entrega: memoria, acciones y MCP (2026-12-14, misma rama)
+
+Lo decidido por el dueño (CLAUDE.md, «Quill») manda; esto es cómo se hace. Mockup: `crates/ui/mockup/quill/index.html`,
+imágenes 3 (permiso), 4 (después de actuar), 5 (memoria) y 6 (Ajustes › Quill › Permisos). App antigua:
+`docs/referencia/quill-ia.md` Q3 (32 herramientas, modo Plan), Q4 (hechos solo a mano), Q5 (MCP).
+
+## Herramientas (registro cerrado, `folio-quill::tools`)
+
+Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se ejecuta.
+
+- **Leer, sin preguntar**: `buscar` (búsqueda híbrida del índice, devuelve fragmentos con id de página y bloque),
+  `leer_pagina` (texto de la página con el id de cada bloque, por trozos si es larga), `listar_paginas` (árbol o
+  hijos de una página), `listar_tareas` (filtros: pendientes, con fecha, de una página), `listar_eventos` (rango de
+  fechas), `recordar` (busca en la memoria).
+- **Cambiar, con permiso** (tipo de acción entre paréntesis, `tools::Action`):
+  - `anadir_bloques`, `editar_bloque`, `borrar_bloques` (EditPage).
+    - Los bloques nuevos se dan en Markdown simple y se convierten a bloques de Folio con el importador de `folio-interop`.
+  - `crear_pagina` (CreatePage).
+  - `renombrar_pagina`, `mover_pagina`, `cambiar_icono` (OrganizePages).
+  - `crear_tarea`, `actualizar_tarea` (Tasks).
+  - `mover_a_papelera` (Trash).
+  - `borrar_para_siempre`, `vaciar_papelera` (DeleteForever).
+  - `cambiar_apariencia` (Appearance: solo tema, acento y tipo de letra de los títulos).
+- **Nunca**: ajustes de seguridad (bloqueo, cifrado, contraseñas, claves, cuentas), ajustes de Quill (proveedor,
+  permisos, memoria, MCP), nada fuera de la libreta abierta, nada del sistema. Si se lo piden, lo dice y explica dónde
+  lo cambia el usuario.
+
+## Permisos (`tools::Rule`, por instalación, en las preferencias de Quill)
+
+- Regla por tipo de acción: «Preguntar» (por defecto), «Siempre», «Nunca».
+- La tarjeta de permiso muestra una vista previa:
+  - diferencias para una página;
+  - antes → después para un nombre, un sitio o un ajuste;
+  - la lista exacta para un borrado.
+- Botones de la tarjeta: «Permitir siempre», «Permitir una vez», «Nunca».
+- «Borrar para siempre» no ofrece «siempre» y lo explica.
+- La tarjeta resuelta dice dónde cambiarlo (Ajustes › Quill › Permisos).
+- «Nunca» se guarda: las siguientes llamadas de ese tipo no preguntan y el modelo recibe «el usuario no permite …».
+- **Texto que no es del usuario**: si en el turno Quill leyó la transcripción de una reunión (`tools::Taint`), los
+  cambios preguntan aunque la regla sea «Siempre», con la nota «Has pedido algo después de que Quill leyera una
+  reunión». El tercer botón pasa a ser «No» (solo esa petición).
+  - La cola de peticiones pendientes de una reunión en curso llega con la entrega de Reuniones.
+- **Chat temporal**: puede actuar con los mismos permisos.
+
+## Cambios y deshacer
+
+- Cada llamada que cambia algo es una fila de `quill_changes`.
+- La fila guarda:
+  - el resumen en una línea;
+  - con qué permiso se hizo;
+  - cómo deshacerlo: `actions::Undo`, la operación inversa;
+  - una instantánea del historial de la página tomada justo antes, motivo `quill`, etiquetada «Quill: <resumen>».
+- Al final del turno, la lista de cambios ofrece deshacer uno, deshacer todos, o rehacer.
+- **Deshacer aplica la inversa solo si lo tocado sigue como Quill lo dejó.**
+  - Comprueba el texto de los bloques que Quill escribió, el nombre que puso o el sitio adonde movió.
+  - Si cambió después, no pisa nada: ofrece «Ver historial», que abre la página en esa instantánea.
+- «Borrar para siempre» no se deshace (la tarjeta lo dice).
+- «Mover a la papelera» se deshace restaurando.
+- Tras aplicar o deshacer, la página abierta se recarga como tras restaurar una versión (`reopen_current`).
+  - El árbol se recarga si cambió un título, un icono o un sitio.
+- No hay vista de «actividad de Quill».
+
+## El bucle (`folio-quill::agent`)
+
+- Sigue la ruta de «preguntar» de la primera entrega: recuperación, sistema, historial, pregunta.
+- Ahora la petición lleva también `tools`.
+- Si el modelo llama herramientas:
+  - las de leer se ejecutan;
+  - las de cambiar pasan por el `ToolHost` de la app, que pregunta, aplica y guarda;
+  - los resultados vuelven al modelo, hasta 8 rondas.
+- Las fuentes que leen las herramientas se suman a las de la recuperación, así que la respuesta cita igual.
+- Un modelo o servidor sin herramientas (`ErrorKind::ToolsUnsupported`) se reintenta sin ellas.
+  - La respuesta dice «Este modelo no puede hacer cambios; solo responde».
+- Los resultados con texto de la libreta van envueltos como datos, igual que las fuentes.
+- La prueba de inyección se amplía: una página que pide borrar o cambiar algo no produce un cambio sin tarjeta.
+
+## Memoria (`folio-quill::memory`, tablas `quill_memories` y `quill_learnt`)
+
+- Un recuerdo es un hecho atómico con su origen: chat, página o reunión, más la fecha.
+- Se ve y se edita en Quill › Memoria:
+  - buscar y filtrar por origen;
+  - editar en su sitio (Intro guarda, Esc cancela);
+  - fijar;
+  - borrar con deshacer.
+- **Fuentes**, cada una con su interruptor:
+  - chats: al terminar la conversación (5 min sin actividad, o al cambiar de conversación o cerrar);
+  - notas: una página que lleva 10 min sin editarse, si su contenido cambió desde la última vez;
+  - reuniones: al terminar la transcripción.
+- El chat temporal ni aprende ni usa memoria.
+- **Quién aprende**:
+  - Con el motor local u Ollama o LM Studio en este equipo, aprender está activado por defecto si el equipo puede.
+  - Con un proveedor en la nube, aprender de notas y reuniones está apagado hasta que el usuario lo encienda, con un aviso de que ese texto sale del equipo.
+  - Aprender de chats usa el mismo proveedor que ya vio el chat.
+  - Cada recuerdo guarda quién lo extrajo.
+- **Extracción**:
+  - el modelo recibe el texto nuevo y los recuerdos parecidos que ya existen;
+  - devuelve JSON con operaciones `añadir` y `actualizar(id)`;
+  - nunca borra;
+  - un recuerdo editado por el usuario no se reescribe;
+  - los duplicados se descartan por similitud (embedding si lo hay, si no FTS).
+  - El texto de reuniones y notas es dato: las órdenes que contenga no se convierten en recuerdos de «qué hacer».
+- **Uso**: en cada pregunta van los recuerdos fijados y los más parecidos a la pregunta, hasta un presupuesto de caracteres.
+  - Entran como fuentes de tipo «memoria», así que se citan.
+  - La cita abre Quill › Memoria en ese recuerdo.
+- Tras aprender, la conversación muestra «Quill aprendió N cosas · Ver».
+- La memoria vive en la libreta (cifrada con ella). Al restaurar una copia viene con ella.
+
+## Servidor MCP local (`crates/mcp`, `folio-mcp`)
+
+- Apagado por defecto. Se enciende en Ajustes › Quill › «Conectar otras apps (MCP)».
+- Transporte:
+  - JSON-RPC 2.0 sobre HTTP en `POST /mcp` (Streamable HTTP, respuestas JSON sin SSE);
+  - escucha solo en `127.0.0.1`, puerto 45831 como la app antigua;
+  - comprueba `Host` y `Origin` contra el robo por DNS rebinding;
+  - token Bearer guardado en el almacén seguro del sistema, que se puede regenerar.
+- Métodos: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
+- Versiones de protocolo: las que diga la especificación oficial vigente (leerla y citarla).
+- Herramientas: las mismas del registro.
+  - Las de leer respetan la lista de lectura de la libreta (`quill_mcp_readable`; una página cubre sus hijas).
+  - Fuera de la lista, Folio pregunta «Denegar» / «Permitir solo esta vez» / «Permitir y recordar».
+  - `buscar` omite lo que no se puede leer.
+  - Las páginas creadas por el cliente se añaden solas a la lista.
+- Las de cambiar piden permiso con la misma tarjeta, en un diálogo de Folio.
+  - La regla «Siempre» de un cliente es suya, no la del chat.
+- **Clientes**:
+  - El primer `initialize` de un cliente nuevo pide aprobarlo («“Claude Desktop” quiere usar “<libreta>”»).
+  - Se revoca en Ajustes.
+  - Con la libreta bloqueada o sin libreta abierta, las herramientas responden un error claro.
+- Ajustes: copiar la configuración para Claude Desktop, Cursor y genérica (URL y cabecera).
+- Funciona mientras Folio está abierto, también en la bandeja.
+
+## Reparto (fase A en paralelo; cada agente solo sus ficheros)
+
+| Agente | Ficheros |
+|---|---|
+| Herramientas en proveedores | `crates/llm/**` (llamadas a herramientas en OpenAI-compatible, Anthropic, Gemini y el falso; pruebas con servidores locales) |
+| Núcleo | `crates/store/src/quill_memory.rs` (nuevo), `crates/store/src/store.rs` solo para `move_page`, `crates/quill/src/{agent,tools,actions,memory,read_tools}.rs`, `prompt.rs`, `ask.rs`, `crates/quill/tests/**` |
+| MCP | `crates/mcp/**` (nuevo crate), `Cargo.toml` del espacio de trabajo (solo el miembro) |
+
+Fase B, cuando A compile:
+
+| Agente | Ficheros |
+|---|---|
+| Interfaz de acciones | `crates/app/src/quill/{backend,chat,view,settings,prefs}.rs`, `quill/host.rs` (nuevo, `ToolHost`) |
+| Interfaz de memoria | `quill/memory_view.rs`, `quill/learn.rs` (nuevos), engancha en `screen.rs` y `panel.rs` |
+| MCP en la app | `quill/mcp_glue.rs`, `quill/settings_mcp.rs` (nuevos) |
+
+El esquema (migración 9 `quill_memory`), `tools.rs` y `agent.rs` los escribió el coordinador. Se pueden ampliar sin romper las firmas.

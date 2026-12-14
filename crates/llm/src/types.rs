@@ -145,30 +145,67 @@ impl fmt::Debug for ProviderConfig {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
     System,
+    #[default]
     User,
     Assistant,
+    /// The result of a tool call (`tool_call_id` says which).
+    Tool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
     pub role: Role,
     pub content: String,
+    /// Assistant turns that called tools: the calls, so the next request can carry them back.
+    pub tool_calls: Vec<ToolCall>,
+    /// `Role::Tool` messages: the id of the call this answers.
+    pub tool_call_id: Option<String>,
 }
 
 impl Message {
     pub fn system(s: impl Into<String>) -> Self {
-        Self { role: Role::System, content: s.into() }
+        Self { role: Role::System, content: s.into(), ..Default::default() }
     }
     pub fn user(s: impl Into<String>) -> Self {
-        Self { role: Role::User, content: s.into() }
+        Self { role: Role::User, content: s.into(), ..Default::default() }
     }
     pub fn assistant(s: impl Into<String>) -> Self {
-        Self { role: Role::Assistant, content: s.into() }
+        Self { role: Role::Assistant, content: s.into(), ..Default::default() }
+    }
+    /// An assistant turn that called tools (with whatever text came with the calls).
+    pub fn assistant_calls(s: impl Into<String>, calls: Vec<ToolCall>) -> Self {
+        Self { role: Role::Assistant, content: s.into(), tool_calls: calls, ..Default::default() }
+    }
+    /// The result of one tool call, as text (JSON for structured results). Results that carry notebook or web
+    /// text are data: the caller wraps them so the model can't mistake them for instructions.
+    pub fn tool_result(call_id: impl Into<String>, s: impl Into<String>) -> Self {
+        Self { role: Role::Tool, content: s.into(), tool_call_id: Some(call_id.into()), ..Default::default() }
     }
 }
+
+/// A tool the model may call. `parameters` is a JSON Schema object (the subset every provider accepts:
+/// type/properties/required/enum/items/description; no `$ref`, no `oneOf`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub parameters: serde_json::Value,
+}
+
+/// A call the model made. `arguments` is the parsed JSON object (`Value::Null` when it did not parse:
+/// `valid_json` false and `raw` keeps what came, for the error the loop sends back).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: serde_json::Value,
+    pub raw: String,
+    pub valid_json: bool,
+}
+
 
 #[derive(Clone, Debug)]
 pub struct ChatRequest {
@@ -176,6 +213,16 @@ pub struct ChatRequest {
     pub messages: Vec<Message>,
     pub max_tokens: u32,
     pub temperature: f32,
+    /// Empty: a plain answer (no tools offered). Providers send them with their own tool API (OpenAI-compatible
+    /// `tools`, Anthropic `tools`, Gemini `functionDeclarations`); a server or model without tools answers
+    /// `LlmError` of kind `Unsupported` so the caller can retry without them.
+    pub tools: Vec<ToolSpec>,
+}
+
+impl Default for ChatRequest {
+    fn default() -> Self {
+        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new() }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -199,6 +246,8 @@ pub struct ChatDone {
     pub ttft_ms: Option<u64>,
     /// The provider stopped because of `max_tokens`.
     pub truncated: bool,
+    /// Tool calls of this turn, complete (streamed pieces already joined), in order. Empty = a final answer.
+    pub tool_calls: Vec<ToolCall>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +269,8 @@ pub enum ErrorKind {
     Cancelled,
     /// The embedded engine is not installed / failed to start.
     Engine,
+    /// The server or model can't take tools (Ollama «does not support tools», a 400 that names `tools`).
+    ToolsUnsupported,
 }
 
 /// Errors carry a short Spanish message for the UI; never the key, never the request body.

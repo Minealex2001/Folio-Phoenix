@@ -508,7 +508,7 @@ impl QuillHub {
                 (IconName::CircleAlert, "No cabe en el modelo".into(), "La conversación es demasiado larga para este modelo. Empieza una nueva.".into())
             }
             ErrorKind::Cancelled => (IconName::Square, "Cancelado".into(), String::new()),
-            ErrorKind::Server | ErrorKind::BadRequest => {
+            ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported => {
                 if last {
                     actions.push(retry("Reintentar", cx));
                 }

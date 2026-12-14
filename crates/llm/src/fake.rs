@@ -180,6 +180,7 @@ impl ChatProvider for FakeProvider {
             usage: Some(Usage { prompt_tokens, completion_tokens }),
             ttft_ms: ttft,
             truncated: self.script == FakeScript::Truncated,
+            tool_calls: Vec::new(),
         })
     }
 
@@ -200,6 +201,7 @@ fn fake_error(kind: ErrorKind) -> LlmError {
         ErrorKind::ContextTooLong => "La pregunta y las fuentes no caben en el contexto del modelo.",
         ErrorKind::BadRequest => "Proveedor de prueba rechazó la petición (HTTP 400).",
         ErrorKind::Engine => "El motor de Folio no está listo.",
+        ErrorKind::ToolsUnsupported => "El modelo «fake» no puede usar herramientas.",
         ErrorKind::Cancelled => "Cancelado",
         ErrorKind::Server => "Proveedor de prueba devolvió un error (HTTP 500).",
     };

@@ -201,6 +201,7 @@ pub fn request() -> ChatRequest {
         messages: vec![Message::system("Eres Quill."), Message::user("¿Qué dice la nota?")],
         max_tokens: 256,
         temperature: 0.2,
+        ..Default::default()
     }
 }
 

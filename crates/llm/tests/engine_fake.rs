@@ -119,7 +119,7 @@ fn chat_through_the_openai_client_streams_cancels_and_reloads_after_an_unload() 
     let m = model(d.path(), "chat.gguf", "");
     let chat = EngineChat::new(engine.clone(), "Prueba", &m, LoadOptions::default(), Arc::new(folio_llm::provider_for));
     assert_eq!(chat.egress(), folio_llm::Egress::Local);
-    let req = |n| ChatRequest { messages: vec![Message::system("Eres una prueba."), Message::user("Di algo.")], max_tokens: n, temperature: 0.0 };
+    let req = |n| ChatRequest { messages: vec![Message::system("Eres una prueba."), Message::user("Di algo.")], max_tokens: n, temperature: 0.0, ..Default::default() };
     let mut text = String::new();
     let done = chat
         .chat(&req(5), &CancelToken::new(), &mut |e| {
