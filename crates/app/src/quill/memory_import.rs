@@ -157,9 +157,9 @@ impl QuillHub {
             return;
         }
         let ai = self.mem.import.ai;
-        let area = cx.new(|cx| crate::textarea::TextArea::new("quill-imp-area", "Pega aquí la respuesta de la otra IA…", cx).max_chars(MAX_IMPORT_CHARS).max_lines(10).enter_newline());
-        let sub = cx.subscribe(&area, |this, area, ev: &crate::textarea::AreaEvent, cx| {
-            if matches!(ev, crate::textarea::AreaEvent::Changed) {
+        let area = cx.new(|cx| crate::textarea::TextArea::new("quill-imp-area", "Pega aquí la respuesta de la otra IA…", cx).max_chars(MAX_IMPORT_CHARS).max_lines(10).multiline().bare());
+        let sub = cx.subscribe(&area, |this, area, ev: &crate::textarea::FieldEvent, cx| {
+            if matches!(ev, crate::textarea::FieldEvent::Changed) {
                 let raw = area.read(cx).value().to_string();
                 this.import_area_changed(&raw, cx);
             }

@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::editor::{EditorEvent, TextEditor};
 use crate::field::{FieldEvent, TextField};
+use crate::textarea::TextArea;
 
 use super::ui;
 
@@ -125,7 +126,7 @@ pub struct DatabaseView {
     pub(super) pop_epoch: usize,
     pub(super) sub: Option<(Sub, Point<Pixels>)>,
     /// Text fields of the open popover, by role.
-    pub(super) fields: HashMap<String, (Entity<TextField>, Subscription)>,
+    pub(super) fields: HashMap<String, (Entity<TextArea>, Subscription)>,
     pub(super) edit: Option<CellEdit>,
     /// The cell the keyboard acts on (row id, property id).
     pub(super) selected: Option<(String, String)>,
@@ -396,14 +397,14 @@ impl DatabaseView {
     }
 
     /// A text field of the open popover (created once per popover).
-    pub(super) fn field(&mut self, key: &str, initial: &str, placeholder: &str, focus: bool, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextField> {
+    pub(super) fn field(&mut self, key: &str, initial: &str, placeholder: &str, focus: bool, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextArea> {
         if let Some((f, _)) = self.fields.get(key) {
             return f.clone();
         }
         let n = self.next_id();
         let id = format!("db-field-{n}");
         let f = cx.new(|cx| {
-            let mut f = TextField::plain(&id, placeholder, cx).max_chars(2000).wrap();
+            let mut f = TextArea::new(&id, placeholder, cx).max_chars(2000).max_lines(10);
             f.set_value(initial, cx);
             f
         });

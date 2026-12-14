@@ -21,6 +21,7 @@ use crate::clock::Clock;
 use crate::edit::BlockOp;
 use crate::engine::{EngineError, EngineStatus, MeetingEngine, Recoverable, StartConfig, engine_for_run};
 use crate::field::{FieldEvent, TextField};
+use crate::textarea::TextArea;
 use crate::meeting::{self, BookmarkType, Meeting};
 use crate::meeting_live::{Live, Phase};
 use crate::meeting_page::{LiveCmd, MeetingEvent, MeetingPage};
@@ -147,7 +148,7 @@ pub struct Meet {
     engine: Box<dyn MeetingEngine>,
     pub live: Option<Live>,
     pub sheet: Option<Sheet>,
-    pub sheet_title: Entity<TextField>,
+    pub sheet_title: Entity<TextArea>,
     /// The search field of the page list.
     sheet_search: Entity<TextField>,
     sheet_page_scroll: ScrollHandle,
@@ -183,7 +184,7 @@ impl Meet {
         let hub = cx.new(MeetingsHub::new);
         let page = cx.new(MeetingPage::new);
         page.update(cx, |p, _| p.set_editor(editor));
-        let sheet_title = cx.new(|cx| TextField::plain("sheet-title", "Título de la reunión", cx).max_chars(120).wrap());
+        let sheet_title = cx.new(|cx| TextArea::new("sheet-title", "Título de la reunión", cx).max_chars(120));
         let sheet_search = cx.new(|cx| TextField::plain("sheet-page-search", "Buscar página…", cx).max_chars(120));
         let subs = vec![
             cx.subscribe(&hub, |this, _, ev: &HubEvent, cx| this.meet_hub_event(ev, cx)),
@@ -867,10 +868,10 @@ impl FolioApp {
     }
 
     /// Put the keyboard focus in one of the sheet's fields.
-    fn meet_focus_field(&mut self, f: Entity<TextField>, cx: &mut Context<Self>) {
+    fn meet_focus_field(&mut self, f: gpui::FocusHandle, cx: &mut Context<Self>) {
         if let Some(h) = self.meet.main_window {
             cx.spawn(async move |_, cx| {
-                h.update(cx, |_, window, cx| f.update(cx, |f, cx| f.focus(window, cx))).ok();
+                h.update(cx, |_, window, cx| window.focus(&f, cx)).ok();
             })
             .detach();
         }
@@ -894,9 +895,9 @@ impl FolioApp {
             let search = self.meet.sheet_search.clone();
             search.update(cx, |f, cx| f.set_value("", cx));
             self.meet_load_pages(cx);
-            self.meet_focus_field(search, cx);
+            self.meet_focus_field(gpui::Focusable::focus_handle(&search, cx), cx);
         } else if prev == Some(Pick::Page) {
-            let title = self.meet.sheet_title.clone();
+            let title = gpui::Focusable::focus_handle(&self.meet.sheet_title, cx);
             self.meet_focus_field(title, cx);
         }
         if prev.is_some() {

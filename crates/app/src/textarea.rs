@@ -1,8 +1,19 @@
-//! A multi-line text box (Quill's composer; docs/QUILL_ARQUITECTURA.md, «Caja de escribir de varias líneas»).
+//! The one text box that wraps: every field whose text can take more than one line (`field.rs` is only the
+//! single-line and password field). Three modes, for what each place needs:
 //!
-//! The text wraps to the width of the box; the box grows from one line up to [`TextArea::max_lines`] and from
-//! there scrolls inside, keeping the caret in view. Enter is [`AreaEvent::Submit`]; Shift+Enter and Ctrl+Enter
-//! (⌘+Enter on macOS) put a new line; pasted text keeps its line breaks. Editing is the one of `field.rs`: caret
+//! - [`TextArea::new`], **wrap**: a sentence (a title, a subtask, a cell). Soft wrap and the box grows with the
+//!   text, but there are no line breaks: Enter (with or without modifiers) is [`FieldEvent::Submit`] and pasted
+//!   line breaks become spaces.
+//! - [`TextArea::multiline`], **notes**: paragraphs. Enter and Shift+Enter put a new line; Ctrl+Enter (⌘+Enter
+//!   on macOS) is Submit.
+//! - [`TextArea::chat`], **chat** (Quill's composer, docs/QUILL_ARQUITECTURA.md): Enter is Submit; Shift+Enter
+//!   and Ctrl+Enter (⌘+Enter) put a new line.
+//!
+//! The box grows up to [`TextArea::max_lines`] and from there scrolls inside, keeping the caret in view; the
+//! height glides (instant with «Reducir movimiento»). By default it is drawn in the app's input frame
+//! (`InputShell`: focus ring, red border and shake on [`TextArea::fail`], optional icon); [`TextArea::bare`]
+//! leaves the frame to its owner. It speaks [`FieldEvent`] like `TextField`, plus [`AreaFocus`] when the
+//! keyboard focus comes or goes. Editing is the one of `field.rs`: caret
 //! and selection with the mouse (click, drag, double click a word, triple click everything, Shift+click) and the
 //! keyboard (arrows, word jumps, Shift to select), plus up and down between visual lines keeping the column,
 //! Home/End of the visual line, select all, copy, cut, paste, undo and redo, and IME through GPUI's input
@@ -18,7 +29,8 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use folio_ui::tokens;
+use folio_ui::primitives::InputShell;
+use folio_ui::{IconName, tokens};
 use gpui::prelude::*;
 use gpui::{
     Bounds, ClipboardItem, ContentMask, Context, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
@@ -26,18 +38,40 @@ use gpui::{
     UTF16Selection, UnderlineStyle, Window, canvas, div, fill, point, px, size,
 };
 
+pub use crate::field::FieldEvent;
 use crate::field::Caret;
 use crate::text;
 
-/// What a text area tells its owner.
+/// The keyboard focus came (`true`) or went: for owners that draw their own frame (`bare`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AreaEvent {
-    Changed,
-    /// Enter without Shift / Ctrl (⌘).
-    Submit,
-    Escape,
-    /// The keyboard focus came or went (the owner animates its frame).
-    Focus(bool),
+pub struct AreaFocus(pub bool);
+
+/// What Enter does and whether line breaks exist (see the module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Wrap,
+    Notes,
+    Chat,
+}
+
+/// What a key press of Enter means in `mode`: `Some(true)` a new line, `Some(false)` submit, `None` nothing
+/// (the IME is composing). `command` is Ctrl (⌘ on macOS).
+pub fn enter_action(mode: Mode, composing: bool, shift: bool, command: bool) -> Option<bool> {
+    if composing {
+        return None;
+    }
+    Some(match mode {
+        Mode::Wrap => false,
+        Mode::Notes => !command,
+        Mode::Chat => shift || command,
+    })
+}
+
+/// Text coming in (paste, `set_value`): line breaks of any system become `\n`, or spaces where the mode has
+/// none; other control characters go (tabs become spaces).
+pub fn clean_for(mode: Mode, s: &str) -> String {
+    let t = clean_paste(s);
+    if mode == Mode::Wrap { t.replace('\n', " ") } else { t }
 }
 
 // ------------------------------------------------------------------ model: wrapping
@@ -294,10 +328,17 @@ pub struct TextArea {
     /// Scroll the caret into view at the next paint.
     reveal: bool,
     was_focused: bool,
-    enter_newline: bool,
+    mode: Mode,
+    framed: bool,
+    icon: Option<IconName>,
+    invalid: bool,
+    shake_epoch: usize,
+    /// The height follows the lines at once (inside a list that measures its rows).
+    steady: bool,
 }
 
-impl EventEmitter<AreaEvent> for TextArea {}
+impl EventEmitter<FieldEvent> for TextArea {}
+impl EventEmitter<AreaFocus> for TextArea {}
 
 impl Focusable for TextArea {
     fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
@@ -316,7 +357,7 @@ impl TextArea {
             cur: Cursor::default(),
             placeholder: placeholder.to_string().into(),
             max_chars: 4000,
-            max_lines: 8,
+            max_lines: 1000,
             disabled: false,
             selecting: false,
             history: History::default(),
@@ -325,23 +366,62 @@ impl TextArea {
             scroll_y: px(0.),
             reveal: false,
             was_focused: false,
-            enter_newline: false,
+            mode: Mode::Wrap,
+            framed: true,
+            icon: None,
+            invalid: false,
+            shake_epoch: 0,
+            steady: false,
         };
         if let Some(d) = test_draft() {
-            me.value = d;
+            me.value = d.replace('\n', " ");
             me.cur = Cursor::at(me.value.len());
         }
         me
     }
 
-    pub fn max_chars(mut self, n: usize) -> Self {
-        self.max_chars = n;
+    /// Notes: Enter and Shift+Enter put a new line, Ctrl+Enter (⌘+Enter) submits.
+    pub fn multiline(mut self) -> Self {
+        self.mode = Mode::Notes;
+        self.redraft();
         self
     }
 
-    /// Enter writes a new line instead of sending (long texts, like the memory import).
-    pub fn enter_newline(mut self) -> Self {
-        self.enter_newline = true;
+    /// Chat: Enter submits, Shift+Enter and Ctrl+Enter (⌘+Enter) put a new line.
+    pub fn chat(mut self) -> Self {
+        self.mode = Mode::Chat;
+        self.redraft();
+        self
+    }
+
+    /// No frame: the owner draws it (and follows [`AreaFocus`]).
+    pub fn bare(mut self) -> Self {
+        self.framed = false;
+        self
+    }
+
+    /// No height glide: for a box inside a `list`, whose rows are measured when the owner asks.
+    pub fn steady(mut self) -> Self {
+        self.steady = true;
+        self
+    }
+
+    /// A leading icon inside the frame.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// The test draft keeps its line breaks where the mode has them.
+    fn redraft(&mut self) {
+        if let Some(d) = test_draft() {
+            self.value = clean_for(self.mode, &d);
+            self.cur = Cursor::at(self.value.len());
+        }
+    }
+
+    pub fn max_chars(mut self, n: usize) -> Self {
+        self.max_chars = n;
         self
     }
 
@@ -355,13 +435,17 @@ impl TextArea {
         &self.value
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.value.is_empty()
+    /// Select the whole text (typing then replaces it).
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.cur.caret = Caret { anchor: 0, head: self.value.len() };
+        cx.notify();
     }
 
-    /// Lines the text takes now (at the last paint).
-    pub fn line_count(&self) -> usize {
-        self.lines
+    /// Mark the box as wrong (red border) and replay the shake.
+    pub fn fail(&mut self, cx: &mut Context<Self>) {
+        self.invalid = true;
+        self.shake_epoch += 1;
+        cx.notify();
     }
 
     pub fn is_focused(&self, window: &Window) -> bool {
@@ -371,11 +455,12 @@ impl TextArea {
     /// Replace the text (undoable), caret at the end.
     pub fn set_value(&mut self, text: &str, cx: &mut Context<Self>) {
         self.history.record(self.snap(), EditKind::Other, Instant::now());
-        self.value = clean_paste(text).chars().take(self.max_chars).collect();
+        self.value = clean_for(self.mode, text).chars().take(self.max_chars).collect();
         self.cur = Cursor::at(self.value.len());
         self.marked.clear();
         self.reveal = true;
-        cx.emit(AreaEvent::Changed);
+        self.invalid = false;
+        cx.emit(FieldEvent::Changed);
         cx.notify();
     }
 
@@ -389,15 +474,9 @@ impl TextArea {
         self.marked.clear();
         self.cur = Cursor::default();
         self.scroll_y = px(0.);
-        cx.emit(AreaEvent::Changed);
+        self.invalid = false;
+        cx.emit(FieldEvent::Changed);
         cx.notify();
-    }
-
-    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
-        if self.disabled != disabled {
-            self.disabled = disabled;
-            cx.notify();
-        }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
@@ -413,7 +492,7 @@ impl TextArea {
         self.cur = Cursor { caret: s.caret, goal_x: None, upstream: false };
         self.cur.caret.clamp(&self.value);
         self.reveal = true;
-        cx.emit(AreaEvent::Changed);
+        cx.emit(FieldEvent::Changed);
         cx.notify();
     }
 
@@ -433,7 +512,8 @@ impl TextArea {
         self.value.replace_range(r.clone(), &clean);
         self.cur = Cursor::at(r.start + clean.len());
         self.reveal = true;
-        cx.emit(AreaEvent::Changed);
+        self.invalid = false;
+        cx.emit(FieldEvent::Changed);
         cx.notify();
     }
 
@@ -467,11 +547,13 @@ impl TextArea {
         let key = ev.keystroke.key.as_str();
         match key {
             // While composing, Enter belongs to the IME (it commits the composition).
-            "enter" if !self.marked.is_empty() => return,
-            "enter" if m.shift || cmd || (!mac && m.control) => self.replace_selection("\n", EditKind::Other, cx),
-            "enter" if self.enter_newline && !self.disabled => self.replace_selection("\n", EditKind::Other, cx),
-            "enter" => cx.emit(AreaEvent::Submit),
-            "escape" => cx.emit(AreaEvent::Escape),
+            "enter" => match enter_action(self.mode, !self.marked.is_empty(), m.shift, cmd) {
+                None => return,
+                Some(true) if !self.disabled => self.replace_selection("\n", EditKind::Other, cx),
+                Some(true) => return,
+                Some(false) => cx.emit(FieldEvent::Submit),
+            },
+            "escape" => cx.emit(FieldEvent::Escape),
             _ if self.disabled => return,
             "a" if cmd => {
                 self.cur.caret = Caret { anchor: 0, head: len };
@@ -492,7 +574,7 @@ impl TextArea {
             }
             "v" if cmd => {
                 if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.replace_selection(&clean_paste(&t), EditKind::Other, cx);
+                    self.replace_selection(&clean_for(self.mode, &t), EditKind::Other, cx);
                 }
             }
             "z" if cmd && m.shift => self.redo(cx),
@@ -744,7 +826,7 @@ impl Render for TextArea {
         let focused = self.focus.is_focused(window) && !self.disabled;
         if focused != self.was_focused {
             self.was_focused = focused;
-            cx.emit(AreaEvent::Focus(focused));
+            cx.emit(AreaFocus(focused));
         }
         let empty = self.value.is_empty() && self.marked.is_empty();
         let me: Entity<Self> = cx.entity();
@@ -876,16 +958,36 @@ impl Render for TextArea {
             .when(empty, |d| d.child(div().absolute().top_0().left_0().w_full().text_color(t.text_faint).overflow_hidden().text_ellipsis().whitespace_nowrap().child(self.placeholder.clone())))
             .child(div().absolute().top_0().left_0().size_full().child(surface));
         // The height glides to the new number of lines (instant with «Reducir movimiento»).
-        let grow = folio_ui::motion::tween(
-            div().w_full().overflow_hidden().child(body),
-            gpui::ElementId::Name(format!("{}-h", self.id).into()),
-            &t,
-            target_h,
-            t.motion_base,
-            0.,
-            |d, h: f32| d.h(px(h.max(1.))),
-        );
-        div()
+        let grow = if self.steady {
+            div().w_full().overflow_hidden().h(px(target_h)).child(body).into_any_element()
+        } else {
+            folio_ui::motion::tween(
+                div().w_full().overflow_hidden().child(body),
+                gpui::ElementId::Name(format!("{}-h", self.id).into()),
+                &t,
+                target_h,
+                t.motion_base,
+                0.,
+                |d, h: f32| d.h(px(h.max(1.))),
+            )
+            .into_any_element()
+        };
+        let inner: gpui::AnyElement = if self.framed {
+            // In the app's input frame, a little air above and below the lines.
+            let mut shell = InputShell::new(gpui::ElementId::Name(format!("{}-shell", self.id).into()))
+                .focused(focused)
+                .invalid(self.invalid)
+                .disabled(self.disabled)
+                .grow(true)
+                .content(div().w_full().my(t.space_1).child(grow));
+            if let Some(i) = self.icon {
+                shell = shell.icon(i);
+            }
+            shell.into_any_element()
+        } else {
+            grow.into_any_element()
+        };
+        let frame = div()
             .id(gpui::ElementId::Name(self.id.clone()))
             .w_full()
             .track_focus(&self.focus)
@@ -896,7 +998,12 @@ impl Render for TextArea {
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.selecting = false))
             .on_scroll(cx.listener(Self::on_scroll))
             .cursor_text()
-            .child(grow)
+            .child(inner);
+        if self.shake_epoch > 0 {
+            folio_ui::motion::shake(frame, folio_ui::motion::replay_id(format!("{}-shake", self.id), self.shake_epoch), &t).into_any_element()
+        } else {
+            frame.into_any_element()
+        }
     }
 }
 
@@ -1023,5 +1130,48 @@ mod tests {
         assert_eq!(shown("una línea"), 1);
         assert_eq!(shown("a\nb\nc"), 3);
         assert_eq!(shown(&"x\n".repeat(30)), 8, "past 8 lines it scrolls inside");
+    }
+
+    /// (From `field.rs`, when wrapping lived there.) A line broken at a space gives its end to the next line;
+    /// a line ending in a hard break keeps it; the end of the text is on the last line.
+    #[test]
+    fn textarea_a_soft_break_gives_its_end_to_the_next_line_but_a_hard_break_keeps_it() {
+        let t = "hola mundo";
+        let l = wrap(t, 50., &mut mono); // «hola » «mundo»
+        assert_eq!(line_of(&l, 4, false), 0);
+        assert_eq!(line_of(&l, 5, false), 1, "the start of the next line");
+        assert_eq!(line_of(&l, 10, false), 1, "the end of the text is on the last line");
+        let t = "a\nb";
+        let l = wrap(t, 50., &mut mono);
+        assert_eq!(line_of(&l, 1, false), 0, "before the line break");
+        assert_eq!(line_of(&l, 2, false), 1);
+    }
+
+    /// Wrap mode (titles, subtasks, cells): every Enter submits, there are no line breaks.
+    #[test]
+    fn textarea_wrap_mode_has_no_line_breaks() {
+        for (shift, cmd) in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(enter_action(Mode::Wrap, false, shift, cmd), Some(false), "shift {shift} cmd {cmd}");
+        }
+        assert_eq!(clean_for(Mode::Wrap, "uno\r\ndos\rtres\n\tcuatro"), "uno dos tres  cuatro");
+        // the text still wraps visually and grows
+        assert_eq!(wrap("titulo de la reunion", 60., &mut mono).len(), 4);
+    }
+
+    /// Notes: Enter and Shift+Enter are new lines, Ctrl/⌘+Enter submits. Chat: the other way round.
+    #[test]
+    fn textarea_enter_follows_the_mode() {
+        assert_eq!(enter_action(Mode::Notes, false, false, false), Some(true));
+        assert_eq!(enter_action(Mode::Notes, false, true, false), Some(true));
+        assert_eq!(enter_action(Mode::Notes, false, false, true), Some(false));
+        assert_eq!(enter_action(Mode::Chat, false, false, false), Some(false));
+        assert_eq!(enter_action(Mode::Chat, false, true, false), Some(true));
+        assert_eq!(enter_action(Mode::Chat, false, false, true), Some(true));
+        // while the IME composes, Enter is the IME's
+        for m in [Mode::Wrap, Mode::Notes, Mode::Chat] {
+            assert_eq!(enter_action(m, true, false, false), None);
+        }
+        assert_eq!(clean_for(Mode::Notes, "a\r\nb"), "a\nb");
+        assert_eq!(clean_for(Mode::Chat, "a\rb"), "a\nb");
     }
 }

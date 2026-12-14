@@ -39,6 +39,7 @@ use gpui::{
 use crate::cal_model::{MONTHS, MONTHS_SHORT, WEEKDAYS, WEEKDAYS_SHORT, day_short, day_title, hm};
 use crate::calendar_view::cal_color;
 use crate::field::{FieldEvent, TextField};
+use crate::textarea::{Mode, TextArea, clean_for};
 
 // ------------------------------------------------------------------------------ interface
 
@@ -507,9 +508,9 @@ pub struct EventSheet {
     focus: FocusHandle,
     leaving: bool,
     epoch: usize,
-    title: Entity<TextField>,
-    location: Entity<TextField>,
-    notes: Entity<TextField>,
+    title: Entity<TextArea>,
+    location: Entity<TextArea>,
+    notes: Entity<TextArea>,
     start_time: Entity<TextField>,
     end_time: Entity<TextField>,
     span: Span,
@@ -558,16 +559,15 @@ impl EventSheet {
         } else {
             normalize_alarms(input.data.alarms.clone())
         };
-        let title = cx.new(|cx| TextField::plain("fs-title", "Título del evento", cx).max_chars(120).wrap());
-        let location = cx.new(|cx| TextField::plain("fs-loc", "Añadir ubicación", cx).icon(IconName::Pin).max_chars(200).wrap());
-        let notes = cx.new(|cx| TextField::plain("fs-notes", "Notas del evento", cx).icon(IconName::FileText).max_chars(4000).multiline());
+        let title = cx.new(|cx| TextArea::new("fs-title", "Título del evento", cx).max_chars(120));
+        let location = cx.new(|cx| TextArea::new("fs-loc", "Añadir ubicación", cx).icon(IconName::Pin).max_chars(200));
+        let notes = cx.new(|cx| TextArea::new("fs-notes", "Notas del evento", cx).icon(IconName::FileText).max_chars(4000).max_lines(12).multiline());
         let start_time = cx.new(|cx| TextField::plain("fs-stime", "", cx).max_chars(8));
         let end_time = cx.new(|cx| TextField::plain("fs-etime", "", cx).max_chars(8));
         title.update(cx, |f, cx| f.set_value(&input.data.title, cx));
         location.update(cx, |f, cx| f.set_value(&input.data.location, cx));
-        // Notes are one line here: the text field has no multi-line mode yet.
-        let one_line = input.data.notes.replace(['\r', '\n'], " ");
-        notes.update(cx, |f, cx| f.set_value(&one_line, cx));
+        // Notes keep their paragraphs (Enter is a new line there; Ctrl+Enter saves).
+        notes.update(cx, |f, cx| f.set_value(&input.data.notes, cx));
         start_time.update(cx, |f, cx| f.set_value(&hm(span.start_min), cx));
         end_time.update(cx, |f, cx| f.set_value(&hm(span.end_min), cx));
 
@@ -927,9 +927,9 @@ impl EventSheet {
         let mut data = self.input.data.clone();
         data.title = self.title.read(cx).value().trim().to_string();
         data.location = self.location.read(cx).value().trim().to_string();
-        let notes_in = self.input.data.notes.replace(['\r', '\n'], " ");
+        let notes_in = clean_for(Mode::Notes, &self.input.data.notes);
         let notes_now = self.notes.read(cx).value().to_string();
-        // Untouched notes keep their line breaks (the field shows them on one line).
+        // Untouched notes stay byte for byte as they came (`\r\n`, tabs).
         if notes_now != notes_in {
             data.notes = notes_now.trim().to_string();
         }
@@ -1836,7 +1836,7 @@ impl Render for EventSheet {
         let title = div()
             .flex()
             .flex_col()
-            // The field shakes and turns red by itself (`TextField::fail`).
+            // The field shakes and turns red by itself (`TextArea::fail`).
             .child(div().font_family(t.title_family()).text_size(t.text_lg).child(self.title.clone()))
             .children(title_error);
 

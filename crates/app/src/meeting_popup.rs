@@ -47,7 +47,7 @@ pub struct PopupView {
     fold_after_ask: bool,
     ask_epoch: usize,
     /// "Nota" open: the field takes the transcript's place until Intro or Escape.
-    note: Option<(Entity<crate::field::TextField>, gpui::Subscription)>,
+    note: Option<(Entity<crate::textarea::TextArea>, gpui::Subscription)>,
 }
 
 impl PopupView {
@@ -68,8 +68,8 @@ impl PopupView {
 
     /// Open the note field (focused: clicking it brought this window to the front).
     fn open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::field::{FieldEvent, TextField};
-        let f = cx.new(|cx| TextField::plain("pop-note", "Qué quieres apuntar", cx).max_chars(crate::meeting::BOOKMARK_LABEL_MAX).wrap());
+        use crate::textarea::{FieldEvent, TextArea};
+        let f = cx.new(|cx| TextArea::new("pop-note", "Qué quieres apuntar", cx).max_chars(crate::meeting::BOOKMARK_LABEL_MAX).max_lines(3));
         let sub = cx.subscribe(&f, |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
                 let v = f.read(cx).value().trim().to_string();

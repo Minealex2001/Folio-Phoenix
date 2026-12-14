@@ -21,7 +21,7 @@ use gpui::{App, AppContext, Context, Entity, EventEmitter, ScrollHandle, Subscri
 use super::backend::{self, ConvMeta, StoredTurn};
 use super::prefs::{self, QuillPrefs};
 use crate::field::{FieldEvent, TextField};
-use crate::textarea::{AreaEvent, TextArea};
+use crate::textarea::{AreaFocus, TextArea};
 
 /// Longest question accepted (characters).
 pub const MAX_QUESTION: usize = 4000;
@@ -269,8 +269,8 @@ pub fn debug_env(name: &str) -> Option<String> {
 
 impl QuillHub {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8));
-        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8));
+        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare());
+        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare());
         let conv_query = cx.new(|cx| TextField::plain("quill-conv-search", "Buscar conversaciones", cx).icon(folio_ui::IconName::Search).max_chars(80));
         let rename_field = cx.new(|cx| TextField::plain("quill-rename", "Nombre de la conversación", cx).max_chars(120));
         let key_field = cx.new(|cx| TextField::secret("quill-key", "Pega aquí tu clave", cx).max_chars(400));
@@ -295,8 +295,11 @@ impl QuillHub {
                     this.setup_save_key(cx);
                 }
             }),
-            cx.subscribe(&input_panel, |this, _, ev: &AreaEvent, cx| this.on_input(Surface::Panel, ev, cx)),
-            cx.subscribe(&input_full, |this, _, ev: &AreaEvent, cx| this.on_input(Surface::Full, ev, cx)),
+            cx.subscribe(&input_panel, |this, _, ev: &FieldEvent, cx| this.on_input(Surface::Panel, ev, cx)),
+            cx.subscribe(&input_full, |this, _, ev: &FieldEvent, cx| this.on_input(Surface::Full, ev, cx)),
+            // the composer's frame follows the focus
+            cx.subscribe(&input_panel, |_, _, _: &AreaFocus, cx| cx.notify()),
+            cx.subscribe(&input_full, |_, _, _: &AreaFocus, cx| cx.notify()),
             cx.subscribe(&conv_query, |_, _, ev: &FieldEvent, cx| {
                 if matches!(ev, FieldEvent::Changed) {
                     cx.notify();
@@ -513,15 +516,15 @@ impl QuillHub {
 
     // -- composer ------------------------------------------------------------------------------
 
-    fn on_input(&mut self, surface: Surface, ev: &AreaEvent, cx: &mut Context<Self>) {
+    fn on_input(&mut self, surface: Surface, ev: &FieldEvent, cx: &mut Context<Self>) {
         match ev {
-            AreaEvent::Submit => self.submit(surface, cx),
-            AreaEvent::Escape => {
+            FieldEvent::Submit => self.submit(surface, cx),
+            FieldEvent::Escape => {
                 if self.running.is_some() {
                     self.cancel(cx);
                 }
             }
-            AreaEvent::Changed | AreaEvent::Focus(_) => cx.notify(),
+            FieldEvent::Changed => cx.notify(),
         }
     }
 
