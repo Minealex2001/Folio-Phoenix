@@ -82,10 +82,47 @@ function Invoke-WorkerBuild([string[]]$extra, [string]$crate = "meeting-worker",
     return 0
 }
 
-# Spike (not shipped): `./x.ps1 llm [cargo build args]` builds crates/llm-worker the same way, in E:\fllm.
+# Quill's engine: `./x.ps1 llm [cargo build args]` builds folio-llm-worker (plain Rust, release) and puts the
+# official llama-server build pinned in crates\llm-worker\llama.json (Windows, Vulkan) in target\<profile>\llama,
+# next to folio.exe in target\debug and target\release, where Folio looks for them (crates/llm/src/engine.rs).
+# The zip comes from the llama.cpp GitHub release, is checked against its SHA-256 and cached in target\llama-cache.
 if ($args.Count -gt 0 -and $args[0] -eq "llm") {
     $rest = @($args | Select-Object -Skip 1)
-    exit (Invoke-WorkerBuild $rest "llm-worker" "\fllm")
+    $root = $PSScriptRoot
+    cargo build --release -p folio-llm-worker @rest | Out-Host
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $pin = Get-Content (Join-Path $root "crates\llm-worker\llama.json") -Raw | ConvertFrom-Json
+    $asset = $pin.assets.'windows-x86_64'
+    $cache = Join-Path $root "target\llama-cache"
+    New-Item -ItemType Directory -Force $cache | Out-Null
+    $zip = Join-Path $cache $asset.file
+    if (-not (Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() -ne $asset.sha256) {
+        Write-Host "Downloading llama.cpp $($pin.tag) ($($asset.file), $([math]::Round($asset.bytes / 1MB)) MB) from GitHub..."
+        Invoke-WebRequest -Uri ($pin.base_url + $asset.file) -OutFile "$zip.part" -UseBasicParsing
+        $got = (Get-FileHash "$zip.part" -Algorithm SHA256).Hash.ToLower()
+        if ($got -ne $asset.sha256) { Remove-Item "$zip.part"; Write-Error "llama.cpp zip checksum mismatch ($got)"; exit 1 }
+        Move-Item "$zip.part" $zip -Force
+    }
+    $tmp = Join-Path $cache "unpacked-$($pin.tag)"
+    if (-not (Test-Path (Join-Path $tmp "llama-server.exe"))) {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+        Expand-Archive $zip -DestinationPath $tmp -Force
+    }
+    foreach ($p in "debug", "release") {
+        $d = Join-Path $root "target\$p"
+        $l = Join-Path $d "llama"
+        Remove-Item -Recurse -Force $l -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force $l | Out-Null
+        foreach ($pattern in $pin.windows_files) {
+            $found = @(Get-ChildItem (Join-Path $tmp $pattern) -File -ErrorAction SilentlyContinue)
+            if ($found.Count -eq 0) { Write-Error "llama.cpp $($pin.tag): $pattern not in the zip"; exit 1 }
+            $found | Copy-Item -Destination $l
+        }
+        Copy-Item (Join-Path $root "licenses\texts\llama.cpp-LICENSE.txt") (Join-Path $l "LICENSE-llama.cpp")
+        if ($p -ne "release") { Copy-Item (Join-Path $root "target\release\folio-llm-worker.exe") $d -Force }
+    }
+    & (Join-Path $root "target\release\folio-llm-worker.exe") --status
+    exit $LASTEXITCODE
 }
 # Third-party licences: `./x.ps1 licenses` regenerates THIRD-PARTY-NOTICES.md, the copy embedded in the app and
 # licenses/INVENTARIO.md; `./x.ps1 licenses --check` fails if they are stale or a licence is not allowed (about.toml).

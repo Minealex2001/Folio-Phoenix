@@ -78,6 +78,9 @@ Source: "{#SourceDir}\folio.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; The meeting worker (whisper.cpp with Vulkan) and sherpa-onnx's two DLLs (speaker separation).
 Source: "{#SourceDir}\folio-meeting-worker.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; Quill's engine: its worker and the official llama-server build (Vulkan) in llama\ (x.ps1 llm).
+Source: "{#SourceDir}\folio-llm-worker.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\llama\*"; DestDir: "{app}\llama"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
 Source: "..\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 

@@ -2063,7 +2063,9 @@ dependencies = [
  "folio-formula",
  "folio-icons",
  "folio-interop",
+ "folio-llm",
  "folio-meeting",
+ "folio-quill",
  "folio-secrets",
  "folio-store",
  "folio-ui",
@@ -2165,12 +2167,27 @@ dependencies = [
 name = "folio-llm"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "ureq 3.6.0",
+ "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "folio-llm-worker"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq 3.6.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2201,6 +2218,7 @@ dependencies = [
  "folio-store",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

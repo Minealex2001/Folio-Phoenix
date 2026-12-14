@@ -269,10 +269,13 @@ impl Who {
 // HTTP plumbing
 // ---------------------------------------------------------------------------------------------------------------
 
-/// A fresh agent for one request: nothing shared, so `shutdown` only touches this request.
-pub(crate) fn agent(timeout: Duration) -> ureq::Agent {
+/// A fresh agent for one request: nothing shared, so `shutdown` only touches this request. A loopback URL
+/// (the embedded engine, Ollama or LM Studio on this computer) never goes through a proxy from the environment.
+pub(crate) fn agent(timeout: Duration, url: &str) -> ureq::Agent {
     let t = Some(timeout);
-    ureq::Agent::config_builder()
+    let builder = ureq::Agent::config_builder();
+    let builder = if crate::Egress::of_url(url) == crate::Egress::Local { builder.proxy(None) } else { builder };
+    builder
         .http_status_as_error(false)
         .user_agent("Folio")
         .timeout_resolve(t)
@@ -308,7 +311,7 @@ pub(crate) fn get_json(
     url: &str,
     headers: &[(&'static str, String)],
 ) -> Result<serde_json::Value, LlmError> {
-    let agent = agent(timeout);
+    let agent = agent(timeout, url);
     let mut req = agent.get(url);
     for (k, v) in headers {
         req = req.header(*k, v.as_str());
@@ -366,7 +369,7 @@ pub(crate) fn run_stream(
         return Err(LlmError::cancelled());
     }
     let started = Instant::now();
-    let agent = agent(timeout);
+    let agent = agent(timeout, &post.url);
     let (tx, rx) = mpsc::channel::<Msg>();
     let helper_agent = agent.clone();
     let helper_cancel = cancel.clone();

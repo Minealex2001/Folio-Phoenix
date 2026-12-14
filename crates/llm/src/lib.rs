@@ -19,4 +19,24 @@ pub mod download;
 pub mod engine;
 pub mod hardware;
 
-// `pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider>`: added by the providers agent.
+pub use anthropic::AnthropicProvider;
+pub use fake::{FakeProvider, FakeScript};
+pub use gemini::GeminiProvider;
+pub use openai::OpenAiCompat;
+
+/// The chat provider for a configuration: the embedded engine, Ollama, LM Studio, OpenAI and Mistral speak Chat
+/// Completions ([`OpenAiCompat`]); Anthropic and Gemini have their own clients; `Fake` is deterministic.
+pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
+    match cfg.kind {
+        ProviderKind::Embedded
+        | ProviderKind::Ollama
+        | ProviderKind::LmStudio
+        | ProviderKind::OpenAi
+        | ProviderKind::Mistral => {
+            Box::new(OpenAiCompat::new(cfg))
+        }
+        ProviderKind::Anthropic => Box::new(AnthropicProvider::new(cfg)),
+        ProviderKind::Gemini => Box::new(GeminiProvider::new(cfg)),
+        ProviderKind::Fake => Box::new(FakeProvider::from_config(&cfg)),
+    }
+}

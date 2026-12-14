@@ -29,7 +29,7 @@ struct Bin {
     root: &'static str,
 }
 
-const BINS: [Bin; 2] = [
+const BINS: [Bin; 3] = [
     Bin { name: "folio", about_manifest: "crates/app/Cargo.toml", workspace: "Cargo.toml", lock: "Cargo.lock", root: "folio-app" },
     Bin {
         name: "folio-meeting-worker",
@@ -37,6 +37,14 @@ const BINS: [Bin; 2] = [
         workspace: "crates/meeting-worker/Cargo.toml",
         lock: "crates/meeting-worker/Cargo.lock",
         root: "folio-meeting-worker",
+    },
+    // Quill's engine worker (it starts the bundled llama-server, listed in licenses/extra.json)
+    Bin {
+        name: "folio-llm-worker",
+        about_manifest: "crates/llm-worker/Cargo.toml",
+        workspace: "Cargo.toml",
+        lock: "Cargo.lock",
+        root: "folio-llm-worker",
     },
 ];
 

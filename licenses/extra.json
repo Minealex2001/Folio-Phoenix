@@ -192,6 +192,54 @@
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
       "note": "Modelo de 3D-Speaker (ModelScope iic/speech_campplus_sv_en_voxceleb_16k, «Apache License 2.0») convertido a ONNX por k2-fsa. Entrenado con VoxCeleb, cuyos metadatos publica la Universidad de Oxford con CC BY-SA 4.0.",
       "texts": [{ "file": "licenses/texts/3d-speaker-LICENSE.txt" }]
+    },
+    {
+      "name": "llama.cpp (llama-server y ggml)", "version": "b12977 (v1.1.1)", "kind": "binary", "license": "MIT",
+      "url": "https://github.com/ggml-org/llama.cpp", "bins": ["llama-server"], "os": ["windows", "macos", "linux"],
+      "note": "Motor de los modelos locales de Quill: compilación oficial de la versión de GitHub (Vulkan en Windows y Linux, Metal en macOS), sin modificar, en la carpeta llama junto a folio-llm-worker. Fijada en crates/llm-worker/llama.json.",
+      "texts": [{ "file": "licenses/texts/llama.cpp-LICENSE.txt" }]
+    },
+    {
+      "name": "LLVM OpenMP (libomp)", "version": "de llama.cpp b12977", "kind": "binary", "license": "Apache-2.0 WITH LLVM-exception",
+      "url": "https://github.com/llvm/llvm-project/tree/main/openmp", "bins": ["llama-server"], "os": ["windows"],
+      "note": "libomp.dll, incluida en la compilación oficial de llama.cpp para Windows.",
+      "texts": [{ "file": "licenses/texts/llvm-openmp-LICENSE.txt" }]
+    },
+    {
+      "name": "Gemma 4 12B (gemma-4-12B-it-Q4_0.gguf)", "version": "GGUF Q4_0", "kind": "model", "license": "Apache-2.0",
+      "url": "https://huggingface.co/ggml-org/gemma-4-12B-it-GGUF", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Modelo de Google (google/gemma-4-12B-it, Apache-2.0) convertido a GGUF por ggml-org; se descarga al elegirlo para Quill.",
+      "texts": [{ "file": "licenses/texts/apache-2.0.txt" }]
+    },
+    {
+      "name": "Qwen3.5 4B (Qwen3.5-4B-Q4_K_M.gguf)", "version": "GGUF Q4_K_M", "kind": "model", "license": "Apache-2.0",
+      "url": "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Modelo de Alibaba Cloud (Qwen/Qwen3.5-4B, Apache-2.0) convertido a GGUF por ggml-org; se descarga al elegirlo para Quill.",
+      "texts": [{ "file": "licenses/texts/qwen3.5-LICENSE.txt" }]
+    },
+    {
+      "name": "Qwen3.5 0.8B (Qwen3.5-0.8B-Q8_0.gguf)", "version": "GGUF Q8_0", "kind": "model", "license": "Apache-2.0",
+      "url": "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Modelo de Alibaba Cloud (Qwen/Qwen3.5-0.8B, Apache-2.0) convertido a GGUF por ggml-org; se descarga al elegirlo para Quill.",
+      "texts": [{ "file": "licenses/texts/qwen3.5-LICENSE.txt" }]
+    },
+    {
+      "name": "gpt-oss 20B (gpt-oss-20b-MXFP4.gguf)", "version": "GGUF MXFP4", "kind": "model", "license": "Apache-2.0",
+      "url": "https://huggingface.co/ggml-org/gpt-oss-20b-GGUF", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Modelo de OpenAI (openai/gpt-oss-20b, Apache-2.0 con su política de uso) convertido a GGUF por ggml-org; se descarga al elegirlo para Quill.",
+      "texts": [{ "file": "licenses/texts/gpt-oss-LICENSE.txt" }, { "file": "licenses/texts/gpt-oss-USAGE_POLICY.txt" }]
+    },
+    {
+      "name": "EmbeddingGemma 2 (embeddinggemma-2-Q8_0.gguf)", "version": "GGUF Q8_0", "kind": "model", "license": "Apache-2.0",
+      "url": "https://huggingface.co/ggml-org/embeddinggemma-2-GGUF", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Modelo de búsqueda por significado de Google (google/embeddinggemma-2, Apache-2.0) convertido a GGUF por ggml-org; se descarga para el índice de Quill.",
+      "texts": [{ "file": "licenses/texts/apache-2.0.txt" }]
+    },
+    {
+      "name": "Qwen3 Embedding 0.6B (Qwen3-Embedding-0.6B-Q8_0.gguf)", "version": "GGUF Q8_0", "kind": "model", "license": "Apache-2.0",
+      "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF", "bins": ["descarga"], "os": ["windows", "macos", "linux"],
+      "note": "Modelo de búsqueda por significado de Alibaba Cloud (Apache-2.0), GGUF oficial de Qwen; alternativa para el índice de Quill.",
+      "texts": [{ "file": "licenses/texts/apache-2.0.txt" }]
     }
   ]
 }

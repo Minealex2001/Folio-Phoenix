@@ -6,6 +6,9 @@
 #   PROFILE=debug tools/macos/bundle.sh   debug build   -> target/debug/Folio.app (bundle id app.folio.dev)
 #   CHANNEL=nightly tools/macos/bundle.sh Nightly: "Folio Nightly.app", bundle id app.folio.nightly (installs beside Folio)
 #   WORKER=0 tools/macos/bundle.sh        without the meeting worker (Meetings then says it cannot record)
+#   LLM=1 tools/macos/bundle.sh           with Quill's engine: folio-llm-worker and the official llama-server
+#                                         (Metal) in Contents/MacOS/llama (tools/llama/fetch.sh; its licence
+#                                         in Contents/Resources/LICENSE-llama.cpp)
 #   BUILD=2026.1213.1848 tools/macos/bundle.sh
 #                                         CFBundleVersion (default: the Cargo.toml version). Apple: "For macOS
 #                                         apps, increment the build version before you distribute a build"
@@ -27,6 +30,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 PROFILE="${PROFILE:-release}"
 WORKER="${WORKER:-1}"
+LLM="${LLM:-0}"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 BUILD="${BUILD:-$VERSION}"
 case "$BUILD" in
@@ -49,6 +53,9 @@ cargo build $FLAG -p folio-app
 if [ "$WORKER" = 1 ]; then
     cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --no-default-features --features metal --target-dir "$TARGET/worker"
 fi
+if [ "$LLM" = 1 ]; then
+    cargo build --release -p folio-llm-worker
+fi
 
 APP="$TARGET/$PROFILE/$NAME.app"
 rm -rf "$APP"
@@ -56,6 +63,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TARGET/$PROFILE/folio" "$APP/Contents/MacOS/folio"
 if [ "$WORKER" = 1 ]; then
     cp "$TARGET/worker/release/folio-meeting-worker" "$APP/Contents/MacOS/"
+fi
+if [ "$LLM" = 1 ]; then
+    cp "$TARGET/release/folio-llm-worker" "$APP/Contents/MacOS/"
+    tools/llama/fetch.sh "$APP/Contents/MacOS/llama" "$APP/Contents/Resources/LICENSE-llama.cpp"
 fi
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUILD@/$BUILD/g" -e "s/@BUNDLE_ID@/$ID/g" -e "s/@APP_NAME@/$NAME/g" tools/macos/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
@@ -69,6 +80,15 @@ if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
     ENT=tools/macos/entitlements.plist
     if [ -f "$APP/Contents/MacOS/folio-meeting-worker" ]; then
         codesign --force --options runtime --timestamp --entitlements "$ENT" --sign "$MACOS_SIGN_IDENTITY" "$APP/Contents/MacOS/folio-meeting-worker"
+    fi
+    # Quill's engine: llama-server and its libraries (not the version links), then the worker; no entitlements
+    if [ -d "$APP/Contents/MacOS/llama" ]; then
+        for f in "$APP/Contents/MacOS/llama/"*; do
+            [ -L "$f" ] || codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$f"
+        done
+    fi
+    if [ -f "$APP/Contents/MacOS/folio-llm-worker" ]; then
+        codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP/Contents/MacOS/folio-llm-worker"
     fi
     codesign --force --options runtime --timestamp --entitlements "$ENT" --sign "$MACOS_SIGN_IDENTITY" "$APP"
     codesign --verify --strict --verbose=2 "$APP"
