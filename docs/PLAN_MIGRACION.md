@@ -1123,3 +1123,34 @@ calendario del sistema en los tres sistemas. Solo lectura, sin secreto, como una
 Integraciones (`syscal.rs`, `syscal/{macos,windows,linux}.rs`). Detalle y estado en
 `docs/CALENDARIO_SISTEMA.md`: macOS (EventKit) y Windows (almacén de citas) solo compilan, con sondas en CI;
 Linux (Evolution Data Server) probado en CI; la pantalla, con el motor simulado bajo Xvfb. KDE sin hacer.
+
+## Quill, primera entrega: preguntar a la libreta (2026-12-14, `cloud/quill-preguntar`, PR #11)
+
+Solo lectura: se pregunta y responde con citas. Arquitectura y reparto en `docs/QUILL_ARQUITECTURA.md`.
+
+- **Proveedores** (`crates/llm`, `folio-llm`): motor de Folio, Ollama, LM Studio, OpenAI, Claude, Gemini y
+  Mistral (añadido a petición del dueño; «Recomendada» para Mistral y los locales), con streaming, cancelar
+  (cierra la conexión) y errores en español sin la clave. Probados contra dobles HTTP locales escritos según
+  la documentación oficial de cada uno (citada en cada módulo); **sin probar contra las API reales**.
+- **Motor integrado** (`crates/llm-worker`, `folio-llm-worker` + `llama-server` oficial b12977, Vulkan en
+  Windows y Linux, Metal en macOS): carga al usar, descarga tras 5 min sin uso, muere con Folio, catálogo con
+  SHA-256 fijos, descarga reanudable, regla «este equipo puede / no puede». Probado de verdad en Windows
+  (RTX 5080): Qwen3.5 0.8B y 4B, EmbeddingGemma 2. macOS y Linux: los instaladores lo llevan y su prueba
+  arranca `folio-llm-worker --status` en CI; sin GPU real.
+- **Índice** (migración 8 `quill`, `crates/store/src/quill.rs`, `crates/quill`): dentro de cada libreta y
+  cifrado con ella; disparadores en páginas, bloques y eventos; FTS5 siempre y vectores locales si el equipo
+  puede; RRF; la página abierta como contexto; «No lo sé»; prueba de inyección. Conversaciones guardadas en
+  la libreta (los chats temporales no).
+- **Copia antes de cambiar de formato**: abrir una libreta de formato anterior hace antes una copia completa
+  (`Copias de seguridad/Antes del formato N`); sin copia no se migra. Antes solo la hacía el actualizador.
+- **Interfaz** (`crates/app/src/quill/`): «Quill» en el menú (pantalla completa con conversaciones), pestaña
+  del panel derecho, chat temporal, configuración (motor / servidor local / clave), Ajustes › Quill e IA,
+  aviso antes del primer envío a cada proveedor en la nube y línea «Todo se quedó en este equipo» / «Salió del
+  equipo: …» bajo cada respuesta. Probado en la app en Windows con el proveedor falso y con el motor real.
+  El primer uso ya no dice «Próximamente».
+- **Sin verificar**: claves reales de OpenAI, Claude, Gemini y Mistral; Ollama y LM Studio reales; la app en
+  macOS y Linux; el motor con Metal; la convivencia cuando el modelo no cabe junto a la transcripción (solo
+  prueba unitaria); el conjunto `eval/` del estudio en el flujo manual `llm-real`. La cita abre el bloque pero
+  no lo resalta. El modelo de 4B falló una paráfrasis de nueve.
+- **Siguiente** (decidido por el dueño el 2026-12-14): memoria automática, acciones con permiso y servidor MCP
+  local, en esta misma rama.

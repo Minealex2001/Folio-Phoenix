@@ -138,6 +138,15 @@ Decidido por el dueño (2026-12-10):
 - Deshacer por turno y por cambio, más el historial de la página; sin vista de «actividad de Quill».
 - Cada respuesta indica, en pequeño, si algo salió del equipo y a qué proveedor.
 - La entrada «Quill» del menú es un chat a pantalla completa; la memoria es una pantalla dentro de Quill.
+- Estado (2026-12-14, PR #11 `cloud/quill-preguntar`): primera entrega, solo preguntar con citas. Piezas:
+  `crates/llm` (proveedores y motor), `crates/llm-worker` (vida de `llama-server` b12977), `crates/quill`
+  (trocear, índice, recuperar, prompt, citas), `crates/store/src/quill.rs` (migración 8), `crates/app/src/quill/`.
+  Detalle, reparto y pendientes en `docs/QUILL_ARQUITECTURA.md` y en el plan. Proveedores: motor de Folio,
+  Ollama, LM Studio, OpenAI, Claude, Gemini y **Mistral** (pedido por el dueño); «Recomendada» para Mistral y
+  los locales. Claves solo en el llavero (`quill/provider/<id>`). `./x.ps1 llm` prepara worker y llama-server.
+  Abrir una libreta de formato anterior hace antes una copia (`set_migration_backup_hook`).
+- Siguiente (dueño, 2026-12-14): memoria automática, acciones con permiso y **el servidor MCP local, que es
+  parte de Quill**, en la misma rama; luego reuniones, segundo plano y contexto (`@`, adjuntos, plantillas).
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 
@@ -214,6 +223,9 @@ del evento externo y su proveedor.
   `FOLIO_FAKE_MEETING=1` (motor simulado, solo debug; con `FOLIO_FAKE_MEETING_RECOVER=1` ofrece una
   grabación recuperable y con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo), `FOLIO_MEETING_FILES`,
   `FOLIO_MODELS_DIR`,
+  `FOLIO_QUILL_FAKE=1` (Quill con el proveedor falso, solo debug; `FOLIO_QUILL_FAKE_MODEL`, `_DELAY_MS`, `_AS=<proveedor>`),
+  `FOLIO_QUILL_IDLE_SECS`, `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
+  `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado), y el actualizador contra un servidor local (solo debug):
   `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
