@@ -1222,6 +1222,25 @@ Solo lectura: se pregunta y responde con citas. Arquitectura y reparto en `docs/
 - **Siguiente** (decidido por el dueño el 2026-12-14): memoria automática, acciones con permiso y servidor MCP
   local, en esta misma rama.
 
+### Mejoras propuestas para Quill (2026-12-14, apuntadas a petición del dueño, sin empezar)
+
+Por orden de prioridad propuesta. Cada una empieza con su mockup.
+
+1. **Quill dentro del editor.** Hoy solo vive en su chat (pantalla, panel, esquina) y hay que salir de lo que
+   se escribe. Al seleccionar texto, «Pregúntale a Quill» con mejorar, resumir, traducir y «convertir en
+   tareas»; `/quill` (o espacio en una línea vacía) para que escriba ahí. Lo que escribe llega como propuesta
+   con «Aceptar / Descartar / Reintentar», usando los permisos y el deshacer por cambio que ya existen.
+2. **Reuniones con Quill.** Al detener, resumen con decisiones y tareas propuestas; preguntar sobre una
+   reunión concreta citando el momento del audio; las peticiones dichas en la reunión, acumuladas como se
+   decidió (preguntan, no bloquean, «No» descarta solo esa).
+3. **Quill en segundo plano.** Resumen del día en Inicio y avisos útiles («mañana tienes la reunión X y la
+   nota de preparación está vacía», tareas con fecha que se pasan). Todo local y con interruptor.
+4. **Medir la calidad.** Un conjunto de preguntas sobre una libreta de prueba con respuestas esperadas, pasado
+   con cada modelo del catálogo: para saber cuál recomendar y detectar si un cambio en troceado o prompt
+   empeora las respuestas (amplía el `eval/` del estudio).
+5. **Velocidad percibida.** Precargar el modelo local al abrir Quill o al empezar a escribir, y enseñar las
+   fuentes encontradas mientras el modelo piensa.
+
 ## Panel derecho: barra de iconos (2026-12-14)
 
 - El dueño rechazó las pestañas de texto del panel derecho («no me gusta nada»): con cinco secciones en 340 px
