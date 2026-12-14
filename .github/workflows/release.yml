@@ -50,6 +50,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       shown: ${{ steps.meta.outputs.shown }}
       numeric: ${{ steps.meta.outputs.numeric }}
+      build: ${{ steps.meta.outputs.build }}
       title: ${{ steps.meta.outputs.title }}
       prefix: ${{ steps.meta.outputs.prefix }}
       base: ${{ steps.meta.outputs.base }}
@@ -63,6 +64,11 @@ jobs:
             # The commit's own time (UTC), so every job and every re-run of this commit agree.
             STAMP=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
             V="$WS-nightly.$STAMP"
+            # Folio.app's CFBundleVersion (tools/macos/bundle.sh): three integers that grow with every
+            # Nightly, from the same commit time: year.monthday.hourminute (2026.1213.1848), no leading zeros.
+            T=$(TZ=UTC git show -s --format=%cd --date=format-local:'%Y %m%d %H%M' HEAD)
+            set -- $T
+            echo "build=$1.$((10#$2)).$((10#$3))" >> "$GITHUB_OUTPUT"
             echo "version=$V" >> "$GITHUB_OUTPUT"
             echo "shown=$V" >> "$GITHUB_OUTPUT"
             echo "title=Folio Nightly" >> "$GITHUB_OUTPUT"
@@ -70,6 +76,7 @@ jobs:
             echo "base=Folio-Nightly-$V" >> "$GITHUB_OUTPUT"
           else
             # Beta and stable use the workspace version as it is (FOLIO_VERSION stays empty).
+            echo "build=${WS%%[-+]*}" >> "$GITHUB_OUTPUT"
             echo "version=" >> "$GITHUB_OUTPUT"
             echo "shown=$WS" >> "$GITHUB_OUTPUT"
             echo "title=Folio" >> "$GITHUB_OUTPUT"
@@ -305,7 +312,7 @@ jobs:
       - name: Folio.app (release, with the meeting worker)
         run: |
           if [ "$FOLIO_CHANNEL" = nightly ]; then export CHANNEL=nightly; fi
-          PROFILE=release WORKER=1 REQUIRE_ICON_CAR=1 tools/macos/bundle.sh
+          BUILD="${{ needs.meta.outputs.build }}" PROFILE=release WORKER=1 REQUIRE_ICON_CAR=1 tools/macos/bundle.sh
       # notarytool and stapler: https://developer.apple.com/documentation/security/customizing-the-notarization-workflow
       - name: Notarise Folio.app
         if: env.MACOS_SIGN_IDENTITY != '' && env.APPLE_APP_PASSWORD != ''
@@ -345,6 +352,7 @@ jobs:
             [ -f "$f" ] || fail "missing $f"
           done
           [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "${{ needs.meta.outputs.numeric }}" ] || fail "Info.plist has another version"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Contents/Info.plist")" = "${{ needs.meta.outputs.build }}" ] || fail "Info.plist has another build number"
           [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$APP/Contents/Info.plist")" = folio ] || fail "Info.plist names no icon"
           [ -s "$APP/Contents/Resources/Assets.car" ] || fail "no Assets.car (the macOS 26+ icon)"
           [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconName' "$APP/Contents/Info.plist")" = AppIcon ] || fail "Info.plist names no macOS 26+ icon"

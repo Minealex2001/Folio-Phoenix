@@ -648,6 +648,27 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - Icono provisional desde una sola fuente, `assets/icon/folio.svg`, con `tools/folio-icons` (Rust, resvg):
   `.ico` dentro de `folio.exe` (`crates/app/build.rs`, recurso 1: también el de la ventana y el de los
   `.foliobackup`), del instalador, `folio.icns` en `Folio.app` (iconutil) y PNG del AppImage.
+- Icono en macOS y en la bandeja (2026-12-14, `claude/great-galileo-94asyq`). El dueño vio el icono de
+  `Folio Nightly.app` como una baldosa gris vacía en el Dock y el Finder (macOS 27.2.1, DMG de la Nightly
+  del 13-12). El paquete sí llevaba un `folio.icns` correcto. Cambios:
+  - `tools/macos/icons.sh` (lo llama `bundle.sh`): además del `.icns`, un `Assets.car` compilado por
+    `actool` de Xcode 26+ a partir de un documento de Icon Composer (`AppIcon.icon`) que escribe
+    `folio-icons` desde el mismo `folio.svg` (el grupo `id="glyph"` como capa PNG sobre el color del
+    cuadrado; la capa SVG salía recortada con actool 26.6), con `CFBundleIconName`. Es lo que leen
+    macOS 26 y posteriores, y así el icono llena la forma del sistema. Sin Xcode 26 es un aviso;
+    `REQUIRE_ICON_CAR=1` (CI y versiones) lo convierte en error.
+  - Cada Nightly lleva su propio `CFBundleVersion` (año.mesdía.horaminuto del commit, `BUILD=` en
+    `bundle.sh`); antes todas decían `0.1.0` y macOS podía quedarse con datos de la instalada antes.
+  - CI: el trabajo `macos-icon` pide a macOS el icono de un paquete de prueba (`tools/macos/icon-check.swift`,
+    `NSWorkspace.icon(forFile:)`, busca el verde de la hoja) en `macos-latest` (macOS 26.7) y en
+    `xcode-27` (macOS 27.0.1); la versión lo comprueba en el DMG. Resultado: en los dos sistemas macOS
+    daba bien el icono **también con solo el `.icns`** y en cuarentena, así que la CI no reproduce lo
+    que vio el dueño. Hipótesis sin confirmar: caché de iconos de su Mac (misma versión de compilación en
+    todas las Nightly y alguna compilación anterior sin icono). Pendiente: que el dueño lo vea en su Mac
+    con la próxima Nightly (o tras `lsregister -f` y `killall Dock`).
+  - La bandeja (Windows) y la barra de menús / StatusNotifierItem (macOS, Linux) usan el mismo icono de la
+    app (`folio_icons::rgba`), con el punto rojo al grabar; antes era una «F» dibujada en `tray.rs`.
+    Pruebas unitarias en Linux; sin verlo en pantalla en ningún sistema.
 - Versión desde el `Cargo.toml` del espacio de trabajo: nombres de los instaladores
   (`Folio[-Nightly]-<versión>-…`), Info.plist, recurso de versión de `folio.exe` y de Setup, título de la
   versión. `SHA256SUMS` en cada ejecución y notas con los commits desde la versión anterior del canal.

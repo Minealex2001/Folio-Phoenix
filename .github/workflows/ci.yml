@@ -128,7 +128,7 @@ jobs:
           for v in only-icns now; do
             APP="$RUNNER_TEMP/$v/Folio.app"
             mkdir -p "$APP/Contents/MacOS"
-            sed -e "s/@VERSION@/0.0.1/g" -e "s/@BUNDLE_ID@/app.folio.iconcheck.$v/g" -e "s/@APP_NAME@/Folio/g" tools/macos/Info.plist > "$APP/Contents/Info.plist"
+            sed -e "s/@VERSION@/0.0.1/g" -e "s/@BUILD@/1/g" -e "s/@BUNDLE_ID@/app.folio.iconcheck.$v/g" -e "s/@APP_NAME@/Folio/g" tools/macos/Info.plist > "$APP/Contents/Info.plist"
             cp /usr/bin/true "$APP/Contents/MacOS/folio"
             if [ "$v" = only-icns ]; then ICON_CAR=0 tools/macos/icons.sh "$APP" "$RUNNER_TEMP/icons-$v"
             else REQUIRE_ICON_CAR=1 tools/macos/icons.sh "$APP" "$RUNNER_TEMP/icons-$v"; fi

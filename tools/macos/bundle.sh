@@ -6,6 +6,13 @@
 #   PROFILE=debug tools/macos/bundle.sh   debug build   -> target/debug/Folio.app (bundle id app.folio.dev)
 #   CHANNEL=nightly tools/macos/bundle.sh Nightly: "Folio Nightly.app", bundle id app.folio.nightly (installs beside Folio)
 #   WORKER=0 tools/macos/bundle.sh        without the meeting worker (Meetings then says it cannot record)
+#   BUILD=2026.1213.1848 tools/macos/bundle.sh
+#                                         CFBundleVersion (default: the Cargo.toml version). Apple: "For macOS
+#                                         apps, increment the build version before you distribute a build"
+#                                         (developer.apple.com, CFBundleVersion: one to three integers). Every
+#                                         Nightly has the same Cargo.toml version, so the release workflow
+#                                         passes the commit's time; without it macOS can keep the icon and
+#                                         other details of the build installed before.
 #
 #   MACOS_SIGN_IDENTITY="Developer ID Application: …" tools/macos/bundle.sh
 #                                         signed for distribution (hardened runtime, timestamp, entitlements);
@@ -21,6 +28,10 @@ cd "$(dirname "$0")/../.."
 PROFILE="${PROFILE:-release}"
 WORKER="${WORKER:-1}"
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+BUILD="${BUILD:-$VERSION}"
+case "$BUILD" in
+    *[!0-9.]* | .* | *. | *..* | *.*.*.*) echo "BUILD must be one to three integers separated by dots: $BUILD" >&2; exit 1 ;;
+esac
 CHANNEL="${CHANNEL:-}"
 NAME=Folio
 if [ "$PROFILE" = release ]; then
@@ -46,7 +57,7 @@ cp "$TARGET/$PROFILE/folio" "$APP/Contents/MacOS/folio"
 if [ "$WORKER" = 1 ]; then
     cp "$TARGET/worker/release/folio-meeting-worker" "$APP/Contents/MacOS/"
 fi
-sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUNDLE_ID@/$ID/g" -e "s/@APP_NAME@/$NAME/g" tools/macos/Info.plist > "$APP/Contents/Info.plist"
+sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUILD@/$BUILD/g" -e "s/@BUNDLE_ID@/$ID/g" -e "s/@APP_NAME@/$NAME/g" tools/macos/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
 # The icon: folio.icns (macOS 11-15) and Assets.car (macOS 26+, needs Xcode 26), see tools/macos/icons.sh.
 tools/macos/icons.sh "$APP" "$TARGET/icons"
