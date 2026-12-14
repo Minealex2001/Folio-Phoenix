@@ -47,6 +47,12 @@ pub struct Live {
     /// Filled at the end by the engine; the app stores it in the block.
     pub result: Option<(Vec<Segment>, Option<String>, i64)>,
     pub live_transcript: bool,
+    /// Which tracks this recording captures (from the pre-flight sheet).
+    pub mic_on: bool,
+    pub system_on: bool,
+    /// Tracks muted right now (they record silence; the clock goes on).
+    pub mic_muted: bool,
+    pub system_muted: bool,
 }
 
 impl Live {
@@ -68,6 +74,10 @@ impl Live {
             failed: None,
             result: None,
             live_transcript,
+            mic_on: true,
+            system_on: true,
+            mic_muted: false,
+            system_muted: false,
         }
     }
 
@@ -79,8 +89,8 @@ impl Live {
     pub fn apply(&mut self, ev: EngineEvent) {
         match ev {
             EngineEvent::Level { mic, system } => {
-                self.mic = mic;
-                self.system = system;
+                self.mic = if self.mic_muted { 0. } else { mic };
+                self.system = if self.system_muted { 0. } else { system };
             }
             EngineEvent::Partial { speaker, text } => {
                 if self.live_transcript {

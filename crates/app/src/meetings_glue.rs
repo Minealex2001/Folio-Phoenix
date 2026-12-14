@@ -854,6 +854,7 @@ impl FolioApp {
         self.meet.sheet = None;
         let title = cfg.title.clone();
         let live_transcript = cfg.live_transcript;
+        let (mic_on, system_on) = (cfg.mic, cfg.system);
         cx.spawn(async move |this, cx| {
             let (t2, ev2) = (title.clone(), event.clone());
             let made: Result<(String, String), String> = cx
@@ -875,6 +876,8 @@ impl FolioApp {
                     this.meet.engine.set_meta(serde_json::json!({ "pageId": page_id, "blockId": block_id, "notebook": notebook, "startedMs": started }));
                     let mut live = Live::new(page_id.clone(), block_id.clone(), title, started, live_transcript);
                     live.elapsed_ms = 0;
+                    live.mic_on = mic_on;
+                    live.system_on = system_on;
                     this.meet.live = Some(live);
                     this.meet.problems.clear();
                     this.cal_meet_recording(event, &page_id, &block_id, cx);
@@ -938,6 +941,20 @@ impl FolioApp {
                 let at = self.meet.engine.elapsed_ms();
                 l.add_bookmark(at, k);
                 self.meet.engine.bookmark(k);
+            }
+            LiveCmd::Mute { mic, on } if l.is_active() && (if mic { l.mic_on } else { l.system_on }) => {
+                self.meet.engine.set_muted(mic, on);
+                if mic {
+                    l.mic_muted = on;
+                    if on {
+                        l.mic = 0.;
+                    }
+                } else {
+                    l.system_muted = on;
+                    if on {
+                        l.system = 0.;
+                    }
+                }
             }
             LiveCmd::Stop if l.is_active() => {
                 self.meet.engine.stop();

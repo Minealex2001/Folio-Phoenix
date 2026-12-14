@@ -68,6 +68,10 @@ pub struct FakeEngine {
     running: bool,
     stopped_at: Option<i64>,
     settled: usize,
+    /// Muted tracks (mic, system): level 0, and their lines are not heard.
+    muted: (bool, bool),
+    /// Script lines dropped because their track was muted when they began.
+    dropped: Vec<usize>,
     partial_words: usize,
     process_from: Option<i64>,
     finished: bool,
@@ -105,6 +109,8 @@ impl FakeEngine {
             running: false,
             stopped_at: None,
             settled: 0,
+            muted: (false, false),
+            dropped: Vec::new(),
             partial_words: 0,
             process_from: None,
             finished: false,
@@ -184,6 +190,8 @@ impl MeetingEngine for FakeEngine {
         self.running = true;
         self.stopped_at = None;
         self.settled = 0;
+        self.muted = (false, false);
+        self.dropped.clear();
         self.partial_words = 0;
         self.process_from = None;
         self.finished = false;
@@ -206,6 +214,14 @@ impl MeetingEngine for FakeEngine {
     }
 
     fn bookmark(&mut self, _kind: BookmarkType) {}
+
+    fn set_muted(&mut self, mic: bool, on: bool) {
+        if mic {
+            self.muted.0 = on;
+        } else {
+            self.muted.1 = on;
+        }
+    }
 
     fn stop(&mut self) {
         if self.stopped_at.is_none() {
@@ -242,6 +258,9 @@ impl MeetingEngine for FakeEngine {
                 let segments = self
                     .script()
                     .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !self.dropped.contains(i))
+                    .map(|(_, l)| l)
                     .map(|l| Segment { start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() })
                     .collect();
                 out.push(EngineEvent::Finished { segments, audio: None, duration_ms: self.elapsed_ms() });
@@ -254,6 +273,7 @@ impl MeetingEngine for FakeEngine {
         let t = self.elapsed_ms();
         self.tick += 1;
         let (mic, system) = wave(self.tick as f32);
+        let (mic, system) = (if self.muted.0 { 0. } else { mic }, if self.muted.1 { 0. } else { system });
         out.push(EngineEvent::Level { mic, system });
         if let Some(p) = self.problem.clone()
             && !self.problem_sent
@@ -268,6 +288,13 @@ impl MeetingEngine for FakeEngine {
             let l = &script[self.settled];
             if t < l.at_ms {
                 break;
+            }
+            // a line that begins while its track is muted is never heard
+            let muted = if l.speaker == "Tú" { self.muted.0 } else { self.muted.1 };
+            if self.partial_words == 0 && muted {
+                self.dropped.push(self.settled);
+                self.settled += 1;
+                continue;
             }
             let words: Vec<&str> = l.text.split_whitespace().collect();
             let shown = (((t - l.at_ms) as f32 / l.say_ms as f32) * words.len() as f32) as usize;

@@ -450,6 +450,10 @@ impl MeetingEngine for WorkerEngine {
         self.send(&Cmd::Bookmark { kind: kind.stored().into() });
     }
 
+    fn set_muted(&mut self, _mic: bool, _on: bool) {
+        // INTERFAZ: lo implementa el encargo del motor (orden `mute` del protocolo 4).
+    }
+
     fn stop(&mut self) {
         self.stop_session()
     }

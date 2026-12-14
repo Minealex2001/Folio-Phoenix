@@ -155,6 +155,10 @@ pub trait MeetingEngine {
     fn resume(&mut self);
     /// Add a bookmark at the current time.
     fn bookmark(&mut self, kind: BookmarkType);
+    /// Mute (`on`) or unmute one track while recording: `mic` = the microphone, else the system output.
+    /// A muted track keeps its timeline but records silence (nothing of it is kept or transcribed) and
+    /// reports level 0. Survives pause/resume and a worker restart; ignored for a track not recorded.
+    fn set_muted(&mut self, mic: bool, on: bool);
     /// Stop recording and begin processing; `poll` then yields `Progress` and `Finished`.
     fn stop(&mut self);
     /// Events since the last call.
@@ -204,6 +208,7 @@ impl MeetingEngine for NoEngine {
     fn pause(&mut self) {}
     fn resume(&mut self) {}
     fn bookmark(&mut self, _: BookmarkType) {}
+    fn set_muted(&mut self, _: bool, _: bool) {}
     fn stop(&mut self) {}
     fn poll(&mut self) -> Vec<EngineEvent> {
         Vec::new()

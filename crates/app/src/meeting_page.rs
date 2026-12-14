@@ -42,6 +42,8 @@ pub enum LiveCmd {
     Resume,
     Stop,
     Bookmark(BookmarkType),
+    /// Mute (`on`) or unmute the microphone (`mic`) or the system output while recording.
+    Mute { mic: bool, on: bool },
 }
 
 pub enum MeetingEvent {
