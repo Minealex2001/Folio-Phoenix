@@ -526,6 +526,23 @@ impl PageView {
                         },
                     )),
                 );
+                // Quill on these blocks (the same as Ctrl+J on the selection): only on a run of text blocks.
+                let quill_ok = if group { self.quill_sel_blocks().is_some() } else { self.doc.blocks[ix].kind.is_text() };
+                if crate::quill::inline_view::status(cx).on() {
+                    menu = menu.entry(
+                        folio_ui::overlays::MenuItem::new(if n > 1 { format!("Quill sobre {n} bloques") } else { "Quill".to_string() })
+                            .icon(IconName::Quill)
+                            .shortcut(crate::wording::shortcut("Mod+J"))
+                            .disabled(!quill_ok)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_block_menu(cx);
+                                if !group && let Some(ix) = this.doc.index_of(uid) {
+                                    this.select_block(ix, window, cx);
+                                }
+                                this.quill_invoke(window, cx);
+                            })),
+                    );
+                }
                 if n == 1 && crate::formula_view::is_source_kind(&self.doc.blocks[ix].kind) {
                     menu = menu.entry(folio_ui::overlays::MenuItem::new("Copiar como imagen").icon(IconName::Image).on_click(
                         cx.listener(move |this, _, _, cx| {

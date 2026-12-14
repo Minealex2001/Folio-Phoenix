@@ -1,6 +1,7 @@
 //! The floating format bar: once some text of a block is selected (and the mouse let go), a small bar
 //! pops up just above it with Quill and the inline formats, as in the approved mockup
 //! (`crates/ui/mockup/quill/editor.html`, frame 1). The fixed toolbar at the top stays as it was.
+//! Over a selection of whole blocks it shows only Quill (on all of them).
 
 use folio_ui::motion::{pop_in, replay_id};
 use folio_ui::navigation::{ToolbarButton, ToolbarSeparator};
@@ -10,9 +11,63 @@ use gpui::{Anchor, AnyElement, Context, Edges, anchored, deferred, div, point, p
 use crate::page::{Format, PageView};
 
 impl PageView {
+    /// Over a selection of whole blocks (once the drag is let go): only Quill, as the formats are of text.
+    fn render_blocks_float(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.sel.drag.is_some() || self.quill.busy() || self.ext.menu.is_some() || !crate::quill::inline_view::status(cx).on() {
+            return None;
+        }
+        let blocks = self.quill_sel_blocks()?;
+        let first = *blocks.first()?;
+        let top = self.list_state.bounds_for_item(self.row_for_block(first)?)?;
+        let t = tokens(cx).clone();
+        let n = blocks.len();
+        let button = div()
+            .id("bf-quill")
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .h(px(28.))
+            .px(t.space_2)
+            .rounded(t.radius_sm)
+            .text_size(t.text_sm)
+            .text_color(t.accent_text)
+            .cursor_pointer()
+            .hover(|d| d.bg(t.surface_hover))
+            .tooltip(folio_ui::primitives::Tooltip::text(format!("Pregúntale a Quill ({})", crate::wording::shortcut("Mod+J"))))
+            .child(Icon::new(IconName::Quill).size(t.icon_md).color(t.accent_text))
+            .child(if n == 1 { "Quill".to_string() } else { format!("Quill · {n} bloques") })
+            .on_click(cx.listener(|this, _, window, cx| this.quill_invoke(window, cx)));
+        let bar = div()
+            .flex()
+            .items_center()
+            .p(t.space_1)
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border)
+            .rounded(t.radius_md)
+            .shadow(t.shadow_raised())
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(button);
+        let key = self.doc.blocks[first].uid as usize ^ (n << 24);
+        let body = pop_in(bar, replay_id("blocks-float", key), &t);
+        let at = point(top.left() + px(48.), top.top() - px(4.));
+        Some(
+            deferred(anchored().position(at).anchor(Anchor::BottomLeft).snap_to_window_with_margin(Edges::all(t.space_2)).child(body))
+                .with_priority(1)
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn render_format_float(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !crate::prefs::FormatBar::current(cx).floating() {
+            return None;
+        }
+        if self.selecting() {
+            return self.render_blocks_float(cx);
+        }
         // Only on text blocks, never on the title, and not while a menu or Quill's own UI is up.
-        if !crate::prefs::FormatBar::current(cx).floating() || !self.editing_block().is_some_and(|(_, k)| k.is_text()) || self.quill.busy() || self.ext.slash.is_some() || self.ext.menu.is_some() {
+        if !self.editing_block().is_some_and(|(_, k)| k.is_text()) || self.quill.busy() || self.ext.slash.is_some() || self.ext.menu.is_some() {
             return None;
         }
         let editor = self.editor.as_ref()?.0.read(cx);
