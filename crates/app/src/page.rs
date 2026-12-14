@@ -37,6 +37,27 @@ use crate::writer::WriterHandle;
 use crate::shortcuts;
 use crate::text;
 use crate::theme::Theme;
+use gpui::AnimationExt as _;
+
+/// How long a block reached through a citation or a search result stays marked.
+const LANDED_FOR: Duration = Duration::from_millis(2200);
+
+/// The mark of a block reached through a citation: the accent glow fades out; with «Reducir movimiento» it
+/// stays still and goes away at once when [`LANDED_FOR`] ends.
+fn landed_glow(el: AnyElement, uid: u64, epoch: usize, tk: &folio_ui::Tokens) -> AnyElement {
+    let glow = tk.accent_soft;
+    let base = div().rounded(tk.radius_md).bg(glow).child(el);
+    if tk.reduce_motion {
+        return base.into_any_element();
+    }
+    let clear = gpui::Hsla { a: 0., ..glow };
+    base.with_animation(
+        folio_ui::motion::replay_id(format!("landed{uid}"), epoch),
+        gpui::Animation::new(LANDED_FOR).with_easing(gpui::ease_in_out),
+        move |d, v| d.bg(folio_ui::motion::blend(glow, clear, (v - 0.35).max(0.) / 0.65)),
+    )
+    .into_any_element()
+}
 
 actions!(folio_page, [Undo, Redo]);
 
@@ -232,6 +253,9 @@ pub struct PageView {
     pub(crate) focus_row_stale: bool,
     /// Block to scroll to once the page has loaded (search results).
     pub(crate) scroll_to_block: Option<String>,
+    /// The block a jump landed on (Quill citation, search result) glows for a moment: (uid, epoch).
+    pub(crate) landed: Option<(u64, usize)>,
+    landed_epoch: usize,
     pub(crate) pending_title_edit: bool,
     /// While the scrollbar thumb is dragged: grab offset inside the thumb.
     pub(crate) scroll_drag: Option<Pixels>,
@@ -403,6 +427,8 @@ impl PageView {
             focus_row: None,
             focus_row_stale: false,
             scroll_to_block: None,
+            landed: None,
+            landed_epoch: 0,
             pending_title_edit: false,
             scroll_drag: None,
             warmed: false,
@@ -590,6 +616,7 @@ impl PageView {
         if let Some(id) = self.scroll_to_block.take() {
             self.restore_scroll = None;
             self.scroll_to_block_id(&id);
+            self.mark_landed(&id, cx);
         } else if let Some((item_ix, off)) = self.restore_scroll.take() {
             let n = self.visible.len() + HEADER_ROWS + FOOTER_ROWS;
             self.list_state.scroll_to(ListOffset { item_ix: item_ix.min(n.saturating_sub(1)), offset_in_item: px(off) });
@@ -724,6 +751,25 @@ impl PageView {
     /// Ask for `block_id` to be scrolled to once the page is loaded.
     pub fn set_scroll_target(&mut self, block_id: Option<String>) {
         self.scroll_to_block = block_id;
+    }
+
+    /// Make block `id` glow for [`LANDED_FOR`] (where a citation or a search result led).
+    pub(crate) fn mark_landed(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(uid) = self.doc.blocks.iter().find(|b| b.id == id).map(|b| b.uid) else { return };
+        self.landed_epoch += 1;
+        let epoch = self.landed_epoch;
+        self.landed = Some((uid, epoch));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LANDED_FOR).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.landed.is_some_and(|(_, e)| e == epoch) {
+                    p.landed = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Put the row of block `id` at the top of the viewport (a block that
@@ -1726,7 +1772,11 @@ impl PageView {
                     kinds: crate::kinds::row_ui(self, block),
                 },
             );
-            self.decorate_row(block.uid, block_ix, el, weak, theme, tk)
+            let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
+            match self.landed {
+                Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
+                _ => el,
+            }
         } else {
             let mut footer = div().h(px(160.));
             if self.doc.blocks.is_empty() {
