@@ -10,9 +10,9 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 407 | 440 | 562 |
+| folio | 407 | 441 | 562 |
 | folio-meeting-worker | 65 | 64 | 62 |
-| total (sin repetir) | | | 635 crates |
+| total (sin repetir) | | | 636 crates |
 
 ## Licencias elegidas (crates)
 
@@ -30,7 +30,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 3 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 531 |
+| MIT | 532 |
 | MIT OR Apache-2.0 | 17 |
 | MPL-2.0 | 2 |
 | Unicode-3.0 | 24 |
@@ -370,6 +370,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | objc2-core-text | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
 | objc2-core-video | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
 | objc2-encode | 4.1.0 | MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
+| objc2-event-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |
 | objc2-foundation | 0.2.2 | MIT | macos | folio | https://github.com/madsmtm/objc2 |
 | objc2-foundation | 0.3.2 | MIT | macos | folio, folio-meeting-worker | https://github.com/madsmtm/objc2 |
 | objc2-local-authentication | 0.3.2 | Zlib OR Apache-2.0 OR MIT | macos | folio | https://github.com/madsmtm/objc2 |

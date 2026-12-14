@@ -136,7 +136,7 @@ No se reabren. Si algo cambia, se anota aquí con fecha.
   16. Modelo de Whisper elegido automáticamente (turbo con GPU, small sin ella), con opción de cambiarlo.
   17. Barra de reunión activa en la barra de pestañas, y además un popup (ventana flotante) de reunión.
   18. Pestañas con «+», menú contextual y reordenar.
-  19. Tienda de extensiones (`.folioapp`): fuera del plan por ahora; volverá en el futuro.
+  19. Tienda de extensiones (`.folioapp`): fuera del plan por ahora; volverá en el futuro. Preparado desde el 2026-12-14 (issue #23): registro de puntos de extensión en `folio_core::extensions`, ver `docs/EXTENSIONES.md`.
   20. Panel de telemetría de staff: fuera del plan.
   21. Atajo de marcador en reuniones (`Ctrl+Shift+B`): se implementa de verdad en la fase de reuniones.
   22. Relé de sincronización: fuera hasta decidir la sincronización.
@@ -281,7 +281,7 @@ El autor ha aceptado todas las de Windows y macOS de la investigación (`docs/IN
 | Acciones de app | Windows | 6 | "Crear nota", "añadir tarea" |
 | Widgets del tablero | Windows | 6 | Tareas de hoy y próxima reunión; junto con la pantalla de Inicio |
 | Modelo de lenguaje de Apple (Foundation Models) | macOS | 6 | Motor opcional del asistente; módulo en Swift |
-| Calendario y recordatorios del sistema (EventKit) | macOS | 6 | Sincronización en ambos sentidos sin OAuth |
+| Calendario del sistema (EventKit, almacén de citas, Evolution Data Server) | macOS, Windows, Linux | 6 | Hecho en solo lectura (2026-12-14, `cloud/calendario-sistema`, `docs/CALENDARIO_SISTEMA.md`); recordatorios y escritura, no |
 | Spotlight y Quick Look | macOS | 6 | Opción por libreta; desactivado en libretas cifradas |
 | Acciones para Atajos y Siri (App Intents) | macOS | 6 | Módulo en Swift |
 
@@ -669,6 +669,27 @@ Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 - Icono provisional desde una sola fuente, `assets/icon/folio.svg`, con `tools/folio-icons` (Rust, resvg):
   `.ico` dentro de `folio.exe` (`crates/app/build.rs`, recurso 1: también el de la ventana y el de los
   `.foliobackup`), del instalador, `folio.icns` en `Folio.app` (iconutil) y PNG del AppImage.
+- Icono en macOS y en la bandeja (2026-12-14, `claude/great-galileo-94asyq`). El dueño vio el icono de
+  `Folio Nightly.app` como una baldosa gris vacía en el Dock y el Finder (macOS 27.2.1, DMG de la Nightly
+  del 13-12). El paquete sí llevaba un `folio.icns` correcto. Cambios:
+  - `tools/macos/icons.sh` (lo llama `bundle.sh`): además del `.icns`, un `Assets.car` compilado por
+    `actool` de Xcode 26+ a partir de un documento de Icon Composer (`AppIcon.icon`) que escribe
+    `folio-icons` desde el mismo `folio.svg` (el grupo `id="glyph"` como capa PNG sobre el color del
+    cuadrado; la capa SVG salía recortada con actool 26.6), con `CFBundleIconName`. Es lo que leen
+    macOS 26 y posteriores, y así el icono llena la forma del sistema. Sin Xcode 26 es un aviso;
+    `REQUIRE_ICON_CAR=1` (CI y versiones) lo convierte en error.
+  - Cada Nightly lleva su propio `CFBundleVersion` (año.mesdía.horaminuto del commit, `BUILD=` en
+    `bundle.sh`); antes todas decían `0.1.0` y macOS podía quedarse con datos de la instalada antes.
+  - CI: el trabajo `macos-icon` pide a macOS el icono de un paquete de prueba (`tools/macos/icon-check.swift`,
+    `NSWorkspace.icon(forFile:)`, busca el verde de la hoja) en `macos-latest` (macOS 26.7) y en
+    `xcode-27` (macOS 27.0.1); la versión lo comprueba en el DMG. Resultado: en los dos sistemas macOS
+    daba bien el icono **también con solo el `.icns`** y en cuarentena, así que la CI no reproduce lo
+    que vio el dueño. Hipótesis sin confirmar: caché de iconos de su Mac (misma versión de compilación en
+    todas las Nightly y alguna compilación anterior sin icono). Pendiente: que el dueño lo vea en su Mac
+    con la próxima Nightly (o tras `lsregister -f` y `killall Dock`).
+  - La bandeja (Windows) y la barra de menús / StatusNotifierItem (macOS, Linux) usan el mismo icono de la
+    app (`folio_icons::rgba`), con el punto rojo al grabar; antes era una «F» dibujada en `tray.rs`.
+    Pruebas unitarias en Linux; sin verlo en pantalla en ningún sistema.
 - Versión desde el `Cargo.toml` del espacio de trabajo: nombres de los instaladores
   (`Folio[-Nightly]-<versión>-…`), Info.plist, recurso de versión de `folio.exe` y de Setup, título de la
   versión. `SHA256SUMS` en cada ejecución y notas con los commits desde la versión anterior del canal.
@@ -1093,3 +1114,33 @@ y macOS solo en CI. Capturas en `docs/capturas/bloques/`.
 - Sin verificar: Windows y macOS fuera de CI; escala de pantalla mayor que 1; atajos con modificadores a mano;
   pegar archivos del portapapeles en Windows/macOS; copiar imagen en Wayland. Quedan fuera Spotify y la pista
   del sistema (integraciones, fase 7) y el visor de PDF (PR #16).
+
+## Entrega del 2026-12-14: preparar Folio para extensiones (issue #23, rama `claude/epic-brown-y2mdph`)
+
+Solo arquitectura, sin cambios visibles salvo uno: un bloque de un tipo que nada registrado conoce dice
+«no está disponible; sus datos se conservan» en lugar de «se abrirá en una versión posterior».
+
+- `folio_core::extensions` (sin GPUI): descriptores de tipos de bloque, comandos `/`, importadores y
+  exportadores; `Registry` con ids con espacio de nombres, registro todo o nada, desregistro por extensión
+  (lo de Folio no se puede quitar) y `API_VERSION`. Folio registra lo suyo por el mismo camino
+  (`builtin.rs`). Contrato en `docs/EXTENSIONES.md`.
+- La app lo consume: el menú `/` (página y columnas) se construye desde los comandos registrados y guarda
+  los recientes por id; los nombres de bloques, `needs_ui` y el menú de columnas salen de las capacidades;
+  Importar/Exportar lista formatos, textos e iconos desde los descriptores y elige el escritor de
+  `folio-interop` por id.
+- Probado: pruebas unitarias (registro, duplicados, espacios ajenos, lote rechazado sin restos,
+  desregistro, bloque desconocido que se guarda igual, un comando de prueba que aparece en el menú sin
+  tocarlo); `cargo test --workspace` en verde en Linux. Probado en la app bajo Xvfb (Linux): menú `/`
+  (filtro, flechas + Enter, recientes primero, fecha de hoy, Tablero, Columnas), menú `/` dentro de una
+  columna (solo tipos que caben, ecuación insertada), diálogo de Exportar (formatos y textos desde el
+  registro, exportación HTML real) y un bloque `com.ejemplo.github.issue` que se ve como tarjeta de reserva
+  y sigue intacto en la base de datos tras editar y guardar la página. Windows y macOS: solo compila en CI.
+  Sin probar: Importar (la lista de fuentes es la misma, leída del registro).
+
+## Calendario del sistema (2026-12-14, `cloud/calendario-sistema`)
+
+Pedido por el dueño: su empresa no deja conectar Outlook a Folio pero sí al Calendario del Mac; leer el
+calendario del sistema en los tres sistemas. Solo lectura, sin secreto, como una cuenta más de Ajustes ›
+Integraciones (`syscal.rs`, `syscal/{macos,windows,linux}.rs`). Detalle y estado en
+`docs/CALENDARIO_SISTEMA.md`: macOS (EventKit) y Windows (almacén de citas) solo compilan, con sondas en CI;
+Linux (Evolution Data Server) probado en CI; la pantalla, con el motor simulado bajo Xvfb. KDE sin hacer.

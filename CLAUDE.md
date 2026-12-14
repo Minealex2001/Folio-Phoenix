@@ -40,7 +40,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     (`docs/FIRMA.md`). PR #2 (`cloud/distribucion`): los tres instaladores se instalan y arrancan en CI
     (`release.yml`), el de Windows con el trabajador de reuniones; icono provisional de una sola fuente
     (`assets/icon/folio.svg`, `tools/folio-icons`); versión del `Cargo.toml` del espacio de trabajo en
-    nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión.
+    nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión. Icono de macOS (2026-12-14):
+    `tools/macos/icons.sh` añade un `Assets.car` (Icon Composer, `actool` de Xcode 26+) para macOS 26+;
+    cada Nightly tiene su propio `CFBundleVersion`; la CI (`macos-icon`) pide a macOS el icono en macOS 26
+    y 27. La baldosa gris que vio el dueño en macOS 27 no se reproduce en CI: sin confirmar en su Mac.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
@@ -189,6 +192,9 @@ del evento externo y su proveedor.
 - `./x.ps1 worker` compila `folio-meeting-worker` (release, directorio `E:\fmw`) y lo copia junto a
   `folio.exe`. Usa whisper-rs `=0.16.0` con Vulkan; habla NDJSON por stdio.
 - `./x.ps1 test --workspace` antes de cada commit.
+- CI parcial (tools/ci/scope.sh): a mano, Actions › CI › Run workflow con «paquetes» (`core store app`…) y «sistemas»
+  (`windows macos linux`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
+  `[ci-sistemas: linux]`. En `master` siempre corre entera; una ejecución parcial no guarda caché.
 - El ejecutable `target\debug\folio.exe` queda bloqueado mientras corre: cerrar tu propio proceso
   (comprobando PID y ruta) antes de compilar y reabrirlo después con `--open-largest` para el dueño.
 - Fusionar trabajo de agentes: `git merge --squash <rama>`, resolver conflictos conservando ambos lados,
@@ -212,7 +218,7 @@ del evento externo y su proveedor.
   grabación recuperable y con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo), `FOLIO_MEETING_FILES`,
   `FOLIO_MODELS_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
-  `FOLIO_TEST_NO_CLIPBOARD=1`, y el actualizador contra un servidor local (solo debug):
+  `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado), y el actualizador contra un servidor local (solo debug):
   `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
   `FOLIO_UPDATE_TEST_VERSION`, `FOLIO_UPDATE_TEST_EDITION=nightly`, `FOLIO_UPDATE_TEST_INSTALL=<fichero falso>`
   (se sustituye como un AppImage); índices hechos con `folio-sign index` + `sign` y una clave temporal.
@@ -240,6 +246,9 @@ del evento externo y su proveedor.
 ## Dónde está cada cosa (`crates/app/src`)
 
 - Chrome y pantallas: `chrome.rs`, `screens.rs`, `settings_view.rs`.
+- Extensiones (solo preparación, issue #23): registro en `folio_core::extensions` (tipos de bloque, comandos
+  `/`, importadores, exportadores); la app lo lee por `registry.rs`. Nada de listas cerradas nuevas de
+  tipos o comandos en la interfaz: preguntar al registro. Contrato en `docs/EXTENSIONES.md`.
 - Editor: `page.rs`, `fold.rs` (enlaces y menciones plegados), `block_cards.rs`.
 - Captura rápida: `capture.rs`, `dateparse.rs` (Ctrl+Shift+T).
 - Tareas y Kanban: `tasks.rs`, `kanban.rs`, `kanban_board.rs`, `kanban_sheet.rs`, `kanban_view.rs`. Las
@@ -285,8 +294,8 @@ Sin verificar o verde:
   `FOLIO_DIAR_THRESHOLD`; protocolo del worker en versión 3). Folio queda en la bandeja (`tray.rs`,
   `shell.rs`, `instance.rs`, `autostart.rs`). Queda para el dueño: una llamada real larga con más de
   cuatro personas, grabación en vivo, el icono y el menú de la bandeja con ratón de verdad, «Bloquear
-  ahora» desde la bandeja y el arranque real con Windows. El icono de la bandeja es provisional.
-  Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
+  ahora» desde la bandeja y el arranque real con Windows.
+  El icono de la bandeja es el de la app (`folio_icons::rgba`) desde el 2026-12-14. Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
   tarjetas corta la última. (La semana del calendario que abría a la 01:00 se arregló en `cloud/calendario`.)
 - **Copias de seguridad** (entregadas el 2026-12-10): `crates/store/src/backup.rs` (un `.foliobackup`, ZIP
   con manifiesto y SHA-256, instantánea coherente, la cifrada sigue cifrada), `backups.rs`, `backup_ui.rs`,
@@ -344,6 +353,10 @@ Sin verificar o verde:
     probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Falta Google.
     La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
     con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
+  - Calendario del sistema (2026-12-14, `cloud/calendario-sistema`, `docs/CALENDARIO_SISTEMA.md`): solo
+    lectura, como cuenta sin secreto (`syscal.rs` + `syscal/{macos,windows,linux}.rs`); macOS EventKit y
+    Windows almacén de citas «solo compila» (Windows puede necesitar identidad de paquete), Linux Evolution
+    Data Server probado en CI; pruebas con `FOLIO_FAKE_SYSCAL=<json>` (debug).
   - Hecho después (2026-12-13): arrastrar una repetición pregunta el alcance; las barras de varios días se
     arrastran y se estiran; Inicio («Próximos eventos», captura de evento) y eventos en Ctrl+K.
     - Vista «libre/ocupado» con la libreta bloqueada (instantánea solo en memoria, `cal_snapshot.rs` y

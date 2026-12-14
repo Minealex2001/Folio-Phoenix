@@ -23,7 +23,8 @@ use folio_ui::{Tokens, tokens};
 use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, prelude::*, px};
 
 use crate::cal_account_dialog::{
-    AccountCtx, AccountDialogEvent, AccountRow, AcctHealth, CalAccountDialog, UNDO_DISCONNECT, account_health, load_accounts, provider_name, provider_tile, status_el, sync_account,
+    AccountCtx, AccountDialogEvent, AccountRow, AcctHealth, CalAccountDialog, UNDO_DISCONNECT, account_health, calendars_text, load_accounts, open_privacy_page, privacy_page_offered,
+    provider_name, provider_tile, status_el, sync_account,
 };
 use crate::cal_connect::{ConnectDialog, ConnectEvent};
 use crate::clock::Clock;
@@ -114,7 +115,8 @@ impl IntegrationsView {
         self.ctx.as_ref().map(|c| c.db.as_path())
     }
 
-    /// Another notebook (or none) is open now: what was pending for the old one is done first.
+    /// Another notebook (or none) is open now: what was pending for the old one is done first. The
+    /// same one: Ajustes opens again, and what is shown is read again.
     pub fn set_ctx(&mut self, ctx: Option<AccountCtx>, cx: &mut Context<Self>) {
         let same = match (&self.ctx, &ctx) {
             (Some(a), Some(b)) => a.db == b.db && a.encrypted == b.encrypted,
@@ -122,6 +124,9 @@ impl IntegrationsView {
             _ => false,
         };
         if same {
+            // Ajustes opens again: what the background sync did meanwhile (a permission taken away,
+            // a calendar back to normal) shows at once.
+            self.reload(cx);
             return;
         }
         self.flush(cx);
@@ -475,11 +480,31 @@ impl IntegrationsView {
             .child(text.into())
     }
 
+    /// «Abrir ajustes de privacidad» from a row: when the system has no such page the button goes away.
+    fn open_privacy(&mut self, cx: &mut Context<Self>) {
+        let task = open_privacy_page(cx);
+        cx.spawn(async move |this, cx| {
+            let opened = task.await;
+            this.update(cx, |this, cx| {
+                if !opened {
+                    this.say("Este sistema no tiene una página de privacidad para el calendario", IconName::Info, false, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn account_row(&self, t: &Tokens, row: &AccountRow, cx: &mut Context<Self>) -> AnyElement {
         let now = Clock::now().now_ms;
         let id = row.id().to_string();
         let (health, text, detail) = account_health(row, self.syncing.contains(&id), now);
-        let warn = health == AcctHealth::Reauth;
+        let system = crate::syscal::is_system(row.provider());
+        let no_access = health == AcctHealth::NoAccess;
+        let warn = health == AcctHealth::Reauth || no_access;
+        // The system calendar's card already names it: its row says what it shows.
+        let title = if system { calendars_text(row.sources.iter().filter(|s| s.visible).count()) } else { row.display().to_string() };
         let bad = health == AcctHealth::Error;
         let cid = id.clone();
         let mut r = div()
@@ -494,7 +519,10 @@ impl IntegrationsView {
                     .flex()
                     .items_center()
                     .gap(t.space_2)
-                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(row.display().to_string()))
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(title))
+                    .children(system.then(|| {
+                        div().flex().flex_none().items_center().gap(t.space_1).text_size(t.text_xs).text_color(t.text_muted).child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)).child("Solo lectura")
+                    }))
                     .child(
                         Button::new(SharedString::from(format!("integ-cfg-{id}")), "Configurar")
                             .outline()
@@ -510,11 +538,43 @@ impl IntegrationsView {
                     .flex()
                     .items_center()
                     .gap(t.space_2)
-                    .children(detail.map(|d| div().flex_1().min_w_0().text_size(t.text_xs).text_color(t.text_muted).child(d)))
+                    .children(detail.clone().map(|d| div().flex_1().min_w_0().text_size(t.text_xs).text_color(t.text_muted).child(d)))
                     .child(Button::new(SharedString::from(format!("integ-retry-{id}")), "Reintentar").ghost().sm().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.sync(rid.clone(), true, cx)))),
             );
         }
-        if warn {
+        if no_access {
+            let rid = id.clone();
+            let syncing = self.syncing.contains(&id);
+            r = r.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_2)
+                    .children(detail.clone().map(|d| div().text_size(t.text_xs).text_color(t.text_muted).child(d)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.space_2)
+                            .children(privacy_page_offered().then(|| {
+                                Button::new(SharedString::from(format!("integ-privacy-{id}")), "Abrir ajustes de privacidad")
+                                    .sm()
+                                    .icon(IconName::ExternalLink)
+                                    .brand(t.warning)
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_privacy(cx)))
+                            }))
+                            .child(
+                                Button::new(SharedString::from(format!("integ-recheck-{id}")), "Volver a comprobar")
+                                    .outline()
+                                    .sm()
+                                    .icon(IconName::RefreshCw)
+                                    .disabled(syncing)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.sync(rid.clone(), true, cx))),
+                            ),
+                    ),
+            );
+        } else if warn {
             let rid = id.clone();
             r = r.child(
                 div().child(
@@ -548,11 +608,13 @@ impl IntegrationsView {
             "caldav" => ("CalDAV", "Nextcloud, Fastmail, Radicale y servidores propios."),
             "microsoft" => ("Microsoft", "Outlook.com, Microsoft 365 y Exchange Online."),
             "google" => ("Google", "Google Calendar y las cuentas de Google Workspace."),
+            crate::syscal::PROVIDER => (crate::wording::system_calendar_name(), crate::wording::system_calendar_desc()),
             _ => ("Suscripciones ICS", "Calendarios de solo lectura a partir de una dirección web."),
         };
         let pending = self.pending.as_ref().map(|p| p.stored.account.id.clone());
         let accounts: Vec<&AccountRow> = self.rows.iter().filter(|r| r.provider() == provider && Some(r.id()) != pending.as_deref()).collect();
-        let bad = accounts.iter().any(|r| r.stored.status != AccountStatus::Ok || account_health(r, false, 0).0 == AcctHealth::Error);
+        let bad = accounts.iter().any(|r| r.stored.status != AccountStatus::Ok || matches!(account_health(r, false, 0).0, AcctHealth::Error | AcctHealth::NoAccess));
+        let system = crate::syscal::is_system(provider);
         let (chip, mid, foot): (Option<gpui::Div>, Option<AnyElement>, AnyElement) = if soon {
             let note = if provider == "google" { "Llegará cuando Google apruebe Folio" } else { "Se está preparando el inicio de sesión" };
             (
@@ -593,9 +655,11 @@ impl IntegrationsView {
             for r in &accounts {
                 col = col.child(self.account_row(t, r, cx));
             }
-            (
-                Some(Self::chip(t, if n == 1 { "1 cuenta".to_string() } else { format!("{n} cuentas") }, None)),
-                Some(col.into_any_element()),
+            let chip = if system { Self::chip(t, "Conectado", Some(t.accent_text)) } else { Self::chip(t, if n == 1 { "1 cuenta".to_string() } else { format!("{n} cuentas") }, None) };
+            // There is one system calendar: nothing to add once it is connected.
+            let foot = if system {
+                div().into_any_element()
+            } else {
                 div()
                     .child(
                         Button::new(SharedString::from(format!("integ-add-{provider}")), "Añadir otra cuenta")
@@ -604,8 +668,9 @@ impl IntegrationsView {
                             .icon(IconName::Plus)
                             .on_click(cx.listener(move |this, _, window, cx| this.open_connect(provider, window, cx))),
                     )
-                    .into_any_element(),
-            )
+                    .into_any_element()
+            };
+            (Some(chip), Some(col.into_any_element()), foot)
         } else {
             (
                 Some(Self::chip(t, "Sin conectar", None)),
@@ -674,7 +739,7 @@ impl IntegrationsView {
             .bg(t.surface_raised)
             .shadow(t.shadow_raised())
             .child(Icon::new(IconName::Unlink).size(t.icon_md).color(t.text_muted))
-            .child(div().flex_1().min_w_0().text_size(t.text_sm).text_color(t.text_strong).child(format!("{n} desconectado: {}", p.stored.account.display)))
+            .child(div().flex_1().min_w_0().text_size(t.text_sm).text_color(t.text_strong).child(if p.stored.account.display == n { format!("{n} desconectado") } else { format!("{n} desconectado: {}", p.stored.account.display) }))
             .child(Button::new("integ-undo", "Deshacer").outline().sm().icon(IconName::Undo2).on_click(cx.listener(|this, _, _, cx| this.undo_disconnect(cx))));
         Some(slide_in(strip, replay_id("integ-undo", p.epoch), t, Edge::Bottom, px(8.), t.motion_slow).into_any_element())
     }
@@ -778,7 +843,8 @@ impl Render for IntegrationsView {
             .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Verás sus eventos junto a los tuyos en el calendario."));
         let mut grid = div().flex().flex_col().gap(t.space_3);
         if self.loaded {
-            let pairs: [(&'static str, Option<&'static str>); 3] = [("icloud", Some("caldav")), ("microsoft", Some("google")), ("ics", None)];
+            // The two read-only kinds share the last row.
+            let pairs: [(&'static str, Option<&'static str>); 3] = [("icloud", Some("caldav")), ("microsoft", Some("google")), (crate::syscal::PROVIDER, Some("ics"))];
             for (i, (a, b)) in pairs.into_iter().enumerate() {
                 let mut row = div().flex().items_stretch().gap(t.space_3).child(self.card(&t, a, i * 2, cx));
                 row = match b {

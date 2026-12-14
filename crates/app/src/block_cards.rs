@@ -20,31 +20,10 @@ const CARD_H: f32 = 56.;
 const BOOKMARK_H: f32 = 68.;
 const BOOKMARK_DESC: f32 = 20.;
 
-/// Spanish name of a kind for the placeholder and the cards.
+/// Spanish name of a kind for the placeholder and the cards: the registered block type's label,
+/// or the stored name itself when nothing registered knows it.
 pub fn kind_label(name: &str) -> &str {
-    match name {
-        "mermaid" => "Diagrama Mermaid",
-        "database" => "Base de datos",
-        "kanban" => "Tablero Kanban",
-        "canvas" => "Lienzo infinito",
-        "column_list" => "Columnas",
-        "template_button" => "Botón de plantilla",
-        "meeting_note" => "Nota de reunión",
-        "drive" => "Archivos de Drive",
-        "spotify" => "Spotify",
-        "systemMedia" => "Pista del sistema",
-        "toc" => "Tabla de contenidos",
-        "breadcrumb" => "Ruta de navegación",
-        "embed" => "Contenido incrustado",
-        "equation" => "Ecuación",
-        "child_page" => "Subpágina",
-        "task" => "Tarea",
-        "bookmark" => "Marcador",
-        "file" => "Archivo",
-        "audio" => "Audio",
-        "video" => "Vídeo",
-        other => other,
-    }
+    crate::slash::registry().block_label(name)
 }
 
 /// Kinds drawn by this module (everything else gets the placeholder).
@@ -86,7 +65,7 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
         return crate::task_view::render(block, rc, theme, editor);
     }
     if !is_card(name) {
-        return placeholder(name, theme);
+        return placeholder_for(name, Some(block), theme);
     }
     if crate::formula_view::FKind::of_name(name).is_some() {
         return crate::formula_view::render(name, block, rc, theme, editor);
@@ -127,9 +106,22 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
     }
 }
 
-/// The kind is known but not drawn yet: say what it is and that it is coming.
+/// A block nothing here draws. A registered type not drawn yet says it is coming; a type nothing
+/// registered knows (an extension that is missing) says its data is kept. With
+/// `Fallback::PlainText` its text is shown under it, read-only. The block itself is never touched.
 pub fn placeholder(name: &str, theme: &Theme) -> AnyElement {
-    div()
+    placeholder_for(name, None, theme)
+}
+
+fn placeholder_for(name: &str, block: Option<&DocBlock>, theme: &Theme) -> AnyElement {
+    use folio_core::extensions::Fallback;
+    let desc = crate::slash::registry().block_type(name);
+    let note = if desc.is_some() { "· se abrirá en una versión posterior" } else { "· no está disponible; sus datos se conservan" };
+    let text = block
+        .filter(|_| desc.is_some_and(|d| d.fallback == Fallback::PlainText))
+        .map(|b| b.source.trim().to_string())
+        .filter(|t| !t.is_empty());
+    let card = div()
         .flex()
         .items_center()
         .gap(px(8.))
@@ -146,8 +138,16 @@ pub fn placeholder(name: &str, theme: &Theme) -> AnyElement {
         .text_color(theme.text_muted)
         .child(Icon::new(IconName::Puzzle).size(theme.icon_size).color(theme.text_faint))
         .child(SharedString::from(kind_label(name).to_string()))
-        .child(div().text_color(theme.text_faint).child("· se abrirá en una versión posterior"))
-        .into_any_element()
+        .child(div().text_color(theme.text_faint).child(note));
+    match text {
+        None => card.into_any_element(),
+        Some(t) => div()
+            .flex()
+            .flex_col()
+            .child(card)
+            .child(div().px(px(12.)).text_size(theme.small_size).text_color(theme.text_muted).child(SharedString::from(t)))
+            .into_any_element(),
+    }
 }
 
 fn shell(theme: &Theme, id: (&'static str, usize)) -> gpui::Stateful<gpui::Div> {
@@ -606,6 +606,18 @@ mod tests {
         assert!(matches!(shape(&b, &m, 6.), Shape::Fixed(_)));
         b.set_kind(Kind::Other("kanban".into()));
         assert!(matches!(shape(&b, &m, 6.), Shape::Fixed(_)));
+    }
+
+    #[test]
+    fn names_come_from_the_registry_and_unknown_kinds_keep_theirs() {
+        assert_eq!(kind_label("kanban"), "Tablero Kanban");
+        assert_eq!(kind_label("systemMedia"), "Pista del sistema");
+        assert_eq!(kind_label("com.ejemplo.github.issue"), "com.ejemplo.github.issue");
+        // Every kind drawn here is a registered type.
+        for n in ["bookmark", "file", "audio", "video", "embed", "spotify", "child_page", "equation", "breadcrumb", "toc", "task", "kanban", "meeting_note", "drive", "column_list", "template_button", "database", "canvas", "mermaid"] {
+            assert!(is_card(n));
+            assert!(crate::slash::registry().block_type(n).is_some(), "{n}");
+        }
     }
 
     #[test]

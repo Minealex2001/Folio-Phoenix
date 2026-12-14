@@ -27,6 +27,27 @@ pub enum ExportFormat {
 }
 
 impl ExportFormat {
+    /// The built-in writer of a registered exporter (`folio_core::extensions`), by its id.
+    pub fn of_exporter(id: &str) -> Option<ExportFormat> {
+        use folio_core::extensions::ids;
+        match id {
+            ids::EXPORT_MARKDOWN => Some(ExportFormat::Markdown),
+            ids::EXPORT_HTML => Some(ExportFormat::Html),
+            ids::EXPORT_PDF => Some(ExportFormat::Pdf),
+            _ => None,
+        }
+    }
+
+    /// The id it is registered under.
+    pub fn exporter_id(self) -> &'static str {
+        use folio_core::extensions::ids;
+        match self {
+            ExportFormat::Markdown => ids::EXPORT_MARKDOWN,
+            ExportFormat::Html => ids::EXPORT_HTML,
+            ExportFormat::Pdf => ids::EXPORT_PDF,
+        }
+    }
+
     pub fn ext(self) -> &'static str {
         match self {
             ExportFormat::Markdown => ".md",

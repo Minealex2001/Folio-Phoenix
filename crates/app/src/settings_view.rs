@@ -82,7 +82,7 @@ const CATS: [(Cat, IconName, &str, &str); 10] = [
     (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
     (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
     (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
-    (Cat::Integrations, IconName::Link, "Integraciones", "cuentas calendario icloud caldav microsoft outlook google conectar"),
+    (Cat::Integrations, IconName::Link, "Integraciones", "cuentas calendario icloud caldav microsoft outlook google conectar sistema mac evolution"),
     (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
     (Cat::About, IconName::Info, "Acerca de", "versión licencia licencias terceros código abierto avisos actualizaciones actualizar canal nightly beta estable novedades"),
 ];

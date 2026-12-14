@@ -17,7 +17,7 @@
     <key>CFBundleShortVersionString</key>
     <string>@VERSION@</string>
     <key>CFBundleVersion</key>
-    <string>@VERSION@</string>
+    <string>@BUILD@</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>es</string>
     <key>LSMinimumSystemVersion</key>
@@ -30,6 +30,10 @@
     <string>Folio graba el micrófono durante las reuniones que tú empiezas y las transcribe en este equipo.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Folio graba el audio del sistema (lo que dicen los demás en la llamada) durante las reuniones que tú empiezas y lo transcribe en este equipo.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Folio solo lee tu calendario para mostrar sus eventos en el calendario de Folio. Nunca los cambia.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Folio solo lee tu calendario para mostrar sus eventos en el calendario de Folio. Nunca los cambia.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

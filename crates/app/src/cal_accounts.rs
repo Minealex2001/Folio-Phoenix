@@ -94,6 +94,7 @@ pub fn register(reg: Registry) -> Registry {
     reg.with(Arc::new(CalDavProvider::caldav(http.clone()).with_local_zone(zone.clone())))
         .with(Arc::new(CalDavProvider::icloud(http.clone()).with_local_zone(zone.clone())))
         .with(Arc::new(graph_provider(http).with_local_zone(zone)))
+        .with(Arc::new(crate::syscal::SystemProvider::new(crate::syscal::backend())))
 }
 
 /// The system's zone, when the built-in zone table knows it: events of accounts are written in it, so
@@ -126,6 +127,18 @@ pub fn http() -> &'static UreqClient {
 /// Whether an account signs in through the service's page (its secret is a refresh token).
 pub fn is_oauth(provider: &str) -> bool {
     provider == "microsoft"
+}
+
+/// Whether an account keeps a secret at all. The system calendar has none: the system's permission
+/// is its only key.
+pub fn has_secret(provider: &str) -> bool {
+    !crate::syscal::is_system(provider)
+}
+
+/// «Sincronizar cada» for the calendars of a new account, in minutes: the system calendar is local
+/// and cheap to read, a server is not.
+pub fn default_interval(provider: &str) -> u32 {
+    if crate::syscal::is_system(provider) { 5 } else { 15 }
 }
 
 fn now_ms() -> i64 {
@@ -229,6 +242,17 @@ pub struct Found {
     pub password: Zeroizing<String>,
 }
 
+/// The system calendar: check the permission (the system may show its prompt and this waits for the
+/// answer) and list its calendars. Nothing is stored. Blocking.
+pub fn sign_in_system(reg: &Registry) -> Result<Found, FetchError> {
+    let p = reg.get(crate::syscal::PROVIDER).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
+    let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: crate::syscal::PROVIDER.into(), display: String::new(), config: json!({}) };
+    let cred = Credentials::new("", "");
+    let account = p.discover(&draft, &cred)?;
+    let calendars = p.list_calendars(&account, &cred)?;
+    Ok(Found { account, calendars, password: Zeroizing::new(String::new()) })
+}
+
 /// Check the sign-in and list the calendars. Nothing is stored. Blocking.
 pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, password: Zeroizing<String>) -> Result<Found, FetchError> {
     let p = reg.get(provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
@@ -283,7 +307,8 @@ pub struct Chosen {
 
 /// Store a new account: its secret first (where `place` says), then the account and one source per
 /// calendar in one writer job. `default_remote` is the calendar new events go to. Returns the
-/// account id. On a failure nothing is left half-stored (the secret is removed again).
+/// account id. On a failure nothing is left half-stored (the secret is removed again). An account
+/// without a secret ([`has_secret`]) stores none and its config says nothing about one.
 pub fn save_account(
     writer: &WriterHandle,
     db: &Path,
@@ -295,17 +320,23 @@ pub fn save_account(
 ) -> Result<String> {
     let nb = notebook_id(db);
     let key = folio_secrets::account_key(&nb, &found.account.id);
+    let secret = has_secret(&found.account.provider);
     let store = acct_secrets::store_for(place, db, writer);
-    store.put(&key, found.password.as_bytes()).map_err(|e| anyhow!("{e}"))?;
+    if secret {
+        store.put(&key, found.password.as_bytes()).map_err(|e| anyhow!("{e}"))?;
+    }
+    let every = default_interval(&found.account.provider);
     let mut sources = Vec::new();
     for (i, c) in chosen.iter().enumerate() {
-        let mut s = crate::cal_data::new_source(&found.account.provider, &c.name, json!({ "writable": c.remote.writable }), &c.color, 15, sort * 100 + i as i64);
+        let mut s = crate::cal_data::new_source(&found.account.provider, &c.name, json!({ "writable": c.remote.writable }), &c.color, every, sort * 100 + i as i64);
         s.visible = c.visible;
         sources.push((s, c.remote.id.clone()));
     }
     let default_source = default_remote.and_then(|r| sources.iter().find(|(_, rid)| *rid == r).map(|(s, _)| s.id.clone()));
     if let Some(obj) = found.account.config.as_object_mut() {
-        obj.insert("secret".into(), json!(acct_secrets::place_key(place)));
+        if secret {
+            obj.insert("secret".into(), json!(acct_secrets::place_key(place)));
+        }
         if let Some(d) = &default_source {
             obj.insert("default_source".into(), json!(d));
         }
@@ -324,7 +355,9 @@ pub fn save_account(
         .map_err(|_| anyhow!("la libreta no respondió"))
         .and_then(|r| r.map_err(|e| anyhow!(e)));
     if let Err(e) = r {
-        let _ = store.delete(&key);
+        if secret {
+            let _ = store.delete(&key);
+        }
         return Err(e);
     }
     Ok(id)
@@ -343,8 +376,10 @@ pub fn update_secret(writer: &WriterHandle, db: &Path, account: &Account, passwo
 pub fn delete_account(writer: &WriterHandle, db: &Path, account: &Account) -> Result<()> {
     let id = account.id.clone();
     run(writer, move |s| s.cal_delete_account(&id))?;
-    let key = folio_secrets::account_key(&notebook_id(db), &account.id);
-    let _ = acct_secrets::store_for(account_place(account), db, writer).delete(&key);
+    if has_secret(&account.provider) {
+        let key = folio_secrets::account_key(&notebook_id(db), &account.id);
+        let _ = acct_secrets::store_for(account_place(account), db, writer).delete(&key);
+    }
     crate::ms_oauth::forget_access(&account.id);
     Ok(())
 }
@@ -360,6 +395,9 @@ fn run<T: Send + 'static>(writer: &WriterHandle, f: impl FnOnce(&mut folio_store
 /// The credentials of an account, read right before a call. `None`: the secret is gone (a session
 /// secret after a restart, a keyring entry removed by hand): the account needs a new sign-in.
 pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Result<Option<Credentials>, FetchError> {
+    if !has_secret(&account.provider) {
+        return Ok(Some(Credentials::new("", "")));
+    }
     // Two calendars of one account renew its access one after the other: the second finds the new
     // access token cached instead of renewing with a refresh token the first just replaced.
     let lock = one_at_a_time(&format!("account:{}", account.id));
@@ -519,7 +557,14 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source,
     }
     let account = stored.account;
     let p = reg.get(&account.provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
+    let system = crate::syscal::is_system(&account.provider);
     let reauth = |msg: &str| {
+        if system {
+            // The system's permission was taken away (or never given): it comes back from the
+            // system's settings, not from a new sign-in. The calendar keeps the error (its kind says
+            // «permission») and the account explains it; the next sync tries again.
+            return FetchError::new(FetchErrorKind::Auth, msg);
+        }
         crate::ms_oauth::forget_access(&account.id);
         if !last_try {
             return FetchError::new(FetchErrorKind::AuthExpired, "Hay que volver a iniciar sesión");
@@ -605,6 +650,81 @@ mod tests {
         let e = FetchError::new(FetchErrorKind::Auth, "401");
         assert!(sign_in_message("icloud", &e).contains("contraseña de app"));
         assert!(sign_in_message("caldav", &e).contains("usuario"));
+    }
+
+    fn fake_file(path: &Path, access: &str) {
+        let body = format!(
+            r##"{{"access":"{access}","calendars":[{{"id":"c1","name":"Trabajo","color":"#3a7bd5","account":"Exchange","events":[{{"id":"e1","title":"Inventada","date":"{}"}}]}},{{"id":"c2","name":"Casa"}}]}}"##,
+            {
+                let d = now_ms().div_euclid(86_400_000) + 2;
+                let (y, m, dd) = folio_core::calendar::date::civil_from_days(d);
+                format!("{y:04}-{m:02}-{dd:02}")
+            }
+        );
+        std::fs::write(path, body).unwrap();
+    }
+
+    /// The system calendar as an account: no secret anywhere, five-minute syncs, a permission taken
+    /// away is an error the account explains (never «Volver a iniciar sesión»), and it comes back by
+    /// itself once the permission does; forgetting it removes its events.
+    #[test]
+    fn a_system_calendar_account_needs_no_secret_and_survives_a_revoked_permission() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let nb = dir.path().join("notebooks").join("nb-sys");
+        std::fs::create_dir_all(&nb).unwrap();
+        let db = nb.join("notebook.db");
+        drop(folio_store::Store::create(&db, folio_store::StoreOptions::default()).unwrap());
+        let writer = crate::writer::WriterHandle::spawn(&db, Default::default()).unwrap();
+        let json = dir.path().join("syscal.json");
+        fake_file(&json, "granted");
+        let reg = Registry::new().with(Arc::new(crate::syscal::SystemProvider::new(Arc::new(crate::syscal::Fake::from_file(&json)))));
+
+        let found = sign_in_system(&reg).expect("sign in");
+        assert_eq!(found.calendars.len(), 2);
+        assert!(found.calendars.iter().all(|c| !c.writable));
+        let chosen: Vec<Chosen> = found.calendars.iter().map(|c| Chosen { remote: c.clone(), name: c.name.clone(), color: "info".into(), visible: true }).collect();
+        // The keyring place is asked for on purpose: nothing may be written there.
+        let id = save_account(&writer, &db, Place::Keyring, found, chosen, None, 0).expect("save");
+        let reader = crate::opener::open_reader(&db).unwrap();
+        let acct = reader.cal_account(&id).unwrap().unwrap().account;
+        assert!(acct.config.get("secret").is_none(), "{}", acct.config);
+        assert!(default_source(&acct).is_none());
+        let sources: Vec<Source> = reader.cal_account_sources(&id).unwrap().into_iter().map(|(s, _)| s).collect();
+        assert!(sources.iter().all(|s| s.interval_min == 5 && !writable(s)));
+        drop(reader);
+        let cred = credentials(&db, &writer, &acct).unwrap().expect("credentials without a secret");
+        let _ = cred;
+
+        let work = sources.iter().find(|s| s.name.starts_with("Trabajo")).unwrap().clone();
+        sync_source(&reg, &writer, &db, &work, 1).expect("sync");
+        let reader = crate::opener::open_reader(&db).unwrap();
+        let items: Vec<ExternalItem> = reader.cal_source_items_between(i64::MIN / 4, i64::MAX / 4).unwrap().into_iter().filter(|(s, _)| *s == work.id).map(|(_, i)| i).collect();
+        assert_eq!(items.len(), 1);
+        assert!(!items[0].editable);
+        drop(reader);
+
+        // Taken away in the system's settings.
+        fake_file(&json, "denied");
+        let e = sync_source(&reg, &writer, &db, &work, 2).unwrap_err();
+        assert_eq!(e.kind, FetchErrorKind::Auth);
+        let reader = crate::opener::open_reader(&db).unwrap();
+        assert_eq!(reader.cal_account(&id).unwrap().unwrap().status, AccountStatus::Ok, "never «Volver a iniciar sesión»");
+        let src = reader.cal_sources().unwrap().into_iter().find(|s| s.id == work.id).unwrap();
+        assert_eq!(m::unpack_error(src.last_error.as_deref().unwrap()), ("auth", crate::syscal::NO_ACCESS));
+        drop(reader);
+
+        // Given back: the next sync works and clears the error.
+        fake_file(&json, "granted");
+        sync_source(&reg, &writer, &db, &src, 3).expect("sync after the permission came back");
+        let reader = crate::opener::open_reader(&db).unwrap();
+        assert!(reader.cal_sources().unwrap().into_iter().find(|s| s.id == work.id).unwrap().last_error.is_none());
+        drop(reader);
+
+        delete_account(&writer, &db, &acct).unwrap();
+        let reader = crate::opener::open_reader(&db).unwrap();
+        assert!(reader.cal_accounts().unwrap().is_empty());
+        assert!(reader.cal_sources().unwrap().is_empty());
+        assert!(reader.cal_source_items_between(i64::MIN / 4, i64::MAX / 4).unwrap().is_empty());
     }
 
     /// The whole account path against a real CalDAV server with at least one calendar: sign in,

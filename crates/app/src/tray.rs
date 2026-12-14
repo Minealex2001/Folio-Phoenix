@@ -114,49 +114,45 @@ fn send(c: Cmd) {
     });
 }
 
-/// RGBA pixels of the icon, `n`×`n`: a rounded square in the moss accent with a dark «F»; while
-/// recording, a red dot in the corner. Drawn here (4×4 supersampled) so no image file is needed.
+/// RGBA pixels of the icon, `n`×`n`: the app icon itself (`assets/icon/folio.svg`, through
+/// `folio-icons`), so the tray, the menu bar, the Dock, the taskbar and the installers all show the same
+/// image; while recording, a red dot with a dark ring in the bottom-right corner (4×4 supersampled).
 pub fn icon_pixels(n: usize, recording: bool) -> Vec<[u8; 4]> {
-    const GREEN: [u8; 3] = [0xa9, 0xc0, 0x6a];
-    const INK: [u8; 3] = [0x1b, 0x1d, 0x17];
+    const INK: [u8; 3] = [0x1b, 0x1c, 0x19];
     const RED: [u8; 3] = [0xe5, 0x47, 0x3a];
+    let mut out = folio_icons::rgba(n as u32).unwrap_or_else(|_| vec![[0; 4]; n * n]);
+    if !recording {
+        return out;
+    }
     let u = n as f32 / 16.0;
-    let rect = |x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32| x >= x0 * u && x < x1 * u && y >= y0 * u && y < y1 * u;
-    let mut out = vec![[0u8; 4]; n * n];
     for py in 0..n {
         for px in 0..n {
-            let mut acc = [0f32; 4];
+            let (mut acc, mut hits) = ([0f32; 3], 0f32);
             for sy in 0..4 {
                 for sx in 0..4 {
                     let x = px as f32 + (sx as f32 + 0.5) / 4.0;
                     let y = py as f32 + (sy as f32 + 0.5) / 4.0;
-                    // rounded square, 1 unit margin, radius 3.5 units
-                    let (lo, hi, r) = (0.5 * u, 15.5 * u, 3.5 * u);
-                    let cx = x.clamp(lo + r, hi - r);
-                    let cy = y.clamp(lo + r, hi - r);
-                    let inside = x >= lo && x < hi && y >= lo && y < hi && (x - cx).powi(2) + (y - cy).powi(2) <= r * r;
-                    let mut c: Option<[u8; 3]> = inside.then_some(GREEN);
-                    let f = rect(x, y, 4.5, 3.5, 7.0, 12.5) || rect(x, y, 4.5, 3.5, 11.5, 5.8) || rect(x, y, 4.5, 7.2, 10.2, 9.3);
-                    if inside && f {
-                        c = Some(INK);
-                    }
-                    if recording {
-                        let d = ((x - 12.2 * u).powi(2) + (y - 12.2 * u).powi(2)).sqrt();
-                        if d <= 3.6 * u {
-                            c = Some(if d <= 2.6 * u { RED } else { INK });
+                    let d = ((x - 12.0 * u).powi(2) + (y - 12.0 * u).powi(2)).sqrt();
+                    if d <= 3.8 * u {
+                        let c = if d <= 2.8 * u { RED } else { INK };
+                        for i in 0..3 {
+                            acc[i] += c[i] as f32;
                         }
-                    }
-                    if let Some(c) = c {
-                        acc[0] += c[0] as f32;
-                        acc[1] += c[1] as f32;
-                        acc[2] += c[2] as f32;
-                        acc[3] += 1.0;
+                        hits += 1.0;
                     }
                 }
             }
-            if acc[3] > 0.0 {
-                let k = acc[3];
-                out[py * n + px] = [(acc[0] / k) as u8, (acc[1] / k) as u8, (acc[2] / k) as u8, (k / 16.0 * 255.0).round() as u8];
+            if hits > 0.0 {
+                // the dot over the icon, by coverage
+                let k = hits / 16.0;
+                let p = &mut out[py * n + px];
+                let under = p[3] as f32 / 255.0;
+                let alpha = k + under * (1.0 - k);
+                for i in 0..3 {
+                    let dot = acc[i] / hits;
+                    p[i] = ((dot * k + p[i] as f32 * under * (1.0 - k)) / alpha.max(1e-6)).round() as u8;
+                }
+                p[3] = (alpha * 255.0).round() as u8;
             }
         }
     }
@@ -856,14 +852,17 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_is_opaque_inside_clear_outside_and_marks_recording() {
+    fn the_icon_is_the_app_icon_and_marks_recording() {
         let n = 32;
         let a = icon_pixels(n, false);
         let r = icon_pixels(n, true);
+        assert_eq!(a, folio_icons::rgba(n as u32).unwrap(), "the tray shows the app icon");
         assert_eq!(a[0][3], 0, "the corner is transparent");
-        assert_eq!(a[n / 2 * n + n - 4][3], 255);
+        assert_eq!(a[n / 2 * n + 4][3], 255);
         let c = (n * 12 / 16) * n + n * 12 / 16;
-        assert!(r[c][0] > 200 && r[c][1] < 100, "the recording dot is red");
+        assert!(r[c][0] > 200 && r[c][1] < 100 && r[c][3] == 255, "the recording dot is red");
         assert_ne!(a[c], r[c]);
+        // away from the dot, nothing changes
+        assert_eq!(a[n / 2 * n + 4], r[n / 2 * n + 4]);
     }
 }
