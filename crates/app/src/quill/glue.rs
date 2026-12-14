@@ -37,7 +37,11 @@ impl FolioApp {
                 self.go_to(page_id, dest, block_id.clone(), false, cx);
             }
             QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
-            QuillEvent::GoFull => self.show_main(MainView::Quill, cx),
+            QuillEvent::GoFull => {
+                // memory agent: «Abrir Quill › Memoria» from Ajustes; Ajustes would stay over the screen.
+                self.sec.settings = None;
+                self.show_main(MainView::Quill, cx);
+            }
             QuillEvent::GoPanel => {
                 let page = self.current_page_id();
                 if page.is_some() {
@@ -59,6 +63,45 @@ impl FolioApp {
                 } else {
                     self.toast_info(message.clone(), cx);
                 }
+            }
+            // actions (quill/host.rs, quill/changes.rs)
+            QuillEvent::Changed { page_id, tree_changed } => {
+                let current = self.current_page_id().map(str::to_string);
+                if *tree_changed || (page_id.is_some() && *page_id == current) {
+                    // As after restoring a version: the tree, then the page on screen.
+                    self.after_restore(cx);
+                }
+            }
+            QuillEvent::Appearance(ch) => {
+                let mut s = self.settings.clone();
+                super::mcp_glue::apply_appearance(&mut s, ch);
+                let sys = crate::prefs::system_appearance(cx.window_appearance());
+                self.apply_settings(s, sys, cx);
+            }
+            QuillEvent::OpenSettingsPage(page) => {
+                self.open_settings(cx);
+                if let Some(s) = self.sec.settings.clone() {
+                    s.update(cx, |s, cx| {
+                        s.open_quill(cx);
+                        super::set_settings_page(*page, cx);
+                        cx.notify();
+                    });
+                }
+            }
+            QuillEvent::OpenHistory { page_id, snapshot_id } => {
+                if !self.rows.iter().any(|r| &r.id == page_id) {
+                    self.toast_error("Esa página ya no existe o está en la papelera.", cx);
+                    return;
+                }
+                let snap = *snapshot_id;
+                if self.current_page_id() != Some(page_id.as_str()) {
+                    self.go_to(page_id, Dest::Current, None, false, cx);
+                }
+                if !self.panel.is_open() {
+                    self.set_panel(true, cx);
+                }
+                self.set_panel_tab(crate::side_screens::TAB_HISTORY, cx);
+                self.open_preview(snap, cx);
             }
         }
     }
@@ -85,6 +128,8 @@ impl FolioApp {
 
     /// Every tick: the open page, whether a meeting records, whether the notebook is locked.
     pub(crate) fn quill_tick(&mut self, cx: &mut Context<Self>) {
+        // The local MCP server (quill/mcp_glue.rs): notebook, lock, questions and applied changes.
+        self.mcp_tick(cx);
         let page = if matches!(self.screens.main, MainView::Page) {
             self.current_page_id().and_then(|id| {
                 let title = self.rows.iter().find(|r| r.id == id)?.display_title().to_string();
@@ -93,6 +138,11 @@ impl FolioApp {
         } else {
             None
         };
+        // actions: the appearance Quill plans and undoes against
+        let look = super::mcp_glue::appearance_of(&self.settings);
+        if cx.try_global::<super::host::AppearanceNow>().map(|a| a.0) != Some(look) {
+            cx.set_global(super::host::AppearanceNow(look));
+        }
         let recording = self.meet.is_recording();
         let locked = self.is_locked();
         let full = self.screens.main == MainView::Quill;

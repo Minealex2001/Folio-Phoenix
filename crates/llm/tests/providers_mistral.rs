@@ -31,7 +31,9 @@ fn kind_metadata() {
     assert_eq!((k.id(), k.label()), ("mistral", "Mistral AI"));
     assert_eq!(ProviderKind::from_id("mistral"), Some(k));
     assert!(k.needs_key() && k.is_european() && k.recommended());
-    assert_eq!(k.default_base_url(), "https://api.mistral.ai/v1");
+    // EU endpoint by default (https://docs.mistral.ai/studio-api/regional-inference).
+    assert_eq!(k.default_base_url(), "https://api.eu.mistral.ai/v1");
+    assert_eq!(Region::of_url(k.default_base_url()), Some(Region::Eu));
     assert!(!ProviderKind::OpenAi.recommended() && !ProviderKind::Gemini.is_european());
     assert!(ProviderKind::Embedded.recommended() && ProviderKind::Ollama.recommended() && ProviderKind::LmStudio.recommended());
 }

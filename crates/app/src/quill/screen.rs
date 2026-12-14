@@ -31,15 +31,18 @@ impl QuillHub {
                         .child(Icon::new(IconName::Sparkles).size(t.icon_md).color(t.accent_text))
                         .child(div().font_family(t.title_family()).text_size(t.text_xl).text_color(t.text_strong).child("Quill")),
                 )
-                .child(nav_button("quill-f-new", IconName::Plus, "Conversación nueva", !self.chat.temporary && self.chat.conv_id.is_none() && self.chat.turns.is_empty(), ready, cx.listener(|this, _, _, cx| {
+                .child(nav_button("quill-f-new", IconName::Plus, "Conversación nueva", !self.mem.shown && !self.chat.temporary && self.chat.conv_id.is_none() && self.chat.turns.is_empty(), ready, cx.listener(|this, _, _, cx| {
                     this.new_chat(cx);
                     this.chat.temporary = false;
                 })))
-                .child(nav_button("quill-f-temp", IconName::Clock, "Chat temporal", self.chat.temporary, ready, cx.listener(|this, _, _, cx| {
+                .child(nav_button("quill-f-temp", IconName::Clock, "Chat temporal", !self.mem.shown && self.chat.temporary, ready, cx.listener(|this, _, _, cx| {
+                    this.memory_close(cx); // memory
                     if !this.chat.temporary {
                         this.toggle_temporary(cx)
                     }
-                }))),
+                })))
+                // memory: Quill › Memoria
+                .child(nav_button("quill-f-mem", IconName::Brain, "Memoria", self.mem.shown, self.nb.is_some() && !self.locked, cx.listener(|this, _, _, cx| this.open_memory(None, cx)))),
         );
         if self.nb.is_some() {
             left = left.child(div().flex_1().min_h_0().flex().flex_col().child(self.render_conv_list(false, window, cx)));
@@ -72,6 +75,11 @@ impl QuillHub {
                     .tooltip(if can_panel { "Vuelve al panel, junto a la página" } else { "Abre una página para seguir en el panel" })
                     .on_click(cx.listener(|this, _, _, cx| this.go_panel(cx))),
             );
+        // memory: Quill › Memoria takes the place of the conversation
+        if self.mem.shown && self.nb.is_some() && !self.locked {
+            let mem = fade_in(div().flex_1().min_w_0().h_full().flex().flex_col().child(self.render_memory(window, cx)), replay_id("quill-full-mem", self.mem.epoch), &t);
+            return div().size_full().relative().flex().child(left).child(mem).children(self.render_import(cx)).into_any_element();
+        }
         let right = div()
             .flex_1()
             .min_w_0()

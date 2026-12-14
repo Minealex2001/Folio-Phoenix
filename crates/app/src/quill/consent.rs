@@ -1,7 +1,6 @@
 //! The sheets over the window: the consent asked before the first request to each cloud provider (what is
 //! sent, and to whom), the conversation delete confirmation, and the set-up flow (`setup.rs`).
 
-use folio_llm::ProviderKind;
 use folio_ui::overlays::{ConfirmDialog, Dialog};
 use folio_ui::prelude::*;
 use gpui::prelude::*;
@@ -44,7 +43,18 @@ impl QuillHub {
         let ask = self.consent.clone()?;
         let t = tokens(cx).clone();
         let name = ask.kind.label();
-        let host = host(ask.kind);
+        // Where it will really go: the address the set-up flow is testing, or the saved one.
+        let url = match ask.then {
+            AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
+            AfterConsent::Ask(..) => self.prefs.base_url_for(ask.kind),
+        };
+        let host = super::prefs::host_of(&url);
+        let (region, via) = super::service::endpoint_of(ask.kind, &url);
+        let where_note = if via.is_some() {
+            Some(format!("{host} es una dirección que pusiste tú, no la oficial de {name}: Folio no sabe dónde se procesa."))
+        } else {
+            super::service::provider_note(ask.kind, region).map(str::to_string)
+        };
         let nb = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
         let item = |icon: IconName, title: String, detail: &str| {
             div()
@@ -87,10 +97,12 @@ impl QuillHub {
             AfterConsent::Ask(..) => "Permitir y preguntar",
             AfterConsent::Test => "Permitir y probar",
         };
+        // With the user's own address it goes to that host, not to the provider: say so first.
+        let to = if via.is_some() { host.clone() } else { format!("{name} ({host})") };
         let d = Dialog::new(format!("Antes de preguntar a {name}"))
             .subtitle(format!(
-                "Para responder, Quill enviará a {name} ({host}) lo que hace falta. {name} lo trata según sus condiciones.{}",
-                super::service::european_note(ask.kind).map(|n| format!(" {n}")).unwrap_or_default()
+                "Para responder, Quill enviará a {to} lo que hace falta. {name} lo trata según sus condiciones.{}",
+                where_note.map(|n| format!(" {n}")).unwrap_or_default()
             ))
             .icon(IconName::Cloud, false)
             .width(px(520.))
@@ -105,9 +117,4 @@ impl QuillHub {
             .action(Button::new("quill-consent-yes", then).primary().on_click(cx.listener(|this, _, _, cx| this.consent_answer(true, cx))));
         Some(d.into_any_element())
     }
-}
-
-fn host(kind: ProviderKind) -> String {
-    let url = kind.default_base_url();
-    url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or(url).to_string()
 }

@@ -52,6 +52,8 @@ impl QuillHub {
         for turn in &turns {
             content = content.child(self.render_turn(turn, Some(turn.id) == last, surface, &t, cx));
         }
+        // memory: «Quill aprendió N cosas · Ver» after the last turn
+        content = content.children(self.render_learn_notice(cx));
         let scroll = if full { self.scroll_full.clone() } else { self.scroll_panel.clone() };
         div()
             .size_full()
@@ -165,10 +167,18 @@ impl QuillHub {
     }
 
     fn render_turn(&mut self, turn: &UiTurn, last: bool, surface: Surface, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let q = slide_in(div().flex().flex_col().child(ChatBubble::new(turn.question.clone())), replay_id("quill-q", turn.id as usize), t, Edge::Bottom, px(6.), t.motion_base);
+        // The question just sent rises from the composer into the conversation.
+        let q = slide_in(div().flex().flex_col().child(ChatBubble::new(turn.question.clone())), replay_id("quill-q", turn.id as usize), t, Edge::Bottom, px(if last { 14. } else { 6. }), t.motion_slow);
         let mut answer = div().flex().flex_col().gap(t.space_2_5);
+        // actions: what Quill read and wants to change, with its permission cards
+        if let Some(steps) = self.render_steps(turn, t, cx) {
+            answer = answer.child(steps);
+        }
         match &turn.state {
+            // While a card waits, the card is what to look at; after the tools, the retrieval's line is old news.
+            TurnState::Working(_) if turn.acts.waiting() => {}
             TurnState::Working(step) => {
+                let step = if turn.acts.steps.is_empty() { step.clone() } else { "Preparando la respuesta…".to_string() };
                 answer = answer.child(fade_in(
                     div()
                         .flex()
@@ -185,7 +195,7 @@ impl QuillHub {
             TurnState::Streaming => {
                 answer = answer.child(self.render_text(turn, &turn.text, &[], true, t, cx));
             }
-            TurnState::Done { citations, unknown, egress, provider, model, truncated } => {
+            TurnState::Done { citations, unknown, egress, region, via, provider, model, truncated } => {
                 if *unknown {
                     answer = answer.child(
                         div()
@@ -216,9 +226,10 @@ impl QuillHub {
                 if *truncated {
                     answer = answer.child(note(t, IconName::TriangleAlert, "La respuesta se cortó: el modelo llegó a su límite de longitud."));
                 }
-                answer = answer.child(self.render_sources_row(turn, citations, egress, *provider, model, t, cx));
+                let place = Place { region: *region, via: via.clone() };
+                answer = answer.child(self.render_sources_row(turn, citations, egress, &place, *provider, model, t, cx));
                 if self.egress_open == Some(turn.id) {
-                    answer = answer.child(self.render_egress_detail(turn, egress, *provider, model, t));
+                    answer = answer.child(self.render_egress_detail(turn, egress, &place, *provider, model, t));
                 }
             }
             TurnState::Failed { kind, message, provider } => {
@@ -240,6 +251,10 @@ impl QuillHub {
             }
         }
         let _ = surface;
+        // actions: the list of changes, with undo and redo
+        if let Some(list) = self.render_changes(turn, t, cx) {
+            answer = answer.child(list);
+        }
         div()
             .flex()
             .flex_col()
@@ -307,7 +322,7 @@ impl QuillHub {
 
     /// Numbered chips (open the passage) and what left the computer.
     #[allow(clippy::too_many_arguments)]
-    fn render_sources_row(&mut self, turn: &UiTurn, citations: &[Citation], egress: &Egress, provider: Option<ProviderKind>, _model: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sources_row(&mut self, turn: &UiTurn, citations: &[Citation], egress: &Egress, place: &Place, provider: Option<ProviderKind>, _model: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div().flex().flex_wrap().items_center().gap(t.space_1_5);
         for c in citations {
             let s = &c.source;
@@ -316,6 +331,7 @@ impl QuillHub {
                 SourceKind::Task => IconName::SquareCheck,
                 SourceKind::Event => IconName::Calendar,
                 SourceKind::Meeting => IconName::Video,
+                SourceKind::Memory => IconName::Sparkles,
             };
             let title = if s.title.trim().is_empty() { "Sin título".to_string() } else { s.title.clone() };
             let snippet: String = s.text.chars().take(220).collect();
@@ -358,7 +374,7 @@ impl QuillHub {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_citation(&cc, cx))),
             );
         }
-        let (icon, label, color) = egress_label(egress, t);
+        let (icon, label, color) = egress_label(egress, place, t);
         let _ = provider;
         let open = self.egress_open == Some(turn.id);
         let id = turn.id;
@@ -387,14 +403,17 @@ impl QuillHub {
         row.into_any_element()
     }
 
-    fn render_egress_detail(&self, turn: &UiTurn, egress: &Egress, provider: Option<ProviderKind>, model: &str, t: &folio_ui::Tokens) -> AnyElement {
+    fn render_egress_detail(&self, turn: &UiTurn, egress: &Egress, place: &Place, provider: Option<ProviderKind>, model: &str, t: &folio_ui::Tokens) -> AnyElement {
         let left = egress.left_machine();
         let mut lines: Vec<String> = Vec::new();
         let who = match egress {
             Egress::Local => format!("{} en este equipo", provider_name(provider)),
             Egress::Network { host } => format!("un servidor de tu red ({host})"),
-            Egress::Cloud { provider } => provider_name(Some(*provider)).to_string(),
+            Egress::Cloud { provider } => cloud_who(*provider, place),
         };
+        if let (Egress::Cloud { provider }, Some(host)) = (egress, &place.via) {
+            lines.push(format!("Fue a {host}, una dirección que pusiste tú en vez de la oficial de {}.", provider.label()));
+        }
         if left {
             lines.push("Tu pregunta y las anteriores de esta conversación.".into());
             lines.push(match turn.sent.passages {
@@ -453,6 +472,25 @@ impl QuillHub {
             Button::new((id, turn as usize), label).sm().ghost().on_click(cx.listener(move |this, _, _, cx| this.open_setup(path, cx))).into_any_element()
         };
         let (icon, title, body): (IconName, String, String) = match kind {
+            // OpenAI's EU endpoint with a key of a project without European residency: offer the global region (the
+            // user's choice, never automatic).
+            ErrorKind::Auth if provider.is_some_and(|p| super::service::eu_key_refused(p, &self.prefs.base_url_for(p), kind)) => {
+                actions.push(
+                    Button::new(("quill-use-global", turn as usize), "Usar la región Global")
+                        .sm()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.change_prefs(|p| {
+                                p.regions.insert(ProviderKind::OpenAi.id().to_string(), folio_llm::Region::Global.id().to_string());
+                            }, cx);
+                            if last {
+                                this.retry(turn, cx);
+                            }
+                        }))
+                        .into_any_element(),
+                );
+                actions.push(setup("quill-fix-key", "Cambiar la clave", Some(SetupPath::Key), cx));
+                (IconName::KeyRound, format!("{name} rechazó la clave"), super::service::EU_KEY_REFUSED.into())
+            }
             ErrorKind::Auth => {
                 actions.push(setup("quill-fix-key", "Cambiar la clave", Some(SetupPath::Key), cx));
                 if last {
@@ -550,20 +588,26 @@ impl QuillHub {
     }
 
     /// The question box: the field, send (or stop), and below it what Quill is looking at.
-    fn render_composer(&mut self, surface: Surface, t: &folio_ui::Tokens, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_composer(&mut self, surface: Surface, t: &folio_ui::Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let input = self.input(surface).clone();
         let empty = input.read(cx).value().trim().is_empty();
+        let focused = input.read(cx).is_focused(window);
         let busy = self.busy();
-        let action = if busy {
-            IconButton::new(("quill-stop", surface as usize), IconName::Square).filled().tooltip("Detener").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element()
+        // The send button: empty → ready → «Detener», each change pops in.
+        let (state, action) = if busy {
+            (2usize, IconButton::new(("quill-stop", surface as usize), IconName::Square).filled().tooltip("Detener").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element())
         } else {
-            IconButton::new(("quill-send", surface as usize), IconName::ArrowUp)
-                .filled()
-                .disabled(empty)
-                .tooltip("Preguntar")
-                .on_click(cx.listener(move |this, _, _, cx| this.submit(surface, cx)))
-                .into_any_element()
+            (
+                usize::from(!empty),
+                IconButton::new(("quill-send", surface as usize), IconName::ArrowUp)
+                    .filled()
+                    .disabled(empty)
+                    .tooltip("Preguntar (Intro). Mayús+Intro: otra línea")
+                    .on_click(cx.listener(move |this, _, _, cx| this.submit(surface, cx)))
+                    .into_any_element(),
+            )
         };
+        let action = folio_ui::motion::pop_in(div().flex_none().child(action), replay_id(SharedString::from(format!("quill-send-state-{}", surface as usize)), state), t);
         let ctx = self.context_page(surface);
         let mut foot = div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).min_w_0();
         if self.chat.temporary {
@@ -577,7 +621,24 @@ impl QuillHub {
         if self.recording {
             foot = foot.child("·").child(div().text_color(t.warning).child("Grabando una reunión: el índice espera"));
         }
-        let field = div().flex_1().min_w_0().child(input);
+        // The box: the text area (it grows by itself) and the button at its foot; the border follows the focus.
+        let (border, ring) = (t.border, t.accent);
+        let frame = div()
+            .flex()
+            .items_end()
+            .gap(t.space_2)
+            .w_full()
+            .pl(t.space_3)
+            .pr(t.space_1_5)
+            .py(t.space_1_5)
+            .rounded(t.radius_lg)
+            .border_1()
+            .bg(t.surface_sunken)
+            .child(div().flex_1().min_w_0().py(px(3.)).child(input))
+            .child(action);
+        let frame = folio_ui::motion::tween_bool(frame, SharedString::from(format!("quill-composer-focus-{}", surface as usize)), t, focused, t.motion_base, 0., move |d, p| {
+            d.border_color(folio_ui::motion::blend(border, ring, p.clamp(0., 1.)))
+        });
         let (px_x, pb) = if surface == Surface::Full { (t.space_6, t.space_5) } else { (t.space_3_5, t.space_3) };
         let mut inner = div().flex().flex_col().gap(t.space_1_5).w_full();
         if surface == Surface::Full {
@@ -590,7 +651,7 @@ impl QuillHub {
             .pb(pb)
             .border_t_1()
             .border_color(t.border_subtle)
-            .child(inner.child(div().flex().items_center().gap(t.space_2).child(field).child(action)).child(foot))
+            .child(inner.child(frame).child(foot))
             .into_any_element()
     }
 }
@@ -612,12 +673,28 @@ fn provider_name(k: Option<ProviderKind>) -> &'static str {
     }
 }
 
-/// «Todo se quedó en este equipo» / «Salió del equipo: <proveedor>».
-pub(crate) fn egress_label(e: &Egress, t: &folio_ui::Tokens) -> (IconName, String, gpui::Hsla) {
+/// Where a cloud answer was processed, as far as is known: the region of the official endpoint, or the host of the
+/// user's own address.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Place {
+    pub region: Option<folio_llm::Region>,
+    pub via: Option<String>,
+}
+
+/// «Mistral AI (UE)», «OpenAI», or the user's own host («proxy.empresa.com»: never a region for it).
+pub(crate) fn cloud_who(provider: ProviderKind, place: &Place) -> String {
+    match &place.via {
+        Some(host) => host.clone(),
+        None => format!("{}{}", provider.label(), super::service::region_suffix(place.region)),
+    }
+}
+
+/// «Todo se quedó en este equipo» / «Salió del equipo: <proveedor> (UE)».
+pub(crate) fn egress_label(e: &Egress, place: &Place, t: &folio_ui::Tokens) -> (IconName, String, gpui::Hsla) {
     match e {
         Egress::Local => (IconName::ShieldCheck, "Todo se quedó en este equipo".into(), t.accent),
         Egress::Network { host } => (IconName::Monitor, format!("Salió del equipo: {host}"), t.warning),
-        Egress::Cloud { provider } => (IconName::Cloud, format!("Salió del equipo: {}", provider.label()), t.warning),
+        Egress::Cloud { provider } => (IconName::Cloud, format!("Salió del equipo: {}", cloud_who(*provider, place)), t.warning),
     }
 }
 
@@ -677,4 +754,21 @@ pub(crate) fn error_card(t: &folio_ui::Tokens, icon: IconName, title: &str, body
         )
         .when(!actions.is_empty(), |d| d.child(div().flex().flex_wrap().gap(t.space_2).children(actions)));
     slide_in(card, "quill-gate-card", t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use folio_llm::Region;
+
+    #[test]
+    fn egress_names_the_region_or_the_users_host() {
+        let eu = Place { region: Some(Region::Eu), via: None };
+        assert_eq!(format!("Salió del equipo: {}", cloud_who(ProviderKind::Mistral, &eu)), "Salió del equipo: Mistral AI (UE)");
+        assert_eq!(cloud_who(ProviderKind::OpenAi, &Place { region: Some(Region::Global), via: None }), "OpenAI");
+        assert_eq!(cloud_who(ProviderKind::Anthropic, &Place::default()), "Claude (Anthropic)");
+        assert_eq!(format!("Salió del equipo: {}", cloud_who(ProviderKind::DeepSeek, &Place::default())), "Salió del equipo: DeepSeek");
+        let proxy = Place { region: Some(Region::Eu), via: Some("proxy.empresa.com".into()) };
+        assert_eq!(cloud_who(ProviderKind::OpenAi, &proxy), "proxy.empresa.com");
+    }
 }

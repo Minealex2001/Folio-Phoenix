@@ -48,6 +48,10 @@ impl QuillHub {
         let ready = self.nb.is_some() && !self.locked && self.prefs.configured();
         let chip = model_chip(self, t, cx);
         let mut bar = div().flex_none().flex().items_center().gap(t.space_0_5).h(px(40.)).px(t.space_2_5).border_b_1().border_color(t.border_subtle).child(chip).child(div().flex_1());
+        // memory: the brain opens Quill › Memoria
+        if self.nb.is_some() && !self.locked {
+            bar = bar.child(IconButton::new("quill-p-mem", IconName::Brain).sm().tooltip("Memoria de Quill").on_click(cx.listener(|this, _, _, cx| this.open_memory(None, cx))));
+        }
         if ready {
             bar = bar
                 .child(

@@ -5,10 +5,12 @@
 //! Note: `on_token` receives the raw stream (it may contain a marker that is dropped at the end); the
 //! app shows [`Answer::text`] once the answer ends.
 
-use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, Egress, LlmError, ProviderKind};
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, Egress, LlmError, ProviderKind, ToolSpec};
 use serde_json::{Value, json};
 
-use crate::prompt::{UNKNOWN, build_messages};
+use crate::agent::{AgentEvent, ToolHost, TurnInput, TurnResult, run_turn};
+use crate::prompt::{UNKNOWN, build_messages, build_messages_tools, system_prompt};
+use crate::tools::Taint;
 use crate::{Answer, Citation, Source, SourceKind, Turn};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +64,37 @@ pub fn answer_with(
     }
     let (text, citations, unknown) = postprocess(&raw, sources);
     Ok(Answer { text, citations, unknown, provider: provider.kind(), model: provider.model().to_string(), egress: provider.egress(), truncated: done.truncated })
+}
+
+/// One question with tools: the same prompt as [`answer_with`] (with the tool rules and the ids of the sources),
+/// then [`run_turn`]. `tools` is what the turn offers (`tools::specs()`, or `tools::read_specs()` when changes
+/// are off); `host` runs the calls. A model without tools is retried with the read-only prompt.
+#[allow(clippy::too_many_arguments)]
+pub fn answer_with_tools(
+    provider: &dyn ChatProvider,
+    question: &str,
+    history: &[Turn],
+    sources: &[Source],
+    today: i64,
+    opts: &AskOptions,
+    tools: &[ToolSpec],
+    host: &mut dyn ToolHost,
+    cancel: &CancelToken,
+    on_token: &mut dyn FnMut(&str),
+    on_event: &mut dyn FnMut(AgentEvent),
+) -> Result<TurnResult, LlmError> {
+    let input = TurnInput {
+        request: ChatRequest {
+            messages: build_messages_tools(question, history, sources, today, opts.history_chars),
+            max_tokens: opts.max_tokens,
+            temperature: opts.temperature,
+            ..Default::default()
+        },
+        sources: sources.to_vec(),
+        taint: Taint::default(),
+        read_only_system: Some(system_prompt(today)),
+    };
+    run_turn(provider, &input, tools, host, cancel, on_token, on_event)
 }
 
 /// Keep only markers of existing sources (`[1]`, `[1, 3]`, `[1][3]`; a marker with no valid number is

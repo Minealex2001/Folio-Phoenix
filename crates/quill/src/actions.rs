@@ -1,0 +1,1362 @@
+//! The change tools of the registry: plan → (the user allows) → apply → undo / redo.
+//!
+//! - [`plan`] checks the arguments, resolves pages and blocks, and builds the [`Preview`] the permission card
+//!   shows (block differences, before → after, the exact list of pages for a deletion) plus a one-line Spanish
+//!   summary. Nothing is written.
+//! - [`apply`] takes a page history snapshot first (reason `quill`, label «Quill: <resumen>»), makes the change
+//!   and returns what undoes it ([`Undo`], stored as JSON in `quill_changes.undo`).
+//! - [`undo`] applies the inverse only if what Quill wrote is still as Quill left it (block text and fields, the
+//!   title, the place, the icon); otherwise it changes nothing and answers [`UndoOutcome::Conflict`] so the app
+//!   offers «Ver historial». [`redo`] is the same check the other way.
+//! - Deleting for ever has no undo ([`Undo::None`]). Moving to the trash is undone by restoring. Creating a page
+//!   is undone by moving it to the trash.
+//! - `cambiar_apariencia` is the app's to apply: Quill validates it and returns the [`AppearanceChange`].
+//!
+//! New blocks come as simple Markdown ([`markdown_blocks`]). Tasks are `task` blocks (the old app's JSON,
+//! version 4) or to-dos (`todo` blocks with `checked`).
+
+use std::collections::HashSet;
+
+use folio_core::Block;
+use folio_llm::ToolCall;
+use folio_store::{SnapshotReason, Store};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::agent::object_args;
+use crate::read_tools::{block_readable, parse_day, resolve_page};
+use crate::tools::{self, AccentChoice, Action, AppearanceChange, ThemeChoice, TitleFontChoice};
+
+/// What a plan or an undo needs besides the store.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlanCtx {
+    /// The appearance the app has now (every field set).
+    pub appearance: AppearanceChange,
+}
+
+/// What an undo or redo needs besides the store.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UndoCtx {
+    /// The snapshot taken before the change (from its `quill_changes` row), for «Ver historial».
+    pub snapshot_id: Option<i64>,
+    /// The appearance the app has now.
+    pub appearance: AppearanceChange,
+}
+
+// ------------------------------------------------------------------ types
+
+/// A block with where it was (to put it back): the block before and after it at the time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlacedBlock {
+    pub prev: Option<String>,
+    pub next: Option<String>,
+    pub block: Block,
+}
+
+/// The resolved change, ready to apply.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    /// Insert `blocks` after the block `after` (`None`: at the end).
+    AddBlocks { page_id: String, after: Option<String>, blocks: Vec<Block> },
+    EditBlock { page_id: String, before: Block, after: Block },
+    DeleteBlocks { page_id: String, blocks: Vec<PlacedBlock> },
+    CreatePage { parent: Option<String>, title: String, icon: Option<String>, blocks: Vec<Block> },
+    Rename { page_id: String, before: String, after: String },
+    Move { page_id: String, from_parent: Option<String>, from_after: Option<String>, to_parent: Option<String>, to_after: Option<String> },
+    Icon { page_id: String, before: Option<String>, after: Option<String> },
+    Trash { page_id: String, ids: Vec<String> },
+    /// `trashed`: the page is already in the trash (else it is trashed and then purged).
+    DeleteForever { page_id: String, ids: Vec<String>, trashed: bool },
+    EmptyTrash { ids: Vec<String> },
+    Appearance { before: AppearanceChange, after: AppearanceChange },
+}
+
+/// One block in a preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockChangeKind {
+    Added,
+    Removed,
+    Changed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockPreview {
+    pub change: BlockChangeKind,
+    /// The block type (`paragraph`, `h1`, `task`…).
+    pub block_kind: String,
+    /// Readable text before (removed / changed).
+    pub before: Option<String>,
+    /// Readable text after (added / changed).
+    pub after: Option<String>,
+}
+
+/// A page in a list (deletions): its title and the titles of its ancestors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageLine {
+    pub id: String,
+    pub title: String,
+    pub path: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingPreview {
+    pub label: &'static str,
+    pub before: String,
+    pub after: String,
+}
+
+/// What the permission card shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// Differences in a page.
+    Blocks { page_id: String, page_title: String, changes: Vec<BlockPreview> },
+    /// A new page: its title, icon, where (titles of the parent's path; empty = the root) and its blocks.
+    NewPage { title: String, icon: Option<String>, parent_path: Vec<String>, blocks: Vec<BlockPreview> },
+    Rename { page_id: String, before: String, after: String },
+    /// Paths of the parent before and after (empty = the root).
+    Move { page_id: String, page_title: String, from: Vec<String>, to: Vec<String> },
+    Icon { page_id: String, page_title: String, before: Option<String>, after: Option<String> },
+    /// The exact pages a trash or delete touches. `forever`: they cannot come back.
+    Pages { pages: Vec<PageLine>, forever: bool },
+    Settings(Vec<SettingPreview>),
+}
+
+/// A change ready to be shown and applied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    pub tool: String,
+    pub action: Action,
+    /// One line in Spanish («Añadir 3 bloques a «Lanzamiento»»).
+    pub summary: String,
+    pub preview: Preview,
+    /// The main page touched (none for emptying the trash, appearance).
+    pub page_id: Option<String>,
+    /// False for deleting for ever: the card says it cannot be undone.
+    pub undoable: bool,
+    pub op: Op,
+}
+
+/// How to undo (and redo) one change. Stored as JSON in `quill_changes.undo`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Undo {
+    /// Cannot be undone (deleted for ever).
+    None,
+    AddedBlocks { page_id: String, blocks: Vec<PlacedBlock> },
+    EditedBlock { page_id: String, before: Block, after: Block },
+    DeletedBlocks { page_id: String, blocks: Vec<PlacedBlock> },
+    CreatedPage { page_id: String, title: String, blocks: Vec<Block> },
+    Renamed { page_id: String, before: String, after: String },
+    Moved { page_id: String, from_parent: Option<String>, from_after: Option<String>, to_parent: Option<String>, to_after: Option<String> },
+    Icon { page_id: String, before: Option<String>, after: Option<String> },
+    Trashed { page_id: String },
+    Appearance { before: AppearanceChange, after: AppearanceChange },
+}
+
+impl Undo {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{\"kind\":\"none\"}".into())
+    }
+    pub fn from_json(s: &str) -> Option<Self> {
+        serde_json::from_str(s).ok()
+    }
+    pub fn is_none(&self) -> bool {
+        matches!(self, Undo::None)
+    }
+    /// The page to reload after undoing or redoing.
+    pub fn page_id(&self) -> Option<&str> {
+        match self {
+            Undo::None | Undo::Appearance { .. } => None,
+            Undo::AddedBlocks { page_id, .. }
+            | Undo::EditedBlock { page_id, .. }
+            | Undo::DeletedBlocks { page_id, .. }
+            | Undo::CreatedPage { page_id, .. }
+            | Undo::Renamed { page_id, .. }
+            | Undo::Moved { page_id, .. }
+            | Undo::Icon { page_id, .. }
+            | Undo::Trashed { page_id } => Some(page_id),
+        }
+    }
+    /// Undoing or redoing it changes the page tree (titles, icons, places, pages).
+    pub fn tree_changed(&self) -> bool {
+        matches!(self, Undo::CreatedPage { .. } | Undo::Renamed { .. } | Undo::Moved { .. } | Undo::Icon { .. } | Undo::Trashed { .. })
+    }
+}
+
+/// What [`apply`] did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Applied {
+    pub undo: Undo,
+    /// The page history snapshot taken just before.
+    pub snapshot_id: Option<i64>,
+    pub page_id: Option<String>,
+    pub summary: String,
+    /// The tree must be reloaded (a title, icon, place or page changed).
+    pub tree_changed: bool,
+    /// `cambiar_apariencia`: what the app must apply now.
+    pub appearance: Option<AppearanceChange>,
+    /// What the model reads (ids, no notebook text).
+    pub for_model: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum UndoOutcome {
+    Done { page_id: Option<String>, tree_changed: bool },
+    /// It changed after Quill touched it: nothing was done. Offer «Ver historial» on this snapshot.
+    Conflict { snapshot_id: Option<i64>, page_id: Option<String> },
+    /// The app applies this appearance.
+    Appearance(AppearanceChange),
+    /// Deleted for ever.
+    NotUndoable,
+}
+
+// ------------------------------------------------------------------ Markdown
+
+fn blk(kind: &str, text: impl Into<String>, depth: u32) -> Block {
+    Block { id: String::new(), kind: kind.into(), text: text.into(), depth, checked: None, extra: Map::new() }
+}
+
+/// Simple Markdown → Folio blocks: `#`/`##`/`###` headings, `-`/`*`/`+` bullets, `1.` numbered items,
+/// `- [ ]`/`- [x]` to-dos (two spaces of indent per level), `>` quotes, fenced code (```mermaid → diagram,
+/// ```math → equation), `---` dividers and paragraphs (consecutive lines join). Inline Markdown stays as written:
+/// Folio's block text is inline Markdown.
+pub fn markdown_blocks(md: &str) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    let mut para: Vec<String> = Vec::new();
+    let mut code: Option<(String, Vec<String>)> = None;
+    let flush = |para: &mut Vec<String>, out: &mut Vec<Block>| {
+        if !para.is_empty() {
+            out.push(blk("paragraph", para.join("\n"), 0));
+            para.clear();
+        }
+    };
+    for raw in md.replace("\r\n", "\n").split('\n') {
+        if let Some((lang, lines)) = &mut code {
+            if raw.trim_start().starts_with("```") {
+                let kind = match lang.to_ascii_lowercase().as_str() {
+                    "mermaid" => "mermaid",
+                    "math" => "equation",
+                    _ => "code",
+                };
+                let mut b = blk(kind, lines.join("\n"), 0);
+                if kind == "code" && !lang.is_empty() {
+                    b.extra.insert("codeLanguage".into(), Value::String(lang.clone()));
+                }
+                out.push(b);
+                code = None;
+            } else {
+                lines.push(raw.to_string());
+            }
+            continue;
+        }
+        let indent = raw.len() - raw.trim_start().len();
+        let depth = (raw[..indent].replace('\t', "  ").len() / 2).min(8) as u32;
+        let line = raw.trim();
+        if line.is_empty() {
+            flush(&mut para, &mut out);
+            continue;
+        }
+        if let Some(lang) = line.strip_prefix("```") {
+            flush(&mut para, &mut out);
+            code = Some((lang.trim().to_string(), Vec::new()));
+            continue;
+        }
+        if line.chars().all(|c| c == '-' || c == '*' || c == '_' || c == ' ') && line.chars().filter(|c| !c.is_whitespace()).count() >= 3 {
+            flush(&mut para, &mut out);
+            out.push(blk("divider", "", 0));
+            continue;
+        }
+        let heading = [("### ", "h3"), ("## ", "h2"), ("# ", "h1")].into_iter().find_map(|(p, k)| line.strip_prefix(p).map(|t| (k, t)));
+        if let Some((k, t)) = heading {
+            flush(&mut para, &mut out);
+            out.push(blk(k, t.trim(), 0));
+            continue;
+        }
+        let item = ["- ", "* ", "+ "].into_iter().find_map(|p| line.strip_prefix(p));
+        if let Some(t) = item {
+            flush(&mut para, &mut out);
+            let low = t.to_ascii_lowercase();
+            if low.starts_with("[ ] ") || low.starts_with("[x] ") || low == "[ ]" || low == "[x]" {
+                let mut b = blk("todo", t.get(4..).unwrap_or("").trim(), depth);
+                b.checked = Some(low.starts_with("[x]"));
+                out.push(b);
+            } else {
+                out.push(blk("bullet", t.trim(), depth));
+            }
+            continue;
+        }
+        let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 && (line[digits..].starts_with(". ") || line[digits..].starts_with(") ")) {
+            flush(&mut para, &mut out);
+            out.push(blk("numbered", line[digits + 2..].trim(), depth));
+            continue;
+        }
+        if let Some(t) = line.strip_prefix('>') {
+            flush(&mut para, &mut out);
+            out.push(blk("quote", t.trim(), 0));
+            continue;
+        }
+        para.push(line.to_string());
+    }
+    if let Some((_, lines)) = code {
+        out.push(blk("code", lines.join("\n"), 0));
+    }
+    flush(&mut para, &mut out);
+    out
+}
+
+// ------------------------------------------------------------------ helpers
+
+fn arg<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
+    m.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("")
+}
+
+fn has(m: &Map<String, Value>, k: &str) -> bool {
+    m.get(k).is_some_and(|v| !v.is_null())
+}
+
+fn short(s: &str) -> String {
+    let s = s.trim();
+    let mut out: String = s.chars().take(48).collect();
+    if s.chars().count() > 48 {
+        out.push('…');
+    }
+    format!("«{out}»")
+}
+
+fn db_err<T>(_: T) -> String {
+    "No se pudo leer o escribir la libreta.".into()
+}
+
+/// A block and its page.
+struct Found {
+    page_id: String,
+    block: Block,
+}
+
+fn find_block(store: &Store, id: &str) -> Result<Found, String> {
+    let (page_id, _) = store.find_block(id.trim()).map_err(db_err)?.ok_or_else(|| format!("No existe el bloque {id}. Lee la página para ver los ids."))?;
+    let blocks = store.load_blocks(&page_id).map_err(db_err)?;
+    let i = blocks.iter().position(|b| b.id == id.trim()).ok_or("No existe ese bloque.")?;
+    Ok(Found { page_id, block: blocks[i].clone() })
+}
+
+fn current_block(store: &Store, id: &str) -> Result<Option<Block>, String> {
+    let Some((page, _)) = store.find_block(id).map_err(db_err)? else { return Ok(None) };
+    Ok(store.load_blocks(&page).map_err(db_err)?.into_iter().find(|b| b.id == id))
+}
+
+/// Same content (id aside).
+fn same(a: &Block, b: &Block) -> bool {
+    a.kind == b.kind && a.text == b.text && a.depth == b.depth && a.checked == b.checked && a.extra == b.extra
+}
+
+fn live_page_title(store: &Store, page_id: &str) -> Result<String, String> {
+    match store.quill_page_info(page_id).map_err(db_err)? {
+        Some(p) if !p.trashed => Ok(p.title),
+        Some(_) => Err("Esa página está en la papelera.".into()),
+        None => Err("Esa página ya no existe.".into()),
+    }
+}
+
+fn parent_path(store: &Store, parent: Option<&str>) -> Result<Vec<String>, String> {
+    match parent {
+        Some(p) => store.quill_page_path(p).map_err(db_err),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn page_line(store: &Store, id: &str) -> Result<PageLine, String> {
+    let mut path = store.quill_page_path(id).map_err(db_err)?;
+    let title = path.pop().unwrap_or_default();
+    Ok(PageLine { id: id.to_string(), title, path })
+}
+
+fn added(b: &Block) -> BlockPreview {
+    BlockPreview { change: BlockChangeKind::Added, block_kind: b.kind.clone(), before: None, after: Some(block_readable(b)) }
+}
+
+fn removed(b: &Block) -> BlockPreview {
+    BlockPreview { change: BlockChangeKind::Removed, block_kind: b.kind.clone(), before: Some(block_readable(b)), after: None }
+}
+
+const TEXT_KINDS: [&str; 15] =
+    ["paragraph", "text", "h1", "h2", "h3", "heading1", "heading2", "heading3", "bullet", "bulleted", "numbered", "todo", "quote", "callout", "toggle"];
+
+fn priority_name(s: &str) -> Result<Option<&'static str>, String> {
+    Ok(Some(match s {
+        "urgente" => "highest",
+        "alta" => "high",
+        "media" => "medium",
+        "baja" => "low",
+        "muy_baja" | "muy baja" => "lowest",
+        "ninguna" | "" => return Ok(None),
+        _ => return Err(format!("Prioridad desconocida. Usa una de: {}.", tools::PRIORITIES.join(", "))),
+    }))
+}
+
+fn due_arg(m: &Map<String, Value>) -> Result<Option<String>, String> {
+    let v = arg(m, "vence");
+    if v.is_empty() {
+        return Ok(None);
+    }
+    let d = parse_day(v).ok_or("«vence» tiene que ser una fecha AAAA-MM-DD.")?;
+    Ok(Some(folio_store::queries::iso_date(d)))
+}
+
+/// Default Kanban columns follow the status (as the app's `task_block`): (status, plain id, prefixed id).
+const DEFAULT_COLUMNS: [(&str, &str, &str); 3] = [("todo", "todo", "col_todo"), ("in_progress", "in_progress", "col_doing"), ("done", "done", "col_done")];
+
+fn set_status(m: &mut Map<String, Value>, status: &str) {
+    m.insert("status".into(), Value::from(status));
+    let col = m.get("columnId").and_then(Value::as_str).map(str::to_string);
+    if let Some(col) = col {
+        if let Some(prefixed) = DEFAULT_COLUMNS.iter().find(|(_, a, b)| *a == col || *b == col).map(|(_, _, b)| *b == col) {
+            if let Some((_, a, b)) = DEFAULT_COLUMNS.iter().find(|(s, _, _)| *s == status) {
+                m.insert("columnId".into(), Value::from(if prefixed { *b } else { *a }));
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ plan
+
+/// Check a change call and build what the card shows. `Err` is a Spanish message for the model.
+pub fn plan(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, String> {
+    let def = tools::find(&call.name).ok_or_else(|| format!("No existe la herramienta «{}».", call.name))?;
+    let action = def.action.ok_or_else(|| format!("«{}» solo lee: no hace falta permiso.", call.name))?;
+    let m = object_args(call)?;
+    let mk = |summary: String, preview: Preview, page_id: Option<String>, op: Op| Plan {
+        tool: call.name.clone(),
+        action,
+        summary,
+        preview,
+        page_id,
+        undoable: action != Action::DeleteForever,
+        op,
+    };
+    match call.name.as_str() {
+        tools::T_ANADIR_BLOQUES => {
+            let page = resolve_page(store, arg(m, "pagina"), false)?;
+            let blocks = markdown_blocks(m.get("markdown").and_then(Value::as_str).unwrap_or(""));
+            if blocks.is_empty() {
+                return Err("«markdown» está vacío: no hay nada que añadir.".into());
+            }
+            if blocks.len() > 200 {
+                return Err("Demasiados bloques de una vez (máximo 200).".into());
+            }
+            let after = match arg(m, "despues_de") {
+                "" => None,
+                a => {
+                    let f = find_block(store, a)?;
+                    if f.page_id != page.id {
+                        return Err("«despues_de» es un bloque de otra página.".into());
+                    }
+                    Some(f.block.id)
+                }
+            };
+            let n = blocks.len();
+            let summary = format!("Añadir {} a {}", if n == 1 { "1 bloque".into() } else { format!("{n} bloques") }, short(&page.title));
+            let preview = Preview::Blocks { page_id: page.id.clone(), page_title: page.title.clone(), changes: blocks.iter().map(added).collect() };
+            Ok(mk(summary, preview, Some(page.id.clone()), Op::AddBlocks { page_id: page.id, after, blocks }))
+        }
+        tools::T_EDITAR_BLOQUE => {
+            let f = find_block(store, arg(m, "bloque"))?;
+            let title = live_page_title(store, &f.page_id)?;
+            if f.block.kind == "task" {
+                return Err("Ese bloque es una tarea: usa actualizar_tarea.".into());
+            }
+            if !TEXT_KINDS.contains(&f.block.kind.as_str()) && f.block.kind != "code" {
+                return Err(format!("Un bloque de tipo «{}» no se puede editar como texto.", f.block.kind));
+            }
+            let Some(text) = m.get("texto").and_then(Value::as_str) else { return Err("Falta «texto».".into()) };
+            let mut text = text.trim_end().to_string();
+            if f.block.kind != "code" {
+                text = text.trim().to_string();
+                // Models often repeat the Markdown marker of the block type.
+                let markers: &[&str] = match f.block.kind.as_str() {
+                    "h1" | "heading1" => &["# "],
+                    "h2" | "heading2" => &["## "],
+                    "h3" | "heading3" => &["### "],
+                    "bullet" | "bulleted" => &["- ", "* "],
+                    "todo" => &["- [ ] ", "- [x] ", "[ ] ", "[x] "],
+                    "quote" => &["> "],
+                    _ => &[],
+                };
+                if let Some(t) = markers.iter().find_map(|mk| text.strip_prefix(mk)) {
+                    text = t.trim().to_string();
+                }
+            }
+            if text == f.block.text {
+                return Err("El bloque ya tiene ese texto.".into());
+            }
+            let mut after = f.block.clone();
+            after.text = text;
+            let preview = Preview::Blocks {
+                page_id: f.page_id.clone(),
+                page_title: title.clone(),
+                changes: vec![BlockPreview {
+                    change: BlockChangeKind::Changed,
+                    block_kind: f.block.kind.clone(),
+                    before: Some(block_readable(&f.block)),
+                    after: Some(block_readable(&after)),
+                }],
+            };
+            Ok(mk(format!("Cambiar un bloque de {}", short(&title)), preview, Some(f.page_id.clone()), Op::EditBlock { page_id: f.page_id, before: f.block, after }))
+        }
+        tools::T_BORRAR_BLOQUES => {
+            let ids: Vec<String> = match m.get("bloques") {
+                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+                Some(Value::String(s)) => s.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+                _ => Vec::new(),
+            };
+            if ids.is_empty() {
+                return Err("Falta «bloques» (una lista de ids).".into());
+            }
+            let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            let first = find_block(store, &ids[0])?;
+            let title = live_page_title(store, &first.page_id)?;
+            let all = store.load_blocks(&first.page_id).map_err(db_err)?;
+            for id in &ids {
+                if !all.iter().any(|b| &b.id == id) {
+                    let f = find_block(store, id)?;
+                    if f.page_id != first.page_id {
+                        return Err("Todos los bloques tienen que ser de la misma página.".into());
+                    }
+                }
+            }
+            if wanted.len() >= all.len() {
+                return Err("No se pueden quitar todos los bloques de una página: muévela a la papelera si sobra.".into());
+            }
+            let placed: Vec<PlacedBlock> = all
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| wanted.contains(b.id.as_str()))
+                .map(|(i, b)| PlacedBlock { prev: i.checked_sub(1).map(|j| all[j].id.clone()), next: all.get(i + 1).map(|x| x.id.clone()), block: b.clone() })
+                .collect();
+            let n = placed.len();
+            let preview = Preview::Blocks { page_id: first.page_id.clone(), page_title: title.clone(), changes: placed.iter().map(|p| removed(&p.block)).collect() };
+            let summary = format!("Quitar {} de {}", if n == 1 { "1 bloque".into() } else { format!("{n} bloques") }, short(&title));
+            Ok(mk(summary, preview, Some(first.page_id.clone()), Op::DeleteBlocks { page_id: first.page_id, blocks: placed }))
+        }
+        tools::T_CREAR_PAGINA => {
+            let title = arg(m, "titulo");
+            if title.is_empty() {
+                return Err("Falta «titulo».".into());
+            }
+            let parent = match arg(m, "padre") {
+                "" => None,
+                p => Some(resolve_page(store, p, false)?.id),
+            };
+            let icon = Some(arg(m, "icono").to_string()).filter(|i| !i.is_empty());
+            let blocks = markdown_blocks(m.get("markdown").and_then(Value::as_str).unwrap_or(""));
+            let path = parent_path(store, parent.as_deref())?;
+            let preview = Preview::NewPage { title: title.to_string(), icon: icon.clone(), parent_path: path, blocks: blocks.iter().map(added).collect() };
+            Ok(mk(format!("Crear la página {}", short(title)), preview, None, Op::CreatePage { parent, title: title.to_string(), icon, blocks }))
+        }
+        tools::T_RENOMBRAR_PAGINA => {
+            let page = resolve_page(store, arg(m, "pagina"), false)?;
+            let after = arg(m, "titulo");
+            if after.is_empty() {
+                return Err("Falta «titulo».".into());
+            }
+            if after == page.title {
+                return Err("La página ya tiene ese título.".into());
+            }
+            let summary = format!("Renombrar {} a {}", short(&page.title), short(after));
+            let preview = Preview::Rename { page_id: page.id.clone(), before: page.title.clone(), after: after.to_string() };
+            Ok(mk(summary, preview, Some(page.id.clone()), Op::Rename { page_id: page.id, before: page.title, after: after.to_string() }))
+        }
+        tools::T_MOVER_PAGINA => {
+            let page = resolve_page(store, arg(m, "pagina"), false)?;
+            let to_parent = match arg(m, "destino") {
+                "" | "raiz" | "raíz" => None,
+                d => Some(resolve_page(store, d, false)?.id),
+            };
+            if to_parent.as_deref() == Some(page.id.as_str()) {
+                return Err("Una página no puede ir dentro de sí misma.".into());
+            }
+            if let Some(tp) = &to_parent {
+                let sub = store.quill_live_subtree(&page.id).map_err(db_err)?;
+                if sub.iter().any(|x| x == tp) {
+                    return Err("No se puede mover una página dentro de una de sus subpáginas.".into());
+                }
+            }
+            let tree = store.page_tree().map_err(db_err)?;
+            let siblings = |parent: Option<&str>| -> Vec<String> {
+                // Same rule as the tree: a page whose parent is not a live page is at the root.
+                let live: HashSet<&str> = tree.iter().map(|e| e.meta.id.as_str()).collect();
+                tree.iter()
+                    .filter(|e| {
+                        let p = e.meta.parent_id.as_deref().filter(|p| !p.is_empty() && *p != e.meta.id && live.contains(p));
+                        p == parent
+                    })
+                    .map(|e| e.meta.id.clone())
+                    .collect()
+            };
+            let from_sibs = siblings(page.parent_id.as_deref());
+            let from_after = from_sibs.iter().position(|x| *x == page.id).and_then(|i| i.checked_sub(1)).map(|i| from_sibs[i].clone());
+            let to_sibs: Vec<String> = siblings(to_parent.as_deref()).into_iter().filter(|x| *x != page.id).collect();
+            let to_after = match arg(m, "despues_de") {
+                "" => to_sibs.last().cloned(),
+                a => {
+                    let p = resolve_page(store, a, false)?;
+                    if !to_sibs.contains(&p.id) {
+                        return Err("«despues_de» no es una página dentro del destino.".into());
+                    }
+                    Some(p.id)
+                }
+            };
+            if to_parent == page.parent_id && to_after == from_after {
+                return Err("La página ya está ahí.".into());
+            }
+            let from = parent_path(store, page.parent_id.as_deref())?;
+            let to = parent_path(store, to_parent.as_deref())?;
+            let where_to = if to.is_empty() { "la raíz".to_string() } else { short(to.last().map(String::as_str).unwrap_or("")) };
+            let summary = format!("Mover {} a {where_to}", short(&page.title));
+            let preview = Preview::Move { page_id: page.id.clone(), page_title: page.title.clone(), from, to };
+            Ok(mk(summary, preview, Some(page.id.clone()), Op::Move { page_id: page.id, from_parent: page.parent_id, from_after, to_parent, to_after }))
+        }
+        tools::T_CAMBIAR_ICONO => {
+            let page = resolve_page(store, arg(m, "pagina"), false)?;
+            let after = Some(arg(m, "icono").to_string()).filter(|i| !i.is_empty());
+            if let Some(i) = &after {
+                if i.chars().count() > 8 || i.chars().any(|c| c.is_ascii_alphanumeric()) {
+                    return Err("«icono» tiene que ser un solo emoji.".into());
+                }
+            }
+            let before = page.emoji.clone().filter(|e| !e.trim().is_empty());
+            if before == after {
+                return Err("La página ya tiene ese icono.".into());
+            }
+            let summary = match &after {
+                Some(i) => format!("Poner el icono {i} a {}", short(&page.title)),
+                None => format!("Quitar el icono de {}", short(&page.title)),
+            };
+            let preview = Preview::Icon { page_id: page.id.clone(), page_title: page.title.clone(), before: before.clone(), after: after.clone() };
+            Ok(mk(summary, preview, Some(page.id.clone()), Op::Icon { page_id: page.id, before, after }))
+        }
+        tools::T_CREAR_TAREA => {
+            let page = resolve_page(store, arg(m, "pagina"), false)?;
+            let title = arg(m, "titulo");
+            if title.is_empty() {
+                return Err("Falta «titulo».".into());
+            }
+            let mut t = Map::new();
+            t.insert("v".into(), json!(4));
+            t.insert("title".into(), json!(title));
+            t.insert("status".into(), json!("todo"));
+            if let Some(p) = priority_name(arg(m, "prioridad"))? {
+                t.insert("priority".into(), json!(p));
+            }
+            if let Some(d) = due_arg(m)? {
+                t.insert("dueDate".into(), json!(d));
+            }
+            let desc = arg(m, "descripcion");
+            if !desc.is_empty() {
+                t.insert("description".into(), json!(desc));
+            }
+            let b = blk("task", Value::Object(t).to_string(), 0);
+            let after = match arg(m, "despues_de") {
+                "" => None,
+                a => {
+                    let f = find_block(store, a)?;
+                    if f.page_id != page.id {
+                        return Err("«despues_de» es un bloque de otra página.".into());
+                    }
+                    Some(f.block.id)
+                }
+            };
+            let preview = Preview::Blocks { page_id: page.id.clone(), page_title: page.title.clone(), changes: vec![added(&b)] };
+            Ok(mk(format!("Crear la tarea {} en {}", short(title), short(&page.title)), preview, Some(page.id.clone()), Op::AddBlocks { page_id: page.id, after, blocks: vec![b] }))
+        }
+        tools::T_ACTUALIZAR_TAREA => {
+            let f = find_block(store, arg(m, "bloque"))?;
+            let title = live_page_title(store, &f.page_id)?;
+            let mut after = f.block.clone();
+            let estado = arg(m, "estado");
+            let hecha = m.get("hecha").and_then(Value::as_bool);
+            let new_title = arg(m, "titulo");
+            match f.block.kind.as_str() {
+                "task" => {
+                    let mut t = match serde_json::from_str::<Value>(&f.block.text) {
+                        Ok(Value::Object(t)) => t,
+                        _ => return Err("No se puede leer esa tarea.".into()),
+                    };
+                    let status = match (estado, hecha) {
+                        ("hecha", _) | ("", Some(true)) => Some("done"),
+                        ("pendiente", _) | ("", Some(false)) => Some("todo"),
+                        ("en_curso", _) => Some("in_progress"),
+                        ("", None) => None,
+                        _ => return Err(format!("Estado desconocido. Usa uno de: {}.", tools::TASK_STATES.join(", "))),
+                    };
+                    if let Some(s) = status {
+                        set_status(&mut t, s);
+                    }
+                    if !new_title.is_empty() {
+                        t.insert("title".into(), json!(new_title));
+                    }
+                    if has(m, "vence") {
+                        match due_arg(m)? {
+                            Some(d) => {
+                                let time = t.get("dueDate").and_then(Value::as_str).and_then(|o| o.get(10..)).filter(|x| x.starts_with('T')).unwrap_or("").to_string();
+                                t.insert("dueDate".into(), json!(format!("{d}{time}")));
+                            }
+                            None => {
+                                t.shift_remove("dueDate");
+                            }
+                        }
+                    }
+                    if has(m, "prioridad") {
+                        match priority_name(arg(m, "prioridad"))? {
+                            Some(p) => {
+                                t.insert("priority".into(), json!(p));
+                            }
+                            None => {
+                                t.shift_remove("priority");
+                            }
+                        }
+                    }
+                    after.text = Value::Object(t).to_string();
+                }
+                "todo" | "checkbox" => {
+                    match (estado, hecha) {
+                        ("hecha", _) | ("", Some(true)) => after.checked = Some(true),
+                        ("pendiente", _) | ("", Some(false)) => after.checked = Some(false),
+                        ("en_curso", _) => return Err("Una casilla no tiene estado «en curso»: solo hecha o pendiente.".into()),
+                        ("", None) => {}
+                        _ => return Err(format!("Estado desconocido. Usa uno de: {}.", tools::TASK_STATES.join(", "))),
+                    }
+                    if !new_title.is_empty() {
+                        after.text = new_title.to_string();
+                    }
+                    if has(m, "vence") {
+                        match due_arg(m)? {
+                            Some(d) => {
+                                after.extra.insert("dueDate".into(), json!(d));
+                            }
+                            None => {
+                                after.extra.shift_remove("dueDate");
+                            }
+                        }
+                    }
+                    if has(m, "prioridad") {
+                        match priority_name(arg(m, "prioridad"))? {
+                            Some(p) => {
+                                after.extra.insert("priority".into(), json!(p));
+                            }
+                            None => {
+                                after.extra.shift_remove("priority");
+                            }
+                        }
+                    }
+                }
+                other => return Err(format!("Ese bloque no es una tarea ni una casilla (es «{other}»).")),
+            }
+            if same(&after, &f.block) {
+                return Err("La tarea ya está así.".into());
+            }
+            let preview = Preview::Blocks {
+                page_id: f.page_id.clone(),
+                page_title: title.clone(),
+                changes: vec![BlockPreview { change: BlockChangeKind::Changed, block_kind: f.block.kind.clone(), before: Some(block_readable(&f.block)), after: Some(block_readable(&after)) }],
+            };
+            Ok(mk(format!("Actualizar una tarea de {}", short(&title)), preview, Some(f.page_id.clone()), Op::EditBlock { page_id: f.page_id, before: f.block, after }))
+        }
+        tools::T_MOVER_A_PAPELERA => {
+            let page = resolve_page(store, arg(m, "pagina"), false)?;
+            let ids = store.quill_live_subtree(&page.id).map_err(db_err)?;
+            let pages = ids.iter().map(|i| page_line(store, i)).collect::<Result<Vec<_>, _>>()?;
+            let summary = if ids.len() > 1 {
+                format!("Mover {} y {} subpáginas a la papelera", short(&page.title), ids.len() - 1)
+            } else {
+                format!("Mover {} a la papelera", short(&page.title))
+            };
+            Ok(mk(summary, Preview::Pages { pages, forever: false }, Some(page.id.clone()), Op::Trash { page_id: page.id, ids }))
+        }
+        tools::T_BORRAR_PARA_SIEMPRE => {
+            let page = resolve_page(store, arg(m, "pagina"), true)?;
+            let ids = if page.trashed {
+                // The trash entry stands for the pages trashed with it.
+                let mut v = vec![page.id.clone()];
+                let mut i = 0;
+                let all = store.quill_trashed_ids().map_err(db_err)?;
+                while i < v.len() {
+                    let cur = v[i].clone();
+                    for t in &all {
+                        if !v.contains(t) && store.quill_page_info(t).map_err(db_err)?.and_then(|p| p.parent_id).as_deref() == Some(cur.as_str()) {
+                            v.push(t.clone());
+                        }
+                    }
+                    i += 1;
+                }
+                v
+            } else {
+                store.quill_live_subtree(&page.id).map_err(db_err)?
+            };
+            let pages = ids.iter().map(|i| page_line(store, i)).collect::<Result<Vec<_>, _>>()?;
+            let summary = if ids.len() > 1 {
+                format!("Borrar para siempre {} y {} subpáginas", short(&page.title), ids.len() - 1)
+            } else {
+                format!("Borrar para siempre {}", short(&page.title))
+            };
+            Ok(mk(summary, Preview::Pages { pages, forever: true }, Some(page.id.clone()), Op::DeleteForever { page_id: page.id, ids, trashed: page.trashed }))
+        }
+        tools::T_VACIAR_PAPELERA => {
+            let ids = store.quill_trashed_ids().map_err(db_err)?;
+            if ids.is_empty() {
+                return Err("La papelera ya está vacía.".into());
+            }
+            let pages = ids.iter().map(|i| page_line(store, i)).collect::<Result<Vec<_>, _>>()?;
+            let summary = format!("Vaciar la papelera ({} {})", ids.len(), if ids.len() == 1 { "página" } else { "páginas" });
+            Ok(mk(summary, Preview::Pages { pages, forever: true }, None, Op::EmptyTrash { ids }))
+        }
+        tools::T_CAMBIAR_APARIENCIA => {
+            let mut ch = AppearanceChange::default();
+            if has(m, "tema") {
+                ch.theme = Some(ThemeChoice::from_arg(arg(m, "tema")).ok_or("Tema desconocido: oscuro, claro o sistema.")?);
+            }
+            if has(m, "acento") {
+                ch.accent = Some(AccentChoice::from_arg(arg(m, "acento")).ok_or("Acento desconocido: lima, ambar, azul o violeta.")?);
+            }
+            if has(m, "letra_titulos") {
+                ch.title_font = Some(TitleFontChoice::from_arg(arg(m, "letra_titulos")).ok_or("Letra desconocida: serif o sans.")?);
+            }
+            for k in m.keys() {
+                if !["tema", "acento", "letra_titulos"].contains(&k.as_str()) {
+                    return Err(format!("Quill solo puede cambiar el tema, el acento y la letra de los títulos, no «{k}». El resto se cambia en Ajustes."));
+                }
+            }
+            if ch.is_empty() {
+                return Err("No has dicho qué cambiar (tema, acento o letra_titulos).".into());
+            }
+            let before = ctx.appearance.restricted_to(&ch);
+            if ch.holds_in(&ctx.appearance) {
+                return Err("La apariencia ya es esa.".into());
+            }
+            let mut rows = Vec::new();
+            let opt = |o: Option<&'static str>| o.unwrap_or("—").to_string();
+            if let Some(t) = ch.theme {
+                rows.push(SettingPreview { label: "Tema", before: opt(before.theme.map(|x| x.label())), after: t.label().into() });
+            }
+            if let Some(a) = ch.accent {
+                rows.push(SettingPreview { label: "Acento", before: opt(before.accent.map(|x| x.label())), after: a.label().into() });
+            }
+            if let Some(f) = ch.title_font {
+                rows.push(SettingPreview { label: "Letra de los títulos", before: opt(before.title_font.map(|x| x.label())), after: f.label().into() });
+            }
+            let summary = format!("Cambiar la apariencia: {}", rows.iter().map(|r| format!("{} {}", r.label.to_lowercase(), r.after.to_lowercase())).collect::<Vec<_>>().join(", "));
+            Ok(mk(summary, Preview::Settings(rows), None, Op::Appearance { before, after: ch }))
+        }
+        other => Err(format!("«{other}» no es una herramienta de cambio.")),
+    }
+}
+
+// ------------------------------------------------------------------ apply
+
+fn snapshot(store: &mut Store, page_id: &str, summary: &str) -> Result<Option<i64>, String> {
+    let label = format!("Quill: {summary}");
+    store.create_snapshot(page_id, SnapshotReason::Quill, Some(&label)).map(|i| Some(i.id)).map_err(db_err)
+}
+
+/// Insert `blocks` after `after` (or at the end), in order. On a failure, the ones already in are removed.
+fn insert_run(store: &mut Store, page_id: &str, after: Option<&str>, blocks: &[Block]) -> Result<Vec<PlacedBlock>, String> {
+    let next0 = match after {
+        Some(a) => {
+            let all = store.load_blocks(page_id).map_err(db_err)?;
+            let i = all.iter().position(|b| b.id == a).ok_or("El bloque de referencia ya no existe.")?;
+            all.get(i + 1).map(|b| b.id.clone())
+        }
+        None => None,
+    };
+    let mut done: Vec<PlacedBlock> = Vec::new();
+    // At the end: the page's last block is the run's neighbour (so redo puts it back at the end, not at the start).
+    let mut prev = match after {
+        Some(a) => Some(a.to_string()),
+        None => store.load_blocks(page_id).map_err(db_err)?.last().map(|b| b.id.clone()),
+    };
+    for b in blocks {
+        let r = store.insert_block(page_id, prev.as_deref(), None, b);
+        match r {
+            Ok(ins) => {
+                let mut nb = b.clone();
+                nb.id = ins.id.clone();
+                done.push(PlacedBlock { prev: prev.clone(), next: None, block: nb });
+                prev = Some(ins.id);
+            }
+            Err(_) => {
+                for p in done.iter().rev() {
+                    let _ = store.delete_block(page_id, &p.block.id);
+                }
+                return Err("No se pudieron añadir los bloques.".into());
+            }
+        }
+    }
+    // Each block's `next` is the following new block, the last one's the block that followed the run.
+    let n = done.len();
+    for i in 0..n {
+        done[i].next = if i + 1 < n { Some(done[i + 1].block.id.clone()) } else { next0.clone() };
+    }
+    Ok(done)
+}
+
+/// Put blocks back where they were (in order: a block's `prev` may be one put back just before).
+fn reinsert(store: &mut Store, page_id: &str, blocks: &[PlacedBlock]) -> Result<(), String> {
+    let mut done: Vec<String> = Vec::new();
+    for p in blocks {
+        let exists = |id: &Option<String>, store: &Store| -> Result<bool, String> {
+            Ok(match id {
+                Some(i) => store.find_block(i).map_err(db_err)?.is_some_and(|(pg, _)| pg == page_id),
+                None => false,
+            })
+        };
+        let (prev, next) = if exists(&p.prev, store)? {
+            (p.prev.clone(), None)
+        } else if exists(&p.next, store)? {
+            (None, p.next.clone())
+        } else {
+            (None, None)
+        };
+        // With no neighbour left: at the start when it was first, else at the end.
+        let (prev, next) = if prev.is_none() && next.is_none() && p.prev.is_none() {
+            let first = store.load_blocks(page_id).map_err(db_err)?.first().map(|b| b.id.clone());
+            (None, first)
+        } else {
+            (prev, next)
+        };
+        if store.insert_block(page_id, prev.as_deref(), next.as_deref(), &p.block).is_err() {
+            for id in done.iter().rev() {
+                let _ = store.delete_block(page_id, id);
+            }
+            return Err("No se pudieron volver a poner los bloques.".into());
+        }
+        done.push(p.block.id.clone());
+    }
+    Ok(())
+}
+
+fn set_block(store: &mut Store, page_id: &str, b: &Block) -> Result<(), String> {
+    let patch = folio_store::BlockPatch {
+        text: Some(b.text.clone()),
+        kind: Some(b.kind.clone()),
+        depth: Some(b.depth),
+        checked: Some(b.checked),
+        extra: Some(b.extra.clone()),
+    };
+    match store.update_block_fields(page_id, &b.id, &patch) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Ese bloque ya no existe.".into()),
+        Err(_) => Err("No se pudo cambiar el bloque.".into()),
+    }
+}
+
+fn applied(plan: &Plan, undo: Undo, snapshot_id: Option<i64>, page_id: Option<String>, extra: Value) -> Applied {
+    let tree_changed = undo.tree_changed() || matches!(plan.op, Op::DeleteForever { .. } | Op::EmptyTrash { .. });
+    let mut for_model = json!({"hecho": true, "herramienta": plan.tool, "pagina": page_id});
+    if let (Value::Object(a), Value::Object(b)) = (&mut for_model, extra) {
+        a.extend(b);
+    }
+    Applied { undo, snapshot_id, page_id, summary: plan.summary.clone(), tree_changed, appearance: None, for_model: for_model.to_string() }
+}
+
+/// Make the change (the user allowed it). Takes the page's history snapshot first.
+pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
+    match &plan.op {
+        Op::AddBlocks { page_id, after, blocks } => {
+            live_page_title(store, page_id)?;
+            let snap = snapshot(store, page_id, &plan.summary)?;
+            let placed = insert_run(store, page_id, after.as_deref(), blocks)?;
+            let ids: Vec<String> = placed.iter().map(|p| p.block.id.clone()).collect();
+            Ok(applied(plan, Undo::AddedBlocks { page_id: page_id.clone(), blocks: placed }, snap, Some(page_id.clone()), json!({"bloques_nuevos": ids})))
+        }
+        Op::EditBlock { page_id, before, after } => {
+            let cur = current_block(store, &before.id)?.ok_or("Ese bloque ya no existe.")?;
+            if !same(&cur, before) {
+                return Err("El bloque cambió mientras tanto: léelo de nuevo.".into());
+            }
+            let snap = snapshot(store, page_id, &plan.summary)?;
+            set_block(store, page_id, after)?;
+            Ok(applied(plan, Undo::EditedBlock { page_id: page_id.clone(), before: before.clone(), after: after.clone() }, snap, Some(page_id.clone()), json!({"bloque": after.id})))
+        }
+        Op::DeleteBlocks { page_id, blocks } => {
+            for p in blocks {
+                let cur = current_block(store, &p.block.id)?.ok_or("Uno de los bloques ya no existe.")?;
+                if !same(&cur, &p.block) {
+                    return Err("Un bloque cambió mientras tanto: léelo de nuevo.".into());
+                }
+            }
+            let snap = snapshot(store, page_id, &plan.summary)?;
+            let mut gone: Vec<PlacedBlock> = Vec::new();
+            for p in blocks {
+                match store.delete_block(page_id, &p.block.id) {
+                    Ok(true) => gone.push(p.clone()),
+                    _ => {
+                        let _ = reinsert(store, page_id, &gone);
+                        return Err("No se pudieron quitar los bloques.".into());
+                    }
+                }
+            }
+            Ok(applied(plan, Undo::DeletedBlocks { page_id: page_id.clone(), blocks: blocks.clone() }, snap, Some(page_id.clone()), json!({"bloques_quitados": blocks.len()})))
+        }
+        Op::CreatePage { parent, title, icon, blocks } => {
+            if let Some(p) = parent {
+                live_page_title(store, p)?;
+            }
+            let page = store.create_page(parent.as_deref(), title).map_err(db_err)?;
+            let first = format!("{}_b0", page.id);
+            let result = (|| -> Result<Vec<Block>, String> {
+                if let Some(i) = icon {
+                    store.set_page_icon(&page.id, Some(i)).map_err(db_err)?;
+                }
+                let mut written = Vec::new();
+                if let Some((b0, rest)) = blocks.split_first() {
+                    let mut b = b0.clone();
+                    b.id = first.clone();
+                    set_block(store, &page.id, &b)?;
+                    written.push(b);
+                    written.extend(insert_run(store, &page.id, Some(&first), rest)?.into_iter().map(|p| p.block));
+                } else {
+                    written = store.load_blocks(&page.id).map_err(db_err)?;
+                }
+                Ok(written)
+            })();
+            let written = match result {
+                Ok(w) => w,
+                Err(e) => {
+                    // Nothing half made stays behind.
+                    let _ = store.trash_page(&page.id).and_then(|_| store.purge_trashed_page(&page.id));
+                    return Err(e);
+                }
+            };
+            let ids: Vec<String> = written.iter().map(|b| b.id.clone()).collect();
+            Ok(applied(plan, Undo::CreatedPage { page_id: page.id.clone(), title: title.clone(), blocks: written }, None, Some(page.id), json!({"bloques_nuevos": ids})))
+        }
+        Op::Rename { page_id, before, after } => {
+            let now = live_page_title(store, page_id)?;
+            if &now != before {
+                return Err("El título cambió mientras tanto.".into());
+            }
+            let snap = snapshot(store, page_id, &plan.summary)?;
+            store.rename_page(page_id, after).map_err(db_err)?;
+            Ok(applied(plan, Undo::Renamed { page_id: page_id.clone(), before: before.clone(), after: after.clone() }, snap, Some(page_id.clone()), json!({})))
+        }
+        Op::Move { page_id, from_parent, from_after, to_parent, to_after } => {
+            live_page_title(store, page_id)?;
+            let snap = snapshot(store, page_id, &plan.summary)?;
+            store.move_page(page_id, to_parent.as_deref(), to_after.as_deref()).map_err(|_| "No se pudo mover la página.".to_string())?;
+            let undo = Undo::Moved { page_id: page_id.clone(), from_parent: from_parent.clone(), from_after: from_after.clone(), to_parent: to_parent.clone(), to_after: to_after.clone() };
+            Ok(applied(plan, undo, snap, Some(page_id.clone()), json!({"destino": to_parent})))
+        }
+        Op::Icon { page_id, before, after } => {
+            live_page_title(store, page_id)?;
+            let snap = snapshot(store, page_id, &plan.summary)?;
+            store.set_page_icon(page_id, after.as_deref()).map_err(db_err)?;
+            Ok(applied(plan, Undo::Icon { page_id: page_id.clone(), before: before.clone(), after: after.clone() }, snap, Some(page_id.clone()), json!({})))
+        }
+        Op::Trash { page_id, .. } => {
+            live_page_title(store, page_id)?;
+            let snap = snapshot(store, page_id, &plan.summary)?;
+            let ids = store.trash_page(page_id).map_err(|_| "No se pudo mover a la papelera.".to_string())?;
+            Ok(applied(plan, Undo::Trashed { page_id: page_id.clone() }, snap, Some(page_id.clone()), json!({"paginas": ids.len()})))
+        }
+        Op::DeleteForever { page_id, trashed, .. } => {
+            if !*trashed {
+                store.trash_page(page_id).map_err(|_| "No se pudo borrar la página.".to_string())?;
+            }
+            let r = store.purge_trashed_page(page_id).map_err(|_| "No se pudo borrar la página.".to_string())?;
+            Ok(applied(plan, Undo::None, None, None, json!({"paginas_borradas": r.pages})))
+        }
+        Op::EmptyTrash { .. } => {
+            let r = store.empty_trash().map_err(|_| "No se pudo vaciar la papelera.".to_string())?;
+            Ok(applied(plan, Undo::None, None, None, json!({"paginas_borradas": r.pages})))
+        }
+        Op::Appearance { before, after } => {
+            let mut a = applied(plan, Undo::Appearance { before: *before, after: *after }, None, None, json!({}));
+            a.appearance = Some(*after);
+            Ok(a)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ undo / redo
+
+fn conflict(ctx: &UndoCtx, page_id: Option<&str>) -> Result<UndoOutcome, String> {
+    Ok(UndoOutcome::Conflict { snapshot_id: ctx.snapshot_id, page_id: page_id.map(str::to_string) })
+}
+
+fn done(u: &Undo) -> Result<UndoOutcome, String> {
+    Ok(UndoOutcome::Done { page_id: u.page_id().map(str::to_string), tree_changed: u.tree_changed() })
+}
+
+/// Blocks are all there and as given.
+fn blocks_unchanged(store: &Store, page_id: &str, blocks: &[Block]) -> Result<bool, String> {
+    for b in blocks {
+        match store.find_block(&b.id).map_err(db_err)? {
+            Some((p, _)) if p == page_id => {}
+            _ => return Ok(false),
+        }
+        match current_block(store, &b.id)? {
+            Some(c) if same(&c, b) => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn blocks_absent(store: &Store, blocks: &[PlacedBlock]) -> Result<bool, String> {
+    for p in blocks {
+        if store.find_block(&p.block.id).map_err(db_err)?.is_some() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn page_live(store: &Store, page_id: &str) -> Result<bool, String> {
+    Ok(store.quill_page_info(page_id).map_err(db_err)?.is_some_and(|p| !p.trashed))
+}
+
+/// Where a page is now: (parent, previous live sibling).
+fn place_of(store: &Store, page_id: &str) -> Result<(Option<String>, Option<String>), String> {
+    let tree = store.page_tree().map_err(db_err)?;
+    let live: HashSet<&str> = tree.iter().map(|e| e.meta.id.as_str()).collect();
+    let parent_of = |e: &folio_core::PageTreeEntry| e.meta.parent_id.clone().filter(|p| !p.is_empty() && *p != e.meta.id && live.contains(p.as_str()));
+    let me = tree.iter().find(|e| e.meta.id == page_id).ok_or("Esa página ya no existe.")?;
+    let parent = parent_of(me);
+    let sibs: Vec<&str> = tree.iter().filter(|e| parent_of(e) == parent).map(|e| e.meta.id.as_str()).collect();
+    let prev = sibs.iter().position(|x| *x == page_id).and_then(|i| i.checked_sub(1)).map(|i| sibs[i].to_string());
+    Ok((parent, prev))
+}
+
+/// Undo one change, only if what Quill wrote is still as Quill left it.
+pub fn undo(store: &mut Store, u: &Undo, ctx: &UndoCtx) -> Result<UndoOutcome, String> {
+    match u {
+        Undo::None => Ok(UndoOutcome::NotUndoable),
+        Undo::AddedBlocks { page_id, blocks } => {
+            let bs: Vec<Block> = blocks.iter().map(|p| p.block.clone()).collect();
+            if !page_live(store, page_id)? || !blocks_unchanged(store, page_id, &bs)? {
+                return conflict(ctx, Some(page_id));
+            }
+            let total = store.load_blocks(page_id).map_err(db_err)?.len();
+            if total <= bs.len() {
+                // Never leave a page without blocks: keep an empty paragraph.
+                store.insert_block(page_id, None, None, &blk("paragraph", "", 0)).map_err(db_err)?;
+            }
+            for b in &bs {
+                store.delete_block(page_id, &b.id).map_err(db_err)?;
+            }
+            done(u)
+        }
+        Undo::EditedBlock { page_id, before, after } => {
+            match current_block(store, &after.id)? {
+                Some(c) if same(&c, after) && page_live(store, page_id)? => {}
+                _ => return conflict(ctx, Some(page_id)),
+            }
+            set_block(store, page_id, before)?;
+            done(u)
+        }
+        Undo::DeletedBlocks { page_id, blocks } => {
+            if !page_live(store, page_id)? || !blocks_absent(store, blocks)? {
+                return conflict(ctx, Some(page_id));
+            }
+            reinsert(store, page_id, blocks)?;
+            done(u)
+        }
+        Undo::CreatedPage { page_id, title, blocks } => {
+            match store.quill_page_info(page_id).map_err(db_err)? {
+                Some(p) if !p.trashed && &p.title == title => {}
+                _ => return conflict(ctx, Some(page_id)),
+            }
+            let now = store.load_blocks(page_id).map_err(db_err)?;
+            let unchanged = now.len() == blocks.len() && now.iter().zip(blocks).all(|(a, b)| a.id == b.id && same(a, b));
+            let subpages = store.quill_live_subtree(page_id).map_err(db_err)?.len() > 1;
+            if !unchanged || subpages {
+                return conflict(ctx, Some(page_id));
+            }
+            store.trash_page(page_id).map_err(db_err)?;
+            done(u)
+        }
+        Undo::Renamed { page_id, before, after } => {
+            match store.quill_page_info(page_id).map_err(db_err)? {
+                Some(p) if !p.trashed && &p.title == after => {}
+                _ => return conflict(ctx, Some(page_id)),
+            }
+            store.rename_page(page_id, before).map_err(db_err)?;
+            done(u)
+        }
+        Undo::Moved { page_id, from_parent, from_after, to_parent, .. } => {
+            if !page_live(store, page_id)? || place_of(store, page_id)?.0 != *to_parent {
+                return conflict(ctx, Some(page_id));
+            }
+            move_back(store, page_id, from_parent.as_deref(), from_after.as_deref()).map_or_else(|_| conflict(ctx, Some(page_id)), |_| done(u))
+        }
+        Undo::Icon { page_id, before, after } => {
+            match store.quill_page_info(page_id).map_err(db_err)? {
+                Some(p) if !p.trashed && p.emoji.clone().filter(|e| !e.trim().is_empty()) == *after => {}
+                _ => return conflict(ctx, Some(page_id)),
+            }
+            store.set_page_icon(page_id, before.as_deref()).map_err(db_err)?;
+            done(u)
+        }
+        Undo::Trashed { page_id } => {
+            match store.quill_page_info(page_id).map_err(db_err)? {
+                Some(p) if p.trashed => {}
+                _ => return conflict(ctx, Some(page_id)),
+            }
+            store.restore_trashed_page(page_id).map_err(db_err)?;
+            done(u)
+        }
+        Undo::Appearance { before, after } => {
+            if !after.holds_in(&ctx.appearance) {
+                return conflict(ctx, None);
+            }
+            Ok(UndoOutcome::Appearance(*before))
+        }
+    }
+}
+
+/// Move a page to `parent`, after `after` if that page is still a sibling there (else at the start, when it was
+/// first, or at the end).
+fn move_back(store: &mut Store, page_id: &str, parent: Option<&str>, after: Option<&str>) -> Result<(), String> {
+    if let Some(p) = parent {
+        if !page_live(store, p)? {
+            return Err("gone".into());
+        }
+    }
+    let first = store.move_page(page_id, parent, after);
+    if first.is_ok() {
+        return Ok(());
+    }
+    // `after` moved away: at the end.
+    let tree = store.page_tree().map_err(db_err)?;
+    let last = tree
+        .iter()
+        .filter(|e| e.meta.id != page_id && e.meta.parent_id.as_deref().filter(|x| !x.is_empty()) == parent)
+        .map(|e| e.meta.id.clone())
+        .last();
+    store.move_page(page_id, parent, last.as_deref()).map_err(|_| "No se pudo mover.".to_string())
+}
+
+/// Redo a change that was undone, only if nothing changed since the undo.
+pub fn redo(store: &mut Store, u: &Undo, ctx: &UndoCtx) -> Result<UndoOutcome, String> {
+    match u {
+        Undo::None => Ok(UndoOutcome::NotUndoable),
+        Undo::AddedBlocks { page_id, blocks } => {
+            if !page_live(store, page_id)? || !blocks_absent(store, blocks)? {
+                return conflict(ctx, Some(page_id));
+            }
+            reinsert(store, page_id, blocks)?;
+            done(u)
+        }
+        Undo::EditedBlock { page_id, before, after } => {
+            match current_block(store, &before.id)? {
+                Some(c) if same(&c, before) && page_live(store, page_id)? => {}
+                _ => return conflict(ctx, Some(page_id)),
+            }
+            set_block(store, page_id, after)?;
+            done(u)
+        }
+        Undo::DeletedBlocks { page_id, blocks } => {
+            let bs: Vec<Block> = blocks.iter().map(|p| p.block.clone()).collect();
+            if !page_live(store, page_id)? || !blocks_unchanged(store, page_id, &bs)? {
+                return conflict(ctx, Some(page_id));
+            }
+            if store.load_blocks(page_id).map_err(db_err)?.len() <= bs.len() {
+                return conflict(ctx, Some(page_id));
+            }
+            for b in &bs {
+                store.delete_block(page_id, &b.id).map_err(db_err)?;
+            }
+            done(u)
+        }
+        Undo::CreatedPage { page_id, .. } | Undo::Trashed { page_id } => {
+            let trashed_now = matches!(store.quill_page_info(page_id).map_err(db_err)?, Some(p) if p.trashed);
+            match u {
+                Undo::CreatedPage { .. } => {
+                    if !trashed_now {
+                        return conflict(ctx, Some(page_id));
+                    }
+                    store.restore_trashed_page(page_id).map_err(db_err)?;
+                }
+                _ => {
+                    if trashed_now || !page_live(store, page_id)? {
+                        return conflict(ctx, Some(page_id));
+                    }
+                    store.trash_page(page_id).map_err(db_err)?;
+                }
+            }
+            done(u)
+        }
+        Undo::Renamed { page_id, before, after } => {
+            match store.quill_page_info(page_id).map_err(db_err)? {
+                Some(p) if !p.trashed && &p.title == before => {}
+                _ => return conflict(ctx, Some(page_id)),
+            }
+            store.rename_page(page_id, after).map_err(db_err)?;
+            done(u)
+        }
+        Undo::Moved { page_id, from_parent, to_parent, to_after, .. } => {
+            if !page_live(store, page_id)? || place_of(store, page_id)?.0 != *from_parent {
+                return conflict(ctx, Some(page_id));
+            }
+            move_back(store, page_id, to_parent.as_deref(), to_after.as_deref()).map_or_else(|_| conflict(ctx, Some(page_id)), |_| done(u))
+        }
+        Undo::Icon { page_id, before, after } => {
+            match store.quill_page_info(page_id).map_err(db_err)? {
+                Some(p) if !p.trashed && p.emoji.clone().filter(|e| !e.trim().is_empty()) == *before => {}
+                _ => return conflict(ctx, Some(page_id)),
+            }
+            store.set_page_icon(page_id, after.as_deref()).map_err(db_err)?;
+            done(u)
+        }
+        Undo::Appearance { before, after } => {
+            if !before.holds_in(&ctx.appearance) {
+                return conflict(ctx, None);
+            }
+            Ok(UndoOutcome::Appearance(*after))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markdown_to_blocks() {
+        let md = "# Plan\n\nPrimera línea\nsegunda **línea**\n\n- uno\n  - dos\n- [ ] comprar\n- [x] hecho\n1. a\n2) b\n> cita\n---\n```rust\nfn x() {}\n```\n```mermaid\ngraph TD\n```";
+        let b = markdown_blocks(md);
+        let k: Vec<(&str, &str, u32)> = b.iter().map(|b| (b.kind.as_str(), b.text.as_str(), b.depth)).collect();
+        assert_eq!(
+            k,
+            vec![
+                ("h1", "Plan", 0),
+                ("paragraph", "Primera línea\nsegunda **línea**", 0),
+                ("bullet", "uno", 0),
+                ("bullet", "dos", 1),
+                ("todo", "comprar", 0),
+                ("todo", "hecho", 0),
+                ("numbered", "a", 0),
+                ("numbered", "b", 0),
+                ("quote", "cita", 0),
+                ("divider", "", 0),
+                ("code", "fn x() {}", 0),
+                ("mermaid", "graph TD", 0),
+            ]
+        );
+        assert_eq!(b[4].checked, Some(false));
+        assert_eq!(b[5].checked, Some(true));
+        assert_eq!(b[10].extra.get("codeLanguage"), Some(&json!("rust")));
+        assert!(markdown_blocks("  \n\n").is_empty());
+    }
+
+    #[test]
+    fn undo_round_trips_as_json() {
+        let u = Undo::Moved { page_id: "p".into(), from_parent: None, from_after: Some("a".into()), to_parent: Some("q".into()), to_after: None };
+        assert_eq!(Undo::from_json(&u.to_json()), Some(u));
+        assert!(Undo::from_json("{\"kind\":\"none\"}").unwrap().is_none());
+        let b = Block { id: "b".into(), kind: "todo".into(), text: "x".into(), depth: 1, checked: Some(true), extra: Map::from_iter([("dueDate".to_string(), json!("2026-01-01"))]) };
+        let u = Undo::EditedBlock { page_id: "p".into(), before: b.clone(), after: b };
+        assert_eq!(Undo::from_json(&u.to_json()), Some(u));
+    }
+}

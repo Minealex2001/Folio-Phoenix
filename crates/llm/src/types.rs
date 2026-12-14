@@ -18,6 +18,10 @@ pub enum ProviderKind {
     Gemini,
     /// Mistral AI (La Plateforme), a European provider based in the EU.
     Mistral,
+    /// Meta's Model API (Muse models), OpenAI-compatible Chat Completions at `https://api.meta.ai/v1`.
+    Meta,
+    /// DeepSeek's API, OpenAI-compatible Chat Completions at `https://api.deepseek.com` (based in China).
+    DeepSeek,
     /// Deterministic provider for tests and CI (never offered in release builds' UI).
     Fake,
 }
@@ -33,6 +37,8 @@ impl ProviderKind {
             Self::Anthropic => "anthropic",
             Self::Gemini => "gemini",
             Self::Mistral => "mistral",
+            Self::Meta => "meta",
+            Self::DeepSeek => "deepseek",
             Self::Fake => "fake",
         }
     }
@@ -45,6 +51,8 @@ impl ProviderKind {
             "anthropic" => Self::Anthropic,
             "gemini" => Self::Gemini,
             "mistral" => Self::Mistral,
+            "meta" => Self::Meta,
+            "deepseek" => Self::DeepSeek,
             "fake" => Self::Fake,
             _ => return None,
         })
@@ -59,11 +67,13 @@ impl ProviderKind {
             Self::Anthropic => "Claude (Anthropic)",
             Self::Gemini => "Gemini (Google)",
             Self::Mistral => "Mistral AI",
+            Self::Meta => "Meta (Muse)",
+            Self::DeepSeek => "DeepSeek",
             Self::Fake => "Proveedor de prueba",
         }
     }
     pub fn needs_key(self) -> bool {
-        matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Mistral)
+        matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Mistral | Self::Meta | Self::DeepSeek)
     }
     /// A provider based in the European Union (today only Mistral AI).
     pub fn is_european(self) -> bool {
@@ -79,13 +89,111 @@ impl ProviderKind {
             Self::Embedded => "",
             Self::Ollama => "http://127.0.0.1:11434/v1",
             Self::LmStudio => "http://127.0.0.1:1234/v1",
-            Self::OpenAi => "https://api.openai.com/v1",
+            // The EU endpoint by default too (owner, 2026-12-14: every provider with an EU option defaults to it).
+            Self::OpenAi => "https://eu.api.openai.com/v1",
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::Gemini => "https://generativelanguage.googleapis.com/v1beta",
-            // https://docs.mistral.ai/api/endpoint/chat (cURL example: https://api.mistral.ai/v1/chat/completions)
-            Self::Mistral => "https://api.mistral.ai/v1",
+            // The EU endpoint by default (owner, 2026-12-14): see [`Region`].
+            Self::Mistral => "https://api.eu.mistral.ai/v1",
+            // https://dev.meta.ai/docs (overview: «Base URL https://api.meta.ai/v1», Bearer `MODEL_API_KEY`)
+            Self::Meta => "https://api.meta.ai/v1",
+            // https://api-docs.deepseek.com/ («base_url: https://api.deepseek.com», OpenAI format; `/chat/completions`,
+            // `/models` hang directly from it).
+            Self::DeepSeek => "https://api.deepseek.com",
             Self::Fake => "",
         }
+    }
+}
+
+/// Where a cloud provider says it processes requests, as chosen by its endpoint. Only what the provider's own docs
+/// promise counts (2026-12-14):
+/// - Mistral: <https://docs.mistral.ai/studio-api/regional-inference> — `api.eu.mistral.ai` (EU) and
+///   `api.us.mistral.ai` (US) process inference in that region, billed at 1.1×, same key, function calling
+///   supported, only models hosted there (list them against the regional URL); the global `api.mistral.ai`:
+///   «Mistral does not commit to a specific inference location». Account, keys and billing data are not covered.
+/// - OpenAI: <https://developers.openai.com/api/docs/guides/data-residency> — `https://eu.api.openai.com/v1` with a
+///   key from a project created with European data residency (eligible organizations); inference and storage at
+///   rest in the EU. `api.openai.com` gives no EU guarantee.
+/// - Anthropic: <https://platform.claude.com/docs/en/manage-claude/data-residency> — no EU option (`inference_geo`
+///   only global or us).
+/// - Gemini Developer API: no regional endpoint (terms: data may be processed or cached in any country).
+/// - Meta Model API: only `https://api.meta.ai/v1`, location not stated (<https://dev.meta.ai/docs>).
+/// - DeepSeek: only `https://api.deepseek.com`; its privacy policy
+///   (<https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html>, updated 2026-02-10): «we directly
+///   collect, process and store your Personal Data in People's Republic of China».
+///
+/// Every provider that offers an EU endpoint uses it by default (owner, 2026-12-14); nothing detects location.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Region {
+    /// The provider chooses (no location promised).
+    Global,
+    /// European Union.
+    Eu,
+    /// United States.
+    Us,
+}
+
+impl Region {
+    /// Stable id for preferences.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Eu => "eu",
+            Self::Us => "us",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<Self> {
+        Some(match s {
+            "global" => Self::Global,
+            "eu" => Self::Eu,
+            "us" => Self::Us,
+            _ => return None,
+        })
+    }
+    /// Short name for selectors and the «salió del equipo» line: «UE», «Global», «EE. UU.».
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Global => "Global",
+            Self::Eu => "UE",
+            Self::Us => "EE. UU.",
+        }
+    }
+    /// The region a base URL promises, from its host: only the endpoints the providers document. `None` for any
+    /// other host (a proxy, a local server…): no claim is made.
+    pub fn of_url(url: &str) -> Option<Self> {
+        let rest = url.split("://").nth(1).unwrap_or(url);
+        let host = rest.split('/').next().unwrap_or("").rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").to_ascii_lowercase();
+        match host.as_str() {
+            "api.eu.mistral.ai" | "eu.api.openai.com" => Some(Self::Eu),
+            "api.us.mistral.ai" => Some(Self::Us),
+            "api.mistral.ai" | "api.openai.com" => Some(Self::Global),
+            _ => None,
+        }
+    }
+}
+
+impl ProviderKind {
+    /// The regions the user can choose for this provider, default first. Empty: one endpoint only.
+    pub fn regions(self) -> &'static [Region] {
+        match self {
+            Self::Mistral => &[Region::Eu, Region::Global],
+            Self::OpenAi => &[Region::Eu, Region::Global],
+            _ => &[],
+        }
+    }
+    /// The region used when the user chose none: the EU wherever the provider offers it.
+    pub fn default_region(self) -> Option<Region> {
+        self.regions().first().copied()
+    }
+    /// The base URL of this provider in `region`, if the provider offers it.
+    pub fn region_base_url(self, region: Region) -> Option<&'static str> {
+        Some(match (self, region) {
+            (Self::Mistral, Region::Eu) => "https://api.eu.mistral.ai/v1",
+            (Self::Mistral, Region::Global) => "https://api.mistral.ai/v1",
+            (Self::OpenAi, Region::Global) => "https://api.openai.com/v1",
+            (Self::OpenAi, Region::Eu) => "https://eu.api.openai.com/v1",
+            _ => return None,
+        })
     }
 }
 
@@ -343,6 +451,36 @@ mod tests {
         assert_eq!(Egress::of_url("http://localhost:1234/v1"), Egress::Local);
         assert_eq!(Egress::of_url("http://[::1]:1234/v1"), Egress::Local);
         assert_eq!(Egress::of_url("http://192.168.1.20:11434/v1"), Egress::Network { host: "192.168.1.20".into() });
+    }
+
+    #[test]
+    fn regions_and_their_urls() {
+        assert_eq!(ProviderKind::Mistral.default_region(), Some(Region::Eu));
+        assert_eq!(ProviderKind::Mistral.default_base_url(), "https://api.eu.mistral.ai/v1");
+        assert_eq!(ProviderKind::Mistral.region_base_url(Region::Global), Some("https://api.mistral.ai/v1"));
+        assert_eq!(ProviderKind::OpenAi.default_region(), Some(Region::Eu));
+        assert_eq!(ProviderKind::OpenAi.default_base_url(), "https://eu.api.openai.com/v1");
+        assert_eq!(ProviderKind::OpenAi.region_base_url(Region::Global), Some("https://api.openai.com/v1"));
+        assert_eq!(ProviderKind::OpenAi.region_base_url(Region::Eu), Some("https://eu.api.openai.com/v1"));
+        assert_eq!(ProviderKind::OpenAi.region_base_url(ProviderKind::OpenAi.default_region().unwrap()), Some(ProviderKind::OpenAi.default_base_url()));
+        for k in [ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta, ProviderKind::DeepSeek, ProviderKind::Ollama] {
+            assert!(k.regions().is_empty() && k.default_region().is_none() && k.region_base_url(Region::Eu).is_none());
+        }
+        for r in [Region::Global, Region::Eu, Region::Us] {
+            assert_eq!(Region::from_id(r.id()), Some(r));
+        }
+    }
+
+    #[test]
+    fn region_of_a_url() {
+        assert_eq!(Region::of_url("https://api.eu.mistral.ai/v1"), Some(Region::Eu));
+        assert_eq!(Region::of_url("https://EU.api.openai.com/v1/"), Some(Region::Eu));
+        assert_eq!(Region::of_url("https://api.us.mistral.ai:443/v1"), Some(Region::Us));
+        assert_eq!(Region::of_url("https://api.mistral.ai/v1"), Some(Region::Global));
+        assert_eq!(Region::of_url("https://api.openai.com/v1"), Some(Region::Global));
+        for other in ["https://api.deepseek.com", "https://api.anthropic.com/v1", "https://my-proxy.example/eu.api.openai.com", "http://127.0.0.1:11434/v1", ""] {
+            assert_eq!(Region::of_url(other), None, "{other}");
+        }
     }
 
     #[test]

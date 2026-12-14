@@ -30,7 +30,7 @@ use std::io::{self, BufRead};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::types::{CancelToken, ChatDone, ChatEvent, ErrorKind, LlmError, Usage};
+use crate::types::{CancelToken, ChatDone, ChatEvent, ErrorKind, LlmError, ToolCall, Usage};
 
 /// How often the calling thread checks the cancel flag while a request runs.
 pub(crate) const POLL: Duration = Duration::from_millis(20);
@@ -183,6 +183,8 @@ impl<R: BufRead> SseReader<R> {
 pub(crate) struct Who {
     pub label: &'static str,
     pub model: String,
+    /// The request offered tools: a 4xx that blames them becomes [`ErrorKind::ToolsUnsupported`].
+    pub tools: bool,
 }
 
 impl Who {
@@ -222,8 +224,12 @@ impl Who {
                 && has(&["not found", "does not exist", "not_found", "no such model", "is not supported", "unknown model"]));
         let bad_key = has(&["api key not valid", "api_key_invalid", "invalid api key", "invalid_api_key", "incorrect api key"]);
 
-        let (kind, message) = if status == 401 || status == 403 || bad_key {
+        let (kind, message) = if self.tools && status != 401 && status != 403 && status != 429 && status < 500 && Self::tools_rejected(&lower) {
+            (ErrorKind::ToolsUnsupported, format!("El modelo «{}» de {} no puede usar herramientas.", self.model, self.label))
+        } else if status == 401 || status == 403 || bad_key {
             (ErrorKind::Auth, "La clave no es válida o no tiene permiso.".to_string())
+        } else if status == 402 {
+            (ErrorKind::BadRequest, format!("{} no responde hasta que la cuenta tenga saldo o el pago configurado.", self.label))
         } else if status == 429 {
             (ErrorKind::RateLimit, "El proveedor limita las peticiones; prueba dentro de un momento.".to_string())
         } else if context && status < 500 {
@@ -256,7 +262,22 @@ impl Who {
         self.http_error(status, &err.to_string())
     }
 
-    /// Maps a ureq failure before the response arrived.
+    /// Whether an error body (lowercased) says the server or model can't take tools. Only consulted when the request
+/// offered tools. Known texts: Ollama «<model> does not support tools» (HTTP 400, also through `/v1`); llama-server
+/// started without `--jinja` «tools param requires --jinja flag»; Gemini «Function calling is not enabled for
+/// models/gemma-…» (400 INVALID_ARGUMENT); and the generic shape of a 4xx that names tools or function calling and
+/// says it is not supported / not enabled (LM Studio, vLLM and other OpenAI-compatible servers).
+pub(crate) fn tools_rejected(lower: &str) -> bool {
+    let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
+    if has(&["does not support tools", "requires --jinja", "function calling is not enabled", "tool use is not supported"]) {
+        return true;
+    }
+    let names_tools = has(&["tool", "function call", "function_call", "functions"]);
+    let refuses = has(&["not support", "unsupported", "not enabled", "not available", "no support"]);
+    names_tools && refuses
+}
+
+/// Maps a ureq failure before the response arrived.
     pub fn transport(&self, e: &ureq::Error) -> LlmError {
         match e {
             ureq::Error::Timeout(_) => self.timed_out(),
@@ -340,9 +361,59 @@ pub(crate) enum Flow {
 /// Turns one provider's SSE events into [`ChatEvent`]s. Runs on the helper thread.
 pub(crate) trait StreamParser: Send + 'static {
     fn on_event(&mut self, ev: SseEvent, emit: &mut dyn FnMut(ChatEvent)) -> Result<Flow, LlmError>;
-    /// Called once the stream ended (Stop or end of body): final usage and truncation, or an error if the
-    /// stream ended before the provider's end marker.
-    fn finish(self: Box<Self>, eof_without_stop: bool) -> Result<(Option<Usage>, bool), LlmError>;
+    /// Called once the stream ended (Stop or end of body): final usage, truncation and the tool calls, or an error
+    /// if the stream ended before the provider's end marker.
+    fn finish(self: Box<Self>, eof_without_stop: bool) -> Result<Finished, LlmError>;
+}
+
+/// What a parser hands back at the end of a stream.
+#[derive(Debug, Default)]
+pub(crate) struct Finished {
+    pub usage: Option<Usage>,
+    pub truncated: bool,
+    pub tool_calls: Vec<ToolCall>,
+}
+
+/// A complete [`ToolCall`] from its id, name and the arguments text as streamed. Empty arguments mean `{}` (a
+/// tool without parameters); anything that does not parse keeps `raw`, with `valid_json` false and `Null`.
+pub(crate) fn tool_call(id: String, name: String, raw: String) -> ToolCall {
+    let trimmed = raw.trim();
+    let parsed = if trimmed.is_empty() { Ok(serde_json::json!({})) } else { serde_json::from_str::<serde_json::Value>(trimmed) };
+    match parsed {
+        Ok(arguments) => ToolCall { id, name, arguments, raw, valid_json: true },
+        Err(_) => ToolCall { id, name, arguments: serde_json::Value::Null, raw, valid_json: false },
+    }
+}
+
+/// An id for a call the provider gave none (Gemini before ids, a local server that omits them): unique in this
+/// process and never reused, so the loop can pair results with calls.
+pub(crate) fn generated_call_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    format!("{GENERATED_ID_PREFIX}{t:x}{n:x}")
+}
+
+/// Prefix of [`generated_call_id`]: such ids are Folio's, so they are not sent back as the provider's own.
+pub(crate) const GENERATED_ID_PREFIX: &str = "folio_call_";
+
+/// The arguments of a call as JSON text for the history: the object when it parsed, else `{}` (an invalid text sent
+/// back would make some servers — llama-server applies the chat template to it — reject the whole request; the
+/// tool result already tells the model its arguments were not JSON).
+pub(crate) fn arguments_text(c: &ToolCall) -> String {
+    if c.valid_json { serde_json::to_string(&c.arguments).unwrap_or_else(|_| "{}".into()) } else { "{}".into() }
+}
+
+/// The arguments of a call as a JSON object for providers that take an object (Anthropic `input`, Gemini `args`).
+pub(crate) fn arguments_object(c: &ToolCall) -> serde_json::Value {
+    if c.valid_json && c.arguments.is_object() { c.arguments.clone() } else { serde_json::json!({}) }
+}
+
+/// The name of the call `id` answers, looked up in the assistant turns of the history (Gemini's
+/// `functionResponse` and Mistral's tool message need it).
+pub(crate) fn call_name<'a>(messages: &'a [crate::types::Message], id: &str) -> Option<&'a str> {
+    messages.iter().flat_map(|m| m.tool_calls.iter()).find(|c| c.id == id).map(|c| c.name.as_str())
 }
 
 /// Before the stream starts, a provider may want to retry once with another body (OpenAI models that reject
@@ -351,7 +422,7 @@ pub(crate) type Retry = Box<dyn Fn(u16, &str) -> Option<Vec<u8>> + Send>;
 
 enum Msg {
     Event(ChatEvent),
-    Done(Result<(Option<Usage>, bool), LlmError>),
+    Done(Result<Finished, LlmError>),
 }
 
 /// Runs a streaming POST on a helper thread, relays its events to `on_event` on the calling thread and returns
@@ -402,8 +473,8 @@ pub(crate) fn run_stream(
                 if cancel.is_cancelled() {
                     return Err(LlmError::cancelled());
                 }
-                let (usage, truncated) = result?;
-                return Ok(ChatDone { usage, ttft_ms, truncated, tool_calls: Vec::new() });
+                let f = result?;
+                return Ok(ChatDone { usage: f.usage, ttft_ms, truncated: f.truncated, tool_calls: f.tool_calls });
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -422,7 +493,7 @@ fn stream_on_helper(
     mut parser: Box<dyn StreamParser>,
     cancel: &CancelToken,
     emit: &mut dyn FnMut(ChatEvent),
-) -> Result<(Option<Usage>, bool), LlmError> {
+) -> Result<Finished, LlmError> {
     let send = |body: &[u8]| {
         let mut req = agent.post(&post.url).header("content-type", "application/json").header("accept", "text/event-stream");
         for (k, v) in &post.headers {
@@ -559,7 +630,7 @@ mod tests {
 
     #[test]
     fn http_errors_are_classified_without_echoing_the_body() {
-        let who = Who { label: "OpenAI", model: "m".into() };
+        let who = Who { label: "OpenAI", model: "m".into(), tools: false };
         let key = "sk-live-SECRET123";
         let e = who.http_error(401, &format!("{{\"error\":{{\"message\":\"Incorrect API key provided: {key}\"}}}}"));
         assert_eq!(e.kind, ErrorKind::Auth);
@@ -573,5 +644,40 @@ mod tests {
         assert_eq!(who.http_error(500, "").kind, ErrorKind::Server);
         assert_eq!(who.http_error(529, "").kind, ErrorKind::Server);
         assert_eq!(who.http_error(422, "").kind, ErrorKind::BadRequest);
+    }
+
+    #[test]
+    fn tool_rejections_only_count_when_tools_were_sent() {
+        let ollama = r#"{"error":{"message":"registry.ollama.ai/library/gemma3:latest does not support tools","type":"invalid_request_error","param":null,"code":null}}"#;
+        let with = Who { label: "Ollama", model: "gemma3".into(), tools: true };
+        let without = Who { tools: false, ..with.clone() };
+        let e = with.http_error(400, ollama);
+        assert_eq!(e.kind, ErrorKind::ToolsUnsupported);
+        assert!(e.message.contains("gemma3") && !e.message.contains("registry"), "{}", e.message);
+        assert_eq!(without.http_error(400, ollama).kind, ErrorKind::BadRequest);
+        assert_eq!(with.http_error(500, "tools param requires --jinja flag").kind, ErrorKind::Server);
+        for body in [
+            "tools param requires --jinja flag",
+            "Function calling is not enabled for models/gemma-3-27b-it",
+            "{\"error\":\"This model does not support tool calling\"}",
+            "Tool use is not supported for this model",
+        ] {
+            assert_eq!(with.http_error(400, body).kind, ErrorKind::ToolsUnsupported, "{body}");
+        }
+        // A 400 about something else, or an auth failure, stays what it was.
+        assert_eq!(with.http_error(400, "{\"error\":{\"message\":\"bad\"}}").kind, ErrorKind::BadRequest);
+        assert_eq!(with.http_error(401, "tools not supported").kind, ErrorKind::Auth);
+    }
+
+    #[test]
+    fn tool_call_arguments() {
+        let ok = tool_call("a".into(), "buscar".into(), "{\"q\":\"x\"}".into());
+        assert!(ok.valid_json && ok.arguments["q"] == "x");
+        let empty = tool_call("b".into(), "listar".into(), " ".into());
+        assert!(empty.valid_json && empty.arguments == serde_json::json!({}));
+        let bad = tool_call("c".into(), "buscar".into(), "{\"q\": ".into());
+        assert!(!bad.valid_json && bad.arguments.is_null() && bad.raw == "{\"q\": ");
+        assert_eq!(arguments_text(&bad), "{}");
+        assert_ne!(generated_call_id(), generated_call_id());
     }
 }

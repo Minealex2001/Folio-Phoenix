@@ -205,10 +205,36 @@ pub fn request() -> ChatRequest {
     }
 }
 
+/// Two tools: `buscar` (one required string) and `listar` (no parameters).
+pub fn tools() -> Vec<ToolSpec> {
+    vec![
+        ToolSpec {
+            name: "buscar".into(),
+            description: "Busca en la libreta.".into(),
+            parameters: serde_json::json!({"type":"object","properties":{"consulta":{"type":"string","description":"Qué buscar"}},"required":["consulta"]}),
+        },
+        ToolSpec {
+            name: "listar".into(),
+            description: "Lista las páginas.".into(),
+            parameters: serde_json::json!({"type":"object","properties":{}}),
+        },
+    ]
+}
+
+/// `request()` with [`tools`].
+pub fn tools_request() -> ChatRequest {
+    ChatRequest { tools: tools(), ..request() }
+}
+
 /// Runs a chat collecting tokens and reasoning.
 pub fn run(p: &dyn ChatProvider, cancel: &CancelToken) -> (Result<ChatDone, LlmError>, String, String) {
+    run_req(p, &request(), cancel)
+}
+
+/// Runs a given request collecting tokens and reasoning.
+pub fn run_req(p: &dyn ChatProvider, req: &ChatRequest, cancel: &CancelToken) -> (Result<ChatDone, LlmError>, String, String) {
     let (mut text, mut reasoning) = (String::new(), String::new());
-    let r = p.chat(&request(), cancel, &mut |ev| match ev {
+    let r = p.chat(req, cancel, &mut |ev| match ev {
         ChatEvent::Token(t) => text.push_str(&t),
         ChatEvent::Reasoning(t) => reasoning.push_str(&t),
     });
@@ -218,6 +244,11 @@ pub fn run(p: &dyn ChatProvider, cancel: &CancelToken) -> (Result<ChatDone, LlmE
 /// Cancels mid-stream once the first token arrived and checks the call returns quickly and the server sees the
 /// connection closed.
 pub fn assert_cancel_mid_stream(p: &dyn ChatProvider, server: &Server) {
+    assert_cancel_mid_stream_with(p, server, &request())
+}
+
+/// [`assert_cancel_mid_stream`] with a given request (e.g. one with tools, stalled in the middle of a call).
+pub fn assert_cancel_mid_stream_with(p: &dyn ChatProvider, server: &Server, req: &ChatRequest) {
     let cancel = CancelToken::new();
     let c2 = cancel.clone();
     // When the cancel really happened (set by the thread that cancels: a sleeping thread can wake late on a
@@ -225,7 +256,7 @@ pub fn assert_cancel_mid_stream(p: &dyn ChatProvider, server: &Server) {
     let cancelled_at: std::sync::Arc<std::sync::Mutex<Option<Instant>>> = Default::default();
     let mut started = false;
     let mut got = String::new();
-    let r = p.chat(&request(), &cancel, &mut |ev| {
+    let r = p.chat(req, &cancel, &mut |ev| {
         if let ChatEvent::Token(t) = ev {
             got.push_str(&t);
             if !started {

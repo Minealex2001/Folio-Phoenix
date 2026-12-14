@@ -803,6 +803,8 @@ impl Render for FolioApp {
         }
         // Quill's sheets (set-up, consent, delete): over Ajustes, which can open them.
         root = root.child(self.quill.overlays.clone());
+        // Questions of the local MCP server (quill/mcp_glue.rs): a client, a page to read, a change.
+        root = root.child(self.quill.mcp_dialogs.clone());
         // Painted last: marks the end of the frame's CPU work.
         root.child(canvas(|_, _, _| (), move |_, _, _, _| perf.borrow_mut().end_frame()).absolute().size_0())
     }

@@ -60,6 +60,21 @@ fn fake_model() -> String {
     super::service::debug_env("FOLIO_QUILL_FAKE_MODEL").unwrap_or_else(|| "fake".into())
 }
 
+/// Test hook (debug, fake provider only): `FOLIO_QUILL_FAKE_MODELS=<file>` gives the fake's script per question,
+/// one line per question asked in this run (the last line repeats), so one session can try several tools.
+pub fn fake_model_for_question(kind: ProviderKind) -> Option<String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    if kind != ProviderKind::Fake {
+        return None;
+    }
+    let file = super::service::debug_env("FOLIO_QUILL_FAKE_MODELS")?;
+    let text = std::fs::read_to_string(file).ok()?;
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let n = ASKED.fetch_add(1, Ordering::Relaxed);
+    lines.get(n.min(lines.len().checked_sub(1)?)).map(|l| l.to_string())
+}
+
 /// Build the provider of `setup`: reads the key (keyring), starts the embedded engine if needed.
 pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
     let kind = setup.kind;
@@ -76,7 +91,7 @@ pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &Canc
     if kind == ProviderKind::Embedded {
         return engine.chat_provider(&setup.model, cancel, step);
     }
-    let mut cfg = ProviderConfig { kind, base_url: setup.base_url.clone(), model: setup.model.clone(), api_key: None, timeout: timeout_for(kind) };
+    let mut cfg = ProviderConfig { kind, base_url: test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: None, timeout: timeout_for(kind) };
     if kind.needs_key() {
         match super::keys::load(kind) {
             Some(k) => cfg.api_key = Some(k),
@@ -84,6 +99,17 @@ pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &Canc
         }
     }
     Ok(folio_llm::provider_for(cfg))
+}
+
+/// Test hook (debug builds only): with `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<port>`, a cloud address
+/// `https://<host>/<path>` is sent to `<server>/<host>/<path>` instead, so the set-up flow (regions, «Avanzado», the
+/// model picker, a refused key) can be tried against a local stand-in without touching any real service. The rest of
+/// the app (egress line, consent, saved preferences) still sees the real address.
+fn test_wire_url(url: &str) -> String {
+    match (super::service::debug_env("FOLIO_QUILL_TEST_SERVER"), url.strip_prefix("https://")) {
+        (Some(server), Some(rest)) => format!("{}/{rest}", server.trim_end_matches('/')),
+        _ => url.to_string(),
+    }
 }
 
 /// Test hooks of the fake provider (debug builds): `FOLIO_QUILL_FAKE_DELAY_MS` between tokens (default 40)
@@ -139,7 +165,7 @@ pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Res
     }
     let cfg = ProviderConfig {
         kind,
-        base_url: base_url.to_string(),
+        base_url: test_wire_url(base_url),
         model: String::new(),
         api_key: key.map(|k| zeroize::Zeroizing::new(k.to_string())),
         timeout: Duration::from_secs(8),
@@ -229,10 +255,38 @@ pub fn context_tokens(setup: &ProviderSetup) -> usize {
     }
 }
 
-/// Ask the model with those passages, streaming the visible text.
-pub fn answer(provider: &dyn ChatProvider, question: &str, history: &[Turn], sources: &[Source], cancel: &CancelToken, on_token: &mut dyn FnMut(&str)) -> Result<Answer, LlmError> {
+/// What the question's thread needs to build its tool host (host.rs).
+pub struct HostSetup {
+    pub writer: WriterHandle,
+    /// The stored conversation (`None`: new or temporary).
+    pub conversation_id: Option<String>,
+    /// Temporary chat: no memory; same permissions.
+    pub temporary: bool,
+    pub rules: std::collections::HashMap<folio_quill::tools::Action, folio_quill::tools::Rule>,
+    pub appearance: folio_quill::tools::AppearanceChange,
+}
+
+/// Ask the model with those passages and the registry's tools (reads and changes through `host`), streaming the
+/// visible text. A model without tools answers without them and says so (`agent::NOTE_NO_TOOLS`).
+#[allow(clippy::too_many_arguments)]
+pub fn answer(
+    provider: &dyn ChatProvider,
+    question: &str,
+    history: &[Turn],
+    sources: &[Source],
+    host: &mut dyn folio_quill::agent::ToolHost,
+    cancel: &CancelToken,
+    on_token: &mut dyn FnMut(&str),
+    on_event: &mut dyn FnMut(folio_quill::agent::AgentEvent),
+) -> Result<Answer, LlmError> {
     let today = crate::clock::Clock::now().today();
-    folio_quill::ask::answer(provider, question, history, sources, today, cancel, on_token)
+    let opts = folio_quill::ask::AskOptions::default();
+    let specs = folio_quill::tools::specs();
+    let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
+    if r.tools_unavailable {
+        crate::diag::info("quill: modelo sin herramientas", &[]);
+    }
+    Ok(r.answer)
 }
 
 // -- conversations --------------------------------------------------------------------------------
@@ -259,14 +313,38 @@ pub struct StoredTurn {
     pub citations: Vec<Citation>,
     pub unknown: bool,
     pub egress: Egress,
+    /// The region the cloud endpoint promised (`extra.region` in the store); `None`: none known.
+    pub region: Option<folio_llm::Region>,
+    /// The host of the user's own server address (`extra.via`), if one was used.
+    pub via: Option<String>,
     /// `None`: stored by a provider this Folio does not know.
     pub provider: Option<ProviderKind>,
     pub model: String,
     pub truncated: bool,
     pub sent: Sent,
+    /// Tool rows, cards and changes (changes come from `quill_changes` when loading).
+    pub acts: super::changes::TurnActs,
 }
 
 impl StoredTurn {
+    /// A stopped answer that already changed something: kept so its changes stay listed and undoable.
+    pub fn stopped(t: &UiTurn) -> Self {
+        Self {
+            question: t.question.clone(),
+            answer: if t.text.trim().is_empty() { "(Detenido antes de terminar la respuesta.)".into() } else { t.text.clone() },
+            citations: Vec::new(),
+            unknown: false,
+            egress: Egress::Local,
+            region: None,
+            via: None,
+            provider: None,
+            model: String::new(),
+            truncated: false,
+            sent: t.sent.clone(),
+            acts: t.acts.clone(),
+        }
+    }
+
     pub fn from_answer(question: &str, a: &Answer, sent: Sent) -> Self {
         Self {
             question: question.to_string(),
@@ -274,10 +352,13 @@ impl StoredTurn {
             citations: a.citations.clone(),
             unknown: a.unknown,
             egress: a.egress.clone(),
+            region: None,
+            via: None,
             provider: Some(a.provider),
             model: a.model.clone(),
             truncated: a.truncated,
             sent,
+            acts: Default::default(),
         }
     }
 
@@ -286,9 +367,10 @@ impl StoredTurn {
             id,
             question: self.question,
             text: self.answer,
-            state: TurnState::Done { citations: self.citations, unknown: self.unknown, egress: self.egress, provider: self.provider, model: self.model, truncated: self.truncated },
+            state: TurnState::Done { citations: self.citations, unknown: self.unknown, egress: self.egress, region: self.region, via: self.via, provider: self.provider, model: self.model, truncated: self.truncated },
             sent: self.sent,
             stored: true,
+            acts: self.acts,
         }
     }
 }
@@ -309,7 +391,8 @@ pub fn create_conversation(writer: &WriterHandle, title: &str, context_page: Opt
     job(writer, move |s| Ok(s.quill_create_conversation(&title, CONV_KIND, ctx.as_deref(), &Map::new())?.id))
 }
 
-pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<()> {
+/// Store a question and its answer; returns the answer's message id (the turn's changes are linked to it).
+pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<i64> {
     let conv = conv.to_string();
     let user = QuillNewMessage {
         role: "user".into(),
@@ -326,6 +409,16 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
     extra.insert("truncated".into(), Value::Bool(t.truncated));
     extra.insert("sentPassages".into(), json!(t.sent.passages));
     extra.insert("sentOpenPage".into(), Value::Bool(t.sent.from_open_page));
+    if let Some(r) = t.region {
+        extra.insert("region".into(), Value::String(r.id().into()));
+    }
+    if let Some(h) = &t.via {
+        extra.insert("via".into(), Value::String(h.clone()));
+    }
+    if !t.acts.steps.is_empty() {
+        extra.insert("acts".into(), t.acts.to_json());
+    }
+    let change_ids = t.acts.change_ids();
     let assistant = QuillNewMessage {
         role: "assistant".into(),
         text: t.answer.clone(),
@@ -338,8 +431,11 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
     };
     job(writer, move |s| {
         s.quill_append_message(&conv, &user)?;
-        s.quill_append_message(&conv, &assistant)?;
-        Ok(())
+        let m = s.quill_append_message(&conv, &assistant)?;
+        if !change_ids.is_empty() {
+            s.quill_changes_set_message(&change_ids, m.id)?;
+        }
+        Ok(m.id)
     })
 }
 
@@ -357,12 +453,20 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                     continue;
                 }
                 let b = |k: &str| m.extra.get(k).and_then(Value::as_bool).unwrap_or(false);
+                let mut acts = super::changes::TurnActs::from_json(m.extra.get("acts"));
+                acts.msg_id = Some(m.id);
+                for c in store.quill_changes_of_message(m.id).unwrap_or_default() {
+                    let title = c.page_id.as_deref().and_then(|p| store.quill_page_source(p).ok().flatten()).map(|p| super::host::title_or(&p.title));
+                    acts.changes.extend(super::changes::row_from_store(&c, title));
+                }
                 out.push(StoredTurn {
                     question: q,
                     answer: m.text,
                     citations: folio_quill::ask::citations_from_json(&m.citations),
                     unknown: b("unknown"),
                     egress: m.egress.as_ref().and_then(folio_quill::ask::egress_from_json).unwrap_or(Egress::Local),
+                    region: m.extra.get("region").and_then(Value::as_str).and_then(folio_llm::Region::from_id),
+                    via: m.extra.get("via").and_then(Value::as_str).map(str::to_string),
                     provider: stored_provider(m.provider.as_deref(), super::service::fake_mode()),
                     model: m.model.unwrap_or_default(),
                     truncated: b("truncated"),
@@ -370,6 +474,7 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                         passages: m.extra.get("sentPassages").and_then(Value::as_u64).unwrap_or(0) as usize,
                         from_open_page: b("sentOpenPage"),
                     },
+                    acts,
                 });
             }
             _ => {}

@@ -2064,6 +2064,7 @@ dependencies = [
  "folio-icons",
  "folio-interop",
  "folio-llm",
+ "folio-mcp",
  "folio-meeting",
  "folio-quill",
  "folio-secrets",
@@ -2188,6 +2189,17 @@ dependencies = [
  "tempfile",
  "ureq 3.6.0",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "folio-mcp"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "httparse",
+ "serde_json",
+ "ureq 3.6.0",
 ]
 
 [[package]]

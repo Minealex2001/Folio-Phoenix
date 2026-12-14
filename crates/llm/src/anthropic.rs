@@ -16,10 +16,24 @@
 //!   `has_more`, `last_id` → `after_id`).
 //!
 //! Headers: `x-api-key`, `anthropic-version: 2023-06-01`. The system message(s) go to the top-level `system`.
+//!
+//! # Tools
+//!
+//! References read (2026-12-14):
+//! - Define tools: <https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools> — `tools: [{name,
+//!   description, input_schema}]`; `tool_choice` is `auto` by default when tools are given (not sent; some models
+//!   reject forced tool use).
+//! - Handle tool calls: <https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls> — the
+//!   response has `stop_reason: "tool_use"` and `tool_use` blocks `{id, name, input}`; the next request repeats the
+//!   assistant content and adds *one* `user` message with a `tool_result` block `{tool_use_id, content}` per call,
+//!   results first («Any text must come AFTER all tool results»), immediately after the assistant turn.
+//! - Streaming (link above): `content_block_start` with `{"type":"tool_use","id","name","input":{}}`, then
+//!   `input_json_delta` deltas whose `partial_json` pieces join into the input JSON (the first may be empty; an
+//!   empty total means `{}`), then `content_block_stop`. Calls are kept in block order.
 
 use serde_json::{Value, json};
 
-use crate::sse::{self, Flow, HttpPost, SseEvent, StreamParser, Who};
+use crate::sse::{self, Finished, Flow, HttpPost, SseEvent, StreamParser, Who};
 use crate::types::*;
 
 const API_VERSION: &str = "2023-06-01";
@@ -40,7 +54,7 @@ impl AnthropicProvider {
     }
 
     fn who(&self) -> Who {
-        Who { label: ProviderKind::Anthropic.label(), model: self.cfg.model.clone() }
+        Who { label: ProviderKind::Anthropic.label(), model: self.cfg.model.clone(), tools: false }
     }
 
     fn headers(&self) -> Vec<(&'static str, String)> {
@@ -53,15 +67,7 @@ impl AnthropicProvider {
 
     fn body(&self, req: &ChatRequest) -> Vec<u8> {
         let system: Vec<&str> = req.messages.iter().filter(|m| m.role == Role::System).map(|m| m.content.as_str()).collect();
-        let messages: Vec<Value> = req
-            .messages
-            .iter()
-            .filter(|m| m.role != Role::System)
-            .map(|m| {
-                let role = if m.role == Role::Assistant { "assistant" } else { "user" };
-                json!({ "role": role, "content": m.content })
-            })
-            .collect();
+        let messages = history(&req.messages);
         let mut body = json!({
             "model": self.cfg.model,
             "max_tokens": req.max_tokens,
@@ -71,6 +77,14 @@ impl AnthropicProvider {
         });
         if !system.is_empty() {
             body["system"] = json!(system.join("\n\n"));
+        }
+        if !req.tools.is_empty() {
+            let tools: Vec<Value> = req
+                .tools
+                .iter()
+                .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.parameters }))
+                .collect();
+            body["tools"] = json!(tools);
         }
         serde_json::to_vec(&body).unwrap_or_default()
     }
@@ -91,8 +105,9 @@ impl ChatProvider for AnthropicProvider {
 
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
         let post = HttpPost { url: format!("{}/messages", self.cfg.base_url), headers: self.headers(), body: self.body(req) };
-        let parser = Box::new(AnthropicParser { who: self.who(), input: None, output: None, stop_reason: None });
-        sse::run_stream(self.who(), self.cfg.timeout, post, None, parser, cancel, on_event)
+        let who = Who { tools: !req.tools.is_empty(), ..self.who() };
+        let parser = Box::new(AnthropicParser { who: who.clone(), input: None, output: None, stop_reason: None, calls: Vec::new() });
+        sse::run_stream(who, self.cfg.timeout, post, None, parser, cancel, on_event)
     }
 
     fn list_models(&self) -> Result<Vec<String>, LlmError> {
@@ -131,11 +146,63 @@ pub(crate) fn encode(s: &str) -> String {
     out
 }
 
+/// The conversation in Messages API form: plain turns as strings; an assistant turn with calls as `text` +
+/// `tool_use` blocks; consecutive tool results merged into one `user` message of `tool_result` blocks, with a user
+/// text that follows them appended after the results (the API wants them in one message, results first).
+fn history(messages: &[Message]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    // Whether the last entry of `out` is a user message of tool results that can take more blocks.
+    let mut open_results = false;
+    for m in messages.iter().filter(|m| m.role != Role::System) {
+        match m.role {
+            Role::Tool => {
+                let mut block = json!({ "type": "tool_result", "tool_use_id": m.tool_call_id.as_deref().unwrap_or_default() });
+                if !m.content.is_empty() {
+                    block["content"] = json!(m.content);
+                }
+                if open_results {
+                    if let Some(Value::Array(blocks)) = out.last_mut().and_then(|v| v.get_mut("content")) {
+                        blocks.push(block);
+                    }
+                } else {
+                    out.push(json!({ "role": "user", "content": [block] }));
+                    open_results = true;
+                }
+            }
+            Role::User if open_results => {
+                if let Some(Value::Array(blocks)) = out.last_mut().and_then(|v| v.get_mut("content")) {
+                    blocks.push(json!({ "type": "text", "text": m.content }));
+                }
+                open_results = false;
+            }
+            Role::Assistant if !m.tool_calls.is_empty() => {
+                let mut blocks = Vec::new();
+                if !m.content.trim().is_empty() {
+                    blocks.push(json!({ "type": "text", "text": m.content }));
+                }
+                for c in &m.tool_calls {
+                    blocks.push(json!({ "type": "tool_use", "id": c.id, "name": c.name, "input": sse::arguments_object(c) }));
+                }
+                out.push(json!({ "role": "assistant", "content": blocks }));
+                open_results = false;
+            }
+            _ => {
+                let role = if m.role == Role::Assistant { "assistant" } else { "user" };
+                out.push(json!({ "role": role, "content": m.content }));
+                open_results = false;
+            }
+        }
+    }
+    out
+}
+
 struct AnthropicParser {
     who: Who,
     input: Option<u32>,
     output: Option<u32>,
     stop_reason: Option<String>,
+    /// `tool_use` blocks being streamed: (block index, id, name, input JSON so far).
+    calls: Vec<(u64, String, String, String)>,
 }
 
 impl StreamParser for AnthropicParser {
@@ -149,9 +216,31 @@ impl StreamParser for AnthropicParser {
                     self.output = sse::as_u32(u.get("output_tokens")).or(self.output);
                 }
             }
+            "content_block_start" => {
+                let block = v.get("content_block").cloned().unwrap_or(Value::Null);
+                if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                    let index = v.get("index").and_then(|i| i.as_u64()).unwrap_or(self.calls.len() as u64);
+                    let id = block.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
+                    let name = block.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
+                    // `input` starts as `{}` and fills through `input_json_delta`; a non-empty one is kept as is.
+                    let input = block.get("input").filter(|i| i.as_object().is_some_and(|o| !o.is_empty())).map(|i| i.to_string());
+                    self.calls.push((index, id, name, input.unwrap_or_default()));
+                }
+            }
             "content_block_delta" => {
                 let delta = v.get("delta").cloned().unwrap_or(Value::Null);
                 match delta.get("type").and_then(|t| t.as_str()) {
+                    Some("input_json_delta") => {
+                        let index = v.get("index").and_then(|i| i.as_u64());
+                        let piece = delta.get("partial_json").and_then(|p| p.as_str()).unwrap_or_default();
+                        let call = match index {
+                            Some(ix) => self.calls.iter_mut().rev().find(|c| c.0 == ix),
+                            None => self.calls.last_mut(),
+                        };
+                        if let Some(call) = call {
+                            call.3.push_str(piece);
+                        }
+                    }
                     Some("text_delta") => {
                         if let Some(t) = delta.get("text").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
                             emit(ChatEvent::Token(t.to_string()));
@@ -162,7 +251,7 @@ impl StreamParser for AnthropicParser {
                             emit(ChatEvent::Reasoning(t.to_string()));
                         }
                     }
-                    _ => {} // signature_delta, input_json_delta, future ones
+                    _ => {} // signature_delta, future ones
                 }
             }
             "message_delta" => {
@@ -180,17 +269,23 @@ impl StreamParser for AnthropicParser {
                 let err = v.get("error").cloned().unwrap_or(Value::Null);
                 return Err(self.who.stream_error(&err));
             }
-            _ => {} // ping, content_block_start/stop, unknown new events
+            _ => {} // ping, content_block_stop, unknown new events
         }
         Ok(Flow::Continue)
     }
 
-    fn finish(self: Box<Self>, eof_without_stop: bool) -> Result<(Option<Usage>, bool), LlmError> {
+    fn finish(self: Box<Self>, eof_without_stop: bool) -> Result<Finished, LlmError> {
         if eof_without_stop {
             return Err(self.who.cut());
         }
         let usage = (self.input.is_some() || self.output.is_some())
             .then(|| Usage { prompt_tokens: self.input.unwrap_or(0), completion_tokens: self.output.unwrap_or(0) });
-        Ok((usage, self.stop_reason.as_deref() == Some("max_tokens")))
+        let tool_calls = self
+            .calls
+            .into_iter()
+            .filter(|c| !c.2.is_empty())
+            .map(|(_, id, name, input)| sse::tool_call(if id.is_empty() { sse::generated_call_id() } else { id }, name, input))
+            .collect();
+        Ok(Finished { usage, truncated: self.stop_reason.as_deref() == Some("max_tokens"), tool_calls })
     }
 }

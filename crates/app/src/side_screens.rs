@@ -134,7 +134,8 @@ impl FolioApp {
     }
 
     /// Reload the page (and the tree, the title may have changed) and the history list.
-    fn after_restore(&mut self, cx: &mut Context<Self>) {
+    // pub(crate): also after a change made by an MCP client (quill/mcp_glue.rs).
+    pub(crate) fn after_restore(&mut self, cx: &mut Context<Self>) {
         self.after_tree.push(Box::new(|this, cx| this.reopen_current(cx)));
         self.reload_tree(None, cx);
         self.screens_dirty(cx);

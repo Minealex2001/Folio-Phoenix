@@ -1,0 +1,1270 @@
+//! Quill › Memoria (mockup `crates/ui/mockup/quill/index.html`, frame f-mem; docs/QUILL_ARQUITECTURA.md, «Memoria»):
+//! what Quill remembers of the open notebook, each memory with its origin and date. Search, filter by origin,
+//! edit in place (Intro guarda, Esc cancela), pin, delete with undo, add one by hand, import from another AI
+//! (`memory_import.rs`) and the per-source switches. Wide: the list grows to hundreds, so it shows pages of
+//! [`PAGE`] memories with «Mostrar más».
+//!
+//! Reads open the notebook for a moment on the background executor; writes are jobs of the notebook's writer.
+//! Nothing here logs memory text.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::Duration;
+
+use folio_llm::{CancelToken, Embedder, ProviderKind};
+use folio_quill::Source;
+use folio_quill::memory::{MAX_MEMORY_CHARS, MemorySourceKind};
+use folio_store::{MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillMemory, QuillMemoryFilter, QuillNewMemory, Store};
+use folio_ui::motion::{Edge, Presence, anim, blend, fade_in, leave, present, replay_id, slide_in};
+use folio_ui::prelude::*;
+use folio_ui::surfaces::{CalloutTone, EmptyState};
+use gpui::prelude::*;
+use gpui::{AnimationExt, AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Subscription, Task, Window, div, px, relative};
+
+use super::learn::{Learnt, effective_kind, is_local};
+use super::memory_import::ImportState;
+use super::service::{QuillEvent, QuillHub};
+use crate::field::{FieldEvent, TextField};
+use crate::opener::open_reader;
+
+/// `quill_memories.source_kind` of a memory imported from another AI (`source_label` = the AI's name).
+pub const MEMORY_SRC_IMPORT: &str = "import";
+/// Memories drawn at first; «Mostrar más» adds as many again.
+pub const PAGE: usize = 100;
+/// Memories read from the notebook at most (the screen filters and searches in the store).
+const LOAD_LIMIT: usize = 5000;
+/// How long «Deshacer» stays after a delete.
+const UNDO_FOR: Duration = Duration::from_secs(8);
+/// A memory changed in the last week is «Reciente».
+const RECENT_MS: i64 = 7 * 86_400_000;
+
+/// The origin filter of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Filter {
+    All,
+    Chat,
+    Page,
+    Meeting,
+    Import,
+    Manual,
+    Pinned,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 7] = [Filter::All, Filter::Chat, Filter::Page, Filter::Meeting, Filter::Import, Filter::Manual, Filter::Pinned];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Filter::All => "Todo",
+            Filter::Chat => "Chats",
+            Filter::Page => "Notas",
+            Filter::Meeting => "Reuniones",
+            Filter::Import => "Importados",
+            Filter::Manual => "A mano",
+            Filter::Pinned => "Fijados",
+        }
+    }
+
+    pub fn icon(self) -> Option<IconName> {
+        match self {
+            Filter::All => None,
+            Filter::Pinned => Some(IconName::Pin),
+            f => f.kind().map(kind_icon),
+        }
+    }
+
+    /// The `source_kind` it keeps (`None`: every kind).
+    pub fn kind(self) -> Option<&'static str> {
+        match self {
+            Filter::Chat => Some(MEMORY_SRC_CHAT),
+            Filter::Page => Some(MEMORY_SRC_PAGE),
+            Filter::Meeting => Some(MEMORY_SRC_MEETING),
+            Filter::Import => Some(MEMORY_SRC_IMPORT),
+            Filter::Manual => Some(MEMORY_SRC_MANUAL),
+            Filter::All | Filter::Pinned => None,
+        }
+    }
+
+    /// The store query for this filter and the search box.
+    pub fn query(self, search: &str) -> QuillMemoryFilter {
+        QuillMemoryFilter { query: search.trim().to_string(), source_kind: self.kind().map(str::to_string), pinned_only: self == Filter::Pinned, limit: LOAD_LIMIT }
+    }
+
+    /// How many memories it holds, from the counts per kind.
+    pub fn count(self, c: &Counts) -> i64 {
+        match self {
+            Filter::All => c.total,
+            Filter::Pinned => c.pinned,
+            f => f.kind().and_then(|k| c.by_kind.get(k)).copied().unwrap_or(0),
+        }
+    }
+}
+
+pub fn kind_icon(kind: &str) -> IconName {
+    match kind {
+        MEMORY_SRC_CHAT => IconName::MessageSquare,
+        MEMORY_SRC_PAGE => IconName::FileText,
+        MEMORY_SRC_MEETING => IconName::Video,
+        MEMORY_SRC_IMPORT => IconName::Download,
+        _ => IconName::Pencil,
+    }
+}
+
+/// The origin chip of a memory: «De un chat», «De “Plan”», «De una reunión», «Importado de ChatGPT», «Añadido a mano».
+pub fn origin_label(m: &QuillMemory) -> String {
+    let label = m.source_label.trim();
+    match m.source_kind.as_str() {
+        MEMORY_SRC_CHAT => "De un chat".into(),
+        MEMORY_SRC_PAGE if !label.is_empty() => format!("De “{label}”"),
+        MEMORY_SRC_PAGE => "De una nota".into(),
+        MEMORY_SRC_MEETING => "De una reunión".into(),
+        MEMORY_SRC_IMPORT if !label.is_empty() => format!("Importado de {label}"),
+        MEMORY_SRC_IMPORT => "Importado de otra IA".into(),
+        _ => "Añadido a mano".into(),
+    }
+}
+
+/// «Aprendido con Ollama», from the provider stored on the memory (`None` for memories added by hand).
+pub fn learnt_with(m: &QuillMemory) -> Option<String> {
+    let id = m.provider.as_deref()?;
+    let name = match ProviderKind::from_id(id) {
+        Some(ProviderKind::Fake) => "el proveedor de prueba".to_string(),
+        Some(k) => k.label().to_string(),
+        None => id.to_string(),
+    };
+    Some(if m.source_kind == MEMORY_SRC_IMPORT { format!("Extraído con {name}") } else { format!("Aprendido con {name}") })
+}
+
+/// «hoy», «ayer», «28 nov».
+pub fn day_label(ms: i64, clock: &crate::clock::Clock) -> String {
+    let day = (ms + clock.offset_ms).div_euclid(crate::clock::DAY_MS);
+    match clock.today() - day {
+        0 => "hoy".into(),
+        1 => "ayer".into(),
+        _ => crate::clock::compact_date(day, folio_store::queries::civil_from_days(clock.today()).0),
+    }
+}
+
+/// Memories per kind, pinned and total (the filter chips and the side card).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Counts {
+    pub by_kind: HashMap<String, i64>,
+    pub pinned: i64,
+    pub total: i64,
+}
+
+/// Keep the list as the store orders it after a local change: pinned first, then newest change.
+pub fn sort_list(v: &mut [QuillMemory]) {
+    v.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated_at.cmp(&a.updated_at)).then(b.id.cmp(&a.id)));
+}
+
+/// The three groups of the list: «Fijados», «Recientes» (changed in the last week) and «Anteriores».
+pub fn groups(v: &[QuillMemory], now_ms: i64) -> Vec<(&'static str, Vec<&QuillMemory>)> {
+    let pinned: Vec<&QuillMemory> = v.iter().filter(|m| m.pinned).collect();
+    let recent: Vec<&QuillMemory> = v.iter().filter(|m| !m.pinned && now_ms - m.updated_at < RECENT_MS).collect();
+    let older: Vec<&QuillMemory> = v.iter().filter(|m| !m.pinned && now_ms - m.updated_at >= RECENT_MS).collect();
+    [("Fijados", pinned), ("Recientes", recent), ("Anteriores", older)].into_iter().filter(|g| !g.1.is_empty()).collect()
+}
+
+/// The memory screen's state (a field of the hub).
+pub struct MemState {
+    /// Quill › Memoria is the page shown in Quill's full screen (instead of the conversation).
+    pub shown: bool,
+    /// Replays the screen's entrance.
+    pub epoch: usize,
+    pub query: Entity<TextField>,
+    pub add_field: Entity<TextField>,
+    pub edit_field: Entity<TextField>,
+    pub filter: Filter,
+    pub list: Vec<QuillMemory>,
+    pub counts: Counts,
+    pub loaded: bool,
+    pub editing: Option<i64>,
+    pub adding: bool,
+    /// The memory a citation asked for: scrolled to and highlighted.
+    pub focus: Option<i64>,
+    pending_scroll: Option<i64>,
+    /// Learnt or imported in this session: marked «Nuevo».
+    pub fresh: HashSet<i64>,
+    /// «Quill aprendió N cosas nuevas…» on top of the list.
+    pub bar: Option<String>,
+    pub bar_epoch: usize,
+    /// Memories playing their leave animation before the delete is written.
+    pub leaving: HashSet<i64>,
+    /// Per memory, bumped when it moves (pin, undo): replays its entrance.
+    pub moved: HashMap<i64, usize>,
+    pub limit: usize,
+    /// The last delete, for «Deshacer».
+    pub undo: Option<i64>,
+    pub undo_presence: Presence,
+    undo_seq: u64,
+    /// Per-source switch waiting for the «sale del equipo» warning.
+    pub warn: Option<MemorySourceKind>,
+    pub scroll: ScrollHandle,
+    pub import: ImportState,
+    load_seq: u64,
+    load_task: Option<Task<()>>,
+    _subs: Vec<Subscription>,
+}
+
+impl MemState {
+    pub fn new(cx: &mut Context<QuillHub>) -> Self {
+        let query = cx.new(|cx| TextField::plain("quill-mem-search", "Buscar en la memoria…", cx).icon(IconName::Search).max_chars(120));
+        let add_field = cx.new(|cx| TextField::plain("quill-mem-add", "Algo que Quill deba saber de ti…", cx).max_chars(MAX_MEMORY_CHARS));
+        let edit_field = cx.new(|cx| TextField::plain("quill-mem-edit", "El recuerdo corregido", cx).max_chars(MAX_MEMORY_CHARS));
+        let subs = vec![
+            cx.subscribe(&query, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Changed => this.memory_reload(cx),
+                FieldEvent::Escape => this.mem.query.update(cx, |f, cx| f.clear(cx)),
+                FieldEvent::Submit => {}
+            }),
+            cx.subscribe(&add_field, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => this.memory_add_now(cx),
+                FieldEvent::Escape => {
+                    this.mem.adding = false;
+                    cx.notify();
+                }
+                FieldEvent::Changed => {}
+            }),
+            cx.subscribe(&edit_field, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => this.memory_save_edit(cx),
+                FieldEvent::Escape => {
+                    this.mem.editing = None;
+                    cx.notify();
+                }
+                FieldEvent::Changed => {}
+            }),
+        ];
+        Self {
+            shown: false,
+            epoch: 0,
+            query,
+            add_field,
+            edit_field,
+            filter: Filter::All,
+            list: Vec::new(),
+            counts: Counts::default(),
+            loaded: false,
+            editing: None,
+            adding: false,
+            focus: None,
+            pending_scroll: None,
+            fresh: HashSet::new(),
+            bar: None,
+            bar_epoch: 0,
+            leaving: HashSet::new(),
+            moved: HashMap::new(),
+            limit: PAGE,
+            undo: None,
+            undo_presence: Presence::new(false),
+            undo_seq: 0,
+            warn: None,
+            scroll: ScrollHandle::new(),
+            import: ImportState::default(),
+            load_seq: 0,
+            load_task: None,
+            _subs: subs,
+        }
+    }
+}
+
+/// The memories given with a question (hook for backend.rs, on the question's thread): pinned ones and the
+/// closest to the question, within `budget_chars`, as sources of kind «memoria» (numbered with the others).
+/// Empty for the temporary chat, without a notebook, or if the memory cannot be read.
+pub fn memory_sources_for(db: &Path, embedder: Option<&dyn Embedder>, question: &str, temporary: bool, budget_chars: usize, cancel: &CancelToken) -> Vec<Source> {
+    if temporary || budget_chars == 0 {
+        return Vec::new();
+    }
+    let qv = embedder.and_then(|e| folio_quill::retrieve::query_vector(e, question, cancel).ok());
+    match open_reader(db).and_then(|s| folio_quill::memory::select_for_question(&s, qv.as_ref(), question, budget_chars)) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[folio] quill: could not read the memory: {e:#}");
+            Vec::new()
+        }
+    }
+}
+
+/// The character budget for memories given the model's context (tokens): about a tenth of it, 800..4000.
+pub fn memory_budget(context_tokens: usize) -> usize {
+    (context_tokens * 4 / 10 / 4).clamp(800, 4000)
+}
+
+fn read_all(db: &Path, f: QuillMemoryFilter) -> anyhow::Result<(Vec<QuillMemory>, Counts)> {
+    let s = open_reader(db)?;
+    let list = s.quill_memory_list(&f)?;
+    let (by_kind, total) = s.quill_memory_counts()?;
+    let pinned = s.quill_memories_pinned()?.len() as i64;
+    Ok((list, Counts { by_kind: by_kind.into_iter().collect(), pinned, total }))
+}
+
+impl QuillHub {
+    pub(crate) fn mem_job<T: Send + 'static>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Store) -> anyhow::Result<T> + Send + 'static) -> Task<anyhow::Result<T>> {
+        let writer = self.nb.as_ref().map(|n| n.writer.clone());
+        cx.background_spawn(async move {
+            let w = writer.ok_or_else(|| anyhow::anyhow!("no hay ninguna libreta abierta"))?;
+            w.run_job_now("quill-memory", f).recv_timeout(Duration::from_secs(20)).map_err(|_| anyhow::anyhow!("la libreta no respondió a tiempo"))?.map_err(|e| anyhow::anyhow!(e))
+        })
+    }
+
+    fn mem_fail(&mut self, what: &str, e: anyhow::Error, cx: &mut Context<Self>) {
+        eprintln!("[folio] quill: memory: {what}: {e:#}");
+        cx.emit(QuillEvent::Toast { message: format!("No se pudo {what}."), error: true });
+        self.memory_reload(cx);
+    }
+
+    /// Read the list again (search box and filter as they are).
+    pub(crate) fn memory_reload(&mut self, cx: &mut Context<Self>) {
+        let Some(nb) = self.nb.clone() else { return };
+        let f = self.mem.filter.query(self.mem.query.read(cx).value());
+        self.mem.load_seq += 1;
+        let seq = self.mem.load_seq;
+        let task = cx.background_spawn(async move { read_all(&nb.db, f) });
+        self.mem.load_task = Some(cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| {
+                if this.mem.load_seq != seq {
+                    return;
+                }
+                match res {
+                    Ok((list, counts)) => {
+                        if let Some(id) = this.mem.focus
+                            && let Some(ix) = list.iter().position(|m| m.id == id)
+                        {
+                            this.mem.limit = this.mem.limit.max((ix / PAGE + 1) * PAGE);
+                            this.mem.pending_scroll = Some(id);
+                        }
+                        this.mem.list = list;
+                        this.mem.counts = counts;
+                    }
+                    Err(e) => eprintln!("[folio] quill: could not read the memory: {e:#}"),
+                }
+                this.mem.loaded = true;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Hook (service.rs `set_notebook`): another notebook has its own memory.
+    pub(crate) fn memory_notebook_changed(&mut self, cx: &mut Context<Self>) {
+        self.mem.list.clear();
+        self.mem.counts = Counts::default();
+        self.mem.loaded = false;
+        self.mem.editing = None;
+        self.mem.adding = false;
+        self.mem.focus = None;
+        self.mem.fresh.clear();
+        self.mem.bar = None;
+        self.mem.leaving.clear();
+        self.mem.undo = None;
+        self.mem.warn = None;
+        self.mem.limit = PAGE;
+        self.import_close(cx);
+        if self.nb.is_none() {
+            self.mem.shown = false;
+        } else {
+            self.memory_reload(cx);
+        }
+    }
+
+    /// Open Quill › Memoria (`focus`: on that memory, e.g. from a citation). Hook for chat.rs/service.rs.
+    pub fn open_memory(&mut self, focus: Option<i64>, cx: &mut Context<Self>) {
+        if self.nb.is_none() {
+            return;
+        }
+        self.mem.shown = true;
+        self.mem.epoch += 1;
+        self.mem.focus = focus;
+        self.mem.editing = None;
+        self.panel_history = false;
+        if focus.is_some() {
+            self.mem.filter = Filter::All;
+            self.mem.query.update(cx, |f, cx| f.clear(cx)); // reloads
+        }
+        self.memory_reload(cx);
+        cx.emit(QuillEvent::GoFull);
+        cx.notify();
+    }
+
+    /// «Ver» after Quill learnt: the memory screen with those memories marked.
+    pub fn open_memory_fresh(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        self.mem.fresh.extend(ids.iter().copied());
+        self.open_memory(ids.first().copied(), cx);
+    }
+
+    /// Back to the conversation (the nav entries and the conversation list call it).
+    pub(crate) fn memory_close(&mut self, cx: &mut Context<Self>) {
+        if self.mem.shown {
+            self.mem.shown = false;
+            self.mem.editing = None;
+            self.mem.adding = false;
+            cx.notify();
+        }
+    }
+
+    /// Quill learnt (learn.rs): mark the new memories and refresh.
+    pub(crate) fn memory_learnt(&mut self, l: &Learnt, cx: &mut Context<Self>) {
+        let ids: Vec<i64> = l.report.added.iter().chain(l.report.updated.iter()).copied().collect();
+        self.mem.fresh.extend(ids.iter().copied());
+        let n = ids.len();
+        let what = if n == 1 { "1 cosa nueva".to_string() } else { format!("{n} cosas nuevas") };
+        let from = match l.kind {
+            MemorySourceKind::Chat => "de un chat".to_string(),
+            MemorySourceKind::Page if !l.label.trim().is_empty() => format!("de “{}”", l.label.trim()),
+            MemorySourceKind::Page => "de una nota".to_string(),
+            MemorySourceKind::Meeting => "de una reunión".to_string(),
+        };
+        self.mem.bar = Some(format!("Quill aprendió {what} {from}. Están marcadas como nuevas."));
+        self.mem.bar_epoch += 1;
+        self.memory_reload(cx);
+    }
+
+    fn set_filter(&mut self, f: Filter, cx: &mut Context<Self>) {
+        if self.mem.filter != f {
+            self.mem.filter = f;
+            self.mem.limit = PAGE;
+            self.mem.epoch += 1;
+            self.memory_reload(cx);
+        }
+    }
+
+    // -- edits ---------------------------------------------------------------------------------
+
+    fn memory_start_edit(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.mem.list.iter().find(|m| m.id == id) else { return };
+        let text = m.text.clone();
+        self.mem.adding = false;
+        self.mem.editing = Some(id);
+        self.mem.edit_field.update(cx, |f, cx| {
+            f.set_value(&text, cx);
+            f.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn memory_save_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.mem.editing else { return };
+        let text = self.mem.edit_field.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            self.mem.edit_field.update(cx, |f, cx| f.fail(cx));
+            return;
+        }
+        self.mem.editing = None;
+        let Some(m) = self.mem.list.iter_mut().find(|m| m.id == id) else { return };
+        if m.text == text {
+            cx.notify();
+            return;
+        }
+        m.text = text.clone();
+        m.edited = true;
+        let task = self.mem_job(cx, move |s| s.quill_memory_set_text(id, &text, true));
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok(_) => cx.emit(QuillEvent::Toast { message: "Recuerdo corregido. Quill usa ya la versión nueva.".into(), error: false }),
+                Err(e) => this.mem_fail("corregir el recuerdo", e, cx),
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn memory_toggle_pin(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(m) = self.mem.list.iter_mut().find(|m| m.id == id) else { return };
+        let pinned = !m.pinned;
+        m.pinned = pinned;
+        self.mem.counts.pinned += if pinned { 1 } else { -1 };
+        *self.mem.moved.entry(id).or_insert(0) += 1;
+        if self.mem.filter == Filter::Pinned && !pinned {
+            self.mem.list.retain(|m| m.id != id);
+        }
+        sort_list(&mut self.mem.list);
+        let task = self.mem_job(cx, move |s| s.quill_memory_set_pinned(id, pinned));
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok(_) => cx.emit(QuillEvent::Toast {
+                    message: if pinned { "Fijado: Quill lo tendrá siempre presente.".into() } else { "Ya no está fijado.".into() },
+                    error: false,
+                }),
+                Err(e) => this.mem_fail("fijar el recuerdo", e, cx),
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn memory_delete(&mut self, id: i64, cx: &mut Context<Self>) {
+        if !self.mem.leaving.insert(id) {
+            return;
+        }
+        if self.mem.editing == Some(id) {
+            self.mem.editing = None;
+        }
+        let t = tokens(cx).clone();
+        let hold = if t.reduce_motion { t.motion_fast } else { t.motion_base };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(hold).await;
+            this.update(cx, |this, cx| this.memory_delete_now(id, cx)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn memory_delete_now(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.mem.leaving.remove(&id);
+        let Some(m) = self.mem.list.iter().find(|m| m.id == id).cloned() else { return };
+        self.mem.list.retain(|x| x.id != id);
+        self.mem.counts.total -= 1;
+        if let Some(c) = self.mem.counts.by_kind.get_mut(&m.source_kind) {
+            *c -= 1;
+        }
+        if m.pinned {
+            self.mem.counts.pinned -= 1;
+        }
+        let task = self.mem_job(cx, move |s| s.quill_memory_delete(id));
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = res {
+                    this.mem_fail("borrar el recuerdo", e, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+        self.mem.undo = Some(id);
+        self.mem.undo_seq += 1;
+        let seq = self.mem.undo_seq;
+        let hold = tokens(cx).motion_base;
+        self.mem.undo_presence.set(true, hold, cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO_FOR).await;
+            this.update(cx, |this, cx| {
+                if this.mem.undo_seq == seq {
+                    this.mem.undo = None;
+                    let hold = tokens(cx).motion_base;
+                    this.mem.undo_presence.set(false, hold, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn memory_undo(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.mem.undo.take() else { return };
+        self.mem.undo_seq += 1;
+        let hold = tokens(cx).motion_base;
+        self.mem.undo_presence.set(false, hold, cx);
+        *self.mem.moved.entry(id).or_insert(0) += 1;
+        let task = self.mem_job(cx, move |s| s.quill_memory_undelete(id));
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok(_) => this.memory_reload(cx),
+                Err(e) => this.mem_fail("recuperar el recuerdo", e, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn memory_start_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mem.adding = true;
+        self.mem.editing = None;
+        self.mem.add_field.update(cx, |f, cx| {
+            f.clear(cx);
+            f.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn memory_add_now(&mut self, cx: &mut Context<Self>) {
+        let text = self.mem.add_field.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.chars().count() < 3 {
+            self.mem.add_field.update(cx, |f, cx| f.fail(cx));
+            return;
+        }
+        self.mem.adding = false;
+        let new = QuillNewMemory {
+            text,
+            source_kind: MEMORY_SRC_MANUAL.into(),
+            source_id: None,
+            source_label: String::new(),
+            provider: None,
+            model: None,
+            pinned: false,
+        };
+        let task = self.mem_job(cx, move |s| s.quill_memory_add(&new).map(|m| m.id));
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok(id) => {
+                    this.mem.fresh.insert(id);
+                    this.mem.add_field.update(cx, |f, cx| f.clear(cx));
+                    cx.emit(QuillEvent::Toast { message: "Recuerdo añadido. Quill ya lo tiene en cuenta.".into(), error: false });
+                    this.memory_reload(cx);
+                }
+                Err(e) => this.mem_fail("añadir el recuerdo", e, cx),
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The origin chip: open the chat, the page or the meeting the memory came from.
+    fn memory_open_origin(&mut self, m: &QuillMemory, cx: &mut Context<Self>) {
+        let Some(id) = m.source_id.clone() else { return };
+        match m.source_kind.as_str() {
+            MEMORY_SRC_CHAT => {
+                if !self.convs.iter().any(|c| c.id == id) && self.convs_loaded {
+                    cx.emit(QuillEvent::Toast { message: "Esa conversación ya no existe.".into(), error: true });
+                    return;
+                }
+                self.memory_close(cx);
+                self.open_conv(id, cx);
+            }
+            MEMORY_SRC_PAGE => cx.emit(QuillEvent::OpenBlock { page_id: id, block_id: None }),
+            MEMORY_SRC_MEETING => {
+                let Some(nb) = self.nb.clone() else { return };
+                let task = cx.background_spawn(async move {
+                    let s = open_reader(&nb.db)?;
+                    Ok::<_, anyhow::Error>(s.meeting_blocks()?.into_iter().find(|r| r.block.id == id).map(|r| (r.page_id, r.block.id)))
+                });
+                cx.spawn(async move |this, cx| {
+                    let res = task.await;
+                    this.update(cx, |_, cx| match res {
+                        Ok(Some((page_id, block))) => cx.emit(QuillEvent::OpenBlock { page_id, block_id: Some(block) }),
+                        _ => cx.emit(QuillEvent::Toast { message: "Esa reunión ya no está en la libreta.".into(), error: true }),
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            _ => {}
+        }
+    }
+
+    /// A per-source switch (memory screen and Ajustes › Quill). Turning notes or meetings on with a cloud
+    /// provider first shows the warning ([`MemState::warn`]); `confirm` is its «Enviar a …» button.
+    pub(crate) fn memory_switch(&mut self, kind: MemorySourceKind, on: bool, confirm: bool, cx: &mut Context<Self>) {
+        let provider = effective_kind(&self.prefs);
+        if on && !confirm && self.prefs.memory.needs_warning(kind, provider) {
+            self.mem.warn = Some(kind);
+            cx.notify();
+            return;
+        }
+        self.mem.warn = None;
+        self.change_prefs(|p| p.memory.set(kind, on, provider), cx);
+        let what = source_word(kind);
+        cx.emit(QuillEvent::Toast {
+            message: if on { format!("Quill aprende de {what}.") } else { format!("Quill deja de aprender de {what}. Lo que ya sabe se queda.") },
+            error: false,
+        });
+    }
+
+    // -- drawing -------------------------------------------------------------------------------
+
+    /// The memory screen (the right side of Quill's full screen).
+    pub(crate) fn render_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = tokens(cx).clone();
+        if !self.mem.loaded && self.nb.is_some() && self.mem.load_task.is_none() {
+            self.memory_reload(cx);
+        }
+        let clock = crate::clock::Clock::now();
+        let empty = self.mem.loaded && self.mem.counts.total == 0;
+        // Every row is a direct child of the scroll column, so `scroll_to_item` can bring one into view.
+        let mut kids: Vec<AnyElement> = Vec::new();
+        // header
+        let crumb = div()
+            .flex()
+            .items_center()
+            .gap(t.space_1)
+            .text_size(t.text_sm)
+            .text_color(t.text_muted)
+            .child(
+                div()
+                    .id("quill-mem-crumb")
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1)
+                    .px(t.space_1)
+                    .rounded(t.radius_sm)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.surface_hover).text_color(t.text))
+                    .child(Icon::new(IconName::Sparkles).size(t.icon_xs).color(t.accent_text))
+                    .child("Quill")
+                    .on_click(cx.listener(|this, _, _, cx| this.memory_close(cx))),
+            )
+            .child(Icon::new(IconName::ChevronRight).size(t.icon_xs).color(t.text_faint))
+            .child(div().text_color(t.text).child("Memoria"));
+        let name = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
+        let head = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_1_5)
+            .child(crumb)
+            .child(div().font_family(t.title_family()).text_size(t.text_title).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Memoria de Quill"))
+            .child(div().max_w(px(620.)).text_size(t.text_md).line_height(relative(t.line_relaxed)).text_color(t.text_muted).child(format!(
+                "Lo que Quill sabe de ti y de «{name}». Lo aprende solo de tus chats, tus notas y tus reuniones. Aquí lo ves, lo corriges o lo borras; si un recuerdo está mal, Quill deja de usarlo en cuanto lo cambias."
+            )));
+        kids.push(fade_in(head, replay_id("quill-mem-head", self.mem.epoch), &t).into_any_element());
+
+        if empty {
+            kids.push(self.render_mem_empty(&t, cx));
+        } else {
+            kids.push(self.render_mem_tools(&t, cx));
+            if let Some(bar) = self.mem.bar.clone() {
+                let el = div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2_5)
+                    .mt(t.space_3)
+                    .px(t.space_3)
+                    .py(t.space_2_5)
+                    .rounded(t.radius_lg)
+                    .bg(t.accent_faint)
+                    .border_1()
+                    .border_color(t.accent_border)
+                    .text_size(t.text_md)
+                    .child(Icon::new(IconName::Sparkles).size(t.icon_md).color(t.accent_text))
+                    .child(div().flex_1().min_w_0().child(bar))
+                    .child(IconButton::new("quill-mem-bar-x", IconName::X).sm().tooltip("Cerrar el aviso").on_click(cx.listener(|this, _, _, cx| {
+                        this.mem.bar = None;
+                        cx.notify();
+                    })));
+                kids.push(slide_in(el, replay_id("quill-mem-bar", self.mem.bar_epoch), &t, Edge::Top, px(6.), t.motion_slow).into_any_element());
+            }
+            if self.mem.adding {
+                kids.push(self.render_mem_adding(&t, cx));
+            }
+            let q = self.mem.query.read(cx).value().trim().to_string();
+            if self.mem.loaded && self.mem.list.is_empty() {
+                let msg = if q.is_empty() {
+                    format!("No hay recuerdos en «{}».", self.mem.filter.label())
+                } else {
+                    format!("Nada en la memoria coincide con «{q}»{}.", if self.mem.filter != Filter::All { " con este filtro" } else { "" })
+                };
+                kids.push(div().py(t.space_8).text_center().text_size(t.text_md).text_color(t.text_faint).child(msg).into_any_element());
+            }
+            let shown: Vec<QuillMemory> = self.mem.list.iter().take(self.mem.limit).cloned().collect();
+            let mut scroll_to: Option<usize> = None;
+            for (label, items) in groups(&shown, clock.now_ms) {
+                let h = div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    .mt(t.space_5)
+                    .mb(t.space_1)
+                    .px(t.space_3)
+                    .text_size(t.text_xs)
+                    .text_color(t.text_faint)
+                    .child(label.to_uppercase())
+                    .child(div().px(t.space_1_5).rounded(t.radius_full).bg(t.chip).text_size(t.text_2xs).child(items.len().to_string()));
+                kids.push(h.into_any_element());
+                for m in items {
+                    if self.mem.pending_scroll == Some(m.id) {
+                        scroll_to = Some(kids.len());
+                    }
+                    let row = self.render_mem_row(m, &clock, &t, window, cx);
+                    kids.push(row);
+                }
+            }
+            let rest = self.mem.list.len().saturating_sub(self.mem.limit);
+            if rest > 0 {
+                let more = div().flex().justify_center().pt(t.space_4).child(
+                    Button::new("quill-mem-more", format!("Mostrar más ({rest})")).sm().outline().on_click(cx.listener(|this, _, _, cx| {
+                        this.mem.limit += PAGE;
+                        cx.notify();
+                    })),
+                );
+                kids.push(more.into_any_element());
+            }
+            if let Some(i) = scroll_to {
+                self.mem.scroll.scroll_to_item(i);
+                self.mem.pending_scroll = None;
+            }
+        }
+
+        let col = div()
+            .id("quill-mem-scroll")
+            .track_scroll(&self.mem.scroll)
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .px(t.space_8)
+            .pt(t.space_6)
+            .pb(t.space_10)
+            .children(kids.into_iter().map(|k| div().flex_none().w_full().child(k)));
+        let aside = self.render_mem_aside(&t, cx);
+        let status = {
+            let total = self.mem.counts.total;
+            let mut s = div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(t.space_2)
+                .h(t.status_bar_height)
+                .px(t.space_4)
+                .border_t_1()
+                .border_color(t.border_subtle)
+                .text_size(t.text_xs)
+                .text_color(t.text_faint)
+                .child(Icon::new(IconName::Brain).size(t.icon_xs).color(t.text_faint))
+                .child(if total == 0 { "Memoria vacía".to_string() } else if total == 1 { "1 recuerdo".into() } else { format!("{total} recuerdos") });
+            if self.learner.busy {
+                s = s.child(div().flex_1()).child(super::setup::busy_line(&t, "Quill está aprendiendo…").text_size(t.text_xs));
+            }
+            s
+        };
+        // The undo bar sits over the list column, so it never covers the aside.
+        let undo = self.render_mem_undo(&t, cx);
+        let col = div().relative().flex_1().min_w_0().h_full().child(col).children(undo);
+        let body = div().flex_1().min_h_0().flex().justify_center().child(div().w_full().max_w(px(1124.)).h_full().flex().gap(t.space_6).child(col).child(aside));
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(t.bg_content)
+            .child(body)
+            .child(status)
+            .into_any_element()
+    }
+
+    fn render_mem_tools(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let q = self.mem.query.read(cx).value().trim().to_string();
+        let results = (!q.is_empty()).then(|| {
+            let n = self.mem.list.len();
+            div().flex_none().text_size(t.text_sm).text_color(t.text_faint).child(if n == 1 { "1 resultado".to_string() } else { format!("{n} resultados") })
+        });
+        let search = div()
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .child(div().flex_1().min_w_0().child(self.mem.query.clone()))
+            .children(results)
+            .when(!q.is_empty(), |d| {
+                d.child(IconButton::new("quill-mem-clear", IconName::X).sm().tooltip("Borrar la búsqueda").on_click(cx.listener(|this, _, window, cx| {
+                    this.mem.query.update(cx, |f, cx| {
+                        f.clear(cx);
+                        f.focus(window, cx);
+                    })
+                })))
+            })
+            .child(Button::new("quill-mem-add-btn", "Añadir").sm().outline().icon(IconName::Plus).tooltip("Añadir un recuerdo a mano").on_click(cx.listener(|this, _, window, cx| this.memory_start_add(window, cx))));
+        let mut pills = div().flex().flex_wrap().gap(t.space_1_5).mt(t.space_3);
+        for f in Filter::ALL {
+            let n = f.count(&self.mem.counts);
+            if n == 0 && !matches!(f, Filter::All | Filter::Chat | Filter::Page | Filter::Meeting) && self.mem.filter != f {
+                continue; // «Importados», «A mano» and «Fijados» only once there is one
+            }
+            let on = self.mem.filter == f;
+            let mut p = div()
+                .id(SharedString::from(format!("quill-mem-f-{}", f.label())))
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .h(px(28.))
+                .px(t.space_2_5)
+                .rounded(t.radius_full)
+                .border_1()
+                .text_size(t.text_sm)
+                .cursor_pointer()
+                .when(on, |d| d.bg(t.accent_soft).border_color(t.accent_border).text_color(t.text_strong))
+                .when(!on, |d| d.border_color(t.border_subtle).text_color(t.text_secondary).hover(|s| s.bg(t.surface_hover)))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_filter(f, cx)));
+            if let Some(i) = f.icon() {
+                p = p.child(Icon::new(i).size(t.icon_xs).color(if on { t.accent_text } else { t.text_faint }));
+            }
+            p = p.child(f.label()).child(div().text_size(t.text_xs).text_color(t.text_faint).child(n.to_string()));
+            pills = pills.child(p);
+        }
+        div().flex().flex_col().mt(t.space_5).child(search).child(pills).into_any_element()
+    }
+
+    fn render_mem_adding(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let el = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_2)
+            .mt(t.space_4)
+            .p(t.space_3)
+            .rounded(t.radius_lg)
+            .bg(t.surface)
+            .border_1()
+            .border_color(t.accent_border)
+            .child(div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child("Añadir un recuerdo"))
+            .child(self.mem.add_field.clone())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .text_size(t.text_xs)
+                    .text_color(t.text_faint)
+                    .child(div().flex_1().min_w_0().child("Intro guarda · Esc cancela. Un hecho por recuerdo, que se entienda solo."))
+                    .child(Button::new("quill-mem-add-cancel", "Cancelar").sm().ghost().on_click(cx.listener(|this, _, _, cx| {
+                        this.mem.adding = false;
+                        cx.notify();
+                    })))
+                    .child(Button::new("quill-mem-add-save", "Guardar").sm().primary().on_click(cx.listener(|this, _, _, cx| this.memory_add_now(cx)))),
+            );
+        slide_in(el, "quill-mem-adding", t, Edge::Top, px(6.), t.motion_slow).into_any_element()
+    }
+
+    fn render_mem_row(&mut self, m: &QuillMemory, clock: &crate::clock::Clock, t: &Tokens, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let id = m.id;
+        let group: SharedString = format!("quill-mem-row-{id}").into();
+        let fresh = self.mem.fresh.contains(&id);
+        let focused = self.mem.focus == Some(id);
+        let editing = self.mem.editing == Some(id);
+        let moved = self.mem.moved.get(&id).copied().unwrap_or(0);
+        let mc = m.clone();
+        let origin = div()
+            .id(("quill-mem-org", id as u64))
+            .flex()
+            .items_center()
+            .gap(t.space_1)
+            .h(px(22.))
+            .pl(t.space_1_5)
+            .pr(t.space_2)
+            .rounded(t.radius_sm)
+            .bg(t.chip)
+            .text_size(t.text_xs)
+            .text_color(t.text_secondary)
+            .max_w(px(320.))
+            .child(Icon::new(kind_icon(&m.source_kind)).size(t.icon_xs).color(t.text_faint))
+            .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(origin_label(m)))
+            .when(m.source_id.is_some() && matches!(m.source_kind.as_str(), MEMORY_SRC_CHAT | MEMORY_SRC_PAGE | MEMORY_SRC_MEETING), |d| {
+                let tip = match m.source_kind.as_str() {
+                    MEMORY_SRC_CHAT if !m.source_label.trim().is_empty() => format!("Abrir el chat «{}»", m.source_label.trim()),
+                    MEMORY_SRC_MEETING if !m.source_label.trim().is_empty() => format!("Abrir la reunión «{}»", m.source_label.trim()),
+                    _ => "Abrir el origen".to_string(),
+                };
+                d.cursor_pointer().hover(|s| s.bg(t.accent_soft).text_color(t.accent_text)).tooltip(Tooltip::text(tip)).on_click(cx.listener(move |this, _, _, cx| this.memory_open_origin(&mc, cx)))
+            });
+        let mut meta = div().flex().flex_wrap().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).child(origin).child(day_label(m.created_at, clock));
+        if let Some(w) = learnt_with(m) {
+            meta = meta.child(format!("· {w}"));
+        }
+        if m.edited {
+            meta = meta.child(div().italic().child("· corregido por ti"));
+        }
+        if fresh {
+            meta = meta.child(div().px(t.space_1_5).rounded(t.radius_full).bg(t.accent).text_color(t.on_accent).text_size(t.text_2xs).font_weight(FontWeight::SEMIBOLD).child("Nuevo"));
+        }
+        let body: AnyElement = if editing {
+            fade_in(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_2)
+                    .child(self.mem.edit_field.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space_1_5)
+                            .text_size(t.text_xs)
+                            .text_color(t.text_faint)
+                            .child("Intro guarda · Esc cancela")
+                            .child(div().flex_1())
+                            .child(Button::new(("quill-mem-cancel", id as u64), "Cancelar").sm().ghost().on_click(cx.listener(|this, _, _, cx| {
+                                this.mem.editing = None;
+                                cx.notify();
+                            })))
+                            .child(Button::new(("quill-mem-save", id as u64), "Guardar").sm().primary().on_click(cx.listener(|this, _, _, cx| this.memory_save_edit(cx)))),
+                    ),
+                ("quill-mem-edit", id as u64),
+                t,
+            )
+            .into_any_element()
+        } else {
+            div().font_family(t.title_family()).text_size(t.text_body).line_height(relative(1.45)).text_color(t.text_strong).child(m.text.clone()).into_any_element()
+        };
+        let actions = div()
+            .flex()
+            .flex_none()
+            .items_start()
+            .gap(t.space_0_5)
+            .when(!editing, |d| {
+                d.child(
+                    div().when(!m.pinned, |d| d.invisible().group_hover(group.clone(), |s| s.visible())).child(
+                        IconButton::new(("quill-mem-pin", id as u64), IconName::Pin)
+                            .sm()
+                            .selected(m.pinned)
+                            .tooltip(if m.pinned { "Dejar de fijar" } else { "Fijar: Quill lo tiene siempre presente" })
+                            .on_click(cx.listener(move |this, _, _, cx| this.memory_toggle_pin(id, cx))),
+                    ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(t.space_0_5)
+                        .invisible()
+                        .group_hover(group.clone(), |s| s.visible())
+                        .child(IconButton::new(("quill-mem-ed", id as u64), IconName::Pencil).sm().tooltip("Corregir").on_click(cx.listener(move |this, _, window, cx| this.memory_start_edit(id, window, cx))))
+                        .child(IconButton::new(("quill-mem-del", id as u64), IconName::Trash2).sm().tooltip("Borrar").on_click(cx.listener(move |this, _, _, cx| this.memory_delete(id, cx)))),
+                )
+            });
+        let row = div()
+            .id(("quill-mem-row", id as u64))
+            .group(group)
+            .flex()
+            .gap(t.space_3)
+            .px(t.space_3)
+            .py(t.space_2_5)
+            .rounded(t.radius_lg)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(editing, |d| d.bg(t.surface).border_color(t.accent_border))
+            .when(!editing, |d| d.hover(|s| s.bg(t.surface).border_color(t.border_subtle)))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1_5).child(body).child(meta))
+            .child(actions);
+        if self.mem.leaving.contains(&id) {
+            return leave(row, ("quill-mem-leave", id as u64), t, Edge::Left, px(10.)).into_any_element();
+        }
+        let row: AnyElement = if fresh || focused {
+            // New or asked-for memories glow for a moment, then settle.
+            let (from, to) = (t.accent_soft, t.accent_soft.opacity(0.));
+            row.with_animation(replay_id(format!("quill-mem-glow-{id}"), moved), anim(t, Duration::from_millis(2400), folio_ui::motion::Ease::Out), move |e, v| {
+                e.bg(blend(from, to, v))
+            })
+            .into_any_element()
+        } else {
+            row.into_any_element()
+        };
+        slide_in(div().child(row), replay_id(format!("quill-mem-in-{id}"), moved), t, Edge::Bottom, px(4.), t.motion_base).into_any_element()
+    }
+
+    fn render_mem_empty(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let actions = div()
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .gap(t.space_2)
+            .child(Button::new("quill-mem-e-chat", "Hablar con Quill").primary().icon(IconName::Sparkles).on_click(cx.listener(|this, _, _, cx| this.memory_close(cx))))
+            .child(Button::new("quill-mem-e-add", "Añadir uno a mano").outline().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| this.memory_start_add(window, cx))))
+            .child(Button::new("quill-mem-e-imp", "Importar de otra IA").outline().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.import_open(cx))));
+        let mut el = div().flex().flex_col().mt(t.space_6).child(
+            EmptyState::new(IconName::Brain, "Quill aún no recuerda nada de esta libreta")
+                .description("Irá aprendiendo solo de tus chats, tus notas y tus reuniones: quién lleva qué, qué se decidió, cómo te gusta trabajar. Todo aparecerá aquí con su origen, para que lo corrijas o lo borres.")
+                .action(actions),
+        );
+        if self.mem.adding {
+            el = el.child(self.render_mem_adding(t, cx));
+        }
+        fade_in(el, replay_id("quill-mem-empty", self.mem.epoch), t).into_any_element()
+    }
+
+    fn render_mem_aside(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let card = |title: &str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(t.space_2)
+                .p(t.space_4)
+                .rounded(t.radius_lg)
+                .bg(t.surface)
+                .border_1()
+                .border_color(t.border_subtle)
+                .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(title.to_string()))
+        };
+        let p = |s: String| div().text_size(t.text_sm).line_height(relative(t.line_normal)).text_color(t.text_muted).child(s);
+        let mut sources = card("Aprende de").child(p("Apaga una fuente y Quill deja de aprender de ella. Lo que ya sabe se queda hasta que lo borres.".into()));
+        sources = sources.child(self.render_source_switches(t, "quill-mem", cx));
+        if !self.prefs.configured() {
+            sources = sources.child(p("Quill está apagado o sin modelo: no aprende nada hasta que lo configures.".into()));
+        }
+        let name = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
+        let import = card("Importar de otra IA")
+            .child(p("Trae lo que ChatGPT, Claude o Gemini recuerdan de ti. Ves la lista antes de guardar nada.".into()))
+            .child(div().child(Button::new("quill-mem-import", "Importar de otra IA").sm().outline().icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| this.import_open(cx)))));
+        let stored = card("Dónde se guarda").child(p(format!(
+            "Dentro de «{name}», cifrada con ella. Otra libreta tiene su propia memoria y Quill no mezcla las dos. Viaja con las copias de seguridad."
+        )));
+        let uses = card("Cómo la usa")
+            .child(p("Quill busca en la memoria igual que en tus páginas y la cita cuando la usa. Los recuerdos fijados los tiene siempre presentes. En un chat temporal no la usa ni la amplía.".into()))
+            .child(div().child(Button::new("quill-mem-settings", "Ajustes de la memoria").sm().ghost().icon(IconName::SlidersHorizontal).on_click(cx.listener(|_, _, _, cx| cx.emit(QuillEvent::OpenSettings)))));
+        div()
+            .id("quill-mem-aside")
+            .w(px(284.))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .pt(t.space_6)
+            .pb(t.space_6)
+            .pr(t.space_4)
+            .child(div().flex_none().flex().flex_col().gap(t.space_3_5).child(sources).child(import).child(stored).child(uses))
+            .into_any_element()
+    }
+
+    /// The three switches «Chats», «Notas», «Reuniones» with the warning for a cloud provider. Shared with
+    /// Ajustes › Quill (`settings_memory.rs`); `prefix` keeps the element ids apart.
+    pub(crate) fn render_source_switches(&mut self, t: &Tokens, prefix: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let provider = effective_kind(&self.prefs);
+        let hub = cx.entity();
+        let mut col = div().flex().flex_col().gap(t.space_1);
+        for (kind, icon, label, store_kind) in [
+            (MemorySourceKind::Chat, IconName::MessageSquare, "Chats", MEMORY_SRC_CHAT),
+            (MemorySourceKind::Page, IconName::FileText, "Notas", MEMORY_SRC_PAGE),
+            (MemorySourceKind::Meeting, IconName::Video, "Reuniones", MEMORY_SRC_MEETING),
+        ] {
+            let on = self.prefs.memory.source_on(kind, provider.or(Some(ProviderKind::Embedded)));
+            let n = self.mem.counts.by_kind.get(store_kind).copied().unwrap_or(0);
+            let h = hub.clone();
+            let sub = match kind {
+                MemorySourceKind::Chat => "con el mismo modelo que vio el chat".to_string(),
+                _ if provider.is_some_and(|p| !is_local(p)) && !on => format!("apagado: saldría a {}", provider.map(|p| p.label()).unwrap_or_default()),
+                _ => if n == 1 { "1 recuerdo".to_string() } else { format!("{n} recuerdos") },
+            };
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2_5)
+                    .py(t.space_1)
+                    .child(Icon::new(icon).size(t.icon_sm).color(t.text_muted))
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(div().text_size(t.text_md).text_color(t.text).child(label)).child(div().text_size(t.text_xs).text_color(t.text_faint).child(sub)))
+                    .child(Switch::new(SharedString::from(format!("{prefix}-src-{}", kind.id())), on).on_change(move |v, _, cx| h.update(cx, |this, cx| this.memory_switch(kind, v, false, cx)))),
+            );
+            if self.mem.warn == Some(kind)
+                && let Some(p) = provider
+            {
+                let what = source_word(kind);
+                let warn = Callout::new()
+                    .tone(CalloutTone::Warning)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space_2)
+                            .child(div().text_size(t.text_sm).child(format!(
+                                "Para aprender de {what}, Quill enviará su texto a {}. Sale del equipo y lo trata ese proveedor. Con un modelo en este equipo no sale nada.",
+                                p.label()
+                            )))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(t.space_1_5)
+                                    .child(Button::new(SharedString::from(format!("{prefix}-warn-ok")), format!("Enviar a {}", p.label())).sm().primary().on_click(cx.listener(move |this, _, _, cx| this.memory_switch(kind, true, true, cx))))
+                                    .child(Button::new(SharedString::from(format!("{prefix}-warn-no")), "Cancelar").sm().ghost().on_click(cx.listener(|this, _, _, cx| {
+                                        this.mem.warn = None;
+                                        cx.notify();
+                                    }))),
+                            ),
+                    );
+                col = col.child(slide_in(div().child(warn), SharedString::from(format!("{prefix}-warn-{}", kind.id())), t, Edge::Top, px(4.), t.motion_slow));
+            }
+        }
+        col.into_any_element()
+    }
+
+    fn render_mem_undo(&mut self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(t.space_3)
+            .px(t.space_4)
+            .py(t.space_2_5)
+            .rounded(t.radius_lg)
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border)
+            .shadow_lg()
+            .text_size(t.text_md)
+            .text_color(t.text)
+            .child(Icon::new(IconName::Trash2).size(t.icon_sm).color(t.text_muted))
+            .child("Recuerdo borrado. Quill ya no lo usa.")
+            .child(Button::new("quill-mem-undo", "Deshacer").sm().outline().icon(IconName::Undo2).on_click(cx.listener(|this, _, _, cx| this.memory_undo(cx))));
+        let el = present(&self.mem.undo_presence, div().id("quill-mem-undo-bar").child(bar), "quill-mem-undo-p", t, Edge::Bottom, px(10.), cx)?;
+        Some(div().absolute().bottom(t.space_4).left_0().right_0().flex().justify_center().child(el).into_any_element())
+    }
+}
+
+fn source_word(kind: MemorySourceKind) -> &'static str {
+    match kind {
+        MemorySourceKind::Chat => "los chats",
+        MemorySourceKind::Page => "las notas",
+        MemorySourceKind::Meeting => "las reuniones",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem(id: i64, kind: &str, label: &str, pinned: bool, updated: i64) -> QuillMemory {
+        QuillMemory {
+            id,
+            text: format!("Recuerdo {id}"),
+            source_kind: kind.into(),
+            source_id: None,
+            source_label: label.into(),
+            created_at: updated,
+            updated_at: updated,
+            pinned,
+            edited: false,
+            deleted_at: None,
+            provider: None,
+            model: None,
+            vec_model: None,
+            extra: Default::default(),
+        }
+    }
+
+    #[test]
+    fn filters_map_to_the_store() {
+        let f = Filter::Meeting.query("  faro ");
+        assert_eq!((f.source_kind.as_deref(), f.query.as_str(), f.pinned_only), (Some("meeting"), "faro", false));
+        assert!(Filter::Pinned.query("").pinned_only && Filter::Pinned.query("").source_kind.is_none());
+        assert_eq!(Filter::Import.kind(), Some(MEMORY_SRC_IMPORT));
+        let c = Counts { by_kind: [("chat".to_string(), 3), ("import".to_string(), 2)].into_iter().collect(), pinned: 1, total: 5 };
+        assert_eq!(Filter::All.count(&c), 5);
+        assert_eq!(Filter::Chat.count(&c), 3);
+        assert_eq!(Filter::Page.count(&c), 0);
+        assert_eq!(Filter::Pinned.count(&c), 1);
+    }
+
+    #[test]
+    fn origins_in_spanish() {
+        assert_eq!(origin_label(&mem(1, "chat", "Planes", false, 0)), "De un chat");
+        assert_eq!(origin_label(&mem(1, "page", "Plan de migración", false, 0)), "De “Plan de migración”");
+        assert_eq!(origin_label(&mem(1, "meeting", "Revisión", false, 0)), "De una reunión");
+        assert_eq!(origin_label(&mem(1, "import", "ChatGPT", false, 0)), "Importado de ChatGPT");
+        assert_eq!(origin_label(&mem(1, "manual", "", false, 0)), "Añadido a mano");
+        let mut m = mem(1, "chat", "", false, 0);
+        assert_eq!(learnt_with(&m), None);
+        m.provider = Some("ollama".into());
+        assert_eq!(learnt_with(&m).as_deref(), Some("Aprendido con Ollama"));
+    }
+
+    #[test]
+    fn pinned_first_then_groups() {
+        let now = 100 * 86_400_000;
+        let mut v = vec![mem(1, "chat", "", false, now - 10 * 86_400_000), mem(2, "page", "", true, now - 20 * 86_400_000), mem(3, "page", "", false, now - 1000)];
+        sort_list(&mut v);
+        assert_eq!(v.iter().map(|m| m.id).collect::<Vec<_>>(), vec![2, 3, 1]);
+        let g = groups(&v, now);
+        assert_eq!(g.iter().map(|(l, x)| (*l, x.len())).collect::<Vec<_>>(), vec![("Fijados", 1), ("Recientes", 1), ("Anteriores", 1)]);
+        assert_eq!(memory_budget(8192), 819);
+        assert_eq!(memory_budget(2048), 800);
+        assert_eq!(memory_budget(200_000), 4000);
+    }
+
+    #[test]
+    fn day_labels() {
+        let clock = crate::clock::Clock { now_ms: 20_000 * 86_400_000 + 3_600_000, offset_ms: 0 };
+        assert_eq!(day_label(clock.now_ms, &clock), "hoy");
+        assert_eq!(day_label(clock.now_ms - 86_400_000, &clock), "ayer");
+        assert!(day_label(clock.now_ms - 30 * 86_400_000, &clock).chars().any(|c| c.is_ascii_digit()));
+    }
+}

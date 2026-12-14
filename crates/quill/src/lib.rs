@@ -4,11 +4,14 @@
 //! Flow of one question: [`retrieve::retrieve`] (store locked briefly) → [`ask::answer`] (no lock; streams from a
 //! [`folio_llm::ChatProvider`]) → the app stores the turn with `Store::quill_*`.
 
+pub mod actions;
 pub mod agent;
 pub mod ask;
 pub mod chunk;
 pub mod index;
+pub mod memory;
 pub mod prompt;
+pub mod read_tools;
 pub mod retrieve;
 pub mod tools;
 
@@ -21,6 +24,8 @@ pub enum SourceKind {
     Task,
     Event,
     Meeting,
+    /// A memory of Quill (`quill_memories`): the citation opens Quill › Memoria on it ([`Source::memory_id`]).
+    Memory,
 }
 
 impl SourceKind {
@@ -30,6 +35,7 @@ impl SourceKind {
             Self::Task => "task",
             Self::Event => "event",
             Self::Meeting => "meeting",
+            Self::Memory => "memory",
         }
     }
     pub fn from_id(s: &str) -> Option<Self> {
@@ -38,6 +44,7 @@ impl SourceKind {
             "task" => Self::Task,
             "event" => Self::Event,
             "meeting" => Self::Meeting,
+            "memory" => Self::Memory,
             _ => return None,
         })
     }
@@ -60,6 +67,25 @@ pub struct Source {
     pub text: String,
     /// The passage is (part of) the page open in the editor.
     pub from_open_page: bool,
+}
+
+impl Source {
+    /// A memory as a source: its id goes in `block_id` (memories have no page; see [`Source::memory_id`]).
+    pub fn memory(id: i64, title: impl Into<String>, text: impl Into<String>) -> Self {
+        Source { n: 0, kind: SourceKind::Memory, page_id: None, block_id: Some(id.to_string()), event_id: None, title: title.into(), text: text.into(), from_open_page: false }
+    }
+
+    /// The memory a [`SourceKind::Memory`] source stands for.
+    pub fn memory_id(&self) -> Option<i64> {
+        if self.kind == SourceKind::Memory { self.block_id.as_deref().and_then(|b| b.parse().ok()) } else { None }
+    }
+}
+
+/// Number sources `1..` in order (after joining retrieval, memory and tool sources).
+pub fn renumber(sources: &mut [Source]) {
+    for (i, s) in sources.iter_mut().enumerate() {
+        s.n = i as u32 + 1;
+    }
 }
 
 /// A source the answer actually cites.

@@ -1,4 +1,4 @@
-//! API keys of the cloud providers (OpenAI, Claude, Gemini): in the system keyring under
+//! API keys of the cloud providers (Mistral, OpenAI, Claude, Gemini, Meta): in the system keyring under
 //! `quill/provider/<id>` (decided in docs/QUILL_ARQUITECTURA.md). Without a keyring, only in memory for
 //! this session, and the interface says so («Solo en esta sesión»). Never in preferences, logs or errors.
 //!

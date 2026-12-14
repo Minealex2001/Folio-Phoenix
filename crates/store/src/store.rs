@@ -671,6 +671,103 @@ impl Store {
         Ok(true)
     }
 
+    /// Move a live page under `new_parent` (`None`: the root), right after the sibling `after`
+    /// (`None`: first among its new siblings). Refuses a parent that is the page itself or one of its
+    /// descendants (a cycle), a trashed or missing parent, and an `after` that is not a live child of
+    /// `new_parent`. The new sort key lies between `after` and the next sibling; if the siblings'
+    /// keys leave no room (equal or foreign keys), they are spread again in their current order.
+    pub fn move_page(&mut self, page_id: &str, new_parent: Option<&str>, after: Option<&str>) -> Result<()> {
+        let actor = self.actor.clone();
+        let new_parent = new_parent.filter(|p| !p.is_empty());
+        if after == Some(page_id) {
+            bail!("cannot place a page after itself");
+        }
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let live = |id: &str| -> Result<bool> {
+            let t: Option<Option<String>> = tx.query_row("SELECT trashed_at FROM pages WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+            Ok(matches!(t, Some(None)))
+        };
+        if !live(page_id)? {
+            bail!("page does not exist or is in the trash");
+        }
+        if let Some(p) = new_parent {
+            if !live(p)? {
+                bail!("new parent does not exist or is in the trash");
+            }
+            // Walk up from the new parent: meeting the page means a cycle.
+            let mut cur = Some(p.to_string());
+            let mut seen = std::collections::HashSet::new();
+            while let Some(c) = cur {
+                if c == page_id {
+                    bail!("cannot move a page inside itself");
+                }
+                if !seen.insert(c.clone()) {
+                    break;
+                }
+                cur = tx
+                    .query_row("SELECT parent_id FROM pages WHERE id = ?1", [&c], |r| r.get::<_, Option<String>>(0))
+                    .optional()?
+                    .flatten()
+                    .filter(|x| !x.is_empty() && *x != c);
+            }
+        }
+        // Live siblings under the new parent, in order, without the page itself.
+        let siblings: Vec<(String, String)> = {
+            let mut st = tx.prepare(
+                "SELECT id, sort_key FROM pages
+                  WHERE trashed_at IS NULL AND id <> ?1
+                    AND ((?2 IS NULL AND (parent_id IS NULL OR parent_id = '' OR parent_id = id
+                          OR NOT EXISTS (SELECT 1 FROM pages q WHERE q.id = pages.parent_id AND q.trashed_at IS NULL)))
+                         OR parent_id = ?2)
+                  ORDER BY sort_key, id",
+            )?;
+            st.query_map(params![page_id, new_parent], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let pos = match after {
+            None => 0,
+            Some(a) => match siblings.iter().position(|(id, _)| id == a) {
+                Some(i) => i + 1,
+                None => bail!("`after` is not a page under the new parent"),
+            },
+        };
+        let lo = pos.checked_sub(1).map(|i| siblings[i].1.as_str());
+        let hi = siblings.get(pos).map(|s| s.1.as_str());
+        let ok_keys = lo.is_none_or(order::is_valid_key) && hi.is_none_or(order::is_valid_key) && (lo.is_none() || hi.is_none() || lo < hi);
+        let key = if ok_keys { order::key_between(lo, hi).ok() } else { None };
+        match key {
+            Some(k) => {
+                tx.execute("UPDATE pages SET parent_id = ?1, sort_key = ?2 WHERE id = ?3", params![new_parent, k, page_id])?;
+            }
+            None => {
+                let mut ids: Vec<&str> = siblings.iter().map(|s| s.0.as_str()).collect();
+                ids.insert(pos, page_id);
+                let keys = order::spread(ids.len());
+                for (id, k) in ids.iter().zip(keys) {
+                    tx.execute("UPDATE pages SET sort_key = ?1 WHERE id = ?2", params![k, id])?;
+                }
+                tx.execute("UPDATE pages SET parent_id = ?1 WHERE id = ?2", params![new_parent, page_id])?;
+            }
+        }
+        log_op(&tx, &actor, Some(page_id), None, "page.move", Some(&serde_json::json!({ "parent": new_parent, "after": after }).to_string()))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Set (or, with `None` or an empty string, remove) a page's icon (the `emoji` column). Returns
+    /// false if the page does not exist.
+    pub fn set_page_icon(&mut self, page_id: &str, icon: Option<&str>) -> Result<bool> {
+        let actor = self.actor.clone();
+        let icon = icon.map(str::trim).filter(|i| !i.is_empty());
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n = tx.execute("UPDATE pages SET emoji = ?1 WHERE id = ?2", params![icon, page_id])?;
+        if n == 0 {
+            return Ok(false);
+        }
+        log_op(&tx, &actor, Some(page_id), None, "page.icon", Some(&serde_json::json!({ "icon": icon }).to_string()))?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Give every block of the page with an empty id a fresh unique id. Since
     /// schema version 2 block ids are unique and non-empty by construction
     /// (UNIQUE index + trigger; import replaces bad v1 ids), so this finds

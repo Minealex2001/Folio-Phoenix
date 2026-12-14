@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use folio_llm::{CancelToken, Egress, ErrorKind, LlmError, ProviderKind};
+use folio_llm::{CancelToken, Egress, ErrorKind, LlmError, ProviderKind, Region};
 use folio_quill::{Citation, OpenPage, Turn};
 use folio_ui::motion::Presence;
 use folio_ui::tokens;
@@ -21,6 +21,7 @@ use gpui::{App, AppContext, Context, Entity, EventEmitter, ScrollHandle, Subscri
 use super::backend::{self, ConvMeta, StoredTurn};
 use super::prefs::{self, QuillPrefs};
 use crate::field::{FieldEvent, TextField};
+use crate::textarea::{AreaEvent, TextArea};
 
 /// Longest question accepted (characters).
 pub const MAX_QUESTION: usize = 4000;
@@ -41,6 +42,14 @@ pub enum QuillEvent {
     OpenSettings,
     /// A short message for the toasts.
     Toast { message: String, error: bool },
+    /// Quill changed (or undid) something: reload the page if it is open, the tree if `tree_changed`.
+    Changed { page_id: Option<String>, tree_changed: bool },
+    /// Apply this appearance (`cambiar_apariencia`, or undoing it).
+    Appearance(folio_quill::tools::AppearanceChange),
+    /// «Ver historial»: the page's history at the snapshot Quill took before changing it.
+    OpenHistory { page_id: String, snapshot_id: i64 },
+    /// Ajustes › Quill on this sub-page («Puedes cambiarlo en Ajustes › Quill › Permisos»).
+    OpenSettingsPage(super::SettingsPage),
 }
 
 /// Where a conversation is drawn.
@@ -78,8 +87,10 @@ pub enum TurnState {
     /// Before the first token: what Quill is doing («Buscando en la libreta…»).
     Working(String),
     Streaming,
-    /// `provider`: `None` for a stored answer whose provider this Folio does not know.
-    Done { citations: Vec<Citation>, unknown: bool, egress: Egress, provider: Option<ProviderKind>, model: String, truncated: bool },
+    /// `provider`: `None` for a stored answer whose provider this Folio does not know. `region`: where the cloud
+    /// provider promised to process it, from the endpoint used (`None`: no promise known). `via`: the host of a server
+    /// address the user set instead of the official one (shown instead of the provider; no region claimed).
+    Done { citations: Vec<Citation>, unknown: bool, egress: Egress, region: Option<Region>, via: Option<String>, provider: Option<ProviderKind>, model: String, truncated: bool },
     Failed { kind: ErrorKind, message: String, provider: Option<ProviderKind> },
     /// Stopped by the user; the text so far stays.
     Cancelled,
@@ -94,6 +105,8 @@ pub struct UiTurn {
     pub sent: Sent,
     /// Kept in the notebook (it was answered in a stored conversation).
     pub stored: bool,
+    /// Tool rows, permission cards and changes of the turn (changes.rs).
+    pub acts: super::changes::TurnActs,
 }
 
 
@@ -116,6 +129,10 @@ pub struct Chat {
 
 struct Running {
     turn: u64,
+    /// The region of the endpoint the question went to (see `TurnState::Done`).
+    region: Option<Region>,
+    /// The host of a non-official server address, if the user set one.
+    via: Option<String>,
     cancel: CancelToken,
     _task: Task<()>,
 }
@@ -154,6 +171,8 @@ enum AskMsg {
     Token(String),
     Done(folio_quill::Answer),
     Failed(LlmError),
+    /// Tools, permission cards and changes (host.rs).
+    Host(super::host::HostMsg),
 }
 
 /// The background indexer of one notebook.
@@ -175,12 +194,23 @@ pub struct QuillHub {
     pub(crate) chat: Chat,
     pub(crate) convs: Vec<ConvMeta>,
     pub(crate) convs_loaded: bool,
-    pub(crate) input_panel: Entity<TextField>,
-    pub(crate) input_full: Entity<TextField>,
+    pub(crate) input_panel: Entity<TextArea>,
+    pub(crate) input_full: Entity<TextArea>,
     pub(crate) conv_query: Entity<TextField>,
     pub(crate) rename_field: Entity<TextField>,
     /// The API key field of the set-up flow and Ajustes (secret: never shown again once saved).
     pub(crate) key_field: Entity<TextField>,
+    /// «Avanzado › Dirección del servidor» in the set-up flow.
+    pub(crate) url_field: Entity<TextField>,
+    /// The same, in Ajustes › Quill (its own field: both can be on screen).
+    pub(crate) set_url_field: Entity<TextField>,
+    /// Ajustes › Quill › «Avanzado» is open; checking the address; why it was refused.
+    pub(crate) set_url_open: bool,
+    pub(crate) set_url_busy: bool,
+    pub(crate) set_url_error: Option<String>,
+    /// Ajustes › Quill › «Región»: why the region just chosen did not answer (`true`: OpenAI's EU endpoint refused
+    /// the key, so «Usar la región Global» is offered).
+    pub(crate) set_region_problem: Option<(String, bool)>,
     /// The panel shows the conversation list instead of the conversation.
     pub(crate) panel_history: bool,
     /// The conversation being renamed in the list.
@@ -205,6 +235,9 @@ pub struct QuillHub {
     pub(crate) index: IndexView,
     pub(crate) engine: super::engine_glue::EngineGlue,
     convs_task: Option<Task<()>>,
+    // -- memory (learn.rs, memory_view.rs, memory_import.rs) --
+    pub(crate) mem: super::memory_view::MemState,
+    pub(crate) learner: super::learn::Learner,
     _subs: Vec<Subscription>,
 }
 
@@ -236,19 +269,34 @@ pub fn debug_env(name: &str) -> Option<String> {
 
 impl QuillHub {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let input_panel = cx.new(|cx| TextField::plain("quill-input-panel", "Pregunta a tu libreta…", cx).max_chars(MAX_QUESTION));
-        let input_full = cx.new(|cx| TextField::plain("quill-input-full", "Pregunta lo que quieras a tu libreta…", cx).max_chars(MAX_QUESTION));
+        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8));
+        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8));
         let conv_query = cx.new(|cx| TextField::plain("quill-conv-search", "Buscar conversaciones", cx).icon(folio_ui::IconName::Search).max_chars(80));
         let rename_field = cx.new(|cx| TextField::plain("quill-rename", "Nombre de la conversación", cx).max_chars(120));
         let key_field = cx.new(|cx| TextField::secret("quill-key", "Pega aquí tu clave", cx).max_chars(400));
+        let url_field = cx.new(|cx| TextField::plain("quill-url", "https://…", cx).max_chars(300));
+        let set_url_field = cx.new(|cx| TextField::plain("quill-set-url", "https://…", cx).max_chars(300));
         let subs = vec![
+            cx.subscribe(&url_field, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Changed => this.setup_url_edited(false, cx),
+                FieldEvent::Submit => this.setup_url_edited(true, cx),
+                FieldEvent::Escape => {}
+            }),
+            cx.subscribe(&set_url_field, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Changed => {
+                    this.set_url_error = None;
+                    cx.notify();
+                }
+                FieldEvent::Submit => this.settings_save_url(cx),
+                FieldEvent::Escape => {}
+            }),
             cx.subscribe(&key_field, |this, _, ev: &FieldEvent, cx| {
                 if matches!(ev, FieldEvent::Submit) {
                     this.setup_save_key(cx);
                 }
             }),
-            cx.subscribe(&input_panel, |this, _, ev: &FieldEvent, cx| this.on_input(Surface::Panel, ev, cx)),
-            cx.subscribe(&input_full, |this, _, ev: &FieldEvent, cx| this.on_input(Surface::Full, ev, cx)),
+            cx.subscribe(&input_panel, |this, _, ev: &AreaEvent, cx| this.on_input(Surface::Panel, ev, cx)),
+            cx.subscribe(&input_full, |this, _, ev: &AreaEvent, cx| this.on_input(Surface::Full, ev, cx)),
             cx.subscribe(&conv_query, |_, _, ev: &FieldEvent, cx| {
                 if matches!(ev, FieldEvent::Changed) {
                     cx.notify();
@@ -284,6 +332,12 @@ impl QuillHub {
             conv_query,
             rename_field,
             key_field,
+            url_field,
+            set_url_field,
+            set_url_open: false,
+            set_url_busy: false,
+            set_url_error: None,
+            set_region_problem: None,
             panel_history: false,
             renaming: None,
             scroll_panel: ScrollHandle::new(),
@@ -302,6 +356,8 @@ impl QuillHub {
             index: IndexView::default(),
             engine: Default::default(),
             convs_task: None,
+            mem: super::memory_view::MemState::new(cx),
+            learner: Default::default(),
             _subs: subs,
         }
     }
@@ -328,6 +384,9 @@ impl QuillHub {
             self.load_convs(cx);
             self.start_indexer(cx);
         }
+        // memory: its own list and learner per notebook
+        self.memory_notebook_changed(cx);
+        self.learn_sync(cx);
         if self.prefs.enabled && self.prefs.provider.is_some_and(|k| k.needs_key()) {
             // Which keys are saved (Ajustes shows it); the keyring is read off the UI thread, and only
             // once Quill is in use.
@@ -362,6 +421,7 @@ impl QuillHub {
             changed = true;
         }
         if changed {
+            self.learn_sync(cx); // memory: never learns while recording or locked
             cx.notify();
         }
     }
@@ -389,7 +449,8 @@ impl QuillHub {
             p.enabled = true;
             p.provider.get_or_insert(ProviderKind::Fake);
         }
-        let was_enabled = self.prefs.enabled;
+        // The index also runs for the local MCP server (`buscar`), with Quill off (mcp_glue.rs).
+        let was_enabled = self.prefs.enabled || self.prefs.mcp.enabled;
         let embeddings_changed = p.local_embeddings != self.prefs.local_embeddings;
         // Free the engine only when it stops being the model in use (the set-up flow's test may have just
         // loaded the very model that is now chosen).
@@ -399,13 +460,14 @@ impl QuillHub {
         if engine_changed {
             self.engine.unload();
         }
-        if self.prefs.enabled != was_enabled || embeddings_changed {
+        if (self.prefs.enabled || self.prefs.mcp.enabled) != was_enabled || embeddings_changed {
             self.stop_indexer();
             self.start_indexer(cx);
         }
         if !self.prefs.enabled {
             self.engine.unload();
         }
+        self.learn_sync(cx); // memory: follows the provider and the switches
         cx.notify();
     }
 
@@ -451,19 +513,19 @@ impl QuillHub {
 
     // -- composer ------------------------------------------------------------------------------
 
-    fn on_input(&mut self, surface: Surface, ev: &FieldEvent, cx: &mut Context<Self>) {
+    fn on_input(&mut self, surface: Surface, ev: &AreaEvent, cx: &mut Context<Self>) {
         match ev {
-            FieldEvent::Submit => self.submit(surface, cx),
-            FieldEvent::Escape => {
+            AreaEvent::Submit => self.submit(surface, cx),
+            AreaEvent::Escape => {
                 if self.running.is_some() {
                     self.cancel(cx);
                 }
             }
-            FieldEvent::Changed => cx.notify(),
+            AreaEvent::Changed | AreaEvent::Focus(_) => cx.notify(),
         }
     }
 
-    pub(crate) fn input(&self, surface: Surface) -> &Entity<TextField> {
+    pub(crate) fn input(&self, surface: Surface) -> &Entity<TextArea> {
         match surface {
             Surface::Panel => &self.input_panel,
             Surface::Full => &self.input_full,
@@ -517,6 +579,7 @@ impl QuillHub {
             state: TurnState::Working("Buscando en la libreta…".into()),
             sent: Sent::default(),
             stored: false,
+            acts: Default::default(),
         });
         self.run_turn(id, surface, cx);
         true
@@ -544,6 +607,7 @@ impl QuillHub {
         t.text.clear();
         t.state = TurnState::Working("Buscando en la libreta…".into());
         t.sent = Sent::default();
+        t.acts = Default::default();
         self.run_turn(turn, surface, cx);
     }
 
@@ -551,8 +615,18 @@ impl QuillHub {
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         let Some(r) = self.running.take() else { return };
         r.cancel.cancel();
+        let mut stopped = None;
         if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == r.turn) {
             t.state = TurnState::Cancelled;
+            // cards still waiting are refused (the question's thread sees the cancel too)
+            t.acts.cancel_cards();
+            if !t.acts.changes.is_empty() && !self.chat.temporary {
+                // what was already changed stays listed (and undoable) with the stopped answer
+                stopped = Some(backend::StoredTurn::stopped(t));
+            }
+        }
+        if let Some(st) = stopped {
+            self.store_turn(r.turn, st, cx);
         }
         crate::diag::info("quill: respuesta detenida", &[]);
         cx.notify();
@@ -577,7 +651,7 @@ impl QuillHub {
         let question = t.question.clone();
         let history = self.history_before(turn);
         let open = self.context_page(surface);
-        let Some(setup) = backend::ProviderSetup::from_prefs(&self.prefs) else {
+        let Some(mut setup) = backend::ProviderSetup::from_prefs(&self.prefs) else {
             // No provider (the gate cards show the set-up); never a stand-in.
             if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
                 t.state = TurnState::Failed { kind: ErrorKind::ModelNotFound, message: "No hay ningún proveedor elegido.".into(), provider: None };
@@ -585,7 +659,18 @@ impl QuillHub {
             cx.notify();
             return;
         };
+        if let Some(m) = backend::fake_model_for_question(setup.kind) {
+            setup.model = m;
+        }
         let embed = self.prefs.local_embeddings;
+        let host = backend::HostSetup {
+            writer: nb.writer.clone(),
+            conversation_id: if self.chat.temporary { None } else { self.chat.conv_id.clone() },
+            temporary: self.chat.temporary,
+            rules: folio_quill::tools::Action::ALL.into_iter().map(|a| (a, self.prefs.rule(a))).collect(),
+            appearance: super::host::appearance_now(cx),
+        };
+        let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let cancel = CancelToken::new();
         let (tx, mut rx) = unbounded::<AskMsg>();
         let job_cancel = cancel.clone();
@@ -593,7 +678,7 @@ impl QuillHub {
         let vcache = self.vcache.clone();
         std::thread::Builder::new()
             .name("folio-quill-ask".into())
-            .spawn(move || ask_thread(nb.db, vcache, question, history, open, setup, embed, engine, job_cancel, tx))
+            .spawn(move || ask_thread(nb.db, vcache, question, history, open, setup, embed, engine, host, job_cancel, tx))
             .ok();
         crate::diag::info("quill: pregunta", &[("proveedor", setup_word(&self.prefs).into()), ("contexto", self.context_page(surface).is_some().into())]);
         let task = cx.spawn(async move |this, cx| {
@@ -604,7 +689,7 @@ impl QuillHub {
                 }
             }
         });
-        self.running = Some(Running { turn, cancel, _task: task });
+        self.running = Some(Running { turn, region, via, cancel, _task: task });
         self.scroll_to_end();
         cx.notify();
     }
@@ -615,10 +700,23 @@ impl QuillHub {
             return false; // cancelled (or another conversation is shown)
         }
         let near = self.near_end();
+        let region_now = self.running.as_ref().and_then(|r| r.region);
+        let via_now = self.running.as_ref().and_then(|r| r.via.clone());
         // (In the debug test mode the fake provider may be playing another one: its cards name that one.)
         let provider_now = match self.prefs.provider {
             Some(ProviderKind::Fake) => super::backend::fake_as().or(Some(ProviderKind::Fake)),
             p => p,
+        };
+        let msg = match msg {
+            AskMsg::Host(m) => {
+                let near = self.near_end();
+                self.on_host_msg(turn, m, cx);
+                if near {
+                    self.scroll_to_end();
+                }
+                return true;
+            }
+            m => m,
         };
         let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) else {
             self.running = None;
@@ -647,14 +745,23 @@ impl QuillHub {
                     citations: a.citations.clone(),
                     unknown: a.unknown,
                     egress: a.egress.clone(),
+                    region: if matches!(a.egress, Egress::Cloud { .. }) { region_now } else { None },
+                    via: if matches!(a.egress, Egress::Cloud { .. }) { via_now.clone() } else { None },
                     provider: Some(a.provider),
                     model: a.model.clone(),
                     truncated: a.truncated,
                 };
                 crate::diag::info("quill: respuesta", &[("citas", a.citations.len().into()), ("no_lo_se", a.unknown.into()), ("salio", a.egress.left_machine().into())]);
-                to_store = Some(StoredTurn::from_answer(&t.question, &a, t.sent.clone()));
+                let mut stored = StoredTurn::from_answer(&t.question, &a, t.sent.clone());
+                stored.acts = t.acts.clone();
+                if matches!(a.egress, Egress::Cloud { .. }) {
+                    stored.region = region_now;
+                    stored.via = via_now;
+                }
+                to_store = Some(stored);
                 true
             }
+            AskMsg::Host(_) => false,
             AskMsg::Failed(e) => {
                 let provider = provider_now;
                 t.state = if e.kind == ErrorKind::Cancelled {
@@ -705,18 +812,19 @@ impl QuillHub {
                 Some(id) => id,
                 None => backend::create_conversation(&nb.writer, &title, context.as_deref())?,
             };
-            backend::append_turn(&nb.writer, &id, &stored)?;
-            Ok::<_, anyhow::Error>((id, title))
+            let msg_id = backend::append_turn(&nb.writer, &id, &stored)?;
+            Ok::<_, anyhow::Error>((id, title, msg_id))
         });
         cx.spawn(async move |this, cx| {
             let res = task.await;
             this.update(cx, |this, cx| match res {
-                Ok((id, title)) => {
+                Ok((id, title, msg_id)) => {
                     if this.chat.epoch == epoch {
                         this.chat.conv_id = Some(id);
                         this.chat.title = title;
                         if let Some(t) = this.chat.turns.iter_mut().find(|t| t.id == turn) {
                             t.stored = true;
+                            t.acts.msg_id = Some(msg_id);
                         }
                     }
                     this.load_convs(cx);
@@ -750,6 +858,8 @@ impl QuillHub {
 
     /// A new conversation (the current one is kept in the list if it was stored).
     pub fn new_chat(&mut self, cx: &mut Context<Self>) {
+        self.learn_chat_left(); // memory: the conversation left is learnt now
+        self.memory_close(cx);
         self.cancel(cx);
         let pinned = if self.full { self.chat.pinned_page.clone() } else { None };
         let from_panel = self.full && self.chat.from_panel;
@@ -769,9 +879,11 @@ impl QuillHub {
 
     /// Show a stored conversation.
     pub fn open_conv(&mut self, id: String, cx: &mut Context<Self>) {
+        self.memory_close(cx); // memory: back to the conversation
         if self.chat.conv_id.as_deref() == Some(id.as_str()) {
             return;
         }
+        self.learn_chat_left();
         let Some(nb) = self.nb.clone() else { return };
         self.cancel(cx);
         let meta = self.convs.iter().find(|c| c.id == id).cloned();
@@ -901,7 +1013,10 @@ impl QuillHub {
 
     pub fn open_citation(&mut self, c: &Citation, cx: &mut Context<Self>) {
         let s = &c.source;
-        if let Some(ev) = &s.event_id {
+        if let Some(id) = s.memory_id() {
+            // memory: a cited memory opens Quill › Memoria on it
+            self.open_memory(Some(id), cx);
+        } else if let Some(ev) = &s.event_id {
             cx.emit(QuillEvent::OpenEvent { event_id: ev.clone() });
         } else if let Some(p) = &s.page_id {
             cx.emit(QuillEvent::OpenBlock { page_id: p.clone(), block_id: s.block_id.clone() });
@@ -973,7 +1088,8 @@ impl QuillHub {
     // -- the index -----------------------------------------------------------------------------
 
     fn start_indexer(&mut self, cx: &mut Context<Self>) {
-        if self.indexer.is_some() || !self.prefs.enabled {
+        // Quill, or the local MCP server's `buscar` (mcp_glue.rs).
+        if self.indexer.is_some() || !(self.prefs.enabled || self.prefs.mcp.enabled) {
             return;
         }
         let Some(nb) = self.nb.clone() else { return };
@@ -981,7 +1097,8 @@ impl QuillHub {
         let pause = Arc::new(AtomicBool::new(self.recording));
         let (tx, mut rx) = unbounded::<backend::IndexReport>();
         let (s2, p2) = (stop.clone(), pause.clone());
-        let embed = self.prefs.local_embeddings;
+        // Vectors only with Quill on: for the MCP server alone, words (no model is loaded for it).
+        let embed = self.prefs.local_embeddings && self.prefs.enabled;
         let engine = self.engine.handle();
         std::thread::Builder::new()
             .name("folio-quill-index".into())
@@ -1071,7 +1188,7 @@ pub fn needs_consent(kind: ProviderKind) -> bool {
 
 /// The cloud providers, in the order Quill offers them: Mistral (European, recommended) first.
 pub fn cloud_kinds() -> Vec<ProviderKind> {
-    vec![ProviderKind::Mistral, ProviderKind::OpenAi, ProviderKind::Anthropic, ProviderKind::Gemini]
+    vec![ProviderKind::Mistral, ProviderKind::OpenAi, ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta, ProviderKind::DeepSeek]
 }
 
 /// Marked «Recomendada» (owner, 2026-12-14): the local options and Mistral.
@@ -1079,9 +1196,62 @@ pub fn recommended(kind: ProviderKind) -> bool {
     kind.recommended()
 }
 
-/// The line under a European provider (nothing more is claimed about where data is processed).
-pub fn european_note(kind: ProviderKind) -> Option<&'static str> {
-    kind.is_european().then_some("Empresa europea.")
+/// What is true about where a cloud provider processes what Quill sends, for the chosen region (only what each
+/// provider's docs promise; sources in `folio_llm::Region`). `None` for local providers.
+pub fn provider_note(kind: ProviderKind, region: Option<Region>) -> Option<&'static str> {
+    Some(match (kind, region) {
+        // https://docs.mistral.ai/studio-api/regional-inference (regional inference billed at 1.1×)
+        (ProviderKind::Mistral, Some(Region::Eu)) => "Empresa europea. Responde desde servidores en la UE (Mistral cobra un 10 % más).",
+        (ProviderKind::Mistral, _) => "Empresa europea; con la región global no garantiza dónde se procesa.",
+        // https://developers.openai.com/api/docs/guides/data-residency
+        (ProviderKind::OpenAi, Some(Region::Eu)) => "Procesa y guarda en Europa. Necesita una clave de un proyecto con residencia en Europa.",
+        (ProviderKind::OpenAi, _) => "Con la región global no garantiza dónde se procesa.",
+        // https://platform.claude.com/docs/en/manage-claude/data-residency; Gemini API terms; dev.meta.ai: no EU
+        // option, and no promise of where it is processed.
+        (ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Meta, _) => NO_EU_MAY,
+        // https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html: «we directly collect, process and
+        // store your Personal Data in People's Republic of China».
+        (ProviderKind::DeepSeek, _) => NO_EU_CHINA,
+        _ => return None,
+    })
+}
+
+const NO_EU_MAY: &str = "No tiene versión para la Unión Europea: tus preguntas y lo que Quill lea pueden procesarse fuera de la UE.";
+const NO_EU_CHINA: &str = "No tiene versión para la Unión Europea: tus preguntas y lo que Quill lea se procesan y se guardan en China.";
+
+/// The visible notice for a cloud provider with no EU option (shown in the set-up flow and Ajustes).
+pub fn no_eu_notice(kind: ProviderKind) -> Option<&'static str> {
+    (kind.needs_key() && kind.regions().is_empty()).then(|| provider_note(kind, None)).flatten()
+}
+
+/// OpenAI's EU endpoint only takes keys of projects created with European data residency
+/// (<https://developers.openai.com/api/docs/guides/data-residency>): a refused key there most likely is not one.
+pub fn eu_key_refused(kind: ProviderKind, url: &str, err: ErrorKind) -> bool {
+    kind == ProviderKind::OpenAi && err == ErrorKind::Auth && prefs::host_of(url) == "eu.api.openai.com"
+}
+
+pub const EU_KEY_REFUSED: &str =
+    "Esta clave no es de un proyecto de OpenAI con residencia en Europa. Crea uno con residencia en Europa o cambia a la región Global.";
+
+/// What the egress line can say about an endpoint: the region of an official address, or the host of the
+/// user's own address (never a region for it). Only for providers with a key.
+pub fn endpoint_of(kind: ProviderKind, url: &str) -> (Option<Region>, Option<String>) {
+    if !kind.needs_key() || url.trim().is_empty() {
+        return (None, None);
+    }
+    if prefs::is_official(kind, url) {
+        (Region::of_url(url), None)
+    } else {
+        (None, Some(prefs::host_of(url)).filter(|h| !h.is_empty()))
+    }
+}
+
+/// « (UE)» after a provider's name when the endpoint promised a region; nothing for global or unknown.
+pub fn region_suffix(region: Option<Region>) -> String {
+    match region {
+        Some(r @ (Region::Eu | Region::Us)) => format!(" ({})", r.label()),
+        _ => String::new(),
+    }
 }
 
 /// Short name for pickers («Claude» rather than «Anthropic»).
@@ -1099,6 +1269,8 @@ pub fn short_label(kind: ProviderKind) -> &'static str {
         ProviderKind::Gemini => "Gemini",
         ProviderKind::OpenAi => "OpenAI",
         ProviderKind::Mistral => "Mistral",
+        ProviderKind::Meta => "Meta",
+        ProviderKind::DeepSeek => "DeepSeek",
         k => k.label(),
     }
 }
@@ -1148,6 +1320,7 @@ fn ask_thread(
     setup: backend::ProviderSetup,
     embed: bool,
     engine: super::engine_glue::EngineHandle,
+    host: backend::HostSetup,
     cancel: CancelToken,
     tx: UnboundedSender<AskMsg>,
 ) {
@@ -1168,10 +1341,14 @@ fn ask_thread(
     }
     send(AskMsg::Step("Buscando en la libreta…".into()));
     let embedder = if embed { engine.embedder() } else { None };
-    let sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &setup, &cancel) {
+    let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &setup, &cancel) {
         Ok(s) => s,
         Err(e) => return fail(e),
     };
+    // memory: pinned memories and the closest to the question (none in a temporary chat)
+    let budget = super::memory_view::memory_budget(backend::context_tokens(&setup));
+    sources.extend(super::memory_view::memory_sources_for(&db, embedder.as_deref(), &question, host.temporary, budget, &cancel));
+    folio_quill::renumber(&mut sources);
     if cancel.is_cancelled() {
         return fail(LlmError::cancelled());
     }
@@ -1188,7 +1365,32 @@ fn ask_thread(
         first.get_or_insert_with(|| t0.elapsed().as_millis());
         send(AskMsg::Token(tok.to_string()))
     };
-    let res = backend::answer(provider.as_ref(), &question, &history, &sources, &cancel, &mut on_token);
+    // Tools, cards and changes go to the hub through the same channel as the text.
+    let (htx, mut hrx) = unbounded::<super::host::HostMsg>();
+    let fwd = tx.clone();
+    let pump = std::thread::spawn(move || {
+        while let Some(m) = futures::executor::block_on(hrx.next()) {
+            let _ = fwd.unbounded_send(AskMsg::Host(m));
+        }
+    });
+    let mut chat_host = super::host::ChatHost {
+        db: db.clone(),
+        writer: host.writer,
+        embedder: embedder.clone(),
+        conversation_id: host.conversation_id,
+        appearance: host.appearance,
+        rules: host.rules,
+        cancel: cancel.clone(),
+        tx: htx.clone(),
+    };
+    let ev_tx = htx;
+    let mut on_event = |ev: folio_quill::agent::AgentEvent| {
+        let _ = ev_tx.unbounded_send(super::host::HostMsg::Event(ev));
+    };
+    let res = backend::answer(provider.as_ref(), &question, &history, &sources, &mut chat_host, &cancel, &mut on_token, &mut on_event);
+    drop(chat_host);
+    drop(ev_tx);
+    let _ = pump.join();
     crate::diag::info("quill: tiempos", &[("primer_token_ms", (first.unwrap_or(0) as u64).into()), ("total_ms", (t0.elapsed().as_millis() as u64).into()), ("fuentes", sources.len().into()), ("vectores", embedder.is_some().into())]);
     match res {
         Ok(a) => send(AskMsg::Done(a)),
@@ -1217,8 +1419,36 @@ mod tests {
         assert!(needs_consent(ProviderKind::Gemini));
         assert!(needs_consent(ProviderKind::Mistral));
         assert_eq!(cloud_kinds()[0], ProviderKind::Mistral);
-        assert_eq!(european_note(ProviderKind::Mistral), Some("Empresa europea."));
-        assert_eq!(european_note(ProviderKind::OpenAi), None);
+        assert_eq!(
+            provider_note(ProviderKind::Mistral, Some(Region::Eu)),
+            Some("Empresa europea. Responde desde servidores en la UE (Mistral cobra un 10 % más).")
+        );
+        assert_eq!(provider_note(ProviderKind::Mistral, Some(Region::Global)), Some("Empresa europea; con la región global no garantiza dónde se procesa."));
+        assert!(provider_note(ProviderKind::OpenAi, Some(Region::Eu)).unwrap().contains("residencia en Europa"));
+        assert!(!provider_note(ProviderKind::OpenAi, Some(Region::Global)).unwrap().contains("Europa"));
+        for k in [ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta] {
+            assert_eq!(provider_note(k, None), Some(NO_EU_MAY));
+            assert_eq!(no_eu_notice(k), Some(NO_EU_MAY));
+        }
+        assert!(no_eu_notice(ProviderKind::DeepSeek).unwrap().contains("China"));
+        assert_eq!(no_eu_notice(ProviderKind::Mistral), None);
+        assert_eq!(no_eu_notice(ProviderKind::OpenAi), None);
+        assert_eq!(no_eu_notice(ProviderKind::Ollama), None);
+        assert!(cloud_kinds().contains(&ProviderKind::DeepSeek) && !recommended(ProviderKind::DeepSeek));
+        assert!(eu_key_refused(ProviderKind::OpenAi, "https://eu.api.openai.com/v1", ErrorKind::Auth));
+        assert!(!eu_key_refused(ProviderKind::OpenAi, "https://api.openai.com/v1", ErrorKind::Auth));
+        assert!(!eu_key_refused(ProviderKind::OpenAi, "https://eu.api.openai.com/v1", ErrorKind::Network));
+        assert!(!eu_key_refused(ProviderKind::Mistral, "https://api.eu.mistral.ai/v1", ErrorKind::Auth));
+        assert_eq!(provider_note(ProviderKind::Ollama, None), None);
+        assert_eq!(region_suffix(Some(Region::Eu)), " (UE)");
+        assert_eq!(region_suffix(Some(Region::Global)), "");
+        assert_eq!(region_suffix(None), "");
+        assert_eq!(endpoint_of(ProviderKind::Mistral, "https://api.eu.mistral.ai/v1"), (Some(Region::Eu), None));
+        assert_eq!(endpoint_of(ProviderKind::OpenAi, "https://api.openai.com/v1"), (Some(Region::Global), None));
+        assert_eq!(endpoint_of(ProviderKind::OpenAi, "https://proxy.empresa.com/v1"), (None, Some("proxy.empresa.com".into())));
+        // Even a host that looks regional claims nothing when it is not the provider's own.
+        assert_eq!(endpoint_of(ProviderKind::Anthropic, "https://eu.api.openai.com/v1"), (None, Some("eu.api.openai.com".into())));
+        assert_eq!(endpoint_of(ProviderKind::Ollama, "http://127.0.0.1:11434/v1"), (None, None));
         assert!(!needs_consent(ProviderKind::Embedded));
         assert!(!needs_consent(ProviderKind::Ollama));
         assert!(!needs_consent(ProviderKind::LmStudio));

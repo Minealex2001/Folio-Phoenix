@@ -10,7 +10,16 @@
 //! | `fake-reasoning`       | like `fake`, after a few [`ChatEvent::Reasoning`] pieces |
 //! | `fake-truncated`       | like `fake`, then `ChatDone::truncated = true` |
 //! | `fake-slow`            | one token every 50 ms for up to ten minutes: only ends by cancelling |
-//! | `fake-error-<kind>`    | fails at once with that [`ErrorKind`]: `auth`, `ratelimit`, `network`, `model`, `context`, `server`, `badrequest`, `engine` |
+//! | `fake-error-<kind>`    | fails at once with that [`ErrorKind`]: `auth`, `ratelimit`, `network`, `model`, `context`, `server`, `badrequest`, `engine`, `tools` |
+//! | `fake-tool:<name>[:<json>][\|<name>[:<json>]…]` | [`FakeScript::Tools`]: with tools offered, the first round (no tool result since the last user message) calls those tools, all in the same turn (parallel), with that JSON as arguments (`{}` if omitted; the JSON can't contain `\|`); the next round answers like `fake`, using the tool results as sources too, and if nothing matches, «La herramienta «name» respondió: <start of the result>.». Without tools offered, like `fake` |
+//! | `fake-tool-badjson:<name>` | like `fake-tool:<name>` but the arguments are not valid JSON (`ToolCall::valid_json` false) |
+//! | `fake-tool-loop:<name>[:<json>]` | [`FakeScript::ToolLoop`]: calls the tool in every round and never answers (to test the round limit) |
+//! | `fake-notools`         | [`FakeScript::NoTools`]: with tools offered fails with [`ErrorKind::ToolsUnsupported`]; without them, like `fake` |
+//!
+//! In the app (debug builds only) the model comes from `FOLIO_QUILL_FAKE_MODEL`, e.g.
+//! `FOLIO_QUILL_FAKE_MODEL=fake-tool:buscar:{"consulta":"lanzamiento"}`. Call ids are `fake_r<round>_c<n>`
+//! (round 1, 2… counted since the last user message; n from 1), so they never repeat within a turn. No tool call
+//! streams any text.
 //!
 //! The question is the last user message with every `<fuente …>…</fuente>` block removed; sources are searched in
 //! every message. Words are compared lowercased, without accents, ignoring words shorter than four letters and
@@ -31,12 +40,62 @@ pub enum FakeScript {
     Truncated,
     Slow,
     Error(ErrorKind),
+    /// Calls these tools in the first round, then answers (see the module docs).
+    Tools(Vec<FakeCall>),
+    /// Calls these tools in every round, never answers.
+    ToolLoop(Vec<FakeCall>),
+    /// Rejects requests with tools ([`ErrorKind::ToolsUnsupported`]); answers like `Cite` without them.
+    NoTools,
+}
+
+/// One scripted tool call: the tool's name and its arguments as the model would write them (any text, valid
+/// JSON or not).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FakeCall {
+    pub name: String,
+    pub arguments: String,
+}
+
+impl FakeCall {
+    pub fn new(name: impl Into<String>, arguments: impl Into<String>) -> Self {
+        Self { name: name.into(), arguments: arguments.into() }
+    }
+}
+
+/// `name[:json]|name[:json]…` → calls (empty names skipped; `{}` when the JSON is omitted).
+fn parse_calls(spec: &str) -> Vec<FakeCall> {
+    spec.split('|')
+        .filter_map(|one| {
+            let (name, args) = match one.split_once(':') {
+                Some((n, a)) => (n.trim(), a.trim()),
+                None => (one.trim(), ""),
+            };
+            (!name.is_empty()).then(|| FakeCall::new(name, if args.is_empty() { "{}" } else { args }))
+        })
+        .collect()
+}
+
+/// Case-insensitive `strip_prefix` that keeps the original case of the rest (tool arguments).
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    (s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && s[..prefix.len()].eq_ignore_ascii_case(prefix))
+        .then(|| &s[prefix.len()..])
 }
 
 impl FakeScript {
     pub fn from_model(model: &str) -> Self {
-        let m = model.trim().to_ascii_lowercase();
+        let original = model.trim();
+        if let Some(name) = strip_prefix_ci(original, "fake-tool-badjson:") {
+            return Self::Tools(vec![FakeCall::new(name.trim(), "{\"consulta\": ")]);
+        }
+        if let Some(spec) = strip_prefix_ci(original, "fake-tool-loop:") {
+            return Self::ToolLoop(parse_calls(spec));
+        }
+        if let Some(spec) = strip_prefix_ci(original, "fake-tool:") {
+            return Self::Tools(parse_calls(spec));
+        }
+        let m = original.to_ascii_lowercase();
         match m.as_str() {
+            "fake-notools" => Self::NoTools,
             "fake-reasoning" => Self::CiteWithReasoning,
             "fake-truncated" => Self::Truncated,
             "fake-slow" => Self::Slow,
@@ -49,6 +108,7 @@ impl FakeScript {
                     "context" => ErrorKind::ContextTooLong,
                     "badrequest" => ErrorKind::BadRequest,
                     "engine" => ErrorKind::Engine,
+                    "tools" => ErrorKind::ToolsUnsupported,
                     _ => ErrorKind::Server,
                 }),
                 None => Self::Cite,
@@ -101,6 +161,25 @@ impl FakeProvider {
         UNKNOWN.to_string()
     }
 
+    /// The answer of [`FakeScript::Tools`] once the tools answered: like `Cite` (tool results count as sources);
+    /// if nothing matches, it repeats the start of the first tool result of this turn; with no result, [`UNKNOWN`].
+    pub fn answer_after_tools(messages: &[Message]) -> String {
+        let cited = Self::answer_for(messages);
+        if cited != UNKNOWN {
+            return cited;
+        }
+        let last_user = messages.iter().rposition(|m| m.role == Role::User).map_or(0, |i| i + 1);
+        let Some(result) = messages[last_user..].iter().find(|m| m.role == Role::Tool) else { return cited };
+        let id = result.tool_call_id.as_deref().unwrap_or_default();
+        let name = messages.iter().flat_map(|m| m.tool_calls.iter()).find(|c| c.id == id).map_or("?", |c| c.name.as_str());
+        let flat: String = result.content.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut snippet: String = flat.chars().take(160).collect();
+        if flat.chars().count() > 160 {
+            snippet.push('…');
+        }
+        format!("La herramienta «{name}» respondió: {snippet}.")
+    }
+
     /// Sleeps `d` in small steps; `Err(Cancelled)` as soon as the token is cancelled.
     fn pause(&self, d: Duration, cancel: &CancelToken) -> Result<(), LlmError> {
         let end = Instant::now() + d;
@@ -150,8 +229,39 @@ impl ChatProvider for FakeProvider {
         }
         let prompt_tokens = req.messages.iter().map(|m| m.content.split_whitespace().count() as u32).sum();
         let mut ttft = None;
+        let offered = !req.tools.is_empty();
+        // Rounds of tool calls since the last user message (the agent loop's rounds of this turn).
+        let last_user = req.messages.iter().rposition(|m| m.role == Role::User).map_or(0, |i| i + 1);
+        let rounds = req.messages[last_user..].iter().filter(|m| m.role == Role::Assistant && !m.tool_calls.is_empty()).count();
+        let calls = match &self.script {
+            FakeScript::Tools(calls) if offered && rounds == 0 => Some(calls),
+            FakeScript::ToolLoop(calls) if offered => Some(calls),
+            _ => None,
+        };
+        if let Some(calls) = calls {
+            self.pause(self.delay, cancel)?;
+            let round = rounds + 1;
+            let tool_calls = calls
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let id = format!("fake_r{round}_c{}", i + 1);
+                    match serde_json::from_str::<serde_json::Value>(c.arguments.trim()) {
+                        Ok(arguments) => ToolCall { id, name: c.name.clone(), arguments, raw: c.arguments.clone(), valid_json: true },
+                        Err(_) => ToolCall { id, name: c.name.clone(), arguments: serde_json::Value::Null, raw: c.arguments.clone(), valid_json: false },
+                    }
+                })
+                .collect();
+            return Ok(ChatDone {
+                usage: Some(Usage { prompt_tokens, completion_tokens: calls.len() as u32 }),
+                ttft_ms: None,
+                truncated: false,
+                tool_calls,
+            });
+        }
         let completion_tokens = match &self.script {
             FakeScript::Error(kind) => return Err(fake_error(*kind)),
+            FakeScript::NoTools if offered => return Err(fake_error(ErrorKind::ToolsUnsupported)),
             FakeScript::Slow => {
                 let deadline = started + Duration::from_secs(600);
                 let mut n = 0;
@@ -172,9 +282,10 @@ impl ChatProvider for FakeProvider {
                 }
                 self.stream(&Self::answer_for(&req.messages), cancel, started, &mut ttft, on_event)?
             }
-            FakeScript::Cite | FakeScript::Truncated => {
+            FakeScript::Cite | FakeScript::Truncated | FakeScript::NoTools | FakeScript::ToolLoop(_) => {
                 self.stream(&Self::answer_for(&req.messages), cancel, started, &mut ttft, on_event)?
             }
+            FakeScript::Tools(_) => self.stream(&Self::answer_after_tools(&req.messages), cancel, started, &mut ttft, on_event)?,
         };
         Ok(ChatDone {
             usage: Some(Usage { prompt_tokens, completion_tokens }),

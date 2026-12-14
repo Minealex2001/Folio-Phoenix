@@ -7,8 +7,8 @@
 
 use std::time::Duration;
 
-use folio_llm::{LlmError, ProviderKind};
-use folio_ui::forms::RadioCard;
+use folio_llm::{LlmError, ProviderKind, Region};
+use folio_ui::forms::{RadioCard, Segmented};
 use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::overlays::Dialog;
 use folio_ui::prelude::*;
@@ -57,8 +57,24 @@ pub struct Setup {
     pub key_place: Option<KeyPlace>,
     pub key_busy: bool,
     pub key_error: Option<String>,
+    /// The region chosen for providers that offer several (`ProviderKind::regions`).
+    pub region: Option<Region>,
+    /// «Avanzado» is open.
+    pub advanced: bool,
+    /// What the «Dirección del servidor» field holds (the official address, or the user's own).
+    pub custom_url: String,
+    /// Why that address cannot be used.
+    pub url_error: Option<String>,
+    /// OpenAI's EU endpoint refused the key (likely not from a project with European residency): offer the global
+    /// region, which only the user switches to.
+    pub eu_refused: bool,
+    /// All models offered: the recommended ones first (see `recommended`), then the rest.
     pub models: Vec<String>,
+    /// The recommended models the picker shows first, with their note (`models::curated`).
+    pub recommended: Vec<(String, &'static str)>,
     pub models_busy: bool,
+    /// Bumped by every model listing, to drop the answer of an older one.
+    list_epoch: usize,
     pub models_error: Option<String>,
     /// The model picked in this flow.
     pub model: String,
@@ -87,6 +103,22 @@ impl Setup {
             s.model = prefs.model_for(k);
         }
         s
+    }
+
+    /// The provider's official address for the chosen region.
+    pub fn official_url(&self, kind: ProviderKind) -> String {
+        self.region.and_then(|r| kind.region_base_url(r)).unwrap_or(kind.default_base_url()).to_string()
+    }
+
+    /// The address the key step talks to: the official one, or the user's own (checked).
+    pub fn key_url(&self, kind: ProviderKind) -> Result<String, &'static str> {
+        let official = self.official_url(kind);
+        let typed = self.custom_url.trim().trim_end_matches('/');
+        if typed.is_empty() || typed == official {
+            Ok(official)
+        } else {
+            super::prefs::check_server_url(typed)
+        }
     }
 
     pub fn cancel_work(&mut self) {
@@ -276,6 +308,15 @@ impl QuillHub {
         self.setup.models_error = None;
         self.setup.test = None;
         self.setup.model = self.prefs.model_for(kind);
+        self.setup.recommended.clear();
+        self.setup.region = self.prefs.region_for(kind);
+        self.setup.url_error = None;
+        self.setup.eu_refused = false;
+        let custom = self.prefs.custom_url(kind);
+        self.setup.advanced = custom.is_some();
+        self.setup.custom_url = custom.unwrap_or_else(|| self.setup.official_url(kind));
+        let url = self.setup.custom_url.clone();
+        self.url_field.update(cx, |f, cx| f.set_value(&url, cx));
         self.key_field.update(cx, |f, cx| f.clear(cx));
         let epoch = self.setup.epoch;
         self.setup.key_place = keys::known(kind);
@@ -338,10 +379,24 @@ impl QuillHub {
     /// The provider's models, with the saved key. A rejected key shows here, before anything is asked.
     fn setup_list_key_models(&mut self, cx: &mut Context<Self>) {
         let Some(kind) = self.setup.key_kind else { return };
+        if self.setup.key_place.is_none() {
+            return;
+        }
+        let url = match self.setup.key_url(kind) {
+            Ok(u) => u,
+            Err(e) => {
+                self.setup.url_error = Some(e.into());
+                self.setup.advanced = true;
+                cx.notify();
+                return;
+            }
+        };
         self.setup.models_busy = true;
         self.setup.models_error = None;
-        let url = kind.default_base_url().to_string();
-        let epoch = self.setup.epoch;
+        self.setup.url_error = None;
+        self.setup.list_epoch += 1;
+        let (epoch, list_epoch) = (self.setup.epoch, self.setup.list_epoch);
+        let url_used = url.clone();
         self.setup.work = Some(cx.spawn(async move |this, cx| {
             let res = run_blocking(move || {
                 let key = keys::load(kind);
@@ -349,20 +404,21 @@ impl QuillHub {
             })
             .await;
             this.update(cx, |this, cx| {
-                if this.setup.epoch != epoch || this.setup.key_kind != Some(kind) {
+                if this.setup.epoch != epoch || this.setup.list_epoch != list_epoch || this.setup.key_kind != Some(kind) {
                     return;
                 }
                 this.setup.models_busy = false;
-                match res {
-                    Ok(list) => {
-                        let list = chat_models(kind, list);
-                        if !list.contains(&this.setup.model) {
-                            this.setup.model = list.first().cloned().unwrap_or_default();
-                        }
-                        this.setup.models = list;
+                this.setup.eu_refused = matches!(&res, Err(e) if super::service::eu_key_refused(kind, &url_used, e.kind));
+                let picker = match res {
+                    Ok(list) => super::models::picker(kind, Some(&chat_models(kind, list)), &this.setup.model),
+                    Err(e) => {
+                        this.setup.models_error = Some(e.message);
+                        super::models::picker(kind, None, &this.setup.model)
                     }
-                    Err(e) => this.setup.models_error = Some(e.message),
-                }
+                };
+                this.setup.models = picker.all().cloned().collect();
+                this.setup.recommended = picker.recommended;
+                this.setup.model = picker.selected;
                 cx.notify();
             })
             .ok();
@@ -377,7 +433,7 @@ impl QuillHub {
         cx.notify();
     }
 
-    fn setup_target(&self) -> Option<ProviderSetup> {
+    pub(crate) fn setup_target(&self) -> Option<ProviderSetup> {
         let kind = self.setup.kind()?;
         if self.setup.model.is_empty() {
             return None;
@@ -386,6 +442,7 @@ impl QuillHub {
             ProviderKind::Ollama | ProviderKind::LmStudio => {
                 self.setup.servers.iter().find(|s| s.0 == kind).map(|s| s.1.clone()).unwrap_or_else(|| kind.default_base_url().into())
             }
+            k if k.needs_key() => self.setup.key_url(k).ok()?,
             _ => kind.default_base_url().into(),
         };
         Some(ProviderSetup { kind, base_url, model: self.setup.model.clone() })
@@ -401,6 +458,8 @@ impl QuillHub {
         self.setup.testing = true;
         self.setup.test = None;
         self.setup.test_step = "Conectando…".into();
+        self.setup.eu_refused = false;
+        let (test_kind, test_url) = (target.kind, target.base_url.clone());
         let engine = self.engine.handle();
         let epoch = self.setup.epoch;
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Result<String, Result<String, LlmError>>>();
@@ -430,6 +489,9 @@ impl QuillHub {
                             }
                             Err(res) => {
                                 this.setup.testing = false;
+                                if let Err(e) = &res {
+                                    this.setup.eu_refused = super::service::eu_key_refused(test_kind, &test_url, e.kind);
+                                }
                                 this.setup.test = Some(res.map_err(|e| e.message));
                                 true
                             }
@@ -450,6 +512,7 @@ impl QuillHub {
     pub(crate) fn setup_finish(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.setup_target() else { return };
         let (kind, model, url) = (target.kind, target.model.clone(), target.base_url.clone());
+        let region = self.setup.region.filter(|r| kind.regions().contains(r));
         self.change_prefs(
             |p| {
                 p.enabled = true;
@@ -457,6 +520,21 @@ impl QuillHub {
                 p.models.insert(kind.id().to_string(), model.clone());
                 if matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) {
                     p.base_url = if url == kind.default_base_url() { String::new() } else { url.clone() };
+                }
+                if kind.needs_key() {
+                    // An official address (of any region) is saved as its region, never as a custom address.
+                    if super::prefs::is_official(kind, &url) {
+                        p.custom_urls.remove(kind.id());
+                        if let Some(r) = Region::of_url(&url).filter(|r| kind.regions().contains(r)) {
+                            p.regions.insert(kind.id().to_string(), r.id().to_string());
+                        }
+                    } else {
+                        p.custom_urls.insert(kind.id().to_string(), url.clone());
+                        // The region chosen stays, for when the address is reset.
+                        if let Some(r) = region {
+                            p.regions.insert(kind.id().to_string(), r.id().to_string());
+                        }
+                    }
                 }
             },
             cx,
@@ -479,7 +557,7 @@ impl QuillHub {
             (Stage::Detail, Some(p)) => (path_label(p).into(), match p {
                 Path::Engine => "Folio trae su propio motor: el modelo se descarga una vez y todo se queda en este equipo.",
                 Path::Server => "Ollama o LM Studio, si ya los usas en este equipo. Nada sale de él.",
-                Path::Key => "Tu cuenta de Mistral, OpenAI, Anthropic o Google. Lo que Quill lea para responder irá a ese proveedor, y cada respuesta lo dice.",
+                Path::Key => "Tu cuenta de Mistral, OpenAI, Anthropic, Google, Meta o DeepSeek. Lo que Quill lea para responder irá a ese proveedor, y cada respuesta lo dice.",
                 Path::Fake => "Solo para pruebas: responde sin modelo, siempre igual.",
             }.into()),
         };
@@ -547,7 +625,7 @@ impl QuillHub {
         let mut paths = vec![
             (Path::Engine, IconName::Zap, "Motor de Folio", "En este equipo, sin instalar nada. Folio descarga un modelo adecuado a tu equipo.", Some("Recomendada")),
             (Path::Server, IconName::Monitor, "Un servidor que ya tienes", "Ollama o LM Studio, si ya los tienes abiertos en este equipo.", Some("Recomendada")),
-            (Path::Key, IconName::KeyRound, "Con tu clave", "Mistral (europea, recomendada), OpenAI, Claude o Gemini. Lo que Quill lea para responder va a ese proveedor.", None),
+            (Path::Key, IconName::KeyRound, "Con tu clave", "Mistral (empresa europea, recomendada), OpenAI, Claude, Gemini, Meta o DeepSeek. Lo que Quill lea para responder va a ese proveedor.", None),
         ];
         if super::service::fake_mode() {
             paths.push((Path::Fake, IconName::Puzzle, "Proveedor de prueba", "Solo en compilaciones de desarrollo: respuestas fijas, sin modelo.", None));
@@ -716,12 +794,15 @@ impl QuillHub {
         for (r, pair) in kinds.chunks(2).enumerate() {
             let mut row = div().flex().gap(t.space_1_5);
             for (c, k) in pair.iter().copied().enumerate() {
-                let desc = super::service::european_note(k).unwrap_or(match k {
-                    ProviderKind::OpenAi => "OpenAI, Estados Unidos.",
-                    ProviderKind::Anthropic => "Anthropic, Estados Unidos.",
-                    ProviderKind::Gemini => "Google, Estados Unidos.",
+                let desc = match k {
+                    ProviderKind::Mistral => "Mistral AI, Francia. Con región UE.",
+                    ProviderKind::OpenAi => "OpenAI, Estados Unidos. Con región UE.",
+                    ProviderKind::Anthropic => "Anthropic, Estados Unidos. Sin versión para la UE.",
+                    ProviderKind::Gemini => "Google, Estados Unidos. Sin versión para la UE.",
+                    ProviderKind::Meta => "Meta, Estados Unidos. Sin versión para la UE.",
+                    ProviderKind::DeepSeek => "DeepSeek, China. Procesa y guarda en China.",
                     _ => "",
-                });
+                };
                 let mut card = RadioCard::new(("quill-setup-keykind", r * 2 + c), IconName::Cloud, super::service::short_label(k), desc, k == kind)
                     .on_select(cx.listener(move |this, _, _, cx| this.setup_key_kind(k, cx)));
                 if super::service::recommended(k) {
@@ -734,7 +815,7 @@ impl QuillHub {
             }
             grid = grid.child(row);
         }
-        let mut col = div().flex().flex_col().gap(t.space_3).child(grid);
+        let mut col = div().flex().flex_col().gap(t.space_3).child(grid).child(self.setup_region_block(kind, t, cx));
         match self.setup.key_place {
             Some(place) => {
                 col = col.child(
@@ -761,10 +842,13 @@ impl QuillHub {
                 );
                 if self.setup.models_busy {
                     col = col.child(busy_line(t, &format!("Pidiendo a {} sus modelos…", kind.label())));
-                } else if let Some(e) = self.setup.models_error.clone() {
-                    col = col.child(Callout::new().tone(CalloutTone::Danger).icon(IconName::CircleAlert).text(format!("{e} Comprueba la clave o cámbiala.")));
-                } else if !self.setup.models.is_empty() {
-                    col = col.child(self.setup_models_list(t, cx));
+                } else {
+                    if let Some(e) = self.setup.models_error.clone().filter(|_| !self.setup.eu_refused) {
+                        col = col.child(Callout::new().tone(CalloutTone::Danger).icon(IconName::CircleAlert).text(format!("{e} Comprueba la clave, la región o la dirección.")));
+                    }
+                    if !self.setup.models.is_empty() {
+                        col = col.child(self.setup_models_list(t, cx));
+                    }
                 }
             }
             None => {
@@ -793,13 +877,154 @@ impl QuillHub {
                     );
             }
         }
-        col.child(self.test_line(t)).into_any_element()
+        // («Probar» answers under the model list, `setup_models_list`.)
+        col.child(self.setup_advanced_block(kind, t, cx)).into_any_element()
+    }
+
+    /// The region selector (providers with several) and what is true about where the provider processes.
+    fn setup_region_block(&mut self, kind: ProviderKind, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let custom = self.setup.key_url(kind).map(|u| !super::prefs::is_official(kind, &u)).unwrap_or(true);
+        let note = if custom {
+            Some("Con una dirección propia, Folio no sabe dónde se procesa.")
+        } else {
+            super::service::provider_note(kind, self.setup.region)
+        };
+        let regions = kind.regions();
+        let mut row = div().flex().items_center().gap(t.space_3);
+        if !regions.is_empty() && !custom {
+            let sel = regions.iter().position(|r| Some(*r) == self.setup.region).unwrap_or(0);
+            let opts = regions.iter().map(|r| (SharedString::from(r.label()), None)).collect();
+            let hub = cx.entity();
+            row = row
+                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Región"))
+                .child(Segmented::new("quill-setup-region", opts, sel).on_select(move |i, _, cx| {
+                    let r = regions[i];
+                    hub.update(cx, |this, cx| this.setup_region(r, cx));
+                }));
+        }
+        let mut col = div().flex().flex_col().gap(t.space_1_5);
+        match super::service::no_eu_notice(kind).filter(|_| !custom) {
+            // No EU option: a visible notice, not a footnote.
+            Some(n) => col = col.child(Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(n)),
+            None => {
+                let note_el = note.map(|n| div().flex_1().min_w_0().text_size(t.text_xs).text_color(t.text_muted).child(n));
+                col = col.child(row.children(note_el));
+            }
+        }
+        if self.setup.eu_refused {
+            col = col.child(
+                Callout::new()
+                    .tone(CalloutTone::Danger)
+                    .icon(IconName::KeyRound)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(t.space_2)
+                            .child(div().text_size(t.text_sm).text_color(t.text).child(super::service::EU_KEY_REFUSED))
+                            .child(Button::new("quill-setup-use-global", "Usar la región Global").sm().on_click(cx.listener(|this, _, _, cx| this.setup_region(Region::Global, cx)))),
+                    ),
+            );
+        }
+        col.into_any_element()
+    }
+
+    pub(crate) fn setup_region(&mut self, r: Region, cx: &mut Context<Self>) {
+        let Some(kind) = self.setup.key_kind else { return };
+        let was_official = self.setup.key_url(kind).ok() == Some(self.setup.official_url(kind));
+        self.setup.region = Some(r);
+        self.setup.test = None;
+        self.setup.eu_refused = false;
+        if was_official {
+            let url = self.setup.official_url(kind);
+            self.setup.custom_url = url.clone();
+            self.url_field.update(cx, |f, cx| f.set_value(&url, cx));
+        }
+        // Each region serves its own models (docs.mistral.ai/studio-api/regional-inference).
+        self.setup_list_key_models(cx);
+        cx.notify();
+    }
+
+    /// «Restablecer»: back to the official address of the chosen region.
+    pub(crate) fn setup_reset_url(&mut self, cx: &mut Context<Self>) {
+        let Some(kind) = self.setup.key_kind else { return };
+        let url = self.setup.official_url(kind);
+        self.setup.custom_url = url.clone();
+        self.setup.url_error = None;
+        self.setup.test = None;
+        self.url_field.update(cx, |f, cx| f.set_value(&url, cx));
+        self.setup_list_key_models(cx);
+        cx.notify();
+    }
+
+    /// The «Dirección del servidor» field changed (`submit`: Enter, which checks it by listing the models).
+    pub(crate) fn setup_url_edited(&mut self, submit: bool, cx: &mut Context<Self>) {
+        self.setup.custom_url = self.url_field.read(cx).value().to_string();
+        self.setup.test = None;
+        self.setup.url_error = None;
+        if submit {
+            self.setup_list_key_models(cx);
+        }
+        cx.notify();
+    }
+
+    /// «Avanzado» (folded): the server address, for a proxy or gateway that speaks the provider's API.
+    fn setup_advanced_block(&mut self, kind: ProviderKind, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.setup.advanced;
+        let head = div()
+            .id("quill-setup-advanced")
+            .flex()
+            .items_center()
+            .gap(t.space_1)
+            .cursor_pointer()
+            .text_size(t.text_sm)
+            .text_color(t.text_muted)
+            .hover(|s| s.text_color(t.text))
+            .child(Icon::new(if open { IconName::ChevronDown } else { IconName::ChevronRight }).size(t.icon_sm).color(t.text_faint))
+            .child("Avanzado")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.setup.advanced = !this.setup.advanced;
+                cx.notify();
+            }));
+        let mut col = div().flex().flex_col().gap(t.space_1_5).child(head);
+        if open {
+            let official = self.setup.official_url(kind);
+            let is_custom = self.setup.custom_url.trim().trim_end_matches('/') != official;
+            let hint = self.setup.url_error.clone().unwrap_or_else(|| {
+                format!("Solo para un proxy o una pasarela que hable la API de {}. Pulsa Intro para comprobarla.", kind.label())
+            });
+            let body = div()
+                .flex()
+                .flex_col()
+                .gap(t.space_1_5)
+                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Dirección del servidor"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space_2)
+                        .child(div().flex_1().child(self.url_field.clone()))
+                        .child(Button::new("quill-setup-url-reset", "Restablecer").sm().ghost().disabled(!is_custom).on_click(cx.listener(|this, _, _, cx| this.setup_reset_url(cx)))),
+                )
+                .child(div().text_size(t.text_xs).text_color(if self.setup.url_error.is_some() { t.danger } else { t.text_faint }).child(hint));
+            col = col.child(fade_in(body, replay_id("quill-setup-adv", 0), t));
+        }
+        col.into_any_element()
     }
 
     /// The models to pick from (radio rows).
     fn setup_models_list(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut list = div().id("quill-setup-models").flex().flex_col().max_h(px(220.)).overflow_y_scroll().rounded(t.radius_md).border_1().border_color(t.border).bg(t.surface_sunken);
+        let recommended = self.setup.recommended.clone();
+        let header = |text: &'static str| {
+            div().flex_none().px(t.space_3).pt(t.space_2).pb(t.space_1).text_size(t.text_2xs).font_weight(FontWeight::SEMIBOLD).text_color(t.text_faint).child(text)
+        };
         for (i, m) in self.setup.models.clone().into_iter().enumerate() {
+            if i == recommended.len() && !recommended.is_empty() {
+                list = list.child(header("OTROS MODELOS"));
+            }
+            let note = recommended.get(i).filter(|(r, _)| *r == m).map(|(_, n)| *n);
             let on = self.setup.model == m;
             let pick = m.clone();
             list = list.child(
@@ -816,6 +1041,8 @@ impl QuillHub {
                     .hover(|s| s.bg(t.surface_hover))
                     .child(Radio::new(("quill-setup-model-r", i), on))
                     .child(div().flex_1().min_w_0().text_color(if on { t.text_strong } else { t.text }).child(m))
+                    .children(note.map(|n| div().flex_none().text_size(t.text_xs).text_color(t.text_muted).child(n)))
+                    .children((i == 0 && note.is_some()).then(|| StatusChip::new("Recomendado").tone(Tone::Accent).icon(IconName::Sparkles)))
                     .on_click(cx.listener(move |this, _, _, cx| this.setup_pick_model(pick.clone(), cx))),
             );
         }
@@ -923,6 +1150,8 @@ pub fn chat_models(kind: ProviderKind, list: Vec<String>) -> Vec<String> {
                 && !["audio", "realtime", "transcribe", "tts", "image", "search", "embedding"].iter().any(|x| m.contains(x)),
             ProviderKind::Anthropic => m.starts_with("claude"),
             ProviderKind::Mistral => !["embed", "moderation", "ocr", "transcribe"].iter().any(|x| m.contains(x)),
+            // Meta lists Muse Image, Voice Transcribe and SAM with the chat models (dev.meta.ai/docs/models).
+            ProviderKind::Meta => !["image", "voice", "transcribe", "sam-"].iter().any(|x| m.contains(x)),
             ProviderKind::Gemini => {
                 let m = m.trim_start_matches("models/");
                 m.starts_with("gemini") && !["embedding", "image", "tts", "audio", "live"].iter().any(|x| m.contains(x))
@@ -972,5 +1201,6 @@ mod tests {
         assert_eq!(chat_models(ProviderKind::Gemini, gem), ["gemini-2.5-flash"]);
         assert_eq!(chat_models(ProviderKind::Anthropic, vec!["claude-sonnet-4-5".into()]), ["claude-sonnet-4-5"]);
         assert_eq!(chat_models(ProviderKind::Mistral, vec!["mistral-medium-latest".into(), "mistral-embed".into(), "mistral-moderation-latest".into()]), ["mistral-medium-latest"]);
+        assert_eq!(chat_models(ProviderKind::Meta, vec!["muse-spark-1.3".into(), "muse-image-1.0".into(), "sam-3.1".into(), "muse-voice-transcribe-1.0".into()]), ["muse-spark-1.3"]);
     }
 }

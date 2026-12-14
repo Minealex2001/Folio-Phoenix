@@ -8,17 +8,32 @@
 //! - `FOLIO_QUILL_FAKE=1`: Quill on with the deterministic fake provider, without touching `quill.json`.
 //! - `FOLIO_QUILL_FAKE_MODEL=<fake|fake-slow|fake-truncated|fake-error-<kind>>`: its script (`folio_llm::fake`).
 //! - `FOLIO_QUILL_FAKE_DELAY_MS=<ms>`: pause between streamed words (40 by default).
-//! - `FOLIO_QUILL_FAKE_AS=<mistral|openai|anthropic|gemini|ollama|lmstudio>`: the fake plays that provider (its
+//! - `FOLIO_QUILL_FAKE_AS=<mistral|openai|anthropic|gemini|meta|deepseek|ollama|lmstudio>`: the fake plays that provider (its
 //!   consent sheet, its «salió del equipo» line), still with no network.
+//! - `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<port>`: requests to `https://<host>/<path>` (model lists, «Probar»,
+//!   questions) go to `<server>/<host>/<path>`, a local stand-in (`backend::test_wire_url`).
 
 pub mod answer_text;
 mod backend;
+// Actions with permission: the chat's tool host, the permission card (reusable) and the list of changes.
+pub mod changes;
+pub mod host;
+pub mod permission_card;
 mod chat;
 mod consent;
 mod engine_glue;
 mod engine_impl;
 mod glue;
 pub mod keys;
+// Automatic memory: the learner, Quill › Memoria, «Importar de otra IA» and its section of Ajustes.
+pub mod learn;
+pub mod memory_import;
+pub mod memory_view;
+pub mod settings_memory;
+// The local MCP server: the host, its lifecycle and dialogs; Ajustes › Quill › «Conectar otras apps (MCP)».
+pub mod mcp_glue;
+pub mod settings_mcp;
+mod models;
 mod panel;
 pub mod prefs;
 mod screen;
@@ -44,6 +59,9 @@ pub struct Quill {
     pub overlays: Entity<QuillView>,
     #[allow(dead_code)]
     pub settings: Entity<QuillView>,
+    /// The local MCP server (`mcp_glue.rs`) and its questions over the window.
+    pub mcp: Entity<mcp_glue::McpGlue>,
+    pub mcp_dialogs: Entity<mcp_glue::McpDialogs>,
 }
 
 struct SettingsPane(Entity<QuillView>);
@@ -61,7 +79,74 @@ impl Quill {
         let overlays = mk(Place::Overlays, cx);
         let settings = mk(Place::Settings, cx);
         cx.set_global(SettingsPane(settings.clone()));
-        Self { hub, panel, full, overlays, settings }
+        let (mcp, mcp_dialogs) = mcp_glue::create(hub.clone(), cx);
+        Self { hub, panel, full, overlays, settings, mcp, mcp_dialogs }
+    }
+}
+
+/// The sub-pages of Ajustes › «Quill e IA», shown indented under it in the Ajustes sidebar only while it is
+/// selected (owner, 2026-12-14: not one long vertical page). A page appears only once it has something real
+/// in it: «Permisos» waits for the actions interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SettingsPage {
+    /// On/off and what Quill is.
+    #[default]
+    General,
+    /// Provider, region, key, model, advanced address, consent per provider.
+    Model,
+    /// What Quill may change on its own (rules per kind of action).
+    Permissions,
+    /// Automatic memory: sources, learning.
+    Memory,
+    /// «Conectar otras apps (MCP)».
+    Apps,
+    /// The notebook's index, meaning search and the engine's models on disk.
+    Index,
+}
+
+impl SettingsPage {
+    /// The pages offered today, in order.
+    pub fn offered() -> &'static [SettingsPage] {
+        &[SettingsPage::General, SettingsPage::Model, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::Index]
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsPage::General => "General",
+            SettingsPage::Model => "Modelo y proveedor",
+            SettingsPage::Permissions => "Permisos",
+            SettingsPage::Memory => "Memoria",
+            SettingsPage::Apps => "Conectar otras apps",
+            SettingsPage::Index => "Índice y motor",
+        }
+    }
+    /// Extra words for the Ajustes search.
+    pub fn keywords(self) -> &'static str {
+        match self {
+            SettingsPage::General => "activar quill asistente",
+            SettingsPage::Model => "modelo proveedor clave api mistral openai claude gemini meta deepseek ollama lm studio region europa url avanzado",
+            SettingsPage::Permissions => "permisos permitir siempre nunca acciones cambios",
+            SettingsPage::Memory => "memoria recuerdos aprender importar",
+            SettingsPage::Apps => "mcp conectar apps claude desktop cursor token cliente",
+            SettingsPage::Index => "indice busqueda significado motor modelos descargados",
+        }
+    }
+}
+
+/// The page Ajustes is showing (read by the hub's `render_settings` and the section files).
+#[derive(Clone, Copy, Default)]
+pub struct SettingsPageGlobal(pub SettingsPage);
+impl Global for SettingsPageGlobal {}
+
+/// The current sub-page of Ajustes › Quill.
+pub fn settings_page(cx: &App) -> SettingsPage {
+    cx.try_global::<SettingsPageGlobal>().map(|g| g.0).unwrap_or_default()
+}
+
+/// Show another sub-page: redraws Quill's settings view.
+pub fn set_settings_page(page: SettingsPage, cx: &mut App) {
+    cx.set_global(SettingsPageGlobal(page));
+    if let Some(p) = cx.try_global::<SettingsPane>().map(|p| p.0.clone()) {
+        p.update(cx, |_, cx| cx.notify());
     }
 }
 

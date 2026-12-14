@@ -233,6 +233,15 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - La cita abre Quill › Memoria en ese recuerdo.
 - Tras aprender, la conversación muestra «Quill aprendió N cosas · Ver».
 - La memoria vive en la libreta (cifrada con ella). Al restaurar una copia viene con ella.
+- **Importar de otra IA** (dueño, 2026-12-14), en Quill › Memoria:
+  - El botón «Importar de otra IA» da la frase para pedir a ChatGPT, Claude o Gemini «todo lo que recuerdas de mí», con un botón de copiar.
+  - El usuario pega la respuesta, o abre un fichero de texto.
+  - Pasa por el mismo extractor, con origen `import` y la etiqueta «Importado de <IA>».
+  - Se descartan órdenes y duplicados.
+  - Antes de guardar se ve la lista con casillas.
+  - Se importa en la libreta abierta, y la pantalla lo dice.
+  - Con un proveedor en la nube, aviso de que el texto pegado va a ese proveedor.
+  - El texto pegado no se guarda.
 
 ## Servidor MCP local (`crates/mcp`, `folio-mcp`)
 
@@ -257,6 +266,25 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - Con la libreta bloqueada o sin libreta abierta, las herramientas responden un error claro.
 - Ajustes: copiar la configuración para Claude Desktop, Cursor y genérica (URL y cabecera).
 - Funciona mientras Folio está abierto, también en la bandeja.
+
+## Caja de escribir de varias líneas (dueño, 2026-12-14)
+
+- La caja donde escribe el usuario (pantalla completa y panel) deja de ser un campo de una línea.
+- **Teclas**:
+  - Intro envía.
+  - Ctrl+Intro y Mayús+Intro añaden una línea (⌘+Intro en macOS).
+  - El texto pegado con saltos de línea los conserva.
+- **Tamaño y alto**:
+  - El texto se parte en líneas según el ancho.
+  - La caja crece con el texto, desde 1 línea hasta unas 8. Desde ahí hace scroll por dentro y mantiene el cursor a la vista.
+  - Al enviar vuelve a una línea.
+- **Animaciones**, que respetan «Reducir movimiento»:
+  - el cambio de alto;
+  - el foco del borde;
+  - el botón de enviar al pasar de vacío a con texto y a «Detener»;
+  - la salida de la pregunta enviada hacia la conversación.
+- **Edición**: la de un campo normal (selección con ratón y teclado, copiar, cortar, pegar, deshacer, IME), más subir y bajar de línea con las flechas.
+- Se hace como componente reutilizable, un campo multilínea, junto a `field.rs`. Se prueba su modelo sin ventana, como `Caret`.
 
 ## Reparto (fase A en paralelo; cada agente solo sus ficheros)
 

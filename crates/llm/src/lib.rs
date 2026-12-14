@@ -20,11 +20,11 @@ pub mod engine;
 pub mod hardware;
 
 pub use anthropic::AnthropicProvider;
-pub use fake::{FakeProvider, FakeScript};
+pub use fake::{FakeCall, FakeProvider, FakeScript};
 pub use gemini::GeminiProvider;
 pub use openai::OpenAiCompat;
 
-/// The chat provider for a configuration: the embedded engine, Ollama, LM Studio, OpenAI and Mistral speak Chat
+/// The chat provider for a configuration: the embedded engine, Ollama, LM Studio, OpenAI, Mistral, Meta and DeepSeek speak Chat
 /// Completions ([`OpenAiCompat`]); Anthropic and Gemini have their own clients; `Fake` is deterministic.
 pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
     match cfg.kind {
@@ -32,7 +32,9 @@ pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
         | ProviderKind::Ollama
         | ProviderKind::LmStudio
         | ProviderKind::OpenAi
-        | ProviderKind::Mistral => {
+        | ProviderKind::Mistral
+        | ProviderKind::Meta
+        | ProviderKind::DeepSeek => {
             Box::new(OpenAiCompat::new(cfg))
         }
         ProviderKind::Anthropic => Box::new(AnthropicProvider::new(cfg)),

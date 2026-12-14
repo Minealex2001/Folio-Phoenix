@@ -20,6 +20,7 @@ mod instance;
 mod shell;
 mod tray;
 mod field;
+mod textarea;
 mod quill;
 mod keys;
 mod quick_unlock;
