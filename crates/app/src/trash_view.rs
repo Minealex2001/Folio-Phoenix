@@ -118,7 +118,11 @@ fn now_ms() -> i64 {
 
 impl TrashView {
     pub fn new(db: PathBuf, writer: WriterHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextEditor::new(window, cx));
+        let search = cx.new(|cx| {
+            let mut e = TextEditor::new(window, cx);
+            e.set_placeholder("Buscar en la papelera");
+            e
+        });
         search.update(cx, |e, cx| e.load(String::new(), 0..0, window, cx));
         let sub = cx.subscribe_in(&search, window, |_, _, ev: &EditorEvent, _, cx| {
             if matches!(ev, EditorEvent::Edited { .. }) {
