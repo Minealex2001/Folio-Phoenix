@@ -43,7 +43,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión. Icono de macOS (2026-12-14):
     `tools/macos/icons.sh` añade un `Assets.car` (Icon Composer, `actool` de Xcode 26+) para macOS 26+;
     cada Nightly tiene su propio `CFBundleVersion`; la CI (`macos-icon`) pide a macOS el icono en macOS 26
-    y 27. La baldosa gris que vio el dueño en macOS 27 no se reproduce en CI: sin confirmar en su Mac.
+    y 27, solo cuando cambian ficheros del icono o a mano. La baldosa gris que vio el dueño en macOS 27 no se reproduce en CI: sin confirmar en su Mac.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
@@ -69,7 +69,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   transcripción, con audios sintéticos generados por ti (TTS).
 - **Instalaciones y descargas:** fuentes oficiales, ámbito de usuario; parar si pide elevación de
   administrador. Sin cambios permanentes en el PATH. No enviar datos del dueño a ningún sitio.
-- **Git:** el remoto `origin` es `Minealex2001/Folio-Phoenix` en GitHub (creado el 2026-12-10 a petición del dueño; **el dueño lo hizo público** ese mismo día para que las compilaciones de GitHub no costaran: todo lo que se sube lo puede leer cualquiera, así que nada de secretos, datos del dueño, rutas con datos personales ni audios o transcripciones reales en commits, ni en mensajes de commit, ni en registros de CI). El trabajo terminado se confirma directamente en `master` y se sube con `git push`. Solo `master`: las ramas de agentes locales no se suben. Excepción (dueño, 2026-12-10): los agentes en la nube entregan en ramas `cloud/<tema>` con su PR; no se fusionan solas, las revisa el dueño. Cada subida a `cloud/**` genera instaladores como artefactos de la compilación, sin publicarlos; la Nightly pública sale solo de `master`. Nunca `--force`. No cambiar la visibilidad del repositorio.
+- **Git:** el remoto `origin` es `Minealex2001/Folio-Phoenix` en GitHub (creado el 2026-12-10 a petición del dueño; **el dueño lo hizo público** ese mismo día para que las compilaciones de GitHub no costaran: todo lo que se sube lo puede leer cualquiera, así que nada de secretos, datos del dueño, rutas con datos personales ni audios o transcripciones reales en commits, ni en mensajes de commit, ni en registros de CI). `master` está protegida en GitHub (comprobado el 2026-12-14: «Changes must be made through a pull request»): el trabajo terminado va en una rama corta (`ci/<tema>` para CI y herramientas) con su PR a `master`, que fusiona el dueño. Las ramas de agentes locales no se suben. Excepción (dueño, 2026-12-10): los agentes en la nube entregan en ramas `cloud/<tema>` con su PR; no se fusionan solas, las revisa el dueño. Cada subida a `cloud/**` genera instaladores como artefactos de la compilación, sin publicarlos; la Nightly pública sale solo de `master`. Nunca `--force`. No cambiar la visibilidad del repositorio.
 
 ## Cómo quiere trabajar el dueño
 
@@ -104,7 +104,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `reuniones`).
 - Aspecto aprobado: superficies casi negras, acento verde musgo (elegible), títulos de página con serifa
   (opción serif/sans), barra lateral densa, tira de pestañas, propiedades de página en una línea, panel
-  derecho con pestañas (Quill / Esquema / Enlaces / Apps / Grafo), barra de estado inferior.
+  derecho con barra de iconos en el borde (Quill aparte arriba; Esquema / Historial / Enlaces / Grafo;
+  elegida por el dueño el 2026-12-14 en `crates/ui/mockup/panel-derecho/`, opción A, en lugar de las
+  pestañas de texto, que no cabían), barra de estado inferior.
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
   en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),
   integraciones (pestaña Apps).
@@ -201,9 +203,18 @@ del evento externo y su proveedor.
 - `./x.ps1 worker` compila `folio-meeting-worker` (release, directorio `E:\fmw`) y lo copia junto a
   `folio.exe`. Usa whisper-rs `=0.16.0` con Vulkan; habla NDJSON por stdio.
 - `./x.ps1 test --workspace` antes de cada commit.
+- Nightly local de Windows: `tools\windows\nightly.ps1 [-Instalar] [-Abrir]` (instalador en `target\nightly`,
+  sin firmar; ver `docs/ACTUALIZACIONES.md`).
 - CI parcial (tools/ci/scope.sh): a mano, Actions › CI › Run workflow con «paquetes» (`core store app`…) y «sistemas»
   (`windows macos linux`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
   `[ci-sistemas: linux]`. En `master` siempre corre entera; una ejecución parcial no guarda caché.
+- Máquinas Mac de GitHub (2026-12-14): son pocas a la vez y a veces no hay. Por eso la Release no espera a
+  macOS (`publish` sale con Windows y Linux; `publish-macos` añade el instalador y su entrada del índice
+  cuando termina, con `tools/ci/update-index.sh`), y en `cloud/**` solo se hace el instalador de macOS si el
+  commit dice `[instalador-mac]` (la CI sigue compilando y probando macOS). Un job atascado se relanza con
+  `gh run rerun <id> --failed`.
+- Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
+  (`save-if`); las demás ramas leen la suya. La CI compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
 - El ejecutable `target\debug\folio.exe` queda bloqueado mientras corre: cerrar tu propio proceso
   (comprobando PID y ruta) antes de compilar y reabrirlo después con `--open-largest` para el dueño.
 - Fusionar trabajo de agentes: `git merge --squash <rama>`, resolver conflictos conservando ambos lados,

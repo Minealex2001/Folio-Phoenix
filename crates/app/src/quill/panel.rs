@@ -9,9 +9,9 @@ use gpui::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px};
 
 use super::service::{QuillHub, Surface};
 
-/// The panel's column for the Quill tab: like `SidePanel`, but the body fills the height without its own
+/// The panel's column for Quill: like `SidePanel` without the header (Quill's bar is its header), but the body fills the height without its own
 /// scroll or padding (the conversation scrolls itself and keeps the composer at the bottom).
-pub fn panel_column(header: impl IntoElement, open: bool, body: AnyElement, cx: &App) -> AnyElement {
+pub fn panel_column(open: bool, body: AnyElement, cx: &App) -> AnyElement {
     let t = tokens(cx).clone();
     let column = div()
         .w(t.side_panel_width)
@@ -24,7 +24,6 @@ pub fn panel_column(header: impl IntoElement, open: bool, body: AnyElement, cx: 
         .border_color(t.border_subtle)
         .text_color(t.text)
         .text_size(t.text_md)
-        .child(header)
         .child(div().flex_1().min_h_0().flex().flex_col().child(body));
     let full = t.side_panel_width;
     let clip = div().h_full().flex_none().flex().justify_end().overflow_hidden().child(column);

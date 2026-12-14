@@ -45,6 +45,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Line tables only (symbols and file:line for backtraces, which the crash report and smoke.sh need, but
+  # no variables or types): a much smaller target dir, so the caches fit, and faster linking.
+  # https://doc.rust-lang.org/cargo/reference/profiles.html#debug
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   # Unit tests of the system pieces whose logic needs no desktop (entry files, socket, paths, URLs, time).
   APP_UNIT_TESTS: "autostart:: instance:: shell:: paths:: tray:: clock:: wording:: file_assoc:: diag:: crash:: prefs:: quick_unlock:: syscal::"
 
@@ -60,6 +64,7 @@ jobs:
       windows: ${{ steps.s.outputs.windows }}
       macos: ${{ steps.s.outputs.macos }}
       linux: ${{ steps.s.outputs.linux }}
+      icon: ${{ steps.icon.outputs.icon }}
     steps:
       - uses: actions/checkout@v7
       - id: s
@@ -69,6 +74,19 @@ jobs:
           MSG: ${{ github.event.head_commit.message }}
           REF: ${{ github.ref }}
         run: bash tools/ci/scope.sh
+      # Whether this push touches what macOS shows as Folio's icon (job macos-icon). Runs by hand always
+      # check it; so does a push whose earlier commit is unknown (a new branch, a forced push).
+      - id: icon
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          icon=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+             && git fetch --quiet --depth=1 origin "$BEFORE" 2>/dev/null; then
+            git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
+            grep -qE '^(assets/icon/|tools/macos/|tools/folio-icons/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || icon=false
+          fi
+          echo "icon=$icon" | tee -a "$GITHUB_OUTPUT"
 
   windows:
     needs: scope
@@ -81,8 +99,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          # A partial run does not replace the cache of the whole build.
-          save-if: ${{ needs.scope.outputs.all == 'true' }}
+          # The repository has 10 GB of caches and evicts the oldest: only master's whole run saves one, and
+          # every branch reads it (https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching).
+          save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
       # gpui's Direct3D renderer compiles its shaders with fxc.exe, which its build script cannot find.
       - name: Locate fxc.exe
         shell: pwsh
@@ -115,7 +134,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ needs.scope.outputs.all == 'true' }}
+          save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
       # Xcode 26 or later, for the macOS 26+ icon (Assets.car from actool; tools/macos/icons.sh). The newest
       # non-beta Xcode on the runner: https://github.com/actions/runner-images (macOS images, Xcode).
       - name: Xcode 26 or later
@@ -171,9 +190,11 @@ jobs:
   # https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/). A bare bundle
   # (no app inside, so no full build) with the icon as shipped now must pass; the one with only folio.icns
   # (as until 2026-12-14) and a quarantined copy (a download from the web) are only reported.
+  # Only when the icon's files change (scope.outputs.icon) or by hand: macOS runners are scarce, and the
+  # Release checks the icon of the dmg anyway.
   macos-icon:
     needs: scope
-    if: needs.scope.outputs.macos == 'true' && needs.scope.outputs.app == 'true'
+    if: needs.scope.outputs.macos == 'true' && needs.scope.outputs.app == 'true' && needs.scope.outputs.icon == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -185,6 +206,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: icon
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       # Xcode 26 or later, for the macOS 26+ icon (Assets.car from actool; tools/macos/icons.sh). The newest
       # non-beta Xcode on the runner: https://github.com/actions/runner-images (macOS images, Xcode).
       - name: Xcode 26 or later
@@ -247,7 +269,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ needs.scope.outputs.all == 'true' }}
+          save-if: ${{ needs.scope.outputs.all == 'true' && github.ref == 'refs/heads/master' }}
       - name: Build (app and every test target, or the packages chosen)
         run: |
           cargo test $CARGO_ARGS --no-run
@@ -348,6 +370,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: llm
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: actions/cache@v4
         with:
           path: llm-models

@@ -5,6 +5,13 @@ name: Release
 # workflow. "nightly" replaces the release tagged `nightly`; "beta" and "stable" create v<version> (beta as
 # a pre-release). Pushes to cloud/** build and check the installers as run artifacts, never published.
 #
+# macOS runners are scarce (few at a time on the free plan, and CI wants them too), so:
+#   - Pushes to cloud/** build the macOS installer only when the commit message says [instalador-mac];
+#     CI still builds and tests Folio.app on macOS for every push.
+#   - The release does not wait for macOS: `publish` goes out with Windows and Linux, and `publish-macos`
+#     adds the dmg, the zip and their update entry when the macOS build finishes. If it never gets a
+#     machine, Macs simply stay on the previous version of the channel.
+#
 # The version comes from one place, the workspace Cargo.toml: installer file names, the release title,
 # Info.plist, folio.exe's version resource (crates/app/build.rs) and Setup's own version.
 # Code signing (docs/FIRMA.md) runs only when its secrets exist; without them every signing step says so
@@ -32,7 +39,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}-${{ inputs.channel }}
+  # Schedule runs have no input: they are nightly too, and a newer nightly cancels the older one.
+  group: release-${{ github.ref }}-${{ inputs.channel || 'nightly' }}
   cancel-in-progress: true
 
 env:
@@ -41,6 +49,8 @@ env:
   # Baked into the binaries (crates/update/src/channel.rs): nightly is a separate app with its own data.
   # Schedule and cloud/** pushes have no input, so they are nightly.
   FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
+  # In the notes of a release published before its macOS build finished (publish, publish-macos).
+  MAC_LATER: "El instalador de macOS se añadirá a esta versión cuando termine de compilarse."
 
 jobs:
   # Names and version shared by the three builds and the publish job, computed once.
@@ -114,6 +124,8 @@ jobs:
         with:
           key: release
           cache-directories: C:\fmw
+          # Only master (nightly, beta, stable) saves; cloud/** pushes read master's (the 10 GB limit, ci.yml).
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Locate fxc.exe
         shell: pwsh
         run: |
@@ -281,7 +293,9 @@ jobs:
 
   macos:
     needs: meta
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[instalador-mac]')
     runs-on: macos-latest
+    timeout-minutes: 120
     env:
       FOLIO_VERSION: ${{ needs.meta.outputs.version }}
       TITLE: ${{ needs.meta.outputs.title }}
@@ -300,6 +314,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
+          save-if: ${{ github.ref == 'refs/heads/master' }}
           workspaces: |
             . -> target
             crates/meeting-worker -> ../../target/worker
@@ -420,6 +435,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
+          save-if: ${{ github.ref == 'refs/heads/master' }}
           workspaces: |
             . -> target
             crates/meeting-worker -> ../../target/worker
@@ -492,9 +508,10 @@ jobs:
           name: linux
           path: dist/${{ needs.meta.outputs.base }}-linux-x86_64.AppImage
 
-  # SHA256SUMS of every installer, for every run (published with the release).
+  # SHA256SUMS of the Windows and Linux installers, for every run (macOS has its own artifact and does not
+  # hold this up; `publish` and `publish-macos` sum whatever they publish).
   checksums:
-    needs: [meta, windows, macos, linux]
+    needs: [meta, windows, linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -514,7 +531,7 @@ jobs:
           path: dist/SHA256SUMS
 
   publish:
-    needs: [meta, windows, macos, linux, checksums]
+    needs: [meta, windows, linux, checksums]
     if: ${{ !cancelled() && github.event_name != 'push' && needs.checksums.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -528,9 +545,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # macOS may have finished already (then it goes out now) or not: the sums cover what is here.
+      - name: SHA256SUMS
+        run: |
+          rm -f dist/SHA256SUMS
+          cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS
       - name: Release notes
         env:
           CHANNEL: ${{ inputs.channel || 'nightly' }}
+          BASE: ${{ needs.meta.outputs.base }}
         run: |
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           if [ "$CHANNEL" = nightly ]; then
@@ -543,6 +566,8 @@ jobs:
           {
             echo "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
             echo "Comprueba las descargas con \`SHA256SUMS\`."
+            # publish-macos removes this line when it adds the macOS installer.
+            [ -f "dist/$BASE-macos-arm64.app.zip" ] || echo "$MAC_LATER"
             echo
             if [ -n "$PREV" ]; then
               echo "## Cambios desde $(git describe --tags --always "$PREV" 2>/dev/null || echo "$PREV")"
@@ -572,9 +597,7 @@ jobs:
           else
             gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Folio $VERSION" --notes-file "$N"
           fi
-      # The signed index the apps read (crates/update, docs/ACTUALIZACIONES.md). Without the secret the
-      # release is still published; installed apps just are not told about it.
-      # Secrets in Actions: https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions
+      # The signed index the apps read (crates/update, docs/ACTUALIZACIONES.md).
       - name: Sign and publish the update index
         env:
           GH_TOKEN: ${{ github.token }}
@@ -582,33 +605,52 @@ jobs:
           CHANNEL: ${{ inputs.channel || 'nightly' }}
           BASE: ${{ needs.meta.outputs.base }}
           NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
+        run: bash tools/ci/update-index.sh
+
+  # The macOS installer, added to the release `publish` made once its build finishes (if it was not
+  # there already), and the update index signed again with it.
+  publish-macos:
+    needs: [meta, macos, publish]
+    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHANNEL: ${{ inputs.channel || 'nightly' }}
+      BASE: ${{ needs.meta.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Add macOS to the release
+        id: add
         run: |
-          if [ -z "$FOLIO_UPDATE_SIGNING_KEY" ]; then
-            echo "::notice::Secret FOLIO_UPDATE_SIGNING_KEY is not set: the release is published but no update index is signed, so installed Folios will not see it."
-            exit 0
-          fi
           set -eu
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          if [ "$CHANNEL" = nightly ]; then TAG=nightly; VERSION="$NIGHTLY_VERSION"; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
-          BASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
-          cargo build --release -p folio-sign
-          SIGN=target/release/folio-sign
-          NOTES="$RUNNER_TEMP/notes.txt"
-          printf '%s\n' "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md." > "$NOTES"
-          ASSETS=""
-          add() { # platform file
-            if [ -f "dist/$2" ]; then ASSETS="$ASSETS --asset $1=dist/$2=$BASE_URL/$2"; else echo "::warning::$2 is missing: no $1 update in the index"; fi
-          }
-          add windows-x86_64 "$BASE-windows-x64-setup.exe"
-          add macos-aarch64 "$BASE-macos-arm64.app.zip"
-          add linux-x86_64 "$BASE-linux-x86_64.AppImage"
-          # shellcheck disable=SC2086
-          "$SIGN" index --channel "$CHANNEL" --version "$VERSION" --notes-file "$NOTES" \
-            --published-ms "$(date -u +%s)000" --date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" $ASSETS --out "$RUNNER_TEMP/index.json"
-          mkdir -p index
-          "$SIGN" sign --index "$RUNNER_TEMP/index.json" --out "index/folio-update-$CHANNEL.json"
-          # One pre-release holds the three index files. https://cli.github.com/manual/gh_release_create
-          gh release view update-index >/dev/null 2>&1 || gh release create update-index --prerelease --target "$GITHUB_SHA" \
-            --title "Índices de actualización" --notes "Listas firmadas que leen las apps para buscar actualizaciones. No son versiones: no instalar nada de aquí."
+          if [ "$CHANNEL" = nightly ]; then TAG=nightly; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
+          # A newer release of the channel may have replaced this one meanwhile: leave that one alone.
+          NOW=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha 2>/dev/null || true)
+          if [ "$NOW" != "$GITHUB_SHA" ]; then
+            echo "::notice::$TAG is no longer this commit: macOS is not added"
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if gh release view "$TAG" --json assets -q '.assets[].name' | grep -qxF "$BASE-macos-arm64.app.zip"; then
+            echo "macOS was published with the rest"
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          rm -f dist/SHA256SUMS
+          (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS)
           # https://cli.github.com/manual/gh_release_upload
-          gh release upload update-index "index/folio-update-$CHANNEL.json" --clobber
+          gh release upload "$TAG" "dist/$BASE-macos-arm64.dmg" "dist/$BASE-macos-arm64.app.zip" dist/SHA256SUMS --clobber
+          # https://cli.github.com/manual/gh_release_edit
+          gh release view "$TAG" --json body -q .body | grep -vxF "$MAC_LATER" > "$RUNNER_TEMP/notes.md" || true
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Sign and publish the update index
+        if: steps.add.outputs.skip != 'true'
+        env:
+          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+          NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
+        run: bash tools/ci/update-index.sh

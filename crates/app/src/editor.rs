@@ -307,6 +307,8 @@ pub struct TextEditor {
     code: Option<CodeMode>,
     /// Ctrl+V rewrites URLs (links, the paste menu): off for the page title.
     smart_paste: bool,
+    /// Faint text shown while the editor is empty (fields such as quick capture or a filter).
+    placeholder: Option<SharedString>,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -332,6 +334,7 @@ impl TextEditor {
             menu_open: false,
             code: None,
             smart_paste: true,
+            placeholder: None,
             _subs: vec![blur],
         }
     }
@@ -344,6 +347,11 @@ impl TextEditor {
     /// wrapping long lines or not. `scroll` is the horizontal scroll state of the
     /// container (used to keep the caret in view when lines do not wrap).
     /// Call before `load` (which highlights); for a change while editing call `restyle` after it.
+    /// Faint text shown while the editor is empty.
+    pub fn set_placeholder(&mut self, text: impl Into<SharedString>) {
+        self.placeholder = Some(text.into());
+    }
+
     pub fn set_smart_paste(&mut self, on: bool) {
         self.smart_paste = on;
     }
@@ -919,6 +927,12 @@ impl TextEditor {
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        // GPUI focuses a `track_focus` element from a bubble listener registered before this one,
+        // and bubble listeners run last-registered first: stopping propagation here skips it.
+        // Hosts that swap an editor in (the page) focus it themselves; plain fields rely on this.
+        if !self.focus_handle.is_focused(window) {
+            window.focus(&self.focus_handle, cx);
+        }
         // Ctrl+click on a folded link or mention opens it instead of placing the caret.
         if ev.click_count <= 1
             && (ev.modifiers.control || ev.modifiers.platform)
@@ -1210,6 +1224,22 @@ impl Render for TextEditor {
                 // 8px wider than its container on each side, with 8px padding, so the
                 // text wraps exactly like the read-only text it replaces.
                 None => d.mx(px(-8.)).px(px(8.)).rounded(theme.radius_small).bg(theme.editor_bg),
+            })
+            // Under the text layer, so the caret is painted over it.
+            .when_some(self.placeholder.clone().filter(|_| self.content.is_empty() && self.marked_range.is_none()), |d, p| {
+                let inset = if self.code.is_some() { px(0.) } else { px(8.) };
+                d.relative().child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(inset)
+                        .right(inset)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_color(theme.text_faint)
+                        .child(p),
+                )
             })
             .child(EditorElement {
                 editor: cx.entity(),
