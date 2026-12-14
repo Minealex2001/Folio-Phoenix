@@ -33,8 +33,9 @@ on:
 permissions:
   contents: read
 
+# A run by hand (often a partial one) does not cancel the push run of the same branch, nor the other way round.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
