@@ -52,17 +52,12 @@ impl QuillHub {
             bar = bar.child(IconButton::new("quill-p-mem", IconName::Brain).sm().tooltip("Memoria de Quill").on_click(cx.listener(|this, _, _, cx| this.open_memory(None, cx))));
         }
         if ready {
+            if !self.panel_history {
+                if let Some(temp) = self.render_temp_toggle("quill-p-temp", t, cx) {
+                    bar = bar.child(div().mr(t.space_1).child(temp));
+                }
+            }
             bar = bar
-                .child(
-                    IconButton::new("quill-p-temp", IconName::Clock)
-                        .sm()
-                        .selected(self.chat.temporary)
-                        .tooltip(if self.chat.temporary { "Salir del chat temporal" } else { "Chat temporal" })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.panel_history = false;
-                            this.toggle_temporary(cx)
-                        })),
-                )
                 .child(
                     IconButton::new("quill-p-history", IconName::History).sm().selected(self.panel_history).tooltip("Conversaciones").on_click(cx.listener(|this, _, _, cx| {
                         this.panel_history = !this.panel_history;

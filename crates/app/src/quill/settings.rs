@@ -44,6 +44,22 @@ impl QuillHub {
                     .description("Pregunta lo que quieras sobre la libreta abierta. Con Quill apagado no se carga ningún modelo ni se indexa nada.")
                     .control(Switch::new("quill-set-on", p.enabled).disabled(fake).on_change(move |on, _, cx| hub.update(cx, |this, cx| this.change_prefs(|p| p.enabled = on, cx)))),
             )
+            // «Quill en la esquina» (corner.rs): «Ocultar siempre» and «Ocultar en esta página» are undone here
+            .row({
+                let h = cx.entity();
+                SettingsRow::new("Quill en la esquina")
+                    .description("Un botón abajo a la derecha para preguntar sin abrir el panel, con la página abierta como contexto.")
+                    .control(Switch::new("quill-set-corner", p.corner.shown).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.shown = on, cx))))
+            })
+            .when(!p.corner.hidden_pages.is_empty(), |g| {
+                let h = cx.entity();
+                let n = p.corner.hidden_pages.len();
+                g.row(
+                    SettingsRow::new(if n == 1 { "Oculto en 1 página".to_string() } else { format!("Oculto en {n} páginas") })
+                        .description("Las páginas donde elegiste «Ocultar en esta página».")
+                        .control(Button::new("quill-set-corner-pages", "Mostrar en todas").sm().outline().on_click(move |_, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.hidden_pages.clear(), cx)))),
+                )
+            })
             .into_any_element()
     }
 

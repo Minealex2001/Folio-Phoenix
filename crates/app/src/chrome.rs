@@ -30,7 +30,7 @@ const NAV: [(&str, IconName); 6] = [
     ("Tareas", IconName::CircleCheck),
     ("Calendario", IconName::Calendar),
     ("Reuniones", IconName::Video),
-    ("Quill", IconName::Sparkles),
+    ("Quill", IconName::Quill),
 ];
 
 /// The outline panel lists at most this many headings (a 10,000-block page has hundreds).
@@ -780,13 +780,34 @@ impl Render for FolioApp {
         self.meet_window_hooks(window, cx);
         // The meeting cards from the calendar (`cal_meet.rs`) and the toasts share the bottom-right
         // corner, the cards above: at the top they covered the calendar's «+» and view switcher.
-        match self.cal_meet_overlay(cx) {
-            None => {
+        // «Quill en la esquina» (quill/corner.rs) goes under them, over the status bar (and left of the side
+        // panel when it is open): the cards and the toasts stack above it, so nothing overlaps.
+        let corner = self.quill.hub.read(cx).look.corner_mounted();
+        match (self.cal_meet_overlay(cx), corner) {
+            (cards, true) => {
+                let toasts = self.render_toasts(false, cx);
+                let panel = self.panel.is_open() && matches!(self.screens.main, MainView::Page | MainView::Preview);
+                let right = if panel { t.side_panel_width + t.space_4 } else { t.space_4 };
+                root = root.child(
+                    div()
+                        .absolute()
+                        .right(right)
+                        .bottom(t.status_bar_height + t.space_3)
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(t.space_2)
+                        .children(cards)
+                        .children(toasts)
+                        .child(self.quill.corner.clone()),
+                );
+            }
+            (None, false) => {
                 if let Some(toasts) = self.render_toasts(true, cx) {
                     root = root.child(toasts);
                 }
             }
-            Some(cards) => {
+            (Some(cards), false) => {
                 let toasts = self.render_toasts(false, cx);
                 root = root.child(div().absolute().right(t.space_4).bottom(t.space_4).flex().flex_col().items_end().gap(t.space_2).child(cards).children(toasts));
             }
@@ -806,7 +827,15 @@ impl Render for FolioApp {
         // Questions of the local MCP server (quill/mcp_glue.rs): a client, a page to read, a change.
         root = root.child(self.quill.mcp_dialogs.clone());
         // Painted last: marks the end of the frame's CPU work.
-        root.child(canvas(|_, _, _| (), move |_, _, _, _| perf.borrow_mut().end_frame()).absolute().size_0())
+        // (and tells Quill's mascots that a frame was drawn: one no longer painted stops its clock)
+        root.child(
+            canvas(|_, _, _| (), move |_, _, window, cx| {
+                perf.borrow_mut().end_frame();
+                crate::quill::mascot::frame_drawn(window, cx);
+            })
+            .absolute()
+            .size_0(),
+        )
     }
 }
 

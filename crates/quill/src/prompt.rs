@@ -117,7 +117,7 @@ pub fn kind_es(k: SourceKind) -> &'static str {
 }
 
 /// Neutralise our delimiters inside notebook text: every `<` that starts (after optional spaces and `/`)
-/// the word `fuente` or `datos` (any case) becomes `&lt;`. Nothing else changes, so code and Markdown stay
+/// the word `fuente`, `datos`, `perfil`, `resumen` or `conversación` (any case) becomes `&lt;`. Nothing else changes, so code and Markdown stay
 /// readable.
 pub fn escape_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -129,7 +129,7 @@ pub fn escape_text(s: &str) -> String {
                 j += 1;
             }
             let word: String = chars[j..chars.len().min(j + 6)].iter().collect::<String>().to_lowercase();
-            if word == "fuente" || word.starts_with("datos") || word == "perfil" {
+            if word == "fuente" || word.starts_with("datos") || word == "perfil" || word == "resume" || word == "conver" {
                 out.push_str("&lt;");
                 continue;
             }

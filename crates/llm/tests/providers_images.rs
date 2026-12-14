@@ -46,8 +46,9 @@ fn openai_sends_image_url_objects_with_a_data_url() {
 }
 
 #[test]
-fn mistral_and_ollama_send_the_data_url_as_a_string() {
-    for kind in [ProviderKind::Mistral, ProviderKind::Ollama] {
+fn mistral_sends_the_data_url_as_a_string() {
+    // Ollama now goes through its native API (bare base64 in `images`): see providers_ollama.rs.
+    for kind in [ProviderKind::Mistral] {
         let server = Server::start(vec![Reply::sse(&sse_ok())]);
         let p = provider_for(config(kind, &server.base, "m", Some(KEY)));
         let _ = run_req(p.as_ref(), &image_request(), &CancelToken::new());

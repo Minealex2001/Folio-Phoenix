@@ -342,6 +342,8 @@ impl QuillHub {
                 if let Some(acts) = self.acts_of(turn) {
                     acts.applied(&a);
                 }
+                // a change done: the mascot is happy
+                self.look_happy(cx);
             }
             HostMsg::Rule(action, rule) => {
                 self.change_prefs(|p| p.set_rule(action, rule), cx);

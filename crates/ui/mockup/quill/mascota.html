@@ -32,84 +32,14 @@ h1{font:600 22px/1.2 Georgia,serif;margin:0 0 6px}
 .quill .line{stroke:var(--leaf);stroke-width:7;stroke-linecap:round;fill:none}
 .quill .brow{stroke:var(--ink);stroke-width:4.5;stroke-linecap:round;fill:none}
 .quill .rib{stroke:var(--ink);stroke-width:4;stroke-linecap:round;fill:none}
-.quill g{transform-box:view-box}
-/* every part has its own pivot */
-.q-whole{transform-origin:100px 182px}
-.q-leaf{transform-origin:118px 68px}
-.q-eyes{transform-origin:100px 112px;transform:translate(var(--lx,0px),var(--ly,0px));transition:transform .25s var(--e-out)}
-.q-eye{transform-box:fill-box;transform-origin:center}
-.q-brow{transform-origin:93px 86px}
-.q-lines path{opacity:0}
-.q-happy,.q-closed,.q-dots,.q-zz,.q-spark{opacity:0}
-
-/* idle: breathe, sway the leaf, blink */
-.quill .q-whole{animation:breathe 3.4s ease-in-out infinite}
-.quill .q-leaf{animation:sway 3s ease-in-out infinite}
-.quill .q-eye{animation:blink 5.2s infinite}
-.quill .q-eye.r{animation-delay:.04s}
-@keyframes breathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.025,.965)}}
-@keyframes sway{0%,100%{transform:rotate(-4deg)}50%{transform:rotate(5deg)}}
-@keyframes blink{0%,46%,50%,100%{transform:scaleY(1)}48%{transform:scaleY(.1)}}
-
-/* hover / greeting: a hop and the three lines */
-.quill.hello .q-whole{animation:hop .7s var(--e-emph) 1, breathe 3.4s ease-in-out .7s infinite}
-.quill.hello .q-lines path{animation:pop .9s var(--e-out) both}
-.quill.hello .q-lines path:nth-child(2){animation-delay:.07s}
-.quill.hello .q-lines path:nth-child(3){animation-delay:.14s}
-@keyframes hop{0%{transform:translateY(0) scale(1,1)}25%{transform:translateY(0) scale(1.08,.9)}55%{transform:translateY(-14px) scale(.96,1.05)}80%{transform:translateY(0) scale(1.05,.94)}100%{transform:translateY(0) scale(1,1)}}
-@keyframes pop{0%{opacity:0;transform:translate(10px,10px)}40%{opacity:1}100%{opacity:0;transform:translate(-4px,-4px)}}
-
-/* thinking: eyes up, brow raised, leaf wiggles, three dots */
-.quill.thinking .q-eyes{transform:translate(4px,-6px);transition:transform .3s var(--e-out)}
-.quill.thinking .q-brow{transform:translateY(-4px) rotate(-6deg);transition:transform .3s var(--e-out)}
-.quill.thinking .q-leaf{animation:wiggle .5s ease-in-out infinite}
-.quill.thinking .q-dots{opacity:1}
-.quill.thinking .q-dots circle{animation:dot 1.1s ease-in-out infinite}
-.quill.thinking .q-dots circle:nth-child(2){animation-delay:.15s}
-.quill.thinking .q-dots circle:nth-child(3){animation-delay:.3s}
-@keyframes wiggle{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(9deg)}}
-@keyframes dot{0%,100%{transform:translateY(0);opacity:.35}40%{transform:translateY(-6px);opacity:1}}
-
-/* writing: quick nods while the answer streams */
-.quill.writing .q-whole{animation:nod .42s ease-in-out infinite}
-.quill.writing .q-leaf{animation:sway .84s ease-in-out infinite}
-.quill.writing .q-eyes{transform:translate(-3px,5px)}
-@keyframes nod{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(2px) rotate(-2deg)}}
-
-/* listening (dictation): the body follows the voice level */
-.quill.listening .q-whole{animation:none;transform:scale(calc(1 + var(--lv,0)*.06),calc(1 - var(--lv,0)*.05))}
-.quill.listening .q-lines path{opacity:calc(var(--lv,0));transform:translate(calc(var(--lv,0)*-3px),calc(var(--lv,0)*-3px))}
-.quill.listening .q-leaf{animation:sway 1.6s ease-in-out infinite}
-
-/* happy (done, learnt something): ^ ^ eyes, a hop, a sparkle */
-.quill.happy .q-eye{opacity:0}
-.quill.happy .q-happy{opacity:1}
-.quill.happy .q-whole{animation:hop .8s var(--e-emph) 2}
-.quill.happy .q-spark{animation:spark 1.2s var(--e-out) 2}
-@keyframes spark{0%{opacity:0;transform:scale(.3) rotate(0)}40%{opacity:1;transform:scale(1.1) rotate(40deg)}100%{opacity:0;transform:scale(.6) rotate(90deg)}}
-.q-spark{transform-box:fill-box;transform-origin:center}
-
-/* sleeping (long idle): closed eyes, slow breath, zZ */
-.quill.sleeping .q-eye{opacity:0}
-.quill.sleeping .q-closed{opacity:1}
-.quill.sleeping .q-whole{animation:breathe 5.5s ease-in-out infinite}
-.quill.sleeping .q-leaf{animation:droop 5.5s ease-in-out infinite}
-.quill.sleeping .q-zz{opacity:1}
-.quill.sleeping .q-zz text{animation:zz 3.2s linear infinite}
-.quill.sleeping .q-zz text:nth-child(2){animation-delay:1.6s}
-@keyframes droop{0%,100%{transform:rotate(14deg)}50%{transform:rotate(19deg)}}
-@keyframes zz{0%{opacity:0;transform:translate(0,0)}20%{opacity:1}100%{opacity:0;transform:translate(16px,-26px)}}
-
-/* oops (error): a shake, a drop */
-.quill.oops .q-whole{animation:shake .5s ease-in-out 2}
-.quill.oops .q-brow{transform:rotate(10deg) translateY(2px)}
-.quill.oops .q-leaf{transform:rotate(22deg)}
-@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px) rotate(-3deg)}75%{transform:translateX(5px) rotate(3deg)}}
-
-@media (prefers-reduced-motion:reduce){
-  .quill *{animation:none!important;transition:none!important}
-  .quill.reduce-keep .q-eye{animation:blink 5.2s infinite!important} /* blinking is not «motion»: kept */
-}
+.quill .q-happy,.quill .q-closed,.quill .q-lines path,.quill .q-zz text{opacity:0}
+.quill .feather{fill:#f3eedf}
+.quill .shaft{stroke:var(--ink);stroke-width:3;fill:none;stroke-linecap:round}
+.quill .barb{stroke:#b9b29c;stroke-width:2.2;fill:none;stroke-linecap:round}
+.quill .glass{fill:rgba(255,255,255,.28)}
+.quill .cup{fill:var(--leaf)}
+.quill .inkline{fill:none;stroke:#cfcdc2;stroke-width:3.5;stroke-linecap:round}
+.big.light .quill .inkline{stroke:var(--ink)}
 
 /* ---------------------------------------------------------------- frame 1: stage */
 .stage{display:flex;gap:26px;align-items:flex-end;flex-wrap:wrap}
@@ -192,16 +122,33 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;str
     <path class="body" d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z"/>
     <path class="outline" d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z"/>
     <path class="q-brow brow" d="M80 92 C86 84 98 82 106 88"/>
+    <g class="q-phones">
+      <path d="M36 112 C30 22 170 22 164 112" fill="none" stroke="var(--leaf)" stroke-width="8" stroke-linecap="round"/>
+      <rect class="ink" x="24" y="98" width="22" height="34" rx="9"/><rect fill="#d9e3b8" x="30" y="106" width="9" height="18" rx="4"/>
+      <rect class="ink" x="154" y="98" width="22" height="34" rx="9"/><rect fill="#d9e3b8" x="161" y="106" width="9" height="18" rx="4"/>
+    </g>
     <g class="q-eyes">
       <ellipse class="q-eye l ink" cx="88" cy="110" rx="6" ry="12" transform="rotate(18 88 110)"/>
       <ellipse class="q-eye r ink" cx="112" cy="118" rx="6" ry="12" transform="rotate(18 112 118)"/>
       <path class="q-happy brow" d="M80 114 Q88 104 96 114 M104 122 Q112 112 120 122"/>
       <path class="q-closed brow" d="M80 112 Q88 118 96 112 M104 120 Q112 126 120 120"/>
     </g>
-    <g class="q-dots ink"><circle cx="132" cy="46" r="4"/><circle cx="146" cy="40" r="4"/><circle cx="160" cy="34" r="4"/></g>
   </g>
-  <path class="q-spark" fill="var(--leaf)" d="M40 96 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 l10 -4 Z"/>
-  <g class="q-zz" fill="var(--t2)" font-family="Georgia,serif" font-weight="700"><text x="150" y="60" font-size="18">z</text><text x="150" y="60" font-size="13">z</text></g>
+  <g class="q-pen">
+    <path class="q-inkline inkline" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="1" d="M140 194 q5 -6 10 0 t10 0 t10 0 t10 0"/>
+    <g class="q-penb">
+      <path class="feather" d="M7 -8 C2 -28 16 -48 40 -58 C44 -40 33 -19 11 -4 Z"/>
+      <path class="outline" style="stroke-width:5" d="M7 -8 C2 -28 16 -48 40 -58 C44 -40 33 -19 11 -4 Z"/>
+      <path class="barb" d="M14 -16 L22 -20 M18 -26 L28 -31 M23 -36 L33 -42 M14 -16 L11 -24 M19 -27 L16 -36 M25 -38 L23 -47"/><path class="shaft" d="M6 -6 C15 -22 26 -40 40 -58"/>
+      <path class="ink" d="M0 0 L5 -10 L11 -5 Z"/>
+    </g>
+  </g>
+  <g class="q-lupa"><g class="q-lupab">
+    <path class="outline" style="stroke-width:8" d="M10 10 L24 24"/>
+    <circle class="glass" cx="0" cy="0" r="14"/><circle class="outline" style="stroke-width:5" cx="0" cy="0" r="14"/>
+    <path d="M-7 -4 A8 8 0 0 1 -2 -8" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
+  </g></g>
+  <g class="q-zz" fill="var(--leaf)" font-family="Georgia,serif" font-weight="700"><text x="150" y="60" font-size="18">z</text><text x="150" y="60" font-size="13">z</text></g>
 </symbol>
 <symbol id="i-cal" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18"/></symbol>
 <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8M16 17H8"/></symbol>
@@ -230,26 +177,26 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;str
 
 <div class="frame">
   <h2>1 · Quill y sus gestos</h2>
-  <p class="note">Pasa el ratón por la caja grande: te mira. Elige un gesto para verlo. Con «Reducir movimiento» se queda quieto (solo parpadea).</p>
+  <p class="note">Todo se mueve con muelles y peso, no con bucles: respira despacio, parpadea a ratos (a veces dos veces), mira a su alrededor y te sigue con los ojos; la hoja tiene inercia y se balancea cuando él salta o se inclina. Para cada tarea saca un accesorio con un pequeño rebote: lupa al buscar, pluma al escribir, auriculares al dictar. Con «Reducir movimiento» se queda quieto en la pose de cada gesto y solo parpadea.</p>
   <div class="stage">
-    <div class="big" id="bigbox"><svg class="quill" id="big" width="150" height="150"><use href="#quill"/></svg></div>
-    <div class="big light"><svg class="quill" width="150" height="150"><use href="#quill"/></svg></div>
+    <div class="big" id="bigbox"><svg class="quill" id="big" width="150" height="150"></svg></div>
+    <div class="big light"><svg class="quill" width="150" height="150"></svg></div>
     <div class="sizes">
-      <figure><svg class="quill" width="64" height="64"><use href="#quill"/></svg>64</figure>
-      <figure><svg class="quill" width="40" height="40"><use href="#quill"/></svg>40</figure>
-      <figure><svg class="quill" width="24" height="24"><use href="#quill"/></svg>24</figure>
+      <figure><svg class="quill" width="64" height="64"></svg>64</figure>
+      <figure><svg class="quill" width="40" height="40"></svg>40</figure>
+      <figure><svg class="quill" width="24" height="24"></svg>24</figure>
     </div>
   </div>
   <div class="btns" id="statebtns">
-    <button data-s="" class="on">En reposo</button><button data-s="hello">Hola (al pasar el ratón)</button><button data-s="thinking">Pensando</button>
-    <button data-s="writing">Escribiendo</button><button data-s="listening">Escuchando (dictado)</button><button data-s="happy">Contento (hecho / aprendió algo)</button>
-    <button data-s="oops">Ups (error)</button><button data-s="sleeping">Dormido (sin uso un rato)</button>
+    <button data-s="idle" class="on">En reposo</button><button data-s="hello">Hola (al pasar el ratón)</button><button data-s="thinking">Buscando (lupa)</button>
+    <button data-s="writing">Escribiendo (pluma)</button><button data-s="listening">Escuchando (auriculares)</button><button data-s="happy">Contento (hecho / aprendió algo)</button>
+    <button data-s="oops">Ups (error)</button><button data-s="sleeping">Dormido (sin uso un rato)</button><button id="rm">Reducir movimiento: no</button>
   </div>
   <div class="states">
-    <figure><svg class="quill thinking"><use href="#quill"/></svg><b>Pensando</b>buscando en la libreta</figure>
-    <figure><svg class="quill writing"><use href="#quill"/></svg><b>Escribiendo</b>mientras sale la respuesta</figure>
-    <figure><svg class="quill happy"><use href="#quill"/></svg><b>Contento</b>cambio hecho, recuerdo nuevo</figure>
-    <figure><svg class="quill sleeping"><use href="#quill"/></svg><b>Dormido</b>tras 10 min sin uso</figure>
+    <figure><svg class="quill" data-mode="thinking"></svg><b>Buscando</b>con la lupa, en la libreta</figure>
+    <figure><svg class="quill" data-mode="writing"></svg><b>Escribiendo</b>con su pluma, mientras responde</figure>
+    <figure><svg class="quill" data-loop="happy"></svg><b>Contento</b>cambio hecho, recuerdo nuevo</figure>
+    <figure><svg class="quill" data-mode="sleeping"></svg><b>Dormido</b>tras 10 min sin uso</figure>
   </div>
 </div>
 
@@ -257,7 +204,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;str
   <h2>2 · Pantalla de Quill: sugerencias que cambian</h2>
   <p class="note">Salen de lo que tienes ahora: la página abierta, la próxima reunión, tareas que vencen, la última reunión, tu memoria, la hora y el día. Cada pocos segundos una se cambia por otra, de una en una; al pasar el ratón se paran. A la derecha, en pequeño, por qué te la sugiere.</p>
   <div class="empty">
-    <div class="face"><svg class="quill" id="face" width="92" height="92"><use href="#quill"/></svg></div>
+    <div class="face"><svg class="quill" id="face" width="92" height="92"></svg></div>
     <h3>¿En qué te ayudo?</h3>
     <div class="sub">Pregunta lo que quieras sobre «Libreta de prueba». Quill busca en tus páginas, tareas, reuniones y eventos, y te dice de dónde lo saca.</div>
     <div class="sugg" id="sugg"></div>
@@ -281,17 +228,17 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;str
       <hr><div><svg class="i"><use href="#i-gear"/></svg>Ajustes de Quill…</div>
     </div>
     <div class="mini closed" id="mini">
-      <div class="hd"><svg class="quill q" id="minif"><use href="#quill"/></svg><b>Quill</b><span class="sp"></span>
+      <div class="hd"><svg class="quill q" id="minif"></svg><b>Quill</b><span class="sp"></span>
         <span class="ib" title="Pasar al panel"><svg class="i"><use href="#i-panel"/></svg></span>
         <span class="ib" title="Pantalla completa"><svg class="i"><use href="#i-max"/></svg></span>
         <span class="ib" id="minix" title="Cerrar"><svg class="i"><use href="#i-x"/></svg></span></div>
       <div class="hi"><svg class="quill" id="minihi" width="64" height="64"></svg><div>¿Qué hacemos con «Plan de lanzamiento»?</div></div><div class="bd" id="minisugg"></div>
       <div class="in">Pregunta sobre «Plan de lanzamiento»…</div>
     </div>
-    <div class="fab" id="fab"><svg class="quill" id="fabq"><use href="#quill"/></svg><span class="badge" id="badge" style="display:none"></span></div>
+    <div class="fab" id="fab"><svg class="quill" id="fabq"></svg><span class="badge" id="badge" style="display:none"></span></div>
   </div>
   <div class="btns">
-    <button onclick="setFab('thinking')">Simular: pensando</button><button onclick="setFab('writing')">Simular: escribiendo</button>
+    <button onclick="setFab('thinking')">Simular: buscando</button><button onclick="setFab('writing')">Simular: escribiendo</button>
     <button onclick="setFab('happy');document.getElementById('badge').style.display=''">Simular: aprendió algo</button><button onclick="setFab('')">En reposo</button>
   </div>
 </div>
@@ -299,26 +246,131 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;str
 </div>
 
 <script>
-// Each mascot gets its own copy of the pieces (styles do not reach inside <use>).
+// ================================================================ Quill's animation engine
+// Every piece follows a spring towards a pose; the leaf is a damped pendulum pushed by the body's
+// movement (so it lags and wobbles on its own). The app does the same per frame in GPUI.
 const QSRC=document.getElementById('quill');
-document.querySelectorAll('svg.quill').forEach(q=>{q.setAttribute('viewBox','0 0 200 200');q.setAttribute('overflow','visible');q.innerHTML=QSRC.innerHTML;});
+const TAU=Math.PI*2,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),now=()=>performance.now()/1000;
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+function kf(t,k){if(t<=k[0][0])return k[0][1];for(let i=1;i<k.length;i++){const[a,va]=k[i-1],[b,vb]=k[i];if(t<=b)return va+(vb-va)*ease((t-a)/(b-a))}return k[k.length-1][1]}
+const bell=(p,w)=>p<0||p>w?0:Math.sin(Math.PI*p/w)**2;
+let REDUCE=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const pointer={x:-1e4,y:-1e4,t:-1e9};
+addEventListener('mousemove',e=>{pointer.x=e.clientX;pointer.y=e.clientY;pointer.t=now()});
+class Spring{constructor(x=0,k=170,z=1){this.x=x;this.v=0;this.tune(k,z)}
+  tune(k,z=1){this.k=k;this.c=2*Math.sqrt(k)*z}
+  step(t,dt){const a=-this.k*(this.x-t)-this.c*this.v;this.v+=a*dt;this.x+=this.v*dt;return this.x}
+  snap(t){this.x=t;this.v=0;return t}}
+const SHOT={hello:1.1,happy:1.75,oops:1.4};
+const DIRS=[[47,31],[31,45.5],[22.5,65.5]].map(([x,y])=>{const dx=x-100,dy=y-112,d=Math.hypot(dx,dy);return[dx/d,dy/d]});
+const ALL=[],M={};
+class Mascot{
+  constructor(svg){
+    this.svg=svg;svg.setAttribute('viewBox','0 0 200 200');svg.setAttribute('overflow','visible');svg.innerHTML=QSRC.innerHTML;
+    const $=s=>svg.querySelector(s),$$=s=>[...svg.querySelectorAll(s)];
+    this.e={whole:$('.q-whole'),leaf:$('.q-leaf'),brow:$('.q-brow'),eyes:$('.q-eyes'),l:$('.q-eye.l'),r:$('.q-eye.r'),happy:$('.q-happy'),closed:$('.q-closed'),
+      lines:$$('.q-lines path'),zz:$$('.q-zz text'),pen:$('.q-pen'),penb:$('.q-penb'),inkl:$('.q-inkline'),lupa:$('.q-lupa'),lupab:$('.q-lupab'),phones:$('.q-phones')};
+    this.mode=svg.dataset.mode||'idle';this.t0=now();this.loop=svg.dataset.loop||null;this.shot=null;this.lastShot=-9;
+    const S=(x,k,z)=>new Spring(x,k,z);
+    Object.assign(this,{y:S(0,320,.9),sx:S(1,320,.9),sy:S(1,320,.9),tilt:S(0,90,.8),gx:S(0,260),gy:S(0,260),browY:S(0,120,.9),browR:S(0,120,.9),
+      hap:S(0,160),clo:S(0,30),pen:S(0,220,.55),lupa:S(0,220,.55),phones:S(0,220,.55)});
+    this.leaf=-2;this.leafV=0;this.pyv=0;this.ptv=0;this.seed=Math.random()*10;
+    this.blinkAt=now()+.8+Math.random()*3;this.blinkStart=-9;this.dbl=false;this.saccAt=now()+1;this.sacc=[0,0];this.lv=0;
+    ALL.push(this);if(svg.id)M[svg.id]=this;
+  }
+  set(mode){if(mode!==this.mode){this.mode=mode;this.t0=now()}this.shot=null}
+  play(name){this.shot={name,t0:now()}}
+}
+function pose(m,T){
+  const p={y:0,sx:1,sy:1,tilt:0,shake:0,gx:0,gy:0,browY:0,browR:0,hap:0,clo:0,leaf0:-2,wind:1,lines:[0,0,0],off:[0,0,0],zz:0,look:true,soft:false,
+    blink:[2.4,6],pen:0,lupa:0,phones:0,penP:null,lupaP:null};
+  const t=T-m.t0,R=REDUCE;
+  const breath=(per,amp)=>{if(R)return;const b=Math.sin(TAU*T/per);p.sy=1+amp*b;p.sx=1-amp*.6*b};
+  switch(m.mode){
+    case 'idle':breath(4.2,.013);break;
+    case 'thinking':{ // searching the notebook with the magnifier: it sweeps slowly, the eyes follow it
+      breath(5,.01);p.look=false;p.soft=true;p.lupa=1;p.browY=-2.5;p.browR=-5;p.leaf0=-4;p.wind=.7;p.blink=[3.5,7];
+      const a=R?0:TAU*t/3.6,lx=172+12*Math.sin(a),ly=150+6*Math.sin(2*a);p.lupaP=[lx,ly,R?0:6*Math.sin(a+.6)];
+      p.gx=clamp((lx-100)*.05,-1,3.4);p.gy=clamp((ly-115)*.12,-2,3);p.tilt=R?2:2+1.2*Math.sin(a);break}
+    case 'writing':{ // writes with its quill on a line of ink, looks at it, a slight nod per stroke
+      breath(4.2,.008);p.look=false;p.pen=1;p.leaf0=-1;p.blink=[3,6];
+      const cyc=2.3,c=R?.6:(t%cyc)/cyc,prog=clamp(c/.78,0,1),back=c>.78?ease((c-.78)/.22):0;
+      const px=140+40*prog-40*back,py=194-3*Math.sin(prog*4*Math.PI)-(back?6*Math.sin(Math.PI*back):0);
+      p.penP=[px,py,R?0:(back?-8*Math.sin(Math.PI*back):3*Math.sin(T*15)),c>.78?1-back:prog];
+      p.gx=clamp(1.2+prog*2.2-back*2.2,-1,3.6);p.gy=3.4;p.tilt=3;if(!R)p.y=.8*(1-Math.cos(TAU*prog*4))/2;break}
+    case 'listening':{ // headphones on; the lines and the body follow the voice
+      const raw=Math.max(0,.5*Math.sin(T*2.6)+.35*Math.sin(T*7.1)+.2*Math.sin(T*13)+.15);m.lv+=(raw>m.lv?.35:.06)*(raw-m.lv);
+      const lv=R?.5:m.lv;p.phones=1;p.browY=-2;p.gy=-.5;p.leaf0=-3;
+      if(!R){p.sy=1+lv*.035;p.sx=1-lv*.02}
+      for(let i=0;i<3;i++){p.lines[i]=R?.6:clamp(lv*1.5-i*.25,0,1)*.95;p.off[i]=R?0:lv*3}break}
+    case 'sleeping':{
+      breath(6,.024);p.clo=1;p.tilt=3.5;p.leaf0=17;p.wind=.35;p.look=false;p.blink=null;p.zz=1;break}
+  }
+  // one-shot gestures on top of the current mode
+  const sh=m.shot;
+  if(sh){const s=T-sh.t0,n=sh.name;
+    if(s>SHOT[n]){m.shot=null}
+    else if(n==='hello'){p.look=false;p.gx=0;p.gy=-1;p.browY=-3;
+      if(!R){p.y=kf(s,[[0,0],[.1,1.5],[.34,-11],[.56,0]]);p.sy*=kf(s,[[0,1],[.1,.9],[.3,1.07],[.56,.92],[.72,1.02],[.9,1]]);p.sx*=kf(s,[[0,1],[.1,1.08],[.3,.95],[.56,1.07],[.72,.99],[.9,1]]);
+        for(let i=0;i<3;i++){const j=2-i,ph=s-.3-j*.06;p.lines[i]=bell(ph,.55);p.off[i]=-4+11*clamp(ph/.55,0,1)}}}
+    else if(n==='happy'){p.hap=s<1.45?1:0;p.browY=-3;p.look=false;
+      if(!R){p.y=kf(s,[[0,0],[.08,1.2],[.26,-9],[.44,0],[.52,1],[.7,-5],[.88,0]]);p.sy*=kf(s,[[0,1],[.08,.92],[.24,1.06],[.44,.93],[.52,1],[.68,1.04],[.88,.96],[1.05,1]]);p.sx*=2-p.sy;
+        for(let i=0;i<3;i++){const j=2-i,ph=s-.22-j*.06;p.lines[i]=bell(ph,.6);p.off[i]=-4+11*clamp(ph/.6,0,1)}}}
+    else if(n==='oops'){p.look=false;p.gx=0;p.gy=2.6;p.browR=9;p.browY=1.5;p.leaf0=s<1?14:-2;
+      if(!R){p.y=kf(s,[[0,0],[.07,2.5],[.3,0]]);p.sy*=kf(s,[[0,1],[.07,.94],[.3,1]]);p.sx*=kf(s,[[0,1],[.07,1.05],[.3,1]]);
+        p.shake=kf(s,[[0,0],[.08,-6],[.24,4.5],[.42,-2.5],[.6,1],[.8,0]])}}
+  }
+  return p;
+}
+const blinkCurve=t=>t<0||t>.17?1:t<.06?1-.92*t/.06:t<.085?.08:.08+.92*(t-.085)/.085;
+function update(m,T,dt){
+  if(m.loop&&!m.shot&&T-m.lastShot>SHOT[m.loop]+1.3){m.play(m.loop);m.lastShot=T}
+  const p=pose(m,T),R=REDUCE;
+  // gaze: the pointer if it moved recently, otherwise little glances around
+  if(p.look){
+    if(T-pointer.t<2.5){const r=m.svg.getBoundingClientRect(),dx=pointer.x-(r.left+r.width/2),dy=pointer.y-(r.top+r.height*.56),d=Math.hypot(dx,dy)||1,k=Math.min(1,d/260);p.gx+=dx/d*k*3.6;p.gy+=dy/d*k*3.2}
+    else if(!R){if(T>=m.saccAt){const c=Math.random()<.35;const a=Math.random()*TAU,r=1.4+Math.random()*1.8;m.sacc=c?[0,0]:[Math.cos(a)*r,Math.sin(a)*r*.7];m.saccAt=T+1.4+Math.random()*2.4}p.gx+=m.sacc[0];p.gy+=m.sacc[1]}
+  }
+  m.gx.tune(p.soft?60:260);m.gy.tune(p.soft?60:260);
+  const st=(s,v)=>R?s.snap(v):s.step(v,dt);
+  const y=st(m.y,p.y),sx=st(m.sx,p.sx),sy=st(m.sy,p.sy),tilt=st(m.tilt,p.tilt),gx=st(m.gx,p.gx),gy=st(m.gy,p.gy);
+  const bY=st(m.browY,p.browY),bR=st(m.browR,p.browR),hap=st(m.hap,p.hap),clo=st(m.clo,p.clo);
+  const acc={pen:st(m.pen,p.pen),lupa:st(m.lupa,p.lupa),phones:st(m.phones,p.phones)};
+  // leaf: pendulum pushed by the body's acceleration (it lags, then wobbles back)
+  const ay=(m.y.v-m.pyv)/dt,ta=(m.tilt.v-m.ptv)/dt;m.pyv=m.y.v;m.ptv=m.tilt.v;
+  const rest=p.leaf0+(R?0:p.wind*(2.2*Math.sin(T*1.25+m.seed)+1.1*Math.sin(T*2.7+1.3*m.seed)));
+  if(R){m.leaf=rest;m.leafV=0}else{const f=clamp(-ay*.5-ta*.6-p.shake*0,-2500,2500);for(let i=0;i<4;i++){const h=dt/4;const a=-70*(m.leaf-rest)-5*m.leafV+f;m.leafV+=a*h;m.leaf+=m.leafV*h}m.leaf=clamp(m.leaf,-28,32)}
+  // blink, sometimes twice
+  if(p.blink&&T>=m.blinkAt){m.blinkStart=T;m.dbl=Math.random()<.22;m.blinkAt=T+p.blink[0]+Math.random()*(p.blink[1]-p.blink[0])}
+  const b=Math.min(blinkCurve(T-m.blinkStart),m.dbl?blinkCurve(T-m.blinkStart-.24):1);
+  // draw
+  const e=m.e;
+  e.whole.setAttribute('transform',`translate(0 ${y}) translate(100 181) rotate(${tilt+p.shake}) scale(${sx} ${sy}) translate(-100 -181)`);
+  e.leaf.setAttribute('transform',`rotate(${m.leaf} 118 68)`);
+  e.brow.setAttribute('transform',`translate(0 ${bY}) rotate(${bR} 93 88)`);
+  e.eyes.setAttribute('transform',`translate(${gx} ${gy})`);
+  const eo=1-Math.max(hap,clo);
+  e.l.setAttribute('transform',`translate(88 110) rotate(18) scale(1 ${b}) translate(-88 -110)`);e.r.setAttribute('transform',`translate(112 118) rotate(18) scale(1 ${b}) translate(-112 -118)`);
+  e.l.style.opacity=e.r.style.opacity=clamp(eo,0,1);e.happy.style.opacity=clamp(hap,0,1);e.closed.style.opacity=clamp(clo,0,1);
+  e.lines.forEach((l,i)=>{l.style.opacity=p.lines[i];l.setAttribute('transform',`translate(${DIRS[i][0]*p.off[i]} ${DIRS[i][1]*p.off[i]})`)});
+  e.zz.forEach((z,k)=>{if(R){z.style.opacity=p.zz*.8;z.setAttribute('transform',k?'translate(12 -18)':'');return}const ph=((T+k*1.6)%3.2)/3.2;z.style.opacity=p.zz*(ph<.2?ph/.2:1-(ph-.2)/.8);z.setAttribute('transform',`translate(${16*ph} ${-26*ph})`)});
+  // accessories pop in and out with a little overshoot around their anchor
+  const pop=(el,v,ax,ay)=>{const s=Math.max(0,v);el.style.opacity=clamp(v*1.6,0,1);el.setAttribute('transform',`translate(${ax} ${ay}) scale(${s}) translate(${-ax} ${-ay})`)};
+  pop(e.phones,acc.phones,100,70);
+  if(p.penP){m.penP=p.penP}const pp=m.penP||[150,194,0,0];pop(e.pen,acc.pen,170,186);
+  e.penb.setAttribute('transform',`translate(${pp[0]} ${pp[1]}) rotate(${pp[2]}) scale(1.45)`);e.inkl.setAttribute('stroke-dashoffset',1-pp[3]);e.inkl.style.opacity=p.pen?1:0;
+  if(p.lupaP){m.lupaP=p.lupaP}const lp=m.lupaP||[158,132,0];pop(e.lupa,acc.lupa,lp[0],lp[1]);
+  e.lupab.setAttribute('transform',`translate(${lp[0]} ${lp[1]}) rotate(${lp[2]}) scale(1.45)`);
+}
+document.querySelectorAll('svg.quill').forEach(s=>new Mascot(s));
+let lastT=now();(function frame(){const T=now(),dt=clamp(T-lastT,.001,.033);lastT=T;for(const m of ALL)update(m,T,dt);requestAnimationFrame(frame)})();
 // ---------------------------------------------------------------- state buttons (frame 1)
-const big=document.getElementById('big');
-document.querySelectorAll('#statebtns button').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('#statebtns button').forEach(x=>x.classList.remove('on'));b.classList.add('on');
-  big.setAttribute('class','quill '+b.dataset.s);
+document.querySelectorAll('#statebtns button[data-s]').forEach(b=>b.onclick=()=>{
+  const s=b.dataset.s;if(SHOT[s]){M.big.play(s);b.classList.add('on');setTimeout(()=>b.classList.remove('on'),SHOT[s]*1000);return}
+  document.querySelectorAll('#statebtns button[data-s]').forEach(x=>{if(!SHOT[x.dataset.s])x.classList.remove('on')});b.classList.add('on');M.big.set(s);
 });
-// listening: fake voice level
-let t=0;setInterval(()=>{t+=.25;const lv=Math.max(0,Math.sin(t)*.5+Math.sin(t*2.7)*.35+.2);document.querySelectorAll('.quill.listening').forEach(q=>q.style.setProperty('--lv',lv.toFixed(2)))},90);
-// eyes follow the pointer (each mascot looks at it, a few px at most)
-document.addEventListener('mousemove',e=>{
-  document.querySelectorAll('svg.quill').forEach(q=>{
-    if(/thinking|writing|sleeping|happy/.test(q.getAttribute('class')))return;
-    const r=q.getBoundingClientRect();const cx=r.left+r.width/2,cy=r.top+r.height/2;
-    const dx=e.clientX-cx,dy=e.clientY-cy,d=Math.hypot(dx,dy)||1,k=Math.min(1,d/300);
-    q.style.setProperty('--lx',(dx/d*k*4).toFixed(1)+'px');q.style.setProperty('--ly',(dy/d*k*4).toFixed(1)+'px');
-  });
-});
+const rm=document.getElementById('rm');const rmText=()=>{rm.textContent='Reducir movimiento: '+(REDUCE?'sí':'no');rm.classList.toggle('on',REDUCE)};rmText();
+rm.onclick=()=>{REDUCE=!REDUCE;rmText()};
 // ---------------------------------------------------------------- dynamic suggestions (frame 2)
 const POOL=[
   ['file','Resume «Plan de lanzamiento»','página abierta'],
@@ -349,19 +401,15 @@ function mountSugg(el,n){
 mountSugg(document.getElementById('sugg'),4);
 mountSugg(document.getElementById('minisugg'),3);
 // greet when hovering the face
-const face=document.getElementById('face');face.parentElement.onmouseenter=()=>{face.setAttribute('class','quill hello');setTimeout(()=>face.setAttribute('class','quill'),1600)};
+const face=M.face;face.svg.parentElement.onmouseenter=()=>face.play('hello');
 // ---------------------------------------------------------------- corner (frame 3)
-const fab=document.getElementById('fab'),fabq=document.getElementById('fabq'),tip=document.getElementById('tip'),mini=document.getElementById('mini'),menu=document.getElementById('menu');
-function setFab(s){fabq.setAttribute('class','quill '+s);document.getElementById('minif').setAttribute('class','quill q '+s)}
-fab.onmouseenter=()=>{if(!mini.classList.contains('closed'))return;tip.style.display='';if(!/thinking|writing/.test(fabq.getAttribute('class')))setFab('hello')};
-fab.onmouseleave=()=>{tip.style.display='none';if(/hello/.test(fabq.getAttribute('class')))setTimeout(()=>setFab(''),900)};
-fab.onclick=()=>{tip.style.display='none';menu.style.display='none';document.getElementById('badge').style.display='none';mini.classList.remove('closed');fab.style.opacity='0'};
+const fab=document.getElementById('fab'),tip=document.getElementById('tip'),mini=document.getElementById('mini'),menu=document.getElementById('menu');
+function setFab(s){for(const m of [M.fabq,M.minif]){if(s==='happy')m.play('happy');else m.set(s||'idle')}}
+fab.onmouseenter=()=>{if(!mini.classList.contains('closed'))return;tip.style.display='';if(M.fabq.mode==='idle')M.fabq.play('hello')};
+fab.onmouseleave=()=>{tip.style.display='none'};
+fab.onclick=()=>{tip.style.display='none';menu.style.display='none';document.getElementById('badge').style.display='none';mini.classList.remove('closed');fab.style.opacity='0';setTimeout(()=>M.minihi.play('hello'),250)};
 document.getElementById('minix').onclick=()=>{mini.classList.add('closed');fab.style.opacity='1'};
 fab.oncontextmenu=e=>{e.preventDefault();tip.style.display='none';menu.style.display=menu.style.display?'':'none'};
 </script>
-<style>
-/* eyes follow the pointer: the vars are set per mascot by the script */
-svg.quill{--lx:0px;--ly:0px}
-</style>
 </body>
 </html>

@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod agent;
 pub mod ask;
+pub mod budget;
 pub mod chunk;
 pub mod index;
 pub mod memory;

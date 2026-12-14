@@ -41,6 +41,11 @@ impl Reply {
             .collect();
         Self { status: 200, content_type: "text/event-stream", pieces, end: End::Close }
     }
+    /// A 200 NDJSON stream (Ollama's native API): one JSON object per line, one HTTP chunk each.
+    pub fn ndjson(lines: &[&str]) -> Self {
+        let pieces = lines.iter().map(|l| (Duration::from_millis(5), format!("{l}\n"))).collect();
+        Self { status: 200, content_type: "application/x-ndjson", pieces, end: End::Close }
+    }
     pub fn json(status: u16, body: &str) -> Self {
         Self { status, content_type: "application/json", pieces: vec![(Duration::ZERO, body.to_string())], end: End::Close }
     }

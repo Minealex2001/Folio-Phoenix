@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Folio: Quill, medidor de contexto y compactación (maqueta)</title>
+<style>
+:root{--bg-window:#111210;--bg:#181917;--chrome:#141513;--raised:#232421;--chip:#262724;--hover:#242522;--b:#2a2b27;--b-strong:#33342f;
+--t:#e9e8e1;--t2:#b3b2a8;--t3:#7d7c74;--ac:#a9c06a;--ac-soft:rgba(169,192,106,.12);--warn:#d6a756;--err:#d9776b;--e-out:cubic-bezier(.22,.8,.24,1)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-window);color:var(--t);font:14px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:32px}
+h1{font:600 22px/1.2 Georgia,serif;margin:0 0 6px}
+.lead{color:var(--t2);max-width:980px;margin:0 0 26px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,600px),1fr));gap:26px;max-width:1300px}
+.frame{background:var(--bg);border:1px solid var(--b);border-radius:14px;padding:20px 22px 22px;position:relative}
+.frame h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);margin:0 0 4px;font-weight:600}
+.note{color:var(--t2);font-size:13px;margin:0 0 14px}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.btns button{background:var(--chip);color:var(--t);border:1px solid var(--b-strong);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit;font-size:12.5px}
+
+/* composer with the meter */
+.composer{border:1px solid var(--b-strong);border-radius:16px;background:#141513;padding:12px 14px 8px;color:var(--t3)}
+.bar{display:flex;gap:12px;margin-top:10px;align-items:center;color:var(--t2)}
+.sp{flex:1}
+.send{width:30px;height:30px;border-radius:10px;background:#5d6b3a;display:grid;place-items:center;color:#e9e8e1}
+.meter{position:relative;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;cursor:default}
+.meter:hover{background:var(--hover)}
+.meter svg{width:18px;height:18px;transform:rotate(-90deg)}
+.meter .trk{stroke:var(--b-strong);stroke-width:3;fill:none}
+.meter .val{stroke:var(--ac);stroke-width:3;fill:none;stroke-linecap:round;transition:stroke-dasharray .5s var(--e-out),stroke .3s}
+.meter.warn .val{stroke:var(--warn)} .meter.full .val{stroke:var(--err)}
+.meter .pct{position:absolute;right:-2px;bottom:-14px;font-size:10px;color:var(--t3);white-space:nowrap;opacity:0;transition:opacity .2s}
+.meter.warn .pct,.meter.full .pct{opacity:1}
+.tipc{position:absolute;bottom:40px;right:0;width:330px;background:var(--raised);border:1px solid var(--b-strong);border-radius:12px;padding:12px 14px;box-shadow:0 14px 40px rgba(0,0,0,.55);
+  font-size:12.5px;color:var(--t2);opacity:0;transform:translateY(6px);pointer-events:none;transition:opacity .18s var(--e-out),transform .18s var(--e-out);z-index:3}
+.meter:hover .tipc,.meter.pin .tipc{opacity:1;transform:none;pointer-events:auto}
+.tipc b{color:var(--t);font-size:13px}
+.stack{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:10px 0 8px;background:var(--b)}
+.stack i{display:block;height:100%}
+.leg{display:grid;grid-template-columns:10px 1fr auto;gap:4px 8px;align-items:center}
+.leg s{width:8px;height:8px;border-radius:2px;display:block}
+.leg span:nth-child(3n){color:var(--t3);text-align:right}
+.tipc .foot{margin-top:10px;padding-top:9px;border-top:1px solid var(--b);display:flex;align-items:center;gap:8px}
+.tipc .foot button{margin-left:auto;background:var(--chip);border:1px solid var(--b-strong);color:var(--t);border-radius:7px;padding:4px 9px;font:inherit;font-size:12px;cursor:pointer}
+.tipc .foot button:hover{border-color:var(--ac);color:var(--ac)}
+
+/* conversation with a compacted part */
+.chat{display:flex;flex-direction:column;gap:12px;max-width:640px}
+.u{align-self:flex-end;background:#2b3020;border-radius:12px;padding:7px 12px;max-width:80%}
+.a{color:var(--t);max-width:95%}
+.sumr{display:flex;align-items:center;gap:10px;color:var(--t3);font-size:12.5px;cursor:pointer;user-select:none}
+.sumr:before,.sumr:after{content:"";flex:1;height:1px;background:var(--b)}
+.sumr span{display:flex;align-items:center;gap:6px;padding:3px 9px;border-radius:99px;border:1px solid var(--b)}
+.sumr:hover span{border-color:var(--b-strong);color:var(--t2)}
+.sumbox{overflow:hidden;max-height:0;transition:max-height .35s var(--e-out)}
+.sumbox.open{max-height:320px}
+.sumbox div{margin-top:8px;border:1px solid var(--b);background:#151614;border-radius:10px;padding:10px 12px;font-size:12.5px;color:var(--t2)}
+.sumbox ul{margin:6px 0 0;padding-left:18px}
+.dim{opacity:.45}
+.working{display:flex;align-items:center;gap:8px;color:var(--t3);font-size:12.5px}
+.working i{width:12px;height:12px;border-radius:50%;border:2px solid var(--b-strong);border-top-color:var(--ac);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.warnbar{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--warn);margin:0 4px 8px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.ctxcard{max-width:720px;border:1px solid var(--b);border-radius:12px;background:#151614;padding:16px 18px}
+.ctxhd{display:flex;flex-direction:column;gap:2px;margin-bottom:18px}.ctxhd span{color:var(--t3);font-size:12.5px}
+.slider{position:relative;padding:0 12px}
+.track{height:4px;border-radius:2px;background:var(--b-strong);position:relative;margin:10px 0}
+.fill{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--ac);transition:width .3s var(--e-out)}
+.stops{position:relative;height:64px;margin-top:-21px}
+.stop{position:absolute;top:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;text-align:center;font-size:12.5px;color:var(--t2)}
+.stop .dot{width:16px;height:16px;border-radius:50%;background:#151614;border:2px solid var(--b-strong);transition:transform .2s var(--e-out),border-color .2s,background .2s}
+.stop.on .dot{border-color:var(--ac);background:var(--ac);transform:scale(1.15)}
+.stop.past .dot{border-color:var(--ac)}
+.stop.on{color:var(--t)}
+.stop.off{opacity:.4;cursor:not-allowed}
+.stop .rec{font-size:10.5px;color:var(--ac);border:1px solid rgba(169,192,106,.35);border-radius:99px;padding:0 6px}
+
+.ctxinfo{margin-top:16px;padding-top:12px;border-top:1px solid var(--b);display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12.5px;color:var(--t2)}
+.ctxinfo span:nth-child(odd){color:var(--t3)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="i-fold" viewBox="0 0 24 24"><path d="M12 22v-6M12 8V2M4 12H2M10 12H8M16 12h-2M22 12h-2M15 19l-3-3-3 3M15 5l-3 3-3-3"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+</defs></svg>
+
+<h1>Quill: medidor de contexto y compactación</h1>
+<p class="lead">Hoy, en una conversación larga, Quill se queda solo con los últimos ~6.000 caracteres y olvida lo anterior sin decirlo. Propuesta: un medidor pequeño en la caja de texto que dice cuánto del modelo se está usando y en qué, y, cuando la conversación no cabe, Quill resume lo antiguo en vez de tirarlo. El resumen queda visible en la conversación y se puede abrir.</p>
+
+<div class="grid">
+<div class="frame">
+  <h2>1 · Medidor en la caja de texto</h2>
+  <p class="note">Un anillo junto al micrófono. Solo el anillo, sin números: se va llenando, verde hasta el 70 %, ámbar hasta el 90 % y rojo después. Al pasar el ratón, en qué se va: instrucciones y tu perfil, fuentes de la libreta, la conversación, adjuntos. Se calcula con el tamaño real del modelo elegido (8K en un modelo pequeño local, 128K o más en la nube), así que cambiar de modelo lo mueve.</p>
+  <div style="position:relative;margin-top:262px">
+  <div class="composer">Pregunta o pide lo que quieras a tu libreta… (@ para añadir páginas)
+    <div class="bar"><svg class="i"><use href="#i-plus"/></svg><svg class="i"><use href="#i-at"/></svg><svg class="i"><use href="#i-mic"/></svg><span class="sp"></span>
+      <div class="meter pin" id="meter"><svg viewBox="0 0 20 20"><circle class="trk" cx="10" cy="10" r="8"/><circle class="val" id="val" cx="10" cy="10" r="8" stroke-dasharray="0 50.3"/></svg>
+        <div class="tipc">
+          <b id="tt">Contexto: 12.400 de 32.768 (38 %)</b><div style="color:var(--t3)">gemma-4-12b · motor de Folio</div>
+          <div class="stack" id="stack"></div>
+          <div class="leg" id="leg"></div>
+          <div class="foot"><span id="hint">Cabe de sobra.</span><button id="compact">Compactar ahora</button></div>
+        </div>
+      </div>
+      <span class="send"><svg class="i"><use href="#i-up"/></svg></span></div>
+  </div></div>
+  <div class="btns"><button onclick="setUse(.38)">38 %</button><button onclick="setUse(.76)">76 %</button><button onclick="setUse(.94)">94 %</button></div>
+</div>
+
+<div class="frame">
+  <h2>2 · Compactación en la conversación</h2>
+  <p class="note">Cuando la conversación ocupa más de lo que le toca (deja sitio a las fuentes y a la respuesta), Quill resume los mensajes más antiguos con el mismo modelo, justo antes de responder. Lo dice con una línea; el resumen se guarda con la conversación (en la libreta, cifrado como ella) y se puede abrir. Los mensajes resumidos se siguen viendo, más apagados: el texto no se pierde para ti, solo deja de mandarse entero al modelo. «Compactar ahora» lo hace a mano. Si el modelo es de la nube, el resumen también pasa por él, y la línea de lo que salió del equipo lo dice.</p>
+  <div class="chat">
+    <div class="u dim">¿Qué riesgos tiene el plan de lanzamiento?</div>
+    <div class="a dim">El proveedor de pagos aún no ha firmado y la web nueva depende de diseño [1].</div>
+    <div class="u dim">¿Y el presupuesto?</div>
+    <div class="a dim">Está sin cerrar con finanzas [2].</div>
+    <div class="sumr" id="sumr"><span><svg class="i"><use href="#i-fold"/></svg>Quill resumió 14 mensajes anteriores para seguir<svg class="i" id="chev"><use href="#i-down"/></svg></span></div>
+    <div class="sumbox" id="sumbox"><div><b style="color:var(--t)">Resumen de lo anterior</b> · lo que Quill sigue teniendo en cuenta
+      <ul><li>Hablamos del «Plan de lanzamiento»: lanzar la v2 el 3 de febrero.</li><li>Riesgos: el proveedor de pagos sin firmar y la web nueva, que depende de diseño.</li><li>El presupuesto está pendiente con finanzas; quieres cerrarlo antes del viernes.</li><li>Me pediste respuestas cortas, en viñetas.</li></ul></div></div>
+    <div class="u">Prepárame un correo a finanzas para cerrar el presupuesto.</div>
+    <div class="working" id="working"><i></i>Resumiendo la conversación para que quepa…</div>
+  </div>
+  <div class="btns"><button onclick="document.getElementById('working').style.display=document.getElementById('working').style.display?'':'none'">Mostrar / ocultar «Resumiendo…»</button></div>
+</div>
+
+<div class="frame" style="grid-column:1/-1">
+  <h2>3 · Modelos locales: cuánto contexto, sin saber de tokens</h2>
+  <p class="note">En Ajustes › Quill, en la tarjeta de la conexión local (motor de Folio y Ollama), y con un enlace desde el medidor. Cuatro niveles con lo que significan en palabras; el número de tokens solo en el detalle, apagado. Folio mira la memoria del equipo (y de la gráfica) y marca el recomendado; los niveles que no caben salen desactivados con el motivo. Más contexto = recuerda más a la vez, pero va más lento y usa más memoria. En LM Studio el contexto se elige al cargar el modelo allí: Folio lo lee y lo dice, sin selector.</p>
+  <div class="ctxcard">
+    <div class="ctxhd"><b>Contexto</b><span>Cuánto puede tener en cuenta a la vez: tus páginas, lo que adjuntes y la conversación.</span></div>
+    <div class="slider" id="slider">
+      <div class="track"><div class="fill" id="fill"></div></div>
+      <div class="stops" id="stops"></div>
+    </div>
+    <div class="ctxinfo" id="ctxinfo"></div>
+  </div>
+</div>
+
+<div class="frame">
+  <h2>4 · Cuando ni así cabe</h2>
+  <p class="note">Si lo que mandas ahora no cabe aunque se compacte (por ejemplo, cuatro imágenes y tres páginas largas en un modelo local de 8K), lo dice antes de enviar, en vez de cortar la respuesta o fallar a medias.</p>
+  <div class="warnbar"><svg class="i"><use href="#i-alert"/></svg>No cabe en gemma-4-12b: quita una página o elige un modelo con más contexto.</div>
+  <div class="composer">Resume estas tres páginas…<div class="bar"><svg class="i"><use href="#i-plus"/></svg><svg class="i"><use href="#i-at"/></svg><svg class="i"><use href="#i-mic"/></svg><span class="sp"></span>
+    <div class="meter full"><svg viewBox="0 0 20 20"><circle class="trk" cx="10" cy="10" r="8"/><circle class="val" cx="10" cy="10" r="8" stroke-dasharray="50.3 50.3"/></svg></div>
+    <span class="send" style="opacity:.4"><svg class="i"><use href="#i-up"/></svg></span></div></div>
+</div>
+</div>
+
+<script>
+const parts=[['Instrucciones y tu perfil','#7d8fb3',.06],['Fuentes de la libreta','#a9c06a',.0],['Conversación','#c9a66b',.0],['Adjuntos','#b98bc0',.0]];
+function fmt(n){return n.toLocaleString('es-ES')}
+function setUse(u){
+  const total=32768,used=Math.round(total*u);
+  const sh=[.06,u*.42,u*.42,Math.max(0,u-.06-u*.84)];
+  const v=document.getElementById('val'),m=document.getElementById('meter');
+  v.setAttribute('stroke-dasharray',(50.3*Math.min(1,u)).toFixed(1)+' 50.3');
+  m.classList.toggle('warn',u>=.7&&u<.9);m.classList.toggle('full',u>=.9);
+    document.getElementById('tt').textContent=`Contexto: ${fmt(used)} de ${fmt(total)} (${Math.round(u*100)} %)`;
+  document.getElementById('stack').innerHTML=sh.map((s,i)=>`<i style="width:${s*100}%;background:${parts[i][1]}"></i>`).join('');
+  document.getElementById('leg').innerHTML=sh.map((s,i)=>`<s style="background:${parts[i][1]}"></s><span>${parts[i][0]}</span><span>${fmt(Math.round(s*total))}</span>`).join('')+`<s></s><span style="color:var(--t3)">Libre para la respuesta</span><span>${fmt(Math.max(0,total-used))}</span>`;
+  document.getElementById('hint').textContent=u<.7?'Cabe de sobra.':u<.9?'Pronto resumirá lo más antiguo.':'Al enviar, resumirá lo más antiguo.';
+}
+setUse(.38);
+const LV=[['Bajo','4K','Una página corta y unas pocas preguntas.','La más rápida.','+0,3 GB'],
+['Medio','8K','Unas cuantas páginas o una conversación normal.','Rápida.','+0,6 GB'],
+['Alto','16K','Un documento largo o una conversación larga.','Algo más lenta al empezar a responder.','+1,2 GB'],
+['Ultra','32K','Varios documentos largos a la vez.','Más lenta; necesita mucha memoria.','+2,5 GB']];
+let cur=2;const REC=2,OFF=[3];
+function drawCtx(){
+  document.getElementById('fill').style.width=(cur/3*100)+'%';
+  document.getElementById('stops').innerHTML=LV.map((l,i)=>`<div style="left:${i/3*100}%" class="stop ${i===cur?'on':''} ${i<cur?'past':''} ${OFF.includes(i)?'off':''}" data-i="${i}" title="${OFF.includes(i)?'Tu equipo no tiene memoria libre suficiente para este nivel con gemma-4-12b':''}"><span class="dot"></span><span>${l[0]}</span>${i===REC?'<span class="rec">Recomendado</span>':''}</div>`).join('');
+  const l=LV[cur];
+  document.getElementById('ctxinfo').innerHTML=`<span>Le cabe</span><span>${l[2]}</span><span>Velocidad</span><span>${l[3]}</span><span>Memoria</span><span>${l[4]} sobre el modelo · tu equipo tiene 16 GB, la gráfica 8 GB</span><span>Detalle</span><span style="color:var(--t3)">${l[1]} tokens · gemma-4-12b admite hasta 128K</span>`;
+  document.querySelectorAll('.stop').forEach(s=>s.onclick=()=>{const i=+s.dataset.i;if(OFF.includes(i))return;cur=i;drawCtx()});
+}
+drawCtx();
+const sumr=document.getElementById('sumr'),sb=document.getElementById('sumbox');sumr.onclick=()=>sb.classList.toggle('open');
+document.getElementById('compact').onclick=()=>setUse(.18);
+</script>
+</body>
+</html>

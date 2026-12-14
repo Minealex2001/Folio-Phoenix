@@ -28,18 +28,12 @@ impl QuillHub {
                         .gap(t.space_2)
                         .px(t.space_1)
                         .pb(t.space_2)
-                        .child(Icon::new(IconName::Sparkles).size(t.icon_md).color(t.accent_text))
+                        .child(self.look.mark.clone())
                         .child(div().font_family(t.title_family()).text_size(t.text_xl).text_color(t.text_strong).child("Quill")),
                 )
-                .child(nav_button("quill-f-new", IconName::Plus, "Conversación nueva", !self.mem.shown && !self.chat.temporary && self.chat.conv_id.is_none() && self.chat.turns.is_empty(), ready, cx.listener(|this, _, _, cx| {
+                .child(nav_button("quill-f-new", IconName::Plus, "Conversación nueva", !self.mem.shown && self.chat.conv_id.is_none() && self.chat.turns.is_empty(), ready, cx.listener(|this, _, _, cx| {
                     this.new_chat(cx);
                     this.chat.temporary = false;
-                })))
-                .child(nav_button("quill-f-temp", IconName::Clock, "Chat temporal", !self.mem.shown && self.chat.temporary, ready, cx.listener(|this, _, _, cx| {
-                    this.memory_close(cx); // memory
-                    if !this.chat.temporary {
-                        this.toggle_temporary(cx)
-                    }
                 })))
                 // memory: Quill › Memoria
                 .child(nav_button("quill-f-mem", IconName::Brain, "Memoria", self.mem.shown, self.nb.is_some() && !self.locked, cx.listener(|this, _, _, cx| this.open_memory(None, cx)))),
@@ -65,6 +59,7 @@ impl QuillHub {
             .border_b_1()
             .border_color(t.border_subtle)
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(title))
+            .children(if ready && !self.mem.shown { self.render_temp_toggle("quill-f-temp", &t, cx) } else { None })
             .child(self.render_model_chip(Surface::Full, cx))
             .child(
                 Button::new("quill-f-panel", "Seguir en el panel")

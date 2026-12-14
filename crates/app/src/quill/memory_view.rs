@@ -1283,10 +1283,15 @@ impl QuillHub {
             MemoryMsg::Forgot { text, .. } => (format!("Quill olvidó: «{}»", short(&text)), Vec::new()),
         };
         self.mem.fresh.extend(ids.iter().copied());
+        let ids_empty = ids.is_empty();
         // The «Quill aprendió…» bar under the turn, like the learning ones.
         if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
             let epoch = t.memory.len() + 1;
             t.memory.push(super::learn::LearnNotice { count: ids.len(), message: Some(message), first: None, ids, epoch });
+        }
+        // the mascot is happy when it saves (or updates) a memory
+        if !ids_empty {
+            self.look_happy(cx);
         }
         self.memory_reload(cx);
         cx.notify();

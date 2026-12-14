@@ -160,9 +160,150 @@ pub fn recommend(m: &Machine) -> Recommendation {
     Recommendation::Cannot { reason: format!("{no_gpu}; para usar el procesador hacen falta 16 GB de memoria (hay {}).", gb(m.ram_mib)) }
 }
 
+// ------------------------------------------------------------------ context levels (Ajustes › Quill)
+
+/// The four context levels a local model can run with: Bajo, Medio, Alto, Ultra (mockup `contexto.html`, frame 3).
+pub const CONTEXT_LEVELS: [u32; 4] = [4096, 8192, 16_384, 32_768];
+
+/// KV cache per token assumed when the model's own numbers are unknown (a server's model, not one of the catalogue):
+/// a 7-8B model with full attention in every layer and an f16 cache, e.g. Llama 3 8B: 32 layers × 8 KV heads × 128 ×
+/// 2 (K and V) × 2 bytes = 128 KiB per token. Most current models use less (grouped or sliding attention), so this
+/// errs on the safe side.
+pub const GENERIC_KV_BYTES_PER_TOKEN: u64 = 128 * 1024;
+/// Weights assumed for a server's model whose size Folio does not know (a 7-8B model at 4 bits, with margin).
+pub const GENERIC_WEIGHTS_MIB: u64 = 5 * 1024;
+/// Kept free on top of weights and cache (compute buffers, the system, other apps).
+const LEVEL_MARGIN_MIB: u64 = 1536;
+/// The cache's estimate is raised by this much for llama.cpp's compute buffers, which grow with the context.
+const KV_OVERHEAD: f64 = 1.25;
+
+/// Extra memory (MiB) a context of `ctx` tokens takes with `bytes_per_token` of KV cache, buffers included.
+pub fn context_mib(bytes_per_token: u64, ctx: u32) -> u64 {
+    ((bytes_per_token as f64 * ctx as f64 * KV_OVERHEAD) / (1024.0 * 1024.0)).ceil() as u64
+}
+
+/// What one level means on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LevelFit {
+    pub tokens: u32,
+    /// Extra memory over the model's weights (MiB).
+    pub extra_mib: u64,
+    /// `None`: it can be chosen; otherwise why not (Spanish, for the tooltip).
+    pub blocked: Option<String>,
+}
+
+/// The model whose context is being chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextModel {
+    pub name: String,
+    /// Longest context the model takes (0: unknown).
+    pub max_ctx: u32,
+    /// KV bytes per growing token (0: unknown → [`GENERIC_KV_BYTES_PER_TOKEN`]).
+    pub kv_bytes_per_token: u64,
+    /// Weights in memory (MiB; 0: unknown → [`GENERIC_WEIGHTS_MIB`]).
+    pub weights_mib: u64,
+}
+
+impl ContextModel {
+    /// A model of the catalogue.
+    pub fn of(m: &ModelSpec) -> Self {
+        Self { name: m.name.to_string(), max_ctx: m.max_ctx, kv_bytes_per_token: m.kv_bytes_per_token as u64, weights_mib: m.bytes / (1024 * 1024) + m.kv_fixed_mib as u64 }
+    }
+    fn kv(&self) -> u64 {
+        if self.kv_bytes_per_token == 0 { GENERIC_KV_BYTES_PER_TOKEN } else { self.kv_bytes_per_token }
+    }
+    fn weights(&self) -> u64 {
+        if self.weights_mib == 0 { GENERIC_WEIGHTS_MIB } else { self.weights_mib }
+    }
+}
+
+/// Memory a local model can use on `m` (MiB): the GPU's usable memory if there is a GPU good for it, else the
+/// system's RAM minus 4 GiB for the system and the other apps.
+pub fn model_memory_mib(m: &Machine) -> u64 {
+    let vram = usable_vram_mib(m);
+    if vram >= LIGHT_MIN_FREE_MIB { vram } else { m.ram_mib.saturating_sub(4 * 1024) }
+}
+
+/// The four levels for `model` on `machine` (`None`: memory unknown, only the model's maximum limits them).
+/// A level is blocked when it is over the model's maximum, or when weights + cache + a margin do not fit in
+/// [`model_memory_mib`].
+pub fn context_levels(model: &ContextModel, machine: Option<&Machine>) -> Vec<LevelFit> {
+    CONTEXT_LEVELS
+        .iter()
+        .map(|&tokens| {
+            let extra_mib = context_mib(model.kv(), tokens);
+            let blocked = if model.max_ctx > 0 && tokens > model.max_ctx {
+                Some(format!("{} admite hasta {}.", model.name, tokens_label(model.max_ctx)))
+            } else if let Some(m) = machine {
+                let have = model_memory_mib(m);
+                (model.weights() + extra_mib + LEVEL_MARGIN_MIB > have).then(|| {
+                    let what = if usable_vram_mib(m) >= LIGHT_MIN_FREE_MIB { "La tarjeta gráfica" } else { "Tu equipo" };
+                    format!("{what} no tiene memoria libre suficiente para este nivel con {}.", model.name)
+                })
+            } else {
+                None
+            };
+            LevelFit { tokens, extra_mib, blocked }
+        })
+        .collect()
+}
+
+/// The level Folio recommends: the largest one up to 16K whose cache takes at most a quarter of what is left once
+/// the weights are loaded (more context is slower to start answering; Ultra is chosen by hand). Unknown memory:
+/// 16K if the model takes it. `None` when no level fits.
+pub fn recommended_level(model: &ContextModel, machine: Option<&Machine>) -> Option<u32> {
+    let levels = context_levels(model, machine);
+    let spare = machine.map(|m| model_memory_mib(m).saturating_sub(model.weights() + LEVEL_MARGIN_MIB));
+    levels
+        .iter()
+        .filter(|l| l.blocked.is_none() && l.tokens <= 16_384)
+        .filter(|l| spare.is_none_or(|s| l.extra_mib * 4 <= s))
+        .map(|l| l.tokens)
+        .max()
+        .or_else(|| levels.iter().find(|l| l.blocked.is_none()).map(|l| l.tokens))
+}
+
+/// «4K», «32K», «128K», «256K».
+pub fn tokens_label(t: u32) -> String {
+    if t >= 1024 && t % 1024 == 0 { format!("{}K", t / 1024) } else { format!("{t}") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_levels_follow_the_model_and_the_memory() {
+        let gemma = ContextModel::of(catalog::get(catalog::DEFAULT_CHAT));
+        // the owner's PC: 15 GB free on the card → every level, 16K recommended (Ultra only by hand)
+        let big = pc(vec![dev("Vulkan0", "NVIDIA GeForce RTX 5080", 15977, 15209)], 64, true);
+        let l = context_levels(&gemma, Some(&big));
+        assert!(l.iter().all(|l| l.blocked.is_none()), "{l:?}");
+        assert_eq!(l[0].extra_mib, 80, "4K × 16 KiB × 1.25");
+        assert_eq!(l[3].extra_mib, 640);
+        assert_eq!(recommended_level(&gemma, Some(&big)), Some(16_384));
+        // a card that just holds the weights: the large levels are blocked, with the reason
+        let tight = pc(vec![dev("Vulkan0", "NVIDIA GeForce RTX 3080", 10240, 9100)], 32, true);
+        let l = context_levels(&gemma, Some(&tight));
+        assert!(l[0].blocked.is_none() && l[3].blocked.is_some(), "{l:?}");
+        assert!(l[3].blocked.as_deref().unwrap().contains("La tarjeta gráfica no tiene memoria"), "{:?}", l[3].blocked);
+        let r = recommended_level(&gemma, Some(&tight)).unwrap();
+        assert!(l.iter().find(|x| x.tokens == r).unwrap().blocked.is_none());
+        // a model that only takes 8K: Alto and Ultra are over its maximum
+        let small = ContextModel { name: "phi".into(), max_ctx: 8192, kv_bytes_per_token: 0, weights_mib: 2000 };
+        let l = context_levels(&small, None);
+        assert_eq!(l.iter().map(|l| l.blocked.is_none()).collect::<Vec<_>>(), vec![true, true, false, false]);
+        assert_eq!(l[2].blocked.as_deref(), Some("phi admite hasta 8K."));
+        assert_eq!(recommended_level(&small, None), Some(8192));
+        // unknown model on a computer without a GPU and 12 GB: generic 128 KiB/token
+        let cpu = pc(vec![], 12, true);
+        let unknown = ContextModel { name: "x".into(), max_ctx: 0, kv_bytes_per_token: 0, weights_mib: 0 };
+        let l = context_levels(&unknown, Some(&cpu));
+        assert_eq!(l[3].extra_mib, 5120);
+        assert!(l[3].blocked.as_deref().unwrap().starts_with("Tu equipo"), "{:?}", l[3].blocked);
+        assert_eq!(recommended_level(&unknown, Some(&cpu)), Some(4096));
+        assert_eq!(tokens_label(262_144), "256K");
+    }
 
     fn dev(id: &str, name: &str, total: u64, free: u64) -> Device {
         Device { id: id.into(), name: name.into(), total_mib: total, free_mib: free }

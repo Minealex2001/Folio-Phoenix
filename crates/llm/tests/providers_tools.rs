@@ -109,7 +109,7 @@ fn embedded_engine_asks_for_parallel_calls() {
 #[test]
 fn openai_history_round_trip() {
     let server = Server::start(vec![Reply::sse(&(oa_chunk(r#"{"content":"El martes [1]."}"#, "\"stop\"") + "data: [DONE]\n\n"))]);
-    let p = provider_for(config(ProviderKind::Ollama, &server.base, "qwen3", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &server.base, "qwen3", None));
     let (r, text, _) = run_req(p.as_ref(), &history_request("call_abc", "call_def"), &CancelToken::new());
     assert!(r.unwrap().tool_calls.is_empty());
     assert_eq!(text, "El martes [1].");
@@ -171,10 +171,10 @@ fn calls_without_ids_or_indexes_get_ids() {
 fn ollama_model_without_tools() {
     let body = r#"{"error":{"message":"registry.ollama.ai/library/gemma3:latest does not support tools","type":"invalid_request_error","param":null,"code":null}}"#;
     let server = Server::start(vec![Reply::json(400, body)]);
-    let p = provider_for(config(ProviderKind::Ollama, &server.base, "gemma3", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &server.base, "gemma3", None));
     let e = run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap_err();
     assert_eq!(e.kind, ErrorKind::ToolsUnsupported);
-    assert_eq!(e.message, "El modelo «gemma3» de Ollama no puede usar herramientas.");
+    assert_eq!(e.message, "El modelo «gemma3» de LM Studio no puede usar herramientas.");
     assert!(!e.message.contains("registry"));
 }
 
@@ -208,7 +208,7 @@ fn openai_cancel_in_the_middle_of_a_call() {
 fn openai_stream_cut_in_a_call_is_an_error() {
     let s = oa_chunk(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"buscar","arguments":"{\"cons"}}]}"#, "null");
     let server = Server::start(vec![Reply::sse(&s)]);
-    let p = provider_for(config(ProviderKind::Ollama, &server.base, "m", None));
+    let p = provider_for(config(ProviderKind::LmStudio, &server.base, "m", None));
     assert_eq!(run_req(p.as_ref(), &tools_request(), &CancelToken::new()).0.unwrap_err().kind, ErrorKind::Network);
 }
 

@@ -10,6 +10,8 @@ pub use types::*;
 pub mod anthropic;
 pub mod fake;
 pub mod gemini;
+pub mod lmstudio;
+pub mod ollama;
 pub mod openai;
 mod sse;
 
@@ -22,14 +24,14 @@ pub mod hardware;
 pub use anthropic::AnthropicProvider;
 pub use fake::{FakeCall, FakeProvider, FakeScript};
 pub use gemini::GeminiProvider;
+pub use ollama::OllamaNative;
 pub use openai::OpenAiCompat;
 
-/// The chat provider for a configuration: the embedded engine, Ollama, LM Studio, OpenAI, Mistral, Meta and DeepSeek speak Chat
-/// Completions ([`OpenAiCompat`]); Anthropic and Gemini have their own clients; `Fake` is deterministic.
+/// The chat provider for a configuration: the embedded engine, LM Studio, OpenAI, Mistral, Meta and DeepSeek speak Chat
+/// Completions ([`OpenAiCompat`]); Ollama uses its native API ([`OllamaNative`], the only one that sets the context); Anthropic and Gemini have their own clients; `Fake` is deterministic.
 pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
     match cfg.kind {
         ProviderKind::Embedded
-        | ProviderKind::Ollama
         | ProviderKind::LmStudio
         | ProviderKind::OpenAi
         | ProviderKind::Mistral
@@ -37,6 +39,7 @@ pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
         | ProviderKind::DeepSeek => {
             Box::new(OpenAiCompat::new(cfg))
         }
+        ProviderKind::Ollama => Box::new(OllamaNative::new(cfg)),
         ProviderKind::Anthropic => Box::new(AnthropicProvider::new(cfg)),
         ProviderKind::Gemini => Box::new(GeminiProvider::new(cfg)),
         ProviderKind::Fake => Box::new(FakeProvider::from_config(&cfg)),

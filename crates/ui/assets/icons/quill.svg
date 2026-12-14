@@ -1,0 +1,19 @@
+<!-- Folio: silhouette of Quill's mascot (crates/app/src/quill/mascot/render.rs), drawn as a line icon. -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <g transform="translate(12 12.3) scale(0.118) translate(-100 -96.5)" stroke-width="16">
+    <path d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z" />
+    <path d="M118 58 C112 36 130 18 172 12 C172 36 158 54 134 60 Z" />
+    <ellipse cx="84" cy="114" rx="12" ry="20" fill="currentColor" stroke="none" transform="rotate(18 84 114)" />
+    <ellipse cx="118" cy="122" rx="12" ry="20" fill="currentColor" stroke="none" transform="rotate(18 118 122)" />
+  </g>
+</svg>

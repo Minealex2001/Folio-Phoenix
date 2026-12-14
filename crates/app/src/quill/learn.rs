@@ -581,6 +581,10 @@ impl QuillHub {
                         self.learner.elsewhere = Some(LearnNotice { count: n, message: Some(message), first: l.first.clone(), ids, epoch });
                     }
                 }
+                if n > 0 {
+                    // the mascot is happy (and the corner shows the dot if its chat is closed)
+                    self.look_happy(cx);
+                }
                 self.memory_learnt(&l, cx);
             }
         }

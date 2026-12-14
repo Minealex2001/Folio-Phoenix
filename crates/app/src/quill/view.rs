@@ -12,6 +12,8 @@ pub enum Place {
     Full,
     Settings,
     Overlays,
+    /// «Quill en la esquina».
+    Corner,
 }
 
 pub struct QuillView {
@@ -35,11 +37,13 @@ impl Render for QuillView {
             Place::Full => Some(h.render_full(window, cx)),
             Place::Settings => Some(h.render_settings(window, cx)),
             Place::Overlays => h.render_overlays(window, cx),
+            Place::Corner => h.render_corner(window, cx),
         });
         match (place, el) {
             (Place::Overlays, Some(el)) => div().absolute().top_0().left_0().size_full().child(el),
             (Place::Overlays, None) => div().absolute().size_0(),
             (Place::Settings, Some(el)) => div().w_full().child(el),
+            (Place::Corner, Some(el)) => div().child(el),
             (_, Some(el)) => div().size_full().min_h_0().flex().flex_col().child(el),
             (_, None) => div(),
         }

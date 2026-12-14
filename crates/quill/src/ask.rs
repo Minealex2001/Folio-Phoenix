@@ -17,8 +17,13 @@ use crate::{Answer, Citation, Source, SourceKind, Turn};
 pub struct AskOptions {
     pub max_tokens: u32,
     pub temperature: f32,
-    /// Characters of earlier turns kept in the prompt.
+    /// Characters of earlier turns kept in the prompt. Unlimited by default: the app plans the history with the
+    /// model's context (`budget::Need::plan`) and passes only the turns that go whole.
     pub history_chars: usize,
+    /// The summary of the turns that no longer go whole (`budget::summarize`), put in the system prompt.
+    pub summary: Option<String>,
+    /// The context the model runs with, for providers that take it per request (Ollama's `num_ctx`).
+    pub context_tokens: Option<u32>,
     /// Pictures the user attached to this question (sent with it; earlier turns' pictures are not sent again).
     pub images: Vec<folio_llm::ImagePart>,
     /// The user's profile from the memory (`memory::profile`), always in the system prompt. Empty in a temporary chat.
@@ -27,7 +32,7 @@ pub struct AskOptions {
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: 6_000, images: Vec::new(), profile: Vec::new() }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new() }
     }
 }
 
@@ -66,8 +71,9 @@ pub fn answer_with(
 ) -> Result<Answer, LlmError> {
     let mut messages = build_messages(question, history, sources, today, opts.history_chars);
     crate::prompt::add_profile(&mut messages, &opts.profile);
+    add_summary(&mut messages, opts.summary.as_deref());
     crate::prompt::attach_images(&mut messages, &opts.images);
-    let mut req = ChatRequest { messages, max_tokens: opts.max_tokens, temperature: opts.temperature, ..Default::default() };
+    let mut req = ChatRequest { messages, max_tokens: opts.max_tokens, temperature: opts.temperature, context_tokens: opts.context_tokens, ..Default::default() };
     let mut raw = String::new();
     let mut continued = 0usize;
     let done = loop {
@@ -111,19 +117,30 @@ pub fn answer_with_tools(
 ) -> Result<TurnResult, LlmError> {
     let mut messages = build_messages_tools(question, history, sources, today, opts.history_chars);
     crate::prompt::add_profile(&mut messages, &opts.profile);
+    add_summary(&mut messages, opts.summary.as_deref());
     crate::prompt::attach_images(&mut messages, &opts.images);
+    let summary = opts.summary.as_deref().map(crate::budget::summary_block).unwrap_or_default();
     let input = TurnInput {
         request: ChatRequest {
             messages,
             max_tokens: opts.max_tokens,
             temperature: opts.temperature,
+            context_tokens: opts.context_tokens,
             ..Default::default()
         },
         sources: sources.to_vec(),
         taint: Taint::default(),
-        read_only_system: Some(system_prompt(today) + &crate::prompt::profile_block(&opts.profile)),
+        read_only_system: Some(system_prompt(today) + &crate::prompt::profile_block(&opts.profile) + &summary),
     };
     run_turn(provider, &input, tools, host, cancel, on_token, on_event)
+}
+
+/// Append the conversation's summary to the system message.
+pub fn add_summary(msgs: &mut [folio_llm::Message], summary: Option<&str>) {
+    let Some(s) = summary.filter(|s| !s.trim().is_empty()) else { return };
+    if let Some(first) = msgs.first_mut().filter(|m| m.role == folio_llm::Role::System) {
+        first.content.push_str(&crate::budget::summary_block(s));
+    }
 }
 
 /// Keep only markers of existing sources (`[1]`, `[1, 3]`, `[1][3]`; a marker with no valid number is

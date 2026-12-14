@@ -30,12 +30,19 @@ impl QuillHub {
             content = content.child(gate);
             return div().size_full().min_h_0().flex().flex_col().child(div().id(("quill-gate", surface as usize)).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().child(content)).into_any_element();
         }
-        if self.chat.temporary {
-            content = content.child(fade_in(
-                Callout::new().tone(CalloutTone::Info).icon(IconName::Clock).text("Chat temporal. No se guarda en la libreta y desaparece al cerrarlo o al empezar otro."),
-                replay_id("quill-temp-banner", self.chat.epoch),
-                &t,
-            ));
+        // Temporary chat: one quiet line while the chat is empty; afterwards the «Temporal» marks in the
+        // header and under the composer are enough.
+        if self.chat.temporary && self.chat.turns.is_empty() {
+            let line = div()
+                .flex()
+                .justify_center()
+                .items_center()
+                .gap(t.space_1_5)
+                .text_size(t.text_xs)
+                .text_color(t.text_muted)
+                .child(Icon::new(IconName::Clock).size(t.icon_sm).color(t.text_muted))
+                .child("Temporal: no se guarda ni usa la memoria, y se borra al cerrarlo.");
+            content = content.child(fade_in(line, replay_id("quill-temp-banner", self.chat.epoch), &t));
         }
         if full && self.chat.from_panel && !self.chat.page_off {
             if let Some(p) = &self.chat.pinned_page {
@@ -55,7 +62,8 @@ impl QuillHub {
             }
         }
         if self.chat.turns.is_empty() {
-            content = content.child(self.render_empty(surface, &t, cx));
+            // in the small chat of the corner, its own greeting (corner.rs)
+            content = content.child(if self.look.in_corner { self.render_corner_greeting(&t, cx) } else { self.render_empty(surface, &t, cx) });
         }
         let last = self.chat.turns.last().map(|t| t.id);
         let turns = self.chat.turns.clone();
@@ -119,54 +127,25 @@ impl QuillHub {
     fn render_empty(&mut self, surface: Surface, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let name = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
         let ctx = self.context_page(surface);
-        let mut sugg: Vec<String> = Vec::new();
-        if let Some(p) = &ctx {
-            sugg.push(format!("Resume «{}»", p.title));
-        }
-        sugg.push("¿Qué tengo pendiente esta semana?".into());
-        sugg.push("¿Qué se decidió en la última reunión?".into());
-        let mut list = div().flex().flex_col().gap(t.space_1_5).w_full();
-        for (i, s) in sugg.into_iter().enumerate() {
-            let q = s.clone();
-            list = list.child(
-                div()
-                    .id(("quill-sugg", i))
-                    .flex()
-                    .items_center()
-                    .gap(t.space_2)
-                    .px(t.space_3)
-                    .py(t.space_2)
-                    .rounded(t.radius_md)
-                    .border_1()
-                    .border_color(t.border_subtle)
-                    .bg(t.surface)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.surface_hover).border_color(t.border))
-                    .text_size(t.text_sm)
-                    .text_color(t.text_secondary)
-                    .child(Icon::new(IconName::CornerDownLeft).size(t.icon_xs).color(t.text_faint))
-                    .child(div().flex_1().min_w_0().child(s))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ask(q.clone(), surface, cx);
-                    })),
-            );
-        }
+        // live suggestions from the notebook (suggest.rs); a locked or closed notebook reveals nothing
+        let sugg_ctx = match (&self.nb, self.locked) {
+            (Some(nb), false) => Some(super::suggest::SuggestContext { db: nb.db.clone(), page: ctx.clone() }),
+            _ => None,
+        };
+        let sugg = if surface == Surface::Full { self.sugg_full.clone() } else { self.sugg_panel.clone() };
+        sugg.update(cx, |l, cx| l.set_context(sugg_ctx, cx));
+        let list = div().w_full().child(sugg);
         let body = div()
             .flex()
             .flex_col()
             .items_center()
             .gap(t.space_3)
             .pt(if surface == Surface::Full { t.space_10 } else { t.space_6 })
-            .child(
-                div()
-                    .size(px(44.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(t.radius_full)
-                    .bg(t.accent_soft)
-                    .child(Icon::new(IconName::Sparkles).size(t.icon_xl).color(t.accent_text)),
-            )
+            // Quill himself (corner.rs: the mascot; hello when hovered)
+            .child({
+                let face = if surface == Surface::Full { self.look.face_full.clone() } else { self.look.face_panel.clone() };
+                self.mascot_face(face, if surface == Surface::Full { "quill-face-full" } else { "quill-face-panel" }, cx)
+            })
             .child(div().font_family(t.title_family()).text_size(t.text_h2).text_color(t.text_strong).child("¿En qué te ayudo?"))
             .child(
                 div()
@@ -243,9 +222,6 @@ impl QuillHub {
                 }
                 let place = Place { region: *region, via: via.clone() };
                 answer = answer.child(self.render_sources_row(turn, citations, egress, &place, *provider, model, t, cx));
-                if self.egress_open == Some(turn.id) {
-                    answer = answer.child(self.render_egress_detail(turn, egress, &place, *provider, model, t));
-                }
             }
             TurnState::Failed { kind, message, provider } => {
                 if !turn.text.is_empty() {
@@ -338,7 +314,7 @@ impl QuillHub {
 
     /// Numbered chips (open the passage) and what left the computer.
     #[allow(clippy::too_many_arguments)]
-    fn render_sources_row(&mut self, turn: &UiTurn, citations: &[Citation], egress: &Egress, place: &Place, provider: Option<ProviderKind>, _model: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sources_row(&mut self, turn: &UiTurn, citations: &[Citation], egress: &Egress, place: &Place, provider: Option<ProviderKind>, model: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div().flex().flex_wrap().items_center().gap(t.space_1_5);
         for c in citations {
             let s = &c.source;
@@ -395,35 +371,85 @@ impl QuillHub {
         if egress.left_machine() && !turn.images.is_empty() {
             label.push_str(if turn.images.len() == 1 { ", con la imagen" } else { ", con las imágenes" });
         }
-        let _ = provider;
-        let open = self.egress_open == Some(turn.id);
-        let id = turn.id;
+        // Only an icon in the answer; everything about it on hover.
+        let (title, lines, foot) = egress_detail(turn, egress, place, provider, model);
+        let tip = EgressTip { label: label.into(), icon, color, title: title.into(), lines: lines.into_iter().map(Into::into).collect(), foot: foot.map(Into::into) };
         row = row.child(
             div()
                 .id(SharedString::from(format!("quill-egress-{}", turn.id)))
                 .flex()
                 .items_center()
-                .gap(t.space_1)
-                .h(px(24.))
-                .px(t.space_1_5)
+                .justify_center()
+                .size(px(24.))
                 .rounded(t.radius_sm)
-                .cursor_pointer()
-                .when(open, |d| d.bg(t.surface_hover))
                 .hover(|st| st.bg(t.surface_hover))
-                .text_size(t.text_xs)
-                .text_color(t.text_faint)
-                .child(Icon::new(icon).size(t.icon_xs).color(color))
-                .child(label)
-                .child(Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(t.icon_xs).color(t.text_faint))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.egress_open = if this.egress_open == Some(id) { None } else { Some(id) };
-                    cx.notify();
-                })),
+                .child(Icon::new(icon).size(t.icon_sm).color(color))
+                .tooltip(move |_, cx| {
+                    let tip = tip.clone();
+                    cx.new(|_| tip).into()
+                }),
         );
         row.into_any_element()
     }
+}
 
-    fn render_egress_detail(&self, turn: &UiTurn, egress: &Egress, place: &Place, provider: Option<ProviderKind>, model: &str, t: &folio_ui::Tokens) -> AnyElement {
+/// What left the computer for one answer, in the hover card of its icon.
+#[derive(Clone)]
+pub(crate) struct EgressTip {
+    label: SharedString,
+    icon: IconName,
+    color: gpui::Hsla,
+    title: SharedString,
+    lines: Vec<SharedString>,
+    foot: Option<SharedString>,
+}
+
+impl Render for EgressTip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if folio_ui::overlays::modal_shown(window, cx) {
+            return div().into_any_element();
+        }
+        let t = tokens(cx).clone();
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_1)
+            .max_w(px(320.))
+            .px(t.space_3)
+            .py(t.space_2_5)
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface_raised)
+            .shadow(t.shadow_raised())
+            .font_family(t.sans.clone())
+            .text_size(t.text_xs)
+            .line_height(relative(t.line_normal))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(t.text_sm)
+                    .text_color(t.text_strong)
+                    .child(Icon::new(self.icon).size(t.icon_sm).color(self.color))
+                    .child(self.label.clone()),
+            )
+            .when(!self.title.is_empty(), |d| d.child(div().text_color(t.text_muted).child(self.title.clone())));
+        for l in &self.lines {
+            col = col.child(div().flex().gap(t.space_1_5).text_color(t.text_secondary).child(div().text_color(t.text_faint).child("·")).child(div().flex_1().child(l.clone())));
+        }
+        if let Some(f) = &self.foot {
+            col = col.child(div().pt(t.space_1).text_color(t.text_faint).child(f.clone()));
+        }
+        col.into_any_element()
+    }
+}
+
+/// The detail of what left the computer: heading, lines and a footnote.
+fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option<ProviderKind>, model: &str) -> (String, Vec<String>, Option<String>) {
+    {
         let left = egress.left_machine();
         let mut lines: Vec<String> = Vec::new();
         let who = match egress {
@@ -461,33 +487,13 @@ impl QuillHub {
             };
             lines.push(format!("El modelo ({}) se ejecutó en este equipo. {read}", if model.is_empty() { "local" } else { model }));
         }
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .gap(t.space_1)
-            .p(t.space_3)
-            .rounded(t.radius_md)
-            .bg(t.surface_sunken)
-            .border_1()
-            .border_color(t.border_subtle)
-            .text_size(t.text_xs)
-            .line_height(relative(t.line_normal))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_strong)
-                    .text_size(t.text_sm)
-                    .child(if left { format!("Qué salió del equipo, hacia {who}") } else { "Nada salió del equipo".to_string() }),
-            );
-        for l in lines {
-            col = col.child(div().flex().gap(t.space_1_5).text_color(t.text_secondary).child(div().text_color(t.text_faint).child("·")).child(div().flex_1().child(l)));
-        }
-        if left {
-            col = col.child(div().pt(t.space_1).text_color(t.text_faint).child(format!("Modelo: {model}. El índice de la libreta se hizo en este equipo; no se envió.")));
-        }
-        fade_in(col, replay_id("quill-egress-detail", turn.id as usize), t).into_any_element()
+        let title = if left { format!("Qué salió, hacia {who}:") } else { String::new() };
+        let foot = left.then(|| format!("Modelo: {model}. El índice de la libreta se hizo en este equipo; no se envió."));
+        (title, lines, foot)
     }
+}
 
+impl QuillHub {
     /// The f-err cards, by what failed.
     #[allow(clippy::too_many_arguments)]
     fn render_failure(&mut self, turn: u64, kind: ErrorKind, message: &str, provider: Option<ProviderKind>, last: bool, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {

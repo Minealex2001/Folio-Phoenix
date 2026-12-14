@@ -196,6 +196,9 @@ struct Indexer {
 pub struct QuillHub {
     pub(crate) prefs: QuillPrefs,
     pub(crate) nb: Option<NbCtx>,
+    /// The live suggestions of the empty chat, one list per surface (suggest.rs).
+    pub(crate) sugg_full: Entity<super::suggest::SuggestionList>,
+    pub(crate) sugg_panel: Entity<super::suggest::SuggestionList>,
     /// The page open in the editor (the panel's context).
     pub(crate) open_page: Option<OpenPage>,
     pub(crate) recording: bool,
@@ -230,8 +233,6 @@ pub struct QuillHub {
     pub(crate) delete_presence: Presence,
     pub(crate) setup: super::setup::Setup,
     pub(crate) setup_presence: Presence,
-    /// The answer whose «qué salió del equipo» detail is open (turn id).
-    pub(crate) egress_open: Option<u64>,
     // -- background --
     indexer: Option<Indexer>,
     /// The open notebook's vectors in memory (questions search them in milliseconds).
@@ -247,6 +248,8 @@ pub struct QuillHub {
     pub(crate) dictation: super::dictation::Dictation,
     /// The transcription model offered for download after a dictation that could not start.
     pub(crate) dictation_model: Option<&'static folio_meeting::models::ModelSpec>,
+    /// The mascots, what moves them, and «Quill en la esquina» (corner.rs).
+    pub(crate) look: super::corner::Look,
     _subs: Vec<Subscription>,
 }
 
@@ -322,9 +325,21 @@ impl QuillHub {
             // The fake provider stands in for a configured Quill (one more connection, active if none is).
             prefs.ensure_fake();
         }
+        let sugg_full = cx.new(|cx| super::suggest::SuggestionList::new(4, cx));
+        let sugg_panel = cx.new(|cx| super::suggest::SuggestionList::new(3, cx).compact(true));
+        subs.push(cx.subscribe(&sugg_full, |this, _, ev: &super::suggest::SuggestionEvent, cx| {
+            let super::suggest::SuggestionEvent::Picked(q) = ev;
+            this.ask(q.clone(), Surface::Full, cx);
+        }));
+        subs.push(cx.subscribe(&sugg_panel, |this, _, ev: &super::suggest::SuggestionEvent, cx| {
+            let super::suggest::SuggestionEvent::Picked(q) = ev;
+            this.ask(q.clone(), Surface::Panel, cx);
+        }));
         Self {
             prefs,
             nb: None,
+            sugg_full,
+            sugg_panel,
             open_page: None,
             recording: false,
             locked: false,
@@ -351,7 +366,6 @@ impl QuillHub {
             delete_presence: Presence::new(false),
             setup: Default::default(),
             setup_presence: Presence::new(false),
-            egress_open: None,
             indexer: None,
             vcache: Default::default(),
             index: IndexView::default(),
@@ -362,6 +376,7 @@ impl QuillHub {
             compose: Default::default(),
             dictation: Default::default(),
             dictation_model: None,
+            look: super::corner::Look::new(cx),
             _subs: subs,
         }
     }
@@ -548,9 +563,14 @@ impl QuillHub {
                     self.dictation_toggle(surface, cx);
                 } else if self.running.is_some() {
                     self.cancel(cx);
+                } else if surface == Surface::Panel && self.corner_is_open() {
+                    self.close_corner(cx);
                 }
             }
-            FieldEvent::Changed => self.composer_changed(surface, cx),
+            FieldEvent::Changed => {
+                self.quill_touch(cx);
+                self.composer_changed(surface, cx)
+            }
         }
     }
 
@@ -585,6 +605,7 @@ impl QuillHub {
         if self.nb.is_none() || self.locked {
             return false;
         }
+        self.quill_touch(cx);
         if !self.prefs.configured() {
             self.open_setup(None, cx);
             return false;
@@ -767,6 +788,8 @@ impl QuillHub {
             return false;
         };
         let mut to_store: Option<StoredTurn> = None;
+        // Some(failed) when the answer ended
+        let mut finished: Option<bool> = None;
         let over = match msg {
             AskMsg::Step(s) => {
                 if !matches!(t.state, TurnState::Streaming) {
@@ -806,6 +829,7 @@ impl QuillHub {
                     stored.via = via_now;
                 }
                 to_store = Some(stored);
+                finished = Some(false);
                 true
             }
             AskMsg::Host(_) => false,
@@ -817,9 +841,19 @@ impl QuillHub {
                     TurnState::Failed { kind: e.kind, message: e.message.clone(), provider }
                 };
                 crate::diag::warn("quill: fallo", &[("tipo", error_word(e.kind).into())]);
+                finished = Some(e.kind != ErrorKind::Cancelled);
                 true
             }
         };
+        // the mascots: an error is an «oops»; an answer finished with the small chat closed, the green dot
+        match finished {
+            Some(true) => {
+                self.look_cue(super::mascot::Gesture::Oops, cx);
+                self.look_finished(cx);
+            }
+            Some(false) => self.look_finished(cx),
+            None => {}
+        }
         if over {
             self.running = None;
             self.engine.touch();
@@ -1131,7 +1165,6 @@ impl QuillHub {
         if self.setup_presence.is_open() {
             self.setup_presence.set(false, hold, cx);
         }
-        self.egress_open = None;
     }
 
 

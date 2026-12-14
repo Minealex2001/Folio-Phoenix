@@ -382,11 +382,15 @@ pub struct ChatRequest {
     /// `tools`, Anthropic `tools`, Gemini `functionDeclarations`); a server or model without tools answers
     /// `LlmError` of kind `Unsupported` so the caller can retry without them.
     pub tools: Vec<ToolSpec>,
+    /// The context (tokens) the model should run with, when the provider lets the request choose it: Ollama's
+    /// native `options.num_ctx` (the level of Ajustes › Quill). `None`: the server's own. Folio's engine gets it at
+    /// load time (`LoadOptions::ctx`, llama-server `-c`) and the cloud has a fixed one, so the others ignore it.
+    pub context_tokens: Option<u32>,
 }
 
 impl Default for ChatRequest {
     fn default() -> Self {
-        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new() }
+        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new(), context_tokens: None }
     }
 }
 

@@ -193,6 +193,40 @@ pub struct QuillPrefs {
     pub memory: super::learn::MemoryPrefs,
     /// Ajustes › Quill › Permisos: the rule per kind of change (`Action::id` → rule); missing = «Preguntar».
     pub rules: BTreeMap<String, folio_quill::tools::Rule>,
+    /// Quill in the corner (`corner.rs`): shown at all, and the pages where the user hid it.
+    pub corner: CornerPrefs,
+}
+
+/// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CornerPrefs {
+    pub shown: bool,
+    /// Page ids (never titles).
+    pub hidden_pages: Vec<String>,
+}
+
+impl Default for CornerPrefs {
+    fn default() -> Self {
+        Self { shown: true, hidden_pages: Vec::new() }
+    }
+}
+
+impl CornerPrefs {
+    fn from_json(v: Option<&Value>) -> Self {
+        let d = Self::default();
+        let Some(v) = v else { return d };
+        Self {
+            shown: v.get("shown").and_then(Value::as_bool).unwrap_or(d.shown),
+            hidden_pages: v.get("hiddenPages").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        }
+    }
+    fn to_json(&self) -> Value {
+        json!({ "shown": self.shown, "hiddenPages": self.hidden_pages })
+    }
+    /// Shown on this page (`None`: no page open).
+    pub fn shown_on(&self, page: Option<&str>) -> bool {
+        self.shown && !page.is_some_and(|p| self.hidden_pages.iter().any(|h| h == p))
+    }
 }
 
 impl Default for QuillPrefs {
@@ -211,6 +245,7 @@ impl Default for QuillPrefs {
             mcp: Default::default(),
             memory: Default::default(),
             rules: BTreeMap::new(),
+            corner: CornerPrefs::default(),
         }
     }
 }
@@ -386,6 +421,7 @@ impl QuillPrefs {
                         .collect()
                 })
                 .unwrap_or_default(),
+            corner: CornerPrefs::from_json(v.get("corner")),
         }
     }
 
@@ -405,6 +441,7 @@ impl QuillPrefs {
             "mcp": self.mcp.to_json(),
             "memory": self.memory.to_json(),
             "permissions": self.rules,
+            "corner": self.corner.to_json(),
         })
     }
 
@@ -770,6 +807,10 @@ mod tests {
         p.upsert_connection(cloud(ProviderKind::Anthropic, &["claude-x"]));
         assert!(p.set_active(&oid, "qwen3:8b"));
         p.consent.push("openai".into());
+        // Quill in the corner: on by default; the pages where it was hidden are kept (ids only)
+        assert!(d.corner.shown && d.corner.shown_on(Some("p1")));
+        p.corner.hidden_pages.push("p1".into());
+        assert!(!p.corner.shown_on(Some("p1")) && p.corner.shown_on(Some("p2")) && p.corner.shown_on(None));
         let back = QuillPrefs::from_json(&p.to_json());
         assert_eq!(back, p);
         assert!(back.configured());

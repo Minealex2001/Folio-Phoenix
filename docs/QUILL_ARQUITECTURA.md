@@ -317,6 +317,11 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
 - **Edición**: la de un campo normal (selección con ratón y teclado, copiar, cortar, pegar, deshacer, IME), más subir y bajar de línea con las flechas.
 - Se hace como componente reutilizable, un campo multilínea, junto a `field.rs`. Se prueba su modelo sin ventana, como `Caret`.
 
+## Mascota y Quill en la esquina (2026-12-14, maqueta `crates/ui/mockup/quill/mascota.html`)
+
+- Mascota: `quill/mascot/` (`engine.rs` = el motor de la maqueta en Rust, mismos números, con pruebas; `render.rs` = SVG del fotograma → resvg; `mod.rs` = vista con reloj propio por `on_next_frame`, que solo pide fotograma a la ventana cuando cambia el dibujo y se para cuando deja de pintarse; ~12 fps con la ventana en segundo plano o dormido; con «Reducir movimiento», pose fija y solo parpadeo). En el chat vacío (92 px), junto a «Quill» en su pantalla (fija, 24 px) y en la esquina. Modo según el estado real (`corner.rs::mascot_mode`); alegre al aplicar un cambio o guardar un recuerdo, «ups» en un error; dormido tras 10 min (`FOLIO_QUILL_SLEEP_SECS` en debug).
+- Esquina: `quill/corner.rs` (estado en `QuillHub::look`), vista `Place::Corner` que pinta el chrome en la columna de abajo a la derecha, con las tarjetas del calendario y los avisos encima (no se solapan). Es la conversación del panel (`Surface::Panel`): «Pasar al panel» y «Pantalla completa» se la llevan. Preferencias `corner` en `quill.json` (`shown`, `hiddenPages` con ids); se vuelve a mostrar en Ajustes › Quill › General.
+
 ## Reparto (fase A en paralelo; cada agente solo sus ficheros)
 
 | Agente | Ficheros |

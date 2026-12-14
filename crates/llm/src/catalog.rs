@@ -68,6 +68,16 @@ pub struct ModelSpec {
     /// of it) and can go on when cut; their KV cache is small (Gemma 4 12B: 8 global layers × 1 KV head × 1 KiB
     /// per token ≈ 16 KiB/token, the rest sliding-window), so 16k costs ~130 MiB more than 8k.
     pub ctx: u32,
+    /// Chat models: the longest context the model was trained for (`<arch>.context_length` in its GGUF header);
+    /// the levels of Ajustes › Quill never go above it. 0 for other roles.
+    pub max_ctx: u32,
+    /// Chat models: KV cache bytes per token of context with llama-server's default f16 cache, counting only the
+    /// layers whose cache grows with the context (full-attention layers; sliding-window and recurrent layers keep a
+    /// fixed size, `kv_fixed_mib`). From each GGUF header at the pinned revision (read 2026-12-14):
+    /// `2 bytes × (key_length + value_length) × head_count_kv × full layers`.
+    pub kv_bytes_per_token: u32,
+    /// The part of the cache that does not grow with the context (sliding-window layers), MiB. Informative.
+    pub kv_fixed_mib: u32,
     /// Too slow on the processor for the chat (it may still run there for background work).
     pub needs_gpu: bool,
     /// GPU memory it took in the study with 6k tokens of prompt (MiB); 0 = not measured.
@@ -102,6 +112,9 @@ pub const CHAT_MODELS: [ModelSpec; 4] = [
         license_url: "https://huggingface.co/google/gemma-4-12B-it",
         role: Role::Chat,
         ctx: 16_384,
+        max_ctx: 262144,
+        kv_bytes_per_token: 16384,
+        kv_fixed_mib: 480,
         needs_gpu: true,
         vram_mib: 7775,
         tier: Some(Tier::Default),
@@ -121,6 +134,9 @@ pub const CHAT_MODELS: [ModelSpec; 4] = [
         license_url: "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
         role: Role::Chat,
         ctx: 16_384,
+        max_ctx: 262144,
+        kv_bytes_per_token: 32768,
+        kv_fixed_mib: 0,
         needs_gpu: true,
         vram_mib: 3377,
         tier: Some(Tier::Light),
@@ -140,6 +156,9 @@ pub const CHAT_MODELS: [ModelSpec; 4] = [
         license_url: "https://huggingface.co/openai/gpt-oss-20b/blob/main/LICENSE",
         role: Role::Chat,
         ctx: 16_384,
+        max_ctx: 131072,
+        kv_bytes_per_token: 24576,
+        kv_fixed_mib: 0,
         needs_gpu: true,
         vram_mib: 11214,
         tier: Some(Tier::Large),
@@ -160,6 +179,9 @@ pub const CHAT_MODELS: [ModelSpec; 4] = [
         license_url: "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE",
         role: Role::Chat,
         ctx: 16_384,
+        max_ctx: 262144,
+        kv_bytes_per_token: 14336,
+        kv_fixed_mib: 0,
         needs_gpu: false,
         vram_mib: 1013,
         tier: Some(Tier::Tiny),
@@ -182,6 +204,9 @@ pub const EMBED_MODELS: [ModelSpec; 2] = [
         license_url: "https://huggingface.co/google/embeddinggemma-2",
         role: Role::Embedding,
         ctx: 2048,
+        max_ctx: 0,
+        kv_bytes_per_token: 0,
+        kv_fixed_mib: 0,
         needs_gpu: false,
         vram_mib: 1525,
         tier: None,
@@ -202,6 +227,9 @@ pub const EMBED_MODELS: [ModelSpec; 2] = [
         license_url: "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B",
         role: Role::Embedding,
         ctx: 2048,
+        max_ctx: 0,
+        kv_bytes_per_token: 0,
+        kv_fixed_mib: 0,
         needs_gpu: false,
         vram_mib: 2016,
         tier: None,
@@ -237,6 +265,9 @@ pub const PROJECTORS: [(&str, ModelSpec); 3] = [
             license_url: "https://huggingface.co/google/gemma-4-12B-it",
             role: Role::Projector,
             ctx: 0,
+            max_ctx: 0,
+            kv_bytes_per_token: 0,
+            kv_fixed_mib: 0,
             needs_gpu: false,
             vram_mib: 0,
             tier: None,
@@ -259,6 +290,9 @@ pub const PROJECTORS: [(&str, ModelSpec); 3] = [
             license_url: "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
             role: Role::Projector,
             ctx: 0,
+            max_ctx: 0,
+            kv_bytes_per_token: 0,
+            kv_fixed_mib: 0,
             needs_gpu: false,
             vram_mib: 0,
             tier: None,
@@ -281,6 +315,9 @@ pub const PROJECTORS: [(&str, ModelSpec); 3] = [
             license_url: "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE",
             role: Role::Projector,
             ctx: 0,
+            max_ctx: 0,
+            kv_bytes_per_token: 0,
+            kv_fixed_mib: 0,
             needs_gpu: false,
             vram_mib: 0,
             tier: None,

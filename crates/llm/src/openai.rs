@@ -1,5 +1,5 @@
 //! `OpenAiCompat`: OpenAI's Chat Completions with streaming, and every server that speaks it — Folio's own engine
-//! (llama-server), Ollama (`/v1`), LM Studio (`/v1`), OpenAI itself and Mistral AI.
+//! (llama-server), LM Studio (`/v1`), OpenAI itself and Mistral AI (Ollama has its own client now, `ollama.rs`).
 //!
 //! Official references read for this module (2026-12-14):
 //! - Chat Completions, create and streaming chunks: <https://developers.openai.com/api/reference/resources/chat>
