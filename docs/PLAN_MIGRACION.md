@@ -281,7 +281,7 @@ El autor ha aceptado todas las de Windows y macOS de la investigación (`docs/IN
 | Acciones de app | Windows | 6 | "Crear nota", "añadir tarea" |
 | Widgets del tablero | Windows | 6 | Tareas de hoy y próxima reunión; junto con la pantalla de Inicio |
 | Modelo de lenguaje de Apple (Foundation Models) | macOS | 6 | Motor opcional del asistente; módulo en Swift |
-| Calendario y recordatorios del sistema (EventKit) | macOS | 6 | Sincronización en ambos sentidos sin OAuth |
+| Calendario del sistema (EventKit, almacén de citas, Evolution Data Server) | macOS, Windows, Linux | 6 | Hecho en solo lectura (2026-12-14, `cloud/calendario-sistema`, `docs/CALENDARIO_SISTEMA.md`); recordatorios y escritura, no |
 | Spotlight y Quick Look | macOS | 6 | Opción por libreta; desactivado en libretas cifradas |
 | Acciones para Atajos y Siri (App Intents) | macOS | 6 | Módulo en Swift |
 
@@ -1072,3 +1072,12 @@ y macOS solo en CI. Capturas en `docs/capturas/bloques/`.
 - Sin verificar: Windows y macOS fuera de CI; escala de pantalla mayor que 1; atajos con modificadores a mano;
   pegar archivos del portapapeles en Windows/macOS; copiar imagen en Wayland. Quedan fuera Spotify y la pista
   del sistema (integraciones, fase 7) y el visor de PDF (PR #16).
+
+## Calendario del sistema (2026-12-14, `cloud/calendario-sistema`)
+
+Pedido por el dueño: su empresa no deja conectar Outlook a Folio pero sí al Calendario del Mac; leer el
+calendario del sistema en los tres sistemas. Solo lectura, sin secreto, como una cuenta más de Ajustes ›
+Integraciones (`syscal.rs`, `syscal/{macos,windows,linux}.rs`). Detalle y estado en
+`docs/CALENDARIO_SISTEMA.md`: macOS (EventKit) y Windows (almacén de citas) solo compilan, con sondas en CI;
+Linux (Evolution Data Server) probado en CI; la pantalla, con el motor simulado bajo Xvfb. KDE sin hacer.
+

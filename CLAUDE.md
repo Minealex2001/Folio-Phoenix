@@ -212,7 +212,7 @@ del evento externo y su proveedor.
   grabación recuperable y con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo), `FOLIO_MEETING_FILES`,
   `FOLIO_MODELS_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
-  `FOLIO_TEST_NO_CLIPBOARD=1`, y el actualizador contra un servidor local (solo debug):
+  `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado), y el actualizador contra un servidor local (solo debug):
   `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
   `FOLIO_UPDATE_TEST_VERSION`, `FOLIO_UPDATE_TEST_EDITION=nightly`, `FOLIO_UPDATE_TEST_INSTALL=<fichero falso>`
   (se sustituye como un AppImage); índices hechos con `folio-sign index` + `sign` y una clave temporal.
@@ -340,6 +340,10 @@ Sin verificar o verde:
     probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Falta Google.
     La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
     con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
+  - Calendario del sistema (2026-12-14, `cloud/calendario-sistema`, `docs/CALENDARIO_SISTEMA.md`): solo
+    lectura, como cuenta sin secreto (`syscal.rs` + `syscal/{macos,windows,linux}.rs`); macOS EventKit y
+    Windows almacén de citas «solo compila» (Windows puede necesitar identidad de paquete), Linux Evolution
+    Data Server probado en CI; pruebas con `FOLIO_FAKE_SYSCAL=<json>` (debug).
   - Hecho después (2026-12-13): arrastrar una repetición pregunta el alcance; las barras de varios días se
     arrastran y se estiran; Inicio («Próximos eventos», captura de evento) y eventos en Ctrl+K.
     - Vista «libre/ocupado» con la libreta bloqueada (instantánea solo en memoria, `cal_snapshot.rs` y
