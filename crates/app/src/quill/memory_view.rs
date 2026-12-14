@@ -1268,3 +1268,30 @@ mod tests {
         assert!(day_label(clock.now_ms - 30 * 86_400_000, &clock).chars().any(|c| c.is_ascii_digit()));
     }
 }
+
+impl QuillHub {
+    /// Quill saved, updated or forgot a memory in the chat (host.rs): mark it, refresh the memory screen and say
+    /// so at once (a toast with «Ver»; the memory screen shows its own bar).
+    pub(crate) fn memory_from_chat(&mut self, turn: u64, m: super::host::MemoryMsg, cx: &mut Context<Self>) {
+        use super::host::MemoryMsg;
+        let (message, ids) = match m {
+            MemoryMsg::Saved { id, text, replaced: Some(old) } => (format!("Quill actualizó un recuerdo: «{}» (antes «{}»)", short(&text), short(&old)), vec![id]),
+            MemoryMsg::Saved { id, text, replaced: None } => (format!("Quill lo recordará: «{}»", short(&text)), vec![id]),
+            MemoryMsg::Forgot { text, .. } => (format!("Quill olvidó: «{}»", short(&text)), Vec::new()),
+        };
+        self.mem.fresh.extend(ids.iter().copied());
+        // The «Quill aprendió…» bar under the turn, like the learning ones.
+        if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
+            let epoch = t.memory.len() + 1;
+            t.memory.push(super::learn::LearnNotice { count: ids.len(), message: Some(message), first: None, ids, epoch });
+        }
+        self.memory_reload(cx);
+        cx.notify();
+    }
+}
+
+/// A memory cut for a toast (about one line).
+fn short(s: &str) -> String {
+    let s = s.trim();
+    if s.chars().count() <= 70 { s.to_string() } else { format!("{}…", s.chars().take(69).collect::<String>().trim_end()) }
+}

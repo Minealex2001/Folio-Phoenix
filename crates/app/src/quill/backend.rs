@@ -274,13 +274,14 @@ pub fn answer(
     question: &str,
     history: &[Turn],
     sources: &[Source],
+    context_tokens: usize,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
     on_event: &mut dyn FnMut(folio_quill::agent::AgentEvent),
 ) -> Result<Answer, LlmError> {
     let today = crate::clock::Clock::now().today();
-    let opts = folio_quill::ask::AskOptions::default();
+    let opts = folio_quill::ask::AskOptions::for_context(context_tokens);
     let specs = folio_quill::tools::specs();
     let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
     if r.tools_unavailable {
@@ -371,6 +372,7 @@ impl StoredTurn {
             sent: self.sent,
             stored: true,
             acts: self.acts,
+            memory: Vec::new(),
         }
     }
 }

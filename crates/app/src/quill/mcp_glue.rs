@@ -474,7 +474,7 @@ pub fn refused(action: Action, once: bool) -> String {
 
 /// The tools offered to clients: the registry without `recordar`.
 pub fn offered_tools() -> impl Iterator<Item = &'static tools::ToolDef> {
-    tools::all().iter().filter(|t| t.name != tools::T_RECORDAR)
+    tools::all().iter().filter(|t| t.name != tools::T_RECORDAR && !tools::is_memory_write(t.name))
 }
 
 impl McpHost for FolioHost {

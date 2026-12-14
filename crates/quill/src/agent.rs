@@ -15,6 +15,28 @@ use crate::{Answer, Source, SourceKind};
 /// Rounds of tool calls in one turn before Quill stops and says so.
 pub const MAX_STEPS: usize = 8;
 
+/// How many times a turn asks the model to go on after it hit its length limit.
+pub const MAX_CONTINUATIONS: usize = 4;
+
+/// What Quill says to the model to go on with a cut answer.
+pub const CONTINUE_PROMPT: &str = "Tu respuesta se ha cortado por longitud. Sigue exactamente donde lo has dejado, sin repetir nada, sin saludar y sin comentar que continúas.";
+
+/// Ask for the rest of a cut answer. `so_far` is everything the model wrote in this answer, `piece` what the
+/// last request added, `first` whether this is the first time it goes on. Folio's engine (llama-server) continues
+/// its own unfinished message (assistant prefill), so the seam is invisible; other providers are asked with
+/// [`CONTINUE_PROMPT`].
+pub fn push_continuation(req: &mut folio_llm::ChatRequest, kind: folio_llm::ProviderKind, so_far: &str, piece: &str, first: bool) {
+    if kind == folio_llm::ProviderKind::Embedded {
+        match req.messages.last_mut() {
+            Some(m) if !first && m.role == folio_llm::Role::Assistant && m.tool_calls.is_empty() => m.content = so_far.to_string(),
+            _ => req.messages.push(Message::assistant(so_far.to_string())),
+        }
+    } else {
+        req.messages.push(Message::assistant(piece.to_string()));
+        req.messages.push(Message::user(CONTINUE_PROMPT));
+    }
+}
+
 /// What the loop tells the app while a turn runs (besides the streamed text).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentEvent {
@@ -157,16 +179,27 @@ pub fn run_turn(
         rounds += 1;
         on_event(AgentEvent::Round(rounds));
         let mut text = String::new();
+        let mut continued = 0usize;
         let done = loop {
-            text.clear();
+            let before = text.len();
             let r = provider.chat(&req, cancel, &mut |ev| {
                 if let ChatEvent::Token(t) = ev {
                     text.push_str(&t);
                     on_text(&t);
                 }
             });
+            // The model hit its length limit mid-answer: ask it to go on from there, so the user gets the whole
+            // answer and never a cut one (up to MAX_CONTINUATIONS times).
+            if let Ok(d) = &r {
+                if d.truncated && d.tool_calls.is_empty() && continued < MAX_CONTINUATIONS && !cancel.is_cancelled() {
+                    push_continuation(&mut req, provider.kind(), &text, &text[before..], continued == 0);
+                    continued += 1;
+                    continue;
+                }
+            }
             match r {
                 Err(e) if e.kind == ErrorKind::ToolsUnsupported && step == 0 && !req.tools.is_empty() => {
+                    text.clear();
                     tools_unavailable = true;
                     req.tools.clear();
                     if let (Some(sys), Some(first)) = (&input.read_only_system, req.messages.first_mut()) {

@@ -35,13 +35,21 @@ impl QuillHub {
                 &t,
             ));
         }
-        if full && self.chat.from_panel {
+        if full && self.chat.from_panel && !self.chat.page_off {
             if let Some(p) = &self.chat.pinned_page {
-                content = content.child(fade_in(
-                    Callout::new().tone(CalloutTone::Accent).icon(IconName::PanelRight).text(format!("Seguida desde el panel, junto a «{}». La página sigue siendo el contexto.", p.title)),
-                    replay_id("quill-handoff", self.chat.epoch),
-                    &t,
-                ));
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_3)
+                    .child(div().flex_1().min_w_0().child(format!("Seguida desde el panel, junto a «{}». La página sigue siendo el contexto.", p.title)))
+                    .child(
+                        Button::new("quill-handoff-drop", "Quitar la página")
+                            .sm()
+                            .ghost()
+                            .tooltip("Preguntar a toda la libreta, sin esta página como contexto")
+                            .on_click(cx.listener(|this, _, _, cx| this.set_page_off(true, cx))),
+                    );
+                content = content.child(fade_in(Callout::new().tone(CalloutTone::Accent).icon(IconName::PanelRight).child(row), replay_id("quill-handoff", self.chat.epoch), &t));
             }
         }
         if self.chat.turns.is_empty() {
@@ -51,6 +59,10 @@ impl QuillHub {
         let turns = self.chat.turns.clone();
         for turn in &turns {
             content = content.child(self.render_turn(turn, Some(turn.id) == last, surface, &t, cx));
+            // memory saved, updated or forgotten in this turn: the same bar as the learning one
+            for (i, n) in turn.memory.iter().enumerate() {
+                content = content.child(self.learn_bar(format!("quill-mem-{}-{}-{i}", surface as usize, turn.id), n, false, cx));
+            }
         }
         // memory: «Quill aprendió N cosas · Ver» after the last turn
         content = content.children(self.render_learn_notice(cx));
@@ -615,9 +627,54 @@ impl QuillHub {
             foot = foot.child(Icon::new(IconName::Clock).size(t.icon_xs).color(t.info)).child(div().text_color(t.info).child("Temporal"));
             foot = foot.child("·");
         }
-        foot = foot.child(match &ctx {
-            Some(p) => div().flex().items_center().gap(t.space_1).min_w_0().child(Icon::new(IconName::FileText).size(t.icon_xs).color(t.text_faint)).child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(format!("Junto a «{}»", p.title))),
-            None => div().child("Toda la libreta"),
+        let offered = self.page_offered(surface);
+        let sid = surface as usize;
+        foot = foot.child(match (&ctx, &offered) {
+            // The page is the context: its name and a cross to take it off.
+            (Some(p), _) => div()
+                .flex()
+                .items_center()
+                .gap(t.space_1)
+                .min_w_0()
+                .child(Icon::new(IconName::FileText).size(t.icon_xs).color(t.text_faint))
+                .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(format!("Junto a «{}»", p.title)))
+                .child(
+                    div()
+                        .id(("quill-ctx-drop", sid))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(16.))
+                        .rounded(t.radius_sm)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(t.surface_hover))
+                        .tooltip(Tooltip::text("Quitar la página: preguntar a toda la libreta"))
+                        .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_faint))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_page_off(true, cx))),
+                ),
+            // Taken off: the whole notebook, and a way back.
+            (None, Some(p)) => div()
+                .flex()
+                .items_center()
+                .gap(t.space_1)
+                .min_w_0()
+                .child(div().flex_none().child("Toda la libreta ·"))
+                .child(
+                    div()
+                        .id(("quill-ctx-add", sid))
+                        .flex()
+                        .items_center()
+                        .gap(t.space_1)
+                        .min_w_0()
+                        .cursor_pointer()
+                        .text_color(t.text_secondary)
+                        .hover(|s| s.text_color(t.accent_text))
+                        .child(Icon::new(IconName::Plus).size(t.icon_xs))
+                        .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(format!("Añadir «{}»", p.title)))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_page_off(false, cx))),
+                ),
+            (None, None) => div().child("Toda la libreta"),
         });
         if self.recording {
             foot = foot.child("·").child(div().text_color(t.warning).child("Grabando una reunión: el índice espera"));

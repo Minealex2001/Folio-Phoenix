@@ -107,6 +107,8 @@ pub struct UiTurn {
     pub stored: bool,
     /// Tool rows, permission cards and changes of the turn (changes.rs).
     pub acts: super::changes::TurnActs,
+    /// What Quill saved in its memory during this turn (shown as the «Quill aprendió…» bar under it).
+    pub memory: Vec<super::learn::LearnNotice>,
 }
 
 
@@ -122,6 +124,8 @@ pub struct Chat {
     pub pinned_page: Option<OpenPage>,
     /// It came from the panel (the full screen says so on top).
     pub from_panel: bool,
+    /// The user took the page off as context («Quitar»): the conversation asks the whole notebook.
+    pub page_off: bool,
     pub turns: Vec<UiTurn>,
     /// Bumped when another conversation is shown (replays the entrance).
     pub epoch: usize,
@@ -484,9 +488,25 @@ impl QuillHub {
     /// The page given as context: in the panel the one in the editor; once the conversation went full
     /// screen, the one it had then.
     pub fn context_page(&self, surface: Surface) -> Option<OpenPage> {
+        if self.chat.page_off {
+            return None;
+        }
+        self.page_offered(surface)
+    }
+
+    /// The page that would be the context (also when the user took it off: «Añadir» brings it back).
+    pub fn page_offered(&self, surface: Surface) -> Option<OpenPage> {
         match surface {
             Surface::Panel => self.open_page.clone(),
             Surface::Full => self.chat.pinned_page.clone(),
+        }
+    }
+
+    /// «Quitar» / «Añadir» the page as context of this conversation.
+    pub fn set_page_off(&mut self, off: bool, cx: &mut Context<Self>) {
+        if self.chat.page_off != off {
+            self.chat.page_off = off;
+            cx.notify();
         }
     }
 
@@ -583,6 +603,7 @@ impl QuillHub {
             sent: Sent::default(),
             stored: false,
             acts: Default::default(),
+            memory: Vec::new(),
         });
         self.run_turn(id, surface, cx);
         true
@@ -808,7 +829,7 @@ impl QuillHub {
         let Some(nb) = self.nb.clone() else { return };
         let conv = self.chat.conv_id.clone();
         let title = if self.chat.title.is_empty() { title_from(&stored.question) } else { self.chat.title.clone() };
-        let context = self.chat.pinned_page.clone().or_else(|| self.open_page.clone()).map(|p| p.page_id);
+        let context = if self.chat.page_off { None } else { self.chat.pinned_page.clone().or_else(|| self.open_page.clone()).map(|p| p.page_id) };
         let epoch = self.chat.epoch;
         let task = cx.background_spawn(async move {
             let id = match conv {
@@ -1381,6 +1402,7 @@ fn ask_thread(
         writer: host.writer,
         embedder: embedder.clone(),
         conversation_id: host.conversation_id,
+        temporary: host.temporary,
         appearance: host.appearance,
         rules: host.rules,
         cancel: cancel.clone(),
@@ -1390,7 +1412,7 @@ fn ask_thread(
     let mut on_event = |ev: folio_quill::agent::AgentEvent| {
         let _ = ev_tx.unbounded_send(super::host::HostMsg::Event(ev));
     };
-    let res = backend::answer(provider.as_ref(), &question, &history, &sources, &mut chat_host, &cancel, &mut on_token, &mut on_event);
+    let res = backend::answer(provider.as_ref(), &question, &history, &sources, backend::context_tokens(&setup), &mut chat_host, &cancel, &mut on_token, &mut on_event);
     drop(chat_host);
     drop(ev_tx);
     let _ = pump.join();

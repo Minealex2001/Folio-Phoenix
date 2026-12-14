@@ -23,7 +23,16 @@ pub struct AskOptions {
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 1024, temperature: 0.2, history_chars: 6_000 }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: 6_000 }
+    }
+}
+
+impl AskOptions {
+    /// Room for the answer: a quarter of the model's context (the passages take about half, see
+    /// `RetrieveOptions::for_context`), between 2k and 8k tokens. A longer answer goes on by itself
+    /// (`agent::MAX_CONTINUATIONS`), so the user never gets half an answer.
+    pub fn for_context(context_tokens: usize) -> Self {
+        Self { max_tokens: (context_tokens / 4).clamp(2048, 8192) as u32, ..Self::default() }
     }
 }
 
@@ -51,14 +60,24 @@ pub fn answer_with(
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
 ) -> Result<Answer, LlmError> {
-    let req = ChatRequest { messages: build_messages(question, history, sources, today, opts.history_chars), max_tokens: opts.max_tokens, temperature: opts.temperature, ..Default::default() };
+    let mut req = ChatRequest { messages: build_messages(question, history, sources, today, opts.history_chars), max_tokens: opts.max_tokens, temperature: opts.temperature, ..Default::default() };
     let mut raw = String::new();
-    let done = provider.chat(&req, cancel, &mut |ev| {
-        if let ChatEvent::Token(t) = ev {
-            raw.push_str(&t);
-            on_token(&t);
+    let mut continued = 0usize;
+    let done = loop {
+        let before = raw.len();
+        let done = provider.chat(&req, cancel, &mut |ev| {
+            if let ChatEvent::Token(t) = ev {
+                raw.push_str(&t);
+                on_token(&t);
+            }
+        })?;
+        if done.truncated && continued < crate::agent::MAX_CONTINUATIONS && !cancel.is_cancelled() {
+            crate::agent::push_continuation(&mut req, provider.kind(), &raw, &raw[before..], continued == 0);
+            continued += 1;
+            continue;
         }
-    })?;
+        break done;
+    };
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }

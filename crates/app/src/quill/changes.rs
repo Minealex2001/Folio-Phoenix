@@ -328,6 +328,7 @@ impl QuillHub {
                     a.auto(&call_id, action, Resolution::AutoAlways);
                 }
             }
+            HostMsg::Memory(m) => self.memory_from_chat(turn, m, cx),
             HostMsg::Refused { call_id, action } => {
                 if let Some(a) = self.acts_of(turn) {
                     a.auto(&call_id, action, Resolution::AutoNever);

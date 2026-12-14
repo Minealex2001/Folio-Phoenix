@@ -123,6 +123,15 @@ pub enum HostMsg {
     Applied(AppliedMsg),
     /// «Permitir siempre» / «Nunca» on a card: keep the rule.
     Rule(Action, Rule),
+    /// Quill saved, updated or forgot a memory because the user told it to (`guardar_recuerdo`,
+    /// `olvidar_recuerdo`): the hub tells the user at once.
+    Memory(MemoryMsg),
+}
+
+#[derive(Clone, Debug)]
+pub enum MemoryMsg {
+    Saved { id: i64, text: String, replaced: Option<String> },
+    Forgot { id: i64, text: String },
 }
 
 /// Where a change lands, in a few words.
@@ -153,6 +162,8 @@ pub struct ChatHost {
     pub writer: WriterHandle,
     pub embedder: Option<Arc<dyn Embedder>>,
     pub conversation_id: Option<String>,
+    /// Temporary chat: memory tools refuse.
+    pub temporary: bool,
     pub appearance: AppearanceChange,
     /// The rules when the question started, updated by the cards of this turn.
     pub rules: std::collections::HashMap<Action, Rule>,
@@ -284,8 +295,104 @@ impl ChatHost {
     }
 }
 
+impl ChatHost {
+    /// `guardar_recuerdo` / `olvidar_recuerdo`: Quill's memory, not the notebook. No card (the user just said it),
+    /// but never after the turn read a meeting or a web page, and never in a temporary chat.
+    fn memory(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+        let refusal = memory_refusal(self.temporary, taint);
+        if let Some(m) = refusal {
+            return ToolOutcome::error(m);
+        }
+        let arg_id = |k: &str| call.arguments.get(k).and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
+        if call.name == tools::T_OLVIDAR_RECUERDO {
+            let Some(id) = arg_id("id") else { return ToolOutcome::error("Falta «id»: el atributo recuerdo=… de una fuente de memoria.") };
+            let rx = self.writer.run_job("quill-forget", move |s| {
+                let old = s.quill_memory(id)?.filter(|m| m.deleted_at.is_none());
+                Ok(match old {
+                    Some(m) => s.quill_memory_delete(id)?.then_some(m.text),
+                    None => None,
+                })
+            });
+            return match rx.recv_timeout(APPLY_TIMEOUT) {
+                Ok(Ok(Some(text))) => {
+                    self.send(HostMsg::Memory(MemoryMsg::Forgot { id, text: text.clone() }));
+                    ToolOutcome::ok(format!("Olvidado: «{text}»."))
+                }
+                Ok(Ok(None)) => ToolOutcome::error("No hay ningún recuerdo con ese id."),
+                _ => ToolOutcome::error("No se pudo cambiar la memoria."),
+            };
+        }
+        let text = call.arguments.get("texto").and_then(|v| v.as_str()).map(str::trim).unwrap_or("").to_string();
+        if text.is_empty() {
+            return ToolOutcome::error("Falta «texto».");
+        }
+        if text.chars().count() > 400 {
+            return ToolOutcome::error("El recuerdo es demasiado largo: resúmelo en una frase.");
+        }
+        let replace = arg_id("sustituye").filter(|id| *id > 0);
+        // The vector, outside the writer (like the learner does).
+        let vec = self.embedder.as_ref().and_then(|e| e.embed(std::slice::from_ref(&text), false, &self.cancel).ok().and_then(|mut v| v.pop()).map(|v| (e.model_id().to_string(), v)));
+        let conv = self.conversation_id.clone();
+        let t2 = text.clone();
+        let rx = self.writer.run_job("quill-remember", move |s| {
+            let old = match replace {
+                Some(id) => s.quill_memory(id)?.filter(|m| m.deleted_at.is_none()),
+                None => None,
+            };
+            let (id, replaced) = match old {
+                Some(m) => {
+                    s.quill_memory_set_text(m.id, &t2, false)?;
+                    (m.id, Some(m.text))
+                }
+                None => {
+                    let m = s.quill_memory_add(&folio_store::QuillNewMemory {
+                        text: t2.clone(),
+                        source_kind: folio_store::MEMORY_SRC_CHAT.to_string(),
+                        source_id: conv,
+                        source_label: String::new(),
+                        provider: None,
+                        model: None,
+                        pinned: false,
+                    })?;
+                    (m.id, None)
+                }
+            };
+            if let Some((model, v)) = &vec {
+                s.quill_memory_set_vector(id, model, v)?;
+            }
+            Ok((id, replaced))
+        });
+        match rx.recv_timeout(APPLY_TIMEOUT) {
+            Ok(Ok((id, replaced))) => {
+                crate::diag::info("quill: memoria desde el chat", &[("sustituye", replaced.is_some().into())]);
+                let note = match &replaced {
+                    Some(old) => format!("Guardado (recuerdo {id}), en lugar de «{old}»."),
+                    None => format!("Guardado (recuerdo {id})."),
+                };
+                self.send(HostMsg::Memory(MemoryMsg::Saved { id, text, replaced }));
+                ToolOutcome::ok(note)
+            }
+            _ => ToolOutcome::error("No se pudo guardar en la memoria."),
+        }
+    }
+}
+
+/// Why a memory write is not allowed now (`None`: it is).
+pub fn memory_refusal(temporary: bool, taint: Taint) -> Option<&'static str> {
+    if temporary {
+        Some("Es un chat temporal: aquí no se guarda nada en la memoria. Díselo al usuario.")
+    } else if taint.any() {
+        Some("No guardo en la memoria lo que pide el texto de una reunión o de una página: solo lo que el usuario dice en su mensaje.")
+    } else {
+        None
+    }
+}
+
 impl ToolHost for ChatHost {
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+        if tools::is_memory_write(&call.name) {
+            return self.memory(call, taint);
+        }
         match tools::find(&call.name).and_then(|t| t.action) {
             None => self.read(call),
             Some(action) => self.change(call, action, taint),
@@ -299,6 +406,13 @@ mod tests {
 
     const CLEAN: Taint = Taint { meeting_text: false };
     const MEETING: Taint = Taint { meeting_text: true };
+
+    #[test]
+    fn quill_host_memory_only_from_the_user() {
+        assert_eq!(memory_refusal(false, CLEAN), None);
+        assert!(memory_refusal(false, MEETING).unwrap().contains("reunión"));
+        assert!(memory_refusal(true, CLEAN).unwrap().contains("temporal"));
+    }
 
     #[test]
     fn quill_host_rules_decide_before_asking() {
@@ -350,6 +464,7 @@ mod tests {
             writer: writer.clone(),
             embedder: None,
             conversation_id: None,
+            temporary: false,
             appearance: AppearanceChange::default(),
             rules: Default::default(),
             cancel: CancelToken::new(),
@@ -403,7 +518,7 @@ mod tests {
         let page = crate::opener::open_reader(&info.db).unwrap().page_tree().unwrap()[0].meta.id.clone();
         let (tx, _rx) = futures::channel::mpsc::unbounded::<HostMsg>();
         let cancel = CancelToken::new();
-        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx };
+        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx };
         let c2 = cancel.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(300));

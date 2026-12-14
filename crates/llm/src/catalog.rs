@@ -62,7 +62,9 @@ pub struct ModelSpec {
     pub license: &'static str,
     pub license_url: &'static str,
     pub role: Role,
-    /// Context the engine loads it with.
+    /// Context the engine loads it with. Chat models: 16k, so an answer has room after the passages (about half
+    /// of it) and can go on when cut; their KV cache is small (Gemma 4 12B: 8 global layers × 1 KV head × 1 KiB
+    /// per token ≈ 16 KiB/token, the rest sliding-window), so 16k costs ~130 MiB more than 8k.
     pub ctx: u32,
     /// Too slow on the processor for the chat (it may still run there for background work).
     pub needs_gpu: bool,
@@ -97,7 +99,7 @@ pub const CHAT_MODELS: [ModelSpec; 4] = [
         license: APACHE,
         license_url: "https://huggingface.co/google/gemma-4-12B-it",
         role: Role::Chat,
-        ctx: 8192,
+        ctx: 16_384,
         needs_gpu: true,
         vram_mib: 7775,
         tier: Some(Tier::Default),
@@ -116,7 +118,7 @@ pub const CHAT_MODELS: [ModelSpec; 4] = [
         license: APACHE,
         license_url: "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
         role: Role::Chat,
-        ctx: 8192,
+        ctx: 16_384,
         needs_gpu: true,
         vram_mib: 3377,
         tier: Some(Tier::Light),
@@ -135,7 +137,7 @@ pub const CHAT_MODELS: [ModelSpec; 4] = [
         license: APACHE,
         license_url: "https://huggingface.co/openai/gpt-oss-20b/blob/main/LICENSE",
         role: Role::Chat,
-        ctx: 8192,
+        ctx: 16_384,
         needs_gpu: true,
         vram_mib: 11214,
         tier: Some(Tier::Large),
@@ -155,7 +157,7 @@ pub const CHAT_MODELS: [ModelSpec; 4] = [
         license: APACHE,
         license_url: "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE",
         role: Role::Chat,
-        ctx: 8192,
+        ctx: 16_384,
         needs_gpu: false,
         vram_mib: 1013,
         tier: Some(Tier::Tiny),

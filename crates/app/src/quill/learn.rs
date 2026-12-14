@@ -441,6 +441,8 @@ impl Shared {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LearnNotice {
     pub count: usize,
+    /// The whole sentence, when it is not «Quill aprendió N cosas…» (a memory saved, updated or forgotten in the chat).
+    pub message: Option<String>,
     pub first: Option<String>,
     pub ids: Vec<i64>,
     /// Bumped each time it grows (replays its entrance).
@@ -457,6 +459,9 @@ pub struct Learner {
     pub busy: bool,
     /// Per conversation, what was learnt from it in this session.
     pub notices: HashMap<String, LearnNotice>,
+    /// Learnt from somewhere else (another chat, a note, a meeting) since the user last saw it: shown under the
+    /// conversation on screen, whichever it is, until «Ver» or a new learning replaces it.
+    pub elsewhere: Option<LearnNotice>,
 }
 
 impl Learner {
@@ -490,11 +495,13 @@ impl QuillHub {
         let Some(nb) = want else {
             self.learner.stop();
             self.learner.notices.clear();
+            self.learner.elsewhere = None;
             return;
         };
         if self.learner.db.as_ref() != Some(&nb.db) {
             self.learner.stop();
             self.learner.notices.clear();
+            self.learner.elsewhere = None;
             let shared = Arc::new(Shared { stop: AtomicBool::new(false), recording: AtomicBool::new(self.recording), state: Mutex::new(SharedState::default()) });
             let (tx, mut rx) = unbounded::<LearnMsg>();
             let engine = self.engine.handle();
@@ -545,14 +552,34 @@ impl QuillHub {
             LearnMsg::Learnt(l) => {
                 let n = l.report.learnt();
                 crate::diag::info("quill: memoria aprendida", &[("fuente", l.kind.id().into()), ("recuerdos", n.into()), ("duplicados", l.report.duplicates.into())]);
-                if l.kind == MemorySourceKind::Chat {
-                    let e = self.learner.notices.entry(l.id.clone()).or_insert(LearnNotice { count: 0, first: None, ids: Vec::new(), epoch: 0 });
-                    e.count += n;
-                    e.epoch += 1;
-                    if e.first.is_none() {
-                        e.first = l.first.clone();
+                if n > 0 {
+                    let ids: Vec<i64> = l.report.added.iter().chain(l.report.updated.iter()).copied().collect();
+                    let on_screen = self.chat.conv_id.as_deref() == Some(l.id.as_str());
+                    if l.kind == MemorySourceKind::Chat {
+                        let e = self.learner.notices.entry(l.id.clone()).or_insert(LearnNotice { count: 0, message: None, first: None, ids: Vec::new(), epoch: 0 });
+                        e.count += n;
+                        e.epoch += 1;
+                        if e.first.is_none() {
+                            e.first = l.first.clone();
+                        }
+                        e.ids.extend(ids.iter().copied());
                     }
-                    e.ids.extend(l.report.added.iter().chain(l.report.updated.iter()));
+                    // Not from the conversation on screen: say it there anyway, so it is seen when it happens.
+                    if !(l.kind == MemorySourceKind::Chat && on_screen) {
+                        let from = match l.kind {
+                            MemorySourceKind::Chat => "de otro chat".to_string(),
+                            MemorySourceKind::Page if !l.label.trim().is_empty() => format!("de «{}»", l.label.trim()),
+                            MemorySourceKind::Page => "de una nota".to_string(),
+                            MemorySourceKind::Meeting => "de una reunión".to_string(),
+                        };
+                        let what = if n == 1 { "1 cosa nueva".to_string() } else { format!("{n} cosas nuevas") };
+                        let epoch = self.learner.elsewhere.as_ref().map_or(0, |e| e.epoch) + 1;
+                        let message = match &l.first {
+                            Some(f) => format!("Quill aprendió {what} {from}: {f}"),
+                            None => format!("Quill aprendió {what} {from}"),
+                        };
+                        self.learner.elsewhere = Some(LearnNotice { count: n, message: Some(message), first: l.first.clone(), ids, epoch });
+                    }
                 }
                 self.memory_learnt(&l, cx);
             }
@@ -563,11 +590,20 @@ impl QuillHub {
     /// The «Quill aprendió N cosas · Ver» line for the conversation on screen (`None` if nothing was learnt
     /// from it). Hook for chat.rs: draw it after the last turn.
     pub(crate) fn render_learn_notice(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let conv = self.chat.conv_id.clone()?;
         if self.chat.temporary {
             return None;
         }
-        let n = self.learner.notice_for(&conv)?.clone();
+        let conv = self.chat.conv_id.clone();
+        let (key, n, elsewhere) = match conv.as_ref().and_then(|c| self.learner.notice_for(c)) {
+            Some(n) => (format!("quill-learn-{}", conv.clone().unwrap_or_default()), n.clone(), false),
+            None => ("quill-learn-elsewhere".to_string(), self.learner.elsewhere.clone()?, true),
+        };
+        Some(self.learn_bar(key, &n, elsewhere, cx))
+    }
+
+    /// The «Quill aprendió…» bar: what Quill learnt, and «Ver» (Quill › Memoria with those marked). Also under a
+    /// turn that saved, updated or forgot a memory (chat.rs).
+    pub(crate) fn learn_bar(&mut self, key: String, n: &LearnNotice, clears_elsewhere: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
         let what = if n.count == 1 { "1 cosa nueva".to_string() } else { format!("{} cosas nuevas", n.count) };
         let ids = n.ids.clone();
@@ -593,13 +629,19 @@ impl QuillHub {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(match &n.first {
-                        Some(f) => format!("Quill aprendió {what}: {f}"),
-                        None => format!("Quill aprendió {what}"),
+                    .child(match (&n.message, &n.first) {
+                        (Some(m), _) => m.clone(),
+                        (None, Some(f)) => format!("Quill aprendió {what}: {f}"),
+                        (None, None) => format!("Quill aprendió {what}"),
                     }),
             )
-            .child(Button::new("quill-learn-see", "Ver").sm().ghost().on_click(cx.listener(move |this, _, _, cx| this.open_memory_fresh(ids.clone(), cx))));
-        Some(slide_in(line, replay_id(format!("quill-learn-{conv}"), n.epoch), &t, Edge::Bottom, px(6.), t.motion_slow).into_any_element())
+            .child(Button::new(gpui::SharedString::from(format!("{key}-see")), "Ver").sm().ghost().on_click(cx.listener(move |this, _, _, cx| {
+                if clears_elsewhere {
+                    this.learner.elsewhere = None;
+                }
+                this.open_memory_fresh(ids.clone(), cx)
+            })));
+        slide_in(line, replay_id(key, n.epoch), &t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
     }
 }
 
