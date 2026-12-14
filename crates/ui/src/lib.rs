@@ -37,7 +37,7 @@ pub mod prelude {
     };
     pub use crate::overlays::{
         ChatBubble, ChatComposer, ChatPoint, ChatReply, CommandPalette, ConfirmDialog, Dialog, Menu, MenuItem,
-        OutlineItem, OutlineList, PanelTab, PanelTabs, Popover, SidePanel, Toast, ToastStack, floating,
+        OutlineItem, OutlineList, PanelHeader, PanelRail, Popover, RailItem, SidePanel, Toast, ToastStack, floating,
     };
     pub use crate::primitives::{
         Avatar, AvatarStack, Button, ButtonVariant, Checkbox, Chip, ControlSize, Counter, Divider, IconButton,

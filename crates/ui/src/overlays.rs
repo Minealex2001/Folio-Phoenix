@@ -11,7 +11,7 @@
 //!
 //! Entrances are mount animations (see [`crate::motion`]): [`floating`], [`CommandPalette`]
 //! and the [`Dialog`] card pop in, the dialog backdrop fades, a [`Toast`] slides in from the
-//! right edge, [`PanelTabs`] grow the underline of the newly selected tab and
+//! right edge, the [`PanelRail`] item of the open section fills and grows its edge bar, and
 //! [`SidePanel::animate_width`] slides the column open or closed.
 //!
 //! Exit animations need the owner to keep the element mounted while it leaves. Keep a
@@ -37,7 +37,7 @@ use gpui::{
 
 use crate::interact::{Feel, Handler, handler, interactive};
 use crate::motion::{Edge, Presence, anim, blend, fade_in, leave, pop_in, replay_id, slide_in, tween_bool};
-use crate::primitives::{Button, ButtonVariant, ControlSize, Counter, IconButton, Kbd};
+use crate::primitives::{Button, ButtonVariant, ControlSize, Counter, IconButton, Kbd, Tooltip};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
 type ClickHandler = Handler;
@@ -216,7 +216,7 @@ impl RenderOnce for FloatingLayer {
 // ---------------------------------------------------------------------------
 
 /// The right column: fixed width, chrome background, left border; header slot
-/// (usually [`PanelTabs`]), scrolling body slot and optional footer slot.
+/// (usually [`PanelHeader`]), scrolling body slot and optional footer slot.
 #[derive(IntoElement)]
 pub struct SidePanel {
     id: ElementId,
@@ -243,7 +243,7 @@ impl SidePanel {
         self.id = id.into();
         self
     }
-    /// The header, normally [`PanelTabs`].
+    /// The header, normally [`PanelHeader`].
     pub fn header(mut self, header: impl IntoElement) -> Self {
         self.header = Some(header.into_any_element());
         self
@@ -298,125 +298,178 @@ impl RenderOnce for SidePanel {
     }
 }
 
-/// One tab of [`PanelTabs`].
-pub struct PanelTab {
+/// One section of [`PanelRail`]: an icon, its name (tooltip and accessible label) and an
+/// optional dot that says something there wants attention.
+pub struct RailItem {
+    icon: IconName,
     label: SharedString,
-    icon: Option<IconName>,
-    badge: Option<usize>,
+    dot: bool,
 }
 
-impl PanelTab {
-    /// A tab with this label.
-    pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), icon: None, badge: None }
+impl RailItem {
+    /// A section with this icon and name.
+    pub fn new(icon: IconName, label: impl Into<SharedString>) -> Self {
+        Self { icon, label: label.into(), dot: false }
     }
-    /// Count badge after the label (not drawn for 0 or `None`).
-    pub fn badge(mut self, count: usize) -> Self {
-        self.badge = Some(count);
-        self
-    }
-    /// Leading icon (drawn in the accent when the tab is active).
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    /// Show the attention dot (for example, links waiting in «Enlaces»).
+    pub fn dot(mut self, on: bool) -> Self {
+        self.dot = on;
         self
     }
 }
 
-/// Header of the side panel: tabs with an accent underline on the active one and
-/// a trailing close button.
+/// The strip of icons at the right edge of the window that opens the side panel on one
+/// of its sections (mockup `panel-derecho`, option A). Always visible, mirror of the sidebar.
+///
+/// `active` is the open section, `None` while the panel is closed. Clicking a section
+/// calls `on_select` with its index; the owner opens it, or closes the panel when it
+/// was already the open one. Items after `separate_after` get a thin divider before them.
 #[derive(IntoElement)]
-pub struct PanelTabs {
-    tabs: Vec<PanelTab>,
-    active: usize,
-    show_close: bool,
+pub struct PanelRail {
+    items: Vec<RailItem>,
+    active: Option<usize>,
+    separate_after: Option<usize>,
     on_select: Option<SelectHandler>,
-    on_close: Option<ClickHandler>,
 }
 
-impl PanelTabs {
-    /// Tabs with the first one active and a close button.
-    pub fn new(tabs: impl IntoIterator<Item = PanelTab>) -> Self {
-        Self { tabs: tabs.into_iter().collect(), active: 0, show_close: true, on_select: None, on_close: None }
+impl PanelRail {
+    /// A rail with these sections and none open.
+    pub fn new(items: impl IntoIterator<Item = RailItem>) -> Self {
+        Self { items: items.into_iter().collect(), active: None, separate_after: None, on_select: None }
     }
-    /// Index of the active tab.
-    pub fn active(mut self, active: usize) -> Self {
+    /// The open section (`None`: panel closed).
+    pub fn active(mut self, active: Option<usize>) -> Self {
         self.active = active;
         self
     }
-    /// Show or hide the trailing close button.
-    pub fn show_close(mut self, show: bool) -> Self {
-        self.show_close = show;
+    /// Draw a divider after the item with this index.
+    pub fn separate_after(mut self, ix: usize) -> Self {
+        self.separate_after = Some(ix);
         self
     }
-    /// Called with the index of the clicked tab.
+    /// Called with the index of the clicked section.
     pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
         self
     }
-    /// Called when the close button is clicked.
-    pub fn on_close(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_close = Some(Rc::new(f));
-        self
-    }
 }
 
-impl RenderOnce for PanelTabs {
+impl RenderOnce for PanelRail {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let on_select = self.on_select;
-        let tabs = self.tabs.into_iter().enumerate().map(|(ix, tab)| {
-            let active = ix == self.active;
-            // Label and icon colour glide between muted and strong; the underline grows from the
-            // centre of the newly selected tab (and shrinks on the one that was left).
+        let mut col = div()
+            .id("panel-rail")
+            .w(t.panel_rail_width)
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(t.space_1)
+            .py(t.space_2)
+            .bg(t.bg_chrome)
+            .border_l_1()
+            .border_color(t.border_subtle);
+        let size = t.control_md;
+        for (ix, item) in self.items.into_iter().enumerate() {
+            let active = self.active == Some(ix);
+            // Icon colour and the soft accent fill glide in; the bar on the left edge grows from its
+            // centre on the window edge (and shrinks on the section that was left), the sidebar's selection in mirror.
             let tt = t.clone();
-            let content = tween_bool(div().flex().items_center().gap(t.space_1_5), ("panel-tab-fg", ix), &t, active, t.motion_base, 0., move |e, v| {
-                e.text_size(tt.text_sm)
-                    .text_color(blend(tt.text_muted, tt.text_strong, v))
-                    .children(tab.icon.map(|i| Icon::new(i).size(tt.icon_sm).color(blend(tt.text_muted, tt.accent, v))))
-                    .child(tab.label)
-                    .children(tab.badge.filter(|n| *n > 0).map(|n| Counter::new(if n > 99 { "99+".to_string() } else { n.to_string() }).accent(active)))
-            });
-            let accent = t.accent;
-            let underline = tween_bool(
-                div().absolute().bottom_0().h(px(2.)).rounded_t(px(1.)),
-                ("panel-tab-underline", ix),
+            let icon = item.icon;
+            let face = tween_bool(
+                div().size(size).flex().items_center().justify_center().rounded(t.radius_sm),
+                ("panel-rail-face", ix),
                 &t,
                 active,
                 t.motion_base,
                 0.,
                 move |e, v| {
                     let v = v.clamp(0., 1.);
-                    e.left(relative((1. - v) / 2.)).w(relative(v)).bg(accent)
+                    e.bg(tt.accent_faint.opacity(v)).child(Icon::new(icon).size(tt.icon_md).color(blend(tt.text_muted, tt.accent, v)))
                 },
             );
+            let accent = t.accent;
+            let bar = tween_bool(
+                div().absolute().right(-(t.panel_rail_width - size) / 2.).w(px(2.)).rounded(px(1.)),
+                ("panel-rail-bar", ix),
+                &t,
+                active,
+                t.motion_base,
+                0.,
+                move |e, v| {
+                    let v = v.clamp(0., 1.);
+                    let h = size * (0.5 * v);
+                    e.top((size - h) / 2.).h(h).bg(accent.opacity(v))
+                },
+            );
+            let dot = item.dot.then(|| {
+                div().absolute().top(t.space_1_5).right(t.space_1_5).size(t.status_dot).rounded_full().bg(t.accent).border_1().border_color(t.bg_chrome)
+            });
             let el = div()
-                .id(("panel-tab", ix))
+                .id(("panel-rail-item", ix))
                 .relative()
-                .px(t.space_2_5)
-                .pt(t.space_1_5)
-                .pb(t.space_2 + px(2.))
-                .rounded_t(t.radius_xs)
-                .child(content)
-                .child(underline);
-            let handler = on_select.clone().map(|h| crate::interact::handler(move |_, w, cx| h(ix, w, cx)));
-            interactive(el, &t, false, handler, Feel { hover_bg: Some(t.surface_hover), ..Feel::default() })
-        });
-        let close = self.show_close.then(|| {
-            let mut b = IconButton::new("panel-close", IconName::X).size(ControlSize::Md);
-            if let Some(h) = self.on_close {
-                b = b.on_click(move |e, w, cx| h(e, w, cx));
+                .size(size)
+                .rounded(t.radius_sm)
+                .tooltip(Tooltip::text(item.label.clone()))
+                .child(face)
+                .child(bar)
+                .children(dot);
+            let handler = on_select.clone().map(|h| handler(move |_, w, cx| h(ix, w, cx)));
+            let feel = Feel { hover_bg: Some(t.surface_hover), ..Feel::default() };
+            col = col.child(interactive(el, &t, false, handler, feel));
+            if self.separate_after == Some(ix) {
+                col = col.child(div().w(t.space_5).h(px(1.)).my(t.space_1).bg(t.border));
             }
-            div().ml_auto().flex().items_center().pb(t.space_1).child(b)
+        }
+        col
+    }
+}
+
+/// Header of the side panel: the name of the open section and a close button.
+#[derive(IntoElement)]
+pub struct PanelHeader {
+    title: SharedString,
+    count: Option<usize>,
+    on_close: Option<ClickHandler>,
+}
+
+impl PanelHeader {
+    /// A header with this title.
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Self { title: title.into(), count: None, on_close: None }
+    }
+    /// A count after the title (not drawn for 0).
+    pub fn count(mut self, n: usize) -> Self {
+        self.count = Some(n);
+        self
+    }
+    /// Show the close button and call this when it is clicked.
+    pub fn on_close(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_close = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for PanelHeader {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx).clone();
+        let close = self.on_close.map(|h| {
+            div().ml_auto().child(IconButton::new("panel-close", IconName::X).sm().tooltip("Cerrar panel").on_click(move |e, w, cx| h(e, w, cx)))
         });
         div()
             .flex()
             .flex_none()
-            .gap(t.space_1)
-            .px(t.space_3)
-            .pt(t.space_2_5)
+            .items_center()
+            .gap(t.space_2)
+            .h(t.tab_strip_height)
+            .pl(t.space_3_5)
+            .pr(t.space_2)
             .border_b_1()
             .border_color(t.border_subtle)
-            .children(tabs)
+            .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(self.title))
+            .children(self.count.filter(|n| *n > 0).map(|n| Counter::new(if n > 99 { "99+".to_string() } else { n.to_string() })))
             .children(close)
     }
 }
@@ -1835,21 +1888,11 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
     let demo = window.use_keyed_state("overlays-demo", cx, |_, _| Demo { menu: None, popover: None, panel_open: true, last: "—".into() });
     let noop = |_: &ClickEvent, _: &mut Window, _: &mut App| {};
     let panel_h = t.side_panel_width * 1.85;
-    let tabs = |active: usize| {
-        PanelTabs::new([
-            PanelTab::new("Quill").icon(IconName::Sparkles),
-            PanelTab::new("Esquema"),
-            PanelTab::new("Enlaces"),
-            PanelTab::new("Apps"),
-        ])
-        .active(active)
-        .on_close(noop)
-    };
 
     // --- Side panels -------------------------------------------------------
     let chat_panel = SidePanel::new()
         .id("gallery-panel-chat")
-        .header(tabs(0))
+        .header(PanelHeader::new("Quill").on_close(noop))
         .child(ChatBubble::new("¿Qué falta para cerrar la fase 0?"))
         .child(
             ChatReply::new("Según esta nota y «Notas de reunión, 9 dic», quedan tres cosas:")
@@ -1870,7 +1913,7 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
 
     let outline_panel = SidePanel::new()
         .id("gallery-panel-outline")
-        .header(tabs(1))
+        .header(PanelHeader::new("Esquema").on_close(noop))
         .child(OutlineList::new([
             OutlineItem::new("Fase 0: cimientos", 1),
             OutlineItem::new("Objetivos", 2),
@@ -1895,7 +1938,7 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
     let slide_panel = SidePanel::new()
         .id("gallery-panel-slide")
         .animate_width("gallery-panel-slide-width", panel_open)
-        .header(tabs(0).show_close(false))
+        .header(PanelHeader::new("Quill"))
         .child(ChatBubble::new("El panel se desliza sin recolocar su contenido."));
     let slide_demo = div().flex().gap(t.space_4).items_start().child(toggle).child(
         div().h(t.side_panel_width).w(t.side_panel_width).flex().justify_end().rounded(t.radius_sm).overflow_hidden().border_1().border_color(t.border_subtle).child(slide_panel),
@@ -1916,8 +1959,21 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         .gap(t.space_4)
         .child(
             div().w(t.side_panel_width).bg(t.bg_chrome).p(t.space_3_5).flex().flex_col().gap(t.space_3).rounded(t.radius_lg)
-                .child(caption(&t, "Pestañas con la segunda activa"))
-                .child(tabs(2).show_close(false))
+                .child(caption(&t, "Barra del panel con «Esquema» abierto y aviso en «Enlaces»"))
+                .child(
+                    div().h(px(220.)).flex().child(
+                        PanelRail::new([
+                            RailItem::new(IconName::Sparkles, "Quill"),
+                            RailItem::new(IconName::List, "Esquema"),
+                            RailItem::new(IconName::History, "Historial"),
+                            RailItem::new(IconName::Link, "Enlaces").dot(true),
+                            RailItem::new(IconName::GitBranch, "Grafo"),
+                        ])
+                        .active(Some(1))
+                        .separate_after(0)
+                        .on_select(|_, _, _| {}),
+                    ),
+                )
                 .child(caption(&t, "Compositor sin texto, envío inactivo"))
                 .child(ChatComposer::new("Pregunta sobre tus notas…").label("Local").can_send(false)),
         );

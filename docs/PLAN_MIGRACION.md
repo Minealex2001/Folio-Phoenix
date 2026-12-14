@@ -1221,3 +1221,17 @@ Solo lectura: se pregunta y responde con citas. Arquitectura y reparto en `docs/
   no lo resalta. El modelo de 4B falló una paráfrasis de nueve.
 - **Siguiente** (decidido por el dueño el 2026-12-14): memoria automática, acciones con permiso y servidor MCP
   local, en esta misma rama.
+
+## Panel derecho: barra de iconos (2026-12-14)
+
+- El dueño rechazó las pestañas de texto del panel derecho («no me gusta nada»): con cinco secciones en 340 px
+  no cabían y «Grafo» se cortaba. Mockup con cuatro opciones en `crates/ui/mockup/panel-derecho/`; eligió la
+  **A**: una barra de iconos siempre visible en el borde derecho, en espejo de la barra lateral.
+- Hecho: `PanelRail` / `RailItem` y `PanelHeader` en `folio-ui` (sustituyen a `PanelTabs`), token
+  `panel_rail_width` (44). En la app (`chrome.rs`): Quill arriba y separado; Esquema, Historial, Enlaces
+  (punto si hay enlaces) y Grafo. Pulsar una sección abre el panel en ella; pulsar la abierta lo cierra. La
+  cabecera lleva el nombre de la sección y la ✕; Quill usa su propia barra (modelo, memoria, conversaciones)
+  como cabecera. La barra solo aparece donde aparece el panel (página y vista previa).
+- Probado en Windows con `kdrive.ps1`: abrir cada sección, cambiar, cerrar pulsando la abierta, abrir desde
+  cerrado y cerrar con la ✕. Sin probar: tema claro, «Reducir movimiento», teclado (Tab/Intro) y macOS y Linux
+  («solo compila» en CI). «Apps» sigue sin existir: no se añade un icono hasta que tenga contenido.

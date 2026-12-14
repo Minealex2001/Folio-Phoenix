@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Folio · Panel derecho · alternativas</title>
+<style>
+  :root { --ac: #8fae6b; --bg: #111210; --panel: #141513; --raised: #1b1c19; --hover: #1e1f1c; --line: #222320; --line2: #2a2b27;
+          --strong: #f1f0ea; --text: #ecebe5; --muted: #a3a49b; --faint: #8a8b82; --ease: cubic-bezier(.2,.8,.2,1); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 Inter, 'Segoe UI', system-ui, sans-serif; padding: 28px; }
+  h1 { font: 600 20px/1.2 Georgia, serif; color: var(--strong); margin: 0 0 6px; }
+  p.lead { color: var(--muted); max-width: 900px; margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; align-items: start; }
+  .opt h2 { font-size: 14px; color: var(--strong); margin: 0 0 4px; }
+  .opt .why { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; min-height: 76px; }
+  .frame { height: 520px; display: flex; border: 1px solid var(--line2); border-radius: 10px; overflow: hidden; background: var(--bg); }
+  .page { flex: 1; min-width: 0; padding: 18px 14px; color: var(--faint); font-size: 12px; }
+  .page .bar { height: 8px; border-radius: 4px; background: #1c1d1a; margin: 0 0 10px; }
+  .panel { width: 300px; flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+  svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .btn { width: 28px; height: 28px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); border-radius: 7px; cursor: pointer; transition: background .15s, color .15s; }
+  .btn:hover { background: var(--hover); color: var(--strong); }
+  .body { flex: 1; min-height: 0; padding: 12px 14px; overflow: hidden; }
+  .body > div { animation: fade .22s var(--ease); }
+  @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+  .toc a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--muted); text-decoration: none; border-left: 2px solid transparent; }
+  .toc a.l2 { padding-left: 20px; } .toc a.cur { color: var(--strong); border-left-color: var(--ac); background: color-mix(in srgb, var(--ac) 8%, transparent); }
+  .empty { color: var(--faint); }
+  .badge { font-size: 10.5px; padding: 0 5px; border-radius: 8px; background: color-mix(in srgb, var(--ac) 22%, transparent); color: var(--strong); line-height: 16px; }
+
+  /* A · rail */
+  .rail { width: 44px; flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
+  .rail .sep { width: 18px; height: 1px; background: var(--line2); margin: 4px 0; }
+  .rail .btn { position: relative; width: 32px; height: 32px; }
+  .rail .btn.on { color: var(--ac); background: color-mix(in srgb, var(--ac) 12%, transparent); }
+  .rail .btn .dot { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--ac); }
+  .rail .btn.on::before { content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--ac); }
+  .phead { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
+  .phead .t { font-weight: 600; color: var(--strong); font-size: 13px; }
+  .phead .sp { margin-left: auto; display: flex; gap: 2px; }
+  .panel.slide { transition: width .24s var(--ease), opacity .2s; overflow: hidden; }
+  .panel.slide.closed { width: 0; opacity: 0; border-left: 0; }
+
+  /* B · segmented */
+  .seghead { display: flex; align-items: center; gap: 6px; padding: 10px 8px 10px 12px; border-bottom: 1px solid var(--line); }
+  .seg { position: relative; display: flex; background: #0f100e; border: 1px solid var(--line2); border-radius: 9px; padding: 2px; }
+  .seg .knob { position: absolute; top: 2px; bottom: 2px; width: 32px; border-radius: 7px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line2); transition: left .22s var(--ease); }
+  .seg .btn { position: relative; width: 32px; height: 26px; border-radius: 7px; }
+  .seg .btn.on { color: var(--ac); }
+  .seg .btn:hover { background: none; }
+  .tip { font-size: 12.5px; color: var(--strong); font-weight: 600; margin-left: 4px; }
+
+  /* C · dropdown */
+  .ddhead { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 8px; border-bottom: 1px solid var(--line); position: relative; }
+  .dd { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 7px; color: var(--strong); font-weight: 600; cursor: pointer; border: 0; background: none; font: inherit; font-weight: 600; }
+  .dd:hover { background: var(--hover); }
+  .dd .chev { transition: transform .2s var(--ease); color: var(--muted); }
+  .dd.open .chev { transform: rotate(180deg); }
+  .menu { position: absolute; top: 40px; left: 8px; width: 210px; background: var(--raised); border: 1px solid var(--line2); border-radius: 10px; padding: 4px; box-shadow: 0 12px 30px #0008; z-index: 2;
+          transform-origin: top left; transition: opacity .15s, transform .18s var(--ease); }
+  .menu.hide { opacity: 0; transform: scale(.96) translateY(-4px); pointer-events: none; }
+  .menu button { display: flex; width: 100%; align-items: center; gap: 9px; padding: 6px 8px; border: 0; background: none; color: var(--muted); border-radius: 6px; font: inherit; cursor: pointer; }
+  .menu button:hover { background: var(--hover); color: var(--strong); }
+  .menu button.on { color: var(--strong); } .menu button.on svg { color: var(--ac); }
+  .menu kbd { margin-left: auto; font: 11px Inter, sans-serif; color: var(--faint); }
+
+  /* D · Quill aparte */
+  .qtop { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
+  .qsplit { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .qchat { flex: 1; padding: 12px 14px; color: var(--muted); }
+  .bubble { background: var(--raised); border: 1px solid var(--line2); border-radius: 10px; padding: 10px; font-size: 12.5px; }
+  .drawer { border-top: 1px solid var(--line); }
+  .drawer .tabsmall { display: flex; gap: 2px; padding: 6px 8px; }
+  .drawer .tabsmall button { border: 0; background: none; color: var(--faint); font: inherit; font-size: 12px; padding: 3px 8px; border-radius: 6px; cursor: pointer; }
+  .drawer .tabsmall button.on { background: var(--hover); color: var(--strong); }
+  .drawer .content { height: 150px; padding: 0 14px 10px; overflow: hidden; }
+  .note { margin-top: 22px; color: var(--muted); max-width: 1000px; }
+  .note b { color: var(--strong); }
+</style>
+</head>
+<body>
+<h1>Panel derecho · cuatro alternativas</h1>
+<p class="lead">Ahora mismo son cinco pestañas de texto (Quill, Esquema, Historial, Enlaces, Grafo) en 340 px: no caben (Grafo se corta), falta «Apps» del mockup aprobado y cada sección nueva lo empeora. Todas se pueden pulsar; las animaciones respetan «Reducir movimiento».</p>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="quill" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4"/><path d="M21 17h-4"/></symbol>
+  <symbol id="toc" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M7 12h14"/><path d="M11 18h10"/></symbol>
+  <symbol id="hist" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+  <symbol id="graph" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.3 7l7.3.8M7 8.3l2.2 7.4M16.4 10l-4.8 6"/></symbol>
+  <symbol id="apps" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="max" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></symbol>
+</svg>
+
+<div class="grid">
+  <section class="opt" id="A">
+    <h2>A · Barra de iconos en el borde</h2>
+    <p class="why">Una tira fina de iconos siempre visible a la derecha (como la barra lateral, pero en espejo). Pulsar abre o cambia la sección; pulsar la activa cierra el panel. El panel lleva solo el nombre de la sección. Caben todas las que vengan. Quill arriba, separado.</p>
+    <div class="frame"><div class="page"><div class="bar" style="width:70%"></div><div class="bar"></div><div class="bar" style="width:85%"></div></div>
+      <div class="panel slide"><div class="phead"><span class="t"></span><span class="sp"><button class="btn" title="Cerrar"><svg class="i"><use href="#x"/></svg></button></span></div><div class="body"></div></div>
+      <nav class="rail"></nav></div>
+  </section>
+
+  <section class="opt" id="B">
+    <h2>B · Control segmentado de iconos</h2>
+    <p class="why">Las pestañas pasan a ser un selector compacto de solo iconos con una píldora que se desliza; al lado, el nombre de la sección activa. Ocupa la mitad de ancho y no se corta con seis secciones.</p>
+    <div class="frame"><div class="page"><div class="bar" style="width:70%"></div><div class="bar"></div></div>
+      <div class="panel"><div class="seghead"><div class="seg"><span class="knob"></span></div><span class="tip"></span><span style="margin-left:auto"><button class="btn"><svg class="i"><use href="#x"/></svg></button></span></div><div class="body"></div></div></div>
+  </section>
+
+  <section class="opt" id="C">
+    <h2>C · Título con menú</h2>
+    <p class="why">La cabecera es solo el nombre de la sección con una flecha; al pulsar sale un menú con todas y su atajo. Lo más limpio, pero cambiar de sección cuesta un clic más.</p>
+    <div class="frame"><div class="page"><div class="bar" style="width:70%"></div><div class="bar"></div></div>
+      <div class="panel"><div class="ddhead"><button class="dd"><svg class="i ico"></svg><span class="lbl"></span><svg class="i chev"><use href="#chev"/></svg></button><span style="margin-left:auto"><button class="btn"><svg class="i"><use href="#x"/></svg></button></span><div class="menu hide"></div></div><div class="body"></div></div></div>
+  </section>
+
+  <section class="opt" id="D">
+    <h2>D · Quill arriba, lo demás abajo</h2>
+    <p class="why">Quill es un chat y las demás son vistas de la página: no son iguales. Quill ocupa el panel y Esquema / Historial / Enlaces / Grafo / Apps van en un cajón plegable debajo, para tenerlos a la vez.</p>
+    <div class="frame"><div class="page"><div class="bar" style="width:70%"></div><div class="bar"></div></div>
+      <div class="panel"><div class="qtop"><svg class="i" style="color:var(--ac)"><use href="#quill"/></svg><span style="font-weight:600;color:var(--strong)">Quill</span><span style="margin-left:auto;display:flex"><button class="btn" title="Pantalla completa"><svg class="i"><use href="#max"/></svg></button><button class="btn"><svg class="i"><use href="#x"/></svg></button></span></div>
+        <div class="qsplit"><div class="qchat"><div class="bubble">Según esta nota, quedan tres cosas para cerrar la fase 0…</div></div>
+          <div class="drawer"><div class="tabsmall"></div><div class="content"></div></div></div></div></div>
+  </section>
+</div>
+
+<p class="note">Mi recomendación es <b>A</b>: es lo que hacen VS Code, Obsidian y Notion en su panel lateral, deja ver de un vistazo qué hay (con punto de aviso en Enlaces), abre y cierra con el mismo gesto y crece sin romperse. Se puede combinar con D si quieres Quill a la vez que el Esquema.</p>
+
+<script>
+const S = [
+  { id: 'quill', n: 'Quill', k: 'Ctrl+J' }, { id: 'toc', n: 'Esquema', k: 'Ctrl+Shift+O' },
+  { id: 'hist', n: 'Historial', k: '' }, { id: 'link', n: 'Enlaces', k: '', badge: 3 },
+  { id: 'graph', n: 'Grafo', k: '' }, { id: 'apps', n: 'Apps', k: '' } ];
+const ico = id => `<svg class="i"><use href="#${id}"/></svg>`;
+function content(id) {
+  if (id === 'toc') return `<div class="toc"><a>Objetivo</a><a class="cur">Fase 0</a><a class="l2">Pasada manual</a><a class="l2">Papelera</a><a>Fase 1</a><a class="l2">Kanban</a></div>`;
+  if (id === 'quill') return `<div class="bubble">Según esta nota, quedan tres cosas para cerrar la fase 0…</div>`;
+  if (id === 'link') return `<div class="toc"><a>Notas de reunión, 9 dic</a><a>Plan de migración</a><a>Ideas sueltas</a></div>`;
+  if (id === 'hist') return `<div class="toc"><a class="cur">Ahora</a><a>Hace 12 min</a><a>Ayer, 18:40</a></div>`;
+  return `<div class="empty">${S.find(s => s.id === id).n}…</div>`;
+}
+// A
+(() => { const r = document.querySelector('#A .rail'), p = document.querySelector('#A .panel'); let cur = 'toc';
+  r.innerHTML = S.map((s, i) => (i === 1 ? '<span class="sep"></span>' : '') + `<button class="btn" data-id="${s.id}" title="${s.n}${s.k ? ' · ' + s.k : ''}">${ico(s.id)}${s.badge ? '<span class="dot"></span>' : ''}</button>`).join('');
+  const draw = () => { r.querySelectorAll('.btn').forEach(b => b.classList.toggle('on', b.dataset.id === cur && !p.classList.contains('closed')));
+    if (!cur) return; p.querySelector('.t').textContent = S.find(s => s.id === cur).n; p.querySelector('.body').innerHTML = `<div>${content(cur)}</div>`; };
+  r.onclick = e => { const b = e.target.closest('.btn'); if (!b) return;
+    if (b.dataset.id === cur && !p.classList.contains('closed')) p.classList.add('closed'); else { cur = b.dataset.id; p.classList.remove('closed'); } draw(); };
+  p.querySelector('.phead .btn').onclick = () => { p.classList.add('closed'); draw(); }; draw(); })();
+// B
+(() => { const seg = document.querySelector('#B .seg'), knob = seg.querySelector('.knob'), root = document.querySelector('#B'); let cur = 1;
+  seg.insertAdjacentHTML('beforeend', S.map((s, i) => `<button class="btn" data-i="${i}" title="${s.n}">${ico(s.id)}</button>`).join(''));
+  const draw = () => { knob.style.left = (2 + cur * 32) + 'px'; seg.querySelectorAll('.btn').forEach(b => b.classList.toggle('on', +b.dataset.i === cur));
+    root.querySelector('.tip').textContent = S[cur].n; root.querySelector('.body').innerHTML = `<div>${content(S[cur].id)}</div>`; };
+  seg.onclick = e => { const b = e.target.closest('.btn'); if (b) { cur = +b.dataset.i; draw(); } }; draw(); })();
+// C
+(() => { const root = document.querySelector('#C'), dd = root.querySelector('.dd'), m = root.querySelector('.menu'); let cur = 1;
+  const draw = () => { dd.querySelector('.ico').innerHTML = `<use href="#${S[cur].id}"/>`; dd.querySelector('.ico').style.color = 'var(--ac)'; dd.querySelector('.lbl').textContent = S[cur].n;
+    m.innerHTML = S.map((s, i) => `<button data-i="${i}" class="${i === cur ? 'on' : ''}">${ico(s.id)}${s.n}${s.badge ? ` <span class="badge">${s.badge}</span>` : ''}<kbd>${s.k}</kbd></button>`).join('');
+    root.querySelector('.body').innerHTML = `<div>${content(S[cur].id)}</div>`; };
+  dd.onclick = () => { m.classList.toggle('hide'); dd.classList.toggle('open'); };
+  m.onclick = e => { const b = e.target.closest('button'); if (b) { cur = +b.dataset.i; m.classList.add('hide'); dd.classList.remove('open'); draw(); } }; draw(); })();
+// D
+(() => { const root = document.querySelector('#D'), t = root.querySelector('.tabsmall'), c = root.querySelector('.content'); let cur = 1;
+  const draw = () => { t.innerHTML = S.slice(1).map((s, i) => `<button data-i="${i + 1}" class="${i + 1 === cur ? 'on' : ''}">${s.n}</button>`).join('');
+    c.innerHTML = `<div style="animation:fade .22s var(--ease)">${content(S[cur].id)}</div>`; };
+  t.onclick = e => { const b = e.target.closest('button'); if (b) { cur = +b.dataset.i; draw(); } }; draw(); })();
+</script>
+</body>
+</html>
