@@ -27,6 +27,27 @@ pub enum ExportFormat {
 }
 
 impl ExportFormat {
+    /// The built-in writer of a registered exporter (`folio_core::extensions`), by its id.
+    pub fn of_exporter(id: &str) -> Option<ExportFormat> {
+        use folio_core::extensions::ids;
+        match id {
+            ids::EXPORT_MARKDOWN => Some(ExportFormat::Markdown),
+            ids::EXPORT_HTML => Some(ExportFormat::Html),
+            ids::EXPORT_PDF => Some(ExportFormat::Pdf),
+            _ => None,
+        }
+    }
+
+    /// The id it is registered under.
+    pub fn exporter_id(self) -> &'static str {
+        use folio_core::extensions::ids;
+        match self {
+            ExportFormat::Markdown => ids::EXPORT_MARKDOWN,
+            ExportFormat::Html => ids::EXPORT_HTML,
+            ExportFormat::Pdf => ids::EXPORT_PDF,
+        }
+    }
+
     pub fn ext(self) -> &'static str {
         match self {
             ExportFormat::Markdown => ".md",
@@ -424,6 +445,9 @@ fn note_kinds(blocks: &[Block], f: ExportFormat, t: &mut Tally) {
             (ExportFormat::Markdown, "task") => "Tareas: fecha, prioridad y estado en texto y en un comentario folio",
             (ExportFormat::Markdown, "kanban") => "Tableros Kanban: configuración en un comentario folio (las tarjetas son las tareas)",
             (ExportFormat::Markdown, "meeting_note") => "Reuniones: transcripción legible + datos completos en un comentario folio",
+            (ExportFormat::Markdown, "database") => "Bases de datos: tabla legible de la vista activa + datos completos en un comentario folio",
+            (_, "database") => "Bases de datos: tabla de la vista activa (sin filtros; fórmulas y rollups calculados)",
+            (ExportFormat::Markdown, "canvas") => "Lienzos: dibujo como imagen SVG (sin las fotos de dentro) y datos completos en un comentario folio",
             (ExportFormat::Markdown, "toggle") => "Desplegables escritos como listas",
             (ExportFormat::Markdown, "callout") => "Avisos escritos como «> [!NOTE]»",
             (_, "kanban") => "Tableros Kanban mostrados como nota (las tarjetas aparecen como tareas)",

@@ -53,6 +53,99 @@ pub fn file_manager_for(os: Os) -> &'static str {
     }
 }
 
+/// The system's own name: «Windows», «macOS», «Linux».
+pub fn system_name() -> &'static str {
+    system_name_for(OS)
+}
+
+pub fn system_name_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Windows",
+        Os::MacOs => "macOS",
+        Os::Linux => "Linux",
+    }
+}
+
+/// The system calendar's name (`syscal.rs`): «Calendario de macOS» / «Calendario de Windows» /
+/// «Calendario del sistema» (Linux: GNOME's Evolution Data Server, whatever app shows it).
+pub fn system_calendar_name() -> &'static str {
+    system_calendar_name_for(OS)
+}
+
+pub fn system_calendar_name_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Calendario de Windows",
+        Os::MacOs => "Calendario de macOS",
+        Os::Linux => "Calendario del sistema",
+    }
+}
+
+/// What the system calendar's card in Ajustes › Integraciones reads.
+pub fn system_calendar_desc() -> &'static str {
+    system_calendar_desc_for(OS)
+}
+
+pub fn system_calendar_desc_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "Las cuentas que ya tienes en Calendario del Mac, también Exchange u Outlook del trabajo.",
+        Os::Windows => "Los calendarios de las cuentas que tienes añadidas en Windows.",
+        Os::Linux => "Los calendarios de GNOME Calendar y Evolution, con sus cuentas.",
+    }
+}
+
+/// How the system asks for the permission, for the first step of «Conectar» (empty: it does not ask).
+pub fn system_calendar_prompt() -> &'static str {
+    system_calendar_prompt_for(OS)
+}
+
+pub fn system_calendar_prompt_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => {
+            "macOS te preguntará si Folio puede acceder a tus calendarios. La ventana habla de «acceso completo» porque macOS no tiene un permiso solo de lectura, pero Folio solo lee."
+        }
+        Os::Windows => "Windows puede preguntarte si Folio puede acceder a tu calendario.",
+        Os::Linux => "",
+    }
+}
+
+/// The button that starts it: it asks for the permission where there is one.
+pub fn system_calendar_go() -> &'static str {
+    system_calendar_go_for(OS)
+}
+
+pub fn system_calendar_go_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs | Os::Windows => "Dar acceso",
+        Os::Linux => "Buscar calendarios",
+    }
+}
+
+/// Where the user gives the permission back after saying no.
+pub fn system_calendar_where_to_allow() -> &'static str {
+    system_calendar_where_to_allow_for(OS)
+}
+
+pub fn system_calendar_where_to_allow_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "Dale permiso en Ajustes del Sistema › Privacidad y seguridad › Calendarios y vuelve a comprobarlo.",
+        Os::Windows => "Dale permiso en Configuración › Privacidad y seguridad › Calendario y vuelve a comprobarlo.",
+        Os::Linux => "Comprueba que el calendario del sistema está en marcha y vuelve a comprobarlo.",
+    }
+}
+
+/// The button that shows a folder: «Mostrar en el Explorador» / «Mostrar en el Finder» / «Abrir la carpeta».
+pub fn open_in_file_manager() -> &'static str {
+    open_in_file_manager_for(OS)
+}
+
+pub fn open_in_file_manager_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Mostrar en el Explorador",
+        Os::MacOs => "Mostrar en el Finder",
+        Os::Linux => "Abrir la carpeta",
+    }
+}
+
 /// A shortcut written as `Mod+Mayús+T` (`Mod` is the platform's command key, as `keys::cmd!` binds it):
 /// «Ctrl+Mayús+T» on Windows and Linux, «⌘⇧T» on macOS (Apple writes modifiers as symbols, without
 /// separators: Human Interface Guidelines › Keyboards).
@@ -199,9 +292,9 @@ pub fn autostart_detail_for(os: Os) -> String {
 /// Words the settings search matches for the General section.
 pub const fn general_search_words() -> &'static str {
     match OS {
-        Os::Windows => "bandeja segundo plano cerrar minimizar iniciar windows arranque",
-        Os::MacOs => "barra de menús bandeja segundo plano cerrar minimizar iniciar sesión arranque macos",
-        Os::Linux => "bandeja segundo plano cerrar minimizar iniciar sesión arranque linux",
+        Os::Windows => "bandeja segundo plano cerrar minimizar iniciar windows arranque registro log informes fallo error privacidad",
+        Os::MacOs => "barra de menús bandeja segundo plano cerrar minimizar iniciar sesión arranque macos registro log informes fallo error privacidad",
+        Os::Linux => "bandeja segundo plano cerrar minimizar iniciar sesión arranque linux registro log informes fallo error privacidad",
     }
 }
 
@@ -293,6 +386,75 @@ pub fn search_task() -> &'static str {
     }
 }
 
+// -- Desbloqueo rápido (quick_unlock.rs): the words depend on what protects the key, not only on the system.
+
+use crate::quick_unlock::Method;
+
+/// The method as a title: «Windows Hello», «Touch ID», «Contraseña del Mac», «Llavero del sistema».
+pub fn quick_title(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Windows Hello",
+        Method::TouchId => "Touch ID",
+        Method::MacPassword => "Contraseña del Mac",
+        Method::Keyring => "Llavero del sistema",
+    }
+}
+
+/// The unlock screen's button.
+pub fn quick_button(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Usar Windows Hello",
+        Method::TouchId => "Usar Touch ID",
+        Method::MacPassword => "Usar la contraseña del Mac",
+        Method::Keyring => "Abrir con el llavero",
+    }
+}
+
+/// What the row in Ajustes says when the method is available.
+pub fn quick_detail(m: Method) -> &'static str {
+    match m {
+        Method::WindowsHello => "Abre esta libreta con tu huella, tu rostro o tu PIN de Windows. La contraseña sigue funcionando.",
+        Method::TouchId => "Abre esta libreta con Touch ID o con la contraseña de tu Mac. La contraseña de la libreta sigue funcionando.",
+        Method::MacPassword => "Abre esta libreta con la contraseña de tu Mac (este Mac no tiene Touch ID). La contraseña de la libreta sigue funcionando.",
+        Method::Keyring => "Linux no ofrece huella: la libreta se abre con el llavero de tu sesión, sin preguntarte mientras la sesión esté abierta. Un programa que se ejecute con tu usuario podría leer esa llave. La contraseña sigue funcionando.",
+    }
+}
+
+/// While the system's dialog is open.
+pub fn quick_waiting(m: Method) -> String {
+    match m {
+        Method::WindowsHello => "Esperando a Windows Hello…".into(),
+        Method::TouchId | Method::MacPassword => "Esperando a que macOS compruebe que eres tú…".into(),
+        Method::Keyring => "Pidiendo la llave al llavero del sistema…".into(),
+    }
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_no_keyring() -> &'static str {
+    "No hay ningún llavero en marcha (Secret Service: GNOME Keyring, KWallet o KeePassXC). Instala o abre uno para usarlo."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_mac_no_password() -> &'static str {
+    "Este Mac no tiene contraseña de inicio de sesión ni Touch ID, así que macOS no puede comprobar que eres tú."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_missing() -> &'static str {
+    "Windows Hello no está configurado en este equipo. Configúralo en Configuración › Cuentas › Opciones de inicio de sesión."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_locked() -> &'static str {
+    "Windows Hello está bloqueado por demasiados intentos. Desbloquéalo con tu PIN y vuelve a probar."
+}
+
+#[allow(dead_code)] // used by one system's module (quick_unlock/*.rs)
+pub fn quick_hello_error() -> &'static str {
+    "Windows Hello no pudo completar la operación"
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +466,9 @@ mod tests {
         assert_eq!(tray_for(Os::MacOs), "la barra de menús");
         assert_eq!(tray_for(Os::Linux), "la bandeja");
         assert_eq!(file_manager_for(Os::MacOs), "el Finder");
+        assert_eq!(open_in_file_manager_for(Os::Windows), "Mostrar en el Explorador");
+        assert_eq!(open_in_file_manager_for(Os::MacOs), "Mostrar en el Finder");
+        assert_eq!(open_in_file_manager_for(Os::Linux), "Abrir la carpeta");
         assert_eq!(shortcut_for(Os::Windows, "Mod+Mayús+T"), "Ctrl+Mayús+T");
         assert_eq!(shortcut_for(Os::Linux, "Mod+K"), "Ctrl+K");
         assert_eq!(shortcut_for(Os::MacOs, "Mod+Mayús+T"), "⌘⇧T");
@@ -316,6 +481,14 @@ mod tests {
                 assert_eq!(text.contains("bandeja"), !mac, "{os:?}: {text}");
                 assert_eq!(text.contains("barra de menús"), mac, "{os:?}: {text}");
             }
+            for text in [system_calendar_desc_for(os), system_calendar_name_for(os)] {
+                assert_eq!(text.contains("Windows"), os == Os::Windows, "{os:?}: {text}");
+            }
+            for text in [system_calendar_desc_for(os), system_calendar_name_for(os)] {
+                assert_eq!(text.contains("Mac") || text.contains("macOS"), mac, "{os:?}: {text}");
+            }
+            // The macOS prompt says «acceso completo»: Folio tells the user before it shows.
+            assert_eq!(system_calendar_prompt_for(os).contains("acceso completo"), mac);
             for text in [mic_refused_for(os), no_mic_for(os), no_devices_for(os), system_theme_note_for(os).into(), theme_setting_note_for(os).into(), mic_permission_for(os).into()] {
                 assert_eq!(text.contains("Windows"), os == Os::Windows, "{os:?}: {text}");
             }

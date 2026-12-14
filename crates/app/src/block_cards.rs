@@ -20,36 +20,15 @@ const CARD_H: f32 = 56.;
 const BOOKMARK_H: f32 = 68.;
 const BOOKMARK_DESC: f32 = 20.;
 
-/// Spanish name of a kind for the placeholder and the cards.
+/// Spanish name of a kind for the placeholder and the cards: the registered block type's label,
+/// or the stored name itself when nothing registered knows it.
 pub fn kind_label(name: &str) -> &str {
-    match name {
-        "mermaid" => "Diagrama Mermaid",
-        "database" => "Base de datos",
-        "kanban" => "Tablero Kanban",
-        "canvas" => "Lienzo infinito",
-        "column_list" => "Columnas",
-        "template_button" => "Botón de plantilla",
-        "meeting_note" => "Nota de reunión",
-        "drive" => "Archivos de Drive",
-        "spotify" => "Spotify",
-        "systemMedia" => "Pista del sistema",
-        "toc" => "Tabla de contenidos",
-        "breadcrumb" => "Ruta de navegación",
-        "embed" => "Contenido incrustado",
-        "equation" => "Ecuación",
-        "child_page" => "Subpágina",
-        "task" => "Tarea",
-        "bookmark" => "Marcador",
-        "file" => "Archivo",
-        "audio" => "Audio",
-        "video" => "Vídeo",
-        other => other,
-    }
+    crate::slash::registry().block_label(name)
 }
 
 /// Kinds drawn by this module (everything else gets the placeholder).
 fn is_card(name: &str) -> bool {
-    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note")
+    matches!(name, "bookmark" | "file" | "audio" | "video" | "embed" | "spotify" | "child_page" | "equation" | "breadcrumb" | "toc" | "task" | "kanban" | "meeting_note" | "drive" | "column_list" | "template_button" | "database" | "canvas" | "mermaid")
 }
 
 /// Height model shape of a `Kind::Other` block (`gap2`: the vertical block gap, twice).
@@ -62,14 +41,18 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
     match name {
         "task" => crate::task_view::shape(b, m, gap2),
         "kanban" => Shape::Fixed(gap2 + 8. + crate::kanban_board::BLOCK_H),
+        "column_list" | "template_button" => crate::composite_view::shape(b, m, gap2),
+        "database" => Shape::Fixed(gap2 + 8. + crate::database::BLOCK_H),
+        "canvas" => Shape::Fixed(gap2 + 8. + crate::canvas_view::BLOCK_H),
         "meeting_note" => Shape::Fixed(gap2 + 8. + crate::meeting_card::CARD_H),
+        "drive" => Shape::Fixed(gap2 + 8. + crate::drive_view::BLOCK_H),
         "bookmark" => {
             let bm = crate::bookmark::read(b);
             Shape::Fixed(gap2 + 8. + BOOKMARK_H + if bm.description.is_some() { BOOKMARK_DESC } else { 0. })
         }
         "file" | "audio" | "video" | "embed" | "spotify" => Shape::Fixed(gap2 + 8. + CARD_H),
         "child_page" => Shape::Fixed(gap2 + 8. + 40.),
-        "equation" => Shape::Code { chrome: gap2 + 8. + 2. + 24., line: m.code_size * 1.5 },
+        "equation" | "mermaid" => crate::formula_view::shape(b, m, gap2),
         "breadcrumb" => Shape::Fixed(gap2 + 8. + 28.),
         "toc" => Shape::Fixed(gap2 + 8. + 24. + 3. * m.body_line_height),
         _ => Shape::Fixed(gap2 + 8. + 16. + 2. + line),
@@ -82,7 +65,10 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
         return crate::task_view::render(block, rc, theme, editor);
     }
     if !is_card(name) {
-        return placeholder(name, theme);
+        return placeholder_for(name, Some(block), theme);
+    }
+    if crate::formula_view::FKind::of_name(name).is_some() {
+        return crate::formula_view::render(name, block, rc, theme, editor);
     }
     let ui = rc.kinds.as_ref();
     match name {
@@ -91,20 +77,51 @@ pub fn render(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme, edit
             Some((b, false)) => div().w_full().child(b).into_any_element(),
             None => placeholder(name, theme),
         },
+        "drive" => match ui.and_then(|u| u.drive.clone().map(|v| (v, u.drive_full))) {
+            Some((_, true)) => div().w_full().h(px(crate::drive_view::BLOCK_H)).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
+            Some((v, false)) => div().w_full().child(v).into_any_element(),
+            None => placeholder(name, theme),
+        },
+        "column_list" | "template_button" => match ui.and_then(|u| u.composite.clone()) {
+            Some(v) => div().w_full().child(v).into_any_element(),
+            None => placeholder(name, theme),
+        },
+        "database" => match ui.and_then(|u| u.database.clone().map(|b| (b, u.database_full))) {
+            Some((_, true)) => div().w_full().h(px(crate::database::BLOCK_H)).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
+            Some((b, false)) => div().w_full().child(b).into_any_element(),
+            None => placeholder(name, theme),
+        },
+        "canvas" => match ui.and_then(|u| u.canvas.clone()) {
+            Some((_, true)) => div().w_full().h(px(crate::canvas_view::BLOCK_H)).my(px(4.)).rounded(theme.radius).border_1().border_dashed().border_color(theme.border).into_any_element(),
+            Some((c, false)) => div().w_full().child(c).into_any_element(),
+            None => placeholder(name, theme),
+        },
         "bookmark" => bookmark(block, rc, theme, ui),
         "meeting_note" => crate::meeting_card::render(block, rc, theme),
         "file" | "audio" | "video" => file_card(name, block, rc, theme, ui),
         "embed" | "spotify" => embed_card(name, block, rc, theme),
         "child_page" => child_page(block, rc, theme),
-        "equation" => equation(block, theme),
         "breadcrumb" => breadcrumb(rc, theme, ui),
         _ => toc(rc, theme, ui),
     }
 }
 
-/// The kind is known but not drawn yet: say what it is and that it is coming.
+/// A block nothing here draws. A registered type not drawn yet says it is coming; a type nothing
+/// registered knows (an extension that is missing) says its data is kept. With
+/// `Fallback::PlainText` its text is shown under it, read-only. The block itself is never touched.
 pub fn placeholder(name: &str, theme: &Theme) -> AnyElement {
-    div()
+    placeholder_for(name, None, theme)
+}
+
+fn placeholder_for(name: &str, block: Option<&DocBlock>, theme: &Theme) -> AnyElement {
+    use folio_core::extensions::Fallback;
+    let desc = crate::slash::registry().block_type(name);
+    let note = if desc.is_some() { "· se abrirá en una versión posterior" } else { "· no está disponible; sus datos se conservan" };
+    let text = block
+        .filter(|_| desc.is_some_and(|d| d.fallback == Fallback::PlainText))
+        .map(|b| b.source.trim().to_string())
+        .filter(|t| !t.is_empty());
+    let card = div()
         .flex()
         .items_center()
         .gap(px(8.))
@@ -121,8 +138,16 @@ pub fn placeholder(name: &str, theme: &Theme) -> AnyElement {
         .text_color(theme.text_muted)
         .child(Icon::new(IconName::Puzzle).size(theme.icon_size).color(theme.text_faint))
         .child(SharedString::from(kind_label(name).to_string()))
-        .child(div().text_color(theme.text_faint).child("· se abrirá en una versión posterior"))
-        .into_any_element()
+        .child(div().text_color(theme.text_faint).child(note));
+    match text {
+        None => card.into_any_element(),
+        Some(t) => div()
+            .flex()
+            .flex_col()
+            .child(card)
+            .child(div().px(px(12.)).text_size(theme.small_size).text_color(theme.text_muted).child(SharedString::from(t)))
+            .into_any_element(),
+    }
 }
 
 fn shell(theme: &Theme, id: (&'static str, usize)) -> gpui::Stateful<gpui::Div> {
@@ -410,7 +435,7 @@ fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> A
         .into_any_element()
 }
 
-// ------------------------------------------------------------------ child page, equation, breadcrumb, toc
+// ------------------------------------------------------------------ child page, breadcrumb, toc
 
 fn child_page(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
     let ix = rc.block_ix;
@@ -442,40 +467,6 @@ fn child_page(block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
                 .text_size(theme.body_size)
                 .text_color(if exists { theme.text_strong } else { theme.text_faint })
                 .child(SharedString::from(title)),
-        )
-        .into_any_element()
-}
-
-fn equation(block: &DocBlock, theme: &Theme) -> AnyElement {
-    let src = if block.source.trim().is_empty() { " ".to_string() } else { block.source.clone() };
-    div()
-        .w_full()
-        .my(px(4.))
-        .rounded(theme.radius)
-        .bg(theme.code_bg)
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .child(
-            div()
-                .px(px(14.))
-                .pt(px(4.))
-                .text_size(theme.small_size)
-                .text_color(theme.text_faint)
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .child("Ecuación (LaTeX)"),
-        )
-        .child(
-            div()
-                .px(px(14.))
-                .pb(px(0.))
-                .font_family(theme.mono.clone())
-                .text_size(theme.code_size)
-                .line_height(theme.code_size * 1.5)
-                .text_color(theme.text)
-                .child(SharedString::from(src)),
         )
         .into_any_element()
 }
@@ -600,7 +591,7 @@ mod tests {
 
     #[test]
     fn every_kind_has_a_spanish_name_and_a_fixed_or_code_shape() {
-        for n in ["mermaid", "kanban", "canvas", "database", "drive", "column_list", "template_button"] {
+        for n in ["kanban"] {
             assert_ne!(kind_label(n), n, "{n} has no Spanish name");
             // The board is drawn by `kanban_board.rs`.
             assert_eq!(is_card(n), n == "kanban");
@@ -612,9 +603,21 @@ mod tests {
         let Shape::Fixed(with) = shape(&b, &m, 6.) else { panic!() };
         assert_eq!(with - plain, BOOKMARK_DESC);
         b.set_kind(Kind::Other("equation".into()));
-        assert!(matches!(shape(&b, &m, 6.), Shape::Code { .. }));
+        assert!(matches!(shape(&b, &m, 6.), Shape::Fixed(_)));
         b.set_kind(Kind::Other("kanban".into()));
         assert!(matches!(shape(&b, &m, 6.), Shape::Fixed(_)));
+    }
+
+    #[test]
+    fn names_come_from_the_registry_and_unknown_kinds_keep_theirs() {
+        assert_eq!(kind_label("kanban"), "Tablero Kanban");
+        assert_eq!(kind_label("systemMedia"), "Pista del sistema");
+        assert_eq!(kind_label("com.ejemplo.github.issue"), "com.ejemplo.github.issue");
+        // Every kind drawn here is a registered type.
+        for n in ["bookmark", "file", "audio", "video", "embed", "spotify", "child_page", "equation", "breadcrumb", "toc", "task", "kanban", "meeting_note", "drive", "column_list", "template_button", "database", "canvas", "mermaid"] {
+            assert!(is_card(n));
+            assert!(crate::slash::registry().block_type(n).is_some(), "{n}");
+        }
     }
 
     #[test]

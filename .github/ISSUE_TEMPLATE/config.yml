@@ -1,0 +1,6 @@
+# Only the two forms: «Avisar de un fallo» and «Pedir algo».
+blank_issues_enabled: false
+contact_links:
+  - name: Avisar de un problema de seguridad
+    url: https://github.com/Minealex2001/Folio-Phoenix/security/advisories/new
+    about: Si has encontrado una vulnerabilidad, avísala aquí en privado. No abras un issue público.

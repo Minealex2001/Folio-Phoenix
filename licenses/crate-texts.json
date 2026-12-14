@@ -311,6 +311,16 @@
    "note": "En la etiqueta de esta versión el repositorio solo trae LICENSE.md (sin texto ni línea de copyright); se usa LICENSE-MIT.txt de la rama principal (commit ee9a7ada, 2026-03-18: «Include license text in the repository»)."
   },
   {
+   "crate": "objc2-local-authentication",
+   "version": "0.3.2",
+   "license": "MIT",
+   "files": [
+    "objc2-LICENSE-MIT.txt"
+   ],
+   "source": "https://github.com/madsmtm/objc2/blob/ee9a7ada2131f5944b8750428e265c15632f2a19/LICENSE-MIT.txt",
+   "note": "En la etiqueta de esta versión el repositorio solo trae LICENSE.md (sin texto ni línea de copyright); se usa LICENSE-MIT.txt de la rama principal (commit ee9a7ada, 2026-03-18: «Include license text in the repository»)."
+  },
+  {
    "crate": "objc2-metal",
    "version": "0.3.2",
    "license": "MIT",
@@ -444,16 +454,6 @@
    "source": "https://github.com/Riey/xim-rs/blob/79288e8e39c58620da46eb2be632b304e81b05bb/LICENSE"
   },
   {
-   "crate": "zune-core",
-   "version": "0.4.12",
-   "license": "MIT",
-   "files": [
-    "zune-image-LICENSE.txt"
-   ],
-   "source": "https://github.com/etemesi254/zune-image/blob/f8fbb123d5ed04441e8324a555bfcda0cb1bd28f/LICENSE.md",
-   "note": "Upstream solo trae LICENSE.md (línea «Copyright (c) zune-image developers» y aviso de doble licencia) y LICENSE-ZLIB, sin texto MIT: el texto MIT estándar lleva esa línea."
-  },
-  {
    "crate": "zune-inflate",
    "version": "0.2.54",
    "license": "MIT",
@@ -461,16 +461,6 @@
     "zune-image-LICENSE.txt"
    ],
    "source": "https://github.com/etemesi254/zune-image/blob/69502ce83fdfecdd0beefd677e2abb3781b29d98/LICENSE.md",
-   "note": "Upstream solo trae LICENSE.md (línea «Copyright (c) zune-image developers» y aviso de doble licencia) y LICENSE-ZLIB, sin texto MIT: el texto MIT estándar lleva esa línea."
-  },
-  {
-   "crate": "zune-jpeg",
-   "version": "0.4.21",
-   "license": "MIT",
-   "files": [
-    "zune-image-LICENSE.txt"
-   ],
-   "source": "https://github.com/etemesi254/zune-image/blob/fa2c767a01d7d9373911d0bf63e0588553d67e0e/LICENSE.md",
    "note": "Upstream solo trae LICENSE.md (línea «Copyright (c) zune-image developers» y aviso de doble licencia) y LICENSE-ZLIB, sin texto MIT: el texto MIT estándar lleva esa línea."
   }
  ]

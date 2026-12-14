@@ -43,29 +43,21 @@ interfaz), `crates/app/src/updates.rs` y `update_ui.rs` (Ajustes › Actualizaci
      encima. Folio se reabre solo.
    - Una copia que no vino del instalador (una compilación suelta, `cargo run`) lo dice y no se toca.
 
-## Lo que tiene que hacer el dueño
+## La clave de firma (hecha el 2026-12-11)
 
-Hasta que no se hagan estos tres pasos, la app dice «Esta compilación no lleva la clave pública de las
-versiones: no puede actualizarse sola» y no comprueba nada. Es a propósito.
-
-1. **Crear la clave**, en tu PC y **fuera del repositorio**:
-
-   ```
-   cargo run -p folio-sign -- keygen --secret-out C:\ruta\fuera\del\repo\folio-update.key
-   ```
-
-   Imprime la clave pública (base64) y su identificador. El fichero `.key` es la clave privada: guárdalo
-   en un gestor de contraseñas o en un sitio seguro, con copia. Si se pierde, las copias ya instaladas no
-   podrán actualizarse a versiones firmadas con otra clave (habría que reinstalar a mano). Si alguien la
-   consigue, podría firmar actualizaciones: no la subas nunca a ningún sitio salvo al secreto del paso 2.
-2. **Guardarla como secreto de GitHub Actions**: en el repositorio, *Settings › Secrets and variables ›
-   Actions › New repository secret*, nombre `FOLIO_UPDATE_SIGNING_KEY`, valor: el contenido del `.key`
-   (una línea base64). Documentación: https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions
-   Sin este secreto, la publicación sale igual pero sin índice firmado (lo avisa en el registro).
-3. **Poner la clave pública en el código**: en `crates/update/src/index.rs`, cambiar el valor de
-   `RELEASE_PUBLIC_KEY` (ahora `"PENDIENTE-CLAVE-PUBLICA-DE-FOLIO"`) por la clave pública del paso 1.
-   La pública no es secreta. Las versiones compiladas a partir de ese commit ya se actualizan solas; las
-   anteriores no (no llevan la clave), así que habrá que instalar a mano una vez.
+- La pareja de claves se generó el 2026-12-11 en el entorno del agente en la nube, a petición del dueño.
+  Clave pública (id `d3de65aed1688543`), ya en `RELEASE_PUBLIC_KEY` (`crates/update/src/index.rs`):
+  `DLh9Z349sFrmJvV7MvEziN8g3PZIbssgunA8qvUJeu8=`.
+- La clave privada **no está en el repositorio ni en ningún registro**. Su único sitio previsto es el
+  secreto de GitHub Actions `FOLIO_UPDATE_SIGNING_KEY` (*Settings › Secrets and variables › Actions*,
+  https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions).
+  GitHub no deja leer un secreto una vez guardado: si hiciera falta firmar fuera de Actions, se cambia
+  de clave (nueva pareja con `folio-sign keygen`, nueva pública en el código y nuevo secreto). Las copias
+  instaladas con la clave anterior tendrían que reinstalarse a mano una vez.
+- Sin el secreto, las versiones se publican igual pero sin índice firmado (lo avisa el registro de la
+  publicación) y las apps instaladas no las ven.
+- Las versiones compiladas antes de que existiera la clave pública no se actualizan solas: dicen que
+  hay que descargar la nueva y abren la página de versiones. Se instala a mano una vez.
 
 Comprobar un índice publicado:
 

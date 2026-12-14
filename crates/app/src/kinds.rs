@@ -52,11 +52,15 @@ pub struct KindsState {
     pub full_presence: folio_ui::motion::Presence,
     /// The page area (window coordinates), captured while a board exists.
     pub page_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Drive blocks: a view each, and the full-screen one.
+    pub drive: crate::drive_glue::DriveState,
+    /// Canvas blocks (`canvas_host.rs`).
+    pub cv: crate::canvas_host::CanvasState,
 }
 
 impl KindsState {
     pub fn new() -> Self {
-        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default() }
+        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new(), cv: Default::default() }
     }
 }
 
@@ -72,11 +76,21 @@ pub struct KindUi {
     pub board: Option<gpui::Entity<crate::kanban_board::BoardView>>,
     /// The board is shown full screen: the row keeps its place with an empty frame.
     pub board_full: bool,
+    /// Drive blocks: the view, and whether it is shown full screen (the row keeps an empty frame).
+    pub drive: Option<gpui::Entity<crate::drive_view::DriveView>>,
+    pub drive_full: bool,
+    /// Columns and template buttons: the block's view (see `composite_view.rs`).
+    pub composite: Option<gpui::AnyView>,
+    pub database: Option<gpui::Entity<crate::database::view::DatabaseView>>,
+    /// The database is shown full screen (an empty frame keeps its place).
+    pub database_full: bool,
+    /// Canvas blocks: the canvas and whether it is shown full screen.
+    pub canvas: Option<(gpui::Entity<crate::canvas_view::CanvasView>, bool)>,
 }
 
-/// Does this block use [`KindUi`]?
+/// Does this block use [`KindUi`]? Its registered type says so (`BlockCaps::host_ui`).
 fn needs_ui(name: &str) -> bool {
-    matches!(name, "file" | "audio" | "video" | "bookmark" | "breadcrumb" | "toc" | "kanban")
+    crate::slash::registry().block_type(name).is_some_and(|b| b.caps.host_ui)
 }
 
 /// The data row `block` needs, asking for what is missing to be loaded (see `start_kind_loads`).
@@ -90,6 +104,24 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
         "kanban" => {
             ui.board = page.ext.k.boards.get(&block.uid).map(|(e, _)| e.clone());
             ui.board_full = page.ext.k.full.as_ref().is_some_and(|f| f.0 == block.uid);
+            return Some(ui);
+        }
+        "drive" => {
+            ui.drive = page.ext.k.drive.views.get(&block.uid).map(|(e, _)| e.clone());
+            ui.drive_full = page.ext.k.drive.full.as_ref().is_some_and(|f| f.0 == block.uid);
+            return Some(ui);
+        }
+        "column_list" | "template_button" => {
+            ui.composite = page.composite_view(block.uid);
+            return Some(ui);
+        }
+        "database" => {
+            ui.database = page.ext.db.views.get(&block.uid).map(|(e, _)| e.clone());
+            ui.database_full = page.ext.db.full.as_ref().is_some_and(|f| f.0 == block.uid);
+            return Some(ui);
+        }
+        "canvas" => {
+            ui.canvas = crate::canvas_host::row(page, block.uid);
             return Some(ui);
         }
         "breadcrumb" => {
@@ -401,26 +433,44 @@ impl PageView {
     pub(crate) fn slash_kind_spec(action: SlashAction) -> Option<KindSpec> {
         Some(match action {
             SlashAction::Board => KindSpec { name: "kanban", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Database => KindSpec { name: "database", text: folio_core::database::Database::empty().encode(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Canvas => KindSpec { name: "canvas", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Task => KindSpec { name: "task", text: String::new(), extra: Vec::new(), pick: false, edit_title: true },
             SlashAction::Bookmark => KindSpec { name: "bookmark", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::File => KindSpec { name: "file", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Audio => KindSpec { name: "audio", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Video => KindSpec { name: "video", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Embed => KindSpec { name: "embed", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Drive => KindSpec { name: "drive", text: crate::drive_data::DriveData::default().encode(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::Columns => KindSpec { name: "column_list", text: crate::composite_view::new_columns_text(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::TemplateButton => KindSpec { name: "template_button", text: folio_interop::composite::Template::default_new().encode(), extra: Vec::new(), pick: false, edit_title: false },
             _ => return None,
         })
     }
 
-    /// Apply a slash entry that makes one of the new kinds. Returns false when `action` is not one.
-    pub(crate) fn apply_kind_slash(&mut self, action: SlashAction, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(spec) = Self::slash_kind_spec(action) else { return false };
+    /// What a `/` command that has no native action inserts: an empty block of the registered
+    /// type it names (an extension's command). The block is drawn by its renderer, or with the
+    /// placeholder while there is none.
+    pub(crate) fn generic_kind_spec(id: &str) -> Option<KindSpec> {
+        let name = crate::slash::registry().command(id)?.block_type()?;
+        Some(KindSpec { name, text: String::new(), extra: Vec::new(), pick: false, edit_title: false })
+    }
+
+    /// Apply a slash entry that makes one of the new kinds (or a registered type with no native
+    /// action). Returns false when the command `id` is not one.
+    pub(crate) fn apply_kind_slash(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let spec = match SlashAction::of_id(id) {
+            Some(action) => Self::slash_kind_spec(action),
+            None => Self::generic_kind_spec(id),
+        };
+        let Some(spec) = spec else { return false };
         let (Some(ix), Some((text, sel)), Some(s)) = (self.editing_ix(), self.editor_state(cx), self.ext.slash.as_ref()) else {
             self.close_slash(cx);
             return true;
         };
         let start = s.start.min(text.len());
         self.close_slash(cx);
-        *self.ext.slash_recent.entry(action).or_insert(0) += 1;
+        *self.ext.slash_recent.entry(id.to_string()).or_insert(0) += 1;
         let end = sel.end.clamp(start, text.len());
         let rest = format!("{}{}", &text[..start], &text[end..]);
         let new_uid = Rc::new(Cell::new(None::<u64>));
@@ -450,6 +500,8 @@ impl PageView {
                 self.pick_file_for(name, Some(uid), window, cx);
             } else if spec.edit_title {
                 self.start_task_editing(uid, None, window, cx);
+            } else if name == "column_list" {
+                self.composite_focus_first(uid, window, cx);
             }
         }
         true
@@ -887,8 +939,25 @@ mod tests {
     }
 
     #[test]
+    fn host_data_follows_the_registry() {
+        let with: Vec<&str> = ["file", "audio", "video", "bookmark", "breadcrumb", "toc", "kanban", "drive", "column_list", "template_button", "database", "canvas"].to_vec();
+        for t in crate::slash::registry().block_types() {
+            assert_eq!(needs_ui(&t.type_name), with.contains(&t.type_name.as_str()), "{}", t.type_name);
+        }
+        assert!(!needs_ui("com.ejemplo.github.issue"));
+    }
+
+    #[test]
+    fn an_extension_command_inserts_its_registered_type() {
+        // Folio's own commands have a native action; none falls to the generic path.
+        assert!(PageView::generic_kind_spec("folio.command.paragraph").is_some_and(|s| s.name == "paragraph"));
+        assert!(PageView::generic_kind_spec("folio.command.insert-date").is_none());
+        assert!(PageView::generic_kind_spec("com.ejemplo.github.issues").is_none());
+    }
+
+    #[test]
     fn slash_specs_cover_the_new_entries() {
-        for a in [SlashAction::Task, SlashAction::Board, SlashAction::Bookmark, SlashAction::File, SlashAction::Audio, SlashAction::Video, SlashAction::Embed] {
+        for a in [SlashAction::Task, SlashAction::Board, SlashAction::Bookmark, SlashAction::File, SlashAction::Audio, SlashAction::Video, SlashAction::Embed, SlashAction::Canvas] {
             assert!(PageView::slash_kind_spec(a).is_some(), "{a:?}");
         }
         assert!(PageView::slash_kind_spec(SlashAction::Table).is_none());

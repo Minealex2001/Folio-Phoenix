@@ -94,7 +94,8 @@ pub struct SlashState {
 /// What choosing a menu entry does.
 #[derive(Clone, Debug)]
 pub enum PopAct {
-    Slash(SlashAction),
+    /// A `/` command, by its registry id.
+    Slash(String),
     Mention { id: String, title: String },
     CreatePage(String),
     Url(paste::Choice),
@@ -153,7 +154,8 @@ pub struct PageExt {
     pub slash: Option<SlashState>,
     pub slash_presence: Presence,
     pub slash_anchor: Point<Pixels>,
-    pub slash_recent: HashMap<SlashAction, u32>,
+    /// Uses of each `/` command this session, by command id.
+    pub slash_recent: HashMap<String, u32>,
     /// Pages of the notebook (for `@` and the chips); `None` until the app has sent them.
     pub dir: Option<Arc<Directory>>,
     /// "Cargar imágenes remotas automáticamente".
@@ -173,6 +175,12 @@ pub struct PageExt {
     pub copied: Option<u64>,
     /// State of the task, file, bookmark and appearance features (see `kinds.rs`).
     pub k: crate::kinds::KindsState,
+    /// Columns and template buttons: one view per block (see `composite_view.rs`).
+    pub composites: crate::composite_view::Composites,
+    /// The `database` blocks (see `database/host.rs`).
+    pub db: crate::database::host::DbState,
+    /// The Mermaid diagram shown full screen (see `formula_view.rs`).
+    pub fm: crate::formula_view::FullState,
 }
 
 impl PageExt {
@@ -199,6 +207,9 @@ impl PageExt {
             settle_epoch: 0,
             copied: None,
             k: crate::kinds::KindsState::new(),
+            composites: Default::default(),
+            db: crate::database::host::DbState::new(),
+            fm: crate::formula_view::FullState::new(),
         }
     }
 }
@@ -514,6 +525,14 @@ impl PageView {
                         },
                     )),
                 );
+                if n == 1 && crate::formula_view::is_source_kind(&self.doc.blocks[ix].kind) {
+                    menu = menu.entry(folio_ui::overlays::MenuItem::new("Copiar como imagen").icon(IconName::Image).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.close_block_menu(cx);
+                            this.copy_formula_image(uid, cx);
+                        }),
+                    ));
+                }
                 if self.doc.blocks[ix].kind.is_text() {
                     menu = menu.entry(
                         folio_ui::overlays::MenuItem::new("Apariencia").icon(IconName::Type).on_click(cx.listener(move |this, _, _, cx| {
@@ -542,6 +561,7 @@ impl PageView {
                         );
                     }
                 }
+                menu = self.composite_menu_entries(menu, uid, group, cx);
                 menu = menu.entry(MenuSeparator).entry(
                     folio_ui::overlays::MenuItem::new(del).icon(IconName::Trash2).danger(true).on_click(cx.listener(
                         move |this, _, window, cx| {
@@ -941,9 +961,9 @@ impl PageView {
     pub(crate) fn popup_items(&self) -> Vec<PopItem> {
         let Some(s) = self.ext.slash.as_ref() else { return Vec::new() };
         match &s.mode {
-            PopMode::Slash => slash::filter(&s.query, &self.ext.slash_recent)
+            PopMode::Slash => slash::filter(slash::registry(), &s.query, &self.ext.slash_recent)
                 .into_iter()
-                .map(|it| PopItem { label: it.label.to_string(), icon: it.icon, act: PopAct::Slash(it.action) })
+                .map(|it| PopItem { label: it.label().to_string(), icon: it.icon, act: PopAct::Slash(it.id().to_string()) })
                 .collect(),
             PopMode::Mention => {
                 let mut v: Vec<PopItem> = s
@@ -1000,7 +1020,7 @@ impl PageView {
     /// Carry out a chosen entry of whichever menu is open.
     pub(crate) fn apply_popup(&mut self, act: PopAct, window: &mut Window, cx: &mut Context<Self>) {
         match act {
-            PopAct::Slash(a) => self.apply_slash(a, window, cx),
+            PopAct::Slash(id) => self.apply_slash(&id, window, cx),
             PopAct::Mention { id, title } => {
                 let md = mention::markdown(&title, &id);
                 self.replace_trigger_text(md, window, cx);
@@ -1082,17 +1102,22 @@ impl PageView {
     }
 
     /// Carry out a chosen entry: the `/query` text is removed and the block converted or a block inserted.
-    pub(crate) fn apply_slash(&mut self, action: SlashAction, window: &mut Window, cx: &mut Context<Self>) {
-        if self.apply_kind_slash(action, window, cx) {
+    pub(crate) fn apply_slash(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.apply_kind_slash(id, window, cx) {
             return;
         }
+        let Some(action) = SlashAction::of_id(id) else {
+            // Nothing in this app carries it out (a command whose extension is gone).
+            self.close_slash(cx);
+            return;
+        };
         let (Some(ix), Some((text, sel)), Some(s)) = (self.editing_ix(), self.editor_state(cx), self.ext.slash.as_ref()) else {
             self.close_slash(cx);
             return;
         };
         let start = s.start.min(text.len());
         self.close_slash(cx);
-        *self.ext.slash_recent.entry(action).or_insert(0) += 1;
+        *self.ext.slash_recent.entry(id.to_string()).or_insert(0) += 1;
         let end = sel.end.clamp(start, text.len());
         let rest = format!("{}{}", &text[..start], &text[end..]);
         let uid = self.doc.blocks[ix].uid;
@@ -1134,10 +1159,12 @@ impl PageView {
                     doc.duplicate_to(src, ix, false, now)
                 }
             }
-            SlashAction::Divider | SlashAction::Code | SlashAction::Table | SlashAction::Image => {
+            SlashAction::Divider | SlashAction::Code | SlashAction::Table | SlashAction::Image | SlashAction::Equation | SlashAction::Mermaid => {
                 let (kind, payload) = match action {
                     SlashAction::Divider => (Kind::Divider, String::new()),
                     SlashAction::Code => (Kind::Code { language: None }, String::new()),
+                    SlashAction::Equation => (Kind::Other("equation".into()), crate::formula_view::EQUATION_SEED.to_string()),
+                    SlashAction::Mermaid => (Kind::Other("mermaid".into()), crate::formula_view::MERMAID_SEED.to_string()),
                     SlashAction::Table => (Kind::Table, Table::empty(2, 2).encode()),
                     _ => (Kind::Image, String::new()),
                 };
@@ -1151,7 +1178,11 @@ impl PageView {
                     doc.insert_after(Some(ix), b, now)?;
                     ix + 1
                 };
-                if matches!(action, SlashAction::Table | SlashAction::Code) {
+                if matches!(action, SlashAction::Equation | SlashAction::Mermaid) {
+                    // The seed is selected, ready to be typed over.
+                    let len = doc.blocks[j].source.len();
+                    Some(Edited { caret: Caret { uid: doc.blocks[j].uid, sel: 0..len } })
+                } else if matches!(action, SlashAction::Table | SlashAction::Code) {
                     // Tables and code are typed into straight away.
                     Some(Edited { caret: Caret { uid: doc.blocks[j].uid, sel: 0..0 } })
                 } else {

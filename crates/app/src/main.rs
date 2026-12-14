@@ -5,6 +5,10 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod crash;
+mod crash_ui;
+mod formula_view;
+mod diag;
 mod backups;
 mod backup_ui;
 mod updates;
@@ -17,6 +21,7 @@ mod shell;
 mod tray;
 mod field;
 mod keys;
+mod quick_unlock;
 mod lock;
 mod lock_app;
 mod nbmeta;
@@ -26,6 +31,7 @@ mod first_run_ui;
 mod first_week;
 mod impex_glue;
 mod impex_ui;
+mod integrations_view;
 mod recovery_pdf;
 mod recovery_ui;
 mod sec_dialogs;
@@ -34,6 +40,7 @@ mod about_view;
 mod strength;
 mod clock;
 mod home;
+mod notified;
 mod overview;
 mod screens;
 mod tasks;
@@ -52,10 +59,24 @@ mod meeting_settings;
 mod meeting_models;
 mod meetings_glue;
 mod capture;
+mod acct_secrets;
+mod cal_account_dialog;
+mod cal_accounts;
+mod syscal;
+mod ms_oauth;
+mod cal_alarms;
+mod cal_locked;
+mod cal_meet;
+mod call_detect;
+mod cal_snapshot;
+mod cal_sync;
 mod cal_composer;
+mod cal_connect;
 mod cal_data;
+mod cal_home;
 mod calendar_view;
 mod cal_model;
+mod cal_sheet;
 mod dateparse;
 #[cfg(test)]
 mod demo_seed;
@@ -65,10 +86,27 @@ mod block_cards;
 mod bookmark;
 mod file_block;
 mod kinds;
+mod database;
 mod kanban;
 mod kanban_board;
 mod kanban_view;
+mod drive_data;
+mod drive_view;
+mod drive_glue;
+mod drive_extra;
+mod drive_viewer;
+mod drive_dialogs;
+mod composite_view;
+mod composite_group;
 mod kanban_sheet;
+mod canvas_view;
+mod canvas_paint;
+mod canvas_ui;
+mod canvas_host;
+mod canvas_export;
+mod canvas_clip;
+mod canvas_raster;
+mod canvas_preview;
 mod task_block;
 mod task_view;
 mod code;
@@ -77,6 +115,7 @@ mod paste;
 mod page_code;
 mod image;
 mod page_ext;
+mod registry;
 mod slash;
 mod table;
 mod chrome;
@@ -283,6 +322,10 @@ fn main() {
         Some(instance::Claim::First(g)) => Some(g),
         None => None,
     };
+    // The log, the clean-exit marker and the panic hook belong to the one Folio of this data folder.
+    if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
+        crash::init(dir);
+    }
     if let Some(p) = open_backup {
         file_assoc::queue_open(p);
     }
@@ -306,6 +349,7 @@ fn main() {
         }
         editor::bind_keys(cx);
         page::bind_keys(cx);
+        canvas_view::bind_keys(cx);
         app::bind_keys(cx);
 
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
@@ -329,6 +373,7 @@ fn main() {
                 // The notebook opens on the background executor once the app
                 // exists; warm the text system while that runs.
                 // Follow the system look (when the settings say so) now and whenever it changes.
+                crash::set_gpu(window.gpu_specs());
                 let sys = prefs::system_appearance(window.appearance());
                 cx.global::<prefs::PrefsGlobal>().0.clone().apply(sys, cx);
                 window
@@ -371,6 +416,24 @@ fn main() {
                 if background && cfg!(target_os = "linux") {
                     shell::hide_main(cx);
                 }
+                // Debug builds: FOLIO_DEBUG_ERROR=<ms> panics on a background thread, an error Folio survives.
+                if let Some(after) = crash::debug_error_after() {
+                    std::thread::Builder::new()
+                        .name("folio-debug-error".into())
+                        .spawn(move || {
+                            std::thread::sleep(after);
+                            panic!("FOLIO_DEBUG_ERROR: error provocado a propósito en segundo plano");
+                        })
+                        .ok();
+                }
+                // Debug builds: FOLIO_DEBUG_PANIC=<ms> crashes the UI thread on purpose (tools/ci/smoke.sh).
+                if let Some(after) = crash::debug_panic_after() {
+                    cx.spawn(async move |cx| {
+                        cx.background_executor().timer(after).await;
+                        cx.update(|_| panic!("FOLIO_DEBUG_PANIC: fallo provocado a propósito para probar los informes"));
+                    })
+                    .detach();
+                }
             }),
         })
         .detach();
@@ -380,6 +443,7 @@ fn main() {
                 if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                     g.shutdown();
                 }
+                crash::clean_exit();
                 cx.quit();
             }
         })
@@ -389,6 +453,7 @@ fn main() {
             if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                 g.shutdown();
             }
+            crash::clean_exit();
             async {}
         })
         .detach();

@@ -87,7 +87,30 @@ pub struct MeetingPrefs {
     pub muted: bool,
     /// Name the voices of the system track «Hablante 1..N» when a recording stops (needs its models).
     pub speakers: bool,
+    /// «Desde el calendario» (`cal_meet.rs`): the card and system notice when an event with a meeting
+    /// link starts, and how many minutes before (0, 1, 5 or 10).
+    pub cal_warn: bool,
+    pub cal_warn_min: u32,
+    /// Prepare the meeting's note this many minutes before (5, 10, 15 or 30).
+    pub cal_prep: bool,
+    pub cal_prep_min: u32,
+    /// Ask whether to stop when the event's end passes during its recording (never stops by itself).
+    pub cal_end_ask: bool,
+    /// The meeting notes opened from the calendar go in a new tab (otherwise in the tab shown).
+    pub cal_notes_new_tab: bool,
+    /// «Grabar sin preguntar»: off by default; only for the calendars (ids) listed.
+    pub cal_auto: bool,
+    pub cal_auto_calendars: Vec<String>,
+    /// «Detectar llamadas» (`call_detect.rs`): on by default; Folio only looks at which program uses the
+    /// microphone, and asks before recording.
+    pub call_detect: bool,
+    /// «No preguntar más»: the services (`call_detect::Service::id`) it never asks about.
+    pub call_muted: Vec<String>,
 }
+
+/// The choices of «Avisar» and «Preparar las notas» (minutes before the start).
+pub const WARN_MINS: [u32; 4] = [0, 1, 5, 10];
+pub const PREP_MINS: [u32; 4] = [5, 10, 15, 30];
 
 impl Default for MeetingPrefs {
     fn default() -> Self {
@@ -104,6 +127,16 @@ impl Default for MeetingPrefs {
             volume: 100,
             muted: false,
             speakers: true,
+            cal_warn: true,
+            cal_warn_min: 0,
+            cal_prep: true,
+            cal_prep_min: 5,
+            cal_end_ask: true,
+            cal_notes_new_tab: true,
+            cal_auto: false,
+            cal_auto_calendars: Vec::new(),
+            call_detect: true,
+            call_muted: Vec::new(),
         }
     }
 }
@@ -123,6 +156,16 @@ impl MeetingPrefs {
             "volume": self.volume,
             "muted": self.muted,
             "speakers": self.speakers,
+            "calWarn": self.cal_warn,
+            "calWarnMin": self.cal_warn_min,
+            "calPrep": self.cal_prep,
+            "calPrepMin": self.cal_prep_min,
+            "calEndAsk": self.cal_end_ask,
+            "calNotesNewTab": self.cal_notes_new_tab,
+            "calAuto": self.cal_auto,
+            "calAutoCalendars": self.cal_auto_calendars,
+            "callDetect": self.call_detect,
+            "callMuted": self.call_muted,
         })
     }
 
@@ -144,6 +187,20 @@ impl MeetingPrefs {
             volume: v.get("volume").and_then(Value::as_u64).map(|n| n.min(100) as u8).unwrap_or(d.volume),
             muted: b("muted", d.muted),
             speakers: b("speakers", d.speakers),
+            cal_warn: b("calWarn", d.cal_warn),
+            cal_warn_min: v.get("calWarnMin").and_then(Value::as_u64).map(|n| n as u32).filter(|n| WARN_MINS.contains(n)).unwrap_or(d.cal_warn_min),
+            cal_prep: b("calPrep", d.cal_prep),
+            cal_prep_min: v.get("calPrepMin").and_then(Value::as_u64).map(|n| n as u32).filter(|n| PREP_MINS.contains(n)).unwrap_or(d.cal_prep_min),
+            cal_end_ask: b("calEndAsk", d.cal_end_ask),
+            cal_notes_new_tab: b("calNotesNewTab", d.cal_notes_new_tab),
+            cal_auto: b("calAuto", d.cal_auto),
+            cal_auto_calendars: v
+                .get("calAutoCalendars")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
+            call_detect: b("callDetect", d.call_detect),
+            call_muted: v.get("callMuted").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
         }
     }
 
@@ -220,13 +277,32 @@ mod tests {
         assert_eq!(d.retention, Retention::Always, "audio is kept always by default");
         assert!(d.popup_on_blur && d.popup_collapsed, "the popup opens by itself, collapsed");
         assert!(d.speakers, "voices are separated once the models are downloaded");
+        assert!(!d.cal_auto && d.cal_auto_calendars.is_empty(), "Folio never records without asking unless the user turns it on");
+        assert!(d.cal_warn && d.cal_warn_min == 0 && d.cal_prep && d.cal_prep_min == 5 && d.cal_end_ask && d.cal_notes_new_tab);
+        assert!(d.call_detect && d.call_muted.is_empty());
     }
 
     #[test]
     fn round_trips_and_ignores_junk() {
-        let p = MeetingPrefs { retention: Retention::Days30, model: "base-q8_0".into(), mic: "USB".into(), popup_on_top: false, volume: 35, muted: true, speakers: false, ..Default::default() };
+        let p = MeetingPrefs {
+            retention: Retention::Days30,
+            model: "base-q8_0".into(),
+            mic: "USB".into(),
+            popup_on_top: false,
+            volume: 35,
+            muted: true,
+            speakers: false,
+            cal_warn_min: 10,
+            cal_prep: false,
+            cal_prep_min: 30,
+            cal_auto: true,
+            cal_auto_calendars: vec!["cal_a".into(), "src_b".into()],
+            call_detect: false,
+            call_muted: vec!["teams".into()],
+            ..Default::default()
+        };
         assert_eq!(MeetingPrefs::from_json(&p.to_json()), p);
-        let odd = MeetingPrefs::from_json(&json!({"retention": "forever", "popupOnBlur": "yes"}));
+        let odd = MeetingPrefs::from_json(&json!({"retention": "forever", "popupOnBlur": "yes", "calWarnMin": 7, "calPrepMin": 0}));
         assert_eq!(odd, MeetingPrefs::default());
         let dir = tempfile::tempdir().unwrap();
         p.save(dir.path()).unwrap();

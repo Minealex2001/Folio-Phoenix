@@ -28,6 +28,7 @@ pub fn window_title() -> &'static str {
     if folio_update::identity().edition == folio_update::Edition::Nightly { folio_update::identity().display_name } else { WINDOW_TITLE }
 }
 
+#[derive(Clone)]
 pub struct Theme {
     // Surfaces
     pub bg: Hsla,

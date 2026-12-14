@@ -57,7 +57,20 @@ impl NewTask {
 
 pub enum CaptureEvent {
     Submit(NewTask),
+    /// A line typed in a field made for events (`CaptureField::for_events`): the event it makes (the
+    /// app puts it on a calendar, the draft's `calendar_id` is empty).
+    Event(crate::cal_composer::EventDraft),
     Escape,
+}
+
+/// The event a quick line makes: its date and time from the words typed, today when it has none;
+/// an all-day event when there is no time. `None` for a blank line.
+pub fn event_from_line(line: &str, today: i64, skip: &[String]) -> Option<crate::cal_composer::EventDraft> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    crate::cal_composer::make_draft(line, &parse(line, today, skip), today, None, 60, String::new())
 }
 
 /// The field with its chips.
@@ -70,6 +83,8 @@ pub struct CaptureField {
     skip: Vec<String>,
     clock: Clock,
     placeholder: SharedString,
+    /// The line makes a calendar event, not a task.
+    events: bool,
     _sub: Subscription,
 }
 
@@ -85,7 +100,12 @@ impl CaptureField {
             }
             EditorEvent::Enter => {
                 let text = ed.read(cx).text().to_string();
-                if let Some(task) = NewTask::from_line(&text, this.clock.today(), &this.skip) {
+                if this.events {
+                    if let Some(draft) = event_from_line(&text, this.clock.today(), &this.skip) {
+                        cx.emit(CaptureEvent::Event(draft));
+                        this.clear(window, cx);
+                    }
+                } else if let Some(task) = NewTask::from_line(&text, this.clock.today(), &this.skip) {
                     cx.emit(CaptureEvent::Submit(task));
                     this.clear(window, cx);
                 }
@@ -100,8 +120,16 @@ impl CaptureField {
             skip: Vec::new(),
             clock: Clock::now(),
             placeholder: placeholder.into(),
+            events: false,
             _sub: sub,
         }
+    }
+
+    /// A field whose lines make calendar events (Enter emits `CaptureEvent::Event`).
+    pub fn for_events(id: impl Into<SharedString>, placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut f = Self::new(id, placeholder, window, cx);
+        f.events = true;
+        f
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -196,7 +224,15 @@ impl Render for CaptureField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
         let focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
-        let chips: Vec<AnyElement> = self.parsed.parts.clone().iter().map(|p| self.chip(p, cx)).collect();
+        let events = self.events;
+        let chips: Vec<AnyElement> = self
+            .parsed
+            .parts
+            .clone()
+            .iter()
+            .filter(|p| !events || matches!(p.kind, PartKind::Date(_) | PartKind::Time(..)))
+            .map(|p| self.chip(p, cx))
+            .collect();
         div()
             .flex()
             .flex_col()
@@ -272,6 +308,21 @@ mod tests {
     fn a_line_with_only_a_date_keeps_it_as_the_title() {
         let t = NewTask::from_line("mañana", today(), &[]).unwrap();
         assert_eq!(t, NewTask { kind: "todo", text: "mañana".into() });
+    }
+
+    #[test]
+    fn a_quick_event_line_takes_its_day_and_time_from_the_words() {
+        use folio_core::calendar::{Wall, When};
+        let d = event_from_line("Cena con Ana mañana 21:00", today(), &[]).unwrap();
+        assert_eq!(d.title, "Cena con Ana");
+        assert_eq!(d.start, When::Floating(Wall::new(today() + 1, 21 * 60)));
+        assert_eq!(d.end, Some(When::Floating(Wall::new(today() + 1, 22 * 60))));
+        assert!(d.calendar_id.is_empty());
+        // no words: an all-day event today
+        let d = event_from_line("  Cumpleaños de Eva ", today(), &[]).unwrap();
+        assert_eq!((d.start, d.end), (When::Date(today()), Some(When::Date(today() + 1))));
+        assert_eq!(d.title, "Cumpleaños de Eva");
+        assert!(event_from_line("   ", today(), &[]).is_none());
     }
 
     #[test]

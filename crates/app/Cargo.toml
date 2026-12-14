@@ -12,20 +12,28 @@ path = "src/main.rs"
 folio-core.workspace = true
 folio-store = { path = "../store" }
 folio-ui = { path = "../ui" }
+# The tray / menu-bar icon is the app icon (assets/icon/folio.svg), rendered at the size the system asks.
+folio-icons = { path = "../../tools/folio-icons" }
 # Meetings engine client: protocol, model downloads, playback (the recorder runs in folio-meeting-worker).
 folio-meeting = { path = "../meeting" }
 # Import and export (Markdown, HTML, PDF, Notion ZIP).
 folio-interop = { path = "../interop" }
 # Build-time identity (Folio / Folio Nightly / Folio (desarrollo)) and updates.
 folio-update = { path = "../update" }
+folio-secrets = { path = "../secrets" }
 anyhow.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 unicode-segmentation = "1"
 # Wipes passwords and keys held by the lock screen and dialogs (already used by folio-store).
 zeroize = "1"
 # Recovery-key sheet (pure Rust, embeds a subset of the bundled fonts).
-printpdf = { version = "0.8", default-features = false }
+printpdf = { version = "0.13", default-features = false, features = ["text_layout"] }
 gpui = "0.3.0"
+# Equation (LaTeX) and Mermaid blocks drawn natively (see crates/formula).
+folio-formula = { path = "../formula" }
+# Frames of the drawings handed to GPUI as bitmaps (the image crate GPUI already uses). MIT OR Apache-2.0.
+image = { version = "0.25", default-features = false }
 gpui_platform = "0.3.0"
 # The native handle of the floating meeting window, to ask Windows for rounded corners (already used by gpui).
 raw-window-handle = "0.6"
@@ -35,6 +43,18 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 futures = "0.3"
 # The Documents folder on Windows, macOS and Linux (default place for backups). MIT/Apache-2.0.
 dirs = "6"
+# Rotated canvas nodes drawn turned (text and pictures; gpui cannot turn them): the resvg/tiny-skia
+# folio-interop already uses for the canvas PNG export, and the image/smallvec gpui's RenderImage is
+# made of. All already in the tree. Apache-2.0 OR MIT (resvg) / BSD-3-Clause (tiny-skia) / MIT OR Apache-2.0.
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+smallvec = "1"
+# Microsoft sign-in (OAuth 2.0 with PKCE): random verifier and state, its SHA-256 challenge in base64url.
+# The same versions folio-store and folio-update use. MIT OR Apache-2.0.
+sha2 = "0.11"
+getrandom = "0.4"
+base64 = "0.22"
+# The system time zone (events of accounts are written in it).
+iana-time-zone = "0.1"
 
 # Tray icon, single instance, autostart entry (the same windows-sys gpui already pulls in).
 [target.'cfg(windows)'.dependencies]
@@ -48,6 +68,27 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Desbloqueo rápido on Windows (quick_unlock/windows.rs): a Windows Hello key (KeyCredentialManager). The same
+# windows 0.62 gpui already uses. MIT OR Apache-2.0.
+# Calendario del sistema on Windows (syscal/windows.rs): the appointment store, the consent state of its
+# capability, the local date of all-day appointments and the apartment of its worker threads.
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Security_Credentials",
+    "Security_Cryptography",
+    "Storage_Streams",
+    "ApplicationModel",
+    "ApplicationModel_Appointments",
+    "Foundation_Collections",
+    "Security_Authorization",
+    "Security_Authorization_AppCapabilityAccess",
+    "UI",
+    "Win32_Foundation",
+    "Win32_System_Time",
+    "Win32_System_WinRT",
+] }
+# The wrapping key from the Hello signature (the SHA-256 folio-store already uses). MIT OR Apache-2.0.
+sha2 = "0.11"
 
 # GPUI's Linux backend comes without a display server unless the app asks for one.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -55,15 +96,36 @@ gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
 # Hiding the main window for real under X11 (withdraw/map from a connection of Folio's own). The same
 # x11rb gpui already uses for X11; pure Rust (RustConnection). MIT OR Apache-2.0.
 x11rb = { version = "0.13", default-features = false }
+# Desbloqueo rápido on Linux (quick_unlock/linux.rs): the Secret Service over D-Bus (GNOME Keyring, KWallet,
+# KeePassXC). The same oo7 and features gpui already uses for its credentials. MIT.
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+# «Copiar imagen» de ecuaciones y diagramas (formula_view.rs): gpui 0.3.0 only puts text on the Linux
+# clipboard (X11 and Wayland), so the PNG goes through arboard there. MIT OR Apache-2.0.
+arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
+# «Calendario del sistema» on Linux (syscal/linux.rs): Evolution Data Server over the session bus, with
+# zbus' blocking API (its default features: async-io + blocking-api). The zbus 5 copy gpui and ksni already
+# bring, so Cargo.lock gets no new crate. MIT.
+zbus = "5"
 
 # On macOS GPUI only draws text with its `font-kit` feature: without it gpui_platform_macos falls back to
 # NoopTextSystem and the window shows no text at all (seen on the owner's Mac on 2026-12-11).
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
+# Desbloqueo rápido on macOS (quick_unlock/macos.rs): the key in the login keychain (SecItem API) and
+# Touch ID / the Mac password asked with LocalAuthentication before reading it. MIT OR Apache-2.0 / MIT.
+security-framework = "3"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSArray", "NSBundle", "NSCalendar", "NSDate", "NSEnumerator", "NSURL"] }
+# «Calendario del sistema» on macOS (syscal/macos.rs): the Mac's Calendar read through EventKit, and the
+# calendar colours converted to sRGB with Core Graphics. Zlib OR Apache-2.0 OR MIT.
+objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-graphics", "EKTypes", "EKEventStore", "EKCalendar", "EKCalendarItem", "EKEvent", "EKAlarm", "EKSource", "EKObject"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError", "LABiometryType"] }
 
 # AppKit messages to the main window (orderOut:, isMiniaturized): the objc2 gpui already uses. MIT.
 [target.'cfg(target_os = "macos")'.dependencies.objc2]
 version = "0.6"
+
 
 # Local time zone offset (localtime_r) on macOS and Linux (already in the tree).
 [target.'cfg(unix)'.dependencies]
@@ -82,7 +144,7 @@ tempfile = "3"
 
 # build.rs: on Windows, folio.exe gets the app icon (resource 1, which GPUI also loads for its windows) and
 # its version information. embed-resource is the one gpui already uses for its manifest; folio-icons is
-# Folio's own build tool. Neither ships inside Folio.
+# Folio's own icon renderer (also a normal dependency, for the tray icon).
 [build-dependencies]
 embed-resource = "3"
 folio-icons = { path = "../../tools/folio-icons" }

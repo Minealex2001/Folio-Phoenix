@@ -39,6 +39,8 @@ pub enum DialogKind {
     NewRecoveryKey,
     /// Offered right after encrypting: the notebook is unlocked in this process, no password again.
     RecoveryAfterEncrypt,
+    /// «Desbloqueo rápido» switched on in Ajustes: the password, then the system's own check.
+    QuickUnlock,
 }
 
 /// What a dialog asks of the app.
@@ -91,6 +93,8 @@ pub struct SecDialog {
     copied: bool,
     note: Option<SharedString>,
     focus_request: bool,
+    /// What protects the key on this computer (QuickUnlock only).
+    quick_method: crate::quick_unlock::Method,
     task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -135,6 +139,7 @@ impl SecDialog {
             copied: false,
             note: None,
             focus_request: true,
+            quick_method: crate::quick_unlock::Method::Keyring,
             task: None,
             _subs: subs,
         };
@@ -144,6 +149,11 @@ impl SecDialog {
             me.make_key_without_password(cx);
         }
         me
+    }
+
+    /// What protects the key here (shown in the QuickUnlock dialog).
+    pub fn set_quick_method(&mut self, m: crate::quick_unlock::Method) {
+        self.quick_method = m;
     }
 
     fn cancellable(&self) -> bool {
@@ -179,6 +189,7 @@ impl SecDialog {
             DialogKind::Encrypt => requirements(new, rep).ok(),
             DialogKind::NewRecoveryKey => !cur.is_empty(),
             DialogKind::RecoveryAfterEncrypt => false,
+            DialogKind::QuickUnlock => !cur.is_empty(),
         }
     }
 
@@ -255,6 +266,43 @@ impl SecDialog {
                 cx.notify();
             }
             DialogKind::RecoveryAfterEncrypt => {}
+            DialogKind::QuickUnlock => {
+                let Some(id) = crate::quick_unlock::folder_id(&db) else { return };
+                let reason = crate::quick_unlock::reason(&self.name);
+                self.busy = true;
+                self.error = None;
+                self.phase = Phase::Working;
+                self.f_cur.update(cx, |f, cx| f.clear(cx));
+                cx.notify();
+                self.task = Some(cx.spawn(async move |this, cx| {
+                    let res = cx
+                        .background_spawn(async move { crate::quick_unlock::enable(crate::quick_unlock::system(), &db, &id, &cur, &reason) })
+                        .await;
+                    this.update(cx, |this, cx| {
+                        this.busy = false;
+                        match res {
+                            Ok(m) => {
+                                this.quick_method = m;
+                                this.phase = Phase::Done;
+                                cx.emit(DialogEvent::Changed);
+                            }
+                            Err(e) => {
+                                this.phase = Phase::Form;
+                                this.focus_request = true;
+                                match e.downcast_ref::<crate::quick_unlock::QuickError>() {
+                                    Some(crate::quick_unlock::QuickError::Cancelled) => {
+                                        this.error = Some("Cancelado: el desbloqueo rápido no se ha activado.".into());
+                                    }
+                                    Some(q) => this.error = Some(q.to_string().into()),
+                                    None => this.fail_with(&e, cx),
+                                }
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+            }
         }
     }
 
@@ -371,6 +419,24 @@ impl SecDialog {
                 false,
                 "Cifrar libreta",
                 "Elige la contraseña con la que se abrirá. Se cifran la base de datos y todos los adjuntos.",
+            ),
+            (DialogKind::QuickUnlock, Phase::Working) => (
+                IconName::ScanFace,
+                false,
+                "Comprobando que eres tú",
+                "Completa la comprobación en la ventana del sistema. La contraseña ya es correcta.",
+            ),
+            (DialogKind::QuickUnlock, Phase::Done) => (
+                IconName::Check,
+                false,
+                "Desbloqueo rápido activado",
+                "La próxima vez podrás abrir esta libreta sin escribir la contraseña. La contraseña sigue funcionando.",
+            ),
+            (DialogKind::QuickUnlock, _) => (
+                IconName::ScanFace,
+                false,
+                "Activar el desbloqueo rápido",
+                "Primero confirma la contraseña de la libreta; después el sistema comprobará que eres tú.",
             ),
             (_, Phase::Key | Phase::Working) => (IconName::KeyRound, false, "Tu clave nueva", "Guárdala ahora: no volverá a mostrarse."),
             (_, _) => (
@@ -502,6 +568,19 @@ impl Render for SecDialog {
                                     .text("Folio no puede recuperar esta contraseña. Al terminar te ofreceremos una clave de recuperación."),
                             );
                     }
+                    DialogKind::QuickUnlock => {
+                        let m = self.quick_method;
+                        dlg = dlg
+                            .child(Callout::new().tone(if m == crate::quick_unlock::Method::Keyring { CalloutTone::Warning } else { CalloutTone::Info }).text(crate::wording::quick_detail(m)))
+                            .child(
+                                div()
+                                    .text_size(t.text_xs)
+                                    .text_color(t.text_faint)
+                                    .child("La llave solo vale en este equipo y para esta libreta: no viaja en las copias de seguridad. Se apaga si cambias la contraseña o envías la libreta a la papelera."),
+                            )
+                            .child(label("Contraseña de la libreta"))
+                            .child(self.f_cur.clone());
+                    }
                     _ => {
                         dlg = dlg
                             .child(
@@ -520,6 +599,7 @@ impl Render for SecDialog {
                     DialogKind::RemovePassword => "Quitar contraseña",
                     DialogKind::ChangePassword => "Cambiar contraseña",
                     DialogKind::Encrypt => "Cifrar libreta",
+                    DialogKind::QuickUnlock => "Activar",
                     _ => "Generar clave nueva",
                 };
                 let mut go = Button::new("dlg-go", go_label).disabled(!ok || busy).on_click(cx.listener(|this, _, _, cx| this.submit(cx)));
@@ -527,12 +607,15 @@ impl Render for SecDialog {
                 dlg = dlg.action(cancel_btn).action(go);
             }
             Phase::Releasing | Phase::Progress | Phase::Working => {
-                let steps: [&str; 3] = if self.kind == DialogKind::Encrypt {
-                    ["Cifrando la base de datos", "Cifrando los adjuntos", "Borrando la copia sin cifrar"]
+                let waiting_text = crate::wording::quick_waiting(self.quick_method);
+                let steps: [SharedString; 3] = if self.kind == DialogKind::QuickUnlock {
+                    [waiting_text.into(), "".into(), "".into()]
+                } else if self.kind == DialogKind::Encrypt {
+                    ["Cifrando la base de datos".into(), "Cifrando los adjuntos".into(), "Borrando la copia sin cifrar".into()]
                 } else if self.kind == DialogKind::RemovePassword {
-                    ["Descifrando la base de datos", "Descifrando los adjuntos", "Retirando la contraseña"]
+                    ["Descifrando la base de datos".into(), "Descifrando los adjuntos".into(), "Retirando la contraseña".into()]
                 } else {
-                    ["Creando la clave de recuperación", "", ""]
+                    ["Creando la clave de recuperación".into(), "".into(), "".into()]
                 };
                 let bar = pulse(div().w_full().child(ProgressBar::new(1.0).tone(if danger { Tone::Danger } else { Tone::Accent })), "dlg-bar", &t, 0.35);
                 dlg = dlg.child(bar).children(steps.into_iter().filter(|s| !s.is_empty()).map(|s| {
@@ -545,7 +628,7 @@ impl Render for SecDialog {
                         .child(Icon::new(IconName::Circle).size(t.icon_xs).color(t.text_faint))
                         .child(s)
                 }));
-                if self.kind != DialogKind::RecoveryAfterEncrypt {
+                if !matches!(self.kind, DialogKind::RecoveryAfterEncrypt | DialogKind::QuickUnlock) {
                     dlg = dlg.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Esta ventana no se puede cerrar hasta terminar."));
                 }
             }
@@ -561,7 +644,7 @@ impl Render for SecDialog {
                         );
                 } else {
                     dlg = dlg.action(
-                        Button::new("dlg-done", if self.kind == DialogKind::ChangePassword { "Hecho" } else { "Entendido" })
+                        Button::new("dlg-done", if matches!(self.kind, DialogKind::ChangePassword | DialogKind::QuickUnlock) { "Hecho" } else { "Entendido" })
                             .primary()
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     );

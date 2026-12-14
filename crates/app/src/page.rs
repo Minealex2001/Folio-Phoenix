@@ -182,7 +182,11 @@ pub fn outline_of(blocks: &[DocBlock]) -> Vec<OutlineEntry> {
 
 /// Words in the page's text blocks (code, dividers and unknown blocks do not count).
 pub fn word_count(blocks: &[DocBlock]) -> usize {
-    blocks.iter().filter(|b| b.kind.is_text()).map(|b| b.source.split_whitespace().count()).sum()
+    blocks.iter().filter(|b| b.kind.is_text()).map(|b| b.source.split_whitespace().count()).sum::<usize>()
+        + blocks.iter().map(|b| match &b.kind {
+            Kind::Other(n) => folio_interop::composite::word_count(n, &b.source),
+            _ => 0,
+        }).sum::<usize>()
 }
 
 /// What the list row that holds the editor is (see `PageView::mark_focus_row`).
@@ -455,6 +459,7 @@ impl PageView {
     pub(crate) fn content_changed(&mut self, cx: &mut Context<Self>) {
         self.stats_dirty = true;
         self.ext.k.boards_dirty = true;
+        self.ext.db.dirty = true;
         self.last_change = Instant::now();
         self.send_changes();
         cx.emit(PageEvent::Changed);
@@ -474,6 +479,7 @@ impl PageView {
         page_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.flush_canvases(cx);
         self.title = title;
         self.emoji = emoji;
         self.page_id = page_id;
@@ -1038,6 +1044,9 @@ impl PageView {
             self.start_task_editing(uid, None, window, cx);
             return;
         }
+        if crate::composite_view::is_composite(&self.doc.blocks[ix].kind) && self.focus_composite(uid, window, cx) {
+            return;
+        }
         if !self.doc.blocks[ix].kind.is_editable() {
             self.end_editing(Some(window), cx);
             return;
@@ -1323,6 +1332,7 @@ impl PageView {
         if typed_space && sel.is_empty() {
             self.try_shortcut(ix, &text, sel.end, window, cx);
         }
+        self.formula_autoconvert(ix, typed_space, window, cx);
     }
 
     /// A space was just typed at `cursor`: `# `, `- `, `1. `, `[] `, `> `.
@@ -1728,7 +1738,7 @@ impl PageView {
             footer.into_any_element()
         };
         // Centered content column.
-        let wide = row >= HEADER_ROWS && self.visible.get(row - HEADER_ROWS).is_some_and(|&i| crate::kanban_view::is_board(&self.doc.blocks[i]));
+        let wide = row >= HEADER_ROWS && self.visible.get(row - HEADER_ROWS).is_some_and(|&i| crate::kanban_view::is_board(&self.doc.blocks[i]) || crate::database::is_database(&self.doc.blocks[i]));
         div()
             .w_full()
             .flex()
@@ -1919,7 +1929,14 @@ impl Render for PageView {
 
         if (self.rows_dirty || self.ext.k.boards_dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_boards(window, cx);
+            self.refresh_drives(window, cx);
+            self.refresh_composites(window, cx);
+            self.refresh_canvases(window, cx);
         }
+        if (self.rows_dirty || self.ext.db.dirty) && matches!(self.state, PageState::Ready) {
+            self.refresh_databases(window, cx);
+        }
+        self.sync_composite_focus(window, cx);
         if self.rows_dirty {
             let m = cx.global::<Theme>().metrics();
             self.rebuild_rows(m);
@@ -1966,14 +1983,18 @@ impl Render for PageView {
             PageState::Error(msg) => center_msg(msg.clone(), theme.error),
             PageState::Ready => {
                 let weak = cx.entity().downgrade();
-                let rows = list(self.list_state.clone(), move |row, _window, cx| {
+                let rows = list(self.list_state.clone(), move |row, window, cx| {
                     let Some(view) = weak.upgrade() else {
                         return div().into_any_element();
                     };
+                    crate::formula_view::note_scale(window.scale_factor());
                     let theme = cx.global::<Theme>();
                     let tk = folio_ui::tokens(cx);
                     let t = Instant::now();
                     let el = view.read(cx).render_row(row, &weak, theme, tk);
+                    if crate::formula_view::has_work() {
+                        crate::formula_view::frame(&weak, window, cx);
+                    }
                     if !view.read(cx).ext.pending_images.borrow().is_empty() {
                         let w = weak.clone();
                         cx.defer(move |cx| {
@@ -2051,6 +2072,10 @@ impl Render for PageView {
                     .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
                     .children(self.render_board_full(cx))
+                    .children(self.render_drive_full(cx))
+                    .children(self.render_db_full(cx))
+                    .children(self.render_canvas_full(cx))
+                    .children(self.render_formula_full(cx))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| this.drop_files(paths, window, cx)))
                     .when_some(probe, |d, t0| {
                         d.child(

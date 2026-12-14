@@ -40,7 +40,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     (`docs/FIRMA.md`). PR #2 (`cloud/distribucion`): los tres instaladores se instalan y arrancan en CI
     (`release.yml`), el de Windows con el trabajador de reuniones; icono provisional de una sola fuente
     (`assets/icon/folio.svg`, `tools/folio-icons`); versión del `Cargo.toml` del espacio de trabajo en
-    nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión.
+    nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión. Icono de macOS (2026-12-14):
+    `tools/macos/icons.sh` añade un `Assets.car` (Icon Composer, `actool` de Xcode 26+) para macOS 26+;
+    cada Nightly tiene su propio `CFBundleVersion`; la CI (`macos-icon`) pide a macOS el icono en macOS 26
+    y 27. La baldosa gris que vio el dueño en macOS 27 no se reproduce en CI: sin confirmar en su Mac.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
@@ -146,9 +149,10 @@ Decidido por el dueño (2026-12-10):
   datos. Bajar de canal no retrocede versión: se espera a que el canal alcance la versión instalada.
 - Antes de cada cambio de formato de la libreta, copia de seguridad automática.
 - Actualizador (PR #1, `cloud/actualizador`): `crates/update` (`folio-update`), `tools/folio-sign`,
-  `crates/app/src/updates.rs` y `update_ui.rs`; todo en `docs/ACTUALIZACIONES.md`. La clave pública real
-  (`RELEASE_PUBLIC_KEY`) y el secreto `FOLIO_UPDATE_SIGNING_KEY` los pone el dueño; hasta entonces la app
-  dice que no puede actualizarse sola. Nightly es otra identidad de compilación (`FOLIO_CHANNEL=nightly`:
+  `crates/app/src/updates.rs` y `update_ui.rs`; todo en `docs/ACTUALIZACIONES.md`. Clave de firma creada el
+  2026-12-11 (pública en `RELEASE_PUBLIC_KEY`, id `d3de65aed1688543`; la privada solo en el secreto de
+  Actions `FOLIO_UPDATE_SIGNING_KEY`, nunca en el repositorio). Una versión sin clave dice que no se
+  actualiza sola y abre la página de versiones. Nightly es otra identidad de compilación (`FOLIO_CHANNEL=nightly`:
   «Folio Nightly», `app.folio.nightly`, datos en `FolioNightly`).
 - Las actualizaciones van firmadas con una clave propia, independiente de los certificados de Windows y
   Apple; la app no instala nada que no verifique.
@@ -211,10 +215,14 @@ del evento externo y su proveedor.
   grabación recuperable y con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo), `FOLIO_MEETING_FILES`,
   `FOLIO_MODELS_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
-  `FOLIO_TEST_NO_CLIPBOARD=1`, y el actualizador contra un servidor local (solo debug):
+  `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado), y el actualizador contra un servidor local (solo debug):
   `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
   `FOLIO_UPDATE_TEST_VERSION`, `FOLIO_UPDATE_TEST_EDITION=nightly`, `FOLIO_UPDATE_TEST_INSTALL=<fichero falso>`
   (se sustituye como un AppImage); índices hechos con `folio-sign index` + `sign` y una clave temporal.
+  Avisos de fallo (solo debug): `FOLIO_DEBUG_PANIC=<ms>` hace que el hilo de la interfaz entre en pánico
+  ese tiempo después de abrir la ventana; `FOLIO_DEBUG_ERROR=<ms>`, un pánico en un hilo de fondo (error
+  que no cierra Folio y se avisa al momento); `FOLIO_TEST_SAVE_REPORT=<fichero>` sustituye el «Guardar como…»
+  del informe.
 
 ## Trampas conocidas de GPUI 0.3.0
 
@@ -235,12 +243,18 @@ del evento externo y su proveedor.
 ## Dónde está cada cosa (`crates/app/src`)
 
 - Chrome y pantallas: `chrome.rs`, `screens.rs`, `settings_view.rs`.
+- Extensiones (solo preparación, issue #23): registro en `folio_core::extensions` (tipos de bloque, comandos
+  `/`, importadores, exportadores); la app lo lee por `registry.rs`. Nada de listas cerradas nuevas de
+  tipos o comandos en la interfaz: preguntar al registro. Contrato en `docs/EXTENSIONES.md`.
 - Editor: `page.rs`, `fold.rs` (enlaces y menciones plegados), `block_cards.rs`.
 - Captura rápida: `capture.rs`, `dateparse.rs` (Ctrl+Shift+T).
 - Tareas y Kanban: `tasks.rs`, `kanban.rs`, `kanban_board.rs`, `kanban_sheet.rs`, `kanban_view.rs`. Las
   tarjetas son los bloques `task` de la página; en una página con tablero no se muestran como filas.
 - Calendario: `calendar_view.rs`, `cal_data.rs`, `cal_composer.rs`; núcleo en `folio-core::calendar`;
   tablas `cal_calendars`, `cal_events`, `cal_sources`, `cal_source_items` (migración 6).
+- Registro y avisos de fallo: `diag.rs` (registro en `<datos>/logs`, limpieza de datos privados: todo lo
+  que se escriba al registro pasa por aquí, nunca texto libre), `crash.rs` (marca de sesión, gancho de
+  pánico, informes en `<datos>/informes`), `crash_ui.rs` (diálogo y sección de Ajustes › General).
 - Reuniones: `meeting.rs`, `engine.rs` (`MeetingEngine`), `engine_worker.rs`, `meeting_models.rs`,
   `meetings_hub.rs`, `meetings_glue.rs` (hoja de nueva reunión), `meetings_ui.rs`, `meeting_page.rs`,
   `meeting_live.rs`, `meeting_popup.rs` (ventana flotante), `meeting_settings.rs`, `meeting_prefs.rs`,
@@ -273,9 +287,9 @@ Sin verificar o verde:
   `FOLIO_DIAR_THRESHOLD`; protocolo del worker en versión 3). Folio queda en la bandeja (`tray.rs`,
   `shell.rs`, `instance.rs`, `autostart.rs`). Queda para el dueño: una llamada real larga con más de
   cuatro personas, grabación en vivo, el icono y el menú de la bandeja con ratón de verdad, «Bloquear
-  ahora» desde la bandeja y el arranque real con Windows. El icono de la bandeja es provisional.
-  Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
-  tarjetas corta la última; la vista de semana del calendario se abre a la 01:00.
+  ahora» desde la bandeja y el arranque real con Windows.
+  El icono de la bandeja es el de la app (`folio_icons::rgba`) desde el 2026-12-14. Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
+  tarjetas corta la última. (La semana del calendario que abría a la 01:00 se arregló en `cloud/calendario`.)
 - **Copias de seguridad** (entregadas el 2026-12-10): `crates/store/src/backup.rs` (un `.foliobackup`, ZIP
   con manifiesto y SHA-256, instantánea coherente, la cifrada sigue cifrada), `backups.rs`, `backup_ui.rs`,
   `file_assoc.rs`. Automáticas por libreta (activadas, intervalo que elige el usuario, guarda 10), restaurar
@@ -283,6 +297,11 @@ Sin verificar o verde:
   ruta pasada a la instancia abierta. Pruebas con `FOLIO_BACKUP_DIR` y `FOLIO_TEST_ASSOC_EXT`. Sin
   verificar: cancelar una copia en curso en la app, una cifrada de verdad por la interfaz, la copia al
   bloquear, que la ventana suba al frente al recibir un fichero.
+- **Desbloqueo rápido** (PR #12, `cloud/desbloqueo-rapido`; diseño en `docs/DESBLOQUEO_RAPIDO.md`):
+  `quick_unlock.rs` + `quick_unlock/{windows,macos,linux,none}.rs`. Una clave del sistema envuelve la DEK en
+  una ranura externa; la DEK nunca se guarda fuera. Cambiar la contraseña lo apaga; papelera y borrado borran la
+  entrada; nada en las copias. Linux probado en CI (gnome-keyring, Xvfb) y a mano; macOS: llavero probado en CI,
+  Touch ID solo compila; Windows Hello solo compila: los pasos para el dueño están en el documento.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
@@ -291,14 +310,64 @@ Sin verificar o verde:
   una exportación real de Notion (solo un ejemplo hecho a mano), cancelar una exportación, una libreta
   cifrada de verdad, los selectores de fichero nativos. El PDF no lleva enlaces entre páginas, no parte
   palabras y una fila larga de tabla no se divide.
+- **Avisos de fallo** (PR #6, `cloud/avisos-de-fallo`): registro local sin datos privados, informe tras un
+  pánico (el escritor vacía su cola desde el gancho: antes se perdía hasta 2 s de texto), ofrecido una vez
+  al volver a abrir, y aviso al momento de los errores que no cierran Folio, si «Informes de fallo» está
+  encendido (apagado por defecto; sin servidor, nada se envía), plantillas de avisos en
+  `.github/ISSUE_TEMPLATE`. Probado a mano bajo Xvfb; probado en CI: prueba de humo (pánico y error en
+  vivo) en Linux y macOS, pruebas unitarias en los tres. Sin ver en Windows ni en un Mac, ni con «Reducir
+  movimiento», ni con una libreta cifrada. El dueño tiene que crear las etiquetas `fallo` y `petición`.
+- **Bloques que faltaban** (PR #13, `cloud/ecuaciones-y-diagramas`, 2026-12-13): ecuación y Mermaid
+  (`crates/formula`, `formula_view.rs`), columnas y botón de plantilla (`composite_*.rs`), base de datos
+  (`folio-core::database`, `crates/app/src/database/`), lienzo (`folio-core::canvas`, `canvas_*.rs`) y Drive
+  (`drive_*.rs`); mismo JSON que la app antigua. Probados en Linux bajo Xvfb; Windows y macOS solo en CI. Ya
+  no queda ningún tipo de la app antigua como tarjeta genérica salvo `spotify`/`systemMedia` (integraciones).
+  Página de prueba con los bloques que se quieran: `FOLIO_SEED_DIR` + `FOLIO_SEED_BLOCKS=<jsonl>` en la
+  prueba `seed_blocks_data_dir`. Detalle y pendientes en `docs/PLAN_MIGRACION.md`.
 - **Atajos con modificadores** en toda la app (Alt+flechas, Ctrl+Z en el tablero, Ctrl+clic en enlaces,
   Ctrl+Shift+T, Ctrl+Shift+B): los tiene que probar el dueño.
 - **Kanban:** tema claro en pantalla completa y en Tareas, reducir movimiento, límites del tablero de
   Tareas (agrupar por página es solo lectura, sin reordenar ni añadir), título de tablero fijo, recurrencia
   personalizada como RRULE en crudo, recurrencia/inicio/recordatorio y reordenar o borrar subtareas sin
   probar en la app.
-- **Calendario:** borrar/editar/completar desde la tarjeta sin probar, vista bloqueada con candado simple,
-  arrastrar un evento recurrente mueve la serie, las tareas simples no se arrastran.
+- **Calendario:** fases 1 y 2 en `cloud/calendario` (PR #19, ver el plan).
+  - Ficha de evento: `cal_sheet.rs` y `cal_edit.rs`.
+  - Series: `folio-core::calendar::repeat` y `series`.
+  - Calendarios propios: `cal_own.rs`.
+  - Avisos de eventos: `cal_alarms.rs`.
+  - Varios días e inicio de semana.
+  - Cuentas Google/Microsoft/CalDAV: investigación en `docs/INVESTIGACION_CALENDARIOS_CUENTAS.md`.
+    Decidido (2026-12-12): cualquier cuenta (también Microsoft 365 con dominio propio), lectura y escritura,
+    Teams/Zoom/Meet, claves en el llavero del sistema o cifradas en la libreta. «Notas diarias» se quita.
+    Microsoft lo registra el dueño (ID en `docs/REGISTRO_MICROSOFT.md`). Hecho: iCloud y CalDAV con
+    Ajustes › Integraciones (`integrations_view.rs`, `cal_account_dialog.rs`, `cal_accounts.rs`,
+    `acct_secrets.rs`, `crates/secrets`), edición de eventos de cuenta y aviso de conflicto
+    (`cal_conflict.rs`). Probado contra Radicale. Microsoft (`ms_oauth.rs`, `folio-core::calendar::graph`):
+    probado contra un servidor falso (`FOLIO_MS_TEST_AUTHORITY`/`_GRAPH`), sin cuenta real todavía. Falta Google.
+    La sincronización la lleva la app (`cal_sync.rs`): al abrir la libreta y cada minuto lo que toca,
+    con cualquier pantalla; botón «Sincronizar» en la cabecera del calendario.
+  - Calendario del sistema (2026-12-14, `cloud/calendario-sistema`, `docs/CALENDARIO_SISTEMA.md`): solo
+    lectura, como cuenta sin secreto (`syscal.rs` + `syscal/{macos,windows,linux}.rs`); macOS EventKit y
+    Windows almacén de citas «solo compila» (Windows puede necesitar identidad de paquete), Linux Evolution
+    Data Server probado en CI; pruebas con `FOLIO_FAKE_SYSCAL=<json>` (debug).
+  - Hecho después (2026-12-13): arrastrar una repetición pregunta el alcance; las barras de varios días se
+    arrastran y se estiran; Inicio («Próximos eventos», captura de evento) y eventos en Ctrl+K.
+    - Vista «libre/ocupado» con la libreta bloqueada (instantánea solo en memoria, `cal_snapshot.rs` y
+      `cal_locked.rs`), avisos sin contenido con ella bloqueada y avisos de tareas con hora (fase 4).
+      Sin verificar: con ratón en Windows y macOS, tema claro y «Reducir movimiento», y ver el aviso del
+      sistema en pantalla (en Linux solo se comprobó el texto lanzado).
+    - Reuniones desde el calendario (fase 3, `cal_meet.rs`): «Unirse y grabar» / «Grabar reunión» en la
+      tarjeta, «Crear reunión desde este evento» en la ficha, aviso al empezar, nota preparada antes,
+      pregunta al pasar la hora de fin (nunca se detiene sola), «Grabar sin preguntar» por calendario
+      (apagado) en Ajustes › Reuniones › «Desde el calendario». 11.4 «Llamada detectada» en
+      `cloud/deteccion-llamadas`: `crates/meeting/src/calls.rs` (quién usa el micrófono; Linux probado con
+      PipeWire, Windows y macOS solo compilan) y `call_detect.rs` (tarjeta, aviso, Ajustes › Reuniones ›
+      «Detección de llamadas», encendida por defecto). Con `FOLIO_FAKE_MIC_USERS=<fichero>` (debug) se
+      prueba sin llamadas.
+      Las tarjetas van abajo a la derecha, encima de los avisos. Lo ya avisado (aquí y en `cal_alarms.rs`)
+      se recuerda al reiniciar (`notified.rs`, solo hashes). Una vez movida con «Solo este» conserva su
+      nota (`cal_meet::replacement`, sin escribir nada). Las notas se abren en pestaña nueva salvo que el
+      usuario elija «La actual» en Ajustes › Reuniones.
 - **Grafo:** estados de error, vacío y bloqueo.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes

@@ -132,7 +132,11 @@ pub fn default_folder() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("FOLIO_BACKUP_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(d));
     }
-    dirs::document_dir().map(|d| d.join(crate::theme::app_name()).join("Copias de seguridad"))
+    // Linux without `user-dirs.dirs` (minimal desktops, containers) has no XDG Documents folder:
+    // `~/Documents` is what xdg-user-dirs itself would create (its `user-dirs.defaults`).
+    dirs::document_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Documents")))
+        .map(|d| d.join(crate::theme::app_name()).join("Copias de seguridad"))
 }
 
 /// An automatic backup is due: on, and either none yet, or the interval has passed AND something changed.
@@ -888,6 +892,12 @@ impl FolioApp {
         self.sec.settings = None;
         self.close_notebook(cx);
         crate::keys::forget(&db);
+        // Desbloqueo rápido is revoked: the system's entries go now; the header's slots are useless without
+        // them and are tidied away if the notebook comes back from the trash and is unlocked.
+        let quick = crate::quick_unlock::entries_of(&db);
+        if !quick.is_empty() {
+            cx.background_spawn(async move { crate::quick_unlock::delete_entries(quick) }).detach();
+        }
         match notebooks::move_to_trash(&data, &id, notebooks::now_ms()) {
             Ok(()) => self.toast_info(format!("«{name}» está en la papelera de libretas durante {} días.", notebooks::TRASH_DAYS), cx),
             Err(e) => self.toast_error(format!("No se pudo mover «{name}» a la papelera: {e}"), cx),

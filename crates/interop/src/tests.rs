@@ -49,6 +49,16 @@ fn fixture(s: &mut Store) {
     todo_open.checked = Some(false);
     let task = json!({"title":"Llamar a Ana","status":"in_progress","priority":"high","dueDate":"2026-12-24","tags":["casa"],"subtasks":[{"title":"marcar","done":false}]}).to_string();
     let table = json!({"v":1,"cols":2,"cells":["Nombre","Edad","Ana | B","3"]}).to_string();
+    let drive = json!({"v":1,"viewType":"list","folders":[{"id":"f1","name":"Facturas [2026]"}],"entries":[
+        {"id":"e1","name":"informe final.pdf","url":file,"fileType":"file","folderId":"f1","sizeBytes":13,"addedAtMs":1700000000000i64,"custom":{"a":1}},
+        {"id":"e2","name":"punto.png","url":img,"fileType":"image"}],"future":true})
+    .to_string();
+    let header: Vec<String> = ["Nombre", "Estado", "Precio", "Fecha"].map(String::from).to_vec();
+    let recs: Vec<Vec<String>> = [["Pan | integral", "Hecho", "2.5", "2026-12-20"], ["Leche", "Pendiente", "1", ""], ["Café", "Hecho", "", "2026-12-21"]]
+        .iter()
+        .map(|r| r.map(String::from).to_vec())
+        .collect();
+    let database = folio_core::database::Database::from_records(&header, &recs).encode();
     let main = vec![
         b("h1", "Uno", 0, json!({})),
         b("h2", "Dos", 0, json!({})),
@@ -76,11 +86,18 @@ fn fixture(s: &mut Store) {
         b("embed", "", 0, json!({"url":"https://www.youtube.com/watch?v=x"})),
         b("task", &task, 0, json!({})),
         b("kanban", r#"{"columns":[{"id":"todo","title":"Por hacer"}]}"#, 0, json!({})),
+        b("canvas", r##"{"nodes":[{"id":"a","type":"text","x":0.0,"y":0.0,"width":200.0,"height":120.0,"text":"Idea -->","shapeType":"rectangle","color":"#FFF9C4","futureKey":1},{"id":"b","type":"shape","x":300.0,"y":0.0,"width":120.0,"height":80.0,"shapeType":"diamond"}],"edges":[{"id":"e","fromNodeId":"a","toNodeId":"b","label":"sí","style":"arrow"}],"strokes":[],"viewportX":0.0,"viewportY":0.0,"viewportScale":1.0}"##, 0, json!({})),
         b("meeting_note", "Ana: hola\nLuis: adiós", 0, json!({"meetingNoteTitle":"Semanal","meetingNoteSummary":{"narrative":"Breve"}})),
         b("toc", "", 0, json!({})),
         b("breadcrumb", "", 0, json!({})),
         b("mermaid", "graph TD; A-->B", 0, json!({})),
+        b("database", &database, 0, json!({})),
+        b("equation", "\\int_0^1 x\\,dx = \\tfrac{1}{2}", 0, json!({})),
+        b("equation", "a = 1\n\nb = 2", 0, json!({})),
+        b("paragraph", "Cuesta $5 y vale $x^2$ en línea", 0, json!({})),
         b("paragraph", "", 0, json!({})),
+        b("drive", &drive, 0, json!({})),
+        b("drive", "", 0, json!({})),
     ];
     let mut p = page("raiz", None, "Página raíz", main);
     p.emoji = Some("📘".into());
@@ -217,10 +234,17 @@ fn html_and_pdf_exports() {
     export_to(&a, ExportFormat::Html, ExportScope::Page("raiz".into()), &h, false);
     let html = std::fs::read_to_string(&h).unwrap();
     assert!(html.contains("<h1") && html.contains("data:image/png;base64,") && !html.contains("<script"), "{html}");
+    // Equations and diagrams are drawn (SVG), with their source as the alternative text.
+    assert!(html.contains("class=\"equation\"") && html.contains("class=\"mermaid\"") && html.contains("data:image/svg+xml;base64,"), "{html}");
     let p = dir.path().join("p.pdf");
     export_to(&a, ExportFormat::Pdf, ExportScope::Page("raiz".into()), &p, false);
     let pdf = std::fs::read(&p).unwrap();
     assert!(pdf.starts_with(b"%PDF") && pdf.len() > 2000);
+    // Fonts are subset: far smaller than the three embedded font files.
+    assert!(pdf.len() < 400_000, "{} bytes", pdf.len());
+    if let Ok(out) = std::env::var("FOLIO_PDF_TEST_OUT") {
+        std::fs::write(Path::new(&out).join("page.pdf"), &pdf).unwrap();
+    }
     let r = export_to(&a, ExportFormat::Pdf, ExportScope::Notebook, &dir.path().join("pdfs"), false);
     assert_eq!(r.pages, 7);
 }
@@ -299,7 +323,7 @@ fn notion_export_fixture() {
         home.replace(' ', "%20") + "/" + &db.replace(' ', "%20")
     );
     let row = format!("# Comprar pan\n\nEstado: Hecho\nFecha: 1 de diciembre de 2026\n\nNotas de la fila.\n");
-    let csv = "\u{feff}Nombre,Estado,Fecha\nComprar pan,Hecho,\"1 de diciembre de 2026\"\n\"Llamar, a Ana\",Pendiente,\n";
+    let csv = "\u{feff}Nombre,Estado,Fecha\nComprar pan,Hecho,\"1 de diciembre de 2026\"\n\"Llamar, a Ana\",Pendiente,\nBarrer,Pendiente,\n";
     zip_with(
         &inner,
         &[
@@ -330,11 +354,20 @@ fn notion_export_fixture() {
     assert!(home.iter().any(|b| b.0 == "image"), "{home:#?}");
     assert!(home.iter().any(|b| b.1.contains("folio://open/<Tareas>")), "{home:#?}");
     assert!(snap[1].1[0].1.contains("folio://open/<Inicio>"), "{:#?}", snap[1]);
-    let table = &snap[2].1[0];
-    assert_eq!(table.0, "table");
-    let rows = crate::table::parse(&table.1);
-    assert_eq!(rows[2][0], "Llamar, a Ana");
-    assert!(rows[1][0].contains("folio://open/<Comprar pan>"), "{rows:?}");
+    let block = &snap[2].1[0];
+    assert_eq!(block.0, "database");
+    let db = folio_core::database::Database::parse(&block.1).unwrap();
+    let names: Vec<&str> = db.properties.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Nombre", "Estado", "Fecha"]);
+    assert_eq!(db.properties[1].ty, folio_core::database::PropType::Select);
+    assert_eq!(db.properties[2].ty, folio_core::database::PropType::Date);
+    assert_eq!(db.rows.len(), 3);
+    assert_eq!(db.rows[0].values.get(&db.properties[2].id), Some(&json!("2026-12-01")));
+    assert_eq!(db.rows[1].values.get(&db.properties[0].id), Some(&json!("Llamar, a Ana")));
+    // The name of a row with its own page links to it; the others stay plain text.
+    let first = db.rows[0].values.get(&db.properties[0].id).and_then(|v| v.as_str()).unwrap_or("");
+    assert!(first.contains("folio://open/<Comprar pan>"), "{first}");
+    assert_eq!(db.row_title(&db.rows[0]), "Comprar pan");
 }
 
 #[test]
@@ -410,4 +443,63 @@ fn measure_2000_pages() {
     println!("MEASURE export {} pages / {} blocks / {:.1} MB in {te:?}; zip in {tze:?}; import {} pages / {} blocks in {ti:?}", r.pages, r.blocks, r.bytes as f64 / 1e6, ri.pages, ri.blocks);
     assert_eq!(ri.pages, 2000);
     let _ = rz;
+}
+
+#[test]
+fn equations_and_diagrams_in_markdown() {
+    use std::collections::HashMap;
+    let kinds = |md: &str| -> Vec<(String, String)> {
+        let mut r: HashMap<String, String> = HashMap::new();
+        crate::mdin::parse(md, &mut r).blocks.into_iter().map(|b| (b.kind, b.text)).collect()
+    };
+    // Obsidian / Notion / GitHub ways of writing them.
+    let k = kinds("Antes\n\n$$\nE = mc^2\n$$\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n```math\n\\frac{a}{b}\n```\n\nTexto con $x_1$ en línea\n");
+    assert_eq!(k[0], ("paragraph".into(), "Antes".into()));
+    assert_eq!(k[1], ("equation".into(), "E = mc^2".into()));
+    assert_eq!(k[2], ("mermaid".into(), "graph TD\n  A-->B".into()));
+    assert_eq!(k[3], ("equation".into(), "\\frac{a}{b}".into()));
+    assert_eq!(k[4].0, "paragraph");
+    assert!(k[4].1.contains("$x_1$") || k[4].1.contains("$x\\_1$"), "{:?}", k[4]);
+    // A one-line `$$…$$` paragraph is an equation too.
+    assert_eq!(kinds("$$\\sqrt{2}$$")[0], ("equation".into(), "\\sqrt{2}".into()));
+
+    // Export writes `$$` (or ```math when the source has a blank line) and ```mermaid, no markers.
+    let blk = |kind: &str, text: &str| Block { id: String::new(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: serde_json::Map::new() };
+    struct NoLinks;
+    impl crate::mdout::Links for NoLinks {
+        fn page(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn asset(&mut self, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let md = crate::mdout::render(&[blk("equation", "E = mc^2"), blk("equation", "a\n\nb"), blk("mermaid", "pie\n  \"A\" : 1")], &mut NoLinks);
+    assert_eq!(md, "$$\nE = mc^2\n$$\n\n```math\na\n\nb\n```\n\n```mermaid\npie\n  \"A\" : 1\n```\n", "{md}");
+}
+
+#[test]
+fn every_registered_exporter_has_a_writer() {
+    let reg = folio_core::extensions::builtin();
+    let ids: Vec<&str> = reg.exporters().map(|e| e.id.as_str()).collect();
+    for f in [ExportFormat::Markdown, ExportFormat::Html, ExportFormat::Pdf] {
+        assert_eq!(ExportFormat::of_exporter(f.exporter_id()), Some(f));
+        assert!(ids.contains(&f.exporter_id()));
+        // The descriptor's extension is the one written.
+        assert_eq!(format!(".{}", reg.exporter(f.exporter_id()).unwrap().extension), f.ext());
+    }
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ExportFormat::of_exporter("com.ejemplo.github.export"), None);
+}
+
+#[test]
+fn registered_importers_name_what_the_engine_reads() {
+    let reg = folio_core::extensions::builtin();
+    let md = reg.importer(folio_core::extensions::ids::IMPORT_MARKDOWN).unwrap();
+    for name in ["a.md", "a.markdown", "a.txt"] {
+        assert!(md.reads_file(name), "{name}");
+    }
+    assert!(reg.importer(folio_core::extensions::ids::IMPORT_FOLDER).unwrap().folders);
+    assert!(reg.importer(folio_core::extensions::ids::IMPORT_NOTION).unwrap().reads_file("Export.zip"));
+    assert!(reg.importer(folio_core::extensions::ids::IMPORT_BACKUP).unwrap().reads_file(&format!("x.{}", folio_store::backup::BACKUP_EXT)));
 }

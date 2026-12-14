@@ -339,7 +339,7 @@ pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp:
     let r = (|| -> Result<BackupDone> {
         let marker = if sealed { snapshot_sealed(src.db, &snap, cancel)? } else { snapshot_db(src.db, src.dek, &snap)? };
         cancelled(cancel)?;
-        let keys = if encrypted { Some(fs::read(header_path_for(src.db)).context("reading the key header")?) } else { None };
+        let keys = if encrypted { Some(header_for_backup(src.db, src.dek)?) } else { None };
         let blobs = attachment_blobs(src.db);
         let sizes: Vec<u64> = blobs.iter().map(|(_, p)| fs::metadata(p).map(|m| m.len()).unwrap_or(0)).collect();
         let snap_len = fs::metadata(&snap)?.len();
@@ -588,6 +588,21 @@ pub fn restore_backup(path: &Path, dest_db: &Path, progress: Progress, cancel: &
     r.map(|_| m)
 }
 
+/// The key header as it goes into a backup: without its `external` slots (Desbloqueo rápido: a Windows
+/// Hello key, a keychain item), which belong to this computer. A restored or copied notebook asks for the
+/// password. Re-signing the header needs the data key; a sealed backup (notebook locked) keeps the bytes as
+/// they are, and the app ignores those slots anyway because they name the original notebook folder.
+fn header_for_backup(db: &Path, dek: Option<&Dek>) -> Result<Vec<u8>> {
+    let bytes = fs::read(header_path_for(db)).context("reading the key header")?;
+    let Some(dek) = dek else { return Ok(bytes) };
+    let (mut h, raw) = crypto::Header::decode(&bytes).map_err(|e| anyhow::anyhow!("reading the key header: {e}"))?;
+    h.check_dek(dek, &raw).map_err(|e| anyhow::anyhow!("reading the key header: {e}"))?;
+    if !h.remove_kind(crypto::SlotKind::External) {
+        return Ok(bytes);
+    }
+    Ok(h.encode(dek))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,6 +771,26 @@ mod tests {
             assert!(create_backup(&src(&db, None), &out, 2, "abierta", &none, &AtomicBool::new(false)).is_err());
         }
         drop(s);
+    }
+
+    #[test]
+    fn quick_unlock_slots_never_go_into_a_backup() {
+        let d = TempDir::new().unwrap();
+        let (db, dek) = make(d.path(), true);
+        let mut s = open(&db, dek.as_ref());
+        s.add_external_slot("folio-quick/1/app.folio/nb/ref", vec![9u8; 72]).unwrap();
+        drop(s);
+        assert!(Store::slots_of(&db).unwrap().iter().any(|s| s.kind == crypto::SlotKind::External));
+        let out = d.path().join("out");
+        fs::create_dir_all(&out).unwrap();
+        let done = create_backup(&src(&db, dek.as_ref()), &out, 1, "q", &none, &AtomicBool::new(false)).unwrap();
+        let dest = d.path().join("restored").join("nb.db");
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        restore_backup(&done.path, &dest, &none, &AtomicBool::new(false)).unwrap();
+        assert!(!Store::slots_of(&dest).unwrap().iter().any(|s| s.kind == crypto::SlotKind::External));
+        // The restored copy still opens with the password and the original keeps its slot.
+        Store::open_with_password(&dest, opts(), "correct horse battery").unwrap();
+        assert!(Store::slots_of(&db).unwrap().iter().any(|s| s.kind == crypto::SlotKind::External));
     }
 
     #[test]

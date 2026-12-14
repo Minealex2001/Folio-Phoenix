@@ -1,0 +1,21 @@
+[package]
+name = "folio-formula"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+# Equations (LaTeX maths) and Mermaid diagrams turned into SVG and bitmaps, without a web view.
+# No GPUI: the app rasterizes on a background thread, the exporters (HTML, PDF) take the SVG.
+
+[dependencies]
+# RaTeX: KaTeX-compatible maths layout in pure Rust (lexer, parser, layout, SVG with the KaTeX
+# fonts embedded as outlines). MIT. https://github.com/erweixin/RaTeX
+ratex-parser = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-types = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+# Mermaid parser, layout and SVG in pure Rust (23 diagram types). MIT.
+# https://github.com/1jehuang/mermaid-rs-renderer — without its CLI and PNG features.
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+# SVG to pixels: the same resvg 0.49 GPUI already uses. Apache-2.0 OR MIT (tiny-skia: BSD-3-Clause).
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts"] }

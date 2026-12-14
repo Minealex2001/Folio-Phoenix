@@ -50,6 +50,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       shown: ${{ steps.meta.outputs.shown }}
       numeric: ${{ steps.meta.outputs.numeric }}
+      build: ${{ steps.meta.outputs.build }}
       title: ${{ steps.meta.outputs.title }}
       prefix: ${{ steps.meta.outputs.prefix }}
       base: ${{ steps.meta.outputs.base }}
@@ -63,6 +64,11 @@ jobs:
             # The commit's own time (UTC), so every job and every re-run of this commit agree.
             STAMP=$(TZ=UTC git show -s --format=%cd --date=format-local:%Y%m%d%H%M HEAD)
             V="$WS-nightly.$STAMP"
+            # Folio.app's CFBundleVersion (tools/macos/bundle.sh): three integers that grow with every
+            # Nightly, from the same commit time: year.monthday.hourminute (2026.1213.1848), no leading zeros.
+            T=$(TZ=UTC git show -s --format=%cd --date=format-local:'%Y %m%d %H%M' HEAD)
+            set -- $T
+            echo "build=$1.$((10#$2)).$((10#$3))" >> "$GITHUB_OUTPUT"
             echo "version=$V" >> "$GITHUB_OUTPUT"
             echo "shown=$V" >> "$GITHUB_OUTPUT"
             echo "title=Folio Nightly" >> "$GITHUB_OUTPUT"
@@ -70,6 +76,7 @@ jobs:
             echo "base=Folio-Nightly-$V" >> "$GITHUB_OUTPUT"
           else
             # Beta and stable use the workspace version as it is (FOLIO_VERSION stays empty).
+            echo "build=${WS%%[-+]*}" >> "$GITHUB_OUTPUT"
             echo "version=" >> "$GITHUB_OUTPUT"
             echo "shown=$WS" >> "$GITHUB_OUTPUT"
             echo "title=Folio" >> "$GITHUB_OUTPUT"
@@ -295,10 +302,17 @@ jobs:
         run: |
           echo "::notice::No macOS signing secret: Folio.app is signed ad hoc and not notarised (docs/FIRMA.md, docs/INSTALAR_EN_MAC.md)."
           echo "MACOS_SIGN_IDENTITY=" >> "$GITHUB_ENV"
+      # Xcode 26 or later, for the macOS 26+ icon (Assets.car from actool; tools/macos/icons.sh). The newest
+      # non-beta Xcode on the runner: https://github.com/actions/runner-images (macOS images, Xcode).
+      - name: Xcode 26 or later
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
       - name: Folio.app (release, with the meeting worker)
         run: |
           if [ "$FOLIO_CHANNEL" = nightly ]; then export CHANNEL=nightly; fi
-          PROFILE=release WORKER=1 tools/macos/bundle.sh
+          BUILD="${{ needs.meta.outputs.build }}" PROFILE=release WORKER=1 REQUIRE_ICON_CAR=1 tools/macos/bundle.sh
       # notarytool and stapler: https://developer.apple.com/documentation/security/customizing-the-notarization-workflow
       - name: Notarise Folio.app
         if: env.MACOS_SIGN_IDENTITY != '' && env.APPLE_APP_PASSWORD != ''
@@ -338,7 +352,11 @@ jobs:
             [ -f "$f" ] || fail "missing $f"
           done
           [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "${{ needs.meta.outputs.numeric }}" ] || fail "Info.plist has another version"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Contents/Info.plist")" = "${{ needs.meta.outputs.build }}" ] || fail "Info.plist has another build number"
           [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$APP/Contents/Info.plist")" = folio ] || fail "Info.plist names no icon"
+          [ -s "$APP/Contents/Resources/Assets.car" ] || fail "no Assets.car (the macOS 26+ icon)"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconName' "$APP/Contents/Info.plist")" = AppIcon ] || fail "Info.plist names no macOS 26+ icon"
+          swift tools/macos/icon-check.swift "$APP" "$RUNNER_TEMP/icon.png" || fail "macOS does not show Folio's icon for the app in the disk image"
           codesign --verify --strict --verbose=2 "$APP" || fail "the app's signature does not verify"
           "$APP/Contents/MacOS/folio-meeting-worker" --status | tee "$RUNNER_TEMP/status.json"
           grep -q '"gpu_backend":"metal"' "$RUNNER_TEMP/status.json" || fail "the worker was not built with Metal"
@@ -445,6 +463,8 @@ jobs:
           merge-multiple: true
       - name: SHA256SUMS
         run: |
+          # A re-run also downloads the SHA256SUMS of the earlier attempt: it must not be summed.
+          rm -f dist/SHA256SUMS
           [ -n "$(ls -A dist 2>/dev/null)" ] || { echo "::error::no installers were built"; exit 1; }
           cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS && sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v7

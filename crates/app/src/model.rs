@@ -44,7 +44,7 @@ pub enum Kind {
 impl Kind {
     /// Kinds that turn into a text field when clicked.
     pub fn is_editable(&self) -> bool {
-        self.is_text() || matches!(self, Kind::Code { .. })
+        self.is_text() || matches!(self, Kind::Code { .. }) || crate::formula_view::is_source_kind(self)
     }
 
     /// Kinds whose `text` is Markdown-inline and can be edited as text.

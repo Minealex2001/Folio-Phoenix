@@ -94,24 +94,57 @@ impl Store {
 
         // Step 1: rank + filter without building snippets for every match.
         let mut st = self.conn.prepare_cached(
-            "SELECT f.rowid, b.page_id, b.id
+            "SELECT f.rowid, b.page_id, b.id, b.kind
              FROM blocks_fts f
              JOIN blocks b ON b.seq = f.rowid
              JOIN pages p ON p.id = b.page_id
              WHERE blocks_fts MATCH ?1 AND p.trashed_at IS NULL
              ORDER BY f.rank LIMIT ?2",
         )?;
-        let top: Vec<(i64, String, String)> = st
-            .query_map(params![m, (limit - hits.len()) as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        let top: Vec<(i64, String, String, String)> = st
+            .query_map(params![m, (limit - hits.len()) as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<_>>()?;
         // Step 2: snippet for the survivors only.
         let mut sn = self.conn.prepare_cached(
             "SELECT snippet(blocks_fts, 0, char(57344), char(57345), '…', 12) FROM blocks_fts
              WHERE blocks_fts MATCH ?1 AND rowid = ?2",
         )?;
-        for (rowid, page_id, block_id) in top {
+        // Blocks whose text is JSON (canvas, database) answer with their readable text.
+        let terms = crate::readable::terms(query);
+        let mut json = self.conn.prepare_cached("SELECT text FROM blocks WHERE seq = ?1")?;
+        for (rowid, page_id, block_id, kind) in top {
+            if crate::readable::JSON_KINDS.contains(&kind.as_str()) {
+                let text: String = json.query_row([rowid], |r| r.get(0))?;
+                if let Some(t) = crate::readable::readable_text(&kind, &text) {
+                    if let Some(snippet) = crate::readable::snippet(&t, &terms) {
+                        hits.push(SearchHit { page_id, block_id: Some(block_id), snippet });
+                    }
+                    continue;
+                }
+            }
             let snippet: String = sn.query_row(params![m, rowid], |r| r.get(0))?;
             hits.push(SearchHit { page_id, block_id: Some(block_id), snippet });
+        }
+        // Words the index splits wrongly inside JSON (after a line break): look in the text itself.
+        if hits.len() < limit && !terms.is_empty() {
+            let mut st = self.conn.prepare_cached(
+                "SELECT b.page_id, b.id, b.kind, b.text FROM blocks b JOIN pages p ON p.id = b.page_id
+                 WHERE b.kind IN ('canvas', 'database') AND p.trashed_at IS NULL ORDER BY b.seq",
+            )?;
+            let mut q = st.query([])?;
+            while let Some(r) = q.next()? {
+                if hits.len() >= limit {
+                    break;
+                }
+                let block_id: String = r.get(1)?;
+                if hits.iter().any(|h| h.block_id.as_deref() == Some(block_id.as_str())) {
+                    continue;
+                }
+                let (kind, text): (String, String) = (r.get(2)?, r.get(3)?);
+                if let Some(snippet) = crate::readable::readable_text(&kind, &text).and_then(|t| crate::readable::snippet(&t, &terms)) {
+                    hits.push(SearchHit { page_id: r.get(0)?, block_id: Some(block_id), snippet });
+                }
+            }
         }
         Ok(hits)
     }

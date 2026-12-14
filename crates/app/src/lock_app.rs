@@ -47,9 +47,23 @@ pub struct Security {
     onboarding_sub: Option<Subscription>,
     /// «Primera semana» (see `first_week.rs`).
     pub first_week: crate::first_week::FirstWeek,
+    /// Event reminders (see `cal_alarms.rs`).
+    pub alarms: crate::cal_alarms::Alarms,
+    /// Ajustes › Integraciones of the open notebook. Kept while the notebook is open so a deferred
+    /// «Desconectar» or a sync finish with Ajustes closed.
+    pub integ: Option<Entity<crate::integrations_view::IntegrationsView>>,
+    integ_sub: Option<Subscription>,
     vis_registered: bool,
     /// A conversion or a similar long job runs: never lock under it.
     pub busy: bool,
+    /// What the calendar knew when the notebook locked (busy slots and reminder times, no content),
+    /// in memory only. Dropped when the notebook is unlocked or another one opens.
+    pub snapshot: Option<std::sync::Arc<crate::cal_snapshot::BusySnapshot>>,
+    /// The «libre/ocupado» calendar shown over the unlock screen.
+    pub peek: Option<Entity<crate::cal_locked::LockedCalendar>>,
+    peek_sub: Option<Subscription>,
+    /// «Desbloqueo rápido» of the open notebook, as last read (None while reading).
+    pub quick: Option<(String, crate::quick_unlock::QuickState)>,
 }
 
 impl Security {
@@ -67,8 +81,15 @@ impl Security {
             onboarding: None,
             onboarding_sub: None,
             first_week: Default::default(),
+            alarms: Default::default(),
+            integ: None,
+            integ_sub: None,
             vis_registered: false,
             busy: false,
+            snapshot: None,
+            peek: None,
+            peek_sub: None,
+            quick: None,
         }
     }
 
@@ -163,7 +184,40 @@ impl FolioApp {
         }
     }
 
+    /// Forget the locked calendar's snapshot and close its view (the notebook is open again or gone).
+    pub(crate) fn drop_snapshot(&mut self, cx: &mut Context<Self>) {
+        self.close_peek(cx);
+        self.sec.snapshot = None;
+    }
+
+    fn close_peek(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.sec.peek.take() {
+            p.update(cx, |p, cx| p.wipe(cx));
+        }
+        self.sec.peek_sub = None;
+    }
+
+    /// «Ver calendario (solo ocupado)» on the unlock screen.
+    fn open_peek(&mut self, cx: &mut Context<Self>) {
+        let Some(snap) = self.sec.snapshot.clone() else { return };
+        let week_start = self.settings.week_start;
+        let view = cx.new(|cx| crate::cal_locked::LockedCalendar::new(snap, week_start, cx));
+        self.sec.peek_sub = Some(cx.subscribe(&view, |this, _, ev: &crate::cal_locked::LockedCalEvent, cx| match ev {
+            crate::cal_locked::LockedCalEvent::Unlock => {
+                this.close_peek(cx);
+                // «Desbloquear»: the password field takes the keyboard again.
+                if let Some(l) = this.sec.lock.clone() {
+                    l.update(cx, |l, cx| l.refocus(cx));
+                }
+                cx.notify();
+            }
+        }));
+        self.sec.peek = Some(view);
+        cx.notify();
+    }
+
     fn drop_lock_view(&mut self, cx: &mut Context<Self>) {
+        self.close_peek(cx);
         if let Some(l) = self.sec.lock.take() {
             l.update(cx, |l, cx| l.wipe(cx));
         }
@@ -181,7 +235,12 @@ impl FolioApp {
             .filter(|n| n.id != info.id)
             .map(|n| (n.id, n.name))
             .collect();
-        let view = cx.new(|cx| LockView::new(&info, others, cx));
+        let peek = self.sec.snapshot.as_ref().is_some_and(|s| s.notebook_id == info.id);
+        let view = cx.new(|cx| {
+            let mut v = LockView::new(&info, others, cx);
+            v.set_peek(peek);
+            v
+        });
         self.sec.lock_sub = Some(cx.subscribe(&view, |this, _, ev: &LockEvent, cx| match ev {
             LockEvent::Unlocked => this.unlock_finished(cx),
             LockEvent::SwitchNotebook(id) => {
@@ -189,6 +248,7 @@ impl FolioApp {
                 this.switch_notebook(&id, cx);
             }
             LockEvent::NewNotebook => this.show_onboarding(false, cx),
+            LockEvent::PeekCalendar => this.open_peek(cx),
         }));
         self.sec.lock = Some(view);
         self.notebook_name = info.name.clone().into();
@@ -214,6 +274,8 @@ impl FolioApp {
         let Some(db) = self.db.clone() else { return };
         let Some(info) = self.info_for_db(&db) else { return };
         self.sec.saved = Some(SavedSession::of(&self.tabs));
+        // A disconnected account waiting for «Deshacer» is forgotten while the notebook is still open.
+        self.integrations_leave(cx);
         // The key is copied for a backup that is due: it runs after the notebook is closed.
         let leaving = self.backup_target();
         // Pending edits are on disk before the connection closes.
@@ -236,6 +298,15 @@ impl FolioApp {
             p.set_empty("", cx);
         });
         self.rows_changed();
+        // The calendar's busy slots and reminder times, in memory only, while the key is still known.
+        let clock = crate::clock::Clock::now();
+        self.sec.snapshot = match crate::cal_snapshot::BusySnapshot::capture(&db, &info.id, clock.today(), clock.now_ms) {
+            Ok(s) => Some(std::sync::Arc::new(s)),
+            Err(e) => {
+                eprintln!("[folio] calendar snapshot: {e:#}");
+                None
+            }
+        };
         keys::forget(&db);
         self.show_lock(info, cx);
         self.backup_on_leave(leaving, cx);
@@ -287,6 +358,9 @@ impl FolioApp {
     /// Every 120 ms: lock when the idle time ran out.
     pub(crate) fn security_tick(&mut self, cx: &mut Context<Self>) {
         self.first_week_tick(cx);
+        self.alarms_tick(cx);
+        self.cal_meet_tick(cx);
+        self.call_tick(cx);
         // A meeting being recorded or processed is stored in this notebook when it ends: locking under it would lose it.
         if self.current_is_encrypted() && !self.is_locked() && !self.meet.busy() && self.sec.idle.is_due(Instant::now()) {
             lock::trace_lock("idle");
@@ -336,13 +410,91 @@ impl FolioApp {
             name: self.notebook_name.to_string(),
             has_notebook: db.is_some() && !self.in_memory,
             panel_open: self.panel.is_open(),
+            quick: self.sec.quick.clone().filter(|(id, _)| self.notebook_id.as_ref() == Some(id)).map(|(_, q)| q),
         }
+    }
+
+    /// Read «Desbloqueo rápido» for the open notebook again (background: the keyring is over D-Bus), then
+    /// show it in Ajustes.
+    pub(crate) fn refresh_quick(&mut self, cx: &mut Context<Self>) {
+        let (Some(db), Some(id)) = (self.db.clone(), self.notebook_id.clone()) else { return };
+        if !self.current_is_encrypted() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let id2 = id.clone();
+            let st = cx.background_spawn(async move { crate::quick_unlock::state(crate::quick_unlock::system(), &db, &id2) }).await;
+            this.update(cx, |this, cx| {
+                this.sec.quick = Some((id, st));
+                this.refresh_settings_view(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The switch in Ajustes was turned off: remove the slot and the system's entry.
+    fn quick_off(&mut self, cx: &mut Context<Self>) {
+        let (Some(db), Some(id)) = (self.db.clone(), self.notebook_id.clone()) else { return };
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { crate::quick_unlock::disable(crate::quick_unlock::system(), &db, &id) }).await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = res {
+                    this.toast_error(format!("No se pudo desactivar el desbloqueo rápido: {e:#}"), cx);
+                }
+                this.refresh_quick(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn refresh_settings_view(&mut self, cx: &mut Context<Self>) {
         let nb = self.notebook_security();
+        let integ = self.integrations(cx);
         if let Some(v) = self.sec.settings.clone() {
-            v.update(cx, |v, cx| v.set_notebook(nb, cx));
+            v.update(cx, |v, cx| {
+                v.set_notebook(nb, cx);
+                v.set_integrations(integ, cx);
+            });
+        }
+    }
+
+    /// What «Integraciones» needs of the open notebook (`None`: none open, or one only in memory).
+    fn integrations_ctx(&self) -> Option<crate::cal_account_dialog::AccountCtx> {
+        if self.in_memory {
+            return None;
+        }
+        let (db, writer) = (self.db.clone()?, self.writer.clone()?);
+        let encrypted = self.current_is_encrypted();
+        Some(crate::cal_account_dialog::AccountCtx { db, writer, encrypted, registry: std::sync::Arc::new(crate::cal_data::registry()) })
+    }
+
+    /// The «Integraciones» pane for the open notebook, made the first time it is needed.
+    fn integrations(&mut self, cx: &mut Context<Self>) -> Option<Entity<crate::integrations_view::IntegrationsView>> {
+        let ctx = self.integrations_ctx();
+        match self.sec.integ.clone() {
+            Some(i) => i.update(cx, |i, cx| i.set_ctx(ctx, cx)),
+            None => {
+                let ctx = ctx?;
+                let view = cx.new(|cx| crate::integrations_view::IntegrationsView::new(Some(ctx), cx));
+                self.sec.integ_sub = Some(cx.subscribe(&view, |this, _, ev: &crate::integrations_view::IntegrationsEvent, cx| match ev {
+                    crate::integrations_view::IntegrationsEvent::Changed => {
+                        if let Some(c) = this.screens.calendar.clone() {
+                            c.update(cx, |c, cx| c.reload(cx));
+                        }
+                    }
+                }));
+                self.sec.integ = Some(view);
+            }
+        }
+        self.sec.integ.clone().filter(|i| i.read(cx).db().is_some())
+    }
+
+    /// The notebook is closing: finish what «Integraciones» had pending and let it go.
+    pub(crate) fn integrations_leave(&mut self, cx: &mut Context<Self>) {
+        if let Some(i) = self.sec.integ.clone() {
+            i.update(cx, |i, cx| i.set_ctx(None, cx));
         }
     }
 
@@ -353,16 +505,21 @@ impl FolioApp {
         }
         // The registry is the truth for autostart (it may have been changed outside Folio).
         let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
+        let integ = self.integrations(cx);
         if let Some(v) = self.sec.settings.clone() {
             v.update(cx, |v, cx| {
                 v.set_autostart(autostart, cx);
+                v.set_integrations(integ, cx);
                 v.reopen(cx)
             });
             return;
         }
         let (settings, nb) = (self.settings.clone(), self.notebook_security());
         let view = cx.new(|cx| SettingsView::new(settings, nb, cx));
-        view.update(cx, |v, cx| v.set_autostart(autostart, cx));
+        view.update(cx, |v, cx| {
+            v.set_autostart(autostart, cx);
+            v.set_integrations(integ, cx);
+        });
         self.sec.settings_sub = Some(cx.subscribe(&view, |this, view, ev: &SettingsEvent, cx| match ev {
             SettingsEvent::Changed(s, sys) => this.settings_changed(s.clone(), *sys, cx),
             SettingsEvent::Autostart(on) => {
@@ -370,6 +527,7 @@ impl FolioApp {
                 view.update(cx, |v, cx| v.set_autostart(now, cx));
             }
             SettingsEvent::LockNow => this.lock_now(cx),
+            SettingsEvent::QuickOff => this.quick_off(cx),
             SettingsEvent::Dialog(kind) => this.open_dialog(*kind, cx),
             SettingsEvent::PanelOpen(open) => this.set_panel(*open, cx),
             SettingsEvent::Backup(a) => this.backup_action(a.clone(), cx),
@@ -386,6 +544,7 @@ impl FolioApp {
             }
         }));
         self.sec.settings = Some(view);
+        self.refresh_quick(cx);
         self.push_backup_pane(cx);
         self.push_update_pane(cx);
         cx.notify();
@@ -404,6 +563,9 @@ impl FolioApp {
         let name = self.notebook_name.to_string();
         let dir = self.info_for_db(&db).map(|i| i.dir);
         let view = cx.new(|cx| SecDialog::new(kind, db, name, dir, cx));
+        if let Some(q) = self.notebook_security().quick {
+            view.update(cx, |v, _| v.set_quick_method(q.availability.method()));
+        }
         self.sec.dialog_sub = Some(cx.subscribe(&view, |this, dlg, ev: &DialogEvent, cx| match ev {
             DialogEvent::ReleaseConnections => {
                 this.sec.busy = true;
@@ -416,7 +578,10 @@ impl FolioApp {
                 this.sec.busy = false;
                 this.reopen_converted(cx);
             }
-            DialogEvent::Changed => this.refresh_settings_view(cx),
+            DialogEvent::Changed => {
+                this.refresh_settings_view(cx);
+                this.refresh_quick(cx);
+            }
             DialogEvent::OpenDialog(k) => {
                 let k = *k;
                 this.sec.dialog = None;
@@ -549,6 +714,13 @@ impl FolioApp {
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
         if let Some(v) = &self.sec.lock {
+            out.push(v.clone().into_any_element());
+        }
+        if let Some(v) = &self.sec.peek {
+            out.push(v.clone().into_any_element());
+        }
+        // Over everything: it says nothing about the notebook, so it may show over the lock screen.
+        if let Some((v, _)) = &self.crash {
             out.push(v.clone().into_any_element());
         }
         out

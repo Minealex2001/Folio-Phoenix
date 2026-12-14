@@ -1,0 +1,561 @@
+%%% flowchart: básico
+flowchart TD
+    A[Inicio] --> B{¿Funciona?}
+    B -->|Sí| C[Genial]
+    B -->|No| D[Depurar]
+    D --> B
+%%% flowchart: graph LR
+graph LR
+    A --> B --> C
+%%% flowchart: punto y coma
+graph TD; A-->B; A-->C; B-->D; C-->D;
+%%% flowchart: formas
+flowchart LR
+    a[Rectángulo] --> b(Redondeado)
+    b --> c([Estadio])
+    c --> d[[Subrutina]]
+    d --> e[(Base de datos)]
+    e --> f((Círculo))
+    f --> g>Bandera]
+    g --> h{Rombo}
+    h --> i{{Hexágono}}
+    i --> j[/Paralelogramo/]
+    j --> k[\Inverso\]
+    k --> l[/Trapecio\]
+%%% flowchart: tipos de flecha
+flowchart LR
+    A --- B
+    B --> C
+    C -.-> D
+    D ==> E
+    E --o F
+    F --x G
+    G <--> H
+    H -- texto --> I
+    I -. punteada .-> J
+    J == gruesa ==> K
+%%% flowchart: subgrafos
+flowchart TB
+    c1-->a2
+    subgraph uno
+    a1-->a2
+    end
+    subgraph dos
+    b1-->b2
+    end
+    subgraph tres
+    c1-->c2
+    end
+%%% flowchart: dirección en subgrafo
+flowchart LR
+  subgraph TOP
+    direction TB
+    subgraph B1
+        direction RL
+        i1 -->f1
+    end
+    subgraph B2
+        direction BT
+        i2 -->f2
+    end
+  end
+  A --> TOP --> B
+  B1 --> B2
+%%% flowchart: estilos y clases
+flowchart LR
+    id1(Inicio)-->id2(Fin)
+    style id1 fill:#f9f,stroke:#333,stroke-width:4px
+    style id2 fill:#bbf,stroke:#f66,stroke-width:2px,color:#fff,stroke-dasharray: 5 5
+    classDef verde fill:#9f6,stroke:#333;
+    class id1 verde
+%%% flowchart: comentarios
+flowchart TD
+    %% esto es un comentario
+    A --> B
+    %% otro
+    B --> C
+%%% flowchart: texto con comillas y acentos
+flowchart LR
+    A["Texto con (paréntesis) y «comillas»"] --> B["Ñandú añejo"]
+    B --> C["Línea 1<br/>Línea 2"]
+%%% flowchart: cadena
+flowchart LR
+   A -- texto --> B -- más texto --> C
+%%% flowchart: and
+flowchart TD
+   a --> b & c--> d
+%%% flowchart: proceso de pedidos
+flowchart TD
+    Cliente[Cliente hace pedido] --> Stock{¿Hay stock?}
+    Stock -->|Sí| Pago[Cobrar]
+    Stock -->|No| Aviso[Avisar al cliente]
+    Pago --> Envio[Enviar]
+    Envio --> Fin([Fin])
+    Aviso --> Fin
+%%% flowchart: BT
+flowchart BT
+    hoja1 --> raiz
+    hoja2 --> raiz
+    hoja3 --> rama --> raiz
+%%% flowchart: clic e interacción
+flowchart LR
+    A-->B
+    click A "https://example.com" "Abrir"
+%%% flowchart: grande
+flowchart LR
+    n1-->n2-->n3-->n4-->n5-->n6-->n7-->n8-->n9-->n10
+    n1-->n11-->n12-->n13-->n14-->n15
+    n5-->n16-->n17-->n18
+    n9-->n19-->n20
+    n12-->n6
+    n17-->n3
+%%% sequence: básico
+sequenceDiagram
+    Alice->>John: Hola John, ¿qué tal?
+    John-->>Alice: ¡Muy bien!
+    Alice-)John: ¡Hasta luego!
+%%% sequence: participantes y actores
+sequenceDiagram
+    participant A as Alicia
+    actor B as Bob
+    A->>B: Petición
+    B-->>A: Respuesta
+%%% sequence: activaciones
+sequenceDiagram
+    Alice->>+John: Hola
+    John->>+John: Piensa
+    John-->>-John: Ya
+    John-->>-Alice: Hola
+%%% sequence: notas
+sequenceDiagram
+    participant John
+    Note right of John: Texto a la derecha
+    Note over Alice,John: Una nota común
+    Alice->John: Hola
+%%% sequence: bucles y alternativas
+sequenceDiagram
+    Alice->>Bob: Hola Bob
+    loop Cada minuto
+        Bob-->>Alice: Sigo aquí
+    end
+    alt está enfermo
+        Bob->>Alice: No muy bien
+    else está bien
+        Bob->>Alice: Fenomenal
+    end
+    opt Extra
+        Bob->>Alice: Gracias
+    end
+%%% sequence: paralelo y crítico
+sequenceDiagram
+    par Alice a Bob
+        Alice->>Bob: Hola
+    and Alice a John
+        Alice->>John: Hola
+    end
+    critical Conexión
+        Alice-->Bob: Conectar
+    option Fallo
+        Alice-->Bob: Reintentar
+    end
+%%% sequence: numeración
+sequenceDiagram
+    autonumber
+    Alice->>John: Uno
+    John->>Alice: Dos
+    Alice->>John: Tres
+%%% sequence: login
+sequenceDiagram
+    participant U as Usuario
+    participant F as Folio
+    participant S as Servidor
+    U->>F: Abrir libreta
+    F->>S: Comprobar clave
+    S-->>F: Correcta
+    F-->>U: Libreta abierta
+    rect rgb(200, 220, 255)
+    U->>F: Editar
+    end
+%%% class: básico
+classDiagram
+    Animal <|-- Pato
+    Animal <|-- Pez
+    Animal : +int edad
+    Animal : +String genero
+    Animal: +esMamifero()
+    class Pato{
+        +String colorPico
+        +nadar()
+    }
+%%% class: relaciones
+classDiagram
+    classA <|-- classB
+    classC *-- classD
+    classE o-- classF
+    classG <-- classH
+    classI -- classJ
+    classK <.. classL
+    classM <|.. classN
+    classO .. classP
+%%% class: cardinalidad
+classDiagram
+    Cliente "1" --> "*" Pedido
+    Pedido "1" *-- "1..*" Linea : contiene
+%%% class: genéricos y anotaciones
+classDiagram
+    class Cuadrado~Forma~{
+        int id
+        List~int~ posicion
+        setPoints(List~int~ points)
+        getPoints() List~int~
+    }
+    class Forma{
+        <<interface>>
+        dibujar()
+    }
+    Forma <|.. Cuadrado
+%%% class: visibilidad
+classDiagram
+    class Cuenta{
+        -float saldo
+        #String titular
+        +depositar(float cantidad) bool
+        +retirar(float cantidad)$ bool
+        ~auditar()*
+    }
+%%% class: libreta
+classDiagram
+    Libreta "1" o-- "*" Pagina
+    Pagina "1" *-- "*" Bloque
+    Bloque <|-- Ecuacion
+    Bloque <|-- Diagrama
+%%% state: básico
+stateDiagram-v2
+    [*] --> Quieto
+    Quieto --> [*]
+    Quieto --> Moviendose
+    Moviendose --> Quieto
+    Moviendose --> Choque
+    Choque --> [*]
+%%% state: v1
+stateDiagram
+    [*] --> Encendido
+    Encendido --> Apagado
+    Apagado --> [*]
+%%% state: compuesto
+stateDiagram-v2
+    [*] --> Primero
+    state Primero {
+        [*] --> segundo
+        segundo --> [*]
+    }
+%%% state: elección y bifurcación
+stateDiagram-v2
+    state si_no <<choice>>
+    [*] --> EsPositivo
+    EsPositivo --> si_no
+    si_no --> Falso: n < 0
+    si_no --> Verdadero : n >= 0
+    state bifurca <<fork>>
+    [*] --> bifurca
+    bifurca --> A
+    bifurca --> B
+    state une <<join>>
+    A --> une
+    B --> une
+    une --> [*]
+%%% state: notas
+stateDiagram-v2
+    Estado1: Descripción del estado
+    note right of Estado1
+        Nota importante
+    end note
+    Estado1 --> Estado2
+    note left of Estado2 : Otra nota
+%%% state: concurrencia
+stateDiagram-v2
+    [*] --> Activo
+    state Activo {
+        [*] --> NumLockOff
+        NumLockOff --> NumLockOn : Pulsar
+        NumLockOn --> NumLockOff : Pulsar
+        --
+        [*] --> CapsOff
+        CapsOff --> CapsOn : Pulsar
+        CapsOn --> CapsOff : Pulsar
+    }
+%%% er: básico
+erDiagram
+    CLIENTE ||--o{ PEDIDO : hace
+    PEDIDO ||--|{ LINEA : contiene
+    CLIENTE }|..|{ DIRECCION : usa
+%%% er: atributos
+erDiagram
+    COCHE ||--o{ PERSONA : "conducido por"
+    COCHE {
+        string matricula PK
+        string marca
+        string modelo
+    }
+    PERSONA {
+        string dni PK
+        string nombre
+        int edad
+    }
+%%% er: alias
+erDiagram
+    p[Persona] {
+        string nombre
+    }
+    a["Animal de compañía"] {
+        string especie
+    }
+    p ||--o{ a : tiene
+%%% er: libreta
+erDiagram
+    LIBRETA ||--|{ PAGINA : tiene
+    PAGINA ||--o{ BLOQUE : contiene
+    BLOQUE }o--o{ ETIQUETA : lleva
+%%% pie: básico
+pie title Mascotas adoptadas
+    "Perros" : 386
+    "Gatos" : 85
+    "Ratas" : 15
+%%% pie: showData
+pie showData
+    title Uso del tiempo
+    "Trabajo" : 8
+    "Dormir" : 8
+    "Ocio" : 4
+    "Otros" : 4
+%%% pie: sin título
+pie
+    "A" : 1
+    "B" : 2
+%%% pie: decimales
+pie title Presupuesto
+    "Alquiler" : 42.5
+    "Comida" : 22.3
+    "Transporte" : 10.2
+    "Ahorro" : 25
+%%% gantt: básico
+gantt
+    title Un diagrama de Gantt
+    dateFormat YYYY-MM-DD
+    section Sección
+        Tarea A :a1, 2024-01-01, 30d
+        Otra tarea :after a1, 20d
+    section Otra
+        Tarea en sec :2024-01-12, 12d
+        otra tarea :24d
+%%% gantt: hitos y estados
+gantt
+    dateFormat  YYYY-MM-DD
+    title Proyecto
+    section Diseño
+    Hecho             :done,    des1, 2024-01-06,2024-01-08
+    En curso          :active,  des2, 2024-01-09, 3d
+    Futuro            :         des3, after des2, 5d
+    Hito              :milestone, m1, 2024-01-20, 0d
+    section Crítico
+    Tarea crítica     :crit, done, 2024-01-06,24h
+%%% gantt: excluir fines de semana
+gantt
+    dateFormat YYYY-MM-DD
+    excludes weekends
+    section A
+    Tarea : 2024-03-01, 10d
+%%% gantt: formato de eje
+gantt
+    dateFormat YYYY-MM-DD
+    axisFormat %d/%m
+    section Fase
+    Uno : 2024-05-01, 7d
+    Dos : 2024-05-08, 7d
+%%% journey: básico
+journey
+    title Mi día de trabajo
+    section Ir al trabajo
+      Hacer té: 5: Yo
+      Subir escaleras: 3: Yo
+    section Trabajar
+      Programar: 1: Yo, Gato
+%%% journey: compra
+journey
+    title Comprar en línea
+    section Buscar
+      Abrir la web: 4: Cliente
+      Buscar producto: 3: Cliente
+    section Pagar
+      Introducir tarjeta: 2: Cliente
+      Confirmar: 5: Cliente, Banco
+%%% gitGraph: básico
+gitGraph
+    commit
+    commit
+    branch develop
+    checkout develop
+    commit
+    commit
+    checkout main
+    merge develop
+    commit
+%%% gitGraph: etiquetas e ids
+gitGraph
+    commit id: "Alfa"
+    commit id: "Beta" tag: "v1.0"
+    branch fix
+    commit id: "Arreglo" type: HIGHLIGHT
+    checkout main
+    merge fix
+%%% gitGraph: cherry-pick
+gitGraph
+    commit id: "ZERO"
+    branch develop
+    commit id:"A"
+    checkout main
+    commit id:"ONE"
+    checkout develop
+    commit id:"B"
+    checkout main
+    cherry-pick id:"A"
+%%% mindmap: básico
+mindmap
+  root((Folio))
+    Editor
+      Bloques
+      Atajos
+    Reuniones
+      Grabar
+      Transcribir
+    Quill
+%%% mindmap: formas
+mindmap
+    Raíz
+        [Cuadrado]
+        (Redondeado)
+        ((Círculo))
+        )Nube(
+        {{Hexágono}}
+%%% mindmap: profundo
+mindmap
+  root
+    A
+      A1
+        A11
+        A12
+      A2
+    B
+      B1
+%%% timeline: básico
+timeline
+    title Historia de las redes sociales
+    2002 : LinkedIn
+    2004 : Facebook
+         : Google
+    2005 : YouTube
+    2006 : Twitter
+%%% timeline: secciones
+timeline
+    title Folio
+    section 2025
+        Flutter : Primera versión
+    section 2026
+        Rust : Reescritura
+        GPUI : Interfaz nueva
+%%% quadrantChart: básico
+quadrantChart
+    title Alcance y compromiso
+    x-axis Poco alcance --> Mucho alcance
+    y-axis Poco compromiso --> Mucho compromiso
+    quadrant-1 Expandir
+    quadrant-2 Promocionar
+    quadrant-3 Reevaluar
+    quadrant-4 Mejorar
+    Campaña A: [0.3, 0.6]
+    Campaña B: [0.45, 0.23]
+    Campaña C: [0.57, 0.69]
+%%% xychart: básico
+xychart-beta
+    title "Ventas"
+    x-axis [ene, feb, mar, abr, may]
+    y-axis "Ingresos" 4000 --> 11000
+    bar [5000, 6000, 7500, 8200, 9500]
+    line [5000, 6000, 7500, 8200, 9500]
+%%% sankey: básico
+sankey-beta
+Agricultura,Bioenergía,10
+Bioenergía,Electricidad,6
+Bioenergía,Pérdidas,4
+%%% requirement: básico
+requirementDiagram
+    requirement req_prueba {
+    id: 1
+    text: el requisito de prueba.
+    risk: high
+    verifymethod: test
+    }
+    element entidad_prueba {
+    type: simulacion
+    }
+    entidad_prueba - satisfies -> req_prueba
+%%% C4: contexto
+C4Context
+    title Contexto del sistema
+    Person(usuario, "Usuario", "Persona que usa Folio")
+    System(folio, "Folio", "Notas y reuniones")
+    System_Ext(correo, "Correo", "Servidor externo")
+    Rel(usuario, folio, "Usa")
+    Rel(folio, correo, "Envía avisos")
+%%% block: básico
+block-beta
+    columns 3
+    a b c
+    d e f
+%%% packet: básico
+packet-beta
+    0-15: "Puerto origen"
+    16-31: "Puerto destino"
+    32-63: "Número de secuencia"
+%%% architecture: básico
+architecture-beta
+    group api(cloud)[API]
+    service db(database)[Base de datos] in api
+    service server(server)[Servidor] in api
+    db:L -- R:server
+%%% kanban: básico
+kanban
+  Por hacer
+    [Escribir corpus]
+  En curso
+    [Dibujar diagramas]
+  Hecho
+    [Ecuaciones]
+%%% radar: básico
+radar-beta
+  axis A, B, C, D
+  curve c1{1,2,3,4}
+  curve c2{4,3,2,1}
+%%% treemap: básico
+treemap-beta
+"Sección 1"
+    "Hoja 1.1": 12
+    "Hoja 1.2": 8
+"Sección 2"
+    "Hoja 2.1": 5
+%%% zenuml: básico
+zenuml
+    title Pedido
+    Cliente->Tienda.pedir() {
+      Tienda->Almacen.reservar()
+    }
+%%% flowchart: init y frontmatter
+---
+title: Con título
+---
+flowchart LR
+    A --> B
+%%% flowchart: directiva init
+%%{init: {"theme": "forest"}}%%
+graph TD
+    A --> B

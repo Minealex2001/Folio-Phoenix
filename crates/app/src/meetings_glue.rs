@@ -55,6 +55,23 @@ pub struct Sheet {
     pub pages: Option<Vec<PagePick>>,
     /// The highlighted row of the page list (0 is "new page").
     pub page_hi: usize,
+    /// The calendar event the meeting is for (opened from the calendar): the new page gets its note, and
+    /// the meeting keeps the event's id and provider.
+    pub event: Option<crate::cal_meet::EventRef>,
+    /// The prepared note of that event (page, `meeting_note` block): recording goes into its block while
+    /// that page stays chosen.
+    pub block: Option<(String, String)>,
+}
+
+/// Where a recording is stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// A new page in "Reuniones".
+    NewPage,
+    /// A `meeting_note` block added at the end of this page.
+    Append(String),
+    /// This page's existing (prepared, not yet recorded) `meeting_note` block.
+    Existing { page: String, block: String },
 }
 
 /// A page the meeting can be attached to.
@@ -212,12 +229,20 @@ impl Meet {
 
 /// A new page in the "Reuniones" folder (made when missing) with an empty `meeting_note` block and a
 /// paragraph for notes: (page id, block id). Blocking: run it off the UI thread.
-fn make_meeting_page(writer: &crate::writer::WriterHandle, db: &std::path::Path, title: &str, started: i64) -> Result<(String, String), String> {
-    let folder = match open_reader(db).and_then(|s| s.find_root_page_by_title(MEETINGS_FOLDER)).map_err(|e| format!("{e:#}"))? {
-        Some(f) => f,
-        None => writer.create_page(None, MEETINGS_FOLDER).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??.id,
-    };
+/// With an `event`, the page is the event's note (`cal_meet::note_blocks`) and the block keeps the event.
+pub(crate) fn make_meeting_page(
+    writer: &crate::writer::WriterHandle,
+    db: &std::path::Path,
+    title: &str,
+    started: Option<i64>,
+    event: Option<&crate::cal_meet::EventRef>,
+) -> Result<(String, String), String> {
+    let folder = meetings_folder(writer, db)?;
     let meta = writer.create_page(Some(&folder), title).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??;
+    if let Some(ev) = event {
+        return Ok(crate::cal_meet::write_note(writer, &meta.id, title, ev, started));
+    }
+    let started = started.unwrap_or_else(now_ms);
     let b0 = format!("{}_b0", meta.id);
     let mut blk = meeting::new_block(b0.clone(), title, None);
     blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
@@ -233,15 +258,46 @@ fn make_meeting_page(writer: &crate::writer::WriterHandle, db: &std::path::Path,
     Ok((meta.id, b0))
 }
 
+/// The "Reuniones" folder page (made when missing). Blocking.
+fn meetings_folder(writer: &crate::writer::WriterHandle, db: &std::path::Path) -> Result<String, String> {
+    Ok(match open_reader(db).and_then(|s| s.find_root_page_by_title(MEETINGS_FOLDER)).map_err(|e| format!("{e:#}"))? {
+        Some(f) => f,
+        None => writer.create_page(None, MEETINGS_FOLDER).recv_timeout(Duration::from_secs(20)).map_err(|e| e.to_string())??.id,
+    })
+}
+
+/// Start recording into a page's existing `meeting_note` block (a note prepared from the calendar):
+/// its start time is written; everything else stays. Fails when the block is gone or already recorded.
+/// Blocking.
+fn record_into_block(writer: &crate::writer::WriterHandle, db: &std::path::Path, page_id: &str, block_id: &str, started: i64) -> Result<(String, String), String> {
+    let blocks = open_reader(db).and_then(|s| s.load_blocks(page_id)).map_err(|e| format!("{e:#}"))?;
+    let Some(b) = blocks.into_iter().find(|b| b.id == block_id && b.kind == "meeting_note") else { return Err("la nota ya no existe".into()) };
+    if Meeting::from_block(&b).is_some_and(|m| crate::cal_meet::is_recorded(&m)) {
+        return Err("la nota ya tiene una grabación".into());
+    }
+    let mut extra = b.extra.clone();
+    extra.insert("meetingNoteStartedAtMs".into(), started.into());
+    writer.send_ops(page_id, vec![BlockOp::Fields { id: block_id.to_string(), patch: BlockPatch { extra: Some(extra), ..Default::default() } }]);
+    writer.flush(Duration::from_secs(10));
+    Ok((page_id.to_string(), block_id.to_string()))
+}
+
 /// Attach a meeting to an existing page: an empty `meeting_note` block and a paragraph for notes are
 /// added at the end of the page, which keeps everything it had: (page id, block id). Blocking.
-fn append_meeting_to_page(writer: &crate::writer::WriterHandle, db: &std::path::Path, page_id: &str, title: &str, started: i64) -> Result<(String, String), String> {
+fn append_meeting_to_page(
+    writer: &crate::writer::WriterHandle,
+    db: &std::path::Path,
+    page_id: &str,
+    title: &str,
+    started: i64,
+    external: Option<&meeting::External>,
+) -> Result<(String, String), String> {
     let blocks = open_reader(db).and_then(|s| s.load_blocks(page_id)).map_err(|e| format!("{e:#}"))?;
     if blocks.iter().any(|b| b.kind == "meeting_note") {
         return Err("la página ya tiene una reunión".into());
     }
     let b0 = format!("{page_id}_{}", crate::ids::uuid_v4());
-    let mut blk = meeting::new_block(b0.clone(), title, None);
+    let mut blk = meeting::new_block(b0.clone(), title, external);
     blk.extra.insert("meetingNoteStartedAtMs".into(), started.into());
     let notes = Block { id: format!("{page_id}_{}", crate::ids::uuid_v4()), kind: "paragraph".into(), text: String::new(), depth: 0, checked: None, extra: Default::default() };
     writer.send_ops(
@@ -562,11 +618,20 @@ impl FolioApp {
 
     // -- pre-flight sheet ----------------------------------------------------------------------
 
+    /// Whether a recording can start right now without the sheet: the engine is there, its model is on
+    /// disk and there is a microphone and a system output to record (what the sheet starts with).
+    pub(crate) fn meet_ready_now(&mut self, cx: &mut Context<Self>) -> bool {
+        self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
+        let st = self.meet.engine.status();
+        self.meet.status = st.clone();
+        start_enabled(st.installed, st.model.as_ref().is_none_or(|m| m.ready), true, true) && !st.mic_devices.is_empty() && !st.system_devices.is_empty()
+    }
+
     pub(crate) fn meet_open_sheet(&mut self, cx: &mut Context<Self>) {
         self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
         let status = self.meet.engine.status();
         self.meet.status = status.clone();
-        self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None, picker: None, levels: None, leaving: None, pick_epoch: 0, page: None, pages: None, page_hi: 0 });
+        self.meet.sheet = Some(Sheet { mic: true, system: true, live: true, status, error: None, picker: None, levels: None, leaving: None, pick_epoch: 0, page: None, pages: None, page_hi: 0, event: None, block: None });
         self.meet_load_pages(cx);
         self.meet.engine.set_monitor(Some((true, true)));
         self.meet.sheet_title.update(cx, |f, cx| f.set_value("", cx));
@@ -749,37 +814,57 @@ impl FolioApp {
         if self.meet.busy() || !start_enabled(sheet.status.installed, sheet.status.model.as_ref().is_none_or(|m| m.ready), sheet.mic, sheet.system) {
             return;
         }
-        let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
         let title = {
             let t = self.meet.sheet_title.read(cx).value().trim().to_string();
             if t.is_empty() { "Reunión sin título".to_string() } else { t }
         };
         let cfg = StartConfig {
-            title: title.clone(),
+            title,
             language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
             mic: sheet.mic,
             system: sheet.system,
             live_transcript: sheet.live,
         };
-        // the recording takes the devices (if it fails, the sheet's next tick opens the monitor again)
-        self.meet.engine.set_monitor(None);
-        if let Err(e) = self.meet.engine.start(&cfg) {
+        let target = match (&sheet.page, &sheet.block) {
+            // the prepared note of the event, while its page is still the one chosen
+            (Some((page, _)), Some((bp, block))) if page == bp => Target::Existing { page: page.clone(), block: block.clone() },
+            (Some((page, _)), _) => Target::Append(page.clone()),
+            (None, _) => Target::NewPage,
+        };
+        let event = sheet.event.clone();
+        if let Err(e) = self.meet_begin(cfg, target, event, true, cx) {
             if let Some(s) = self.meet.sheet.as_mut() {
                 s.error = Some(e);
             }
             cx.notify();
-            return;
         }
+    }
+
+    /// Start the engine and make (or take) the meeting's page and block. `open`: show the meeting's page
+    /// once it exists (the calendar's buttons keep the calendar on screen).
+    pub(crate) fn meet_begin(&mut self, cfg: StartConfig, target: Target, event: Option<crate::cal_meet::EventRef>, open: bool, cx: &mut Context<Self>) -> Result<(), EngineError> {
+        if self.meet.busy() {
+            return Err(EngineError::Other("Ya hay una grabación en curso.".into()));
+        }
+        let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return Err(EngineError::Other("No hay ninguna libreta abierta.".into())) };
+        // the recording takes the devices (if it fails, the sheet's next tick opens the monitor again)
+        self.meet.engine.set_monitor(None);
+        self.meet.engine.start(&cfg)?;
         let started = now_ms();
-        let existing = sheet.page.clone();
         self.meet.sheet = None;
+        let title = cfg.title.clone();
+        let live_transcript = cfg.live_transcript;
         cx.spawn(async move |this, cx| {
-            let t2 = title.clone();
+            let (t2, ev2) = (title.clone(), event.clone());
             let made: Result<(String, String), String> = cx
                 .background_spawn(async move {
-                    match existing {
-                        Some((page_id, _)) => append_meeting_to_page(&writer, &db, &page_id, &t2, started),
-                        None => make_meeting_page(&writer, &db, &t2, started),
+                    let ext = ev2.as_ref().map(|e| e.external());
+                    match target {
+                        Target::Existing { page, block } => record_into_block(&writer, &db, &page, &block, started)
+                            // the note was deleted (or recorded) meanwhile: a new page, never a lost recording
+                            .or_else(|_| make_meeting_page(&writer, &db, &t2, Some(started), ev2.as_ref())),
+                        Target::Append(page_id) => append_meeting_to_page(&writer, &db, &page_id, &t2, started, ext.as_ref()),
+                        Target::NewPage => make_meeting_page(&writer, &db, &t2, Some(started), ev2.as_ref()),
                     }
                 })
                 .await;
@@ -788,11 +873,18 @@ impl FolioApp {
                     // kept in the recording's journal: a crash is recovered into this page
                     let notebook = this.notebook_id.clone().unwrap_or_default();
                     this.meet.engine.set_meta(serde_json::json!({ "pageId": page_id, "blockId": block_id, "notebook": notebook, "startedMs": started }));
-                    let mut live = Live::new(page_id.clone(), block_id, title, started, cfg.live_transcript);
+                    let mut live = Live::new(page_id.clone(), block_id.clone(), title, started, live_transcript);
                     live.elapsed_ms = 0;
                     this.meet.live = Some(live);
                     this.meet.problems.clear();
-                    this.meet_after_tree_open(page_id, cx);
+                    this.cal_meet_recording(event, &page_id, &block_id, cx);
+                    if open {
+                        this.meet_after_tree_open(page_id, cx);
+                    } else {
+                        let id = page_id.clone();
+                        this.after_tree.push(Box::new(move |this, cx| this.meet_reopen_page(&id, cx)));
+                        this.reload_tree(None, cx);
+                    }
                     this.meet_start_poll(cx);
                     this.meet_sync_views(cx);
                 }
@@ -805,6 +897,7 @@ impl FolioApp {
             .ok();
         })
         .detach();
+        Ok(())
     }
 
     /// The tree has a new page: reload it, then open the meeting.
@@ -991,7 +1084,13 @@ impl FolioApp {
         if live.as_ref().is_none_or(|l| !l.is_active()) && self.meet.popup_auto {
             self.meet_close_popup(cx);
         }
+        self.cal_meet_sync(cx);
         cx.notify();
+    }
+
+    /// The floating window, when it is open (the calendar's end-of-event question is shown in it too).
+    pub(crate) fn meet_popup(&self) -> Option<WindowHandle<PopupView>> {
+        self.meet.popup
     }
 
     // -- floating window -------------------------------------------------------------------------
@@ -1038,7 +1137,7 @@ impl FolioApp {
         let prefs = crate::meeting_prefs::get(cx);
         let weak = cx.entity().downgrade();
         let live = self.meet.live.clone();
-        let task = crate::meeting_popup::open(weak, main, live, prefs.popup_collapsed, prefs.popup_on_top, cx);
+        let task = crate::meeting_popup::open(weak, main, live, prefs.popup_collapsed, prefs.popup_on_top, None, cx);
         self.meet.popup_auto = auto;
         self.meet.popup_opening = true;
         cx.spawn(async move |this, cx| {
@@ -1047,6 +1146,37 @@ impl FolioApp {
                 this.meet.popup_opening = false;
                 match h {
                     Some(h) if this.meet.busy() => {
+                        this.meet.popup = Some(h);
+                        this.meet_sync_views(cx);
+                    }
+                    Some(h) => {
+                        h.update(cx, |_, window, _| window.remove_window()).ok();
+                    }
+                    None => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Open the floating window again at `at` (gpui cannot move a window): the calendar's question made it
+    /// taller than the room under it. It comes back open, showing the question.
+    pub(crate) fn meet_reopen_popup(&mut self, at: gpui::Bounds<gpui::Pixels>, ask: Option<crate::cal_meet::Ask>, cx: &mut Context<Self>) {
+        let (Some(main), Some(old)) = (self.meet.main_window, self.meet.popup.take()) else { return };
+        let fold_after = old.update(cx, |v, _, _| v.fold_after_ask()).unwrap_or(false);
+        old.update(cx, |_, window, _| window.remove_window()).ok();
+        let prefs = crate::meeting_prefs::get(cx);
+        let weak = cx.entity().downgrade();
+        let task = crate::meeting_popup::open(weak, main, self.meet.live.clone(), false, prefs.popup_on_top, Some(at), cx);
+        self.meet.popup_opening = true;
+        cx.spawn(async move |this, cx| {
+            let h = task.await.ok();
+            this.update(cx, |this, cx| {
+                this.meet.popup_opening = false;
+                match h {
+                    Some(h) if this.meet.busy() => {
+                        h.update(cx, |v, _, _| v.take_ask_state(ask, fold_after)).ok();
                         this.meet.popup = Some(h);
                         this.meet_sync_views(cx);
                     }
@@ -1082,6 +1212,8 @@ impl FolioApp {
     pub(crate) fn meet_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let l = self.meet.live.as_ref()?;
         let t = tokens(cx).clone();
+        // the end-of-event question hangs from it (`cal_meet.rs`)
+        let asking = self.cal_meet_asking();
         let shell = div()
             .id("meet-bar")
             .flex()
@@ -1091,8 +1223,8 @@ impl FolioApp {
             .px(t.space_3)
             .rounded(t.radius_full)
             .border_1()
-            .border_color(t.border)
-            .bg(t.surface);
+            .border_color(if asking { t.warning } else { t.border })
+            .bg(if asking { t.warning_soft } else { t.surface });
         match l.phase {
             Phase::Processing => {
                 let pct = (l.processing_fraction() * 100.).round() as i32;
@@ -1648,7 +1780,7 @@ impl FolioApp {
             let t2 = title.clone();
             let ids = match known {
                 Some(k) => Ok(k),
-                None => cx.background_spawn(async move { make_meeting_page(&writer, &db, &t2, started) }).await,
+                None => cx.background_spawn(async move { make_meeting_page(&writer, &db, &t2, Some(started), None) }).await,
             };
             this.update(cx, |this, cx| match ids {
                 Ok((page_id, block_id)) => {

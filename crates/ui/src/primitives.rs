@@ -202,6 +202,7 @@ pub struct Button {
     size: ControlSize,
     icon: Option<IconName>,
     trailing_icon: Option<IconName>,
+    brand: Option<Hsla>,
     disabled: bool,
     tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
@@ -217,6 +218,7 @@ impl Button {
             size: ControlSize::Md,
             icon: None,
             trailing_icon: None,
+            brand: None,
             disabled: false,
             tooltip: None,
             on_click: None,
@@ -262,6 +264,12 @@ impl Button {
         self.trailing_icon = Some(icon);
         self
     }
+    /// Fill with another service's colour (a primary button in, say, Teams purple) with white text.
+    /// Only for actions that open that service, so its colour says where the click goes.
+    pub fn brand(mut self, color: Hsla) -> Self {
+        self.brand = Some(color);
+        self
+    }
     /// Dim the button and ignore input.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -282,7 +290,21 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
-        let look = button_look(t, self.variant);
+        let look = match self.brand {
+            Some(c) => {
+                let white = gpui::white();
+                Look {
+                    bg: c,
+                    fg: white,
+                    border: transparent_black(),
+                    hover_bg: mix(white, c, 0.12),
+                    hover_fg: white,
+                    hover_border: transparent_black(),
+                    active_bg: mix(gpui::black(), c, 0.18),
+                }
+            }
+            None => button_look(t, self.variant),
+        };
         let icon_size = if self.size == ControlSize::Sm { t.icon_sm } else { t.icon_md };
         let feel = Feel {
             hover_bg: Some(look.hover_bg),
@@ -330,6 +352,7 @@ pub struct IconButton {
     filled: bool,
     selected: bool,
     disabled: bool,
+    spin: bool,
     tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
@@ -344,9 +367,15 @@ impl IconButton {
             filled: false,
             selected: false,
             disabled: false,
+            spin: false,
             tooltip: None,
             on_click: None,
         }
+    }
+    /// Spin the icon while something it started is working (still with «Reducir movimiento»).
+    pub fn spin(mut self, spin: bool) -> Self {
+        self.spin = spin;
+        self
     }
     /// Choose the size.
     pub fn size(mut self, size: ControlSize) -> Self {
@@ -404,7 +433,7 @@ impl RenderOnce for IconButton {
             .rounded(t.radius_sm)
             .bg(bg);
         interactive(el, t, self.disabled, self.on_click, Feel::bg(hover_bg, active_bg))
-            .child(Icon::new(self.icon).size(self.size.icon(t)).color(fg))
+            .child(Icon::new(self.icon).size(self.size.icon(t)).color(fg).spin(self.spin))
             .when_some(self.tooltip, |d, text| d.tooltip(Tooltip::text(text)))
     }
 }

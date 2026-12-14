@@ -89,7 +89,18 @@ pub struct Settings {
     pub tray_notice_shown: bool,
     /// First use of this installation (`onboarding` in the file): None until it starts.
     pub first_run: Option<FirstRunMark>,
+    /// Weekday the week starts on in the calendar views: 0 Monday (default), 5 Saturday, 6 Sunday.
+    pub week_start: u32,
+    /// «Informes de fallo»: after a crash, prepare the report and offer it on the next start (default: off;
+    /// reports are written locally either way, and nothing is ever sent by Folio).
+    pub crash_reports: bool,
+    /// Drive block: delete the original files from the disk once they are in the notebook (old app:
+    /// `driveDeleteOriginalsOnUpload`, off by default).
+    pub drive_delete_originals: bool,
 }
+
+/// The week starts the user can pick, as weekday numbers (Monday = 0).
+pub const WEEK_STARTS: [(u32, &str); 3] = [(0, "Lunes"), (5, "Sábado"), (6, "Domingo")];
 
 /// Where the first use of this installation got to (see `first_run.rs`). Never holds a password.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -146,6 +157,9 @@ impl Default for Settings {
             minimize_to_tray: false,
             tray_notice_shown: false,
             first_run: None,
+            week_start: 0,
+            crash_reports: false,
+            drive_delete_originals: false,
         }
     }
 }
@@ -168,7 +182,10 @@ impl Settings {
             "closeToTray": self.close_to_tray,
             "minimizeToTray": self.minimize_to_tray,
             "trayNoticeShown": self.tray_notice_shown,
+            "weekStart": self.week_start,
             "onboarding": self.first_run.as_ref().map(FirstRunMark::to_json),
+            "crashReports": self.crash_reports,
+            "driveDeleteOriginalsOnUpload": self.drive_delete_originals,
         })
     }
 
@@ -194,10 +211,13 @@ impl Settings {
         if let Some(b) = v.get("lockOnMinimize").and_then(Value::as_bool) {
             s.lock_on_minimize = b;
         }
-        for (key, field) in [("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown)] {
+        for (key, field) in [("closeToTray", &mut s.close_to_tray), ("minimizeToTray", &mut s.minimize_to_tray), ("trayNoticeShown", &mut s.tray_notice_shown), ("crashReports", &mut s.crash_reports), ("driveDeleteOriginalsOnUpload", &mut s.drive_delete_originals)] {
             if let Some(b) = v.get(key).and_then(Value::as_bool) {
                 *field = b;
             }
+        }
+        if let Some(n) = v.get("weekStart").and_then(Value::as_u64).map(|n| n as u32).filter(|n| WEEK_STARTS.iter().any(|(w, _)| w == n)) {
+            s.week_start = n;
         }
         s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
         s
@@ -319,6 +339,17 @@ mod tests {
     }
 
     #[test]
+    fn week_start_defaults_to_monday_and_ignores_junk() {
+        assert_eq!(Settings::default().week_start, 0);
+        for w in [0, 5, 6] {
+            let s = Settings { week_start: w, ..Settings::default() };
+            assert_eq!(Settings::from_json(&s.to_json()).week_start, w);
+        }
+        assert_eq!(Settings::from_json(&json!({"weekStart": 3})).week_start, 0);
+        assert_eq!(Settings::from_json(&json!({})).week_start, 0);
+    }
+
+    #[test]
     fn tray_preferences_default_like_the_old_app_and_round_trip() {
         let def = Settings::default();
         assert!(def.close_to_tray && !def.minimize_to_tray && !def.tray_notice_shown);
@@ -338,6 +369,15 @@ mod tests {
         assert!(s.to_json()["onboarding"].get("password").is_none());
         // junk is ignored
         assert_eq!(Settings::from_json(&json!({"onboarding": 3})).first_run, None);
+    }
+
+    #[test]
+    fn crash_reports_are_off_by_default_and_round_trip() {
+        assert!(!Settings::default().crash_reports);
+        assert!(!Settings::from_json(&json!({})).crash_reports, "a file from before the setting keeps it off");
+        let s = Settings { crash_reports: true, ..Settings::default() };
+        assert_eq!(Settings::from_json(&s.to_json()), s);
+        assert_eq!(s.to_json()["crashReports"], true);
     }
 
     #[test]

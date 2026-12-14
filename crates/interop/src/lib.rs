@@ -11,7 +11,11 @@
 //! No GPUI and nothing platform specific: paths through `std::path`, file names safe on Windows,
 //! macOS and Linux. Imported content is untrusted: see `zipx` and `import` for the limits.
 
+pub mod composite;
+pub mod canvas;
 pub mod export;
+mod drive;
+mod formula;
 mod frontmatter;
 mod html;
 pub mod import;
@@ -28,6 +32,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub use export::{ExportFormat, ExportOptions, ExportReport, ExportScope, export};
 pub use import::{ImportOptions, ImportReport, Limits, import};
+/// Folio inline text (the block `text` markup) for formatted runs.
+pub use inline::to_folio as inline_to_folio;
 
 /// Shared between the worker and the UI: how far the job is, and the cancel request.
 #[derive(Default)]

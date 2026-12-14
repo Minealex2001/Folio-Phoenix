@@ -32,6 +32,8 @@ pub struct NotebookSecurity {
     pub name: String,
     pub has_notebook: bool,
     pub panel_open: bool,
+    /// «Desbloqueo rápido» on this computer (None while it is being read).
+    pub quick: Option<crate::quick_unlock::QuickState>,
 }
 
 /// What Ajustes asks of the app.
@@ -40,6 +42,8 @@ pub enum SettingsEvent {
     Changed(Settings, Appearance),
     /// "Bloquear ahora".
     LockNow,
+    /// «Desbloqueo rápido» switched off (turning it on opens `DialogKind::QuickUnlock`).
+    QuickOff,
     /// Open a password dialog.
     Dialog(DialogKind),
     /// The "Panel lateral" switch.
@@ -65,11 +69,12 @@ enum Cat {
     Backups,
     Quill,
     Meetings,
+    Integrations,
     Shortcuts,
     About,
 }
 
-const CATS: [(Cat, IconName, &str, &str); 9] = [
+const CATS: [(Cat, IconName, &str, &str); 10] = [
     (Cat::General, IconName::SlidersHorizontal, "General", crate::wording::general_search_words()),
     (Cat::Appearance, IconName::Sun, "Apariencia", "tema oscuro claro acento fuente animaciones movimiento"),
     (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
@@ -77,6 +82,7 @@ const CATS: [(Cat, IconName, &str, &str); 9] = [
     (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
     (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
     (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
+    (Cat::Integrations, IconName::Link, "Integraciones", "cuentas calendario icloud caldav microsoft outlook google conectar sistema mac evolution"),
     (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
     (Cat::About, IconName::Info, "Acerca de", "versión licencia licencias terceros código abierto avisos actualizaciones actualizar canal nightly beta estable novedades"),
 ];
@@ -97,7 +103,7 @@ fn fold(s: &str) -> String {
 
 /// The overlay.
 pub struct SettingsView {
-    settings: Settings,
+    pub(crate) settings: Settings,
     nb: NotebookSecurity,
     /// What the registry says about «Abrir Folio al iniciar Windows».
     autostart: bool,
@@ -119,6 +125,11 @@ pub struct SettingsView {
     pub(crate) about: crate::about_view::AboutState,
     /// «Actualizaciones»: what the app says (see `update_ui.rs`).
     pub(crate) upd: Option<crate::updates::UpdatePane>,
+    /// «Registro e informes de fallo»: the line after an action (see `crash_ui.rs`).
+    pub(crate) crash_note: crate::crash_ui::CrashPaneNote,
+    /// «Integraciones» of the open notebook (the app owns it; see `integrations_view.rs`).
+    pub(crate) integ: Option<Entity<crate::integrations_view::IntegrationsView>>,
+    integ_sub: Option<Subscription>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -166,6 +177,9 @@ impl SettingsView {
             bk_shown_every: 0,
             about: crate::about_view::AboutState::new(cx),
             upd: None,
+            crash_note: Default::default(),
+            integ: None,
+            integ_sub: None,
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -189,6 +203,14 @@ impl SettingsView {
     /// The autostart entry as the registry has it now.
     pub fn set_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
         self.autostart = on;
+        cx.notify();
+    }
+
+    /// The «Integraciones» pane of the open notebook (`None`: no notebook).
+    pub fn set_integrations(&mut self, integ: Option<Entity<crate::integrations_view::IntegrationsView>>, cx: &mut Context<Self>) {
+        // Its dialogs draw over this view: repaint when it changes.
+        self.integ_sub = integ.as_ref().map(|i| cx.observe(i, |_, _, cx| cx.notify()));
+        self.integ = integ;
         cx.notify();
     }
 
@@ -224,7 +246,7 @@ impl SettingsView {
         }));
     }
 
-    fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+    pub(crate) fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         f(&mut self.settings);
         cx.emit(SettingsEvent::Changed(self.settings.clone(), self.system));
         cx.notify();
@@ -335,21 +357,62 @@ impl SettingsView {
                 .description("Repasa el aspecto, las copias, el segundo plano y los extras, como el primer día.")
                 .control(Button::new("set-replay", "Ver").outline().sm().on_click(move |_, w, cx| replay((), w, cx))),
         ));
-        div().flex().flex_col().gap(t.space_6).child(bg).child(welcome).into_any_element()
+        let week = Segmented::new(
+            "set-week-start",
+            crate::prefs::WEEK_STARTS.iter().map(|(_, label)| ((*label).into(), None)).collect(),
+            crate::prefs::WEEK_STARTS.iter().position(|(w, _)| *w == s.week_start).unwrap_or(0),
+        )
+        .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
+            this.change(|s| s.week_start = crate::prefs::WEEK_STARTS[i.min(2)].0, cx)
+        }));
+        let calendar = SettingsSection::new("Calendario").child(SettingsGroup::new().row(
+            SettingsRow::new("La semana empieza en").description("Vale para el mes, la semana y los minicalendarios.").control(week),
+        ));
+        div().flex().flex_col().gap(t.space_6).child(bg).child(calendar).child(self.crash_section(t, cx)).child(welcome).into_any_element()
     }
 
-    fn editor_pane(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn editor_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let on = self.nb.panel_open;
         let sw = Switch::new("set-panel", on).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
             this.nb.panel_open = v;
             cx.emit(SettingsEvent::PanelOpen(v));
             cx.notify();
         }));
-        SettingsSection::new("Editor")
-            .child(SettingsGroup::new().row(
+        let drive = crate::drive_dialogs::delete_originals_section(self.settings.drive_delete_originals, Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.drive_delete_originals = v, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space_6)
+            .child(SettingsSection::new("Editor").child(SettingsGroup::new().row(
                 SettingsRow::new("Panel lateral").description("Enlaces, esquema e historial de la página, a la derecha del texto.").control(sw),
-            ))
+            )))
+            .child(drive)
             .into_any_element()
+    }
+
+    /// «Desbloqueo rápido»: the switch, with what protects the key here, or why it cannot be offered.
+    fn quick_row(nb: &NotebookSecurity, cx: &mut Context<Self>) -> SettingsRow {
+        use crate::quick_unlock::Availability;
+        let Some(q) = nb.quick.clone() else {
+            return SettingsRow::new("Desbloqueo rápido")
+                .description("Comprobando qué ofrece este equipo…")
+                .control(Switch::new("set-quick", false).disabled(true));
+        };
+        let m = q.availability.method();
+        let title = format!("Desbloqueo rápido · {}", crate::wording::quick_title(m));
+        let (desc, usable): (String, bool) = match &q.availability {
+            Availability::Ready(_) => (crate::wording::quick_detail(m).to_string(), true),
+            // When it is on but the system cannot answer now, it can still be switched off.
+            Availability::Unavailable(_, why) => (why.clone(), q.on),
+        };
+        let sw = Switch::new("set-quick", q.on).disabled(!usable).on_change(Self::bind(cx, |_: &mut Self, v: bool, cx| {
+            if v {
+                cx.emit(SettingsEvent::Dialog(DialogKind::QuickUnlock));
+            } else {
+                cx.emit(SettingsEvent::QuickOff);
+            }
+        }));
+        SettingsRow::new(title).description(desc).control(sw)
     }
 
     fn security_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -360,6 +423,7 @@ impl SettingsView {
                 .description("Abre una libreta para ver su protección.")
                 .into_any_element();
         }
+        let quick = Self::quick_row(&nb, cx);
         let dialog = |kind: DialogKind| {
             Self::bind(cx, move |_: &mut Self, _: (), cx| cx.emit(SettingsEvent::Dialog(kind)))
         };
@@ -414,7 +478,8 @@ impl SettingsView {
             col = col.child(
                 SettingsSection::new("Contraseña y bloqueo").child(
                     SettingsGroup::new()
-                        .row(SettingsRow::new("Cambiar contraseña").description("Es inmediato; no se vuelve a cifrar nada.").control(open(DialogKind::ChangePassword, "set-change", "Cambiar…", false)))
+                        .row(SettingsRow::new("Cambiar contraseña").description("Es inmediato; no se vuelve a cifrar nada. Apaga el desbloqueo rápido: vuelve a activarlo después si quieres.").control(open(DialogKind::ChangePassword, "set-change", "Cambiar…", false)))
+                        .row(quick)
                         .row(
                             SettingsRow::new("Bloquear tras inactividad")
                                 .description(match minutes {
@@ -468,11 +533,17 @@ impl SettingsView {
         match self.cat {
             Cat::General => self.general_pane(t, cx),
             Cat::Appearance => self.appearance_pane(t, cx),
-            Cat::Editor => self.editor_pane(cx),
+            Cat::Editor => self.editor_pane(t, cx),
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
             Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
+            Cat::Integrations => match &self.integ {
+                Some(i) => i.clone().into_any_element(),
+                None => EmptyState::new(IconName::Link, "No hay una libreta abierta")
+                    .description("Las cuentas son de cada libreta: abre una para conectar las suyas.")
+                    .into_any_element(),
+            },
             other => {
                 let (_, icon, label, _) = CATS.iter().find(|c| c.0 == other).copied().unwrap();
                 EmptyState::new(icon, label).description("Próximamente. Todavía no hay nada que ajustar aquí.").into_any_element()
@@ -608,6 +679,11 @@ impl Render for SettingsView {
                 }
             }))
             .child(card);
+        // The dialogs of «Integraciones» cover the whole window, over Ajustes.
+        let root = match self.integ.as_ref().filter(|_| self.presence.is_open()) {
+            Some(i) => root.children(i.update(cx, |i, cx| i.overlays(cx))),
+            None => root,
+        };
         if self.presence.is_open() {
             fade_in(root, replay_id("set-root-in", self.presence.epoch()), &t).into_any_element()
         } else {
@@ -628,6 +704,8 @@ mod tests {
         let hits = filter_categories("MOVIMIENTO");
         assert_eq!(CATS[hits[0]].0, Cat::Appearance);
         assert!(filter_categories("zzz").is_empty());
+        let hits = filter_categories("icloud");
+        assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::Integrations]);
         let hits = filter_categories("nightly");
         assert_eq!(hits.iter().map(|&i| CATS[i].0).collect::<Vec<_>>(), [Cat::About]);
     }
