@@ -2,9 +2,10 @@
 //! level meters, minute links, highlighted snippets and the cards of the states frame.
 //! Colours and sizes come from the design tokens only.
 
-use folio_ui::primitives::{Button, Tone};
+use folio_ui::primitives::{Button, Tone, Tooltip};
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::prelude::*;
+use gpui::AnimationExt as _;
 use gpui::{AnyElement, ClickEvent, ElementId, Hsla, SharedString, Window, div, px};
 
 use crate::engine::EngineError;
@@ -92,6 +93,163 @@ pub fn level_bars(t: &Tokens, level: f32, n: usize, tone: Tone, height: gpui::Pi
             div().w(px(2.5)).h(h).rounded(px(1.)).bg(c)
         }))
         .into_any_element()
+}
+
+/// Icon and tooltip of a track's mute toggle: `mic` = the microphone, else the system output.
+pub fn mute_icon(mic: bool, muted: bool) -> IconName {
+    match (mic, muted) {
+        (true, false) => IconName::Mic,
+        (true, true) => IconName::MicOff,
+        (false, false) => IconName::Volume2,
+        (false, true) => IconName::VolumeX,
+    }
+}
+
+pub fn mute_tooltip(mic: bool, muted: bool) -> &'static str {
+    match (mic, muted) {
+        (true, false) => "Silenciar el micrófono",
+        (true, true) => "Activar el micrófono",
+        (false, false) => "Silenciar el audio del sistema",
+        (false, true) => "Activar el audio del sistema",
+    }
+}
+
+/// A recorded track while recording: its mute toggle with its own meter. Muted, the icon is crossed out,
+/// the pill turns warning-coloured and says «Silenciado» instead of moving bars. `compact` drops the
+/// word (tight places: the floating window). The caller adds the click and the tooltip.
+pub fn track_toggle(t: &Tokens, id: impl Into<ElementId>, mic: bool, level: f32, muted: bool, disabled: bool, compact: bool) -> gpui::Stateful<gpui::Div> {
+    let id: ElementId = id.into();
+    let still = t.reduce_motion;
+    let icon_color = if muted { t.warning } else { t.text_secondary };
+    // the icon pops when the state changes (the id carries the state, so the animation runs again)
+    let icon = div().flex_none().child(Icon::new(mute_icon(mic, muted)).size(t.icon_sm).color(icon_color)).with_animation(
+        SharedString::from(format!("mute-icon-{id}-{muted}")),
+        gpui::Animation::new(t.motion_fast).with_easing(gpui::ease_out_quint()),
+        move |d, v| if still { d } else { d.opacity(0.4 + 0.6 * v) },
+    );
+    let meter: AnyElement = if muted {
+        if compact {
+            div().into_any_element()
+        } else {
+            div().flex_none().text_size(t.text_xs).text_color(t.warning).child("Silenciado").into_any_element()
+        }
+    } else {
+        level_bars(t, level, if compact { 6 } else { 10 }, Tone::Danger, px(14.))
+    };
+    let (bg, border) = if muted { (t.warning_soft, t.warning_border) } else { (gpui::transparent_black(), t.border) };
+    let hover = if muted { t.warning_soft } else { t.surface_hover };
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.space_1_5)
+        .h(t.control_sm)
+        .px(t.space_2)
+        .rounded(t.radius_full)
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .when(disabled, |d| d.opacity(0.5))
+        .when(!disabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+        .tooltip(Tooltip::text(mute_tooltip(mic, muted)))
+        .child(icon)
+        .child(meter)
+}
+
+/// «En pausa»: the recording is paused (nothing is being recorded). Fades in.
+pub fn paused_badge(t: &Tokens) -> AnyElement {
+    let still = t.reduce_motion;
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(t.space_1_5)
+        .px(t.space_2)
+        .py(px(1.))
+        .rounded(t.radius_full)
+        .bg(t.warning_soft)
+        .text_size(t.text_xs)
+        .text_color(t.warning)
+        .child(Icon::new(IconName::Pause).size(t.icon_xs).color(t.warning))
+        .child("En pausa")
+        .with_animation("paused-badge", gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()), move |d, v| if still { d } else { d.opacity(v) })
+        .into_any_element()
+}
+
+/// A click handler for the shared pieces below.
+pub type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>;
+
+/// Words of a warning about the recording: its text and the label of its action, if it has one.
+pub fn alert_words(a: crate::meeting_live::Alert) -> (IconName, &'static str, Option<&'static str>) {
+    use crate::meeting_live::Alert;
+    match a {
+        Alert::TalkingMuted => (IconName::MicOff, "Estás hablando con el micrófono silenciado: no se graba.", Some("Activar micrófono")),
+        Alert::NoSystemAudio => (IconName::VolumeX, "No llega sonido del equipo desde hace 30 s. ¿La llamada suena por otro dispositivo?", None),
+        Alert::DiskLow => (IconName::TriangleAlert, "El disco está casi lleno. Libera espacio o detén la grabación; lo grabado está a salvo.", None),
+        Alert::Long => (IconName::Clock, "Llevas más de 2 horas grabando. Si la reunión ya terminó, pulsa Detener.", None),
+    }
+}
+
+/// A warning about the recording (talking muted, no system audio): text, its action and a close button.
+/// `compact` stacks the buttons under the text (the floating window).
+pub fn live_alert(t: &Tokens, prefix: &str, a: crate::meeting_live::Alert, compact: bool, on_action: Option<Click>, on_dismiss: Click) -> AnyElement {
+    let (icon, text, action) = alert_words(a);
+    let still = t.reduce_motion;
+    let action = action.zip(on_action).map(|(label, f)| {
+        folio_ui::primitives::Button::new(SharedString::from(format!("{prefix}-act")), label).sm().icon(IconName::Mic).on_click(f)
+    });
+    let close = folio_ui::primitives::IconButton::new(SharedString::from(format!("{prefix}-close")), IconName::X).sm().tooltip("Cerrar").on_click(on_dismiss);
+    let body = div().flex_1().min_w_0().text_size(t.text_sm).text_color(t.text).child(text);
+    let row = div()
+        .id(SharedString::from(format!("{prefix}-{a:?}")))
+        .w_full()
+        .flex()
+        .gap(t.space_2)
+        .px(t.space_3)
+        .py(t.space_2)
+        .rounded(t.radius_md)
+        .border_1()
+        .border_color(t.warning_border)
+        .bg(t.warning_soft)
+        .child(div().flex_none().pt(px(2.)).child(Icon::new(icon).size(t.icon_sm).color(t.warning)));
+    let row = if compact {
+        row.items_start().child(div().flex_1().min_w_0().flex().flex_col().gap(t.space_1_5).child(body).children(action.map(|b| div().child(b)))).child(close)
+    } else {
+        row.items_center().child(body).children(action).child(close)
+    };
+    row.with_animation(SharedString::from(format!("{prefix}-in-{a:?}")), gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()), move |d, v| if still { d } else { d.opacity(v).mt(px(-6. * (1. - v))) })
+        .into_any_element()
+}
+
+/// The types of a bookmark as small chips, `current` lit. `on_pick` makes each chip's click.
+pub fn bookmark_kind_chips(
+    t: &Tokens,
+    prefix: &str,
+    current: crate::meeting::BookmarkType,
+    on_pick: impl Fn(crate::meeting::BookmarkType) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>,
+) -> gpui::Div {
+    div().flex().flex_wrap().items_center().gap(t.space_1).children(crate::meeting::BookmarkType::ALL.into_iter().map(|k| {
+        let on = k == current;
+        let hover = if on { t.accent_soft } else { t.surface_hover };
+        div()
+            .id(SharedString::from(format!("{prefix}-{}", k.stored())))
+            .flex_none()
+            .h(px(22.))
+            .px(t.space_2)
+            .flex()
+            .items_center()
+            .rounded(t.radius_full)
+            .border_1()
+            .border_color(if on { t.accent_border } else { t.border })
+            .bg(if on { t.accent_soft } else { gpui::transparent_black() })
+            .text_size(t.text_xs)
+            .text_color(if on { t.accent_text } else { t.text_secondary })
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(on_pick(k))
+            .child(k.label())
+    }))
 }
 
 /// `mm:ss` in the mono font: a clickable minute link when `on_click` is given.

@@ -60,6 +60,58 @@ pub struct TextField {
     scroll_x: Pixels,
     /// The last painted line and its bounds (mouse hit-testing, IME placement).
     layout: Option<(ShapedLine, Bounds<Pixels>)>,
+    /// Long text continues on new lines (the field grows) instead of scrolling sideways.
+    wrap: bool,
+    /// Enter starts a new line (Ctrl/Cmd+Enter submits). Implies `wrap`.
+    newlines: bool,
+    /// When wrapping: the rows of the last painted line (display offsets) and their height.
+    rows: Vec<Range<usize>>,
+    row_h: Pixels,
+}
+
+/// Where a shaped line breaks to fit `width`: after spaces, greedily; a word longer than a row stays
+/// whole (and is cut at the edge). Never empty.
+fn wrap_rows(line: &ShapedLine, text: &str, width: Pixels) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let mut at = 0;
+    for para in text.split('\n') {
+        for r in wrap_para(line, para, at, width) {
+            rows.push(r);
+        }
+        at += para.len() + 1;
+    }
+    rows
+}
+
+/// [`wrap_rows`] for one paragraph starting at `base` in the shaped line.
+fn wrap_para(line: &ShapedLine, text: &str, base: usize, width: Pixels) -> Vec<Range<usize>> {
+    let x = |i: usize| line.x_for_index(base + i);
+    let mut rows = Vec::new();
+    let (mut start, mut fit) = (0, None::<usize>);
+    let breaks = text.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| i + 1).chain(std::iter::once(text.len()));
+    for p in breaks {
+        let end = if p < text.len() || text.ends_with(' ') { p.saturating_sub(1).max(start) } else { p };
+        if x(end) - x(start) > width
+            && let Some(f) = fit.filter(|f| *f > start)
+        {
+            rows.push(base + start..base + f);
+            start = f;
+        }
+        fit = Some(p);
+    }
+    rows.push(base + start..base + text.len());
+    rows
+}
+
+/// The row of `rows` that shows offset `i` (the end of a row belongs to the next one, but the end of
+/// the text to the last).
+fn row_of(rows: &[Range<usize>], i: usize) -> usize {
+    // a row ending in a line break owns its end; a row broken at a space gives it to the next
+    let n = rows.len();
+    rows.iter()
+        .enumerate()
+        .position(|(k, r)| i >= r.start && (i < r.end || (i == r.end && (k + 1 == n || rows[k + 1].start > r.end))))
+        .unwrap_or(n.saturating_sub(1))
 }
 
 /// Caret and selection over a text: `anchor` stays where the selection started, `head` moves.
@@ -137,7 +189,24 @@ impl TextField {
             selecting: false,
             scroll_x: px(0.),
             layout: None,
+            wrap: false,
+            newlines: false,
+            rows: Vec::new(),
+            row_h: px(0.),
         }
+    }
+
+    /// Long text wraps onto more lines and the field grows, for sentences rather than names.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
+
+    /// Several paragraphs (notes): wraps, Enter starts a new line and Ctrl/Cmd+Enter submits.
+    pub fn multiline(mut self) -> Self {
+        self.wrap = true;
+        self.newlines = true;
+        self
     }
 
     /// A leading icon inside the frame.
@@ -234,6 +303,46 @@ impl TextField {
 
     /// Replace the selection by `text` (filtered, upper-cased for keys, cut to `max_chars`). The new
     /// text is built in a fresh zeroizing buffer, so no stale copy of a secret is left behind.
+    /// Where ↑ / ↓ / Inicio / Fin take the caret in a wrapped field: the same place on the row above or
+    /// below (the start or end of the text past the first or last row), or the row's ends.
+    fn row_move(&self, key: &str) -> usize {
+        let len = self.value.len();
+        let Some((line, _)) = &self.layout else { return if matches!(key, "up" | "home") { 0 } else { len } };
+        let rows = &self.rows;
+        let head = self.caret.head.min(len);
+        let k = row_of(rows, head);
+        match key {
+            "home" => rows[k].start,
+            "end" => rows[k].end.min(len),
+            _ => {
+                let up = key == "up";
+                if (up && k == 0) || (!up && k + 1 >= rows.len()) {
+                    return if up { 0 } else { len };
+                }
+                let r = &rows[if up { k - 1 } else { k + 1 }];
+                let x = line.x_for_index(head) - line.x_for_index(rows[k].start);
+                line.closest_index_for_x(x + line.x_for_index(r.start)).clamp(r.start, r.end).min(len)
+            }
+        }
+    }
+
+    fn insert_newline(&mut self, cx: &mut Context<Self>) {
+        let r = self.caret.range();
+        let kept = self.value[..r.start].chars().count() + self.value[r.end..].chars().count();
+        if kept >= self.max_chars {
+            return;
+        }
+        let mut next = Zeroizing::new(String::with_capacity(self.value.len() + 1));
+        next.push_str(&self.value[..r.start]);
+        next.push('\n');
+        next.push_str(&self.value[r.end..]);
+        self.value = next;
+        self.caret = Caret::at(r.start + 1);
+        self.invalid = false;
+        cx.emit(FieldEvent::Changed);
+        cx.notify();
+    }
+
     fn replace_selection(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.disabled {
             return;
@@ -241,9 +350,11 @@ impl TextField {
         let r = self.caret.range();
         let kept = self.value[..r.start].chars().count() + self.value[r.end..].chars().count();
         let room = self.max_chars.saturating_sub(kept);
+        let newlines = self.newlines;
         let clean: String = text
+            .replace("\r\n", "\n")
             .chars()
-            .filter(|c| !c.is_control())
+            .filter(|c| !c.is_control() || (newlines && *c == '\n'))
             .map(|c| if self.uppercase { c.to_ascii_uppercase() } else { c })
             .take(room)
             .collect();
@@ -286,6 +397,9 @@ impl TextField {
         let word = if mac { m.alt } else { m.control };
         let len = self.value.len();
         match ev.keystroke.key.as_str() {
+            "enter" if self.newlines && !cmd && !self.disabled => {
+                self.insert_newline(cx);
+            }
             "enter" => cx.emit(FieldEvent::Submit),
             "escape" => cx.emit(FieldEvent::Escape),
             _ if self.disabled => return,
@@ -324,6 +438,12 @@ impl TextField {
             "delete" => {
                 let to = text::next_grapheme(&self.value, self.caret.head);
                 self.delete_to(to, cx);
+            }
+            "up" | "down" | "home" | "end" if self.wrap && self.rows.len() > 1 && self.marked.is_empty() => {
+                let key = ev.keystroke.key.as_str();
+                let to = self.row_move(key);
+                self.caret.go(to, m.shift);
+                self.moved(cx);
             }
             "home" | "up" => {
                 self.caret.go(0, m.shift);
@@ -382,6 +502,12 @@ impl TextField {
     /// The offset under a window position, from the last painted line.
     fn offset_at(&self, p: Point<Pixels>) -> usize {
         match &self.layout {
+            Some((line, b)) if self.wrap && !self.rows.is_empty() && self.row_h > px(0.) => {
+                let k = (((p.y - b.top()) / self.row_h).floor().max(0.) as usize).min(self.rows.len() - 1);
+                let r = self.rows[k].clone();
+                let i = line.closest_index_for_x(p.x - b.left() + line.x_for_index(r.start)).clamp(r.start, r.end);
+                self.value_offset(i)
+            }
             Some((line, b)) => self.value_offset(line.closest_index_for_x(p.x - b.left() + self.scroll_x)),
             None => self.value.len(),
         }
@@ -508,6 +634,11 @@ impl EntityInputHandler for TextField {
     fn bounds_for_range(&mut self, r: Range<usize>, bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
         let Some((line, b)) = &self.layout else { return Some(bounds) };
         let start = self.display_offset(self.utf16_to_offset(r.start));
+        if self.wrap && !self.rows.is_empty() {
+            let k = row_of(&self.rows, start);
+            let x = b.left() + line.x_for_index(start) - line.x_for_index(self.rows[k].start);
+            return Some(Bounds::new(point(x, b.top() + self.row_h * k as f32), size(px(1.), self.row_h)));
+        }
         let x = b.left() + line.x_for_index(start) - self.scroll_x;
         Some(Bounds::new(point(x, b.top()), size(px(1.), b.size.height)))
     }
@@ -539,6 +670,7 @@ impl Render for TextField {
         });
         let (accent, selection_bg, scroll_x, selecting) = (t.accent, t.accent.opacity(0.3), self.scroll_x, self.selecting);
         let (text_color, caret_h) = (t.text, t.text_md * 1.15);
+        let (wrap, n_rows) = (self.wrap, self.rows.len().max(1));
         // The line, the selection and the caret, painted from one shaped line so a click or a drag
         // maps back to the same characters.
         let line = canvas(
@@ -559,7 +691,56 @@ impl Render for TextField {
                     .collect(),
                     None => vec![run],
                 };
-                let line = window.text_system().shape_line(shown.clone(), font_size, &runs, None);
+                // A line break is shaped as a space (same length, so offsets agree) and breaks the row.
+                let raw = shown.clone();
+                let shaped: SharedString = if raw.contains('\n') { raw.replace('\n', " ").into() } else { raw.clone() };
+                let line = window.text_system().shape_line(shaped, font_size, &runs, None);
+                if wrap {
+                    let lh = window.line_height();
+                    let rows = wrap_rows(&line, &raw, bounds.size.width - px(2.));
+                    let (left, top) = (bounds.left(), bounds.top());
+                    for (k, r) in rows.iter().enumerate() {
+                        // up to the last letter: the next row's first glyph must not peek in
+                        let vis_end = r.start + raw[r.start..r.end].trim_end().len();
+                        let (x0, x1) = (line.x_for_index(r.start), line.x_for_index(vis_end));
+                        let y = top + lh * k as f32;
+                        let (a, b) = (sel_start.clamp(r.start, r.end), sel_end.clamp(r.start, r.end));
+                        if a < b {
+                            window.paint_quad(fill(Bounds::from_corners(point(left + line.x_for_index(a) - x0, y), point(left + line.x_for_index(b) - x0, y + lh)), selection_bg));
+                        }
+                        let mask = gpui::ContentMask { bounds: Bounds::new(point(left, y), size(x1 - x0, lh)) };
+                        window.with_content_mask(Some(mask), |window| {
+                            line.paint(point(left - x0, y), lh, gpui::TextAlign::Left, None, window, cx).ok();
+                        });
+                    }
+                    if focused && sel_start == sel_end {
+                        let k = row_of(&rows, head);
+                        let x = line.x_for_index(head) - line.x_for_index(rows[k].start);
+                        let ch = caret_h.min(lh);
+                        window.paint_quad(fill(Bounds::new(point(left + x, top + lh * k as f32 + (lh - ch) / 2.), size(px(1.), ch)), accent));
+                    }
+                    if selecting {
+                        let m = me.clone();
+                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                            if phase == gpui::DispatchPhase::Bubble {
+                                m.update(cx, |f, cx| f.on_mouse_move(ev, window, cx));
+                            }
+                        });
+                        let m = me.clone();
+                        window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| m.update(cx, |f, _| f.selecting = false));
+                    }
+                    me.update(cx, |f, cx| {
+                        // A new number of rows changes the field's height: lay it out again.
+                        if f.rows.len() != rows.len() || f.row_h != lh {
+                            cx.notify();
+                        }
+                        f.scroll_x = px(0.);
+                        f.rows = rows;
+                        f.row_h = lh;
+                        f.layout = Some((line, bounds));
+                    });
+                    return;
+                }
                 // Keep the caret in view: scroll as little as needed, never past the end.
                 let width = bounds.size.width - px(2.);
                 let caret_x = line.x_for_index(head);
@@ -604,10 +785,12 @@ impl Render for TextField {
         )
         .size_full();
         // Its own height: InputShell's slot is not a flex container, so `h_full` would be 0 here.
+        let rows_h = if self.row_h > px(0.) { self.row_h * n_rows as f32 } else { t.text_md * 1.6 };
         let content = div()
             .relative()
             .w_full()
-            .h(t.text_md * 1.6)
+            .h(if wrap { rows_h.max(t.text_md * 1.6) } else { t.text_md * 1.6 })
+            .when(wrap, |d| d.my(t.space_1))
             .overflow_hidden()
             .whitespace_nowrap()
             .when(self.mono, |d| d.font_family(t.mono.clone()))
@@ -618,6 +801,7 @@ impl Render for TextField {
             .focused(focused)
             .invalid(self.invalid)
             .disabled(self.disabled)
+            .grow(self.wrap)
             .content(content);
         if let Some(icon) = self.icon {
             shell = shell.icon(icon);
@@ -655,6 +839,19 @@ impl Render for TextField {
 #[cfg(test)]
 mod tests {
     use super::Caret;
+
+    #[test]
+    fn a_row_broken_at_a_space_gives_its_end_to_the_next_row_but_a_line_break_keeps_it() {
+        use super::row_of;
+        // "hola mundo" broken after the space; then "a\nb"
+        let rows = vec![0..5, 5..10];
+        assert_eq!(row_of(&rows, 4), 0);
+        assert_eq!(row_of(&rows, 5), 1, "the start of the next row");
+        assert_eq!(row_of(&rows, 10), 1, "the end of the text is on the last row");
+        let rows = vec![0..1, 2..3];
+        assert_eq!(row_of(&rows, 1), 0, "before the line break");
+        assert_eq!(row_of(&rows, 2), 1);
+    }
 
     #[test]
     fn the_caret_moves_selects_and_collapses_like_a_text_field() {

@@ -584,3 +584,26 @@ fn real_kdf_parameters_take_a_sensible_time() {
     println!("unlock with {k:?}: {ms} ms");
     assert!(ms > 20 && ms < 5_000, "{ms}");
 }
+
+/// An encrypted recording is read from the middle without decrypting what comes before it (the audio
+/// player of a meeting), and gives the same bytes as a plain notebook.
+#[test]
+fn encrypted_attachments_are_read_at_any_position() {
+    use std::io::{Seek, SeekFrom};
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 253) as u8).collect();
+    for encrypted in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db_path(&dir);
+        let mut s = if encrypted { Store::create_encrypted_with(&db, StoreOptions::default(), PW, fast()).unwrap() } else { Store::create(&db, StoreOptions::default()).unwrap() };
+        let a = s.add_attachment_bytes(&data, Some("audio.wav"), None).unwrap();
+        let mut r = s.open_attachment_seekable(&a.hash).unwrap();
+        assert_eq!(r.seek(SeekFrom::End(0)).unwrap(), data.len() as u64);
+        r.seek(SeekFrom::Start(200_001)).unwrap();
+        let mut got = vec![0u8; 5_000];
+        r.read_exact(&mut got).unwrap();
+        assert_eq!(got, data[200_001..205_001], "encrypted: {encrypted}");
+        r.seek(SeekFrom::Start(10)).unwrap();
+        r.read_exact(&mut got[..10]).unwrap();
+        assert_eq!(&got[..10], &data[10..20]);
+    }
+}

@@ -10,6 +10,7 @@ use folio_store::BlockPatch;
 use folio_ui::motion::{Edge, fade_in, leave, replay_id, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::tokens;
+use gpui::AnimationExt as _;
 use gpui::{
     AnyElement, AnyWindowHandle, Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle, SharedString, Styled, Subscription, Task,
     WindowHandle, deferred, div, prelude::*, px,
@@ -129,6 +130,17 @@ pub enum Pick {
 
 const SHEET_LANGS: [(&str, &str); 3] = [("auto", "Automático"), ("es", "Español"), ("en", "English")];
 
+/// A delete waiting for its confirmation: the meeting's audio only, or the whole meeting (the page to the
+/// trash when it holds nothing else, else the block, with a version kept in the page's history first).
+#[derive(Clone, Debug)]
+pub struct MeetDelete {
+    page_id: String,
+    block: Block,
+    title: String,
+    audio_only: bool,
+    whole_page: bool,
+}
+
 pub struct Meet {
     pub hub: Entity<MeetingsHub>,
     pub page: Entity<MeetingPage>,
@@ -148,6 +160,14 @@ pub struct Meet {
     audio_load: Option<Task<()>>,
     popup: Option<WindowHandle<PopupView>>,
     popup_auto: bool,
+    /// The toast confirming the last bookmark (dismissed when another one is made).
+    mark_toast: Option<u64>,
+    /// The delete being confirmed, and its dialog.
+    del: Option<MeetDelete>,
+    del_presence: folio_ui::motion::Presence,
+    /// Pages being renamed in the editor whose meeting follows: the title before the burst, and the burst.
+    retitle: std::collections::HashMap<String, (String, u64)>,
+    retitle_epoch: u64,
     popup_opening: bool,
     main_window: Option<AnyWindowHandle>,
     hooked: bool,
@@ -163,7 +183,7 @@ impl Meet {
         let hub = cx.new(MeetingsHub::new);
         let page = cx.new(MeetingPage::new);
         page.update(cx, |p, _| p.set_editor(editor));
-        let sheet_title = cx.new(|cx| TextField::plain("sheet-title", "Título de la reunión", cx).max_chars(120));
+        let sheet_title = cx.new(|cx| TextField::plain("sheet-title", "Título de la reunión", cx).max_chars(120).wrap());
         let sheet_search = cx.new(|cx| TextField::plain("sheet-page-search", "Buscar página…", cx).max_chars(120));
         let subs = vec![
             cx.subscribe(&hub, |this, _, ev: &HubEvent, cx| this.meet_hub_event(ev, cx)),
@@ -208,6 +228,11 @@ impl Meet {
             audio_load: None,
             popup: None,
             popup_auto: false,
+            mark_toast: None,
+            del: None,
+            del_presence: folio_ui::motion::Presence::new(false),
+            retitle: std::collections::HashMap::new(),
+            retitle_epoch: 0,
             popup_opening: false,
             main_window: None,
             hooked: false,
@@ -436,8 +461,13 @@ impl FolioApp {
                 cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(10)).ok() }).await;
             }
             let id2 = id.clone();
-            let block = cx
-                .background_spawn(async move { open_reader(&db).and_then(|s| s.load_blocks(&id2)).ok().and_then(|bs| bs.into_iter().find(|b| b.kind == "meeting_note")) })
+            let (block, people) = cx
+                .background_spawn(async move {
+                    let Ok(s) = open_reader(&db) else { return (None, Vec::new()) };
+                    let block = s.load_blocks(&id2).ok().and_then(|bs| bs.into_iter().find(|b| b.kind == "meeting_note"));
+                    let people = block.as_ref().and_then(Meeting::from_block).and_then(|m| m.external).map(|e| crate::cal_meet::attendees(&s, &e)).unwrap_or_default();
+                    (block, people)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 let live = this.meet.live.clone().filter(|l| l.page_id == id);
@@ -447,6 +477,7 @@ impl FolioApp {
                         let reload = page.read(cx).page_id() != id || !page.read(cx).has_audio();
                         page.update(cx, |p, cx| {
                             p.set_meeting(&id, &title, b, Clock::now(), cx);
+                            p.set_attendees(people, cx);
                             p.set_live(live, cx);
                             if let Some(q) = &query {
                                 p.set_query(q, cx);
@@ -470,11 +501,11 @@ impl FolioApp {
     }
 
     /// Open a meeting's audio for the page's player. A plain notebook streams the attachment file itself.
-    /// An encrypted one is decrypted into memory (never to disk) and played from there.
+    /// An encrypted one is decrypted a piece at a time as it plays (never to disk).
     fn meet_load_audio(&mut self, page_id: String, url: String, cx: &mut Context<Self>) {
         enum Audio {
             File(std::path::PathBuf),
-            Bytes(Vec<u8>),
+            Stream(Box<dyn folio_store::ReadSeek>),
         }
         let Some(writer) = self.writer.clone() else { return };
         self.meet.page.update(cx, |p, cx| p.set_audio_loading(&page_id, cx));
@@ -488,16 +519,13 @@ impl FolioApp {
                         if let Ok(Some(p)) = s.attachment_path(&h) {
                             return Ok(Audio::File(p));
                         }
-                        // ponytail: the whole decrypted WAV in memory (~115 MB per hour); a seekable
-                        // decrypting reader in folio-store (the format is 64 KiB chunks) would stream it.
-                        let mut v = Vec::new();
-                        std::io::Read::read_to_end(&mut s.open_attachment_reader(&h)?, &mut v)?;
-                        Ok(Audio::Bytes(v))
+                        // Encrypted: decrypted a 64 KiB chunk at a time as it plays or seeks.
+                        Ok(Audio::Stream(s.open_attachment_seekable(&h)?))
                     })
                     .map_err(|e| format!("{e:#}"))?;
                     match audio {
                         Audio::File(p) => folio_meeting::player::open_file(&p, false),
-                        Audio::Bytes(v) => folio_meeting::player::Player::open(std::io::Cursor::new(v), None),
+                        Audio::Stream(r) => folio_meeting::player::Player::open(r, None),
                     }
                     .map_err(|e| format!("el audio no es un WAV legible ({e})"))
                 })
@@ -513,6 +541,15 @@ impl FolioApp {
             }
             HubEvent::New => self.meet_open_sheet(cx),
             HubEvent::OpenLive => self.meet_open_live(cx),
+            HubEvent::Rename { page_id } => {
+                let id = page_id.clone();
+                self.meet_open(&id, None, None, cx);
+                self.meet.page.update(cx, |p, cx| p.edit_title_when_loaded(cx));
+            }
+            HubEvent::Delete { page_id, audio_only } => {
+                let id = page_id.clone();
+                self.meet_ask_delete(&id, *audio_only, cx);
+            }
         }
     }
 
@@ -540,9 +577,126 @@ impl FolioApp {
             MeetingEvent::CreateAllTasks => self.meet_create_tasks(None, cx),
             MeetingEvent::Export { name, markdown } => self.meet_export(name.clone(), markdown.clone(), cx),
             MeetingEvent::CopyText(t) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(t.clone())),
-            MeetingEvent::Live(c) => self.meet_live_cmd(*c, cx),
+            MeetingEvent::Live(c) => self.meet_live_cmd(c.clone(), cx),
             MeetingEvent::OpenNotes => self.show_main(MainView::Page, cx),
+            MeetingEvent::Rename(new) => self.meet_rename(new, cx),
+            MeetingEvent::Delete { audio_only } => {
+                let id = self.meet.page.read(cx).page_id().to_string();
+                self.meet_ask_delete(&id, *audio_only, cx);
+            }
+            MeetingEvent::TrimAudio { from_ms, to_ms } => self.meet_trim_audio(*from_ms, *to_ms, cx),
+            MeetingEvent::ExportAudio { name } => self.meet_export_audio(name.clone(), cx),
         }
+    }
+
+    /// Keep only `from_ms..to_ms` of the shown meeting's recording: the cut is a new attachment, the
+    /// block follows it (turns, bookmarks, length) and the old recording is let go.
+    fn meet_trim_audio(&mut self, from_ms: i64, to_ms: i64, cx: &mut Context<Self>) {
+        let page_id = self.meet.page.read(cx).page_id().to_string();
+        let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
+        let title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let p2 = page_id.clone();
+            let r = cx
+                .background_spawn(async move {
+                    let mut b = open_reader(&db)?.load_blocks(&p2)?.into_iter().find(|b| b.kind == "meeting_note").ok_or_else(|| anyhow::anyhow!("la reunión ya no está"))?;
+                    let url = Meeting::from_block(&b).and_then(|m| m.audio).ok_or_else(|| anyhow::anyhow!("la reunión no tiene audio"))?;
+                    let src = crate::image::classify(&url);
+                    let src2 = src.clone();
+                    let (old, reader) = crate::attach::on_writer(&writer, move |s| {
+                        let h = crate::attach::resolve_hash(s, &src2)?;
+                        let r = s.open_attachment_seekable(&h)?;
+                        Ok((h, r))
+                    })?;
+                    let tmp = std::env::temp_dir().join(format!("folio-cut-{}-{}.wav", std::process::id(), crate::ids::uuid_v4()));
+                    let cut = crate::meeting_audio::cut_wav(reader, from_ms, to_ms, &tmp);
+                    let len = match cut {
+                        Ok(n) => n,
+                        Err(e) => {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(e.into());
+                        }
+                    };
+                    let (bid, pid) = (b.id.clone(), p2.clone());
+                    let tmp2 = tmp.clone();
+                    let stored = crate::attach::on_writer(&writer, move |s| {
+                        let (st, _) = crate::attach::add_any_file(s, &tmp2)?;
+                        s.add_attachment_ref(&st.hash, &pid, &bid)?;
+                        if st.hash != old {
+                            s.remove_attachment_ref(&old, &pid, &bid)?;
+                        }
+                        Ok(st.path)
+                    });
+                    let _ = std::fs::remove_file(&tmp);
+                    let url = stored?;
+                    meeting::trim_recording(&mut b, from_ms, from_ms + len);
+                    b.extra.insert("url".into(), url.clone().into());
+                    anyhow::Ok((b, url, len))
+                })
+                .await;
+            this.update(cx, |this, cx| match r {
+                Ok((b, url, len)) => {
+                    this.meet_write_block(&page_id, b.clone(), cx);
+                    if this.meet.page.read(cx).page_id() == page_id {
+                        this.meet.page.update(cx, |p, cx| p.set_meeting(&page_id, &title, b, Clock::now(), cx));
+                        this.meet_load_audio(page_id.clone(), url, cx);
+                    }
+                    this.toast(format!("Audio recortado: se queda {}.", meeting::clock(len)), folio_ui::overlays::ToastTone::Success, None, cx);
+                }
+                Err(e) => {
+                    crate::diag::warn("meeting_audio_trim_failed", &[]);
+                    this.toast(format!("No se pudo recortar el audio: {e:#}"), folio_ui::overlays::ToastTone::Danger, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Save a copy of the shown meeting's recording where the user picks (a plain WAV, also from an
+    /// encrypted notebook: the user asked for the file).
+    fn meet_export_audio(&mut self, name: String, cx: &mut Context<Self>) {
+        let page_id = self.meet.page.read(cx).page_id().to_string();
+        let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
+        let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(std::path::PathBuf::from);
+        let ask = forced.is_none().then(|| {
+            let dir = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
+            cx.prompt_for_new_path(&dir, Some(&name))
+        });
+        cx.spawn(async move |this, cx| {
+            let dest = match (forced, ask) {
+                (Some(dir), _) => Some(dir.join(&name)),
+                (None, Some(rx)) => rx.await.ok().and_then(|r| r.ok()).flatten(),
+                _ => None,
+            };
+            let Some(dest) = dest else { return };
+            let d2 = dest.clone();
+            let r = cx
+                .background_spawn(async move {
+                    let b = open_reader(&db)?.load_blocks(&page_id)?.into_iter().find(|b| b.kind == "meeting_note").ok_or_else(|| anyhow::anyhow!("la reunión ya no está"))?;
+                    let url = Meeting::from_block(&b).and_then(|m| m.audio).ok_or_else(|| anyhow::anyhow!("la reunión no tiene audio"))?;
+                    let src = crate::image::classify(&url);
+                    let reader = crate::attach::on_writer(&writer, move |s| {
+                        let h = crate::attach::resolve_hash(s, &src)?;
+                        s.open_attachment_seekable(&h)
+                    })?;
+                    crate::meeting_audio::export(reader, &d2)?;
+                    anyhow::Ok(())
+                })
+                .await;
+            this.update(cx, |this, cx| match r {
+                Ok(()) => {
+                    let file = dest.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    this.toast(format!("Audio guardado como «{file}»."), folio_ui::overlays::ToastTone::Success, None, cx);
+                }
+                Err(e) => {
+                    crate::diag::warn("meeting_audio_export_failed", &[]);
+                    this.toast(format!("No se pudo guardar el audio: {e:#}"), folio_ui::overlays::ToastTone::Danger, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     // -- writing -------------------------------------------------------------------------------
@@ -552,6 +706,7 @@ impl FolioApp {
         let Some(writer) = self.writer.clone() else { return };
         let patch = BlockPatch { text: Some(b.text.clone()), extra: Some(b.extra.clone()), ..Default::default() };
         writer.send_ops(page_id, vec![BlockOp::Fields { id: b.id.clone(), patch }]);
+        self.page.update(cx, |p, cx| p.refresh_block(page_id, &b, cx));
         self.screens_dirty(cx);
         // Refresh the hub's entry without waiting for a reload.
         if let Some(m) = Meeting::from_block(&b) {
@@ -854,6 +1009,7 @@ impl FolioApp {
         self.meet.sheet = None;
         let title = cfg.title.clone();
         let live_transcript = cfg.live_transcript;
+        let (mic_on, system_on) = (cfg.mic, cfg.system);
         cx.spawn(async move |this, cx| {
             let (t2, ev2) = (title.clone(), event.clone());
             let made: Result<(String, String), String> = cx
@@ -875,6 +1031,8 @@ impl FolioApp {
                     this.meet.engine.set_meta(serde_json::json!({ "pageId": page_id, "blockId": block_id, "notebook": notebook, "startedMs": started }));
                     let mut live = Live::new(page_id.clone(), block_id.clone(), title, started, live_transcript);
                     live.elapsed_ms = 0;
+                    live.mic_on = mic_on;
+                    live.system_on = system_on;
                     this.meet.live = Some(live);
                     this.meet.problems.clear();
                     this.cal_meet_recording(event, &page_id, &block_id, cx);
@@ -921,6 +1079,258 @@ impl FolioApp {
         }
     }
 
+    // -- rename and delete -------------------------------------------------------------------------
+
+    /// The meeting shown was renamed (its header). Its page follows when both had the same name (a page
+    /// made for the meeting); a meeting inside a page of its own keeps the page's name.
+    pub(crate) fn meet_rename(&mut self, new: &str, cx: &mut Context<Self>) {
+        let (page_id, Some(mut b)) = ({ let p = self.meet.page.read(cx); (p.page_id().to_string(), p.block().cloned()) }) else { return };
+        let old = Meeting::from_block(&b).and_then(|m| m.title).unwrap_or_default();
+        let page_title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
+        if !meeting::set_title(&mut b, new) {
+            return;
+        }
+        let title = Meeting::from_block(&b).and_then(|m| m.title).unwrap_or_default();
+        self.meet_write_block(&page_id, b.clone(), cx);
+        let follows = page_title.trim().is_empty() || page_title.trim() == old.trim();
+        if follows {
+            self.meet_rename_page(&page_id, &title, cx);
+        }
+        let pt = if follows { title.clone() } else { page_title };
+        self.meet.page.update(cx, |p, cx| p.replace_block(b, &pt, cx));
+        if let Some(l) = self.meet.live.as_mut().filter(|l| l.page_id == page_id) {
+            l.title = title;
+        }
+        self.meet_sync_views(cx);
+    }
+
+    /// Rename page `page_id` as the editor would (sidebar, tabs, the open editor).
+    fn meet_rename_page(&mut self, page_id: &str, title: &str, cx: &mut Context<Self>) {
+        let Some(w) = self.writer.clone() else { return };
+        w.rename(page_id, title);
+        if let Some(row) = self.rows.iter_mut().find(|r| r.id == page_id) {
+            row.title = title.to_string().into();
+        }
+        self.push_directory(cx);
+        self.tabs.rename(page_id, title);
+        self.page.update(cx, |p, cx| p.retitle(page_id, title, cx));
+        cx.notify();
+    }
+
+    /// Page `page_id` was renamed in the editor from `old` to `new` (every keystroke): its meeting, when
+    /// it had the page's name, follows once the typing stops.
+    pub(crate) fn meet_page_retitled(&mut self, page_id: &str, old: &str, new: &str, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        self.meet.retitle_epoch += 1;
+        let epoch = self.meet.retitle_epoch;
+        let first = self.meet.retitle.get(page_id).map(|(o, _)| o.clone()).unwrap_or_else(|| old.to_string());
+        self.meet.retitle.insert(page_id.to_string(), (first, epoch));
+        let (id, new) = (page_id.to_string(), new.to_string());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(700)).await;
+            let Ok(Some(old)) = this.update(cx, |this, _| match this.meet.retitle.get(&id) {
+                Some((o, e)) if *e == epoch => {
+                    let o = o.clone();
+                    this.meet.retitle.remove(&id);
+                    Some(o)
+                }
+                _ => None,
+            }) else { return };
+            if new.trim().is_empty() {
+                return;
+            }
+            let id2 = id.clone();
+            let block = cx
+                .background_spawn(async move { open_reader(&db).and_then(|s| s.load_blocks(&id2)).ok().and_then(|bs| bs.into_iter().find(|b| b.kind == "meeting_note")) })
+                .await;
+            let Some(mut b) = block else { return };
+            let was = Meeting::from_block(&b).and_then(|m| m.title).unwrap_or_default();
+            if was.trim() != old.trim() || !meeting::set_title(&mut b, &new) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.meet_write_block(&id, b.clone(), cx);
+                let shown = this.meet.page.read(cx).page_id() == id;
+                if shown {
+                    this.meet.page.update(cx, |p, cx| p.replace_block(b, &new, cx));
+                }
+                if let Some(l) = this.meet.live.as_mut().filter(|l| l.page_id == id) {
+                    l.title = new.trim().to_string();
+                }
+                this.meet_sync_views(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Ask before deleting the audio (`audio_only`) or the whole meeting of page `page_id`.
+    pub(crate) fn meet_ask_delete(&mut self, page_id: &str, audio_only: bool, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        if self.meet.live.as_ref().is_some_and(|l| l.page_id == page_id && (l.is_active() || l.phase == Phase::Processing)) {
+            self.toast_info("No se puede borrar una reunión mientras se graba o se procesa.", cx);
+            return;
+        }
+        let id = page_id.to_string();
+        let page_title = self.rows.iter().find(|r| r.id == id).map(|r| r.title.to_string()).unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let id2 = id.clone();
+            let blocks = cx.background_spawn(async move { open_reader(&db).and_then(|s| s.load_blocks(&id2)).ok() }).await;
+            let Some(blocks) = blocks else { return };
+            let Some(block) = blocks.iter().find(|b| b.kind == "meeting_note").cloned() else { return };
+            // the page holds nothing but the meeting (and empty lines): the page goes, to the trash
+            let whole_page = blocks.iter().all(|b| b.id == block.id || (b.text.trim().is_empty() && matches!(b.kind.as_str(), "paragraph" | "text" | "")));
+            let title = Meeting::from_block(&block).and_then(|m| m.title).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| if page_title.trim().is_empty() { "Reunión sin título".into() } else { page_title.clone() });
+            this.update(cx, |this, cx| {
+                this.meet.del = Some(MeetDelete { page_id: id, block, title, audio_only, whole_page });
+                let hold = tokens(cx).motion_base;
+                this.meet.del_presence.set(true, hold, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn meet_cancel_delete(&mut self, cx: &mut Context<Self>) {
+        if self.meet.del_presence.is_open() {
+            let hold = tokens(cx).motion_base;
+            self.meet.del_presence.set(false, hold, cx);
+            cx.notify();
+        }
+    }
+
+    fn meet_do_delete(&mut self, cx: &mut Context<Self>) {
+        if !self.meet.del_presence.is_open() {
+            return;
+        }
+        let hold = tokens(cx).motion_base;
+        self.meet.del_presence.set(false, hold, cx);
+        let (Some(d), Some(writer)) = (self.meet.del.clone(), self.writer.clone()) else { return };
+        if d.audio_only {
+            let mut b = d.block.clone();
+            let Some(url) = meeting::remove_audio(&mut b, now_ms()) else { return };
+            self.meet_write_block(&d.page_id, b.clone(), cx);
+            if self.meet.page.read(cx).page_id() == d.page_id {
+                let pt = self.rows.iter().find(|r| r.id == d.page_id).map(|r| r.title.to_string()).unwrap_or_default();
+                let b2 = b.clone();
+                self.meet.page.update(cx, |p, cx| p.drop_audio(b2, &pt, cx));
+            }
+            let (page_id, block_id) = (d.page_id.clone(), b.id.clone());
+            cx.background_spawn(async move {
+                let src = crate::image::classify(&url);
+                // the file itself goes with the notebook's attachment cleanup once nothing refers to it
+                let r = crate::attach::on_writer(&writer, move |s| {
+                    let h = crate::attach::resolve_hash(s, &src)?;
+                    s.remove_attachment_ref(&h, &page_id, &block_id)
+                });
+                if r.is_err() {
+                    crate::diag::warn("meeting_audio_release_failed", &[]);
+                }
+            })
+            .detach();
+            self.toast(format!("Audio de «{}» borrado. La transcripción se conserva.", d.title), folio_ui::overlays::ToastTone::Success, None, cx);
+            cx.notify();
+            return;
+        }
+        let shown = self.screens.main == MainView::Meeting && self.meet.page.read(cx).page_id() == d.page_id;
+        if d.whole_page {
+            let rx = writer.trash_page(&d.page_id);
+            let title = d.title.clone();
+            cx.spawn(async move |this, cx| {
+                let reply = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
+                this.update(cx, |this, cx| match reply {
+                    Ok(Ok(ids)) => {
+                        this.after_trash(ids.clone(), title.clone().into(), cx);
+                        match this.tabs.remove_pages(&ids) {
+                            crate::tabs::Closed::Same => {}
+                            crate::tabs::Closed::Switch(_) => this.show_active_tab(cx),
+                            crate::tabs::Closed::Empty => this.show_no_page(cx),
+                        }
+                        this.reload_tree(None, cx);
+                        this.meet.hub.update(cx, |h, cx| h.remove_page(&ids, cx));
+                        if shown {
+                            this.meet.page.update(cx, |p, cx| p.clear(cx));
+                            this.show_meetings(cx);
+                        }
+                    }
+                    Ok(Err(e)) => this.toast(format!("No se pudo borrar la reunión: {e}"), folio_ui::overlays::ToastTone::Danger, None, cx),
+                    Err(_) => this.toast("No se pudo borrar la reunión: tiempo agotado", folio_ui::overlays::ToastTone::Danger, None, cx),
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
+        // a meeting inside a page with more: a version of the page is kept in its history, then the block goes
+        let (page, block_id, title) = (d.page_id.clone(), d.block.id.clone(), d.title.clone());
+        let label = format!("Antes de borrar la reunión «{}»", d.title);
+        let rx = writer.run_job("snapshot", move |s| s.create_snapshot(&page, folio_store::SnapshotReason::Manual, Some(&label)));
+        let page = d.page_id.clone();
+        cx.spawn(async move |this, cx| {
+            let snap = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
+            this.update(cx, |this, cx| {
+                if !matches!(snap, Ok(Ok(_))) {
+                    this.toast("No se pudo guardar una versión de la página antes de borrar: la reunión no se ha borrado.", folio_ui::overlays::ToastTone::Danger, None, cx);
+                    return;
+                }
+                if let Some(w) = this.writer.clone() {
+                    w.send_ops(&page, vec![BlockOp::Delete { id: block_id.clone() }]);
+                }
+                this.screens_dirty(cx);
+                this.meet.hub.update(cx, |h, cx| h.remove_page(std::slice::from_ref(&page), cx));
+                // the editor shows the page without it
+                if this.current_page_id() == Some(page.as_str()) {
+                    this.reopen_current(cx);
+                }
+                if shown {
+                    this.meet.page.update(cx, |p, cx| p.clear(cx));
+                    this.show_meetings(cx);
+                }
+                this.toast(format!("Reunión «{title}» borrada. Puedes recuperarla desde el historial de la página."), folio_ui::overlays::ToastTone::Success, None, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The delete confirmation, over the whole window.
+    fn meet_delete_dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.meet.del_presence.mounted() {
+            return None;
+        }
+        let d = self.meet.del.as_ref()?;
+        let (title, message, confirm) = if d.audio_only {
+            (
+                format!("¿Borrar el audio de «{}»?", d.title),
+                "La transcripción, los marcadores y las notas se conservan; el audio ya no se podrá escuchar. No se puede deshacer.".to_string(),
+                "Borrar el audio",
+            )
+        } else if d.whole_page {
+            (
+                format!("¿Borrar la reunión «{}»?", d.title),
+                "Su página, con el audio y la transcripción, se moverá a la papelera. Podrás restaurarla desde allí.".to_string(),
+                "Mover a la papelera",
+            )
+        } else {
+            (
+                format!("¿Borrar la reunión «{}»?", d.title),
+                "Se quitará de su página, que tiene más contenido y se queda. Antes se guarda una versión de la página: podrás recuperarla desde su historial.".to_string(),
+                "Borrar la reunión",
+            )
+        };
+        let dialog = folio_ui::overlays::ConfirmDialog::new(title, message)
+            .confirm_label(confirm)
+            .cancel_label("Cancelar")
+            .danger(true)
+            .layer(true)
+            .leaving(!self.meet.del_presence.is_open())
+            .epoch(self.meet.del_presence.epoch())
+            .on_confirm(cx.listener(|this, _, _, cx| this.meet_do_delete(cx)))
+            .on_cancel(cx.listener(|this, _, _, cx| this.meet_cancel_delete(cx)));
+        Some(div().absolute().top_0().left_0().size_full().child(dialog).into_any_element())
+    }
+
     // -- the recording session -----------------------------------------------------------------
 
     pub(crate) fn meet_live_cmd(&mut self, c: LiveCmd, cx: &mut Context<Self>) {
@@ -936,8 +1346,35 @@ impl FolioApp {
             }
             LiveCmd::Bookmark(k) if l.is_active() => {
                 let at = self.meet.engine.elapsed_ms();
-                l.add_bookmark(at, k);
+                let id = l.mark(at, k);
                 self.meet.engine.bookmark(k);
+                self.meet.engine.set_marks(&l.bookmarks);
+                self.meet_mark_confirm(id, at, cx);
+            }
+            LiveCmd::Retype(k) => {
+                if !l.retype_mark(k) {
+                    return;
+                }
+                self.meet.engine.set_marks(&l.bookmarks);
+            }
+            LiveCmd::Note(text) if l.is_active() => {
+                let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if text.is_empty() {
+                    return;
+                }
+                let at = self.meet.engine.elapsed_ms();
+                let id = l.mark(at, BookmarkType::Note);
+                if let Some(b) = l.bookmarks.last_mut() {
+                    b.label = text.chars().take(meeting::BOOKMARK_LABEL_MAX).collect();
+                }
+                self.meet.engine.bookmark(BookmarkType::Note);
+                self.meet.engine.set_marks(&l.bookmarks);
+                self.meet_mark_confirm(id, at, cx);
+            }
+            LiveCmd::Dismiss(a) => l.dismiss_alert(a),
+            LiveCmd::Mute { mic, on } if l.is_active() && (if mic { l.mic_on } else { l.system_on }) => {
+                self.meet.engine.set_muted(mic, on);
+                l.set_muted(mic, on);
             }
             LiveCmd::Stop if l.is_active() => {
                 self.meet.engine.stop();
@@ -946,6 +1383,40 @@ impl FolioApp {
             _ => return,
         }
         self.meet_sync_views(cx);
+    }
+
+    /// The confirmation of a bookmark just made: a toast in the main window with its type to change (the
+    /// floating window shows the same from [`Live::mark`]), for a few seconds.
+    fn meet_mark_confirm(&mut self, id: String, at_ms: i64, cx: &mut Context<Self>) {
+        const SHOW: Duration = Duration::from_secs(6);
+        if let Some(old) = self.meet.mark_toast.take() {
+            self.dismiss_toast(old, cx);
+        }
+        let extra: crate::toasts::ToastExtra = std::rc::Rc::new(|this: &FolioApp, cx: &mut Context<FolioApp>| {
+            let m = this.meet.live.as_ref()?.mark.clone()?;
+            let t = tokens(cx).clone();
+            Some(
+                crate::meetings_ui::bookmark_kind_chips(&t, "toast-mark", m.kind, |k| Box::new(cx.listener(move |this, _, _, cx| this.meet_live_cmd(LiveCmd::Retype(k), cx))))
+                    .into_any_element(),
+            )
+        });
+        let what = if self.meet.live.as_ref().and_then(|l| l.bookmarks.last()).is_some_and(|b| b.id == id && !b.label.is_empty()) { "Nota" } else { "Marcador" };
+        let toast = self.toast_with(format!("{what} a las {}", meeting::clock(at_ms)), folio_ui::overlays::ToastTone::Success, extra, SHOW, cx);
+        self.meet.mark_toast = Some(toast);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SHOW).await;
+            this.update(cx, |this, cx| {
+                if let Some(l) = this.meet.live.as_mut() {
+                    l.end_mark(&id);
+                }
+                if this.meet.mark_toast == Some(toast) {
+                    this.meet.mark_toast = None;
+                }
+                this.meet_sync_views(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn meet_start_poll(&mut self, cx: &mut Context<Self>) {
@@ -960,13 +1431,16 @@ impl FolioApp {
                         if l.is_active() {
                             l.elapsed_ms = elapsed;
                         }
-                        let bookmarks_before = l.bookmarks.len();
                         for e in events {
                             l.apply(e);
                         }
-                        let _ = bookmarks_before;
+                        let reminder = l.due_reminder().map(|h| (h, l.title.clone()));
                         let done = l.phase == Phase::Done;
                         let failed = l.phase == Phase::Failed;
+                        if let Some((h, title)) = reminder {
+                            let what = if title.trim().is_empty() { "la reunión".to_string() } else { format!("«{}»", title.trim()) };
+                            this.toast(format!("Llevas {h} h grabando {what}. Si ya terminó, pulsa Detener."), folio_ui::overlays::ToastTone::Neutral, None, cx);
+                        }
                         if done {
                             this.meet_finish(cx);
                         } else if failed {
@@ -1067,6 +1541,8 @@ impl FolioApp {
             bookmarks: l.bookmarks.len(),
             level: l.mic.max(l.system),
             paused: l.phase == Phase::Paused,
+            mic_muted: l.mic_on && l.mic_muted,
+            system_muted: l.system_on && l.system_muted,
             page_id: l.page_id.clone(),
         });
         crate::meeting_card::set_live(live.as_ref().filter(|l| l.is_active() || l.phase == Phase::Processing).map(|l| (l.block_id.clone(), l.phase == Phase::Processing)));
@@ -1214,6 +1690,8 @@ impl FolioApp {
         let t = tokens(cx).clone();
         // the end-of-event question hangs from it (`cal_meet.rs`)
         let asking = self.cal_meet_asking();
+        let alert = l.alert();
+        let warn = asking || alert.is_some();
         let shell = div()
             .id("meet-bar")
             .flex()
@@ -1223,8 +1701,8 @@ impl FolioApp {
             .px(t.space_3)
             .rounded(t.radius_full)
             .border_1()
-            .border_color(if asking { t.warning } else { t.border })
-            .bg(if asking { t.warning_soft } else { t.surface });
+            .border_color(if warn { t.warning } else { t.border })
+            .bg(if warn { t.warning_soft } else { t.surface });
         match l.phase {
             Phase::Processing => {
                 let pct = (l.processing_fraction() * 100.).round() as i32;
@@ -1238,11 +1716,52 @@ impl FolioApp {
             }
             Phase::Recording | Phase::Paused => {
                 let paused = l.phase == Phase::Paused;
+                let track = |mic: bool, cx: &mut Context<Self>| {
+                    let (level, muted) = if mic { (l.mic, l.mic_muted) } else { (l.system, l.system_muted) };
+                    crate::meetings_ui::track_toggle(&t, if mic { "bar-mute-mic" } else { "bar-mute-sys" }, mic, if paused { 0. } else { level }, muted, false, true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.meet_live_cmd(LiveCmd::Mute { mic, on: !muted }, cx)))
+                };
                 Some(
                     shell
-                        .child(StatusDot::new(Tone::Danger).pulsing(!paused))
-                        .child(div().font_family(t.mono.clone()).text_size(t.text_sm).text_color(t.text_strong).child(SharedString::from(meeting::clock(l.elapsed_ms))))
-                        .child(level_bars(&t, l.mic.max(l.system), 18, Tone::Danger, px(14.)))
+                        .child(StatusDot::new(if paused { Tone::Warning } else { Tone::Danger }).pulsing(!paused))
+                        .child(div().font_family(t.mono.clone()).text_size(t.text_sm).text_color(if paused { t.text_muted } else { t.text_strong }).child(SharedString::from(meeting::clock(l.elapsed_ms))))
+                        .when(paused, |d| d.child(div().text_size(t.text_xs).text_color(t.warning).child("En pausa")))
+                        .children(alert.map(|a| {
+                            use crate::meeting_live::Alert;
+                            let (icon, text, _) = crate::meetings_ui::alert_words(a);
+                            let short = match a {
+                                Alert::TalkingMuted => "Hablas en silencio",
+                                Alert::NoSystemAudio => "Sin sonido del equipo",
+                                Alert::DiskLow => "Disco casi lleno",
+                                Alert::Long => "Más de 2 h",
+                            };
+                            let tip = match a {
+                                Alert::TalkingMuted => format!("{text} Pulsa para activar el micrófono."),
+                                Alert::NoSystemAudio | Alert::DiskLow | Alert::Long => format!("{text} Pulsa para ocultar el aviso."),
+                            };
+                            let still = t.reduce_motion;
+                            div()
+                                .id("bar-alert")
+                                .flex()
+                                .items_center()
+                                .gap(t.space_1)
+                                .px(t.space_1_5)
+                                .rounded(t.radius_sm)
+                                .cursor_pointer()
+                                .text_size(t.text_xs)
+                                .text_color(t.warning)
+                                .hover(|s| s.bg(t.surface_hover))
+                                .child(Icon::new(icon).size(t.icon_xs).color(t.warning))
+                                .child(short)
+                                .tooltip(folio_ui::primitives::Tooltip::text(tip))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let c = if a == Alert::TalkingMuted { LiveCmd::Mute { mic: true, on: false } } else { LiveCmd::Dismiss(a) };
+                                    this.meet_live_cmd(c, cx)
+                                }))
+                                .with_animation("bar-alert-in", gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()), move |d, v| if still { d } else { d.opacity(v) })
+                        }))
+                        .when(l.mic_on, |d| d.child(track(true, cx)))
+                        .when(l.system_on, |d| d.child(track(false, cx)))
                         .child(
                             IconButton::new("bar-pause", if paused { IconName::Play } else { IconName::Pause })
                                 .sm()
@@ -1275,7 +1794,8 @@ impl FolioApp {
 
     /// Dialogs over the whole window: the pre-flight sheet.
     pub(crate) fn meet_overlays(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(sheet) = self.meet.sheet.as_ref() else { return Vec::new() };
+        let dialog = self.meet_delete_dialog(cx);
+        let Some(sheet) = self.meet.sheet.as_ref() else { return dialog.into_iter().collect() };
         let t = tokens(cx).clone();
         let st = &sheet.status;
         let installed = st.installed;

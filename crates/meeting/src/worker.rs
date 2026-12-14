@@ -192,6 +192,8 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
             Command::Pause => send(&run, Ctl::Pause),
             Command::Resume => send(&run, Ctl::Resume),
             Command::Bookmark { kind } => send(&run, Ctl::Bookmark(kind)),
+            Command::Marks { marks } => send(&run, Ctl::Marks(marks)),
+            Command::Mute { lane, on } => send(&run, Ctl::Mute(lane, on)),
             Command::Meta { meta } => send(&run, Ctl::Meta(meta)),
             Command::Stop => send(&run, Ctl::Stop),
             Command::Monitor { source } => {

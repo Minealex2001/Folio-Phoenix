@@ -1260,6 +1260,8 @@ pub struct InputShell {
     focused: bool,
     invalid: bool,
     disabled: bool,
+    /// Grows with its content (several lines) instead of keeping one line's height.
+    grow: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -1277,8 +1279,14 @@ impl InputShell {
             focused: false,
             invalid: false,
             disabled: false,
+            grow: false,
             on_click: None,
         }
+    }
+    /// Let the frame grow with a content of several lines (at least one line's height).
+    pub fn grow(mut self, grow: bool) -> Self {
+        self.grow = grow;
+        self
     }
     /// Choose the size.
     pub fn size(mut self, size: ControlSize) -> Self {
@@ -1347,7 +1355,7 @@ impl RenderOnce for InputShell {
             .items_center()
             .gap(t.space_2)
             .w_full()
-            .h(self.size.height(t))
+            .map(|d| if self.grow { d.min_h(self.size.height(t)) } else { d.h(self.size.height(t)) })
             .px(t.space_2_5)
             .rounded(t.radius_md)
             .border_1()

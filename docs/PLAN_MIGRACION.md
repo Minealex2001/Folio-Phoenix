@@ -341,6 +341,73 @@ Reglas comunes:
 
 **Riesgos.** La calidad de transcripción depende también del tamaño del modelo y del hardware, no solo del idioma; captura de audio del sistema por plataforma (Windows primero); compilar las dependencias nativas (cmake).
 
+**Repaso del 2026-12-14 (bloque 1, pedido por el dueño: «está bastante simple»).**
+- Silenciar el micrófono y el audio del sistema por separado mientras se graba, desde la tira de la página, la
+  barra de la tira de pestañas y la ventana flotante (también plegada). El reloj sigue y lo silenciado se graba
+  como silencio, así que la línea de tiempo no se descoloca. En el motor: `Command::Mute`, protocolo 4
+  (`crates/meeting/src/{proto,session,worker}.rs`); un motor con protocolo anterior avisa de que no puede y
+  sigue grabando. «Silenciar altavoces» se interpretó como dejar de grabar el audio del sistema: Folio no
+  toca el volumen del equipo.
+- «En pausa» visible en la tira, la barra, la cabecera de la transcripción, la lista y la ventana flotante.
+- Al marcar, un aviso con el tipo para cambiarlo durante unos segundos (aviso con fila extra:
+  `Toast::below`, `toasts::toast_with`); en la ventana flotante, un selector en su sitio.
+- Reunión terminada: cambiar el nombre (cabecera y menú «⋯» de la lista; se sincroniza con el título de la
+  página en los dos sentidos cuando se llamaban igual), añadir marcadores en la posición del reproductor o
+  de la línea elegida, cambiarles el tipo, escribirles una nota y quitarlos.
+- Borrar la reunión o solo su audio, con confirmación: si la reunión es toda la página, la página va a la
+  papelera; si la página tiene más contenido, se guarda antes una versión en su historial y solo se quita
+  el bloque.
+- Sin probar: silenciar con dispositivos reales y el motor real (solo con fuentes de fichero en las
+  pruebas del motor), borrar solo el audio en la app, macOS y Linux (solo compila), el atajo Ctrl+Shift+B.
+  El diario del motor guardaba el tipo original del marcador; se arregló en el bloque 2.
+
+**Repaso del 2026-12-14 (bloques 2 y 3: «Hazlos todos»).**
+- Durante la reunión (`meeting_live.rs`, avisos en la página, la barra y la ventana flotante):
+  - «Estás hablando con el micrófono silenciado», con «Activar micrófono». El motor manda `Level.muted_mic`
+    (protocolo 5).
+  - «No llega audio del sistema» tras 30 s de grabación sin señal. Se mide en tiempo de grabación, no
+    contando eventos de nivel.
+  - Notas con la hora: en la página y en la ventana flotante. Son marcadores de tipo nota con texto
+    (`Bookmark.label`).
+  - Disco casi lleno y «más de 2 horas grabando»: ya existían (tarjeta del motor en la página y aviso
+    emergente), pero no se veían en la barra ni en la ventana flotante, que es donde mira quien está en la
+    llamada. Ahora son avisos de la grabación como los demás; plegada, la ventana flotante enseña su icono
+    y al pulsarlo se despliega. Los iconos de la píldora plegada salieron de la zona de arrastre, que se
+    quedaba con el clic.
+- Después:
+  - Corregir la transcripción: lápiz al pasar por una línea; editar el texto, cambiar quién lo dijo
+    (hablantes propios, asistentes del evento o «Nuevo: Hablante N») o borrar la línea
+    (`meeting::edit_segment`).
+  - Saltar silencios al reproducir (`meeting::speech_spans`, `skip_silence`; preferencia `skipSilence`).
+  - Las coincidencias de la búsqueda se marcan sobre la barra de la transcripción.
+  - Recortar el audio: «⋯ › Recortar el audio…» abre una franja sobre el reproductor con «Desde» y
+    «Hasta» («Aquí» toma la posición de reproducción), sombrea lo que se quita y avisa de que no se puede
+    deshacer. La parte que queda es un adjunto nuevo; las frases, los marcadores y la duración se desplazan
+    (`meeting::trim_recording`) y el adjunto anterior se suelta. `meeting_audio.rs` lo copia por trozos,
+    sin cargarlo entero en memoria.
+  - Exportar › «Guardar el audio (WAV)…»: copia el audio a donde elija el usuario. En una libreta cifrada
+    sale descifrado, porque es lo que se pide.
+  - Asistentes del evento como nombres de hablante: `ItemData.attendees` desde ICS (`ATTENDEE` con CN o
+    correo; sin salas ni recursos), Microsoft Graph y el calendario del sistema (Windows `Invitees`, macOS
+    `EKParticipant`, Linux por ICS); `cal_meet::attendees`.
+- Arreglos:
+  - El audio de una libreta cifrada se reproduce con un lector que descifra por trozos y permite saltar
+    (`crypto::SeekDecryptReader`, `Store::open_attachment_seekable`); ya no se descifra entero en memoria.
+  - El diario del motor guarda los cambios de tipo y las notas de los marcadores (`Command::Marks`).
+  - «Ver» de la píldora de procesado desde Inicio: comprobado que abre la reunión.
+  - Tema claro y «Reducir movimiento» repasados en lo nuevo.
+- Campos de texto de varias líneas (petición del dueño): `TextField::wrap()` reparte el texto en líneas
+  y crece; `multiline()` además hace que Intro abra una línea nueva y Ctrl+Intro (Cmd en macOS) guarde.
+  Se usan en reuniones (título, frase, marcador, nota), la ficha de evento (título y ubicación reparten;
+  notas multilínea), el compositor del calendario, la hoja de tarea, la base de datos y el botón de
+  plantilla.
+- Sin probar:
+  - Todo con el motor real y dispositivos reales.
+  - Recortar y exportar el audio de una libreta cifrada desde la app (solo pruebas del almacén).
+  - Asistentes de una cuenta de Microsoft real y del calendario de Windows real.
+  - macOS: asistentes de EventKit «solo compila» (CI).
+  - El selector de fichero nativo de la exportación (probado con `FOLIO_DEBUG_SAVE_DIR`).
+
 ### Fase 6. Paridad tipo Notion/Obsidian/AppFlowy
 
 **Objetivo.** Igualar funciones de "app de notas completa" que no son el núcleo del editor.

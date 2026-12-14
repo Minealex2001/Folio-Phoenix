@@ -39,6 +39,8 @@ foreach ($s in $Seq.Split('|')) {
   elseif ($s -like 'hold:*') { $xy=$s.Substring(5).Split(','); $l=[IntPtr]((([int]$xy[1]-29) -shl 16) -bor ([int]$xy[0]-8)); [W]::PostMessage($h,0x200,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 200; [W]::PostMessage($h,0x201,[IntPtr]1,$l)|Out-Null; Start-Sleep -Milliseconds 500; [W]::PostMessage($h,0x202,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 80 }
   elseif ($s -like 'rhold:*') { $xy=$s.Substring(6).Split(','); $l=[IntPtr]((([int]$xy[1]-29) -shl 16) -bor ([int]$xy[0]-8)); [W]::PostMessage($h,0x200,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 200; [W]::PostMessage($h,0x204,[IntPtr]2,$l)|Out-Null; Start-Sleep -Milliseconds 400; [W]::PostMessage($h,0x205,[IntPtr]0,$l)|Out-Null; Start-Sleep -Milliseconds 100 }
   elseif ($s -eq 'esc') { [W]::PostMessage($h,0x100,[IntPtr]27,[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 80 }
+  elseif ($s -like 'poptext:*') { $list=[W]::ForPid([uint32]$p.Id); foreach($w2 in $list){ if($w2 -ne $h){ foreach ($c in $s.Substring(8).ToCharArray()) { [W]::PostMessage($w2,0x102,[IntPtr][int]$c,[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 25 }; break } } }
+  elseif ($s -eq 'popenter') { $list=[W]::ForPid([uint32]$p.Id); foreach($w2 in $list){ if($w2 -ne $h){ [W]::PostMessage($w2,0x100,[IntPtr]13,[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 80; break } } }
   elseif ($s -like 'text:*') { foreach ($c in $s.Substring(5).ToCharArray()) { [W]::PostMessage($h,0x102,[IntPtr][int]$c,[IntPtr]1)|Out-Null; Start-Sleep -Milliseconds 25 } }
   elseif ($s -eq 'min') { [W]::PostMessage($h,0x112,[IntPtr]0xF020,[IntPtr]0)|Out-Null; Start-Sleep -Milliseconds 800 }
   elseif ($s -eq 'restore') { [W]::PostMessage($h,0x112,[IntPtr]0xF120,[IntPtr]0)|Out-Null; Start-Sleep -Milliseconds 800 }

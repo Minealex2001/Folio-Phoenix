@@ -15,6 +15,8 @@ use crate::app::FolioApp;
 
 /// What a toast's action does.
 pub type ToastFn = Rc<dyn Fn(&mut FolioApp, &mut Context<FolioApp>)>;
+/// Draws something under a toast's message on every render (it can change while the toast is up).
+pub type ToastExtra = Rc<dyn Fn(&FolioApp, &mut Context<FolioApp>) -> Option<AnyElement>>;
 
 const MAX_TOASTS: usize = 3;
 /// Toasts with an action stay long enough to read and click it.
@@ -26,6 +28,7 @@ pub struct ToastItem {
     message: SharedString,
     tone: ToastTone,
     action: Option<(SharedString, ToastFn)>,
+    extra: Option<ToastExtra>,
     presence: Presence,
 }
 
@@ -44,7 +47,12 @@ impl FolioApp {
         action: Option<(&str, ToastFn)>,
         cx: &mut Context<Self>,
     ) {
-        let message = message.into();
+        let show = if action.is_some() { SHOW_ACTION } else { SHOW_PLAIN };
+        let action = action.map(|(l, f)| (SharedString::from(l.to_string()), f));
+        self.push_toast(message.into(), tone, action, None, show, cx);
+    }
+
+    fn push_toast(&mut self, message: SharedString, tone: ToastTone, action: Option<(SharedString, ToastFn)>, extra: Option<ToastExtra>, show: Duration, cx: &mut Context<Self>) -> u64 {
         crate::trace!("toast: {message}");
         let hold = tokens(cx).motion_base;
         self.toasts.items.retain(|t| t.presence.mounted());
@@ -57,24 +65,23 @@ impl FolioApp {
         }
         let id = self.toasts.next_id;
         self.toasts.next_id += 1;
-        let has_action = action.is_some();
         // First rendered open with epoch 1 so the entrance animation plays.
         let mut presence = Presence::new(false);
         presence.set(true, hold, cx);
-        self.toasts.items.push(ToastItem {
-            id,
-            message,
-            tone,
-            action: action.map(|(l, f)| (SharedString::from(l.to_string()), f)),
-            presence,
-        });
-        let show = if has_action { SHOW_ACTION } else { SHOW_PLAIN };
+        self.toasts.items.push(ToastItem { id, message, tone, action, extra, presence });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(show).await;
             this.update(cx, |this, cx| this.dismiss_toast(id, cx)).ok();
         })
         .detach();
         cx.notify();
+        id
+    }
+
+    /// A toast with something drawn under its message (`extra`, asked again on every render: it can
+    /// change while the toast is up), shown for `show`. Returns its id.
+    pub(crate) fn toast_with(&mut self, message: impl Into<SharedString>, tone: ToastTone, extra: ToastExtra, show: Duration, cx: &mut Context<Self>) -> u64 {
+        self.push_toast(message.into(), tone, None, Some(extra), show, cx)
     }
 
     /// Informational toast without an action.
@@ -111,6 +118,11 @@ impl FolioApp {
                 .leaving(!t.presence.is_open())
                 .epoch(t.presence.epoch())
                 .on_dismiss(cx.listener(move |this, _, _, cx| this.dismiss_toast(id, cx)));
+            if let Some(extra) = t.extra.clone()
+                && let Some(e) = extra(self, cx)
+            {
+                toast = toast.below(e);
+            }
             if let Some((label, f)) = &t.action {
                 let f = f.clone();
                 toast = toast.action(label.clone()).on_action(cx.listener(move |this, _, _, cx| {

@@ -470,6 +470,30 @@ impl PageView {
         self.clock.elapsed().as_millis() as u64
     }
 
+    /// The page was renamed from elsewhere (a meeting's title): show it, unless the title is being typed.
+    pub fn retitle(&mut self, page_id: &str, title: &str, cx: &mut Context<Self>) {
+        if self.page_id.as_deref() == Some(page_id) && !self.editing_title {
+            self.title = title.to_string().into();
+            self.list_state.remeasure_items(0..1);
+            cx.notify();
+        }
+    }
+
+    /// The app changed a card block of this page behind the editor (a meeting's title, bookmarks…): take its
+    /// fields, without reloading the page or touching what is being typed.
+    pub fn refresh_block(&mut self, page_id: &str, block: &folio_core::Block, cx: &mut Context<Self>) {
+        if self.page_id.as_deref() != Some(page_id) {
+            return;
+        }
+        if let Some(ix) = self.doc.blocks.iter().position(|b| b.id == block.id) {
+            if self.doc.blocks[ix].extra != block.extra {
+                self.doc.blocks[ix].extra = block.extra.clone();
+                self.remeasure_block(ix);
+                cx.notify();
+            }
+        }
+    }
+
     // -- loading ---------------------------------------------------------------
 
     pub fn set_loading(

@@ -26,7 +26,7 @@ mod trashops;
 pub mod oldvault;
 mod v1io;
 
-pub use attachments::{AttachmentInfo, AttachmentRef, GcReport, V1AttachmentReport, VerifyReport, attachment_hash_from_path, attachments_dir_for};
+pub use attachments::{AttachmentInfo, AttachmentRef, GcReport, ReadSeek, V1AttachmentReport, VerifyReport, attachment_hash_from_path, attachments_dir_for};
 pub use crypto::{
     CryptoError, Dek, KdfParams, LockoutPolicy, LockoutState, LockoutStore, NotebookKind, RecoveryKey, SlotInfo, SlotKind,
 };

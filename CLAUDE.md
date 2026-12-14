@@ -215,10 +215,12 @@ del evento externo y su proveedor.
 - `PrintWindow` no recoge lo que dibuja Windows (esquinas redondeadas, sombra).
 - Variables de entorno de prueba: `FOLIO_AUTO_NOTEBOOK=1`, `FOLIO_START_VIEW=tasks|graph|calendar|meetings`,
   `FOLIO_FAKE_MEETING=1` (motor simulado, solo debug; con `FOLIO_FAKE_MEETING_RECOVER=1` ofrece una
-  grabación recuperable y con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo), `FOLIO_MEETING_FILES`,
+  grabación recuperable, con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo o, con `=silent`, audio del sistema
+  sin señal, y con `FOLIO_FAKE_MEETING_AUDIO=1` deja un WAV sintético para reproducir, saltar silencios y
+  recortar), `FOLIO_MEETING_FILES`,
   `FOLIO_MODELS_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
-  `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado), y el actualizador contra un servidor local (solo debug):
+  `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado; cada evento admite `attendees`), y el actualizador contra un servidor local (solo debug):
   `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
   `FOLIO_UPDATE_TEST_VERSION`, `FOLIO_UPDATE_TEST_EDITION=nightly`, `FOLIO_UPDATE_TEST_INSTALL=<fichero falso>`
   (se sustituye como un AppImage); índices hechos con `folio-sign index` + `sign` y una clave temporal.
@@ -272,14 +274,23 @@ dispositivo e idioma, scroll de Ajustes, hoja que bloquea el fondo, ventana flot
 
 Sin verificar o verde:
 
+- **Reuniones, bloque 1 del repaso** (2026-12-14, detalle en `docs/PLAN_MIGRACION.md`, fase 5): silenciar
+  micrófono y audio del sistema al grabar (protocolo del worker 4: recompilar con `./x.ps1 worker`), «En
+  pausa» visible, tipo de marcador desde cualquier sitio, renombrar la reunión (sincronizada con la página),
+  editar y quitar marcadores después, borrar la reunión o su audio.
+- **Reuniones, bloques 2 y 3** (2026-12-14, mismo sitio): avisos de micrófono silenciado y de audio del
+  sistema sin señal, disco y horas en la barra y la ventana flotante, notas con hora, corregir la transcripción (texto, hablante, borrar línea), saltar
+  silencios, búsqueda sobre la barra, recortar y exportar el audio (`meeting_audio.rs`), asistentes del
+  evento como hablantes (`ItemData.attendees`), lector cifrado con salto. Protocolo del worker 5:
+  recompilar con `./x.ps1 worker`. Campos de texto de varias líneas (`TextField::wrap()` /
+  `multiline()`). Asistentes de macOS «solo compila».
 - **Reuniones** (pasada de calidad hecha el 2026-12-10: niveles en vivo en la hoja, «Página vinculada» como
   selector, reproducción por trozos, ventana mínima 960×600, descarga de modelo probada de principio a
   fin). Queda: grabar y transcribir con el motor real y con un dispositivo no predeterminado (solo lo puede
   probar el dueño); nivel del audio del sistema a cero en algunas pruebas con las dos fuentes; recuperar
   una grabación interrumpida con el motor real sin ver en la app; esquinas de la ventana flotante en
   pantalla; precisión con voz real; sin atajo global; en libretas cifradas el audio se descifra entero en
-  memoria (falta un lector cifrado con salto en `folio-store`); el botón «Ver» de la píldora de procesado no hace nada desde
-  Inicio; «Reducir movimiento» y tema claro sin repasar en lo nuevo; `E:\fmw` en la raíz del disco (las
+  `E:\fmw` en la raíz del disco (las
   rutas largas rompen la compilación de Vulkan). «Al resumir» en la retención se queda visible por decisión
   del dueño aunque no borre hasta que exista Quill. «Sin página» del mockup no se hace: una reunión vive
   en un bloque de una página.
