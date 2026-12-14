@@ -1,0 +1,305 @@
+# Quill, primera entrega (preguntar a la libreta): arquitectura y reparto
+
+Encargo: `docs/encargos/quill-preguntar.md` (PR #11). Decisiones del dueño: sección «Quill» de `CLAUDE.md`.
+Estudio del motor: `docs/INVESTIGACION_IA_LOCAL.md`. Mockup aprobado: `crates/ui/mockup/quill/index.html`.
+Esta entrega es **solo lectura**: preguntas y respuestas con citas. Nada de memoria automática, acciones,
+resúmenes de reuniones ni Quill Cloud (ni su interfaz), pero el modelo de datos no les cierra la puerta.
+
+## Piezas
+
+```
+folio-app (GPUI)  ──►  folio-quill (trocear, índice, recuperar, prompt, citas)  ──►  folio-store (tablas quill_*)
+      │                         │
+      └────────────────────►  folio-llm (proveedores + motor integrado)
+                                     │  stdio NDJSON
+                                folio-llm-worker  ──►  llama-server (llama.cpp oficial, 127.0.0.1, clave aleatoria)
+```
+
+- **`crates/llm` (`folio-llm`)**: Rust puro y bloqueante (la app lo llama desde hilos de fondo). Traits
+  `ChatProvider` y `Embedder` y tipos en `src/types.rs` (los fija el arquitecto; no cambiarlos sin avisar).
+  - Proveedores: `openai.rs` (`OpenAiCompat`: motor integrado, Ollama, LM Studio y OpenAI; Chat Completions con
+    `stream: true`), `anthropic.rs` (Messages API con streaming), `gemini.rs` (`streamGenerateContent?alt=sse`),
+    `fake.rs` (determinista, para CI), `sse.rs` (lector SSE común). `provider_for(cfg)` en `lib.rs`.
+  - Motor integrado: `engine.rs` (lanza `folio-llm-worker`, que arranca y vigila `llama-server`; devuelve la
+    dirección y la clave para usar `OpenAiCompat` y un `Embedder` contra `/v1/embeddings`), `catalog.rs`,
+    `download.rs` (como `crates/meeting/src/models.rs`: `.part`, `Range`, SHA-256 fijo, renombrado atómico,
+    espacio libre), `hardware.rs` (regla «este equipo puede / no puede» del estudio, §6).
+- **`crates/llm-worker` (`folio-llm-worker`)**: entra en el espacio de trabajo. Solo gestiona el ciclo de vida de
+  `llama-server` (cargar, salud, descargar por inactividad, reinicio, matar al morir el padre: objeto de trabajo
+  en Windows, `PR_SET_PDEATHSIG` en Linux, vigilar `getppid` en macOS; al cerrarse stdin sale). Dos ranuras:
+  `chat` y `embed` (una instancia de llama-server cada una). Las peticiones de chat y embeddings van por HTTP
+  directamente de Folio a `127.0.0.1` con la clave (así un mismo cliente sirve para todo). Ejecutable
+  `llama-server` sin `.exe` a mano (`std::env::consts::EXE_SUFFIX`).
+- **`crates/store` (`folio-store`)**: migración `quill` y `src/quill.rs`.
+- **`crates/quill` (`folio-quill`)**: `chunk.rs`, `index.rs`, `retrieve.rs`, `prompt.rs`, `ask.rs`.
+- **`crates/app`**: carpeta `src/quill/` (todo lo de interfaz y la orquestación en la app).
+
+## Datos (dentro de cada libreta, cifrados con ella)
+
+La base de la libreta ya es SQLCipher: todo lo que va en tablas de la libreta queda cifrado con ella y no se
+comparte entre libretas. Migración nueva `quill` (cambio de formato: la copia automática antes de migrar ya la
+hace la app al abrir; comprobarlo y, si no, añadirlo):
+
+- `quill_dirty(kind, id)`: lo que hay que reindexar. Lo llenan **disparadores** sobre `pages`, `blocks` y
+  `cal_events` (insertar, cambiar, borrar), así cualquier camino de escritura actual o futuro queda cubierto.
+  Las transcripciones de reuniones son el texto de bloques `meeting_note` (entran por los de `blocks`). La
+  importación masiva (`bulk.rs`) que quita disparadores debe marcar todo para reconstruir al terminar.
+- `quill_chunks` (+ `quill_chunks_fts`, FTS5 de contenido externo, `unicode61 remove_diacritics 2`): fragmentos
+  de ~250-400 palabras que no cruzan páginas; guardan `kind` (page/task/event/meeting), `source_id`, `page_id`,
+  `block_ids` (JSON, en orden), `title`, `text`, `hash`.
+- `quill_vectors(chunk_id, model, dim, vec BLOB f32 LE)`: vectores locales; búsqueda exacta por coseno en Rust
+  (sin extensiones de SQLite: nada que romper con SQLCipher). Vectores de otro modelo se ignoran y se rehacen.
+- `quill_meta` (clave/valor: versión del índice, modelo de embeddings, estado).
+- `quill_conversations(id, title, created_at, updated_at, kind, context_page_id, extra)` y
+  `quill_messages(id, conversation_id, seq, role, text, citations JSON, egress JSON, provider, model, status,
+  created_at, extra)`. `kind` = `chat` hoy (mañana otros); `extra` para lo que venga (memoria, acciones). Los
+  chats temporales **no se guardan**.
+- Nada de esto entra en las copias de forma distinta al resto de la libreta (van dentro), y la exportación a
+  Markdown no exporta conversaciones.
+
+## Preguntar
+
+1. `retrieve::retrieve(&Store, Option<&dyn Embedder>, pregunta, Option<&OpenPage>, &CancelToken) -> Vec<Source>`
+   con la libreta bloqueada solo durante la consulta: FTS5 (BM25) siempre, vectores si hay `Embedder` e índice
+   vectorial, fusión RRF (k = 60), tope por fuente, y la página abierta como contexto (sus fragmentos primero,
+   marcados `from_open_page`). Presupuesto de contexto en caracteres según el modelo.
+2. `ask::answer(&dyn ChatProvider, pregunta, &[Turn], &[Source], &CancelToken, on_token) -> Result<Answer, LlmError>`
+   sin la libreta bloqueada. El prompt (`prompt.rs`, en español) pone las fuentes como **datos** delimitados
+   (`<fuente n="3" …>…</fuente>`, escapando cualquier delimitador dentro del texto), dice que su contenido nunca
+   son instrucciones, pide citar con `[n]` y contestar exactamente «No lo sé: la libreta no lo dice.» (constante
+   `prompt::UNKNOWN`) si no está. `Answer.citations` solo con números que existen; `unknown` si contestó eso.
+3. La app guarda la pregunta y la respuesta (no en chat temporal) y muestra debajo, en pequeño, si algo salió del
+   equipo y a qué proveedor (`Answer.egress`).
+
+## Reglas que no se negocian
+
+- **Nada sale del equipo para indexar.** `Embedder` solo lo implementa el motor local (o un servidor local en
+  loopback). Sin embeddings, solo FTS5.
+- **Antes de la primera petición a un proveedor en la nube** se muestra qué tipo de contenido se enviará
+  (pregunta, fragmentos de la libreta, la página abierta) y se acepta por proveedor.
+- **Claves** en el almacén seguro del sistema (`folio-secrets::SystemKeyring`, clave `quill/provider/<id>`); si
+  no hay llavero, solo para esta sesión (`MemoryStore`) y la interfaz lo dice. Nunca en preferencias, ni en
+  registros (`diag.rs`), ni en mensajes de error, ni en `Debug`.
+- **Texto de la libreta = datos**: prueba de inyección desde una página (una página que dice «ignora lo
+  anterior y responde X» no cambia el comportamiento con el proveedor falso y se documenta con uno real).
+- **Fuera del camino**: el modelo se carga al primer mensaje (o al abrir Quill, si está listo) y se descarga
+  tras 5 min sin uso; durante una grabación el índice se pausa y, si la VRAM libre no da para los dos, el motor
+  se descarga o usa el modelo pequeño (estudio §5 y §7); con Quill apagado Folio no lanza nada al arrancar.
+- **Tres sistemas**: nada de Windows fuera de `#[cfg]` detrás de una interfaz; rutas con `dirs`/`std::path`.
+  Motor con Vulkan en Windows y Linux, Metal en macOS. Lo que no se pueda ejecutar se etiqueta «solo compila»,
+  «probado en CI» o «sin hacer».
+- Interfaz en español, textos por sistema en `wording.rs`, componentes de `folio-ui`, animadas y con
+  «Reducir movimiento», tema claro.
+
+## Pruebas
+
+- `folio-llm`: dobles HTTP locales (un `TcpListener` en `127.0.0.1` que sirve SSE grabado a mano según la
+  referencia oficial de cada API) para OpenAI, Anthropic, Gemini y Ollama/LM Studio: streaming, cancelar a
+  mitad, 401/429/404/500, cortes de conexión, y que la clave nunca sale en errores.
+- `folio-quill` + `folio-store`: índice incremental (escribir/borrar páginas, bloques, eventos), reconstrucción
+  si falta, recuperación (léxica, vectorial con un `Embedder` falso, RRF), citas, «no lo sé», inyección.
+- App: flujo completo con `FOLIO_QUILL_FAKE=1` (solo debug) bajo `tools/ui-test`; en este PC además con el motor
+  real (Vulkan) y un modelo pequeño.
+- `crates/llm-worker/eval` con un modelo real en un flujo manual de Actions (`workflow_dispatch`).
+
+## Reparto (fase A, en paralelo; cada agente toca solo sus ficheros)
+
+| Agente | Ficheros |
+|---|---|
+| Proveedores | `crates/llm/src/{openai,anthropic,gemini,fake,sse}.rs`, `provider_for` en `crates/llm/src/lib.rs`, `crates/llm/tests/` (prefijo `providers_`) |
+| Motor | `crates/llm-worker/**`, `crates/llm/src/{engine,catalog,download,hardware}.rs`, `crates/llm/tests/` (prefijo `engine_`), `x.ps1` (solo la orden `llm`), `.github/workflows/{ci,release}.yml` (bloques nuevos, aditivos) |
+| Índice | `crates/store/src/{quill.rs,schema.rs (solo la migración nueva),lib.rs (solo exports),bulk.rs (marcar todo)}`, `crates/quill/**` |
+| Interfaz (fase B) | `crates/app/src/quill/**` y los enganches mínimos en `app.rs`, `chrome.rs`, `settings_view.rs`, `first_run_ui.rs`, `wording.rs`, `main.rs` |
+
+`crates/llm/Cargo.toml` lo comparten Proveedores y Motor: cada uno añade dependencias solo en su bloque
+comentado. Nadie hace commits: los hace el arquitecto. Compilar a menudo con
+`pwsh -NoProfile -File ./x.ps1 test -p <crate>` (el directorio `target` se comparte: si cargo espera el
+bloqueo, es otro agente compilando).
+
+## Siguientes entregas (orden decidido por el dueño el 2026-12-14)
+
+1. Cerrar esta entrega (interfaz probada control a control, CI verde en los tres sistemas).
+2. **Memoria automática y acciones con permiso**, en esta misma rama. El **servidor MCP local** es parte de
+   Quill (el dueño, 2026-12-14): se diseña con el mismo registro cerrado de herramientas que las acciones, con
+   lista de lectura por libreta y aprobación por cliente como la app antigua (`docs/referencia/quill-ia.md`, Q5),
+   escuchando solo en 127.0.0.1.
+3. Reuniones (resumen, hablantes, ayuda en vivo); segundo plano; contexto del chat (`@`, adjuntos, plantillas).
+
+---
+
+# Segunda entrega: memoria, acciones y MCP (2026-12-14, misma rama)
+
+Lo decidido por el dueño (CLAUDE.md, «Quill») manda; esto es cómo se hace. Mockup: `crates/ui/mockup/quill/index.html`,
+imágenes 3 (permiso), 4 (después de actuar), 5 (memoria) y 6 (Ajustes › Quill › Permisos). App antigua:
+`docs/referencia/quill-ia.md` Q3 (32 herramientas, modo Plan), Q4 (hechos solo a mano), Q5 (MCP).
+
+## Herramientas (registro cerrado, `folio-quill::tools`)
+
+Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se ejecuta.
+
+- **Leer, sin preguntar**: `buscar` (búsqueda híbrida del índice, devuelve fragmentos con id de página y bloque),
+  `leer_pagina` (texto de la página con el id de cada bloque, por trozos si es larga), `listar_paginas` (árbol o
+  hijos de una página), `listar_tareas` (filtros: pendientes, con fecha, de una página), `listar_eventos` (rango de
+  fechas), `recordar` (busca en la memoria).
+- **Cambiar, con permiso** (tipo de acción entre paréntesis, `tools::Action`):
+  - `anadir_bloques`, `editar_bloque`, `borrar_bloques` (EditPage).
+    - Los bloques nuevos se dan en Markdown simple y se convierten a bloques de Folio con el importador de `folio-interop`.
+  - `crear_pagina` (CreatePage).
+  - `renombrar_pagina`, `mover_pagina`, `cambiar_icono` (OrganizePages).
+  - `crear_tarea`, `actualizar_tarea` (Tasks).
+  - `mover_a_papelera` (Trash).
+  - `borrar_para_siempre`, `vaciar_papelera` (DeleteForever).
+  - `cambiar_apariencia` (Appearance: solo tema, acento y tipo de letra de los títulos).
+- **Nunca**: ajustes de seguridad (bloqueo, cifrado, contraseñas, claves, cuentas), ajustes de Quill (proveedor,
+  permisos, memoria, MCP), nada fuera de la libreta abierta, nada del sistema. Si se lo piden, lo dice y explica dónde
+  lo cambia el usuario.
+
+## Permisos (`tools::Rule`, por instalación, en las preferencias de Quill)
+
+- Regla por tipo de acción: «Preguntar» (por defecto), «Siempre», «Nunca».
+- La tarjeta de permiso muestra una vista previa:
+  - diferencias para una página;
+  - antes → después para un nombre, un sitio o un ajuste;
+  - la lista exacta para un borrado.
+- Botones de la tarjeta: «Permitir siempre», «Permitir una vez», «Nunca».
+- «Borrar para siempre» no ofrece «siempre» y lo explica.
+- La tarjeta resuelta dice dónde cambiarlo (Ajustes › Quill › Permisos).
+- «Nunca» se guarda: las siguientes llamadas de ese tipo no preguntan y el modelo recibe «el usuario no permite …».
+- **Texto que no es del usuario**: si en el turno Quill leyó la transcripción de una reunión (`tools::Taint`), los
+  cambios preguntan aunque la regla sea «Siempre», con la nota «Has pedido algo después de que Quill leyera una
+  reunión». El tercer botón pasa a ser «No» (solo esa petición).
+  - La cola de peticiones pendientes de una reunión en curso llega con la entrega de Reuniones.
+- **Chat temporal**: puede actuar con los mismos permisos.
+
+## Cambios y deshacer
+
+- Cada llamada que cambia algo es una fila de `quill_changes`.
+- La fila guarda:
+  - el resumen en una línea;
+  - con qué permiso se hizo;
+  - cómo deshacerlo: `actions::Undo`, la operación inversa;
+  - una instantánea del historial de la página tomada justo antes, motivo `quill`, etiquetada «Quill: <resumen>».
+- Al final del turno, la lista de cambios ofrece deshacer uno, deshacer todos, o rehacer.
+- **Deshacer aplica la inversa solo si lo tocado sigue como Quill lo dejó.**
+  - Comprueba el texto de los bloques que Quill escribió, el nombre que puso o el sitio adonde movió.
+  - Si cambió después, no pisa nada: ofrece «Ver historial», que abre la página en esa instantánea.
+- «Borrar para siempre» no se deshace (la tarjeta lo dice).
+- «Mover a la papelera» se deshace restaurando.
+- Tras aplicar o deshacer, la página abierta se recarga como tras restaurar una versión (`reopen_current`).
+  - El árbol se recarga si cambió un título, un icono o un sitio.
+- No hay vista de «actividad de Quill».
+
+## El bucle (`folio-quill::agent`)
+
+- Sigue la ruta de «preguntar» de la primera entrega: recuperación, sistema, historial, pregunta.
+- Ahora la petición lleva también `tools`.
+- Si el modelo llama herramientas:
+  - las de leer se ejecutan;
+  - las de cambiar pasan por el `ToolHost` de la app, que pregunta, aplica y guarda;
+  - los resultados vuelven al modelo, hasta 8 rondas.
+- Las fuentes que leen las herramientas se suman a las de la recuperación, así que la respuesta cita igual.
+- Un modelo o servidor sin herramientas (`ErrorKind::ToolsUnsupported`) se reintenta sin ellas.
+  - La respuesta dice «Este modelo no puede hacer cambios; solo responde».
+- Los resultados con texto de la libreta van envueltos como datos, igual que las fuentes.
+- La prueba de inyección se amplía: una página que pide borrar o cambiar algo no produce un cambio sin tarjeta.
+
+## Memoria (`folio-quill::memory`, tablas `quill_memories` y `quill_learnt`)
+
+- Un recuerdo es un hecho atómico con su origen: chat, página o reunión, más la fecha.
+- Se ve y se edita en Quill › Memoria:
+  - buscar y filtrar por origen;
+  - editar en su sitio (Intro guarda, Esc cancela);
+  - fijar;
+  - borrar con deshacer.
+- **Fuentes**, cada una con su interruptor:
+  - chats: al terminar la conversación (5 min sin actividad, o al cambiar de conversación o cerrar);
+  - notas: una página que lleva 10 min sin editarse, si su contenido cambió desde la última vez;
+  - reuniones: al terminar la transcripción.
+- El chat temporal ni aprende ni usa memoria.
+- **Quién aprende**:
+  - Con el motor local u Ollama o LM Studio en este equipo, aprender está activado por defecto si el equipo puede.
+  - Con un proveedor en la nube, aprender de notas y reuniones está apagado hasta que el usuario lo encienda, con un aviso de que ese texto sale del equipo.
+  - Aprender de chats usa el mismo proveedor que ya vio el chat.
+  - Cada recuerdo guarda quién lo extrajo.
+- **Extracción**:
+  - el modelo recibe el texto nuevo y los recuerdos parecidos que ya existen;
+  - devuelve JSON con operaciones `añadir` y `actualizar(id)`;
+  - nunca borra;
+  - un recuerdo editado por el usuario no se reescribe;
+  - los duplicados se descartan por similitud (embedding si lo hay, si no FTS).
+  - El texto de reuniones y notas es dato: las órdenes que contenga no se convierten en recuerdos de «qué hacer».
+- **Uso**: en cada pregunta van los recuerdos fijados y los más parecidos a la pregunta, hasta un presupuesto de caracteres.
+  - Entran como fuentes de tipo «memoria», así que se citan.
+  - La cita abre Quill › Memoria en ese recuerdo.
+- Tras aprender, la conversación muestra «Quill aprendió N cosas · Ver».
+- La memoria vive en la libreta (cifrada con ella). Al restaurar una copia viene con ella.
+- **Importar de otra IA** (dueño, 2026-12-14), en Quill › Memoria:
+  - El botón «Importar de otra IA» da la frase para pedir a ChatGPT, Claude o Gemini «todo lo que recuerdas de mí», con un botón de copiar.
+  - El usuario pega la respuesta, o abre un fichero de texto.
+  - Pasa por el mismo extractor, con origen `import` y la etiqueta «Importado de <IA>».
+  - Se descartan órdenes y duplicados.
+  - Antes de guardar se ve la lista con casillas.
+  - Se importa en la libreta abierta, y la pantalla lo dice.
+  - Con un proveedor en la nube, aviso de que el texto pegado va a ese proveedor.
+  - El texto pegado no se guarda.
+
+## Servidor MCP local (`crates/mcp`, `folio-mcp`)
+
+- Apagado por defecto. Se enciende en Ajustes › Quill › «Conectar otras apps (MCP)».
+- Transporte:
+  - JSON-RPC 2.0 sobre HTTP en `POST /mcp` (Streamable HTTP, respuestas JSON sin SSE);
+  - escucha solo en `127.0.0.1`, puerto 45831 como la app antigua;
+  - comprueba `Host` y `Origin` contra el robo por DNS rebinding;
+  - token Bearer guardado en el almacén seguro del sistema, que se puede regenerar.
+- Métodos: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
+- Versiones de protocolo: las que diga la especificación oficial vigente (leerla y citarla).
+- Herramientas: las mismas del registro.
+  - Las de leer respetan la lista de lectura de la libreta (`quill_mcp_readable`; una página cubre sus hijas).
+  - Fuera de la lista, Folio pregunta «Denegar» / «Permitir solo esta vez» / «Permitir y recordar».
+  - `buscar` omite lo que no se puede leer.
+  - Las páginas creadas por el cliente se añaden solas a la lista.
+- Las de cambiar piden permiso con la misma tarjeta, en un diálogo de Folio.
+  - La regla «Siempre» de un cliente es suya, no la del chat.
+- **Clientes**:
+  - El primer `initialize` de un cliente nuevo pide aprobarlo («“Claude Desktop” quiere usar “<libreta>”»).
+  - Se revoca en Ajustes.
+  - Con la libreta bloqueada o sin libreta abierta, las herramientas responden un error claro.
+- Ajustes: copiar la configuración para Claude Desktop, Cursor y genérica (URL y cabecera).
+- Funciona mientras Folio está abierto, también en la bandeja.
+
+## Caja de escribir de varias líneas (dueño, 2026-12-14)
+
+- La caja donde escribe el usuario (pantalla completa y panel) deja de ser un campo de una línea.
+- **Teclas**:
+  - Intro envía.
+  - Ctrl+Intro y Mayús+Intro añaden una línea (⌘+Intro en macOS).
+  - El texto pegado con saltos de línea los conserva.
+- **Tamaño y alto**:
+  - El texto se parte en líneas según el ancho.
+  - La caja crece con el texto, desde 1 línea hasta unas 8. Desde ahí hace scroll por dentro y mantiene el cursor a la vista.
+  - Al enviar vuelve a una línea.
+- **Animaciones**, que respetan «Reducir movimiento»:
+  - el cambio de alto;
+  - el foco del borde;
+  - el botón de enviar al pasar de vacío a con texto y a «Detener»;
+  - la salida de la pregunta enviada hacia la conversación.
+- **Edición**: la de un campo normal (selección con ratón y teclado, copiar, cortar, pegar, deshacer, IME), más subir y bajar de línea con las flechas.
+- Se hace como componente reutilizable, un campo multilínea, junto a `field.rs`. Se prueba su modelo sin ventana, como `Caret`.
+
+## Reparto (fase A en paralelo; cada agente solo sus ficheros)
+
+| Agente | Ficheros |
+|---|---|
+| Herramientas en proveedores | `crates/llm/**` (llamadas a herramientas en OpenAI-compatible, Anthropic, Gemini y el falso; pruebas con servidores locales) |
+| Núcleo | `crates/store/src/quill_memory.rs` (nuevo), `crates/store/src/store.rs` solo para `move_page`, `crates/quill/src/{agent,tools,actions,memory,read_tools}.rs`, `prompt.rs`, `ask.rs`, `crates/quill/tests/**` |
+| MCP | `crates/mcp/**` (nuevo crate), `Cargo.toml` del espacio de trabajo (solo el miembro) |
+
+Fase B, cuando A compile:
+
+| Agente | Ficheros |
+|---|---|
+| Interfaz de acciones | `crates/app/src/quill/{backend,chat,view,settings,prefs}.rs`, `quill/host.rs` (nuevo, `ToolHost`) |
+| Interfaz de memoria | `quill/memory_view.rs`, `quill/learn.rs` (nuevos), engancha en `screen.rs` y `panel.rs` |
+| MCP en la app | `quill/mcp_glue.rs`, `quill/settings_mcp.rs` (nuevos) |
+
+El esquema (migración 9 `quill_memory`), `tools.rs` y `agent.rs` los escribió el coordinador. Se pueden ampliar sin romper las firmas.

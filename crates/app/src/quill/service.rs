@@ -1,0 +1,1460 @@
+//! Quill's orchestration in the app: one `QuillHub` entity per window holds the conversation shown (in the
+//! panel and in the full screen: it is the same one), the list of stored conversations, the question being
+//! answered, the background indexer and the sheets (set-up, consent, delete).
+//!
+//! Nothing here blocks the UI thread: retrieval, the model and the keyring run on threads of their own and
+//! talk back through a channel; the notebook is opened only for short reads and writes (never while a model
+//! generates). With Quill off nothing is started (no indexer, no engine).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use folio_llm::{CancelToken, Egress, ErrorKind, LlmError, ProviderKind, Region};
+use folio_quill::{Citation, OpenPage, Turn};
+use folio_ui::motion::Presence;
+use folio_ui::tokens;
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
+use gpui::{App, AppContext, Context, Entity, EventEmitter, ScrollHandle, Subscription, Task};
+
+use super::backend::{self, ConvMeta, StoredTurn};
+use super::prefs::{self, QuillPrefs};
+use crate::field::{FieldEvent, TextField};
+use crate::textarea::{AreaFocus, TextArea};
+
+/// Longest question accepted (characters).
+pub const MAX_QUESTION: usize = 4000;
+/// Earlier turns given to the model as conversation history.
+const HISTORY_TURNS: usize = 6;
+
+/// What the hub asks of the app.
+pub enum QuillEvent {
+    /// Open a cited passage: the page at the exact block.
+    OpenBlock { page_id: String, block_id: Option<String> },
+    /// Open a cited calendar event.
+    OpenEvent { event_id: String },
+    /// Show the conversation full screen (the «Quill» entry).
+    GoFull,
+    /// Back to the panel, next to the page.
+    GoPanel,
+    /// Ajustes › Quill.
+    OpenSettings,
+    /// A short message for the toasts.
+    Toast { message: String, error: bool },
+    /// Quill changed (or undid) something: reload the page if it is open, the tree if `tree_changed`.
+    Changed { page_id: Option<String>, tree_changed: bool },
+    /// Apply this appearance (`cambiar_apariencia`, or undoing it).
+    Appearance(folio_quill::tools::AppearanceChange),
+    /// «Ver historial»: the page's history at the snapshot Quill took before changing it.
+    OpenHistory { page_id: String, snapshot_id: i64 },
+    /// Ajustes › Quill on this sub-page («Puedes cambiarlo en Ajustes › Quill › Permisos»).
+    OpenSettingsPage(super::SettingsPage),
+}
+
+/// Where a conversation is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Panel,
+    Full,
+}
+
+/// The open notebook, as Quill needs it.
+#[derive(Clone)]
+pub struct NbCtx {
+    pub db: PathBuf,
+    pub id: String,
+    pub name: String,
+    pub writer: crate::writer::WriterHandle,
+}
+
+impl PartialEq for NbCtx {
+    fn eq(&self, o: &Self) -> bool {
+        self.db == o.db && self.id == o.id && self.name == o.name
+    }
+}
+
+/// What was sent with an answer (the «Qué salió del equipo» detail).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sent {
+    pub passages: usize,
+    pub from_open_page: bool,
+}
+
+/// The state of one answer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TurnState {
+    /// Before the first token: what Quill is doing («Buscando en la libreta…»).
+    Working(String),
+    Streaming,
+    /// `provider`: `None` for a stored answer whose provider this Folio does not know. `region`: where the cloud
+    /// provider promised to process it, from the endpoint used (`None`: no promise known). `via`: the host of a server
+    /// address the user set instead of the official one (shown instead of the provider; no region claimed).
+    Done { citations: Vec<Citation>, unknown: bool, egress: Egress, region: Option<Region>, via: Option<String>, provider: Option<ProviderKind>, model: String, truncated: bool },
+    Failed { kind: ErrorKind, message: String, provider: Option<ProviderKind> },
+    /// Stopped by the user; the text so far stays.
+    Cancelled,
+}
+
+#[derive(Clone, Debug)]
+pub struct UiTurn {
+    pub id: u64,
+    pub question: String,
+    pub text: String,
+    pub state: TurnState,
+    pub sent: Sent,
+    /// Kept in the notebook (it was answered in a stored conversation).
+    pub stored: bool,
+    /// Tool rows, permission cards and changes of the turn (changes.rs).
+    pub acts: super::changes::TurnActs,
+}
+
+
+/// The conversation on screen.
+#[derive(Clone, Debug, Default)]
+pub struct Chat {
+    /// Stored conversation (None: new, or temporary).
+    pub conv_id: Option<String>,
+    pub title: String,
+    /// Not stored, no trace: clearly marked.
+    pub temporary: bool,
+    /// The page that stays the context once the conversation left the panel.
+    pub pinned_page: Option<OpenPage>,
+    /// It came from the panel (the full screen says so on top).
+    pub from_panel: bool,
+    pub turns: Vec<UiTurn>,
+    /// Bumped when another conversation is shown (replays the entrance).
+    pub epoch: usize,
+}
+
+struct Running {
+    turn: u64,
+    /// The region of the endpoint the question went to (see `TurnState::Done`).
+    region: Option<Region>,
+    /// The host of a non-official server address, if the user set one.
+    via: Option<String>,
+    cancel: CancelToken,
+    _task: Task<()>,
+}
+
+/// The sheet that asks before the first request to a cloud provider.
+#[derive(Clone, Debug)]
+pub struct ConsentAsk {
+    pub kind: ProviderKind,
+    /// What to do once accepted.
+    pub then: AfterConsent,
+}
+
+#[derive(Clone, Debug)]
+pub enum AfterConsent {
+    /// Send this question (from this surface).
+    Ask(String, Surface),
+    /// Run the set-up flow's test.
+    Test,
+}
+
+/// The index of the open notebook, as Ajustes shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IndexView {
+    pub chunks: usize,
+    pub pending: usize,
+    pub vectors: usize,
+    pub paused: bool,
+    pub running: bool,
+    pub error: Option<String>,
+}
+
+/// Messages of a running question.
+enum AskMsg {
+    Step(String),
+    Sent(Sent),
+    Token(String),
+    Done(folio_quill::Answer),
+    Failed(LlmError),
+    /// Tools, permission cards and changes (host.rs).
+    Host(super::host::HostMsg),
+}
+
+/// The background indexer of one notebook.
+struct Indexer {
+    stop: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
+    _task: Task<()>,
+}
+
+pub struct QuillHub {
+    pub(crate) prefs: QuillPrefs,
+    pub(crate) nb: Option<NbCtx>,
+    /// The page open in the editor (the panel's context).
+    pub(crate) open_page: Option<OpenPage>,
+    pub(crate) recording: bool,
+    pub(crate) locked: bool,
+    /// The full screen is showing.
+    pub(crate) full: bool,
+    pub(crate) chat: Chat,
+    pub(crate) convs: Vec<ConvMeta>,
+    pub(crate) convs_loaded: bool,
+    pub(crate) input_panel: Entity<TextArea>,
+    pub(crate) input_full: Entity<TextArea>,
+    pub(crate) conv_query: Entity<TextField>,
+    pub(crate) rename_field: Entity<TextField>,
+    /// The API key field of the set-up flow and Ajustes (secret: never shown again once saved).
+    pub(crate) key_field: Entity<TextField>,
+    /// «Avanzado › Dirección del servidor» in the set-up flow.
+    pub(crate) url_field: Entity<TextField>,
+    /// The same, in Ajustes › Quill (its own field: both can be on screen).
+    pub(crate) set_url_field: Entity<TextField>,
+    /// Ajustes › Quill › «Avanzado» is open; checking the address; why it was refused.
+    pub(crate) set_url_open: bool,
+    pub(crate) set_url_busy: bool,
+    pub(crate) set_url_error: Option<String>,
+    /// Ajustes › Quill › «Región»: why the region just chosen did not answer (`true`: OpenAI's EU endpoint refused
+    /// the key, so «Usar la región Global» is offered).
+    pub(crate) set_region_problem: Option<(String, bool)>,
+    /// The panel shows the conversation list instead of the conversation.
+    pub(crate) panel_history: bool,
+    /// The conversation being renamed in the list.
+    pub(crate) renaming: Option<String>,
+    pub(crate) scroll_panel: ScrollHandle,
+    pub(crate) scroll_full: ScrollHandle,
+    running: Option<Running>,
+    next_turn: u64,
+    // -- sheets --
+    pub(crate) consent: Option<ConsentAsk>,
+    pub(crate) consent_presence: Presence,
+    pub(crate) delete_target: Option<(String, String)>,
+    pub(crate) delete_presence: Presence,
+    pub(crate) setup: super::setup::Setup,
+    pub(crate) setup_presence: Presence,
+    /// The answer whose «qué salió del equipo» detail is open (turn id).
+    pub(crate) egress_open: Option<u64>,
+    // -- background --
+    indexer: Option<Indexer>,
+    /// The open notebook's vectors in memory (questions search them in milliseconds).
+    vcache: Arc<std::sync::Mutex<folio_quill::retrieve::VectorCache>>,
+    pub(crate) index: IndexView,
+    pub(crate) engine: super::engine_glue::EngineGlue,
+    convs_task: Option<Task<()>>,
+    // -- memory (learn.rs, memory_view.rs, memory_import.rs) --
+    pub(crate) mem: super::memory_view::MemState,
+    pub(crate) learner: super::learn::Learner,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<QuillEvent> for QuillHub {}
+
+/// Test hook (debug builds only): `FOLIO_QUILL_FAKE=1` answers with the deterministic fake provider, with no
+/// model. In release builds the variable is not even read: the fake provider cannot be reached.
+pub fn fake_mode() -> bool {
+    fake_wanted(cfg!(debug_assertions), debug_env("FOLIO_QUILL_FAKE").as_deref())
+}
+
+/// Whether the fake provider is on, given the build and `FOLIO_QUILL_FAKE`.
+pub fn fake_wanted(is_debug: bool, var: Option<&str>) -> bool {
+    is_debug && var.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
+}
+
+/// A `FOLIO_QUILL_FAKE*` test variable: read in debug builds only; always `None` in release.
+pub fn debug_env(name: &str) -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var(name).ok().filter(|v| !v.is_empty())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = name;
+        None
+    }
+}
+
+impl QuillHub {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let input_panel = cx.new(|cx| TextArea::new("quill-input-panel", "Pregunta o pide algo a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare());
+        let input_full = cx.new(|cx| TextArea::new("quill-input-full", "Pregunta o pide lo que quieras a tu libreta…", cx).max_chars(MAX_QUESTION).max_lines(8).chat().bare());
+        let conv_query = cx.new(|cx| TextField::plain("quill-conv-search", "Buscar conversaciones", cx).icon(folio_ui::IconName::Search).max_chars(80));
+        let rename_field = cx.new(|cx| TextField::plain("quill-rename", "Nombre de la conversación", cx).max_chars(120));
+        let key_field = cx.new(|cx| TextField::secret("quill-key", "Pega aquí tu clave", cx).max_chars(400));
+        let url_field = cx.new(|cx| TextField::plain("quill-url", "https://…", cx).max_chars(300));
+        let set_url_field = cx.new(|cx| TextField::plain("quill-set-url", "https://…", cx).max_chars(300));
+        let subs = vec![
+            cx.subscribe(&url_field, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Changed => this.setup_url_edited(false, cx),
+                FieldEvent::Submit => this.setup_url_edited(true, cx),
+                FieldEvent::Escape => {}
+            }),
+            cx.subscribe(&set_url_field, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Changed => {
+                    this.set_url_error = None;
+                    cx.notify();
+                }
+                FieldEvent::Submit => this.settings_save_url(cx),
+                FieldEvent::Escape => {}
+            }),
+            cx.subscribe(&key_field, |this, _, ev: &FieldEvent, cx| {
+                if matches!(ev, FieldEvent::Submit) {
+                    this.setup_save_key(cx);
+                }
+            }),
+            cx.subscribe(&input_panel, |this, _, ev: &FieldEvent, cx| this.on_input(Surface::Panel, ev, cx)),
+            cx.subscribe(&input_full, |this, _, ev: &FieldEvent, cx| this.on_input(Surface::Full, ev, cx)),
+            // the composer's frame follows the focus
+            cx.subscribe(&input_panel, |_, _, _: &AreaFocus, cx| cx.notify()),
+            cx.subscribe(&input_full, |_, _, _: &AreaFocus, cx| cx.notify()),
+            cx.subscribe(&conv_query, |_, _, ev: &FieldEvent, cx| {
+                if matches!(ev, FieldEvent::Changed) {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&rename_field, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit => this.finish_rename(cx),
+                FieldEvent::Escape => {
+                    this.renaming = None;
+                    cx.notify();
+                }
+                FieldEvent::Changed => {}
+            }),
+        ];
+        let mut prefs = prefs::get(cx);
+        if fake_mode() {
+            // The fake provider stands in for a configured Quill; nothing is written to quill.json.
+            prefs.enabled = true;
+            prefs.provider.get_or_insert(ProviderKind::Fake);
+        }
+        Self {
+            prefs,
+            nb: None,
+            open_page: None,
+            recording: false,
+            locked: false,
+            full: false,
+            chat: Chat::default(),
+            convs: Vec::new(),
+            convs_loaded: false,
+            input_panel,
+            input_full,
+            conv_query,
+            rename_field,
+            key_field,
+            url_field,
+            set_url_field,
+            set_url_open: false,
+            set_url_busy: false,
+            set_url_error: None,
+            set_region_problem: None,
+            panel_history: false,
+            renaming: None,
+            scroll_panel: ScrollHandle::new(),
+            scroll_full: ScrollHandle::new(),
+            running: None,
+            next_turn: 1,
+            consent: None,
+            consent_presence: Presence::new(false),
+            delete_target: None,
+            delete_presence: Presence::new(false),
+            setup: Default::default(),
+            setup_presence: Presence::new(false),
+            egress_open: None,
+            indexer: None,
+            vcache: Default::default(),
+            index: IndexView::default(),
+            engine: Default::default(),
+            convs_task: None,
+            mem: super::memory_view::MemState::new(cx),
+            learner: Default::default(),
+            _subs: subs,
+        }
+    }
+
+    // -- context from the app ------------------------------------------------------------------
+
+    /// The notebook opened or closed (`None`). Another notebook never sees this one's conversation.
+    pub fn set_notebook(&mut self, nb: Option<NbCtx>, cx: &mut Context<Self>) {
+        if self.nb == nb {
+            return;
+        }
+        self.cancel(cx);
+        self.stop_indexer();
+        self.nb = nb;
+        self.chat = Chat { epoch: self.chat.epoch + 1, ..Default::default() };
+        self.convs.clear();
+        self.convs_loaded = false;
+        self.index = IndexView::default();
+        self.close_sheets(cx);
+        self.vcache = Default::default();
+        if let Some(nb) = &self.nb {
+            let w = nb.writer.clone();
+            std::thread::spawn(move || backend::fail_streaming(&w));
+            self.load_convs(cx);
+            self.start_indexer(cx);
+        }
+        // memory: its own list and learner per notebook
+        self.memory_notebook_changed(cx);
+        self.learn_sync(cx);
+        if self.prefs.enabled && self.prefs.provider.is_some_and(|k| k.needs_key()) {
+            // Which keys are saved (Ajustes shows it); the keyring is read off the UI thread, and only
+            // once Quill is in use.
+            std::thread::spawn(super::keys::refresh_all);
+        }
+        cx.notify();
+    }
+
+    /// What the editor shows, whether a meeting records, whether the notebook is locked.
+    pub fn set_context(&mut self, open_page: Option<OpenPage>, recording: bool, locked: bool, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.open_page != open_page {
+            self.open_page = open_page;
+            changed = true;
+        }
+        if self.recording != recording {
+            self.recording = recording;
+            // A meeting transcription comes first: the index waits and the engine lets go of the GPU.
+            if let Some(ix) = &self.indexer {
+                ix.pause.store(recording, Ordering::SeqCst);
+            }
+            self.index.paused = recording;
+            self.engine.set_recording(recording);
+            changed = true;
+        }
+        if self.locked != locked {
+            self.locked = locked;
+            if locked {
+                self.cancel(cx);
+                self.close_sheets(cx);
+            }
+            changed = true;
+        }
+        if changed {
+            self.learn_sync(cx); // memory: never learns while recording or locked
+            cx.notify();
+        }
+    }
+
+    pub fn set_full(&mut self, full: bool, cx: &mut Context<Self>) {
+        if self.full != full {
+            self.full = full;
+            if full {
+                self.engine.warm_if_ready(&self.prefs);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The panel's Quill tab came into view.
+    pub fn panel_shown(&mut self, cx: &mut Context<Self>) {
+        self.engine.warm_if_ready(&self.prefs);
+        cx.notify();
+    }
+
+    /// The preferences changed (Ajustes, set-up): follow them.
+    pub fn reload_prefs(&mut self, cx: &mut Context<Self>) {
+        let mut p = prefs::get(cx);
+        if fake_mode() {
+            p.enabled = true;
+            p.provider.get_or_insert(ProviderKind::Fake);
+        }
+        // The index also runs for the local MCP server (`buscar`), with Quill off (mcp_glue.rs).
+        let was_enabled = self.prefs.enabled || self.prefs.mcp.enabled;
+        let embeddings_changed = p.local_embeddings != self.prefs.local_embeddings;
+        // Free the engine only when it stops being the model in use (the set-up flow's test may have just
+        // loaded the very model that is now chosen).
+        let engine_model = |q: &QuillPrefs| (q.provider == Some(ProviderKind::Embedded)).then(|| q.model_for(ProviderKind::Embedded));
+        let engine_changed = engine_model(&self.prefs).is_some() && engine_model(&p) != engine_model(&self.prefs);
+        self.prefs = p;
+        if engine_changed {
+            self.engine.unload();
+        }
+        if (self.prefs.enabled || self.prefs.mcp.enabled) != was_enabled || embeddings_changed {
+            self.stop_indexer();
+            self.start_indexer(cx);
+        }
+        if !self.prefs.enabled {
+            self.engine.unload();
+        }
+        self.learn_sync(cx); // memory: follows the provider and the switches
+        cx.notify();
+    }
+
+    pub(crate) fn change_prefs(&mut self, f: impl FnOnce(&mut QuillPrefs), cx: &mut Context<Self>) {
+        prefs::update(cx, f);
+        self.reload_prefs(cx);
+    }
+
+    // -- the open page as context -------------------------------------------------------------
+
+    /// The page given as context: in the panel the one in the editor; once the conversation went full
+    /// screen, the one it had then.
+    pub fn context_page(&self, surface: Surface) -> Option<OpenPage> {
+        match surface {
+            Surface::Panel => self.open_page.clone(),
+            Surface::Full => self.chat.pinned_page.clone(),
+        }
+    }
+
+    /// «Seguir a pantalla completa»: the open page stays the context.
+    pub fn go_full(&mut self, cx: &mut Context<Self>) {
+        self.chat.pinned_page = self.open_page.clone();
+        self.chat.from_panel = true;
+        cx.emit(QuillEvent::GoFull);
+        cx.notify();
+    }
+
+    /// «Seguir en el panel».
+    pub fn go_panel(&mut self, cx: &mut Context<Self>) {
+        self.chat.from_panel = false;
+        self.chat.pinned_page = None;
+        cx.emit(QuillEvent::GoPanel);
+        cx.notify();
+    }
+
+    /// Quill opened from the menu (no page: a conversation of its own, unless it came from the panel).
+    pub fn opened_from_menu(&mut self, cx: &mut Context<Self>) {
+        if !self.chat.from_panel && self.chat.turns.is_empty() {
+            self.chat.pinned_page = None;
+        }
+        cx.notify();
+    }
+
+    // -- composer ------------------------------------------------------------------------------
+
+    fn on_input(&mut self, surface: Surface, ev: &FieldEvent, cx: &mut Context<Self>) {
+        match ev {
+            FieldEvent::Submit => self.submit(surface, cx),
+            FieldEvent::Escape => {
+                if self.running.is_some() {
+                    self.cancel(cx);
+                }
+            }
+            FieldEvent::Changed => cx.notify(),
+        }
+    }
+
+    pub(crate) fn input(&self, surface: Surface) -> &Entity<TextArea> {
+        match surface {
+            Surface::Panel => &self.input_panel,
+            Surface::Full => &self.input_full,
+        }
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Send what the composer of `surface` holds.
+    pub fn submit(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        let text = self.input(surface).read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if self.ask(text, surface, cx) {
+            self.input(surface).update(cx, |f, cx| f.clear(cx));
+        }
+    }
+
+    /// Ask `question`. Returns false when it could not be sent yet (no model, or the consent sheet is up:
+    /// the text then stays in the composer).
+    pub fn ask(&mut self, question: String, surface: Surface, cx: &mut Context<Self>) -> bool {
+        if self.nb.is_none() || self.locked {
+            return false;
+        }
+        if !self.prefs.configured() {
+            self.open_setup(None, cx);
+            return false;
+        }
+        let Some(kind) = self.prefs.provider else {
+            self.open_setup(None, cx);
+            return false;
+        };
+        // The fake provider playing a cloud one (debug test mode) asks like that one.
+        let kind = if kind == ProviderKind::Fake { backend::fake_as().unwrap_or(kind) } else { kind };
+        if needs_consent(kind) && !self.prefs.has_consent(kind) {
+            self.ask_consent(kind, AfterConsent::Ask(question, surface), cx);
+            return false;
+        }
+        let id = self.next_turn;
+        self.next_turn += 1;
+        self.chat.turns.push(UiTurn {
+            id,
+            question,
+            text: String::new(),
+            state: TurnState::Working("Buscando en la libreta…".into()),
+            sent: Sent::default(),
+            stored: false,
+            acts: Default::default(),
+        });
+        self.run_turn(id, surface, cx);
+        true
+    }
+
+    /// Ask the failed or stopped last question again.
+    pub fn retry(&mut self, turn: u64, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        let surface = if self.full { Surface::Full } else { Surface::Panel };
+        let (true, Some(kind)) = (self.prefs.configured(), self.prefs.provider) else {
+            self.open_setup(None, cx);
+            return;
+        };
+        let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) else { return };
+        // The fake provider playing a cloud one (debug test mode) asks like that one.
+        let kind = if kind == ProviderKind::Fake { backend::fake_as().unwrap_or(kind) } else { kind };
+        if needs_consent(kind) && !self.prefs.has_consent(kind) {
+            let q = t.question.clone();
+            self.chat.turns.retain(|t| t.id != turn);
+            self.ask_consent(kind, AfterConsent::Ask(q, surface), cx);
+            return;
+        }
+        t.text.clear();
+        t.state = TurnState::Working("Buscando en la libreta…".into());
+        t.sent = Sent::default();
+        t.acts = Default::default();
+        self.run_turn(turn, surface, cx);
+    }
+
+    /// Stop the answer being written; what came so far stays.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.running.take() else { return };
+        r.cancel.cancel();
+        let mut stopped = None;
+        if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == r.turn) {
+            t.state = TurnState::Cancelled;
+            // cards still waiting are refused (the question's thread sees the cancel too)
+            t.acts.cancel_cards();
+            if !t.acts.changes.is_empty() && !self.chat.temporary {
+                // what was already changed stays listed (and undoable) with the stopped answer
+                stopped = Some(backend::StoredTurn::stopped(t));
+            }
+        }
+        if let Some(st) = stopped {
+            self.store_turn(r.turn, st, cx);
+        }
+        crate::diag::info("quill: respuesta detenida", &[]);
+        cx.notify();
+    }
+
+    fn history_before(&self, turn: u64) -> Vec<Turn> {
+        let done: Vec<Turn> = self
+            .chat
+            .turns
+            .iter()
+            .take_while(|t| t.id != turn)
+            .filter(|t| matches!(t.state, TurnState::Done { .. }))
+            .map(|t| Turn { question: t.question.clone(), answer: t.text.clone() })
+            .collect();
+        let skip = done.len().saturating_sub(HISTORY_TURNS);
+        done.into_iter().skip(skip).collect()
+    }
+
+    fn run_turn(&mut self, turn: u64, surface: Surface, cx: &mut Context<Self>) {
+        let Some(nb) = self.nb.clone() else { return };
+        let Some(t) = self.chat.turns.iter().find(|t| t.id == turn) else { return };
+        let question = t.question.clone();
+        let history = self.history_before(turn);
+        let open = self.context_page(surface);
+        let Some(mut setup) = backend::ProviderSetup::from_prefs(&self.prefs) else {
+            // No provider (the gate cards show the set-up); never a stand-in.
+            if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
+                t.state = TurnState::Failed { kind: ErrorKind::ModelNotFound, message: "No hay ningún proveedor elegido.".into(), provider: None };
+            }
+            cx.notify();
+            return;
+        };
+        if let Some(m) = backend::fake_model_for_question(setup.kind) {
+            setup.model = m;
+        }
+        let embed = self.prefs.local_embeddings;
+        let host = backend::HostSetup {
+            writer: nb.writer.clone(),
+            conversation_id: if self.chat.temporary { None } else { self.chat.conv_id.clone() },
+            temporary: self.chat.temporary,
+            rules: folio_quill::tools::Action::ALL.into_iter().map(|a| (a, self.prefs.rule(a))).collect(),
+            appearance: super::host::appearance_now(cx),
+        };
+        let (region, via) = endpoint_of(setup.kind, &setup.base_url);
+        let cancel = CancelToken::new();
+        let (tx, mut rx) = unbounded::<AskMsg>();
+        let job_cancel = cancel.clone();
+        let engine = self.engine.handle();
+        let vcache = self.vcache.clone();
+        std::thread::Builder::new()
+            .name("folio-quill-ask".into())
+            .spawn(move || ask_thread(nb.db, vcache, question, history, open, setup, embed, engine, host, job_cancel, tx))
+            .ok();
+        crate::diag::info("quill: pregunta", &[("proveedor", setup_word(&self.prefs).into()), ("contexto", self.context_page(surface).is_some().into())]);
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(msg) = rx.next().await {
+                let go_on = this.update(cx, |this, cx| this.on_ask_msg(turn, msg, cx)).unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+        });
+        self.running = Some(Running { turn, region, via, cancel, _task: task });
+        self.scroll_to_end();
+        cx.notify();
+    }
+
+    /// One message of the running question. Returns false when the question is over.
+    fn on_ask_msg(&mut self, turn: u64, msg: AskMsg, cx: &mut Context<Self>) -> bool {
+        if self.running.as_ref().map(|r| r.turn) != Some(turn) {
+            return false; // cancelled (or another conversation is shown)
+        }
+        let near = self.near_end();
+        let region_now = self.running.as_ref().and_then(|r| r.region);
+        let via_now = self.running.as_ref().and_then(|r| r.via.clone());
+        // (In the debug test mode the fake provider may be playing another one: its cards name that one.)
+        let provider_now = match self.prefs.provider {
+            Some(ProviderKind::Fake) => super::backend::fake_as().or(Some(ProviderKind::Fake)),
+            p => p,
+        };
+        let msg = match msg {
+            AskMsg::Host(m) => {
+                let near = self.near_end();
+                self.on_host_msg(turn, m, cx);
+                if near {
+                    self.scroll_to_end();
+                }
+                return true;
+            }
+            m => m,
+        };
+        let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) else {
+            self.running = None;
+            return false;
+        };
+        let mut to_store: Option<StoredTurn> = None;
+        let over = match msg {
+            AskMsg::Step(s) => {
+                if !matches!(t.state, TurnState::Streaming) {
+                    t.state = TurnState::Working(s);
+                }
+                false
+            }
+            AskMsg::Sent(s) => {
+                t.sent = s;
+                false
+            }
+            AskMsg::Token(tok) => {
+                t.text.push_str(&tok);
+                t.state = TurnState::Streaming;
+                false
+            }
+            AskMsg::Done(a) => {
+                t.text = a.text.clone();
+                t.state = TurnState::Done {
+                    citations: a.citations.clone(),
+                    unknown: a.unknown,
+                    egress: a.egress.clone(),
+                    region: if matches!(a.egress, Egress::Cloud { .. }) { region_now } else { None },
+                    via: if matches!(a.egress, Egress::Cloud { .. }) { via_now.clone() } else { None },
+                    provider: Some(a.provider),
+                    model: a.model.clone(),
+                    truncated: a.truncated,
+                };
+                crate::diag::info("quill: respuesta", &[("citas", a.citations.len().into()), ("no_lo_se", a.unknown.into()), ("salio", a.egress.left_machine().into())]);
+                let mut stored = StoredTurn::from_answer(&t.question, &a, t.sent.clone());
+                stored.acts = t.acts.clone();
+                if matches!(a.egress, Egress::Cloud { .. }) {
+                    stored.region = region_now;
+                    stored.via = via_now;
+                }
+                to_store = Some(stored);
+                true
+            }
+            AskMsg::Host(_) => false,
+            AskMsg::Failed(e) => {
+                let provider = provider_now;
+                t.state = if e.kind == ErrorKind::Cancelled {
+                    TurnState::Cancelled
+                } else {
+                    TurnState::Failed { kind: e.kind, message: e.message.clone(), provider }
+                };
+                crate::diag::warn("quill: fallo", &[("tipo", error_word(e.kind).into())]);
+                true
+            }
+        };
+        if over {
+            self.running = None;
+            self.engine.touch();
+        }
+        if let Some(st) = to_store.filter(|_| !self.chat.temporary) {
+            self.store_turn(turn, st, cx);
+        }
+        if near {
+            self.scroll_to_end();
+        }
+        cx.notify();
+        !over
+    }
+
+    fn near_end(&self) -> bool {
+        let h = if self.full { &self.scroll_full } else { &self.scroll_panel };
+        let max = h.max_offset().y;
+        let off = -h.offset().y;
+        max - off < gpui::px(120.)
+    }
+
+    pub(crate) fn scroll_to_end(&self) {
+        self.scroll_panel.scroll_to_bottom();
+        self.scroll_full.scroll_to_bottom();
+    }
+
+    // -- conversations -------------------------------------------------------------------------
+
+    fn store_turn(&mut self, turn: u64, stored: StoredTurn, cx: &mut Context<Self>) {
+        let Some(nb) = self.nb.clone() else { return };
+        let conv = self.chat.conv_id.clone();
+        let title = if self.chat.title.is_empty() { title_from(&stored.question) } else { self.chat.title.clone() };
+        let context = self.chat.pinned_page.clone().or_else(|| self.open_page.clone()).map(|p| p.page_id);
+        let epoch = self.chat.epoch;
+        let task = cx.background_spawn(async move {
+            let id = match conv {
+                Some(id) => id,
+                None => backend::create_conversation(&nb.writer, &title, context.as_deref())?,
+            };
+            let msg_id = backend::append_turn(&nb.writer, &id, &stored)?;
+            Ok::<_, anyhow::Error>((id, title, msg_id))
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok((id, title, msg_id)) => {
+                    if this.chat.epoch == epoch {
+                        this.chat.conv_id = Some(id);
+                        this.chat.title = title;
+                        if let Some(t) = this.chat.turns.iter_mut().find(|t| t.id == turn) {
+                            t.stored = true;
+                            t.acts.msg_id = Some(msg_id);
+                        }
+                    }
+                    this.load_convs(cx);
+                }
+                Err(e) => {
+                    eprintln!("[folio] quill: could not store the turn: {e:#}");
+                    cx.emit(QuillEvent::Toast { message: "No se pudo guardar la conversación en la libreta.".into(), error: true });
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn load_convs(&mut self, cx: &mut Context<Self>) {
+        let Some(nb) = self.nb.clone() else { return };
+        let task = cx.background_spawn(async move { backend::list_conversations(&nb.db) });
+        self.convs_task = Some(cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(list) => this.convs = list,
+                    Err(e) => eprintln!("[folio] quill: could not list conversations: {e:#}"),
+                }
+                this.convs_loaded = true;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// A new conversation (the current one is kept in the list if it was stored).
+    pub fn new_chat(&mut self, cx: &mut Context<Self>) {
+        self.learn_chat_left(); // memory: the conversation left is learnt now
+        self.memory_close(cx);
+        self.cancel(cx);
+        let pinned = if self.full { self.chat.pinned_page.clone() } else { None };
+        let from_panel = self.full && self.chat.from_panel;
+        self.chat = Chat { epoch: self.chat.epoch + 1, pinned_page: pinned, from_panel, ..Default::default() };
+        cx.notify();
+    }
+
+    /// Switch the temporary chat on or off. Turning it on starts a clean, unstored conversation.
+    pub fn toggle_temporary(&mut self, cx: &mut Context<Self>) {
+        let on = !self.chat.temporary;
+        if on || !self.chat.turns.is_empty() {
+            self.new_chat(cx);
+        }
+        self.chat.temporary = on;
+        cx.notify();
+    }
+
+    /// Show a stored conversation.
+    pub fn open_conv(&mut self, id: String, cx: &mut Context<Self>) {
+        self.memory_close(cx); // memory: back to the conversation
+        if self.chat.conv_id.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        self.learn_chat_left();
+        let Some(nb) = self.nb.clone() else { return };
+        self.cancel(cx);
+        let meta = self.convs.iter().find(|c| c.id == id).cloned();
+        let epoch = self.chat.epoch + 1;
+        self.chat = Chat {
+            conv_id: Some(id.clone()),
+            title: meta.as_ref().map(|m| m.title.clone()).unwrap_or_default(),
+            epoch,
+            ..Default::default()
+        };
+        let task = cx.background_spawn(async move {
+            let turns = backend::load_conversation(&nb.db, &id)?;
+            let page = match meta.and_then(|m| m.context_page) {
+                Some(pid) => backend::page_title(&nb.db, &pid).ok().flatten().map(|title| OpenPage { page_id: pid, title }),
+                None => None,
+            };
+            Ok::<_, anyhow::Error>((turns, page))
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| {
+                if this.chat.epoch != epoch {
+                    return;
+                }
+                match res {
+                    Ok((turns, page)) => {
+                        this.chat.pinned_page = page;
+                        for st in turns {
+                            let id = this.next_turn;
+                            this.next_turn += 1;
+                            this.chat.turns.push(st.into_ui(id));
+                        }
+                        this.scroll_to_end();
+                    }
+                    Err(e) => cx.emit(QuillEvent::Toast { message: format!("No se pudo abrir la conversación: {e:#}"), error: true }),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn start_rename(&mut self, id: String, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let title = self.convs.iter().find(|c| c.id == id).map(|c| c.title.clone()).unwrap_or_default();
+        self.rename_field.update(cx, |f, cx| {
+            f.set_value(&title, cx);
+            f.select_all(cx);
+            f.focus(window, cx);
+        });
+        self.renaming = Some(id);
+        cx.notify();
+    }
+
+    pub(crate) fn finish_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.renaming.take() else { return };
+        let title = self.rename_field.read(cx).value().trim().to_string();
+        let Some(nb) = self.nb.clone() else { return };
+        if title.is_empty() {
+            cx.notify();
+            return;
+        }
+        if let Some(c) = self.convs.iter_mut().find(|c| c.id == id) {
+            c.title = title.clone();
+        }
+        if self.chat.conv_id.as_deref() == Some(id.as_str()) {
+            self.chat.title = title.clone();
+        }
+        let task = cx.background_spawn(async move { backend::rename_conversation(&nb.writer, &id, &title) });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = task.await {
+                this.update(cx, |this, cx| {
+                    cx.emit(QuillEvent::Toast { message: format!("No se pudo renombrar: {e:#}"), error: true });
+                    this.load_convs(cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn ask_delete(&mut self, id: String, cx: &mut Context<Self>) {
+        let title = self.convs.iter().find(|c| c.id == id).map(|c| c.title.clone()).unwrap_or_default();
+        self.delete_target = Some((id, title));
+        let hold = tokens(cx).motion_base;
+        self.delete_presence.set(true, hold, cx);
+    }
+
+    pub fn cancel_delete(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.delete_presence.set(false, hold, cx);
+    }
+
+    pub fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.delete_presence.set(false, hold, cx);
+        let (Some((id, _)), Some(nb)) = (self.delete_target.clone(), self.nb.clone()) else { return };
+        if self.chat.conv_id.as_deref() == Some(id.as_str()) {
+            self.new_chat(cx);
+        }
+        self.convs.retain(|c| c.id != id);
+        let task = cx.background_spawn(async move { backend::delete_conversation(&nb.writer, &id) });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(()) => cx.emit(QuillEvent::Toast { message: "Conversación borrada.".into(), error: false }),
+                    Err(e) => cx.emit(QuillEvent::Toast { message: format!("No se pudo borrar la conversación: {e:#}"), error: true }),
+                }
+                this.load_convs(cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The stored conversations matching the search field.
+    pub(crate) fn filtered_convs(&self, cx: &App) -> Vec<ConvMeta> {
+        let q = fold(self.conv_query.read(cx).value());
+        self.convs.iter().filter(|c| q.is_empty() || fold(&c.title).contains(&q)).cloned().collect()
+    }
+
+    // -- citations -----------------------------------------------------------------------------
+
+    pub fn open_citation(&mut self, c: &Citation, cx: &mut Context<Self>) {
+        let s = &c.source;
+        if let Some(id) = s.memory_id() {
+            // memory: a cited memory opens Quill › Memoria on it
+            self.open_memory(Some(id), cx);
+        } else if let Some(ev) = &s.event_id {
+            cx.emit(QuillEvent::OpenEvent { event_id: ev.clone() });
+        } else if let Some(p) = &s.page_id {
+            cx.emit(QuillEvent::OpenBlock { page_id: p.clone(), block_id: s.block_id.clone() });
+        }
+    }
+
+    // -- consent -------------------------------------------------------------------------------
+
+    pub(crate) fn ask_consent(&mut self, kind: ProviderKind, then: AfterConsent, cx: &mut Context<Self>) {
+        self.consent = Some(ConsentAsk { kind, then });
+        let hold = tokens(cx).motion_base;
+        self.consent_presence.set(true, hold, cx);
+        cx.notify();
+    }
+
+    pub fn consent_answer(&mut self, accepted: bool, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.consent_presence.set(false, hold, cx);
+        let Some(ask) = self.consent.clone() else { return };
+        if !accepted {
+            if let AfterConsent::Ask(q, surface) = &ask.then {
+                // The question goes back to the composer: nothing was sent.
+                let q = q.clone();
+                self.input(*surface).update(cx, |f, cx| f.set_value(&q, cx));
+            }
+            cx.notify();
+            return;
+        }
+        let id = ask.kind.id().to_string();
+        self.change_prefs(|p| {
+            if !p.consent.contains(&id) {
+                p.consent.push(id);
+            }
+        }, cx);
+        crate::diag::info("quill: consentimiento aceptado", &[("proveedor", ask.kind.id().into())]);
+        match ask.then {
+            AfterConsent::Ask(q, surface) => {
+                // The question waited in the composer: it goes now, so the composer empties.
+                let waiting = self.input(surface).read(cx).value().trim() == q.trim();
+                if self.ask(q, surface, cx) && waiting {
+                    self.input(surface).update(cx, |f, cx| f.clear(cx));
+                }
+            }
+            AfterConsent::Test => self.setup_test(cx),
+        }
+    }
+
+    pub fn revoke_consent(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
+        let id = kind.id().to_string();
+        self.change_prefs(|p| p.consent.retain(|c| *c != id), cx);
+        crate::diag::info("quill: consentimiento retirado", &[("proveedor", kind.id().into())]);
+    }
+
+    pub(crate) fn close_sheets(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        if self.consent_presence.is_open() {
+            self.consent_presence.set(false, hold, cx);
+        }
+        if self.delete_presence.is_open() {
+            self.delete_presence.set(false, hold, cx);
+        }
+        if self.setup_presence.is_open() {
+            self.setup_presence.set(false, hold, cx);
+        }
+        self.egress_open = None;
+    }
+
+
+    // -- the index -----------------------------------------------------------------------------
+
+    fn start_indexer(&mut self, cx: &mut Context<Self>) {
+        // Quill, or the local MCP server's `buscar` (mcp_glue.rs).
+        if self.indexer.is_some() || !(self.prefs.enabled || self.prefs.mcp.enabled) {
+            return;
+        }
+        let Some(nb) = self.nb.clone() else { return };
+        let stop = Arc::new(AtomicBool::new(false));
+        let pause = Arc::new(AtomicBool::new(self.recording));
+        let (tx, mut rx) = unbounded::<backend::IndexReport>();
+        let (s2, p2) = (stop.clone(), pause.clone());
+        // Vectors only with Quill on: for the MCP server alone, words (no model is loaded for it).
+        let embed = self.prefs.local_embeddings && self.prefs.enabled;
+        let engine = self.engine.handle();
+        std::thread::Builder::new()
+            .name("folio-quill-index".into())
+            .spawn(move || backend::index_loop(nb.db, nb.writer, embed, engine, s2, p2, tx))
+            .ok();
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(r) = rx.next().await {
+                if this.update(cx, |this, cx| {
+                    this.index.chunks = r.chunks;
+                    this.index.pending = r.pending;
+                    this.index.vectors = r.vectors;
+                    this.index.running = r.running;
+                    this.index.error = r.error.clone();
+                    cx.notify();
+                })
+                .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.indexer = Some(Indexer { stop, pause, _task: task });
+        self.index.paused = self.recording;
+    }
+
+    fn stop_indexer(&mut self) {
+        if let Some(ix) = self.indexer.take() {
+            ix.stop.store(true, Ordering::SeqCst);
+        }
+        self.index.running = false;
+    }
+
+    /// «Reconstruir el índice»: everything is chunked again (in the background).
+    pub fn rebuild_index(&mut self, cx: &mut Context<Self>) {
+        let Some(nb) = self.nb.clone() else { return };
+        self.stop_indexer();
+        self.index = IndexView { paused: self.recording, ..Default::default() };
+        let task = cx.background_spawn(async move { backend::rebuild_index(&nb.writer) });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = res {
+                    cx.emit(QuillEvent::Toast { message: format!("No se pudo reconstruir el índice: {e:#}"), error: true });
+                } else {
+                    cx.emit(QuillEvent::Toast { message: "El índice se está reconstruyendo en segundo plano.".into(), error: false });
+                }
+                this.start_indexer(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // -- set-up --------------------------------------------------------------------------------
+
+    pub fn open_setup(&mut self, start: Option<super::setup::Path>, cx: &mut Context<Self>) {
+        self.setup = super::setup::Setup::start(start, &self.prefs);
+        let hold = tokens(cx).motion_slow;
+        self.setup_presence.set(true, hold, cx);
+        self.setup_enter(cx);
+        cx.notify();
+    }
+
+    pub fn close_setup(&mut self, cx: &mut Context<Self>) {
+        let hold = tokens(cx).motion_base;
+        self.setup_presence.set(false, hold, cx);
+        self.setup.cancel_work();
+        cx.notify();
+    }
+}
+
+impl Drop for QuillHub {
+    fn drop(&mut self) {
+        self.stop_indexer();
+        if let Some(r) = self.running.take() {
+            r.cancel.cancel();
+        }
+    }
+}
+
+/// Cloud providers ask before their first request.
+pub fn needs_consent(kind: ProviderKind) -> bool {
+    kind.needs_key()
+}
+
+/// The cloud providers, in the order Quill offers them: Mistral (European, recommended) first.
+pub fn cloud_kinds() -> Vec<ProviderKind> {
+    vec![ProviderKind::Mistral, ProviderKind::OpenAi, ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta, ProviderKind::DeepSeek]
+}
+
+/// Marked «Recomendada» (owner, 2026-12-14): the local options and Mistral.
+pub fn recommended(kind: ProviderKind) -> bool {
+    kind.recommended()
+}
+
+/// What is true about where a cloud provider processes what Quill sends, for the chosen region (only what each
+/// provider's docs promise; sources in `folio_llm::Region`). `None` for local providers.
+pub fn provider_note(kind: ProviderKind, region: Option<Region>) -> Option<&'static str> {
+    Some(match (kind, region) {
+        // https://docs.mistral.ai/studio-api/regional-inference (regional inference billed at 1.1×)
+        (ProviderKind::Mistral, Some(Region::Eu)) => "Empresa europea. Responde desde servidores en la UE (Mistral cobra un 10 % más).",
+        (ProviderKind::Mistral, _) => "Empresa europea; con la región global no garantiza dónde se procesa.",
+        // https://developers.openai.com/api/docs/guides/data-residency
+        (ProviderKind::OpenAi, Some(Region::Eu)) => "Procesa y guarda en Europa. Necesita una clave de un proyecto con residencia en Europa.",
+        (ProviderKind::OpenAi, _) => "Con la región global no garantiza dónde se procesa.",
+        // https://platform.claude.com/docs/en/manage-claude/data-residency; Gemini API terms; dev.meta.ai: no EU
+        // option, and no promise of where it is processed.
+        (ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Meta, _) => NO_EU_MAY,
+        // https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html: «we directly collect, process and
+        // store your Personal Data in People's Republic of China».
+        (ProviderKind::DeepSeek, _) => NO_EU_CHINA,
+        _ => return None,
+    })
+}
+
+const NO_EU_MAY: &str = "No tiene versión para la Unión Europea: tus preguntas y lo que Quill lea pueden procesarse fuera de la UE.";
+const NO_EU_CHINA: &str = "No tiene versión para la Unión Europea: tus preguntas y lo que Quill lea se procesan y se guardan en China.";
+
+/// The visible notice for a cloud provider with no EU option (shown in the set-up flow and Ajustes).
+pub fn no_eu_notice(kind: ProviderKind) -> Option<&'static str> {
+    (kind.needs_key() && kind.regions().is_empty()).then(|| provider_note(kind, None)).flatten()
+}
+
+/// OpenAI's EU endpoint only takes keys of projects created with European data residency
+/// (<https://developers.openai.com/api/docs/guides/data-residency>): a refused key there most likely is not one.
+pub fn eu_key_refused(kind: ProviderKind, url: &str, err: ErrorKind) -> bool {
+    kind == ProviderKind::OpenAi && err == ErrorKind::Auth && prefs::host_of(url) == "eu.api.openai.com"
+}
+
+pub const EU_KEY_REFUSED: &str =
+    "Esta clave no es de un proyecto de OpenAI con residencia en Europa. Crea uno con residencia en Europa o cambia a la región Global.";
+
+/// What the egress line can say about an endpoint: the region of an official address, or the host of the
+/// user's own address (never a region for it). Only for providers with a key.
+pub fn endpoint_of(kind: ProviderKind, url: &str) -> (Option<Region>, Option<String>) {
+    if !kind.needs_key() || url.trim().is_empty() {
+        return (None, None);
+    }
+    if prefs::is_official(kind, url) {
+        (Region::of_url(url), None)
+    } else {
+        (None, Some(prefs::host_of(url)).filter(|h| !h.is_empty()))
+    }
+}
+
+/// « (UE)» after a provider's name when the endpoint promised a region; nothing for global or unknown.
+pub fn region_suffix(region: Option<Region>) -> String {
+    match region {
+        Some(r @ (Region::Eu | Region::Us)) => format!(" ({})", r.label()),
+        _ => String::new(),
+    }
+}
+
+/// Short name for pickers («Claude» rather than «Anthropic»).
+/// A model as people read it: the catalogue's name for Folio's engine («Qwen3.5 0.8B»), the id otherwise.
+pub fn model_display(kind: ProviderKind, model: &str) -> String {
+    match kind {
+        ProviderKind::Embedded => folio_llm::catalog::by_id(model).map(|m| m.name.to_string()).unwrap_or_else(|| model.to_string()),
+        _ => model.to_string(),
+    }
+}
+
+pub fn short_label(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::Anthropic => "Claude",
+        ProviderKind::Gemini => "Gemini",
+        ProviderKind::OpenAi => "OpenAI",
+        ProviderKind::Mistral => "Mistral",
+        ProviderKind::Meta => "Meta",
+        ProviderKind::DeepSeek => "DeepSeek",
+        k => k.label(),
+    }
+}
+
+fn setup_word(p: &QuillPrefs) -> &'static str {
+    p.provider.map(|k| k.id()).unwrap_or("none")
+}
+
+pub(crate) fn error_word(k: ErrorKind) -> &'static str {
+    match k {
+        ErrorKind::Auth => "auth",
+        ErrorKind::RateLimit => "rate",
+        ErrorKind::Network => "network",
+        ErrorKind::ModelNotFound => "model",
+        ErrorKind::ContextTooLong => "context",
+        ErrorKind::Server => "server",
+        ErrorKind::BadRequest => "bad_request",
+        ErrorKind::Cancelled => "cancelled",
+        ErrorKind::Engine => "engine",
+        ErrorKind::ToolsUnsupported => "tools",
+    }
+}
+
+/// A conversation's first title: the start of its first question.
+pub fn title_from(q: &str) -> String {
+    let one = q.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= 60 {
+        return one;
+    }
+    let cut: String = one.chars().take(58).collect();
+    let cut = cut.rsplit_once(' ').map(|(a, _)| a.to_string()).filter(|a| a.chars().count() > 30).unwrap_or(cut);
+    format!("{cut}…")
+}
+
+fn fold(s: &str) -> String {
+    s.to_lowercase().chars().map(|c| match c { 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n', _ => c }).collect()
+}
+
+/// The question's thread: retrieve, start the model if needed, stream the answer.
+#[allow(clippy::too_many_arguments)]
+fn ask_thread(
+    db: PathBuf,
+    vcache: Arc<std::sync::Mutex<folio_quill::retrieve::VectorCache>>,
+    question: String,
+    history: Vec<Turn>,
+    open: Option<OpenPage>,
+    setup: backend::ProviderSetup,
+    embed: bool,
+    engine: super::engine_glue::EngineHandle,
+    host: backend::HostSetup,
+    cancel: CancelToken,
+    tx: UnboundedSender<AskMsg>,
+) {
+    let send = |m: AskMsg| {
+        let _ = tx.unbounded_send(m);
+    };
+    let fail = |e: LlmError| {
+        let _ = tx.unbounded_send(AskMsg::Failed(e));
+    };
+    // The provider first: a missing key or a stopped server is said before reading anything.
+    let mut step = |s: &str| send(AskMsg::Step(s.to_string()));
+    let provider = match backend::make_provider(&setup, &engine, &cancel, &mut step) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    if cancel.is_cancelled() {
+        return fail(LlmError::cancelled());
+    }
+    send(AskMsg::Step("Buscando en la libreta…".into()));
+    let embedder = if embed { engine.embedder() } else { None };
+    let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &setup, &cancel) {
+        Ok(s) => s,
+        Err(e) => return fail(e),
+    };
+    // memory: pinned memories and the closest to the question (none in a temporary chat)
+    let budget = super::memory_view::memory_budget(backend::context_tokens(&setup));
+    sources.extend(super::memory_view::memory_sources_for(&db, embedder.as_deref(), &question, host.temporary, budget, &cancel));
+    folio_quill::renumber(&mut sources);
+    if cancel.is_cancelled() {
+        return fail(LlmError::cancelled());
+    }
+    send(AskMsg::Sent(Sent { passages: sources.len(), from_open_page: sources.iter().any(|s| s.from_open_page) }));
+    match sources.first() {
+        Some(s) if sources.len() == 1 => send(AskMsg::Step(format!("Leyendo «{}»", s.title))),
+        Some(_) => send(AskMsg::Step(format!("Leyendo {} fragmentos de la libreta", sources.len()))),
+        None => send(AskMsg::Step("No encuentro nada sobre eso en la libreta".into())),
+    }
+    // Time to the first token and to the whole answer, for the log (numbers only, never text).
+    let t0 = std::time::Instant::now();
+    let mut first: Option<u128> = None;
+    let mut on_token = |tok: &str| {
+        first.get_or_insert_with(|| t0.elapsed().as_millis());
+        send(AskMsg::Token(tok.to_string()))
+    };
+    // Tools, cards and changes go to the hub through the same channel as the text.
+    let (htx, mut hrx) = unbounded::<super::host::HostMsg>();
+    let fwd = tx.clone();
+    let pump = std::thread::spawn(move || {
+        while let Some(m) = futures::executor::block_on(hrx.next()) {
+            let _ = fwd.unbounded_send(AskMsg::Host(m));
+        }
+    });
+    let mut chat_host = super::host::ChatHost {
+        db: db.clone(),
+        writer: host.writer,
+        embedder: embedder.clone(),
+        conversation_id: host.conversation_id,
+        appearance: host.appearance,
+        rules: host.rules,
+        cancel: cancel.clone(),
+        tx: htx.clone(),
+    };
+    let ev_tx = htx;
+    let mut on_event = |ev: folio_quill::agent::AgentEvent| {
+        let _ = ev_tx.unbounded_send(super::host::HostMsg::Event(ev));
+    };
+    let res = backend::answer(provider.as_ref(), &question, &history, &sources, &mut chat_host, &cancel, &mut on_token, &mut on_event);
+    drop(chat_host);
+    drop(ev_tx);
+    let _ = pump.join();
+    crate::diag::info("quill: tiempos", &[("primer_token_ms", (first.unwrap_or(0) as u64).into()), ("total_ms", (t0.elapsed().as_millis() as u64).into()), ("fuentes", sources.len().into()), ("vectores", embedder.is_some().into())]);
+    match res {
+        Ok(a) => send(AskMsg::Done(a)),
+        Err(e) => fail(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_are_short_and_cut_at_a_word() {
+        assert_eq!(title_from("  ¿Qué quedó   pendiente?  "), "¿Qué quedó pendiente?");
+        let long = "¿Qué se acordó en la revisión de diseño del editor sobre la latencia y el contraste del tema claro?";
+        let t = title_from(long);
+        assert!(t.ends_with('…'));
+        assert!(t.chars().count() <= 60);
+        assert!(!t.contains("  "));
+    }
+
+    #[test]
+    fn only_cloud_providers_ask_for_consent() {
+        assert!(needs_consent(ProviderKind::OpenAi));
+        assert!(needs_consent(ProviderKind::Anthropic));
+        assert!(needs_consent(ProviderKind::Gemini));
+        assert!(needs_consent(ProviderKind::Mistral));
+        assert_eq!(cloud_kinds()[0], ProviderKind::Mistral);
+        assert_eq!(
+            provider_note(ProviderKind::Mistral, Some(Region::Eu)),
+            Some("Empresa europea. Responde desde servidores en la UE (Mistral cobra un 10 % más).")
+        );
+        assert_eq!(provider_note(ProviderKind::Mistral, Some(Region::Global)), Some("Empresa europea; con la región global no garantiza dónde se procesa."));
+        assert!(provider_note(ProviderKind::OpenAi, Some(Region::Eu)).unwrap().contains("residencia en Europa"));
+        assert!(!provider_note(ProviderKind::OpenAi, Some(Region::Global)).unwrap().contains("Europa"));
+        for k in [ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta] {
+            assert_eq!(provider_note(k, None), Some(NO_EU_MAY));
+            assert_eq!(no_eu_notice(k), Some(NO_EU_MAY));
+        }
+        assert!(no_eu_notice(ProviderKind::DeepSeek).unwrap().contains("China"));
+        assert_eq!(no_eu_notice(ProviderKind::Mistral), None);
+        assert_eq!(no_eu_notice(ProviderKind::OpenAi), None);
+        assert_eq!(no_eu_notice(ProviderKind::Ollama), None);
+        assert!(cloud_kinds().contains(&ProviderKind::DeepSeek) && !recommended(ProviderKind::DeepSeek));
+        assert!(eu_key_refused(ProviderKind::OpenAi, "https://eu.api.openai.com/v1", ErrorKind::Auth));
+        assert!(!eu_key_refused(ProviderKind::OpenAi, "https://api.openai.com/v1", ErrorKind::Auth));
+        assert!(!eu_key_refused(ProviderKind::OpenAi, "https://eu.api.openai.com/v1", ErrorKind::Network));
+        assert!(!eu_key_refused(ProviderKind::Mistral, "https://api.eu.mistral.ai/v1", ErrorKind::Auth));
+        assert_eq!(provider_note(ProviderKind::Ollama, None), None);
+        assert_eq!(region_suffix(Some(Region::Eu)), " (UE)");
+        assert_eq!(region_suffix(Some(Region::Global)), "");
+        assert_eq!(region_suffix(None), "");
+        assert_eq!(endpoint_of(ProviderKind::Mistral, "https://api.eu.mistral.ai/v1"), (Some(Region::Eu), None));
+        assert_eq!(endpoint_of(ProviderKind::OpenAi, "https://api.openai.com/v1"), (Some(Region::Global), None));
+        assert_eq!(endpoint_of(ProviderKind::OpenAi, "https://proxy.empresa.com/v1"), (None, Some("proxy.empresa.com".into())));
+        // Even a host that looks regional claims nothing when it is not the provider's own.
+        assert_eq!(endpoint_of(ProviderKind::Anthropic, "https://eu.api.openai.com/v1"), (None, Some("eu.api.openai.com".into())));
+        assert_eq!(endpoint_of(ProviderKind::Ollama, "http://127.0.0.1:11434/v1"), (None, None));
+        assert!(!needs_consent(ProviderKind::Embedded));
+        assert!(!needs_consent(ProviderKind::Ollama));
+        assert!(!needs_consent(ProviderKind::LmStudio));
+        assert!(!needs_consent(ProviderKind::Fake));
+    }
+}

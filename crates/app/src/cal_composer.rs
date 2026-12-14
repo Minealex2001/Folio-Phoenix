@@ -17,7 +17,7 @@ use crate::cal_model::{day_short, hm};
 use crate::capture::NewTask;
 use crate::clock::{Clock, due_label};
 use crate::dateparse::{Parsed, Part, PartKind, parse};
-use crate::field::{FieldEvent, TextField};
+use crate::textarea::{FieldEvent, TextArea};
 
 /// Which thing the card is making.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub enum ComposerEvent {
 
 /// The card.
 pub struct Composer {
-    field: Entity<TextField>,
+    field: Entity<TextArea>,
     pub mode: Mode,
     /// The day the card was opened on.
     day: i64,
@@ -77,7 +77,7 @@ impl Focusable for Composer {
 impl Composer {
     /// A card for `day` (and the clicked time slot, if any). `calendars`: where an event may go.
     pub fn new(day: i64, slot_min: Option<u32>, calendars: Vec<Calendar>, mode: Mode, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::plain("cal-composer", "", cx).max_chars(240).wrap());
+        let field = cx.new(|cx| TextArea::new("cal-composer", "", cx).max_chars(240));
         let sub = cx.subscribe(&field, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Changed => this.reparse(cx),
             FieldEvent::Submit => this.submit(cx),

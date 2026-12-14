@@ -138,6 +138,15 @@ Decidido por el dueño (2026-12-10):
 - Deshacer por turno y por cambio, más el historial de la página; sin vista de «actividad de Quill».
 - Cada respuesta indica, en pequeño, si algo salió del equipo y a qué proveedor.
 - La entrada «Quill» del menú es un chat a pantalla completa; la memoria es una pantalla dentro de Quill.
+- Estado (2026-12-14, PR #11 `cloud/quill-preguntar`): primera entrega, solo preguntar con citas. Piezas:
+  `crates/llm` (proveedores y motor), `crates/llm-worker` (vida de `llama-server` b12977), `crates/quill`
+  (trocear, índice, recuperar, prompt, citas), `crates/store/src/quill.rs` (migración 8), `crates/app/src/quill/`.
+  Detalle, reparto y pendientes en `docs/QUILL_ARQUITECTURA.md` y en el plan. Proveedores: motor de Folio,
+  Ollama, LM Studio, OpenAI, Claude, Gemini y **Mistral** (pedido por el dueño); «Recomendada» para Mistral y
+  los locales. Claves solo en el llavero (`quill/provider/<id>`). `./x.ps1 llm` prepara worker y llama-server.
+  Abrir una libreta de formato anterior hace antes una copia (`set_migration_backup_hook`).
+- Siguiente (dueño, 2026-12-14): memoria automática, acciones con permiso y **el servidor MCP local, que es
+  parte de Quill**, en la misma rama; luego reuniones, segundo plano y contexto (`@`, adjuntos, plantillas).
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 
@@ -219,6 +228,13 @@ del evento externo y su proveedor.
   sin señal, y con `FOLIO_FAKE_MEETING_AUDIO=1` deja un WAV sintético para reproducir, saltar silencios y
   recortar), `FOLIO_MEETING_FILES`,
   `FOLIO_MODELS_DIR`,
+  `FOLIO_QUILL_FAKE=1` (Quill con el proveedor falso, solo debug; `FOLIO_QUILL_FAKE_MODEL`, `_DELAY_MS`, `_AS=<proveedor>`),
+  `FOLIO_QUILL_FAKE_MODELS` (un guion por pregunta; guiones `fake-tool:<nombre>[:<json>]|…`, `fake-tool-badjson:`,
+  `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_LEARN_FAST=1`
+  (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
+  servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
+  `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
+  `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado; cada evento admite `attendees`), y el actualizador contra un servidor local (solo debug):
   `FOLIO_UPDATE_TEST_BASE=http://127.0.0.1:<puerto>`, `FOLIO_UPDATE_TEST_KEY=<clave pública>` y, opcionales,
@@ -282,8 +298,8 @@ Sin verificar o verde:
   sistema sin señal, disco y horas en la barra y la ventana flotante, notas con hora, corregir la transcripción (texto, hablante, borrar línea), saltar
   silencios, búsqueda sobre la barra, recortar y exportar el audio (`meeting_audio.rs`), asistentes del
   evento como hablantes (`ItemData.attendees`), lector cifrado con salto. Protocolo del worker 5:
-  recompilar con `./x.ps1 worker`. Campos de texto de varias líneas (`TextField::wrap()` /
-  `multiline()`). Asistentes de macOS «solo compila».
+  recompilar con `./x.ps1 worker`. Campos de texto de varias líneas: un solo componente, `TextArea` (`textarea.rs`: ajuste, `.multiline()`,
+  `.chat()`); `TextField` es solo de una línea y contraseña. Asistentes de macOS «solo compila».
 - **Reuniones** (pasada de calidad hecha el 2026-12-10: niveles en vivo en la hoja, «Página vinculada» como
   selector, reproducción por trozos, ventana mínima 960×600, descarga de modelo probada de principio a
   fin). Queda: grabar y transcribir con el motor real y con un dispositivo no predeterminado (solo lo puede

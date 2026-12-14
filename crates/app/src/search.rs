@@ -185,8 +185,9 @@ impl SearchView {
 }
 
 impl Render for SearchView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
+        folio_ui::overlays::mark_modal(window, cx);
         let empty_query = self.editor.read(cx).text().trim().is_empty();
         let mut palette = CommandPalette::new("Buscar páginas y bloques…")
             .input(self.editor.clone())

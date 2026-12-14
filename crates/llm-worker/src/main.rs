@@ -1,264 +1,312 @@
-//! Spike of Quill's local engine worker (not shipped). Folio would talk to this process exactly like to the
-//! meeting worker: one JSON command per line on stdin, one JSON event per line on stdout. Underneath it runs
-//! the upstream `llama-server` (llama.cpp, MIT) bundled next to it, bound to 127.0.0.1 on a free port with a
-//! random API key, so its chat templates, tool-call parsers, JSON-schema grammars and embeddings are reused.
+//! `folio-llm-worker`: Quill's local engine (docs/QUILL_ARQUITECTURA.md, docs/INVESTIGACION_IA_LOCAL.md).
 //!
-//! Commands:
-//!   {"cmd":"load","model":"…gguf","ctx":8192,"gpu":true,"embedding":false}
-//!   {"cmd":"chat","id":"r1","messages":[…],"tools":[…]?,"json_schema":{…}?,"max_tokens":512?,"kwargs":{…}?}
-//!   {"cmd":"embed","id":"e1","texts":["…"]}
-//!   {"cmd":"cancel","id":"r1"}      stops a running chat (closing the connection cancels it in llama-server)
-//!   {"cmd":"unload"}                frees the VRAM (kills llama-server); EOF on stdin does the same and exits
-//! Events: hello, loaded, token, reasoning, tool_call, done, embeddings, unloaded, error.
+//! It only manages the lifecycle of the bundled llama-server (llama.cpp, MIT): two slots, `chat` and
+//! `embed`, one llama-server each, on 127.0.0.1, a free port and a random API key per start. Folio sends
+//! the HTTP requests itself (OpenAI-compatible API) to the address and key the worker reports.
 //!
-//! `folio-llm-worker --server <dir with llama-server.exe> [--idle-secs 300]`
+//! Layout (the same on every system; `.exe` only on Windows):
+//! ```text
+//! <Folio's folder>/folio-llm-worker[.exe]
+//! <Folio's folder>/llama/llama-server[.exe] + its libraries (official llama.cpp release build)
+//! ```
+//! `--server-dir <dir>` (or `FOLIO_LLAMA_DIR`) points elsewhere.
+//!
+//! Protocol (NDJSON, `proto.rs`). Commands on stdin:
+//! `load {slot, model, ctx, gpu_layers, threads?, pooling?, reasoning?, idle_secs?, timeout_secs?}`, `unload {slot}`,
+//! `touch {slot}`, `status`, `ping`. Events on stdout: `hello`, `loaded {slot, base_url, api_key, secs, pid}`,
+//! `unloaded {slot, reason: idle|asked|crashed}`, `error {slot?, kind, message}`, `status {…}`, `pong`.
+//!
+//! A slot unloads after `idle_secs` (default `--idle-secs`, 300) without a `touch`. When stdin closes
+//! (Folio closed or died) every llama-server is stopped and the worker exits; if the worker itself is
+//! killed, its servers die with it (`sys.rs`).
+//!
+//! `folio-llm-worker --status` prints one `status` line (server found, devices, RAM, AVX2) and exits.
+
+mod proto;
+mod server;
+mod sys;
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use proto::{Cmd, ErrKind, Ev, PROTOCOL, Reason, Slot, SlotStatus, Status};
+use server::{Running, Spec};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 type Out = Arc<Mutex<std::io::Stdout>>;
 
-fn emit(out: &Out, v: Value) {
-    let mut o = out.lock().unwrap();
-    let _ = writeln!(o, "{v}");
+fn emit(out: &Out, ev: &Ev) {
+    let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = serde_json::to_writer(&mut *o, ev);
+    let _ = o.write_all(b"\n");
     let _ = o.flush();
 }
 
-struct Engine {
-    child: Child,
-    base: String,
-    key: String,
+struct Opts {
+    dir: PathBuf,
+    idle: Duration,
 }
 
-impl Engine {
-    fn start(dir: &str, cmd: &Value) -> anyhow::Result<Self> {
-        let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port(); // ponytail: tiny race between drop and bind
-        let key: String = (0..32).map(|_| format!("{:x}", fastrand())).collect();
-        let mut args = vec![
-            "-m".into(), cmd["model"].as_str().unwrap_or_default().to_string(),
-            "--host".into(), "127.0.0.1".into(), "--port".into(), port.to_string(),
-            "--api-key".into(), key.clone(), "--no-webui".into(), "-np".into(), "1".into(),
-            "-c".into(), cmd["ctx"].as_u64().unwrap_or(8192).to_string(),
-            "-ngl".into(), if cmd["gpu"].as_bool().unwrap_or(true) { "999".into() } else { "0".into() },
-        ];
-        if cmd["embedding"].as_bool().unwrap_or(false) {
-            args.extend(["--embedding".into(), "-ub".into(), "8192".into(), "-b".into(), "8192".into()]);
-        } else {
-            args.push("--jinja".into());
-        }
-        let child = Command::new(std::path::Path::new(dir).join("llama-server.exe"))
-            .args(&args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut e = Engine { child, base: format!("http://127.0.0.1:{port}"), key };
-        let t = Instant::now();
-        loop {
-            if let Some(s) = e.child.try_wait()? {
-                anyhow::bail!("llama-server terminó al cargar ({s})");
+fn parse_args() -> Result<(Opts, bool), String> {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let mut dir: Option<PathBuf> = std::env::var_os("FOLIO_LLAMA_DIR").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let mut idle = 300u64;
+    let mut status = false;
+    let mut i = 0;
+    while i < a.len() {
+        match a[i].as_str() {
+            "--server-dir" => {
+                i += 1;
+                dir = Some(a.get(i).ok_or("--server-dir needs a folder")?.into());
             }
-            if let Ok(mut r) = agent(5).get(format!("{}/health", e.base)).header("Authorization", &e.auth()).call() {
-                if r.body_mut().read_to_string().unwrap_or_default().contains("\"ok\"") {
-                    break;
+            "--idle-secs" => {
+                i += 1;
+                idle = a.get(i).and_then(|s| s.parse().ok()).ok_or("--idle-secs needs a number")?;
+            }
+            "--status" => status = true,
+            "--guard" => {
+                let p = |k: usize| a.get(k).and_then(|s| s.parse::<u32>().ok());
+                match (p(i + 1), p(i + 2)) {
+                    (Some(server), Some(worker)) => sys::guard(server, worker),
+                    _ => return Err("--guard <server pid> <worker pid>".into()),
                 }
             }
-            if t.elapsed() > Duration::from_secs(300) {
-                anyhow::bail!("el modelo no cargó en 5 minutos");
+            "--version" => {
+                println!("folio-llm-worker {VERSION} (protocol {PROTOCOL})");
+                std::process::exit(0);
             }
-            std::thread::sleep(Duration::from_millis(100));
+            other => return Err(format!("unknown argument {other}")),
         }
-        Ok(e)
+        i += 1;
     }
-    fn auth(&self) -> String {
-        format!("Bearer {}", self.key)
-    }
-}
-
-impl Drop for Engine {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn fastrand() -> u8 {
-    // ponytail: RandomState is randomly seeded per process; good enough for a localhost key, use getrandom if it ships.
-    use std::hash::{BuildHasher, RandomState};
-    (RandomState::new().hash_one(Instant::now()) & 0xf) as u8
-}
-
-fn agent(secs: u64) -> ureq::Agent {
-    ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(secs)))
-            .http_status_as_error(false)
-            .build(),
-    )
-}
-
-/// Streams one chat completion, turning SSE chunks into events. Tool calls arrive in fragments and are
-/// assembled before being emitted.
-fn chat(base: String, auth: String, cmd: Value, cancel: Arc<AtomicBool>, out: Out) {
-    let id = cmd["id"].clone();
-    let mut body = json!({
-        "messages": cmd["messages"], "stream": true, "temperature": cmd.get("temperature").cloned().unwrap_or(json!(0.2)),
-        "max_tokens": cmd.get("max_tokens").cloned().unwrap_or(json!(1024)),
-        "chat_template_kwargs": cmd.get("kwargs").cloned().unwrap_or(json!({})),
-    });
-    if let Some(t) = cmd.get("tools") {
-        body["tools"] = t.clone();
-    }
-    if let Some(s) = cmd.get("json_schema") {
-        body["response_format"] = json!({"type": "json_schema", "json_schema": {"schema": s}});
-    }
-    let t0 = Instant::now();
-    let resp = agent(600)
-        .post(format!("{base}/v1/chat/completions"))
-        .header("Authorization", &auth)
-        .content_type("application/json")
-        .send(body.to_string());
-    let resp = match resp {
-        Ok(r) if r.status() == 200 => r,
-        Ok(r) => return emit(&out, json!({"ev": "error", "id": id, "message": format!("HTTP {}", r.status())})),
-        Err(e) => return emit(&out, json!({"ev": "error", "id": id, "message": e.to_string()})),
+    let dir = match dir {
+        Some(d) => d,
+        None => std::env::current_exe().map_err(|e| e.to_string())?.parent().ok_or("no folder")?.join("llama"),
     };
-    let mut calls: Vec<(String, String)> = Vec::new();
-    let mut ttft = None;
-    let mut timings = Value::Null;
-    for line in BufReader::new(resp.into_body().into_reader()).lines() {
-        if cancel.load(Ordering::Relaxed) {
-            // dropping the reader closes the socket; llama-server stops generating for this request
-            return emit(&out, json!({"ev": "done", "id": id, "cancelled": true}));
-        }
-        let Ok(line) = line else { break };
-        let Some(data) = line.strip_prefix("data: ") else { continue };
-        if data == "[DONE]" {
-            break;
-        }
-        let Ok(ev) = serde_json::from_str::<Value>(data) else { continue };
-        if !ev["timings"].is_null() {
-            timings = ev["timings"].clone();
-        }
-        let d = &ev["choices"][0]["delta"];
-        for (k, name) in [("content", "token"), ("reasoning_content", "reasoning")] {
-            if let Some(s) = d[k].as_str().filter(|s| !s.is_empty()) {
-                ttft.get_or_insert(t0.elapsed().as_secs_f64());
-                emit(&out, json!({"ev": name, "id": id, "text": s}));
-            }
-        }
-        for tc in d["tool_calls"].as_array().into_iter().flatten() {
-            let i = tc["index"].as_u64().unwrap_or(0) as usize;
-            if calls.len() <= i {
-                calls.resize(i + 1, (String::new(), String::new()));
-            }
-            calls[i].0 += tc["function"]["name"].as_str().unwrap_or("");
-            calls[i].1 += tc["function"]["arguments"].as_str().unwrap_or("");
-        }
-    }
-    for (name, args) in calls {
-        let parsed: Value = serde_json::from_str(&args).unwrap_or(Value::Null);
-        emit(&out, json!({"ev": "tool_call", "id": id, "name": name, "arguments": parsed, "valid_json": parsed.is_object()}));
-    }
-    emit(&out, json!({"ev": "done", "id": id, "ttft_s": ttft, "secs": t0.elapsed().as_secs_f64(), "timings": timings}));
+    Ok((Opts { dir, idle: Duration::from_secs(idle) }, status))
 }
 
-fn embed(base: &str, auth: &str, cmd: &Value, out: &Out) {
-    let r = agent(600)
-        .post(format!("{base}/v1/embeddings"))
-        .header("Authorization", auth)
-        .content_type("application/json")
-        .send(json!({"input": cmd["texts"], "model": "local"}).to_string());
-    let v: Value = match r {
-        Ok(mut r) => serde_json::from_str(&r.body_mut().read_to_string().unwrap_or_default()).unwrap_or_default(),
-        Err(e) => return emit(out, json!({"ev": "error", "id": cmd["id"], "message": e.to_string()})),
+enum Slotted {
+    Loading { run: Running, spec: Spec, timeout: Duration, idle: Duration, retries: u8 },
+    Loaded { run: Running, spec: Spec, last: Instant, idle: Duration },
+}
+
+impl Slotted {
+    fn spec(&self) -> &Spec {
+        match self {
+            Self::Loading { spec, .. } | Self::Loaded { spec, .. } => spec,
+        }
+    }
+}
+
+fn file_name(p: &std::path::Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn snapshot(slots: &HashMap<Slot, Slotted>) -> Vec<SlotStatus> {
+    let mut v: Vec<SlotStatus> = slots
+        .iter()
+        .map(|(slot, s)| match s {
+            Slotted::Loading { run, spec, .. } => SlotStatus { slot: *slot, state: "loading".into(), model: file_name(&spec.model), pid: run.pid(), idle_left_secs: None },
+            Slotted::Loaded { run, spec, last, idle } => SlotStatus {
+                slot: *slot,
+                state: "loaded".into(),
+                model: file_name(&spec.model),
+                pid: run.pid(),
+                idle_left_secs: Some(idle.saturating_sub(last.elapsed()).as_secs()),
+            },
+        })
+        .collect();
+    v.sort_by_key(|s| s.slot == Slot::Embed);
+    v
+}
+
+fn status(opts: &Opts, slots: Vec<SlotStatus>) -> Status {
+    let devices = server::list_devices(&opts.dir);
+    Status {
+        version: VERSION.into(),
+        protocol: PROTOCOL,
+        server_found: server::exe(&opts.dir).is_file(),
+        server_ok: devices.is_some(),
+        devices: devices.unwrap_or_default(),
+        ram_mib: sys::ram_mib(),
+        avx2: sys::avx2(),
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        slots,
+    }
+}
+
+fn err(out: &Out, slot: Option<Slot>, kind: ErrKind, message: impl Into<String>) {
+    emit(out, &Ev::Error { slot, kind, message: message.into() });
+}
+
+fn message(kind: ErrKind) -> &'static str {
+    match kind {
+        ErrKind::ServerMissing => "Falta llama-server",
+        ErrKind::ModelMissing => "No existe el fichero del modelo",
+        ErrKind::OutOfMemory => "Sin memoria suficiente para el modelo",
+        ErrKind::BadModel => "El modelo no se pudo leer",
+        ErrKind::Gpu => "Error de la tarjeta gráfica",
+        ErrKind::Timeout => "El modelo no estuvo listo a tiempo",
+        ErrKind::Exited => "llama-server terminó",
+        ErrKind::Spawn => "No se pudo iniciar llama-server",
+        ErrKind::BadCommand => "Orden no válida",
+    }
+}
+
+fn main() {
+    let (opts, only_status) = match parse_args() {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("folio-llm-worker: {e}");
+            std::process::exit(2);
+        }
     };
-    let vecs: Vec<Value> = v["data"].as_array().into_iter().flatten().map(|d| d["embedding"].clone()).collect();
-    emit(out, json!({"ev": "embeddings", "id": cmd["id"], "vectors": vecs}));
-}
-
-fn main() -> anyhow::Result<()> {
-    let a: Vec<String> = std::env::args().collect();
-    let arg = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
-    let dir = arg("--server").unwrap_or_else(|| ".".into());
-    let idle = Duration::from_secs(arg("--idle-secs").and_then(|s| s.parse().ok()).unwrap_or(300));
     let out: Out = Arc::new(Mutex::new(std::io::stdout()));
-    emit(&out, json!({"ev": "hello", "protocol": 1}));
+    if only_status {
+        emit(&out, &Ev::Status(status(&opts, Vec::new())));
+        return;
+    }
+    emit(&out, &Ev::Hello { version: VERSION.into(), protocol: PROTOCOL, server_found: server::exe(&opts.dir).is_file() });
 
-    // stdin on its own thread so the main loop can also notice idleness
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    // stdin on its own thread, so the loop below also watches loads, crashes and idleness
+    let (tx, rx) = channel::<Option<String>>();
     std::thread::spawn(move || {
-        for l in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if tx.send(l).is_err() {
-                break;
+        for l in std::io::stdin().lock().lines() {
+            match l {
+                Ok(l) => {
+                    if tx.send(Some(l)).is_err() {
+                        return;
+                    }
+                }
+                Err(_) => break,
             }
         }
+        let _ = tx.send(None);
     });
 
-    let mut engine: Option<(Engine, Value)> = None;
-    let mut running: HashMap<String, Arc<AtomicBool>> = HashMap::new();
-    let mut last_use = Instant::now();
+    let opts = Arc::new(opts);
+    let reaper = sys::Reaper::new();
+    let mut slots: HashMap<Slot, Slotted> = HashMap::new();
     loop {
-        let line = match rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(l) => l,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                running.retain(|_, c| Arc::strong_count(c) > 1);
-                if engine.is_some() && running.is_empty() && last_use.elapsed() > idle {
-                    engine = None;
-                    emit(&out, json!({"ev": "unloaded", "reason": "idle"}));
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Some(line)) => {
+                if line.trim().is_empty() {
+                    continue;
                 }
-                continue;
+                match serde_json::from_str::<Cmd>(&line) {
+                    Ok(cmd) => handle(cmd, &opts, &reaper, &mut slots, &out),
+                    Err(_) => err(&out, None, ErrKind::BadCommand, message(ErrKind::BadCommand)),
+                }
             }
-            Err(_) => break, // EOF: Folio closed or died
-        };
-        let Ok(cmd) = serde_json::from_str::<Value>(&line) else {
-            emit(&out, json!({"ev": "error", "message": "JSON inválido"}));
-            continue;
-        };
-        last_use = Instant::now();
-        match cmd["cmd"].as_str().unwrap_or("") {
-            "load" => {
-                engine = None;
-                let t = Instant::now();
-                match Engine::start(&dir, &cmd) {
-                    Ok(e) => {
-                        engine = Some((e, cmd.clone()));
-                        emit(&out, json!({"ev": "loaded", "secs": t.elapsed().as_secs_f64()}));
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        tick(&opts, &reaper, &mut slots, &out);
+    }
+    // Folio is gone: stop every server (Running::drop) and leave
+    slots.clear();
+}
+
+fn handle(cmd: Cmd, opts: &Arc<Opts>, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, out: &Out) {
+    match cmd {
+        Cmd::Load { slot, model, ctx, gpu_layers, threads, pooling, reasoning, idle_secs, timeout_secs } => {
+            let spec = Spec { slot, model, ctx: ctx.clamp(256, 1 << 20), gpu_layers, threads, pooling, reasoning };
+            let idle = idle_secs.map(Duration::from_secs).unwrap_or(opts.idle);
+            match slots.get_mut(&slot) {
+                Some(Slotted::Loaded { run, spec: s, last, idle: i }) if *s == spec => {
+                    *last = Instant::now();
+                    *i = idle;
+                    emit(out, &Ev::Loaded { slot, base_url: run.base_url(), api_key: run.key.clone(), secs: 0.0, pid: run.pid() });
+                    return;
+                }
+                Some(Slotted::Loading { spec: s, .. }) if *s == spec => return,
+                _ => {}
+            }
+            // another model in the slot: free its memory first
+            slots.remove(&slot);
+            let timeout = Duration::from_secs(timeout_secs.unwrap_or(300).max(1));
+            match Running::start(&opts.dir, &spec, reaper) {
+                Ok(run) => {
+                    slots.insert(slot, Slotted::Loading { run, spec, timeout, idle, retries: 0 });
+                }
+                Err((kind, m)) => err(out, Some(slot), kind, m),
+            }
+        }
+        Cmd::Unload { slot } => {
+            if slots.remove(&slot).is_some() {
+                emit(out, &Ev::Unloaded { slot, reason: Reason::Asked });
+            }
+        }
+        Cmd::Touch { slot } => {
+            if let Some(Slotted::Loaded { last, .. }) = slots.get_mut(&slot) {
+                *last = Instant::now();
+            }
+        }
+        Cmd::Status => {
+            // --list-devices can take seconds (GPU start-up): answer from another thread
+            let (o, out) = (opts.clone(), out.clone());
+            let snap = snapshot(slots);
+            std::thread::spawn(move || emit(&out, &Ev::Status(status(&o, snap))));
+        }
+        Cmd::Ping => emit(out, &Ev::Pong),
+    }
+}
+
+fn tick(opts: &Opts, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, out: &Out) {
+    for slot in Slot::ALL {
+        let Some(s) = slots.remove(&slot) else { continue };
+        let next = match s {
+            Slotted::Loading { mut run, spec, timeout, idle, retries } => {
+                if let Some(kind) = run.exited() {
+                    if run.port_clash() && retries < 2 {
+                        // the free port was taken between choosing it and llama-server binding it
+                        drop(run);
+                        match Running::start(&opts.dir, &spec, reaper) {
+                            Ok(run) => Some(Slotted::Loading { run, spec, timeout, idle, retries: retries + 1 }),
+                            Err((k, m)) => {
+                                err(out, Some(slot), k, m);
+                                None
+                            }
+                        }
+                    } else {
+                        err(out, Some(slot), kind, message(kind));
+                        None
                     }
-                    Err(e) => emit(&out, json!({"ev": "error", "message": e.to_string()})),
+                } else if run.healthy() {
+                    let secs = run.started.elapsed().as_secs_f64();
+                    emit(out, &Ev::Loaded { slot, base_url: run.base_url(), api_key: run.key.clone(), secs, pid: run.pid() });
+                    Some(Slotted::Loaded { run, spec, last: Instant::now(), idle })
+                } else if run.started.elapsed() > timeout {
+                    err(out, Some(slot), ErrKind::Timeout, message(ErrKind::Timeout));
+                    None
+                } else {
+                    Some(Slotted::Loading { run, spec, timeout, idle, retries })
                 }
             }
-            "chat" | "embed" => {
-                let Some((e, _)) = &engine else {
-                    emit(&out, json!({"ev": "error", "id": cmd["id"], "message": "sin modelo cargado"}));
-                    continue;
-                };
-                if cmd["cmd"] == "embed" {
-                    embed(&e.base, &e.auth(), &cmd, &out);
-                    continue;
-                }
-                let c = Arc::new(AtomicBool::new(false));
-                running.insert(cmd["id"].as_str().unwrap_or("").to_string(), c.clone());
-                let (b, au, o) = (e.base.clone(), e.auth(), out.clone());
-                std::thread::spawn(move || chat(b, au, cmd, c, o));
-            }
-            "cancel" => {
-                if let Some(c) = running.get(cmd["id"].as_str().unwrap_or("")) {
-                    c.store(true, Ordering::Relaxed);
+            Slotted::Loaded { mut run, spec, last, idle } => {
+                if let Some(kind) = run.exited() {
+                    err(out, Some(slot), kind, message(kind));
+                    emit(out, &Ev::Unloaded { slot, reason: Reason::Crashed });
+                    None
+                } else if last.elapsed() > idle {
+                    drop(run);
+                    emit(out, &Ev::Unloaded { slot, reason: Reason::Idle });
+                    None
+                } else {
+                    Some(Slotted::Loaded { run, spec, last, idle })
                 }
             }
-            "unload" => {
-                engine = None;
-                emit(&out, json!({"ev": "unloaded", "reason": "asked"}));
-            }
-            other => emit(&out, json!({"ev": "error", "message": format!("orden desconocida: {other}")})),
+        };
+        if let Some(n) = next {
+            debug_assert_eq!(n.spec().slot, slot);
+            slots.insert(slot, n);
         }
     }
-    Ok(())
 }

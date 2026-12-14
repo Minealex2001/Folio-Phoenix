@@ -21,6 +21,10 @@ on:
         description: "Also build the meeting worker (Metal on macOS, Vulkan on Linux)"
         type: boolean
         default: false
+      llm:
+        description: "Also run Quill's engine for real (llama-server + two small models, ~1.1 GB)"
+        type: boolean
+        default: false
       paquetes:
         description: "Paquetes a probar, separados por espacios (core store app…), o «todo»"
         type: string
@@ -322,3 +326,41 @@ jobs:
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker
       - name: It answers --status
         run: target/worker/release/folio-meeting-worker --status
+
+  # Quill's engine for real, on request (Actions > CI > Run workflow > "llm"): the llama-server pinned in
+  # crates/llm-worker/llama.json, Qwen3.5-0.8B Q8_0 and EmbeddingGemma 2 Q8_0 from Hugging Face (checked, cached)
+  # and crates/llm/tests/engine_real.rs, on the processor (runners have no usable GPU).
+  llm-real:
+    if: github.event_name == 'workflow_dispatch' && inputs.llm
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    env:
+      FOLIO_TEST_MODELS_DIR: ${{ github.workspace }}/llm-models
+      FOLIO_LLM_WORKER: ${{ github.workspace }}/target/release/folio-llm-worker
+      FOLIO_LLAMA_DIR: ${{ github.workspace }}/target/release/llama
+      FOLIO_TEST_GPU_LAYERS: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: llm
+      - uses: actions/cache@v4
+        with:
+          path: llm-models
+          key: llm-models-${{ hashFiles('crates/llm/src/catalog.rs') }}
+      - name: Vulkan loader (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+      - name: Worker and llama-server
+        run: |
+          cargo build --release -p folio-llm-worker
+          tools/llama/fetch.sh target/release/llama
+          target/release/folio-llm-worker --status
+      - name: Download the small models (resumable, checked)
+        run: cargo test --release -p folio-llm --test engine_real -- --ignored --nocapture real_download
+      - name: Load, stream, cancel, embed, idle unload, kill the worker
+        run: cargo test --release -p folio-llm --test engine_real -- --ignored --nocapture --test-threads=1 real_engine

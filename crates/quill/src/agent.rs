@@ -1,0 +1,243 @@
+//! The turn loop with tools (docs/QUILL_ARQUITECTURA.md, «Memoria, acciones y MCP»): the model answers or calls
+//! tools; reads run at once, changes go through the [`ToolHost`] (which asks the user and applies them); the results
+//! go back to the model until it answers, up to [`MAX_STEPS`] rounds.
+//!
+//! No GPUI and no store lock held while the model generates: the host does the work.
+
+use folio_llm::{CancelToken, ChatEvent, ChatProvider, ChatRequest, ErrorKind, LlmError, Message, ToolCall, ToolSpec};
+use serde_json::Value;
+
+use crate::ask::postprocess;
+use crate::prompt::renumber_sources;
+use crate::tools::{self, Action, Taint};
+use crate::{Answer, Source, SourceKind};
+
+/// Rounds of tool calls in one turn before Quill stops and says so.
+pub const MAX_STEPS: usize = 8;
+
+/// What the loop tells the app while a turn runs (besides the streamed text).
+#[derive(Clone, Debug, PartialEq)]
+pub enum AgentEvent {
+    /// A tool started: its name and a short Spanish line («Buscando “demo”», «Leyendo “Lanzamiento”»).
+    ToolStarted { call_id: String, tool: String, summary: String },
+    /// It finished (ok or not; `summary` says what happened in a few words).
+    ToolFinished { call_id: String, ok: bool, summary: String },
+    /// A change was applied (its row in `quill_changes`).
+    Changed { change_id: i64, action: Action, summary: String },
+    /// A new round of the model starts (the text streamed before belongs to the previous round).
+    Round(usize),
+}
+
+/// The result of one tool call, as the model will read it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolOutcome {
+    /// JSON or text for the model. Notebook text inside is wrapped as data (see `prompt`).
+    pub content: String,
+    pub ok: bool,
+    /// What the call read, for the citations of the final answer and for [`Taint`].
+    pub sources: Vec<crate::Source>,
+    pub taint: Taint,
+    /// The change the call made, if any (the host fills it after storing the `quill_changes` row): the loop
+    /// reports it as [`AgentEvent::Changed`].
+    pub change: Option<ChangeRef>,
+}
+
+/// A change the host applied and recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeRef {
+    pub change_id: i64,
+    pub action: Action,
+    pub summary: String,
+}
+
+impl ToolOutcome {
+    /// A result with no notebook text (a change done, a count).
+    pub fn ok(content: impl Into<String>) -> Self {
+        Self { content: content.into(), ok: true, sources: Vec::new(), taint: Taint::default(), change: None }
+    }
+    /// An error the model can act on (Spanish).
+    pub fn error(message: impl Into<String>) -> Self {
+        let m: String = message.into();
+        Self { content: serde_json::json!({"error": m}).to_string(), ok: false, sources: Vec::new(), taint: Taint::default(), change: None }
+    }
+}
+
+/// Runs the tools for the loop. The app implements it (store, writer, permission cards); tests use a fake.
+pub trait ToolHost: Send {
+    /// Run one call. Blocks while a permission card waits for the user (the loop's thread, never the UI's).
+    /// `taint` is everything the turn read so far. Errors the model can act on (unknown page, bad arguments,
+    /// «el usuario no lo permite») come back as `ToolOutcome { ok: false, .. }`, not as `Err`.
+    fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome;
+}
+
+/// Arguments of a call, checked: the object, or a Spanish error for the model.
+pub fn object_args(call: &ToolCall) -> Result<&serde_json::Map<String, Value>, String> {
+    if !call.valid_json {
+        return Err(format!("Los argumentos de «{}» no son JSON válido.", call.name));
+    }
+    call.arguments.as_object().ok_or_else(|| format!("Los argumentos de «{}» tienen que ser un objeto JSON.", call.name))
+}
+
+/// Said under the answer when the model or server cannot take tools (the turn was retried without them).
+pub const NOTE_NO_TOOLS: &str = "Este modelo no puede hacer cambios; solo responde.";
+
+/// Said under the answer when the turn hit [`MAX_STEPS`].
+pub fn note_max_steps() -> String {
+    format!("Quill se ha detenido tras {MAX_STEPS} rondas de herramientas sin terminar. Si hace falta, pídeselo de nuevo con más detalle.")
+}
+
+/// What a turn starts from.
+#[derive(Clone, Debug)]
+pub struct TurnInput {
+    /// The conversation (system prompt with tools, history, sources and question); `tools` is set by [`run_turn`].
+    pub request: ChatRequest,
+    /// The retrieved sources, numbered `1..` as in the prompt (memories included).
+    pub sources: Vec<Source>,
+    /// What the turn already read that cannot give orders (a meeting among the sources is added on its own).
+    pub taint: Taint,
+    /// System prompt for the retry without tools (`None`: keep the one given).
+    pub read_only_system: Option<String>,
+}
+
+/// The end of a turn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnResult {
+    pub answer: Answer,
+    /// Every source of the turn (retrieved and read by tools), numbered as the answer cites them.
+    pub sources: Vec<Source>,
+    pub taint: Taint,
+    /// The model or server did not take tools: the turn was answered without them.
+    pub tools_unavailable: bool,
+    /// Requests made to the model.
+    pub rounds: usize,
+    /// It stopped at [`MAX_STEPS`] with calls left.
+    pub hit_max_steps: bool,
+    /// Changes the host applied, in order.
+    pub changes: Vec<ChangeRef>,
+}
+
+fn error_message(content: &str) -> String {
+    serde_json::from_str::<Value>(content)
+        .ok()
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "No se pudo hacer.".into())
+}
+
+/// Run one turn with tools: ask the model; run the calls it makes (reads and changes through `host`; names outside
+/// the registry or not offered never reach it); give the results back; repeat until it answers, up to
+/// [`MAX_STEPS`] rounds of calls. Sources read by tools are renumbered after the turn's sources so citations stay
+/// valid. A model or server without tools (`ToolsUnsupported` in the first round) is asked again without them.
+#[allow(clippy::too_many_arguments)]
+pub fn run_turn(
+    provider: &dyn ChatProvider,
+    input: &TurnInput,
+    tools: &[ToolSpec],
+    host: &mut dyn ToolHost,
+    cancel: &CancelToken,
+    on_text: &mut dyn FnMut(&str),
+    on_event: &mut dyn FnMut(AgentEvent),
+) -> Result<TurnResult, LlmError> {
+    let mut req = input.request.clone();
+    req.tools = tools.to_vec();
+    let offered: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+    let mut sources = input.sources.clone();
+    let mut next_n = sources.iter().map(|s| s.n).max().unwrap_or(0) + 1;
+    let mut taint = input.taint.merge(Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting) });
+    let mut tools_unavailable = false;
+    let mut hit_max_steps = false;
+    let mut changes: Vec<ChangeRef> = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    let mut rounds = 0usize;
+    let mut truncated;
+    let mut step = 0usize;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(LlmError::cancelled());
+        }
+        rounds += 1;
+        on_event(AgentEvent::Round(rounds));
+        let mut text = String::new();
+        let done = loop {
+            text.clear();
+            let r = provider.chat(&req, cancel, &mut |ev| {
+                if let ChatEvent::Token(t) = ev {
+                    text.push_str(&t);
+                    on_text(&t);
+                }
+            });
+            match r {
+                Err(e) if e.kind == ErrorKind::ToolsUnsupported && step == 0 && !req.tools.is_empty() => {
+                    tools_unavailable = true;
+                    req.tools.clear();
+                    if let (Some(sys), Some(first)) = (&input.read_only_system, req.messages.first_mut()) {
+                        if first.role == folio_llm::Role::System {
+                            first.content = sys.clone();
+                        }
+                    }
+                }
+                r => break r?,
+            }
+        };
+        if cancel.is_cancelled() {
+            return Err(LlmError::cancelled());
+        }
+        truncated = done.truncated;
+        if done.tool_calls.is_empty() || req.tools.is_empty() {
+            texts.push(text);
+            break;
+        }
+        if step >= MAX_STEPS {
+            hit_max_steps = true;
+            texts.push(text);
+            break;
+        }
+        step += 1;
+        req.messages.push(Message::assistant_calls(text.clone(), done.tool_calls.clone()));
+        texts.push(text);
+        for call in &done.tool_calls {
+            if cancel.is_cancelled() {
+                return Err(LlmError::cancelled());
+            }
+            on_event(AgentEvent::ToolStarted { call_id: call.id.clone(), tool: call.name.clone(), summary: tools::describe_call(call) });
+            let mut out = if tools::find(&call.name).is_none() {
+                ToolOutcome::error(format!("No existe la herramienta «{}». Usa solo las que se te ofrecen.", call.name))
+            } else if !offered.contains(&call.name) {
+                ToolOutcome::error(format!("La herramienta «{}» no está disponible ahora.", call.name))
+            } else {
+                host.call(call, taint)
+            };
+            // Renumber what the tool read after everything the turn already has.
+            let offset = next_n - 1;
+            if !out.sources.is_empty() {
+                out.content = renumber_sources(&out.content, &|k| k + offset);
+                for s in &mut out.sources {
+                    s.n += offset;
+                }
+                next_n = out.sources.iter().map(|s| s.n).max().unwrap_or(offset) + 1;
+            }
+            taint = taint.merge(out.taint).merge(Taint { meeting_text: out.sources.iter().any(|s| s.kind == SourceKind::Meeting) });
+            let summary = if out.ok { "Hecho".to_string() } else { error_message(&out.content) };
+            on_event(AgentEvent::ToolFinished { call_id: call.id.clone(), ok: out.ok, summary });
+            if let Some(c) = out.change.clone() {
+                on_event(AgentEvent::Changed { change_id: c.change_id, action: c.action, summary: c.summary.clone() });
+                changes.push(c);
+            }
+            req.messages.push(Message::tool_result(call.id.clone(), out.content));
+            sources.extend(out.sources);
+        }
+    }
+    let last = texts.last().map(|t| t.trim()).filter(|t| !t.is_empty());
+    let raw = match last {
+        Some(t) => t.to_string(),
+        None => texts.iter().rev().map(|t| t.trim()).find(|t| !t.is_empty()).unwrap_or("").to_string(),
+    };
+    let (mut text, citations, unknown) = postprocess(&raw, &sources);
+    if hit_max_steps {
+        text = format!("{}\n\n{}", text, note_max_steps()).trim().to_string();
+    }
+    if tools_unavailable {
+        text = format!("{text}\n\n{NOTE_NO_TOOLS}").trim().to_string();
+    }
+    let answer = Answer { text, citations, unknown, provider: provider.kind(), model: provider.model().to_string(), egress: provider.egress(), truncated };
+    Ok(TurnResult { answer, sources, taint, tools_unavailable, rounds, hit_max_steps, changes })
+}

@@ -1,0 +1,708 @@
+//! What Quill did in a turn (mockup frames f-perm and f-chg): the tool rows (spinner, ✓, ✗ with a short line per
+//! call), the permission cards in order, and after a turn that changed something the list of changes with
+//! «Deshacer» per change, «Deshacer todo», «Rehacer» after undoing and «Ver historial».
+//!
+//! The tool rows and the cards' outcomes are kept with the answer (`quill_messages.extra.acts`); the changes and
+//! their state live in `quill_changes`, so reopening a conversation shows them as they are.
+
+use std::rc::Rc;
+
+use folio_quill::actions::{self, UndoCtx, UndoOutcome};
+use folio_quill::agent::AgentEvent;
+use folio_quill::tools::{Action, Decision, Rule};
+use folio_store::{CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, QuillChange};
+use folio_ui::Tokens;
+use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};
+use folio_ui::prelude::*;
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, px, relative};
+use serde_json::{Value, json};
+
+use super::host::{HostMsg, PermAsk};
+use super::permission_card::{self, CardOpts, Resolution};
+use super::service::{QuillEvent, QuillHub, UiTurn};
+
+// ------------------------------------------------------------------ model
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepState {
+    Running,
+    Done,
+    Failed(String),
+}
+
+/// A card waiting for the user (only while the question runs).
+#[derive(Clone, Debug)]
+pub struct LiveCard {
+    pub plan: folio_quill::actions::Plan,
+    pub opts: CardOpts,
+    pub reply: std::sync::mpsc::Sender<Decision>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Card {
+    pub action: Action,
+    pub live: Option<LiveCard>,
+    pub resolution: Option<Resolution>,
+}
+
+/// One tool call of the turn.
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub call_id: String,
+    pub line: String,
+    pub state: StepState,
+    pub card: Option<Card>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeState {
+    Applied,
+    Undone,
+    /// The thing changed after Quill touched it: nothing was undone; «Ver historial» is offered.
+    Conflict,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChangeRow {
+    pub id: i64,
+    pub action: Action,
+    pub summary: String,
+    pub dest: String,
+    /// `once` | `always`.
+    pub permission: String,
+    pub page_id: Option<String>,
+    pub snapshot_id: Option<i64>,
+    pub undoable: bool,
+    pub state: ChangeState,
+    /// Undo or redo running on the writer.
+    pub busy: bool,
+}
+
+/// Everything a turn did besides the text.
+#[derive(Clone, Debug, Default)]
+pub struct TurnActs {
+    pub steps: Vec<Step>,
+    pub changes: Vec<ChangeRow>,
+    /// The stored answer (to link the changes to it).
+    pub msg_id: Option<i64>,
+}
+
+impl TurnActs {
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty() && self.changes.is_empty()
+    }
+
+    fn step(&mut self, call_id: &str) -> Option<&mut Step> {
+        self.steps.iter_mut().find(|s| s.call_id == call_id)
+    }
+
+    /// Follow the loop's events.
+    pub fn on_event(&mut self, ev: &AgentEvent) {
+        match ev {
+            AgentEvent::ToolStarted { call_id, summary, .. } => {
+                self.steps.push(Step { call_id: call_id.clone(), line: summary.clone(), state: StepState::Running, card: None });
+            }
+            AgentEvent::ToolFinished { call_id, ok, summary } => {
+                if let Some(s) = self.step(call_id) {
+                    s.state = if *ok { StepState::Done } else { StepState::Failed(summary.clone()) };
+                }
+            }
+            AgentEvent::Changed { .. } | AgentEvent::Round(_) => {}
+        }
+    }
+
+    /// A card arrives for a call.
+    pub fn ask(&mut self, a: PermAsk) {
+        let opts = CardOpts { can_always: a.can_always, tainted: a.tainted, third_is_no: super::host::third_is_no(a.plan.action, a.tainted) };
+        let card = Card { action: a.plan.action, live: Some(LiveCard { plan: a.plan, opts, reply: a.reply }), resolution: None };
+        match self.step(&a.call_id) {
+            Some(s) => s.card = Some(card),
+            None => self.steps.push(Step { call_id: a.call_id, line: String::new(), state: StepState::Running, card: Some(card) }),
+        }
+    }
+
+    /// A rule decided without a card.
+    pub fn auto(&mut self, call_id: &str, action: Action, res: Resolution) {
+        if let Some(s) = self.step(call_id) {
+            s.card = Some(Card { action, live: None, resolution: Some(res) });
+        }
+    }
+
+    /// The user answered: the card collapses and its thread goes on. Returns false if it was not waiting.
+    pub fn answer(&mut self, call_id: &str, d: Decision) -> bool {
+        let Some(card) = self.step(call_id).and_then(|s| s.card.as_mut()) else { return false };
+        let Some(live) = card.live.take() else { return false };
+        // A refused «siempre» (not offered) counts as once; a «Nunca» that cannot be kept is a «No».
+        let d = match d {
+            Decision::AllowAlways if !live.opts.can_always => Decision::AllowOnce,
+            Decision::Never if live.opts.third_is_no => Decision::No,
+            d => d,
+        };
+        let _ = live.reply.send(d);
+        card.resolution = Some(Resolution::Decided(d));
+        true
+    }
+
+    /// The answer was stopped: waiting cards are refused.
+    pub fn cancel_cards(&mut self) {
+        for s in &mut self.steps {
+            if let Some(c) = &mut s.card {
+                if c.live.take().is_some() {
+                    c.resolution = Some(Resolution::Cancelled);
+                }
+            }
+            if s.state == StepState::Running {
+                s.state = StepState::Failed("Detenido".into());
+            }
+        }
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.steps.iter().any(|s| s.card.as_ref().is_some_and(|c| c.live.is_some()))
+    }
+
+    pub fn applied(&mut self, a: &super::host::AppliedMsg) {
+        self.changes.push(ChangeRow {
+            id: a.change_id,
+            action: a.action,
+            summary: a.summary.clone(),
+            dest: a.dest.clone(),
+            permission: a.permission.to_string(),
+            page_id: a.page_id.clone(),
+            snapshot_id: a.snapshot_id,
+            undoable: a.undoable,
+            state: ChangeState::Applied,
+            busy: false,
+        });
+    }
+
+    pub fn change_ids(&self) -> Vec<i64> {
+        self.changes.iter().map(|c| c.id).collect()
+    }
+
+    /// What «Deshacer todo» undoes: the applied ones that can be undone, newest first.
+    pub fn undo_all_targets(&self) -> Vec<i64> {
+        self.changes.iter().rev().filter(|c| c.undoable && c.state == ChangeState::Applied && !c.busy).map(|c| c.id).collect()
+    }
+
+    /// The result of undoing (`redo` false) or redoing a change.
+    pub fn after(&mut self, id: i64, redo: bool, out: &Result<UndoOutcome, String>) {
+        let Some(c) = self.changes.iter_mut().find(|c| c.id == id) else { return };
+        c.busy = false;
+        match out {
+            Ok(UndoOutcome::Done { .. } | UndoOutcome::Appearance(_)) => c.state = if redo { ChangeState::Applied } else { ChangeState::Undone },
+            Ok(UndoOutcome::Conflict { snapshot_id, .. }) => {
+                c.state = ChangeState::Conflict;
+                if snapshot_id.is_some() {
+                    c.snapshot_id = *snapshot_id;
+                }
+            }
+            Ok(UndoOutcome::NotUndoable) => c.undoable = false,
+            Err(_) => {}
+        }
+    }
+
+    // -- kept with the answer --
+
+    pub fn to_json(&self) -> Value {
+        let steps: Vec<Value> = self
+            .steps
+            .iter()
+            .map(|s| {
+                let (ok, err) = match &s.state {
+                    StepState::Done => (true, None),
+                    StepState::Failed(m) => (false, Some(m.clone())),
+                    StepState::Running => (false, Some("Detenido".to_string())),
+                };
+                let card = s.card.as_ref().map(|c| json!({"action": c.action.id(), "res": c.resolution.map(res_id)}));
+                json!({"line": s.line, "ok": ok, "err": err, "card": card})
+            })
+            .collect();
+        json!({"steps": steps})
+    }
+
+    pub fn from_json(v: Option<&Value>) -> Self {
+        let mut out = TurnActs::default();
+        let Some(steps) = v.and_then(|v| v.get("steps")).and_then(Value::as_array) else { return out };
+        for (i, s) in steps.iter().enumerate() {
+            let state = if s.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                StepState::Done
+            } else {
+                StepState::Failed(s.get("err").and_then(Value::as_str).unwrap_or("No se pudo hacer.").to_string())
+            };
+            let card = s.get("card").filter(|c| !c.is_null()).and_then(|c| {
+                let action = Action::from_id(c.get("action")?.as_str()?)?;
+                Some(Card { action, live: None, resolution: Some(c.get("res").and_then(Value::as_str).and_then(res_from).unwrap_or(Resolution::Cancelled)) })
+            });
+            out.steps.push(Step { call_id: format!("stored-{i}"), line: s.get("line").and_then(Value::as_str).unwrap_or("").to_string(), state, card });
+        }
+        out
+    }
+}
+
+fn res_id(r: Resolution) -> &'static str {
+    match r {
+        Resolution::Decided(Decision::AllowAlways) => "always",
+        Resolution::Decided(Decision::AllowOnce) => "once",
+        Resolution::Decided(Decision::Never) => "never",
+        Resolution::Decided(Decision::No) => "no",
+        Resolution::Cancelled => "cancelled",
+        Resolution::AutoAlways => "auto_always",
+        Resolution::AutoNever => "auto_never",
+    }
+}
+
+fn res_from(s: &str) -> Option<Resolution> {
+    Some(match s {
+        "always" => Resolution::Decided(Decision::AllowAlways),
+        "once" => Resolution::Decided(Decision::AllowOnce),
+        "never" => Resolution::Decided(Decision::Never),
+        "no" => Resolution::Decided(Decision::No),
+        "cancelled" => Resolution::Cancelled,
+        "auto_always" => Resolution::AutoAlways,
+        "auto_never" => Resolution::AutoNever,
+        _ => return None,
+    })
+}
+
+/// The stored state of a change as the list shows it.
+pub fn change_state(stored: &str) -> ChangeState {
+    match stored {
+        CHANGE_UNDONE => ChangeState::Undone,
+        CHANGE_CONFLICT => ChangeState::Conflict,
+        _ => ChangeState::Applied,
+    }
+}
+
+/// A stored change as the list shows it (`title`: the page's title now, if it has one).
+pub fn row_from_store(c: &QuillChange, title: Option<String>) -> Option<ChangeRow> {
+    let action = Action::from_id(&c.action)?;
+    let undo = actions::Undo::from_json(&c.undo);
+    let dest = if action == Action::Appearance { "Ajustes › Apariencia".to_string() } else { title.unwrap_or_else(|| "Una página que ya no está".into()) };
+    Some(ChangeRow {
+        id: c.id,
+        action,
+        summary: c.summary.clone(),
+        dest,
+        permission: c.permission.clone(),
+        page_id: c.page_id.clone(),
+        snapshot_id: c.snapshot_id,
+        undoable: undo.as_ref().is_some_and(|u| !u.is_none()),
+        state: change_state(&c.state),
+        busy: false,
+    })
+}
+
+// ------------------------------------------------------------------ the hub's side
+
+impl QuillHub {
+    fn acts_of(&mut self, turn: u64) -> Option<&mut TurnActs> {
+        self.chat.turns.iter_mut().find(|t| t.id == turn).map(|t| &mut t.acts)
+    }
+
+    /// A message of the question's host.
+    pub(crate) fn on_host_msg(&mut self, turn: u64, m: HostMsg, cx: &mut Context<Self>) {
+        match m {
+            HostMsg::Event(ev) => {
+                if let AgentEvent::Round(n) = ev {
+                    // The text streamed in an earlier round was the model's preamble to its tool calls.
+                    if n > 1 {
+                        if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
+                            t.text.clear();
+                        }
+                    }
+                }
+                if let Some(a) = self.acts_of(turn) {
+                    a.on_event(&ev);
+                }
+            }
+            HostMsg::Ask(a) => {
+                if let Some(acts) = self.acts_of(turn) {
+                    acts.ask(a);
+                }
+                self.scroll_to_end();
+            }
+            HostMsg::Auto { call_id, action } => {
+                if let Some(a) = self.acts_of(turn) {
+                    a.auto(&call_id, action, Resolution::AutoAlways);
+                }
+            }
+            HostMsg::Refused { call_id, action } => {
+                if let Some(a) = self.acts_of(turn) {
+                    a.auto(&call_id, action, Resolution::AutoNever);
+                }
+            }
+            HostMsg::Applied(a) => {
+                if let Some(look) = a.appearance {
+                    cx.emit(QuillEvent::Appearance(look));
+                }
+                cx.emit(QuillEvent::Changed { page_id: a.page_id.clone(), tree_changed: a.tree_changed });
+                if let Some(acts) = self.acts_of(turn) {
+                    acts.applied(&a);
+                }
+            }
+            HostMsg::Rule(action, rule) => {
+                self.change_prefs(|p| p.set_rule(action, rule), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A button of a card.
+    pub(crate) fn answer_card(&mut self, turn: u64, call_id: &str, d: Decision, cx: &mut Context<Self>) {
+        if let Some(a) = self.acts_of(turn) {
+            if a.answer(call_id, d) {
+                crate::diag::info("quill: permiso", &[("respuesta", match d { Decision::AllowAlways => "siempre", Decision::AllowOnce => "una_vez", Decision::Never => "nunca", Decision::No => "no" }.into())]);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Ajustes › Quill › Permisos.
+    pub(crate) fn open_permissions(&mut self, cx: &mut Context<Self>) {
+        cx.emit(QuillEvent::OpenSettingsPage(super::SettingsPage::Permissions));
+    }
+
+    /// Undo (`redo` false) or redo some changes of a turn, in order, on the notebook's writer.
+    pub(crate) fn undo_changes(&mut self, turn: u64, ids: Vec<i64>, redo: bool, cx: &mut Context<Self>) {
+        let Some(nb) = self.nb.clone() else { return };
+        if ids.is_empty() {
+            return;
+        }
+        let Some(acts) = self.acts_of(turn) else { return };
+        for c in acts.changes.iter_mut().filter(|c| ids.contains(&c.id)) {
+            c.busy = true;
+        }
+        let appearance = super::host::appearance_now(cx);
+        let rx = nb.writer.run_job("quill-undo", move |s| {
+            let mut out = Vec::new();
+            for id in ids {
+                let res = (|| -> Result<UndoOutcome, String> {
+                    let row = s.quill_change(id).map_err(|_| "No se pudo leer el cambio.".to_string())?.ok_or("Ese cambio ya no está.")?;
+                    let u = actions::Undo::from_json(&row.undo).ok_or("No se sabe deshacer ese cambio.")?;
+                    let ctx = UndoCtx { snapshot_id: row.snapshot_id, appearance };
+                    let o = if redo { actions::redo(s, &u, &ctx)? } else { actions::undo(s, &u, &ctx)? };
+                    if let UndoOutcome::Conflict { snapshot_id, .. } = &o {
+                        // kept, so reopening the conversation explains it again with «Ver historial»
+                        s.quill_change_set_conflict(id, *snapshot_id).map_err(|_| "No se pudo guardar el estado.".to_string())?;
+                    }
+                    if matches!(o, UndoOutcome::Done { .. } | UndoOutcome::Appearance(_)) {
+                        s.quill_change_set_state(id, if redo { CHANGE_APPLIED } else { CHANGE_UNDONE }).map_err(|_| "No se pudo guardar el estado.".to_string())?;
+                    }
+                    Ok(o)
+                })();
+                out.push((id, res));
+            }
+            Ok(out)
+        });
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { rx.recv_timeout(std::time::Duration::from_secs(60)) }).await;
+            this.update(cx, |this, cx| {
+                let results = match r {
+                    Ok(Ok(v)) => v,
+                    _ => {
+                        cx.emit(QuillEvent::Toast { message: if redo { "No se pudo rehacer.".into() } else { "No se pudo deshacer.".into() }, error: true });
+                        if let Some(a) = this.acts_of(turn) {
+                            a.changes.iter_mut().for_each(|c| c.busy = false);
+                        }
+                        cx.notify();
+                        return;
+                    }
+                };
+                let mut reload: Vec<(Option<String>, bool)> = Vec::new();
+                for (id, res) in &results {
+                    match res {
+                        Ok(UndoOutcome::Done { page_id, tree_changed }) => reload.push((page_id.clone(), *tree_changed)),
+                        Ok(UndoOutcome::Appearance(look)) => cx.emit(QuillEvent::Appearance(*look)),
+                        // explained on the change's own line, with «Ver historial»
+                        Ok(UndoOutcome::Conflict { .. }) => {}
+                        Ok(UndoOutcome::NotUndoable) => {}
+                        Err(e) => cx.emit(QuillEvent::Toast { message: e.clone(), error: true }),
+                    }
+                    if let Some(a) = this.acts_of(turn) {
+                        a.after(*id, redo, res);
+                    }
+                }
+                for (page_id, tree_changed) in reload {
+                    cx.emit(QuillEvent::Changed { page_id, tree_changed });
+                }
+                crate::diag::info(if redo { "quill: rehecho" } else { "quill: deshecho" }, &[("cambios", results.len().into())]);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // -- drawing --
+
+    /// The tool rows and the cards, before the answer's text.
+    pub(crate) fn render_steps(&mut self, turn: &UiTurn, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if turn.acts.steps.is_empty() {
+            return None;
+        }
+        let mut col = div().flex().flex_col().gap(t.space_1_5);
+        for (i, s) in turn.acts.steps.iter().enumerate() {
+            if !s.line.is_empty() {
+                let (icon, color, spin) = match &s.state {
+                    StepState::Running => (IconName::LoaderCircle, t.accent_text, true),
+                    StepState::Done => (IconName::Check, t.accent, false),
+                    StepState::Failed(_) => (IconName::X, t.danger, false),
+                };
+                let mut row = div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    .text_size(t.text_sm)
+                    .text_color(t.text_muted)
+                    .child(Icon::new(icon).size(t.icon_sm).color(color).spin(spin))
+                    .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(s.line.clone()));
+                // A refused change says why on its card's line; the model's message would repeat it.
+                if let (StepState::Failed(m), None) = (&s.state, &s.card) {
+                    row = row.child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(format!("· {m}")));
+                }
+                col = col.child(fade_in(row, replay_id(SharedString::from(format!("quill-step-{}-{i}", turn.id)), 0), t));
+            }
+            if let Some(card) = &s.card {
+                let id = format!("quill-perm-{}-{i}", turn.id);
+                let el = match (&card.live, &card.resolution) {
+                    (Some(live), _) => {
+                        let hub = cx.entity();
+                        let (tid, call) = (turn.id, s.call_id.clone());
+                        let on = Rc::new(move |d: Decision, _: &mut gpui::Window, cx: &mut gpui::App| {
+                            let call = call.clone();
+                            hub.update(cx, |h, cx| h.answer_card(tid, &call, d, cx));
+                        });
+                        permission_card::permission_card(&id, &live.plan, &live.opts, t, on)
+                    }
+                    (None, Some(r)) => {
+                        let hub = cx.entity();
+                        let go = Rc::new(move |_: &mut gpui::Window, cx: &mut gpui::App| hub.update(cx, |h, cx| h.open_permissions(cx)));
+                        permission_card::resolved_line(&id, card.action, r, t, Some(go))
+                    }
+                    (None, None) => continue,
+                };
+                col = col.child(el);
+            }
+        }
+        Some(col.into_any_element())
+    }
+
+    /// The list of changes after the answer (mockup .chg).
+    pub(crate) fn render_changes(&mut self, turn: &UiTurn, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let changes = &turn.acts.changes;
+        if changes.is_empty() {
+            return None;
+        }
+        let tid = turn.id;
+        let n = changes.len();
+        let mut head = div()
+            .flex()
+            .items_center()
+            .gap(t.space_2)
+            .text_size(t.text_md)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.text_strong)
+            .child(Icon::new(IconName::CircleCheck).size(t.icon_md).color(t.accent))
+            .child(div().flex_1().child(if n == 1 { "Quill hizo 1 cambio".to_string() } else { format!("Quill hizo {n} cambios") }));
+        let all = turn.acts.undo_all_targets();
+        if n > 1 && !all.is_empty() {
+            head = head.child(Button::new(("quill-undo-all", tid as usize), "Deshacer todo").sm().ghost().icon(IconName::Undo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, all.clone(), false, cx))));
+        }
+        let mut col = div().flex().flex_col().px(t.space_3).pt(t.space_2_5).pb(t.space_1_5).rounded(t.radius_lg).bg(t.accent_faint).border_1().border_color(t.accent_border).child(head);
+        for c in changes {
+            let undone = c.state == ChangeState::Undone;
+            let perm = if c.permission == "always" { "Permiso: siempre" } else { "Permiso: una vez" };
+            let id = c.id;
+            let action: AnyElement = if c.busy {
+                Icon::new(IconName::LoaderCircle).size(t.icon_sm).color(t.accent_text).spin(true).into_any_element()
+            } else if c.state == ChangeState::Conflict {
+                div().into_any_element()
+            } else if !c.undoable {
+                div().text_size(t.text_xs).text_color(t.text_faint).child("No se puede deshacer").into_any_element()
+            } else if undone {
+                Button::new(("quill-redo", id as usize), "Rehacer").sm().icon(IconName::Redo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, vec![id], true, cx))).into_any_element()
+            } else {
+                Button::new(("quill-undo", id as usize), "Deshacer").sm().icon(IconName::Undo2).on_click(cx.listener(move |this, _, _, cx| this.undo_changes(tid, vec![id], false, cx))).into_any_element()
+            };
+            let text = div()
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .min_w_0()
+                .child({
+                    let d = div().min_w_0().text_size(t.text_sm).line_height(relative(t.line_normal)).child(c.summary.clone());
+                    if undone { d.text_color(t.text_faint).line_through() } else { d.text_color(t.text) }
+                })
+                .when(undone, |d| d.child(fade_in(div().flex_none().px(t.space_1_5).rounded(t.radius_sm).bg(t.surface).text_size(t.text_2xs).text_color(t.text_muted).child("Deshecho"), replay_id(SharedString::from(format!("quill-undone-{id}")), 0), t)));
+            let row = div()
+                .flex()
+                .items_start()
+                .gap(t.space_2)
+                .py(t.space_2)
+                .border_t_1()
+                .border_color(t.accent_border)
+                .child(div().pt(px(2.)).child(Icon::new(permission_card::action_icon(c.action)).size(t.icon_sm).color(t.accent)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .child(text)
+                        .child(div().text_size(t.text_xs).text_color(t.text_faint).overflow_hidden().text_ellipsis().whitespace_nowrap().child(format!("{} · {perm}", c.dest))),
+                )
+                .child(div().flex_none().child(action));
+            if c.state == ChangeState::Conflict {
+                let (page, snap) = (c.page_id.clone(), c.snapshot_id);
+                let mut note = div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(t.space_1)
+                    .child(div().text_size(t.text_xs).text_color(t.warning).line_height(relative(t.line_normal)).child("Esto cambió después de que Quill lo tocara, así que no se ha deshecho nada. En el historial de la página está la versión de antes."));
+                if let (Some(p), Some(s)) = (page, snap) {
+                    note = note.child(div().child(Button::new(("quill-conflict-hist", id as usize), "Ver historial").sm().ghost().icon(IconName::History).on_click(cx.listener(move |_, _, _, cx| cx.emit(QuillEvent::OpenHistory { page_id: p.clone(), snapshot_id: s })))));
+                }
+                let wrapped = div().flex().flex_col().child(row).child(div().pl(t.space_6).pb(t.space_2).child(note));
+                col = col.child(slide_in(wrapped, replay_id(SharedString::from(format!("quill-chg-{id}")), 1), t, Edge::Bottom, px(4.), t.motion_slow));
+                continue;
+            }
+            col = col.child(slide_in(row, replay_id(SharedString::from(format!("quill-chg-{id}")), 0), t, Edge::Bottom, px(4.), t.motion_slow));
+        }
+        // «Ver historial»: the page of the first change that has one, at the snapshot Quill took.
+        if let Some((p, s)) = changes.iter().find_map(|c| Some((c.page_id.clone()?, c.snapshot_id?))) {
+            col = col.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .pt(t.space_1)
+                    .border_t_1()
+                    .border_color(t.accent_border)
+                    .text_size(t.text_xs)
+                    .text_color(t.text_faint)
+                    .child(Icon::new(IconName::History).size(t.icon_xs).color(t.text_faint))
+                    .child(div().flex_1().min_w_0().child("Cada cambio queda también en el historial de la página."))
+                    .child(Button::new(("quill-hist", tid as usize), "Ver historial").sm().ghost().on_click(cx.listener(move |_, _, _, cx| cx.emit(QuillEvent::OpenHistory { page_id: p.clone(), snapshot_id: s })))),
+            );
+        }
+        Some(slide_in(col, replay_id(SharedString::from(format!("quill-chg-list-{tid}")), 0), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element())
+    }
+}
+
+/// The rules shown in Ajustes, for tests and the settings page.
+pub fn rule_label(r: Rule) -> &'static str {
+    match r {
+        Rule::Ask => "Preguntar",
+        Rule::Always => "Siempre",
+        Rule::Never => "Nunca",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::host::AppliedMsg;
+
+    fn applied(id: i64, undoable: bool) -> AppliedMsg {
+        AppliedMsg {
+            change_id: id,
+            call_id: format!("c{id}"),
+            action: Action::EditPage,
+            summary: format!("cambio {id}"),
+            dest: "Lanzamiento".into(),
+            permission: "once",
+            page_id: Some("p".into()),
+            snapshot_id: Some(10 + id),
+            tree_changed: false,
+            undoable,
+            appearance: None,
+        }
+    }
+
+    #[test]
+    fn quill_change_list_undo_redo_and_conflict() {
+        let mut a = TurnActs::default();
+        a.applied(&applied(1, true));
+        a.applied(&applied(2, false)); // deleted for ever
+        a.applied(&applied(3, true));
+        assert_eq!(a.undo_all_targets(), vec![3, 1], "newest first, only what can be undone");
+        a.after(3, false, &Ok(UndoOutcome::Done { page_id: None, tree_changed: false }));
+        assert_eq!(a.changes[2].state, ChangeState::Undone);
+        assert_eq!(a.undo_all_targets(), vec![1]);
+        a.after(3, true, &Ok(UndoOutcome::Done { page_id: None, tree_changed: false }));
+        assert_eq!(a.changes[2].state, ChangeState::Applied);
+        a.after(1, false, &Ok(UndoOutcome::Conflict { snapshot_id: Some(99), page_id: Some("p".into()) }));
+        assert_eq!((a.changes[0].state, a.changes[0].snapshot_id), (ChangeState::Conflict, Some(99)));
+        assert!(!a.undo_all_targets().contains(&1), "a conflict is not undone again by «Deshacer todo»");
+        // an error leaves it as it was
+        a.after(3, false, &Err("x".into()));
+        assert_eq!(a.changes[2].state, ChangeState::Applied);
+    }
+
+    /// A conflict found when undoing is kept: reopening shows the explanation and «Ver historial», not «Deshacer».
+    #[test]
+    fn quill_change_conflict_survives_reopening() {
+        let d = tempfile::TempDir::new().unwrap();
+        let info = crate::opener::create_notebook(d.path(), "Cambios", "leaf", None, false).unwrap().info;
+        let mut s = crate::keys::open_store(&info.db, crate::keys::opts()).unwrap();
+        let page = s.page_tree().unwrap()[0].meta.id.clone();
+        let id = s
+            .quill_change_insert(&folio_store::QuillNewChange {
+                message_id: Some(1),
+                action: Action::EditPage.id().into(),
+                tool: "anadir_bloques".into(),
+                page_id: Some(page.clone()),
+                summary: "Añadir 1 bloque".into(),
+                permission: "once".into(),
+                undo: format!("{{\"kind\":\"added_blocks\",\"page_id\":\"{page}\",\"blocks\":[]}}"),
+                snapshot_id: Some(4),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(change_state(&s.quill_change(id).unwrap().unwrap().state), ChangeState::Applied);
+        s.quill_change_set_conflict(id, Some(12)).unwrap();
+        let row = row_from_store(&s.quill_change(id).unwrap().unwrap(), Some("Página".into())).unwrap();
+        assert_eq!((row.state, row.snapshot_id), (ChangeState::Conflict, Some(12)));
+        assert!(TurnActs { changes: vec![row], ..Default::default() }.undo_all_targets().is_empty());
+    }
+
+    #[test]
+    fn quill_cards_answer_once_and_cancel() {
+        let mut a = TurnActs::default();
+        a.on_event(&AgentEvent::ToolStarted { call_id: "c1".into(), tool: "renombrar_pagina".into(), summary: "Renombrar a «X»".into() });
+        let plan = folio_quill::actions::Plan {
+            tool: "renombrar_pagina".into(),
+            action: Action::OrganizePages,
+            summary: "Renombrar".into(),
+            preview: folio_quill::actions::Preview::Rename { page_id: "p".into(), before: "A".into(), after: "X".into() },
+            page_id: Some("p".into()),
+            undoable: true,
+            op: folio_quill::actions::Op::Rename { page_id: "p".into(), before: "A".into(), after: "X".into() },
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.ask(PermAsk { call_id: "c1".into(), plan: plan.clone(), tainted: true, can_always: false, reply: tx });
+        assert!(a.waiting());
+        // a tainted card: «Nunca» becomes «No», nothing kept
+        assert!(a.answer("c1", Decision::Never));
+        assert_eq!(rx.recv().unwrap(), Decision::No);
+        assert!(!a.answer("c1", Decision::AllowOnce), "answered only once");
+        assert!(!a.waiting());
+        // stopping refuses what still waits
+        let (tx, _rx2) = std::sync::mpsc::channel();
+        a.on_event(&AgentEvent::ToolStarted { call_id: "c2".into(), tool: "x".into(), summary: "y".into() });
+        a.ask(PermAsk { call_id: "c2".into(), plan, tainted: false, can_always: true, reply: tx });
+        a.cancel_cards();
+        assert_eq!(a.steps[1].card.as_ref().unwrap().resolution, Some(Resolution::Cancelled));
+        // kept with the answer and read back
+        let back = TurnActs::from_json(Some(&a.to_json()));
+        assert_eq!(back.steps.len(), 2);
+        assert_eq!(back.steps[0].card.as_ref().unwrap().resolution, Some(Resolution::Decided(Decision::No)));
+        assert_eq!(back.steps[1].card.as_ref().unwrap().resolution, Some(Resolution::Cancelled));
+        assert_eq!(back.steps[0].line, "Renombrar a «X»");
+    }
+}

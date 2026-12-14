@@ -181,6 +181,34 @@ pub fn every_label(minutes: u32) -> String {
     if n == 1 { format!("cada {unit}") } else { format!("cada {n} {unit}") }
 }
 
+/// Folder of the copies made before a notebook changes format: `Antes del formato <to>` in the backups
+/// folder, or inside the notebook's own folder when there is no Documents folder.
+fn migration_backup_dir(db: &Path, to: i64) -> PathBuf {
+    let name = format!("Antes del formato {to}");
+    match default_folder() {
+        Some(root) => root.join(name),
+        None => db.parent().unwrap_or(Path::new(".")).join(name),
+    }
+}
+
+/// Hook of `folio_store::set_migration_backup_hook`: a full backup of the notebook before its format
+/// changes (e.g. Quill's index tables). Without it, the open fails and the notebook stays as it was.
+pub fn backup_before_migration(db: &Path, dek: Option<&Dek>, _from: i64, to: i64) -> anyhow::Result<()> {
+    let dir = migration_backup_dir(db, to);
+    std::fs::create_dir_all(&dir)?;
+    let nb_dir = db.parent().unwrap_or(Path::new("."));
+    let id = nb_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "libreta".into());
+    let name = std::fs::read(nb_dir.join("notebook.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| id.clone());
+    let now = crate::keys::now_ms();
+    let src = backup::BackupSource { db, dek, notebook_id: &id, notebook_name: &name, app_version: env!("CARGO_PKG_VERSION") };
+    backup::create_backup(&src, &dir, now, &file_stamp(now, 0), &|_, _, _| {}, &AtomicBool::new(false))?;
+    Ok(())
+}
+
 /// Local `YYYY-MM-DD HH-MM-SS` (file names: no `:`).
 pub fn file_stamp(ms: i64, offset_ms: i64) -> String {
     let local = ms + offset_ms;

@@ -1,29 +1,45 @@
 [package]
 name = "folio-llm-worker"
-version = "0.1.0"
-edition = "2024"
-license = "UNLICENSED"
-description = "Spike: Quill's local model engine (bundled llama-server) behind a stdio NDJSON worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Quill's local engine worker: starts, watches and stops the bundled llama-server (stdio NDJSON)"
 
-# Not part of the main workspace (spike). The worker itself is plain Rust: it drives the upstream
-# llama-server binary. Only the comparison example links llama.cpp in-process (C++ toolchain, Vulkan SDK,
-# short target dir): `./x.ps1 llm --example bench_binding --features binding`.
-[workspace]
+# Plain Rust: no C++ toolchain. It only manages llama-server's lifecycle; Folio sends the HTTP requests to
+# 127.0.0.1 itself (crates/llm/src/engine.rs). Layout and protocol: src/main.rs.
 
-[features]
-default = []
-binding = ["dep:llama-cpp-2"]
+[[bin]]
+name = "folio-llm-worker"
+path = "src/main.rs"
+
+# A stand-in for llama-server for the tests (health, embeddings, a streamed chat, --list-devices). Never shipped.
+[[bin]]
+name = "folio-llm-fake-server"
+path = "src/bin/fake_server.rs"
+test = false
 
 [dependencies]
-serde_json = "1"
-anyhow = "1"
+serde.workspace = true
+serde_json.workspace = true
+# The random API key of each llama-server. MIT OR Apache-2.0. The version folio-store uses.
+getrandom = "0.4"
+# /health of llama-server on 127.0.0.1 (no TLS). MIT OR Apache-2.0. The ureq the rest of Folio uses.
 ureq = { version = "3", default-features = false }
-llama-cpp-2 = { version = "=0.1.161", optional = true, features = ["vulkan"] }
 
-[[example]]
-name = "bench_binding"
-required-features = ["binding"]
+[target.'cfg(windows)'.dependencies]
+# The Job Object that kills llama-server with the worker, and the RAM size. MIT OR Apache-2.0.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
-[profile.release]
-debug = false
-lto = "thin"
+[target.'cfg(unix)'.dependencies]
+# prctl(PR_SET_PDEATHSIG) on Linux, getppid/kill for the macOS guard, sysctl for the RAM size. MIT OR Apache-2.0.
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

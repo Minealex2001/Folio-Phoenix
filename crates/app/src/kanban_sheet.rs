@@ -20,6 +20,7 @@ use gpui::{
 use crate::clock::{long_date, short_date};
 use crate::editor::{EditorEvent, TextEditor};
 use crate::field::{FieldEvent, TextField};
+use crate::textarea::TextArea;
 use crate::kanban::{self, Card, ConfigEdit, Group, Sort, Preset};
 use crate::kanban_board::{BoardEvent, BoardView, Host, MenuState, to_argb, tint_color};
 use crate::task_block::{self, Edit, Status, Subtask, TaskData};
@@ -96,7 +97,7 @@ fn row_keys(subs: &[Subtask]) -> Vec<String> {
 /// A text field of the sheet and the stored text it last showed.
 pub struct FieldSlot {
     pub kind: FieldKind,
-    pub entity: Entity<TextField>,
+    pub entity: Entity<TextArea>,
     pub shown: String,
 }
 
@@ -127,7 +128,7 @@ pub struct Sheet {
     pub fields: Vec<FieldSlot>,
     pub description: Entity<TextEditor>,
     pub shown_desc: String,
-    pub sub_new: Entity<TextField>,
+    pub sub_new: Entity<TextArea>,
     pub rows: Vec<SubRow>,
     pub detail: Option<SubDetail>,
     /// Row keys seen so far, and those that appeared after the sheet opened (they animate in).
@@ -297,7 +298,7 @@ impl BoardView {
             }
             _ => {}
         }));
-        let sub_new = cx.new(|cx| TextField::plain("kb-sheet-subnew", "Añadir subtarea…", cx).max_chars(200).wrap());
+        let sub_new = cx.new(|cx| TextArea::new("kb-sheet-subnew", "Añadir subtarea…", cx).max_chars(200));
         subs.push(cx.subscribe(&sub_new, move |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
                 let v = f.read(cx).value().trim().to_string();
@@ -335,14 +336,10 @@ impl BoardView {
         cx.notify();
     }
 
-    /// A single-line field showing `shown`; Enter commits it (see `commit_field`).
+    /// A field showing `shown` (sentences wrap and the box grows); Enter commits it (see `commit_field`).
     #[allow(clippy::too_many_arguments)]
-    fn make_field(&self, id: &str, hint: &str, max: usize, shown: &str, kind: FieldKind, subs: &mut Vec<Subscription>, cx: &mut Context<Self>) -> Entity<TextField> {
-        let entity = cx.new(|cx| {
-            let f = TextField::plain(id, hint, cx).max_chars(max);
-            // sentences wrap; short values (dates, times, numbers) stay on one line
-            if max >= 100 { f.wrap() } else { f }
-        });
+    fn make_field(&self, id: &str, hint: &str, max: usize, shown: &str, kind: FieldKind, subs: &mut Vec<Subscription>, cx: &mut Context<Self>) -> Entity<TextArea> {
+        let entity = cx.new(|cx| TextArea::new(id, hint, cx).max_chars(max));
         entity.update(cx, |f, cx| f.set_value(shown, cx));
         subs.push(cx.subscribe(&entity, move |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => this.commit_field(kind, cx),
@@ -414,7 +411,7 @@ impl BoardView {
     }
 
     /// The entity of field `kind` and the subtask index it acts on (0 for the task's own fields).
-    fn field_of(&self, kind: FieldKind) -> Option<(Entity<TextField>, usize)> {
+    fn field_of(&self, kind: FieldKind) -> Option<(Entity<TextArea>, usize)> {
         let s = self.sheet.as_ref()?;
         match kind {
             FieldKind::SubStart | FieldKind::SubDue | FieldKind::SubTime => {
@@ -448,7 +445,7 @@ impl BoardView {
         let Some(card) = self.card(&s.key) else { return };
         let (key, d, today) = (s.key.clone(), card.data.clone(), self.data.clock.today());
         let mut edits = Vec::new();
-        let mut pending = |kind: FieldKind, f: &Entity<TextField>, ix: usize, sub: Option<&Subtask>| {
+        let mut pending = |kind: FieldKind, f: &Entity<TextArea>, ix: usize, sub: Option<&Subtask>| {
             let typed = f.read(cx).value().to_string();
             let stored = field_text(kind, &d, sub);
             if let Ok(e) = field_edit(kind, &typed, today, ix)

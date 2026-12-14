@@ -887,8 +887,7 @@ impl Onboarding {
                 );
         }
         let quill = card(IconName::Sparkles, "Quill")
-            .child(div().flex().child(Chip::new("Próximamente")))
-            .child(div().text_size(t.text_sm).line_height(gpui::relative(t.line_relaxed)).text_color(t.text).child("Un asistente que conoce tu libreta y responde citando tus páginas."))
+            .child(div().text_size(t.text_sm).line_height(gpui::relative(t.line_relaxed)).text_color(t.text).child("Un asistente que conoce tu libreta y responde citando tus páginas. Solo lee: no cambia nada."))
             .child(
                 div()
                     .flex()
@@ -900,8 +899,8 @@ impl Onboarding {
                     .text_size(t.text_sm)
                     .line_height(gpui::relative(t.line_relaxed))
                     .text_color(t.text_muted)
-                    .child(div().pt(px(3.)).child(Icon::new(IconName::Clock).size(t.icon_sm).color(t.text_faint)))
-                    .child(div().flex_1().min_w_0().child("Llegará en una actualización. No hace falta preparar nada ahora; cuando esté, Folio te lo dirá una vez.")),
+                    .child(div().pt(px(3.)).child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint)))
+                    .child(div().flex_1().min_w_0().child("Está apagado hasta que lo abras en el menú «Quill». Entonces eliges cómo funciona: con el motor de Folio en este equipo, con Ollama o LM Studio, o con tu clave de un proveedor.")),
             );
         let pair = if self.narrow { div().flex().flex_col().gap(t.space_4) } else { div().flex().items_start().gap(t.space_4) };
         if downloading_any && self.repaint.is_none() {

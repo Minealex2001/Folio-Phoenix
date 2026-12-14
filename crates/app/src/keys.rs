@@ -456,6 +456,32 @@ mod tests {
         st.checkpoint().unwrap();
     }
 
+    /// Test hook (does nothing unless both variables are set): a notebook «Libreta de prueba» in
+    /// `FOLIO_SEED_DIR` with one page per line of `FOLIO_SEED_PAGES` (JSONL: `{"title": "...", "blocks":
+    /// [<block JSON>, ...]}`), for Quill's search and citations with many pages.
+    #[test]
+    fn seed_pages_data_dir() {
+        let (Ok(dir), Ok(file)) = (std::env::var("FOLIO_SEED_DIR"), std::env::var("FOLIO_SEED_PAGES")) else { return };
+        let info = crate::opener::create_notebook(std::path::Path::new(&dir), "Libreta de prueba", "leaf", None, false).unwrap().info;
+        let mut st = Store::open(&info.db, opts()).unwrap();
+        let first_page = st.page_tree().unwrap()[0].meta.id.clone();
+        for line in std::fs::read_to_string(&file).unwrap().lines().filter(|l| !l.trim().is_empty()) {
+            let v: serde_json::Value = serde_json::from_str(line).unwrap();
+            let pid = st.create_page(None, v["title"].as_str().unwrap()).unwrap().id;
+            let first = st.load_blocks(&pid).unwrap().into_iter().next().map(|b| b.id);
+            let mut last: Option<String> = None;
+            for b in v["blocks"].as_array().unwrap() {
+                let b: folio_core::Block = serde_json::from_value(b.clone()).unwrap();
+                last = Some(st.insert_block(&pid, last.as_deref(), None, &b).unwrap().id);
+            }
+            if let (Some(f), Some(_)) = (first, last) {
+                st.delete_block(&pid, &f).unwrap();
+            }
+        }
+        st.trash_page(&first_page).ok();
+        st.checkpoint().unwrap();
+    }
+
     #[test]
     fn create_lock_unlock_change_and_remove_password() {
         let d = TempDir::new().unwrap();

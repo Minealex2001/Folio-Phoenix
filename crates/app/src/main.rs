@@ -20,6 +20,8 @@ mod instance;
 mod shell;
 mod tray;
 mod field;
+mod textarea;
+mod quill;
 mod keys;
 mod quick_unlock;
 mod lock;
@@ -327,6 +329,8 @@ fn main() {
     if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
         crash::init(dir);
     }
+    // A notebook opened by a newer Folio's format change is backed up first (folio_store calls this).
+    folio_store::set_migration_backup_hook(backups::backup_before_migration);
     if let Some(p) = open_backup {
         file_assoc::queue_open(p);
     }

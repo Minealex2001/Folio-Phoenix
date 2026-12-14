@@ -1,0 +1,204 @@
+//! What the window does for Quill: tell it the notebook, the open page, recording and lock state; carry
+//! out what it asks (open a cited block or event, switch between panel and full screen, open Ajustes).
+
+use folio_quill::OpenPage;
+use folio_store::Store;
+use gpui::{AppContext, Context};
+
+use super::service::{NbCtx, QuillEvent};
+use crate::app::{Dest, FolioApp};
+use crate::screens::MainView;
+
+impl FolioApp {
+    /// Hook the hub's requests (call once, from `FolioApp::new`).
+    pub(crate) fn quill_subscribe(&mut self, cx: &mut Context<Self>) {
+        let hub = self.quill.hub.clone();
+        cx.subscribe(&hub, |this, _, ev: &QuillEvent, cx| this.on_quill_event(ev, cx)).detach();
+    }
+
+    fn on_quill_event(&mut self, ev: &QuillEvent, cx: &mut Context<Self>) {
+        match ev {
+            QuillEvent::OpenBlock { page_id, block_id } => {
+                if !self.rows.iter().any(|r| &r.id == page_id) {
+                    self.toast_error("Esa página ya no existe o está en la papelera.", cx);
+                    return;
+                }
+                // From the panel the conversation stays next to the page (current tab). From full screen the
+                // page opens where Ajustes › Reuniones › «Abrir las notas en» says (the same choice as a
+                // meeting's notes): «Pestaña nueva» keeps Quill's tab next to it; «La actual» puts the page
+                // in Quill's place.
+                // (Quill's tab is not a page tab: either way the page gets a tab of its own, never the one of
+                // the page shown before Quill.)
+                let from_full = self.screens.main == MainView::Quill;
+                if from_full {
+                    self.screens.quill_tab = crate::cal_meet::notes_dest(cx) == Dest::NewTab;
+                }
+                let dest = if from_full { Dest::NewTab } else { Dest::Current };
+                self.go_to(page_id, dest, block_id.clone(), false, cx);
+            }
+            QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
+            QuillEvent::GoFull => {
+                // memory agent: «Abrir Quill › Memoria» from Ajustes; Ajustes would stay over the screen.
+                self.sec.settings = None;
+                self.show_main(MainView::Quill, cx);
+            }
+            QuillEvent::GoPanel => {
+                let page = self.current_page_id();
+                if page.is_some() {
+                    self.show_main(MainView::Page, cx);
+                } else if let Some(id) = self.rows.first().map(|r| r.id.clone()) {
+                    self.go_to(&id, Dest::Current, None, false, cx);
+                }
+                self.quill_show_tab(cx);
+            }
+            QuillEvent::OpenSettings => {
+                self.open_settings(cx);
+                if let Some(s) = self.sec.settings.clone() {
+                    s.update(cx, |s, cx| s.open_quill(cx));
+                }
+            }
+            QuillEvent::Toast { message, error } => {
+                if *error {
+                    self.toast_error(message.clone(), cx);
+                } else {
+                    self.toast_info(message.clone(), cx);
+                }
+            }
+            // actions (quill/host.rs, quill/changes.rs)
+            QuillEvent::Changed { page_id, tree_changed } => {
+                let current = self.current_page_id().map(str::to_string);
+                if *tree_changed || (page_id.is_some() && *page_id == current) {
+                    // As after restoring a version: the tree, then the page on screen.
+                    self.after_restore(cx);
+                }
+            }
+            QuillEvent::Appearance(ch) => {
+                let mut s = self.settings.clone();
+                super::mcp_glue::apply_appearance(&mut s, ch);
+                let sys = crate::prefs::system_appearance(cx.window_appearance());
+                self.apply_settings(s, sys, cx);
+            }
+            QuillEvent::OpenSettingsPage(page) => {
+                self.open_settings(cx);
+                if let Some(s) = self.sec.settings.clone() {
+                    s.update(cx, |s, cx| {
+                        s.open_quill(cx);
+                        super::set_settings_page(*page, cx);
+                        cx.notify();
+                    });
+                }
+            }
+            QuillEvent::OpenHistory { page_id, snapshot_id } => {
+                if !self.rows.iter().any(|r| &r.id == page_id) {
+                    self.toast_error("Esa página ya no existe o está en la papelera.", cx);
+                    return;
+                }
+                let snap = *snapshot_id;
+                if self.current_page_id() != Some(page_id.as_str()) {
+                    self.go_to(page_id, Dest::Current, None, false, cx);
+                }
+                if !self.panel.is_open() {
+                    self.set_panel(true, cx);
+                }
+                self.set_panel_tab(crate::side_screens::TAB_HISTORY, cx);
+                self.open_preview(snap, cx);
+            }
+        }
+    }
+
+    /// Open the panel on the Quill tab.
+    pub(crate) fn quill_show_tab(&mut self, cx: &mut Context<Self>) {
+        if !self.panel.is_open() {
+            self.set_panel(true, cx);
+        }
+        if self.panel_tab != super::TAB_QUILL {
+            self.set_panel_tab(super::TAB_QUILL, cx);
+        }
+        self.quill.hub.update(cx, |h, cx| h.panel_shown(cx));
+    }
+
+    /// The notebook opened (or closed: `None`).
+    pub(crate) fn quill_notebook(&mut self, cx: &mut Context<Self>) {
+        let nb = match (&self.db, &self.writer, &self.notebook_id) {
+            (Some(db), Some(w), Some(id)) if !self.in_memory => Some(NbCtx { db: db.clone(), id: id.clone(), name: self.notebook_name.to_string(), writer: w.clone() }),
+            _ => None,
+        };
+        self.quill.hub.update(cx, |h, cx| h.set_notebook(nb, cx));
+    }
+
+    /// Every tick: the open page, whether a meeting records, whether the notebook is locked.
+    pub(crate) fn quill_tick(&mut self, cx: &mut Context<Self>) {
+        // The local MCP server (quill/mcp_glue.rs): notebook, lock, questions and applied changes.
+        self.mcp_tick(cx);
+        let page = if matches!(self.screens.main, MainView::Page) {
+            self.current_page_id().and_then(|id| {
+                let title = self.rows.iter().find(|r| r.id == id)?.display_title().to_string();
+                Some(OpenPage { page_id: id.to_string(), title })
+            })
+        } else {
+            None
+        };
+        // actions: the appearance Quill plans and undoes against
+        let look = super::mcp_glue::appearance_of(&self.settings);
+        if cx.try_global::<super::host::AppearanceNow>().map(|a| a.0) != Some(look) {
+            cx.set_global(super::host::AppearanceNow(look));
+        }
+        let recording = self.meet.is_recording();
+        let locked = self.is_locked();
+        let full = self.screens.main == MainView::Quill;
+        let h = self.quill.hub.read(cx);
+        if h.open_page != page || h.recording != recording || h.locked != locked || h.full != full {
+            self.quill.hub.update(cx, |h, cx| {
+                h.set_context(page, recording, locked, cx);
+                h.set_full(full, cx);
+            });
+        }
+    }
+
+    /// A cited event: the calendar on its next occurrence, with its card open.
+    fn quill_open_event(&mut self, event_id: String, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        let task = cx.background_spawn(async move {
+            let store = crate::opener::open_reader(&db)?;
+            event_target(&store, &event_id)
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok(Some((day, key))) => this.open_calendar_at(day, key, cx),
+                Ok(None) => this.toast_error("Ese evento ya no está en el calendario.", cx),
+                Err(e) => {
+                    eprintln!("[folio] quill: could not open the event: {e:#}");
+                    this.toast_error("No se pudo abrir el evento.", cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// (day, item key) of an event's next occurrence (or its last one), as the search opens it. `event_id` is
+/// an own event's id or `source_id` + U+001F + `external_id` for an item of a calendar source.
+fn event_target(store: &Store, event_id: &str) -> anyhow::Result<Option<(i64, String)>> {
+    use crate::cal_model::{self as m, Origin};
+    use folio_core::calendar as fc;
+    let today = crate::clock::Clock::now().today();
+    let (from, to) = (today - 366, today + 731);
+    let offset = &crate::cal_data::offset_at;
+    let pick = |items: Vec<m::CalItem>| items.iter().find(|i| i.days().1 >= today).or(items.last()).map(|i| (i.start.day, i.key.clone()));
+    if let Some((sid, ext)) = event_id.split_once(folio_store::QUILL_ITEM_SEP) {
+        for (s, it) in store.cal_source_items_all()? {
+            if s == sid && it.external_id == ext {
+                return Ok(pick(m::occurrence_items(Origin::External, &it.external_id, &s, "info", &it.data, it.kind, it.editable, &it.sync, from, to, offset)));
+            }
+        }
+        return Ok(None);
+    }
+    for e in store.cal_all_events()? {
+        if e.id == event_id {
+            return Ok(pick(m::occurrence_items(Origin::Event, &e.id, &e.calendar_id, "info", &e.data, fc::ItemKind::Event, true, &fc::SyncStatus::Synced, from, to, offset)));
+        }
+    }
+    Ok(None)
+}

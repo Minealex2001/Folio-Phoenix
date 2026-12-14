@@ -165,6 +165,8 @@ pub struct FolioApp {
     pub(crate) screens: Screens,
     /// Meetings: hub, meeting page, recording session and floating window (`meetings_glue.rs`).
     pub(crate) meet: crate::meetings_glue::Meet,
+    /// Quill: the hub and its views (`quill/`).
+    pub(crate) quill: crate::quill::Quill,
     /// Meetings from the calendar: notices, prepared notes, the end-of-event question (`cal_meet.rs`).
     pub(crate) calmeet: crate::cal_meet::CalMeet,
     pub(crate) calls: crate::call_detect::Calls,
@@ -369,10 +371,13 @@ impl FolioApp {
         let settings = cx.try_global::<PrefsGlobal>().map(|g| g.0.clone()).unwrap_or_default();
         let screens = Screens::new(cx, settings.week_start);
         crate::meeting_prefs::init(settings_dir.clone(), cx);
+        crate::quill::prefs::init(settings_dir.clone(), cx);
+        let quill = crate::quill::Quill::new(cx);
         crate::notified::init(settings_dir.as_deref(), crate::clock::Clock::now().now_ms);
         let meet = crate::meetings_glue::Meet::new(page.clone(), cx);
         let upd = crate::updates::UpdateGlue::new(settings_dir.as_deref());
         let mut this = Self {
+            quill,
             screens,
             meet,
             page,
@@ -443,6 +448,7 @@ impl FolioApp {
             _ => this.start_notebook(startup, cx),
         }
         this.update_started(cx);
+        this.quill_subscribe(cx);
         this.offer_crash_report(cx);
         this._status_task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -523,6 +529,7 @@ impl FolioApp {
         self.backup_tick(cx);
         self.update_tick(cx);
         self.crash_tick(cx);
+        self.quill_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }
@@ -642,6 +649,7 @@ impl FolioApp {
                 *self.writer_global.borrow_mut() = Some(n.writer.clone());
                 self.page.update(cx, |p, _| p.set_writer(Some(n.writer.clone())));
                 self.writer = Some(n.writer);
+                self.quill_notebook(cx);
                 self.start_cal_sync(cx);
                 if let Some(open) = n.panel_open {
                     self.panel = Presence::new(open);
@@ -681,6 +689,8 @@ impl FolioApp {
 
     /// Write everything out and close the open notebook (the window is left empty).
     pub(crate) fn close_notebook(&mut self, cx: &mut Context<Self>) {
+        // Quill lets go of the notebook (its indexer and conversation) before the writer shuts down.
+        self.quill.hub.update(cx, |h, cx| h.set_notebook(None, cx));
         self.bk.prefs = None;
         self.bk.list.clear();
         self.bk.open_error = None;

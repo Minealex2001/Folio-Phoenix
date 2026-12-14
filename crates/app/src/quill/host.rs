@@ -1,0 +1,417 @@
+//! The app's [`ToolHost`] for Quill's chat (docs/QUILL_ARQUITECTURA.md, «Permisos», «Cambios y deshacer»).
+//!
+//! It runs on the question's thread, never on the UI's:
+//! - reads open the notebook for the call only and answer at once;
+//! - changes are planned (store open briefly), then go through the rule of their kind of action
+//!   ([`gate`]): «Siempre» applies at once unless the turn read a meeting ([`Taint`]); «Nunca» refuses with
+//!   `tools::refused_message`; otherwise a permission card goes to the conversation and this thread waits on a
+//!   channel until the user answers or stops the answer. Allowed changes are applied on the notebook's writer,
+//!   recorded in `quill_changes` and reported to the hub so the page and the tree reload.
+//!
+//! The decisions are plain functions ([`gate`], [`after_decision`]) tested without a window.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::Duration;
+
+use folio_llm::{CancelToken, Embedder, ToolCall};
+use folio_quill::actions::{self, Plan, PlanCtx};
+use folio_quill::agent::{AgentEvent, ChangeRef, ToolHost, ToolOutcome};
+use folio_quill::read_tools::{self, ReadCtx};
+use folio_quill::tools::{self, Action, AppearanceChange, Decision, Rule, Taint};
+use folio_store::QuillNewChange;
+use futures::channel::mpsc::UnboundedSender;
+
+use crate::writer::WriterHandle;
+
+/// How long applying one change may take on the writer before the model is told it failed.
+const APPLY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The appearance the app has now (set by the window every tick), for planning `cambiar_apariencia` and undoing it.
+#[derive(Clone, Copy, Default)]
+pub struct AppearanceNow(pub AppearanceChange);
+impl gpui::Global for AppearanceNow {}
+
+pub fn appearance_now(cx: &gpui::App) -> AppearanceChange {
+    cx.try_global::<AppearanceNow>().map(|a| a.0).unwrap_or_default()
+}
+
+// ------------------------------------------------------------------ decisions
+
+/// What happens to a planned change before the user sees anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gate {
+    /// Apply now with this permission (`always`).
+    Apply(&'static str),
+    /// Refused by a «Nunca» rule: this goes to the model.
+    Refuse(String),
+    /// Show a card. `can_always`: «Permitir siempre» is offered; `tainted`: the turn read a meeting (the third
+    /// button is «No», only this request).
+    Ask { can_always: bool, tainted: bool },
+}
+
+/// The rule of the action, the action and what the turn read → what to do.
+pub fn gate(rule: Rule, action: Action, taint: Taint) -> Gate {
+    if !action.can_always() {
+        // «Borrar para siempre»: every time, and never «siempre».
+        return Gate::Ask { can_always: false, tainted: taint.any() };
+    }
+    match rule {
+        Rule::Never => Gate::Refuse(tools::refused_message(action, false)),
+        Rule::Always if !taint.any() => Gate::Apply("always"),
+        _ => Gate::Ask { can_always: !taint.any(), tainted: taint.any() },
+    }
+}
+
+/// The user answered a card: (the rule to keep, if any; the permission the change goes with, or the refusal
+/// for the model). A request that came after a meeting never saves a rule, and «Borrar para siempre» neither.
+pub fn after_decision(action: Action, decision: Decision, tainted: bool) -> (Option<Rule>, Result<&'static str, String>) {
+    let keeps = action.can_always() && !tainted;
+    match decision {
+        Decision::AllowAlways if keeps => (Some(Rule::Always), Ok("always")),
+        Decision::AllowAlways | Decision::AllowOnce => (None, Ok("once")),
+        Decision::Never if keeps => (Some(Rule::Never), Err(tools::refused_message(action, false))),
+        Decision::Never | Decision::No => (None, Err(tools::refused_message(action, true))),
+    }
+}
+
+/// The third button of a card: «Nunca» (kept for the action) or «No» (only this one: after a meeting, and for
+/// deleting for ever, which always asks).
+pub fn third_is_no(action: Action, tainted: bool) -> bool {
+    tainted || !action.can_always()
+}
+
+// ------------------------------------------------------------------ messages to the hub
+
+/// A card the conversation shows while the question's thread waits.
+#[derive(Clone, Debug)]
+pub struct PermAsk {
+    pub call_id: String,
+    pub plan: Plan,
+    pub tainted: bool,
+    pub can_always: bool,
+    pub reply: Sender<Decision>,
+}
+
+/// A change made and recorded.
+#[derive(Clone, Debug)]
+pub struct AppliedMsg {
+    pub change_id: i64,
+    pub call_id: String,
+    pub action: Action,
+    pub summary: String,
+    /// Where («Lanzamiento», «Ajustes › Apariencia»…).
+    pub dest: String,
+    pub permission: &'static str,
+    pub page_id: Option<String>,
+    pub snapshot_id: Option<i64>,
+    pub tree_changed: bool,
+    pub undoable: bool,
+    /// `cambiar_apariencia`: the app applies it.
+    pub appearance: Option<AppearanceChange>,
+}
+
+#[derive(Clone, Debug)]
+pub enum HostMsg {
+    Event(AgentEvent),
+    Ask(PermAsk),
+    /// A change applied without a card («Siempre»): its tool row says so.
+    Auto { call_id: String, action: Action },
+    /// A change refused by a «Nunca» rule without a card.
+    Refused { call_id: String, action: Action },
+    Applied(AppliedMsg),
+    /// «Permitir siempre» / «Nunca» on a card: keep the rule.
+    Rule(Action, Rule),
+}
+
+/// Where a change lands, in a few words.
+pub fn destination(p: &actions::Preview) -> String {
+    use actions::Preview as P;
+    let path = |v: &[String]| if v.is_empty() { "la raíz de la libreta".to_string() } else { v.join(" › ") };
+    match p {
+        P::Blocks { page_title, .. } | P::Move { page_title, .. } | P::Icon { page_title, .. } => title_or(page_title),
+        P::NewPage { parent_path, .. } => path(parent_path),
+        P::Rename { before, .. } => title_or(before),
+        // The card's title says what happens to them; here only which.
+        P::Pages { pages, .. } => match pages.len() {
+            1 => title_or(&pages[0].title),
+            n => format!("{n} páginas"),
+        },
+        P::Settings(_) => "Ajustes › Apariencia".into(),
+    }
+}
+
+pub fn title_or(t: &str) -> String {
+    if t.trim().is_empty() { "Sin título".into() } else { t.to_string() }
+}
+
+// ------------------------------------------------------------------ the host
+
+pub struct ChatHost {
+    pub db: PathBuf,
+    pub writer: WriterHandle,
+    pub embedder: Option<Arc<dyn Embedder>>,
+    pub conversation_id: Option<String>,
+    pub appearance: AppearanceChange,
+    /// The rules when the question started, updated by the cards of this turn.
+    pub rules: std::collections::HashMap<Action, Rule>,
+    pub cancel: CancelToken,
+    pub tx: UnboundedSender<HostMsg>,
+}
+
+impl ChatHost {
+    fn send(&self, m: HostMsg) {
+        let _ = self.tx.unbounded_send(m);
+    }
+
+    fn read(&self, call: &ToolCall) -> ToolOutcome {
+        let store = match crate::opener::open_reader(&self.db) {
+            Ok(s) => s,
+            Err(_) => return ToolOutcome::error("No se pudo leer la libreta."),
+        };
+        let ctx = ReadCtx {
+            embedder: self.embedder.as_deref(),
+            today: crate::clock::Clock::now().today(),
+            offset_at: &crate::cal_data::offset_at,
+            can_read: None,
+            cancel: &self.cancel,
+        };
+        let mut out = read_tools::run_read(&store, call, &ctx);
+        // Test hook (debug): `FOLIO_QUILL_FAKE_TAINT=1` treats every read as text of a meeting, to see the cards
+        // of requests that come from a meeting without recording one.
+        if super::service::debug_env("FOLIO_QUILL_FAKE_TAINT").is_some() {
+            out.taint.meeting_text = true;
+        }
+        out
+    }
+
+    /// Wait for the card's answer; stopping the answer counts as «No».
+    fn wait(&self, rx: &Receiver<Decision>) -> Decision {
+        loop {
+            if self.cancel.is_cancelled() {
+                return Decision::No;
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(d) => return d,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Decision::No,
+            }
+        }
+    }
+
+    fn change(&mut self, call: &ToolCall, action: Action, taint: Taint) -> ToolOutcome {
+        let plan = {
+            let store = match crate::opener::open_reader(&self.db) {
+                Ok(s) => s,
+                Err(_) => return ToolOutcome::error("No se pudo leer la libreta."),
+            };
+            match actions::plan(&store, call, &PlanCtx { appearance: self.appearance }) {
+                Ok(p) => p,
+                Err(e) => return ToolOutcome::error(e),
+            }
+        };
+        let rule = self.rules.get(&action).copied().unwrap_or_default();
+        let permission = match gate(rule, action, taint) {
+            Gate::Refuse(m) => {
+                self.send(HostMsg::Refused { call_id: call.id.clone(), action });
+                return ToolOutcome::error(m);
+            }
+            Gate::Apply(p) => {
+                self.send(HostMsg::Auto { call_id: call.id.clone(), action });
+                p
+            }
+            Gate::Ask { can_always, tainted } => {
+                let (reply, rx) = channel();
+                self.send(HostMsg::Ask(PermAsk { call_id: call.id.clone(), plan: plan.clone(), tainted, can_always, reply }));
+                let d = self.wait(&rx);
+                let (keep, res) = after_decision(action, d, tainted);
+                if let Some(r) = keep {
+                    self.rules.insert(action, r);
+                    self.send(HostMsg::Rule(action, r));
+                }
+                match res {
+                    Ok(p) => p,
+                    Err(m) => return ToolOutcome::error(m),
+                }
+            }
+        };
+        if self.cancel.is_cancelled() {
+            return ToolOutcome::error(tools::refused_message(action, true));
+        }
+        let dest = destination(&plan.preview);
+        let undoable = plan.undoable;
+        let (conv, tool) = (self.conversation_id.clone(), call.name.clone());
+        let rx = self.writer.run_job("quill-change", move |s| {
+            let applied = actions::apply(s, &plan).map_err(anyhow::Error::msg)?;
+            let id = s.quill_change_insert(&QuillNewChange {
+                conversation_id: conv,
+                message_id: None,
+                client: None,
+                action: plan.action.id().to_string(),
+                tool,
+                page_id: applied.page_id.clone(),
+                summary: applied.summary.clone(),
+                permission: permission.to_string(),
+                undo: applied.undo.to_json(),
+                snapshot_id: applied.snapshot_id,
+            })?;
+            Ok((id, applied))
+        });
+        match rx.recv_timeout(APPLY_TIMEOUT) {
+            Ok(Ok((id, a))) => {
+                crate::diag::info("quill: cambio", &[("accion", action.id().into()), ("permiso", permission.into())]);
+                self.send(HostMsg::Applied(AppliedMsg {
+                    change_id: id,
+                    call_id: call.id.clone(),
+                    action,
+                    summary: a.summary.clone(),
+                    dest,
+                    permission,
+                    page_id: a.page_id.clone(),
+                    snapshot_id: a.snapshot_id,
+                    tree_changed: a.tree_changed,
+                    undoable: undoable && !a.undo.is_none(),
+                    appearance: a.appearance,
+                }));
+                let mut out = ToolOutcome::ok(a.for_model);
+                out.change = Some(ChangeRef { change_id: id, action, summary: a.summary });
+                out
+            }
+            Ok(Err(e)) => ToolOutcome::error(format!("No se pudo hacer el cambio: {e}")),
+            Err(_) => ToolOutcome::error("Folio no pudo hacer el cambio a tiempo. Vuelve a intentarlo."),
+        }
+    }
+}
+
+impl ToolHost for ChatHost {
+    fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
+        match tools::find(&call.name).and_then(|t| t.action) {
+            None => self.read(call),
+            Some(action) => self.change(call, action, taint),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLEAN: Taint = Taint { meeting_text: false };
+    const MEETING: Taint = Taint { meeting_text: true };
+
+    #[test]
+    fn quill_host_rules_decide_before_asking() {
+        assert_eq!(gate(Rule::Always, Action::EditPage, CLEAN), Gate::Apply("always"));
+        assert_eq!(gate(Rule::Ask, Action::EditPage, CLEAN), Gate::Ask { can_always: true, tainted: false });
+        match gate(Rule::Never, Action::Trash, CLEAN) {
+            Gate::Refuse(m) => assert!(m.contains("Ajustes › Quill › Permisos"), "{m}"),
+            g => panic!("{g:?}"),
+        }
+        // after reading a meeting «Siempre» still asks, without «siempre»
+        assert_eq!(gate(Rule::Always, Action::EditPage, MEETING), Gate::Ask { can_always: false, tainted: true });
+        // «Nunca» stays «Nunca» even then
+        assert!(matches!(gate(Rule::Never, Action::EditPage, MEETING), Gate::Refuse(_)));
+        // deleting for ever always asks, whatever the rule
+        for r in [Rule::Always, Rule::Never, Rule::Ask] {
+            assert_eq!(gate(r, Action::DeleteForever, CLEAN), Gate::Ask { can_always: false, tainted: false });
+        }
+    }
+
+    #[test]
+    fn quill_host_answers_keep_rules_only_when_they_may() {
+        assert_eq!(after_decision(Action::EditPage, Decision::AllowAlways, false), (Some(Rule::Always), Ok("always")));
+        assert_eq!(after_decision(Action::EditPage, Decision::AllowOnce, false), (None, Ok("once")));
+        let (keep, res) = after_decision(Action::Trash, Decision::Never, false);
+        assert_eq!(keep, Some(Rule::Never));
+        assert!(res.unwrap_err().contains("no permite"));
+        // tainted: nothing is kept, «No» refuses only this one
+        assert_eq!(after_decision(Action::EditPage, Decision::AllowAlways, true), (None, Ok("once")));
+        let (keep, res) = after_decision(Action::EditPage, Decision::No, true);
+        assert_eq!(keep, None);
+        assert!(res.unwrap_err().contains("no ha permitido este cambio"));
+        // deleting for ever: never kept
+        assert_eq!(after_decision(Action::DeleteForever, Decision::AllowOnce, false), (None, Ok("once")));
+        assert_eq!(after_decision(Action::DeleteForever, Decision::Never, false).0, None);
+        assert!(third_is_no(Action::DeleteForever, false) && third_is_no(Action::EditPage, true) && !third_is_no(Action::EditPage, false));
+    }
+
+    /// The whole host against a real notebook: a card answered «Permitir una vez» applies and records the change;
+    /// «Nunca» refuses and keeps the rule; a later call of that kind is refused without a card.
+    #[test]
+    fn quill_host_applies_after_the_card_and_records_the_change() {
+        let d = tempfile::TempDir::new().unwrap();
+        let info = crate::opener::create_notebook(d.path(), "Host", "leaf", None, false).unwrap().info;
+        let writer = WriterHandle::spawn(&info.db, crate::writer::WriterOptions::default()).unwrap();
+        let page = crate::opener::open_reader(&info.db).unwrap().page_tree().unwrap()[0].meta.id.clone();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<HostMsg>();
+        let mut host = ChatHost {
+            db: info.db.clone(),
+            writer: writer.clone(),
+            embedder: None,
+            conversation_id: None,
+            appearance: AppearanceChange::default(),
+            rules: Default::default(),
+            cancel: CancelToken::new(),
+            tx,
+        };
+        let call = |name: &str, args: serde_json::Value| ToolCall { id: format!("c-{name}"), name: name.into(), arguments: args, raw: String::new(), valid_json: true };
+        // the user answers from another thread, as the UI would
+        let answerer = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut answers = vec![Decision::AllowOnce, Decision::Never];
+            while let Some(m) = futures::executor::block_on(futures::StreamExt::next(&mut rx)) {
+                if let HostMsg::Ask(a) = &m {
+                    let _ = a.reply.send(answers.remove(0));
+                }
+                let done = matches!(m, HostMsg::Refused { .. });
+                seen.push(m);
+                if done {
+                    break;
+                }
+            }
+            seen
+        });
+        let out = host.call(&call(tools::T_ANADIR_BLOQUES, serde_json::json!({"pagina": page, "markdown": "Hola desde Quill"})), CLEAN);
+        assert!(out.ok, "{}", out.content);
+        let ch = out.change.clone().unwrap();
+        let row = crate::opener::open_reader(&info.db).unwrap().quill_change(ch.change_id).unwrap().unwrap();
+        assert_eq!((row.permission.as_str(), row.state.as_str()), ("once", folio_store::CHANGE_APPLIED));
+        assert!(row.snapshot_id.is_some(), "a history snapshot was taken first");
+        // «Nunca» → refused, rule kept
+        let out = host.call(&call(tools::T_RENOMBRAR_PAGINA, serde_json::json!({"pagina": page, "titulo": "Otro"})), CLEAN);
+        assert!(!out.ok && out.change.is_none());
+        assert_eq!(host.rules.get(&Action::OrganizePages), Some(&Rule::Never));
+        // the same kind again: no card
+        let out = host.call(&call(tools::T_CAMBIAR_ICONO, serde_json::json!({"pagina": page, "icono": "🌿"})), CLEAN);
+        assert!(!out.ok);
+        let seen = answerer.join().unwrap();
+        assert_eq!(seen.iter().filter(|m| matches!(m, HostMsg::Ask(_))).count(), 2);
+        assert!(seen.iter().any(|m| matches!(m, HostMsg::Applied(a) if a.change_id == ch.change_id && a.undoable)));
+        assert!(seen.iter().any(|m| matches!(m, HostMsg::Rule(Action::OrganizePages, Rule::Never))));
+        // reads never ask
+        let out = host.call(&call(tools::T_LEER_PAGINA, serde_json::json!({"pagina": page})), CLEAN);
+        assert!(out.ok && out.content.contains("Hola desde Quill"), "{}", out.content);
+    }
+
+    /// Stopping the answer while a card waits refuses it.
+    #[test]
+    fn quill_host_cancel_denies_the_waiting_card() {
+        let d = tempfile::TempDir::new().unwrap();
+        let info = crate::opener::create_notebook(d.path(), "Host", "leaf", None, false).unwrap().info;
+        let writer = WriterHandle::spawn(&info.db, crate::writer::WriterOptions::default()).unwrap();
+        let page = crate::opener::open_reader(&info.db).unwrap().page_tree().unwrap()[0].meta.id.clone();
+        let (tx, _rx) = futures::channel::mpsc::unbounded::<HostMsg>();
+        let cancel = CancelToken::new();
+        let mut host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, appearance: Default::default(), rules: Default::default(), cancel: cancel.clone(), tx };
+        let c2 = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            c2.cancel();
+        });
+        let call = ToolCall { id: "x".into(), name: tools::T_MOVER_A_PAPELERA.into(), arguments: serde_json::json!({"pagina": page}), raw: String::new(), valid_json: true };
+        let out = host.call(&call, CLEAN);
+        assert!(!out.ok && out.change.is_none());
+        assert!(!crate::opener::open_reader(&info.db).unwrap().quill_page_info(&page).unwrap().unwrap().trashed);
+    }
+}

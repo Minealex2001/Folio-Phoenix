@@ -288,6 +288,199 @@ CREATE TABLE secrets (
 ) WITHOUT ROWID;
 ";
 
+/// Version 8: Quill, the assistant (see `quill.rs` and docs/QUILL_ARQUITECTURA.md). Everything lives in
+/// the notebook database, so an encrypted notebook keeps it encrypted and nothing crosses notebooks.
+///
+/// - `quill_dirty`: sources to (re)index. Filled by triggers on `pages`, `blocks`, `cal_events` and
+///   `cal_source_items`, so every write path (present or future) is covered. `gen` grows on every new
+///   mark, so the indexer only clears a mark it has really processed.
+/// - `quill_chunks` (+ external-content FTS5 `quill_chunks_fts`): passages of ~250-400 words that never
+///   cross pages. `source_kind`/`source_id` name the dirty source they come from.
+/// - `quill_vectors`: local embeddings, f32 little-endian, per embedding model.
+/// - `quill_meta`: index version, embedding model, state.
+/// - `quill_conversations` / `quill_messages`: saved chats (`kind` and `extra` leave room for automatic
+///   memory and actions later). Temporary chats are never written.
+const QUILL: &str = "
+CREATE TABLE quill_dirty (
+  kind TEXT NOT NULL,                       -- 'page' | 'event' (own) | 'item' (cached item of a source)
+  id   TEXT NOT NULL,                       -- page id, event id, or source_id || char(31) || external_id
+  gen  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (kind, id)
+) WITHOUT ROWID;
+CREATE TABLE quill_chunks (
+  id          INTEGER PRIMARY KEY,           -- FTS rowid, vector key
+  source_kind TEXT NOT NULL,                 -- as in quill_dirty
+  source_id   TEXT NOT NULL,
+  ord         INTEGER NOT NULL,              -- position within the source
+  kind        TEXT NOT NULL,                 -- page | task | event | meeting
+  page_id     TEXT,
+  event_id    TEXT,
+  block_ids   TEXT NOT NULL DEFAULT '[]',    -- JSON array, in order
+  title       TEXT NOT NULL,
+  text        TEXT NOT NULL,
+  hash        TEXT NOT NULL                  -- of kind, ids, title and text (unchanged = not re-embedded)
+);
+CREATE INDEX quill_chunks_source ON quill_chunks(source_kind, source_id, ord);
+CREATE INDEX quill_chunks_page ON quill_chunks(page_id) WHERE page_id IS NOT NULL;
+CREATE VIRTUAL TABLE quill_chunks_fts USING fts5(
+  title, text, content='quill_chunks', content_rowid='id',
+  tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER quill_chunks_ai AFTER INSERT ON quill_chunks BEGIN
+  INSERT INTO quill_chunks_fts(rowid, title, text) VALUES (new.id, new.title, new.text);
+END;
+CREATE TRIGGER quill_chunks_ad AFTER DELETE ON quill_chunks BEGIN
+  INSERT INTO quill_chunks_fts(quill_chunks_fts, rowid, title, text) VALUES ('delete', old.id, old.title, old.text);
+END;
+CREATE TRIGGER quill_chunks_au AFTER UPDATE OF title, text ON quill_chunks BEGIN
+  INSERT INTO quill_chunks_fts(quill_chunks_fts, rowid, title, text) VALUES ('delete', old.id, old.title, old.text);
+  INSERT INTO quill_chunks_fts(rowid, title, text) VALUES (new.id, new.title, new.text);
+END;
+CREATE TABLE quill_vectors (
+  chunk_id INTEGER NOT NULL REFERENCES quill_chunks(id) ON DELETE CASCADE,
+  model    TEXT NOT NULL,
+  dim      INTEGER NOT NULL,
+  vec      BLOB NOT NULL,                    -- dim * f32, little endian
+  PRIMARY KEY (chunk_id, model)
+) WITHOUT ROWID;
+CREATE INDEX quill_vectors_model ON quill_vectors(model);
+CREATE TABLE quill_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE quill_conversations (
+  id              TEXT PRIMARY KEY,
+  title           TEXT NOT NULL,
+  created_at      INTEGER NOT NULL,          -- unix ms
+  updated_at      INTEGER NOT NULL,
+  kind            TEXT NOT NULL DEFAULT 'chat',
+  context_page_id TEXT,
+  extra           TEXT NOT NULL DEFAULT '{}'
+) WITHOUT ROWID;
+CREATE INDEX quill_conversations_recent ON quill_conversations(updated_at);
+CREATE TABLE quill_messages (
+  id              INTEGER PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES quill_conversations(id) ON DELETE CASCADE,
+  seq             INTEGER NOT NULL,
+  role            TEXT NOT NULL,             -- user | assistant
+  text            TEXT NOT NULL,
+  citations       TEXT NOT NULL DEFAULT '[]',
+  egress          TEXT,                      -- JSON, assistant messages
+  provider        TEXT,
+  model           TEXT,
+  status          TEXT NOT NULL DEFAULT 'done', -- streaming | done | cancelled | failed
+  created_at      INTEGER NOT NULL,
+  extra           TEXT NOT NULL DEFAULT '{}',
+  UNIQUE (conversation_id, seq)
+);
+-- Dirty marks. Cheap: one upsert into a tiny table per changed row.
+CREATE TRIGGER quill_blocks_ai AFTER INSERT ON blocks BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('page', new.page_id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_blocks_au AFTER UPDATE ON blocks BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('page', new.page_id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+  INSERT INTO quill_dirty(kind, id) SELECT 'page', old.page_id WHERE old.page_id <> new.page_id
+    ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_blocks_ad AFTER DELETE ON blocks BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('page', old.page_id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_pages_ai AFTER INSERT ON pages BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('page', new.id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_pages_au AFTER UPDATE OF id, title, trashed_at ON pages BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('page', new.id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+  INSERT INTO quill_dirty(kind, id) SELECT 'page', old.id WHERE old.id <> new.id
+    ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_pages_ad AFTER DELETE ON pages BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('page', old.id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_events_ai AFTER INSERT ON cal_events BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('event', new.id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_events_au AFTER UPDATE ON cal_events WHEN old.data IS NOT new.data OR old.calendar_id IS NOT new.calendar_id BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('event', new.id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_events_ad AFTER DELETE ON cal_events BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('event', old.id) ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_items_ai AFTER INSERT ON cal_source_items BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('item', new.source_id || char(31) || new.external_id)
+    ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_items_au AFTER UPDATE ON cal_source_items WHEN old.data IS NOT new.data BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('item', new.source_id || char(31) || new.external_id)
+    ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+CREATE TRIGGER quill_items_ad AFTER DELETE ON cal_source_items BEGIN
+  INSERT INTO quill_dirty(kind, id) VALUES ('item', old.source_id || char(31) || old.external_id)
+    ON CONFLICT(kind, id) DO UPDATE SET gen = gen + 1;
+END;
+";
+
+/// Quill, second delivery (docs/QUILL_ARQUITECTURA.md, «Memoria, acciones y MCP»). Inside the notebook, so
+/// encrypted with it; nothing here crosses notebooks.
+/// - `quill_memories`: automatic memory. One atomic fact per row, with where it came from. `deleted_at` keeps a
+///   deleted memory for the undo and for 30 days (never injected, never shown but in the undo).
+/// - `quill_changes`: every change Quill made (one row per tool call that changed something), with what undoes it.
+/// - `quill_mcp_readable`: pages an MCP client may read without asking (a page covers its subtree).
+const QUILL_MEMORY: &str = "
+CREATE TABLE quill_memories (
+  id           INTEGER PRIMARY KEY,
+  text         TEXT NOT NULL,
+  source_kind  TEXT NOT NULL,                -- chat | page | meeting | manual
+  source_id    TEXT,                         -- conversation id, page id, meeting block id
+  source_label TEXT NOT NULL DEFAULT '',     -- title at the time (shown when the source is gone)
+  created_at   INTEGER NOT NULL,             -- unix ms
+  updated_at   INTEGER NOT NULL,
+  pinned       INTEGER NOT NULL DEFAULT 0,   -- always injected
+  edited       INTEGER NOT NULL DEFAULT 0,   -- the user edited it: extraction never rewrites it
+  deleted_at   INTEGER,
+  provider     TEXT,                         -- who extracted it (egress shown on the memory screen)
+  model        TEXT,
+  vec_model    TEXT,                         -- embedding of text (NULL until embedded)
+  vec          BLOB,
+  extra        TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX quill_memories_live ON quill_memories(updated_at) WHERE deleted_at IS NULL;
+CREATE INDEX quill_memories_source ON quill_memories(source_kind, source_id);
+CREATE VIRTUAL TABLE quill_memories_fts USING fts5(
+  text, content='quill_memories', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER quill_memories_ai AFTER INSERT ON quill_memories BEGIN
+  INSERT INTO quill_memories_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER quill_memories_ad AFTER DELETE ON quill_memories BEGIN
+  INSERT INTO quill_memories_fts(quill_memories_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER quill_memories_au AFTER UPDATE OF text ON quill_memories BEGIN
+  INSERT INTO quill_memories_fts(quill_memories_fts, rowid, text) VALUES ('delete', old.id, old.text);
+  INSERT INTO quill_memories_fts(rowid, text) VALUES (new.id, new.text);
+END;
+-- What each source has already taught (so a page or chat is not learnt twice): its content hash when learnt.
+CREATE TABLE quill_learnt (
+  source_kind TEXT NOT NULL,
+  source_id   TEXT NOT NULL,
+  hash        TEXT NOT NULL,
+  learnt_at   INTEGER NOT NULL,
+  PRIMARY KEY (source_kind, source_id)
+) WITHOUT ROWID;
+CREATE TABLE quill_changes (
+  id              INTEGER PRIMARY KEY,
+  conversation_id TEXT,                      -- NULL: an MCP client (see client)
+  message_id      INTEGER,                   -- the assistant message of the turn
+  client          TEXT,                      -- MCP client name, NULL for Quill's own chat
+  action          TEXT NOT NULL,             -- folio_quill::tools::Action id
+  tool            TEXT NOT NULL,
+  page_id         TEXT,                      -- main page touched (for «Ver historial»)
+  summary         TEXT NOT NULL,             -- one line, Spanish, shown in the list of changes
+  permission      TEXT NOT NULL,             -- once | always
+  undo            TEXT NOT NULL,             -- JSON: folio_quill::actions::Undo
+  snapshot_id     INTEGER,                   -- page history snapshot taken just before (reason 'quill')
+  state           TEXT NOT NULL DEFAULT 'applied', -- applied | undone
+  created_at      INTEGER NOT NULL
+);
+CREATE INDEX quill_changes_turn ON quill_changes(message_id);
+CREATE INDEX quill_changes_recent ON quill_changes(created_at);
+CREATE TABLE quill_mcp_readable (page_id TEXT PRIMARY KEY, added_at INTEGER NOT NULL) WITHOUT ROWID;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -296,10 +489,25 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "task_block_index", sql: TASK_INDEX },
     Migration { name: "calendar", sql: CALENDAR },
     Migration { name: "accounts", sql: ACCOUNTS },
+    Migration { name: "quill", sql: QUILL },
+    Migration { name: "quill_memory", sql: QUILL_MEMORY },
 ];
 
 pub fn latest_version() -> i64 {
     MIGRATIONS.len() as i64
+}
+
+/// The schema version stored in the file (0 = new, empty database).
+pub fn stored_version(conn: &Connection) -> Result<i64> {
+    let has: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        return Ok(0);
+    }
+    Ok(conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |r| r.get(0))?)
 }
 
 /// Bring the database to the latest schema. Refuses files from the future.

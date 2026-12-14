@@ -150,6 +150,13 @@ jobs:
         run: |
           ./x.ps1 worker
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      # Quill's engine: folio-llm-worker and the official llama-server build pinned in crates/llm-worker/llama.json
+      # (Vulkan), checked against its SHA-256, in target\release\llama next to folio.exe (x.ps1 llm).
+      - name: Quill engine (llama-server, Vulkan)
+        shell: pwsh
+        run: |
+          ./x.ps1 llm
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Stage what the installer ships
         shell: pwsh
         run: |
@@ -160,6 +167,12 @@ jobs:
             Copy-Item "target\release\$f" $stage
           }
           Get-ChildItem $stage | Format-Table Name, Length
+      - name: Stage Quill's engine
+        shell: pwsh
+        run: |
+          Copy-Item target\release\folio-llm-worker.exe dist\stage
+          Copy-Item -Recurse target\release\llama dist\stage\llama
+          Get-ChildItem dist\stage\llama | Format-Table Name, Length
       - name: Sign the programs
         if: env.WINDOWS_CERT_PFX != '' || env.AZURE_CLIENT_SECRET != ''
         shell: pwsh
@@ -224,6 +237,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Fail "the worker did not answer --status ($LASTEXITCODE)" }
           echo $status
           if ($status -notmatch '"gpu_backend":"vulkan"') { Fail "the worker was not built with Vulkan" }
+
+          # -- Quill's engine: the worker finds a llama-server that starts (crates/llm-worker) --
+          foreach ($f in "folio-llm-worker.exe", "llama\llama-server.exe", "llama\ggml-vulkan.dll", "llama\LICENSE-llama.cpp") {
+            if (-not (Test-Path "$dir\$f")) { Fail "not installed: $f" }
+          }
+          $llm = & "$dir\folio-llm-worker.exe" --status
+          echo $llm
+          if ($llm -notmatch '"server_found":true' -or $llm -notmatch '"server_ok":true') { Fail "folio-llm-worker does not find a working llama-server" }
 
           # -- Folio starts and keeps running for 20 s --
           $data = "$env:RUNNER_TEMP\folio-data"
@@ -312,7 +333,7 @@ jobs:
       - name: Folio.app (release, with the meeting worker)
         run: |
           if [ "$FOLIO_CHANNEL" = nightly ]; then export CHANNEL=nightly; fi
-          BUILD="${{ needs.meta.outputs.build }}" PROFILE=release WORKER=1 REQUIRE_ICON_CAR=1 tools/macos/bundle.sh
+          BUILD="${{ needs.meta.outputs.build }}" PROFILE=release WORKER=1 LLM=1 REQUIRE_ICON_CAR=1 tools/macos/bundle.sh
       # notarytool and stapler: https://developer.apple.com/documentation/security/customizing-the-notarization-workflow
       - name: Notarise Folio.app
         if: env.MACOS_SIGN_IDENTITY != '' && env.APPLE_APP_PASSWORD != ''
@@ -360,6 +381,10 @@ jobs:
           codesign --verify --strict --verbose=2 "$APP" || fail "the app's signature does not verify"
           "$APP/Contents/MacOS/folio-meeting-worker" --status | tee "$RUNNER_TEMP/status.json"
           grep -q '"gpu_backend":"metal"' "$RUNNER_TEMP/status.json" || fail "the worker was not built with Metal"
+          # Quill's engine: folio-llm-worker finds the bundled llama-server (Metal build) and it starts
+          [ -x "$APP/Contents/MacOS/llama/llama-server" ] && [ -f "$APP/Contents/Resources/LICENSE-llama.cpp" ] || fail "no llama-server in the app"
+          "$APP/Contents/MacOS/folio-llm-worker" --status | tee "$RUNNER_TEMP/llm.json"
+          grep -q '"server_found":true' "$RUNNER_TEMP/llm.json" && grep -q '"server_ok":true' "$RUNNER_TEMP/llm.json" || fail "folio-llm-worker does not find a working llama-server"
           FOLIO_DEBUG_FONTS=1 FOLIO_AUTO_NOTEBOOK=1 "$APP/Contents/MacOS/folio" --data-dir "$RUNNER_TEMP/folio-data" > "$RUNNER_TEMP/folio.log" 2>&1 &
           PID=$!
           sleep 20
@@ -404,6 +429,14 @@ jobs:
         run: cargo build --release --manifest-path crates/meeting-worker/Cargo.toml --target-dir target/worker
       - name: Icons
         run: cargo run --release -p folio-icons -- dist/icons
+      # Quill's engine: folio-llm-worker and the official llama-server build (Vulkan) pinned in
+      # crates/llm-worker/llama.json, put in the AppDir next to folio before the AppImage step adds the rest.
+      - name: Quill engine (llama-server, Vulkan)
+        run: |
+          cargo build --release -p folio-llm-worker
+          mkdir -p dist/Folio.AppDir/usr/bin
+          cp target/release/folio-llm-worker dist/Folio.AppDir/usr/bin/
+          tools/llama/fetch.sh dist/Folio.AppDir/usr/bin/llama
       # AppDir layout: https://docs.appimage.org/reference/appdir.html
       - name: AppImage
         run: |
@@ -436,6 +469,14 @@ jobs:
           done
           "$R/usr/bin/folio-meeting-worker" --status | tee "$T/status.json"
           grep -q '"gpu_backend":"vulkan"' "$T/status.json" || fail "the worker was not built with Vulkan"
+          # Quill's engine: folio-llm-worker finds the bundled llama-server and it starts
+          for f in usr/bin/folio-llm-worker usr/bin/llama/llama-server usr/bin/llama/LICENSE-llama.cpp; do
+            [ -e "$R/$f" ] || fail "missing $f in the AppImage"
+          done
+          "$R/usr/bin/folio-llm-worker" --status | tee "$T/llm.json"
+          grep -q '"server_found":true' "$T/llm.json" && grep -q '"server_ok":true' "$T/llm.json" || fail "folio-llm-worker does not find a working llama-server"
+          # as the worker starts it: its own folder on the library path
+          LD_LIBRARY_PATH="$R/usr/bin/llama" ldd "$R/usr/bin/llama/llama-server" | grep "not found" && fail "llama-server misses system libraries"
           echo "--- libraries the AppImage expects from the system ---"
           ldd "$R/usr/bin/folio" "$R/usr/bin/folio-meeting-worker" | awk '/=>/ {print $1}' | sort -u | tr '\n' ' '; echo
           Xvfb :99 -screen 0 1600x1000x24 &

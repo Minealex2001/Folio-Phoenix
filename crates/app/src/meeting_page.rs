@@ -22,6 +22,7 @@ use gpui::{
 
 use crate::clock::Clock;
 use crate::field::{FieldEvent, TextField};
+use crate::textarea::TextArea;
 use crate::meeting::{
     self, Bookmark, BookmarkType, Hit, Meeting, Segment, clock as fmt_clock, export_markdown, fingerprint, length_label, search_transcript, speaker_shares,
 };
@@ -123,13 +124,13 @@ pub struct MeetingPage {
     editing_title: bool,
     /// Start editing the title once the meeting is shown (the hub's «Cambiar el nombre»).
     want_title_edit: bool,
-    title_field: Entity<TextField>,
+    title_field: Entity<TextArea>,
     /// The label of a bookmark being written.
-    mark_field: Entity<TextField>,
+    mark_field: Entity<TextArea>,
     /// "Nota con hora" while recording.
-    note_field: Entity<TextField>,
+    note_field: Entity<TextArea>,
     /// The words of the turn being corrected.
-    seg_field: Entity<TextField>,
+    seg_field: Entity<TextArea>,
     /// People invited to the calendar event of this meeting: names offered for its speakers.
     attendees: Vec<String>,
     notice: Option<(SharedString, Instant)>,
@@ -177,10 +178,10 @@ impl MeetingPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextField::plain("meeting-search", "Buscar en la transcripción", cx).icon(IconName::Search).max_chars(120));
         let rename = cx.new(|cx| TextField::plain("meeting-rename", "Nuevo nombre", cx).max_chars(30));
-        let title_field = cx.new(|cx| TextField::plain("meeting-title", "Nombre de la reunión", cx).max_chars(200).wrap());
-        let mark_field = cx.new(|cx| TextField::plain("meeting-mark-label", "Qué pasó aquí", cx).max_chars(80).wrap());
-        let note_field = cx.new(|cx| TextField::plain("meeting-live-note", "Nota con la hora de ahora (Intro)", cx).icon(IconName::Pin).max_chars(crate::meeting::BOOKMARK_LABEL_MAX).wrap());
-        let seg_field = cx.new(|cx| TextField::plain("meeting-seg-text", "Lo que se dijo", cx).max_chars(4000).wrap());
+        let title_field = cx.new(|cx| TextArea::new("meeting-title", "Nombre de la reunión", cx).max_chars(200));
+        let mark_field = cx.new(|cx| TextArea::new("meeting-mark-label", "Qué pasó aquí", cx).max_chars(80));
+        let note_field = cx.new(|cx| TextArea::new("meeting-live-note", "Nota con la hora de ahora (Intro)", cx).icon(IconName::Pin).max_chars(crate::meeting::BOOKMARK_LABEL_MAX).max_lines(4));
+        let seg_field = cx.new(|cx| TextArea::new("meeting-seg-text", "Lo que se dijo", cx).max_chars(4000).steady());
         let s6 = cx.subscribe(&seg_field, |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
                 let v = f.read(cx).value().to_string();

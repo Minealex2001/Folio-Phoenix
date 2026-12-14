@@ -1411,7 +1411,11 @@ impl Tooltip {
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        // A dialog or sheet opened over the element: the tooltip is not drawn on top of it.
+        if crate::overlays::modal_shown(window, cx) {
+            return div().into_any_element();
+        }
         let t = tokens(cx);
         div()
             .flex()
@@ -1429,6 +1433,7 @@ impl Render for Tooltip {
             .text_size(t.text_xs)
             .child(self.text.clone())
             .children(self.kbd.clone().map(Kbd::new))
+            .into_any_element()
     }
 }
 

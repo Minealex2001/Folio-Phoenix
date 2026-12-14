@@ -30,7 +30,7 @@ case "$systems" in ""|todo|todos|all) systems="" ;; esac
 # The workspace's packages (no network: --no-deps).
 known=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"]))')
 # Packages whose tests run on macOS and Linux (the rest only build there; Windows runs every test).
-pure="folio-core folio-store folio-update folio-sign folio-secrets"
+pure="folio-core folio-store folio-update folio-sign folio-secrets folio-llm folio-llm-worker folio-quill"
 
 if [ -z "$pkgs" ]; then
   all=true; cargo_args="--workspace"; app=true

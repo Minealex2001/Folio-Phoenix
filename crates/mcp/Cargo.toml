@@ -1,0 +1,24 @@
+[package]
+name = "folio-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Folio's local MCP server: Streamable HTTP on 127.0.0.1, bearer token, Origin/Host checks; the app supplies the tools"
+
+# Protocol + transport + security only: it knows nothing about notebooks. The app implements `McpHost`.
+# The HTTP/1.1 server is a small std implementation (thread per connection): only `POST /mcp` with a
+# JSON body is served, so a framework would add more surface than it saves.
+
+[dependencies]
+serde_json.workspace = true
+# HTTP/1.1 request-head parser. MIT OR Apache-2.0. Already in the lockfile (through ureq).
+httparse = "1.10"
+# Session ids and tokens from the OS random generator. MIT OR Apache-2.0. The version folio-store uses.
+getrandom = "0.4"
+# `Mcp-Name: =?base64?…?=` header values (MCP 2026-07-28). MIT OR Apache-2.0. Already in the tree.
+base64 = "0.22"
+
+[dev-dependencies]
+# HTTP client for the integration tests: the ureq the rest of Folio uses (plain HTTP, no TLS).
+ureq = { version = "3", default-features = false }

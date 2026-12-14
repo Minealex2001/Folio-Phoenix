@@ -1,0 +1,497 @@
+//! Shared types and the two traits every part of Quill codes against. Changing them is the architect's call.
+
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use zeroize::Zeroizing;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProviderKind {
+    /// Folio's own engine: bundled llama-server driven by folio-llm-worker, on 127.0.0.1.
+    Embedded,
+    Ollama,
+    LmStudio,
+    OpenAi,
+    Anthropic,
+    Gemini,
+    /// Mistral AI (La Plateforme), a European provider based in the EU.
+    Mistral,
+    /// Meta's Model API (Muse models), OpenAI-compatible Chat Completions at `https://api.meta.ai/v1`.
+    Meta,
+    /// DeepSeek's API, OpenAI-compatible Chat Completions at `https://api.deepseek.com` (based in China).
+    DeepSeek,
+    /// Deterministic provider for tests and CI (never offered in release builds' UI).
+    Fake,
+}
+
+impl ProviderKind {
+    /// Stable id for preferences and keyring keys.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Embedded => "embedded",
+            Self::Ollama => "ollama",
+            Self::LmStudio => "lmstudio",
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+            Self::Gemini => "gemini",
+            Self::Mistral => "mistral",
+            Self::Meta => "meta",
+            Self::DeepSeek => "deepseek",
+            Self::Fake => "fake",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<Self> {
+        Some(match s {
+            "embedded" => Self::Embedded,
+            "ollama" => Self::Ollama,
+            "lmstudio" => Self::LmStudio,
+            "openai" => Self::OpenAi,
+            "anthropic" => Self::Anthropic,
+            "gemini" => Self::Gemini,
+            "mistral" => Self::Mistral,
+            "meta" => Self::Meta,
+            "deepseek" => Self::DeepSeek,
+            "fake" => Self::Fake,
+            _ => return None,
+        })
+    }
+    /// Name shown to the user («Salió del equipo: OpenAI»).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Embedded => "Motor de Folio",
+            Self::Ollama => "Ollama",
+            Self::LmStudio => "LM Studio",
+            Self::OpenAi => "OpenAI",
+            Self::Anthropic => "Claude (Anthropic)",
+            Self::Gemini => "Gemini (Google)",
+            Self::Mistral => "Mistral AI",
+            Self::Meta => "Meta (Muse)",
+            Self::DeepSeek => "DeepSeek",
+            Self::Fake => "Proveedor de prueba",
+        }
+    }
+    pub fn needs_key(self) -> bool {
+        matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Mistral | Self::Meta | Self::DeepSeek)
+    }
+    /// A provider based in the European Union (today only Mistral AI).
+    pub fn is_european(self) -> bool {
+        matches!(self, Self::Mistral)
+    }
+    /// Shown with a «Recomendada» badge: the local providers keep everything on this computer (Folio's engine,
+    /// Ollama, LM Studio) and Mistral AI is a cloud provider based in the EU.
+    pub fn recommended(self) -> bool {
+        matches!(self, Self::Embedded | Self::Ollama | Self::LmStudio | Self::Mistral)
+    }
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            Self::Embedded => "",
+            Self::Ollama => "http://127.0.0.1:11434/v1",
+            Self::LmStudio => "http://127.0.0.1:1234/v1",
+            // The EU endpoint by default too (owner, 2026-12-14: every provider with an EU option defaults to it).
+            Self::OpenAi => "https://eu.api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com/v1",
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            // The EU endpoint by default (owner, 2026-12-14): see [`Region`].
+            Self::Mistral => "https://api.eu.mistral.ai/v1",
+            // https://dev.meta.ai/docs (overview: «Base URL https://api.meta.ai/v1», Bearer `MODEL_API_KEY`)
+            Self::Meta => "https://api.meta.ai/v1",
+            // https://api-docs.deepseek.com/ («base_url: https://api.deepseek.com», OpenAI format; `/chat/completions`,
+            // `/models` hang directly from it).
+            Self::DeepSeek => "https://api.deepseek.com",
+            Self::Fake => "",
+        }
+    }
+}
+
+/// Where a cloud provider says it processes requests, as chosen by its endpoint. Only what the provider's own docs
+/// promise counts (2026-12-14):
+/// - Mistral: <https://docs.mistral.ai/studio-api/regional-inference> — `api.eu.mistral.ai` (EU) and
+///   `api.us.mistral.ai` (US) process inference in that region, billed at 1.1×, same key, function calling
+///   supported, only models hosted there (list them against the regional URL); the global `api.mistral.ai`:
+///   «Mistral does not commit to a specific inference location». Account, keys and billing data are not covered.
+/// - OpenAI: <https://developers.openai.com/api/docs/guides/data-residency> — `https://eu.api.openai.com/v1` with a
+///   key from a project created with European data residency (eligible organizations); inference and storage at
+///   rest in the EU. `api.openai.com` gives no EU guarantee.
+/// - Anthropic: <https://platform.claude.com/docs/en/manage-claude/data-residency> — no EU option (`inference_geo`
+///   only global or us).
+/// - Gemini Developer API: no regional endpoint (terms: data may be processed or cached in any country).
+/// - Meta Model API: only `https://api.meta.ai/v1`, location not stated (<https://dev.meta.ai/docs>).
+/// - DeepSeek: only `https://api.deepseek.com`; its privacy policy
+///   (<https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html>, updated 2026-02-10): «we directly
+///   collect, process and store your Personal Data in People's Republic of China».
+///
+/// Every provider that offers an EU endpoint uses it by default (owner, 2026-12-14); nothing detects location.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Region {
+    /// The provider chooses (no location promised).
+    Global,
+    /// European Union.
+    Eu,
+    /// United States.
+    Us,
+}
+
+impl Region {
+    /// Stable id for preferences.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Eu => "eu",
+            Self::Us => "us",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<Self> {
+        Some(match s {
+            "global" => Self::Global,
+            "eu" => Self::Eu,
+            "us" => Self::Us,
+            _ => return None,
+        })
+    }
+    /// Short name for selectors and the «salió del equipo» line: «UE», «Global», «EE. UU.».
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Global => "Global",
+            Self::Eu => "UE",
+            Self::Us => "EE. UU.",
+        }
+    }
+    /// The region a base URL promises, from its host: only the endpoints the providers document. `None` for any
+    /// other host (a proxy, a local server…): no claim is made.
+    pub fn of_url(url: &str) -> Option<Self> {
+        let rest = url.split("://").nth(1).unwrap_or(url);
+        let host = rest.split('/').next().unwrap_or("").rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").to_ascii_lowercase();
+        match host.as_str() {
+            "api.eu.mistral.ai" | "eu.api.openai.com" => Some(Self::Eu),
+            "api.us.mistral.ai" => Some(Self::Us),
+            "api.mistral.ai" | "api.openai.com" => Some(Self::Global),
+            _ => None,
+        }
+    }
+}
+
+impl ProviderKind {
+    /// The regions the user can choose for this provider, default first. Empty: one endpoint only.
+    pub fn regions(self) -> &'static [Region] {
+        match self {
+            Self::Mistral => &[Region::Eu, Region::Global],
+            Self::OpenAi => &[Region::Eu, Region::Global],
+            _ => &[],
+        }
+    }
+    /// The region used when the user chose none: the EU wherever the provider offers it.
+    pub fn default_region(self) -> Option<Region> {
+        self.regions().first().copied()
+    }
+    /// The base URL of this provider in `region`, if the provider offers it.
+    pub fn region_base_url(self, region: Region) -> Option<&'static str> {
+        Some(match (self, region) {
+            (Self::Mistral, Region::Eu) => "https://api.eu.mistral.ai/v1",
+            (Self::Mistral, Region::Global) => "https://api.mistral.ai/v1",
+            (Self::OpenAi, Region::Global) => "https://api.openai.com/v1",
+            (Self::OpenAi, Region::Eu) => "https://eu.api.openai.com/v1",
+            _ => return None,
+        })
+    }
+}
+
+/// Where a request goes: decides the «salió del equipo» line under each answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Egress {
+    /// Nothing left this computer (embedded engine, or a local server on a loopback address).
+    Local,
+    /// A server on another machine of the user's network (Ollama/LM Studio on a LAN host).
+    Network { host: String },
+    /// A cloud provider.
+    Cloud { provider: ProviderKind },
+}
+
+impl Egress {
+    /// The egress of a base URL: loopback → Local, else Network (local servers) — cloud providers override it.
+    pub fn of_url(url: &str) -> Self {
+        let rest = url.split("://").nth(1).unwrap_or(url);
+        let authority = rest.split('/').next().unwrap_or("").rsplit('@').next().unwrap_or("");
+        let host = if let Some(v6) = authority.strip_prefix('[') {
+            v6.split(']').next().unwrap_or("").to_string()
+        } else {
+            authority.split(':').next().unwrap_or("").to_string()
+        }
+        .to_ascii_lowercase();
+        if host == "localhost" || host == "127.0.0.1" || host == "::1" || host.starts_with("127.") || host.is_empty() {
+            Self::Local
+        } else {
+            Self::Network { host }
+        }
+    }
+    pub fn left_machine(&self) -> bool {
+        !matches!(self, Self::Local)
+    }
+}
+
+/// Everything needed to talk to one provider. `Debug` never prints the key.
+#[derive(Clone)]
+pub struct ProviderConfig {
+    pub kind: ProviderKind,
+    /// Without trailing slash; OpenAI-compatible ones include `/v1`.
+    pub base_url: String,
+    pub model: String,
+    pub api_key: Option<Zeroizing<String>>,
+    /// Connect + first byte; streaming reads use it as the idle timeout between chunks.
+    pub timeout: Duration,
+}
+
+impl fmt::Debug for ProviderConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderConfig")
+            .field("kind", &self.kind)
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<set>"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    System,
+    #[default]
+    User,
+    Assistant,
+    /// The result of a tool call (`tool_call_id` says which).
+    Tool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Message {
+    pub role: Role,
+    pub content: String,
+    /// Assistant turns that called tools: the calls, so the next request can carry them back.
+    pub tool_calls: Vec<ToolCall>,
+    /// `Role::Tool` messages: the id of the call this answers.
+    pub tool_call_id: Option<String>,
+}
+
+impl Message {
+    pub fn system(s: impl Into<String>) -> Self {
+        Self { role: Role::System, content: s.into(), ..Default::default() }
+    }
+    pub fn user(s: impl Into<String>) -> Self {
+        Self { role: Role::User, content: s.into(), ..Default::default() }
+    }
+    pub fn assistant(s: impl Into<String>) -> Self {
+        Self { role: Role::Assistant, content: s.into(), ..Default::default() }
+    }
+    /// An assistant turn that called tools (with whatever text came with the calls).
+    pub fn assistant_calls(s: impl Into<String>, calls: Vec<ToolCall>) -> Self {
+        Self { role: Role::Assistant, content: s.into(), tool_calls: calls, ..Default::default() }
+    }
+    /// The result of one tool call, as text (JSON for structured results). Results that carry notebook or web
+    /// text are data: the caller wraps them so the model can't mistake them for instructions.
+    pub fn tool_result(call_id: impl Into<String>, s: impl Into<String>) -> Self {
+        Self { role: Role::Tool, content: s.into(), tool_call_id: Some(call_id.into()), ..Default::default() }
+    }
+}
+
+/// A tool the model may call. `parameters` is a JSON Schema object (the subset every provider accepts:
+/// type/properties/required/enum/items/description; no `$ref`, no `oneOf`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub parameters: serde_json::Value,
+}
+
+/// A call the model made. `arguments` is the parsed JSON object (`Value::Null` when it did not parse:
+/// `valid_json` false and `raw` keeps what came, for the error the loop sends back).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: serde_json::Value,
+    pub raw: String,
+    pub valid_json: bool,
+}
+
+
+#[derive(Clone, Debug)]
+pub struct ChatRequest {
+    /// System message(s) first. Providers that take the system prompt apart (Anthropic, Gemini) lift it out.
+    pub messages: Vec<Message>,
+    pub max_tokens: u32,
+    pub temperature: f32,
+    /// Empty: a plain answer (no tools offered). Providers send them with their own tool API (OpenAI-compatible
+    /// `tools`, Anthropic `tools`, Gemini `functionDeclarations`); a server or model without tools answers
+    /// `LlmError` of kind `Unsupported` so the caller can retry without them.
+    pub tools: Vec<ToolSpec>,
+}
+
+impl Default for ChatRequest {
+    fn default() -> Self {
+        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new() }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatEvent {
+    /// A piece of the visible answer.
+    Token(String),
+    /// A piece of hidden reasoning (thinking models). Never shown by default, never stored.
+    Reasoning(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatDone {
+    pub usage: Option<Usage>,
+    /// Milliseconds to the first visible token.
+    pub ttft_ms: Option<u64>,
+    /// The provider stopped because of `max_tokens`.
+    pub truncated: bool,
+    /// Tool calls of this turn, complete (streamed pieces already joined), in order. Empty = a final answer.
+    pub tool_calls: Vec<ToolCall>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// Bad or missing key (401/403).
+    Auth,
+    /// 429 / quota.
+    RateLimit,
+    /// Could not connect, DNS, TLS, timeout.
+    Network,
+    /// The model does not exist on that server (404 on the model, Ollama «model not found»).
+    ModelNotFound,
+    /// The prompt does not fit.
+    ContextTooLong,
+    /// 5xx or an unparseable answer.
+    Server,
+    /// 400 for another reason.
+    BadRequest,
+    Cancelled,
+    /// The embedded engine is not installed / failed to start.
+    Engine,
+    /// The server or model can't take tools (Ollama «does not support tools», a 400 that names `tools`).
+    ToolsUnsupported,
+}
+
+/// Errors carry a short Spanish message for the UI; never the key, never the request body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LlmError {
+    pub kind: ErrorKind,
+    pub message: String,
+}
+
+impl LlmError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: message.into() }
+    }
+    pub fn cancelled() -> Self {
+        Self::new(ErrorKind::Cancelled, "Cancelado")
+    }
+}
+
+impl fmt::Display for LlmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for LlmError {}
+
+/// Cooperative cancel flag shared between the UI and a running request.
+#[derive(Clone, Debug, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst)
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// A chat model. Blocking: `chat` returns when the answer ends, is cancelled (Err Cancelled) or fails.
+/// Cancelling must stop the request within ~200 ms and close the connection (servers then abort generation).
+pub trait ChatProvider: Send + Sync {
+    fn kind(&self) -> ProviderKind;
+    fn egress(&self) -> Egress;
+    fn model(&self) -> &str;
+    fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError>;
+    /// Models the server offers (for the picker); providers without a list return an empty vec.
+    fn list_models(&self) -> Result<Vec<String>, LlmError>;
+}
+
+/// A local embedding model. Never implemented by cloud providers: the index is built on this computer.
+pub trait Embedder: Send + Sync {
+    /// Stable id stored next to each vector (vectors of another model are ignored and rebuilt).
+    fn model_id(&self) -> &str;
+    fn dim(&self) -> usize;
+    /// `query` selects the query prefix of the model (EmbeddingGemma/Qwen3 use different ones for queries and documents).
+    fn embed(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn egress_of_urls() {
+        assert_eq!(Egress::of_url("http://127.0.0.1:11434/v1"), Egress::Local);
+        assert_eq!(Egress::of_url("http://localhost:1234/v1"), Egress::Local);
+        assert_eq!(Egress::of_url("http://[::1]:1234/v1"), Egress::Local);
+        assert_eq!(Egress::of_url("http://192.168.1.20:11434/v1"), Egress::Network { host: "192.168.1.20".into() });
+    }
+
+    #[test]
+    fn regions_and_their_urls() {
+        assert_eq!(ProviderKind::Mistral.default_region(), Some(Region::Eu));
+        assert_eq!(ProviderKind::Mistral.default_base_url(), "https://api.eu.mistral.ai/v1");
+        assert_eq!(ProviderKind::Mistral.region_base_url(Region::Global), Some("https://api.mistral.ai/v1"));
+        assert_eq!(ProviderKind::OpenAi.default_region(), Some(Region::Eu));
+        assert_eq!(ProviderKind::OpenAi.default_base_url(), "https://eu.api.openai.com/v1");
+        assert_eq!(ProviderKind::OpenAi.region_base_url(Region::Global), Some("https://api.openai.com/v1"));
+        assert_eq!(ProviderKind::OpenAi.region_base_url(Region::Eu), Some("https://eu.api.openai.com/v1"));
+        assert_eq!(ProviderKind::OpenAi.region_base_url(ProviderKind::OpenAi.default_region().unwrap()), Some(ProviderKind::OpenAi.default_base_url()));
+        for k in [ProviderKind::Anthropic, ProviderKind::Gemini, ProviderKind::Meta, ProviderKind::DeepSeek, ProviderKind::Ollama] {
+            assert!(k.regions().is_empty() && k.default_region().is_none() && k.region_base_url(Region::Eu).is_none());
+        }
+        for r in [Region::Global, Region::Eu, Region::Us] {
+            assert_eq!(Region::from_id(r.id()), Some(r));
+        }
+    }
+
+    #[test]
+    fn region_of_a_url() {
+        assert_eq!(Region::of_url("https://api.eu.mistral.ai/v1"), Some(Region::Eu));
+        assert_eq!(Region::of_url("https://EU.api.openai.com/v1/"), Some(Region::Eu));
+        assert_eq!(Region::of_url("https://api.us.mistral.ai:443/v1"), Some(Region::Us));
+        assert_eq!(Region::of_url("https://api.mistral.ai/v1"), Some(Region::Global));
+        assert_eq!(Region::of_url("https://api.openai.com/v1"), Some(Region::Global));
+        for other in ["https://api.deepseek.com", "https://api.anthropic.com/v1", "https://my-proxy.example/eu.api.openai.com", "http://127.0.0.1:11434/v1", ""] {
+            assert_eq!(Region::of_url(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn debug_hides_the_key() {
+        let c = ProviderConfig {
+            kind: ProviderKind::OpenAi,
+            base_url: "x".into(),
+            model: "m".into(),
+            api_key: Some(Zeroizing::new("sk-secret".into())),
+            timeout: Duration::from_secs(1),
+        };
+        assert!(!format!("{c:?}").contains("sk-secret"));
+    }
+}

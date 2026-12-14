@@ -1255,10 +1255,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "cookie"
+version = "0.18.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d1051564d50bd034562c2205b1757823903e6bdf5f9cc4b0bb1d3d757889010"
+dependencies = [
+ "percent-encoding",
+ "time",
+ "version_check",
+]
+
+[[package]]
 name = "cookie-factory"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9885fa71e26b8ab7855e2ec7cae6e9b380edff76cd052e07c683a0319d51b3a2"
+
+[[package]]
+name = "cookie_store"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15b2c103cf610ec6cae3da84a766285b42fd16aad564758459e6ecf128c75206"
+dependencies = [
+ "cookie",
+ "document-features",
+ "idna",
+ "indexmap",
+ "log",
+ "serde",
+ "serde_derive",
+ "serde_json",
+ "time",
+ "url",
+]
 
 [[package]]
 name = "core-foundation"
@@ -2034,7 +2063,10 @@ dependencies = [
  "folio-formula",
  "folio-icons",
  "folio-interop",
+ "folio-llm",
+ "folio-mcp",
  "folio-meeting",
+ "folio-quill",
  "folio-secrets",
  "folio-store",
  "folio-ui",
@@ -2133,6 +2165,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-llm"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "ureq 3.6.0",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
+name = "folio-llm-worker"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq 3.6.0",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "folio-mcp"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "httparse",
+ "serde_json",
+ "ureq 3.6.0",
+]
+
+[[package]]
 name = "folio-meeting"
 version = "0.1.0"
 dependencies = [
@@ -2148,6 +2218,20 @@ dependencies = [
  "ureq 3.6.0",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "folio-quill"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "folio-core",
+ "folio-llm",
+ "folio-store",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -7122,10 +7206,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
 dependencies = [
  "base64 0.23.1",
+ "cookie_store",
  "log",
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
+ "serde",
+ "serde_json",
  "ureq-proto",
  "utf8-zero",
  "webpki-roots 1.0.12",

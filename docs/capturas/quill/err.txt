@@ -1,0 +1,4 @@
+[folio] fonts: title=Source Serif 4 Variable, sans=Inter Variable Text, mono=Cascadia Mono
+[folio] updater: Folio (desarrollo) 0.1.0 following Nightly (cannot update: Las compilaciones de desarrollo no se actualizan solas.)
+[folio] notebook opened: 1 pages, tree loaded in 17.6 ms, total 20.8 ms; db: C:\Users\aleja\AppData\Local\Temp\quill-ui-3\notebooks\a534d8b0-9c84-4687-b174-c529a7c51a00\notebook.db
+[folio] page shown: 17 blocks, load 0.2 ms, first frame 7.2 ms

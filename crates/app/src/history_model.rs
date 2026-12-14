@@ -160,6 +160,7 @@ pub fn reason_label(r: SnapshotReason) -> &'static str {
     match r {
         SnapshotReason::Auto => "automática",
         SnapshotReason::Manual => "manual",
+        SnapshotReason::Quill => "antes de un cambio de Quill",
         SnapshotReason::BeforeRestore => "antes de restaurar",
     }
 }

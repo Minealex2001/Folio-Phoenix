@@ -302,6 +302,9 @@ impl Store {
         tx.execute("INSERT INTO pages_fts(pages_fts) VALUES('rebuild')", [])?;
         tx.execute("INSERT INTO blocks_fts(blocks_fts) VALUES('rebuild')", [])?;
         tx.execute_batch(FTS_TRIGGERS)?;
+        // Quill's dirty triggers are not dropped above, but mark everything anyway: an import that
+        // bypassed them (now or in a later change) must still leave the whole notebook to index.
+        crate::quill::mark_all_dirty(&tx)?;
         log_op(&tx, &actor, None, None, "vault.import", Some(&serde_json::json!({"pages": metas.len(), "blocks": blocks_total, "ids_replaced": n_empty + n_dup_page + n_dup_other}).to_string()))?;
         tx.commit()?;
         Ok(ImportReport {

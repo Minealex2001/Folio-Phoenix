@@ -29,7 +29,7 @@ use serde_json::{Map, Value};
 
 use crate::doc::Doc;
 use crate::editor::{EditorEvent, Nav, TextEditor};
-use crate::field::{FieldEvent, TextField};
+use crate::textarea::{FieldEvent, TextArea};
 use crate::history::{Caret, Class};
 use crate::model::{DocBlock, Kind, prepare_blocks};
 use crate::page::PageView;
@@ -157,7 +157,7 @@ pub struct CompositeView {
     slash_anchor: Point<Pixels>,
     /// Template: the editing card is open.
     tpl_open: bool,
-    label_field: Entity<TextField>,
+    label_field: Entity<TextArea>,
     /// Replays the press animation of the template button.
     press_epoch: usize,
     /// The inner block or column that just appeared (entrance animation), with its replay epoch.
@@ -172,7 +172,7 @@ impl EventEmitter<CompositeEvent> for CompositeView {}
 impl CompositeView {
     pub fn new(mode: Mode, source: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextEditor::new(window, cx));
-        let label_field = cx.new(|cx| TextField::plain("tpl-label", "Etiqueta del botón", cx).max_chars(80).wrap());
+        let label_field = cx.new(|cx| TextArea::new("tpl-label", "Etiqueta del botón", cx).max_chars(80));
         let subs = vec![
             cx.subscribe_in(&editor, window, |this, _, ev: &EditorEvent, window, cx| this.on_editor(ev, window, cx)),
             cx.subscribe_in(&label_field, window, |this, f, ev: &FieldEvent, window, cx| match ev {

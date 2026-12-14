@@ -1,0 +1,390 @@
+//! One llama-server process: command line, start, readiness (`/health`), and what its log says went wrong.
+//!
+//! llama-server's output never leaves the worker: it may echo prompts. stdout is discarded; stderr is read
+//! line by line only to classify a failure ([`classify`]) and then dropped.
+
+use std::io::{BufRead, BufReader, Read};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::proto::{Device, ErrKind, Pooling, Slot};
+use crate::sys::Reaper;
+
+pub fn exe_name() -> String {
+    format!("llama-server{}", std::env::consts::EXE_SUFFIX)
+}
+
+pub fn exe(dir: &Path) -> PathBuf {
+    dir.join(exe_name())
+}
+
+/// What a slot is started with. Two loads with the same spec are the same server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spec {
+    pub slot: Slot,
+    pub model: PathBuf,
+    pub ctx: u32,
+    pub gpu_layers: i32,
+    pub threads: Option<u32>,
+    pub pooling: Option<Pooling>,
+    pub reasoning: Option<bool>,
+}
+
+impl Spec {
+    /// llama-server's arguments, without the key (it goes in the environment: a command line is visible to
+    /// every user of the computer on Linux).
+    pub fn args(&self, port: u16) -> Vec<String> {
+        let mut a: Vec<String> = vec![
+            "-m".into(),
+            self.model.to_string_lossy().into_owned(),
+            "--host".into(),
+            "127.0.0.1".into(),
+            "--port".into(),
+            port.to_string(),
+            // no chat page, no /slots (it shows prompts), no agent tools, never download anything
+            "--no-webui".into(),
+            "--no-slots".into(),
+            "--no-agent".into(),
+            "--offline".into(),
+            "-np".into(),
+            "1".into(),
+            "-c".into(),
+            self.ctx.to_string(),
+            "-ngl".into(),
+            if self.gpu_layers < 0 { "999".into() } else { self.gpu_layers.to_string() },
+        ];
+        if let Some(t) = self.threads {
+            a.extend(["-t".into(), t.to_string()]);
+        }
+        match self.slot {
+            Slot::Chat => {
+                a.push("--jinja".into());
+                if let Some(r) = self.reasoning {
+                    a.extend(["--reasoning".into(), if r { "on" } else { "off" }.into()]);
+                }
+            }
+            Slot::Embed => {
+                // a non-causal embedding model needs each input inside one micro-batch
+                a.extend(["--embedding".into(), "-b".into(), self.ctx.to_string(), "-ub".into(), self.ctx.to_string()]);
+                if let Some(p) = self.pooling {
+                    a.extend(["--pooling".into(), p.arg().into()]);
+                }
+            }
+        }
+        a
+    }
+}
+
+/// The environment llama-server gets: the user's, minus every `LLAMA_*` / `HF_*` / `HUGGINGFACE_*`
+/// variable (llama-server reads its options from `LLAMA_ARG_*`: one could open tools or another host).
+pub fn scrub_env(c: &mut Command) {
+    for (k, _) in std::env::vars_os() {
+        let up = k.to_string_lossy().to_ascii_uppercase();
+        if up.starts_with("LLAMA_") || up.starts_with("HF_") || up.starts_with("HUGGINGFACE_") {
+            c.env_remove(&k);
+        }
+    }
+}
+
+/// Linux: llama-server's shared libraries are next to it (in case its rpath does not say `$ORIGIN`).
+fn library_path(c: &mut Command, dir: &Path) {
+    #[cfg(target_os = "linux")]
+    {
+        let mut v = std::ffi::OsString::from(dir.as_os_str());
+        if let Some(old) = std::env::var_os("LD_LIBRARY_PATH").filter(|o| !o.is_empty()) {
+            v.push(":");
+            v.push(old);
+        }
+        c.env("LD_LIBRARY_PATH", v);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (c, dir);
+}
+
+/// A free port on 127.0.0.1 (the server binds it right after; a clash is retried by the caller).
+pub fn free_port() -> std::io::Result<u16> {
+    Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
+}
+
+/// 32 random bytes as hex.
+pub fn random_key() -> String {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).expect("the system's random number generator");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A started llama-server, its guard (macOS) and the threads that watch it. Dropping it stops everything.
+pub struct Running {
+    pub child: Child,
+    pub guard: Option<Child>,
+    pub port: u16,
+    pub key: String,
+    pub started: Instant,
+    healthy: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    class: Arc<AtomicU8>,
+}
+
+impl Running {
+    pub fn start(dir: &Path, spec: &Spec, reaper: &Reaper) -> Result<Self, (ErrKind, String)> {
+        let exe = exe(dir);
+        if !exe.is_file() {
+            return Err((ErrKind::ServerMissing, "Falta llama-server".into()));
+        }
+        if !spec.model.is_file() {
+            return Err((ErrKind::ModelMissing, "No existe el fichero del modelo".into()));
+        }
+        let port = free_port().map_err(|e| (ErrKind::Spawn, format!("Sin puerto libre: {e}")))?;
+        let key = random_key();
+        let mut c = Command::new(&exe);
+        c.args(spec.args(port)).current_dir(dir);
+        scrub_env(&mut c);
+        library_path(&mut c, dir);
+        c.env("LLAMA_API_KEY", &key);
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        reaper.prepare(&mut c);
+        let mut child = c.spawn().map_err(|e| (ErrKind::Spawn, format!("No se pudo iniciar llama-server: {}", e.kind())))?;
+        let guard = reaper.adopt(&child);
+        let class = Arc::new(AtomicU8::new(0));
+        if let Some(err) = child.stderr.take() {
+            let class = class.clone();
+            let _ = std::thread::Builder::new().name("llama-log".into()).spawn(move || watch_log(err, &class));
+        }
+        let healthy = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let (healthy, stop, key) = (healthy.clone(), stop.clone(), key.clone());
+            let _ = std::thread::Builder::new().name("llama-health".into()).spawn(move || poll_health(port, &key, &healthy, &stop));
+        }
+        Ok(Self { child, guard, port, key, started: Instant::now(), healthy, stop, class })
+    }
+
+    pub fn base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    pub fn healthy(&self) -> bool {
+        self.healthy.load(Ordering::SeqCst)
+    }
+
+    /// `Some(kind)` once the process has ended.
+    pub fn exited(&mut self) -> Option<ErrKind> {
+        match self.child.try_wait() {
+            Ok(None) => None,
+            _ => {
+                // let the log thread read the last lines
+                std::thread::sleep(Duration::from_millis(50));
+                Some(self.failure())
+            }
+        }
+    }
+
+    /// The classified reason from the log (or `Exited` if it said nothing recognisable).
+    pub fn failure(&self) -> ErrKind {
+        from_code(self.class.load(Ordering::SeqCst)).unwrap_or(ErrKind::Exited)
+    }
+
+    pub fn port_clash(&self) -> bool {
+        self.class.load(Ordering::SeqCst) == PORT_CLASH
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        // the guard first: once the server is reaped its pid could be reused
+        if let Some(g) = &mut self.guard {
+            let _ = g.kill();
+            let _ = g.wait();
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn poll_health(port: u16, key: &str, healthy: &AtomicBool, stop: &AtomicBool) {
+    let agent = ureq::Agent::new_with_config(
+        // loopback only: never through a proxy from the environment
+        ureq::Agent::config_builder().proxy(None).timeout_global(Some(Duration::from_secs(2))).http_status_as_error(false).build(),
+    );
+    let url = format!("http://127.0.0.1:{port}/health");
+    let auth = format!("Bearer {key}");
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    while !stop.load(Ordering::SeqCst) {
+        // a refused connection takes ~2 s to fail on Windows: only ask once the port accepts
+        if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok()
+            && let Ok(r) = agent.get(&url).header("Authorization", &auth).call()
+            && r.status() == 200
+        {
+            healthy.store(true, Ordering::SeqCst);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+const PORT_CLASH: u8 = 100;
+
+fn code(k: ErrKind) -> u8 {
+    match k {
+        ErrKind::OutOfMemory => 1,
+        ErrKind::BadModel => 2,
+        ErrKind::Gpu => 3,
+        _ => 0,
+    }
+}
+
+fn from_code(c: u8) -> Option<ErrKind> {
+    Some(match c {
+        1 => ErrKind::OutOfMemory,
+        2 => ErrKind::BadModel,
+        3 => ErrKind::Gpu,
+        _ => return None,
+    })
+}
+
+/// Read llama-server's log only to classify; nothing is kept or forwarded.
+fn watch_log(err: impl Read, class: &AtomicU8) {
+    let mut r = BufReader::new(err);
+    let mut buf = Vec::with_capacity(512);
+    loop {
+        buf.clear();
+        match r.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf).to_ascii_lowercase();
+                if let Some(c) = classify(&line) {
+                    // a more specific reason wins over a later generic one (out of memory, then "failed to load")
+                    if class.load(Ordering::SeqCst) == 0 || c == PORT_CLASH {
+                        class.store(c, Ordering::SeqCst);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One lowercase log line → a reason code (see [`code`]; [`PORT_CLASH`] for a port taken meanwhile).
+pub fn classify(line: &str) -> Option<u8> {
+    let has = |s: &str| line.contains(s);
+    if has("out of memory") || has("outofdevicememory") || has("outofhostmemory") || has("failed to allocate") || has("unable to allocate") || has("cudamalloc failed") {
+        return Some(code(ErrKind::OutOfMemory));
+    }
+    if has("couldn't bind") || has("address already in use") || has("only one usage of each socket address") || has("failed to bind") {
+        return Some(PORT_CLASH);
+    }
+    if has("vk::") || has("vulkan error") || has("device lost") || has("devicelost") || has("ggml_metal") && has("error") {
+        return Some(code(ErrKind::Gpu));
+    }
+    if has("failed to load model") || has("error loading model") || has("unknown model architecture") || has("invalid magic") || has("gguf_init_from_file") || has("failed to read") && has("gguf") {
+        return Some(code(ErrKind::BadModel));
+    }
+    None
+}
+
+/// `llama-server --list-devices`: `None` if it could not run (missing libraries, timeout).
+pub fn list_devices(dir: &Path) -> Option<Vec<Device>> {
+    let exe = exe(dir);
+    if !exe.is_file() {
+        return None;
+    }
+    let mut c = Command::new(&exe);
+    c.arg("--list-devices").current_dir(dir);
+    scrub_env(&mut c);
+    library_path(&mut c, dir);
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let mut child = c.spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        s
+    });
+    let t = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) => {
+                let text = reader.join().ok()?;
+                return st.success().then(|| parse_devices(&text));
+            }
+            Ok(None) if t.elapsed() < Duration::from_secs(30) => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Lines like `  Vulkan0: NVIDIA GeForce RTX 5080 (15977 MiB, 15209 MiB free)`.
+pub fn parse_devices(text: &str) -> Vec<Device> {
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let (id, rest) = l.split_once(": ")?;
+            if id.contains(' ') {
+                return None;
+            }
+            let open = rest.rfind('(')?;
+            let name = rest[..open].trim().to_string();
+            let mem = rest[open + 1..].trim_end_matches(')');
+            let mut nums = mem.split(',').map(|p| p.trim().split(' ').next().and_then(|n| n.parse::<u64>().ok()));
+            let total = nums.next()??;
+            let free = nums.next()??;
+            Some(Device { id: id.to_string(), name, total_mib: total, free_mib: free })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devices_are_parsed() {
+        let t = "Available devices:\r\n  Vulkan0: NVIDIA GeForce RTX 5080 (15977 MiB, 15209 MiB free)\r\n  MTL0: Apple M2 (10922 MiB, 10922 MiB free)\n";
+        let d = parse_devices(t);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0], Device { id: "Vulkan0".into(), name: "NVIDIA GeForce RTX 5080".into(), total_mib: 15977, free_mib: 15209 });
+        assert_eq!(d[1].id, "MTL0");
+        assert!(parse_devices("Available devices:\n").is_empty());
+    }
+
+    #[test]
+    fn log_lines_are_classified() {
+        assert_eq!(classify("ggml_vulkan: device memory allocation of size 123 failed: erroroutofdevicememory"), Some(1));
+        assert_eq!(classify("llama_model_load: error loading model: unknown model architecture: 'foo'"), Some(2));
+        assert_eq!(classify("couldn't bind http server socket"), Some(PORT_CLASH));
+        assert_eq!(classify("srv  log_server_r: request: post /v1/chat/completions 127.0.0.1 200"), None);
+    }
+
+    #[test]
+    fn arguments_keep_the_key_out_and_bind_loopback() {
+        let s = Spec { slot: Slot::Embed, model: "m.gguf".into(), ctx: 2048, gpu_layers: -1, threads: Some(4), pooling: Some(Pooling::Last), reasoning: Some(false) };
+        let a = s.args(1234).join(" ");
+        assert!(!a.contains("--reasoning"), "chat only");
+        assert!(a.contains("--host 127.0.0.1 --port 1234"));
+        assert!(a.contains("--embedding -b 2048 -ub 2048"));
+        assert!(a.contains("--pooling last") && a.contains("-t 4") && a.contains("-ngl 999"));
+        assert!(a.contains("--no-webui") && a.contains("--offline") && a.contains("--no-slots"));
+        assert!(!a.contains("api-key"));
+        let c = Spec { slot: Slot::Chat, gpu_layers: 0, ..s };
+        assert!(c.args(1).join(" ").contains("--jinja") && c.args(1).join(" ").contains("-ngl 0") && c.args(1).join(" ").contains("--reasoning off"));
+        assert_eq!(random_key().len(), 64);
+        assert_ne!(random_key(), random_key());
+    }
+}

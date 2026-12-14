@@ -92,7 +92,12 @@ pub fn filter_categories(query: &str) -> Vec<usize> {
     let q = fold(query);
     CATS.iter()
         .enumerate()
-        .filter(|(_, (_, _, label, kw))| q.is_empty() || fold(label).contains(&q) || fold(kw).contains(&q))
+        .filter(|(_, (c, _, label, kw))| {
+            q.is_empty()
+                || fold(label).contains(&q)
+                || fold(kw).contains(&q)
+                || (*c == Cat::Quill && crate::quill::SettingsPage::offered().iter().any(|p| fold(p.label()).contains(&q) || fold(p.keywords()).contains(&q)))
+        })
         .map(|(i, _)| i)
         .collect()
 }
@@ -235,6 +240,56 @@ impl SettingsView {
             self.cat_epoch += 1;
             cx.notify();
         }
+    }
+
+    /// The sub-pages of «Quill e IA» under it in the sidebar: indented, with a guide line, sliding in.
+    fn quill_subnav(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        use gpui::AnimationExt as _;
+        let current = crate::quill::settings_page(cx);
+        let mut col = div().flex().flex_col().gap(t.space_0_5).ml(t.space_5).pl(t.space_2).border_l_1().border_color(t.border_subtle);
+        for (i, &page) in crate::quill::SettingsPage::offered().iter().enumerate() {
+            let on = page == current;
+            col = col.child(
+                div()
+                    .id(SharedString::from(format!("set-quill-sub-{i}")))
+                    .flex()
+                    .items_center()
+                    .h(t.control_md)
+                    .px(t.space_2_5)
+                    .rounded(t.radius_md)
+                    .cursor_pointer()
+                    .text_size(t.text_sm)
+                    .bg(if on { t.surface_hover } else { gpui::transparent_black() })
+                    .text_color(if on { t.text_strong } else { t.text_muted })
+                    .when(on, |d| d.font_weight(FontWeight::MEDIUM))
+                    .hover(|s| if on { s } else { s.bg(t.surface_hover).text_color(t.text) })
+                    .child(page.label())
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_quill_page(page, cx))),
+            );
+        }
+        if t.reduce_motion {
+            return col.into_any_element();
+        }
+        col.with_animation(
+            folio_ui::motion::replay_id("set-quill-sub", self.cat_epoch),
+            folio_ui::motion::anim(t, t.motion_base, t.ease_out),
+            |d, v| d.opacity(v).mt(px(-6. * (1. - v))),
+        )
+        .into_any_element()
+    }
+
+    fn select_quill_page(&mut self, page: crate::quill::SettingsPage, cx: &mut Context<Self>) {
+        if crate::quill::settings_page(cx) != page {
+            crate::quill::set_settings_page(page, cx);
+            self.cat_epoch += 1;
+            cx.notify();
+        }
+    }
+
+    /// Show Ajustes › Quill (from Quill's model chip and its error cards).
+    pub(crate) fn open_quill(&mut self, cx: &mut Context<Self>) {
+        self.select(Cat::Quill, cx);
+        self.select_quill_page(crate::quill::SettingsPage::Model, cx);
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -538,6 +593,15 @@ impl SettingsView {
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
             Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
+            // Each sub-page of «Quill e IA» on its own (the sidebar lists them under it).
+            Cat::Quill => {
+                let page = crate::quill::settings_page(cx);
+                let body = match page {
+                    crate::quill::SettingsPage::Apps => crate::quill::settings_mcp::section(cx),
+                    _ => crate::quill::settings_pane(cx),
+                };
+                SettingsSection::new(page.label()).child(body).into_any_element()
+            }
             Cat::Integrations => match &self.integ {
                 Some(i) => i.clone().into_any_element(),
                 None => EmptyState::new(IconName::Link, "No hay una libreta abierta")
@@ -558,6 +622,8 @@ impl Render for SettingsView {
         if !self.presence.mounted() {
             return div().into_any_element();
         }
+        // a modal backdrop: no tooltip from underneath draws over it
+        folio_ui::overlays::mark_modal(window, cx);
         self.system = crate::prefs::system_appearance(window.appearance());
         if self.focus_request {
             self.focus_request = false;
@@ -586,6 +652,10 @@ impl Render for SettingsView {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| this.select(c, cx))),
             );
+            // «Quill e IA» opens its sub-pages under it, indented, only while it is selected.
+            if c == Cat::Quill && on {
+                list = list.child(self.quill_subnav(&t, cx));
+            }
         }
         if hits.is_empty() {
             list = list.child(div().px(t.space_2_5).py(t.space_2).text_size(t.text_sm).text_color(t.text_faint).child("Sin resultados"));
