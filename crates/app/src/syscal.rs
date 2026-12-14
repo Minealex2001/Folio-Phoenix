@@ -250,6 +250,8 @@ impl CalendarProvider for SystemProvider {
 pub struct Fake {
     path: Option<std::path::PathBuf>,
     fixed: Option<FakeFile>,
+    /// A «not asked» permission the fake user granted at the prompt, as the system would remember it.
+    granted: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -292,11 +294,11 @@ pub struct FakeEvent {
 
 impl Fake {
     pub fn from_file(path: &std::path::Path) -> Self {
-        Self { path: Some(path.to_path_buf()), fixed: None }
+        Self { path: Some(path.to_path_buf()), fixed: None, granted: Default::default() }
     }
     #[cfg(test)]
     pub fn new(file: FakeFile) -> Self {
-        Self { path: None, fixed: Some(file) }
+        Self { path: None, fixed: Some(file), granted: Default::default() }
     }
     fn read(&self) -> FakeFile {
         if let Some(f) = &self.fixed {
@@ -363,27 +365,29 @@ impl FakeEvent {
 
 impl Backend for Fake {
     fn access(&self) -> Access {
-        Self::access_of(&self.read())
-    }
-    fn request(&self) -> Access {
-        let f = self.read();
-        match Self::access_of(&f) {
-            // The fake «user» says yes to the prompt (the file is not changed: a later `access()` still
-            // reads «not asked» unless the test writes «granted»).
-            Access::NotAsked => Access::Granted,
+        match Self::access_of(&self.read()) {
+            Access::NotAsked if self.granted.load(std::sync::atomic::Ordering::Relaxed) => Access::Granted,
             a => a,
         }
     }
+    fn request(&self) -> Access {
+        // The fake «user» says yes to the prompt; it is remembered while this process runs (the file is
+        // not changed: a test that writes «denied» later still revokes it).
+        if Self::access_of(&self.read()) == Access::NotAsked {
+            self.granted.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.access()
+    }
     fn calendars(&self) -> Result<Vec<SysCalendar>, SysError> {
         let f = self.read();
-        if !matches!(Self::access_of(&f), Access::Granted | Access::NotAsked) {
+        if self.access() != Access::Granted {
             return Err(SysError::NoAccess);
         }
         Ok(f.calendars.iter().map(|c| SysCalendar { id: c.id.clone(), name: c.name.clone(), color: c.color.clone(), account: c.account.clone() }).collect())
     }
     fn events(&self, calendar_id: &str, from_ms: i64, to_ms: i64) -> Result<Vec<SysEvent>, SysError> {
         let f = self.read();
-        if !matches!(Self::access_of(&f), Access::Granted | Access::NotAsked) {
+        if self.access() != Access::Granted {
             return Err(SysError::NoAccess);
         }
         let cal = f.calendars.iter().find(|c| c.id == calendar_id).ok_or(SysError::CalendarGone)?;
@@ -486,8 +490,11 @@ mod tests {
         }
         let p = SystemProvider::new(fake("unavailable"));
         assert_eq!(p.discover(&account(), &cred).unwrap_err().kind, FetchErrorKind::Config);
-        // Never asked: discovering shows the prompt (the fake grants it).
-        assert!(SystemProvider::new(fake("not_asked")).discover(&account(), &cred).is_ok());
+        // Never asked: discovering shows the prompt (the fake grants it), and the grant lasts.
+        let p = SystemProvider::new(fake("not_asked"));
+        assert!(p.list_calendars(&account(), &cred).is_err());
+        assert!(p.discover(&account(), &cred).is_ok());
+        assert_eq!(p.list_calendars(&account(), &cred).unwrap().len(), 2);
     }
 
     #[test]

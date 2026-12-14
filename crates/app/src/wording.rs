@@ -80,6 +80,59 @@ pub fn system_calendar_name_for(os: Os) -> &'static str {
     }
 }
 
+/// What the system calendar's card in Ajustes › Integraciones reads.
+pub fn system_calendar_desc() -> &'static str {
+    system_calendar_desc_for(OS)
+}
+
+pub fn system_calendar_desc_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "Las cuentas que ya tienes en Calendario del Mac, también Exchange u Outlook del trabajo.",
+        Os::Windows => "Los calendarios de las cuentas que tienes añadidas en Windows.",
+        Os::Linux => "Los calendarios de GNOME Calendar y Evolution, con sus cuentas.",
+    }
+}
+
+/// How the system asks for the permission, for the first step of «Conectar» (empty: it does not ask).
+pub fn system_calendar_prompt() -> &'static str {
+    system_calendar_prompt_for(OS)
+}
+
+pub fn system_calendar_prompt_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => {
+            "macOS te preguntará si Folio puede acceder a tus calendarios. La ventana habla de «acceso completo» porque macOS no tiene un permiso solo de lectura, pero Folio solo lee."
+        }
+        Os::Windows => "Windows puede preguntarte si Folio puede acceder a tu calendario.",
+        Os::Linux => "",
+    }
+}
+
+/// The button that starts it: it asks for the permission where there is one.
+pub fn system_calendar_go() -> &'static str {
+    system_calendar_go_for(OS)
+}
+
+pub fn system_calendar_go_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs | Os::Windows => "Dar acceso",
+        Os::Linux => "Buscar calendarios",
+    }
+}
+
+/// Where the user gives the permission back after saying no.
+pub fn system_calendar_where_to_allow() -> &'static str {
+    system_calendar_where_to_allow_for(OS)
+}
+
+pub fn system_calendar_where_to_allow_for(os: Os) -> &'static str {
+    match os {
+        Os::MacOs => "Dale permiso en Ajustes del Sistema › Privacidad y seguridad › Calendarios y vuelve a comprobarlo.",
+        Os::Windows => "Dale permiso en Configuración › Privacidad y seguridad › Calendario y vuelve a comprobarlo.",
+        Os::Linux => "Comprueba que el calendario del sistema está en marcha y vuelve a comprobarlo.",
+    }
+}
+
 /// The button that shows a folder: «Mostrar en el Explorador» / «Mostrar en el Finder» / «Abrir la carpeta».
 pub fn open_in_file_manager() -> &'static str {
     open_in_file_manager_for(OS)
@@ -428,6 +481,14 @@ mod tests {
                 assert_eq!(text.contains("bandeja"), !mac, "{os:?}: {text}");
                 assert_eq!(text.contains("barra de menús"), mac, "{os:?}: {text}");
             }
+            for text in [system_calendar_desc_for(os), system_calendar_name_for(os)] {
+                assert_eq!(text.contains("Windows"), os == Os::Windows, "{os:?}: {text}");
+            }
+            for text in [system_calendar_desc_for(os), system_calendar_name_for(os)] {
+                assert_eq!(text.contains("Mac") || text.contains("macOS"), mac, "{os:?}: {text}");
+            }
+            // The macOS prompt says «acceso completo»: Folio tells the user before it shows.
+            assert_eq!(system_calendar_prompt_for(os).contains("acceso completo"), mac);
             for text in [mic_refused_for(os), no_mic_for(os), no_devices_for(os), system_theme_note_for(os).into(), theme_setting_note_for(os).into(), mic_permission_for(os).into()] {
                 assert_eq!(text.contains("Windows"), os == Os::Windows, "{os:?}: {text}");
             }
