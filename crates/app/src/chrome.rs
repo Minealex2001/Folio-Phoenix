@@ -266,7 +266,7 @@ impl FolioApp {
             let shown = self.screens.main == MainView::Quill;
             strip = strip.tab(
                 Tab::new("tab-quill", "Quill")
-                    .icon(IconName::Sparkles)
+                    .icon(IconName::Quill)
                     .active(shown)
                     .max_width(t.sidebar_width)
                     .on_click(cx.listener(|this, _, _, cx| this.show_main(MainView::Quill, cx)))
@@ -432,7 +432,7 @@ impl FolioApp {
         let open = self.panel.is_open();
         let rail_ix = if self.panel_tab == quill_tab { 0 } else { self.panel_tab + 1 };
         let rail = PanelRail::new([
-            RailItem::new(IconName::Sparkles, "Quill"),
+            RailItem::new(IconName::Quill, "Quill"),
             RailItem::new(IconName::List, "Esquema"),
             RailItem::new(IconName::History, "Historial"),
             RailItem::new(IconName::Link, "Enlaces").dot(link_count > 0),

@@ -80,7 +80,7 @@ const CATS: [(Cat, IconName, &str, &str); 10] = [
     (Cat::Editor, IconName::Type, "Editor", "panel lateral escritura"),
     (Cat::Security, IconName::ShieldCheck, "Libreta y seguridad", "contraseña cifrado bloqueo clave recuperación privacidad imágenes"),
     (Cat::Backups, IconName::Cloud, "Copias de seguridad", "copia respaldo restaurar papelera eliminar libreta nube sincronización"),
-    (Cat::Quill, IconName::Sparkles, "Quill e IA", "asistente inteligencia artificial"),
+    (Cat::Quill, IconName::Quill, "Quill e IA", "asistente inteligencia artificial"),
     (Cat::Meetings, IconName::Video, "Reuniones", "grabación transcripción"),
     (Cat::Integrations, IconName::Link, "Integraciones", "cuentas calendario icloud caldav microsoft outlook google conectar sistema mac evolution"),
     (Cat::Shortcuts, IconName::Hash, "Atajos", "teclado"),
