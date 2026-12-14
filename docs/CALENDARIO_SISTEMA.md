@@ -53,7 +53,10 @@ equipo: se lee en local y se guarda en la libreta (cifrada si la libreta lo est�
   location»), que necesita el certificado de firma (`docs/FIRMA.md`).
 - Las reuniones canceladas no se muestran. Permiso: Configuración › Privacidad › Calendario.
 - Estado: **solo compila**; la sonda de CI (`real_system_calendar_probe`) dice qué responde Windows a un
-  ejecutable sin paquete. Resultado: ver «Pendiente».
+  ejecutable sin paquete. Resultado en `windows-latest` (2026-12-14): sin identidad de paquete,
+  `RequestStoreAsync` devuelve `0x80070424` («el servicio especificado no existe»), no «acceso denegado»:
+  el ejecutor (Windows Server sin sesión) no tiene el servicio de datos de calendario, así que no aclara qué
+  pasa en un Windows de escritorio. Folio lo muestra como no disponible, sin colgarse.
 
 ### Linux — Evolution Data Server
 
