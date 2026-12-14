@@ -172,7 +172,7 @@ impl EventEmitter<CompositeEvent> for CompositeView {}
 impl CompositeView {
     pub fn new(mode: Mode, source: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextEditor::new(window, cx));
-        let label_field = cx.new(|cx| TextField::plain("tpl-label", "Etiqueta del botón", cx).max_chars(80));
+        let label_field = cx.new(|cx| TextField::plain("tpl-label", "Etiqueta del botón", cx).max_chars(80).wrap());
         let subs = vec![
             cx.subscribe_in(&editor, window, |this, _, ev: &EditorEvent, window, cx| this.on_editor(ev, window, cx)),
             cx.subscribe_in(&label_field, window, |this, f, ev: &FieldEvent, window, cx| match ev {

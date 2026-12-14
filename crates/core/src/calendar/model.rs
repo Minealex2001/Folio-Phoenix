@@ -134,6 +134,11 @@ pub struct ItemData {
     /// Reminders, in minutes before the start (0 = at the start). Sorted, no repeats.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alarms: Vec<u32>,
+    /// The people invited, as the source names them (a display name, else the address). Read only:
+    /// shown and offered as speaker names for a meeting; a write never sends it (CalDAV keeps the
+    /// source's own list in `raw`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attendees: Vec<String>,
     /// The source's own copy of the object this item came from (CalDAV: the whole iCalendar
     /// resource, series and overrides included), kept so that a write changes only what Folio
     /// edited and preserves what it does not understand (attendees, `X-` properties, time zones).
@@ -146,7 +151,7 @@ pub struct ItemData {
 impl ItemData {
     /// A simple timed or all-day item.
     pub fn new(title: impl Into<String>, start: When, end: Option<When>) -> Self {
-        Self { title: title.into(), notes: String::new(), location: String::new(), start, end, rrule: None, exdates: Vec::new(), url: None, alarms: Vec::new(), raw: None }
+        Self { title: title.into(), notes: String::new(), location: String::new(), start, end, rrule: None, exdates: Vec::new(), url: None, alarms: Vec::new(), attendees: Vec::new(), raw: None }
     }
 
     pub fn all_day(&self) -> bool {

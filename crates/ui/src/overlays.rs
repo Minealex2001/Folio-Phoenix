@@ -1392,6 +1392,7 @@ pub struct Toast {
     action: Option<SharedString>,
     on_action: Option<ClickHandler>,
     on_dismiss: Option<ClickHandler>,
+    below: Option<AnyElement>,
 }
 
 impl Toast {
@@ -1407,7 +1408,13 @@ impl Toast {
             action: None,
             on_action: None,
             on_dismiss: None,
+            below: None,
         }
+    }
+    /// Something under the message (a row of choices, e.g. the type of a bookmark just added).
+    pub fn below(mut self, e: impl IntoElement) -> Self {
+        self.below = Some(e.into_any_element());
+        self
     }
     /// Stable id for the toast (default: derived from the message); needed when two toasts share text.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
@@ -1514,6 +1521,11 @@ impl RenderOnce for Toast {
             )
             .children(action)
             .children(dismiss);
+        // what goes under the message takes the toast's whole width
+        let toast = match self.below {
+            Some(b) => toast.flex_wrap().child(div().w_full().child(b)),
+            None => toast,
+        };
         if self.leaving {
             let id = replay_id(format!("toast-out-{key}"), self.epoch);
             leave(toast, id, &t, Edge::Right, px(24.)).into_any_element()

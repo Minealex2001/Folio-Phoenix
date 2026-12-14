@@ -783,6 +783,7 @@ mod tests {
             exdates: vec![],
             url: None,
             alarms: vec![],
+            attendees: vec![],
             raw: None,
         };
         let undo_create = local_change(&writer, &src_id, WriteOp::Create { id: ev.clone(), data: data.clone() }).unwrap();

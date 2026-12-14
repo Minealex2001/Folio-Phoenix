@@ -64,7 +64,12 @@ fn timed(id: &str) -> Value {
         "location": { "displayName": "Sala 1" },
         "start": { "dateTime": "2026-06-16T10:00:00.0000000", "timeZone": "UTC" },
         "end": { "dateTime": "2026-06-16T10:30:00.0000000", "timeZone": "UTC" },
-        "webLink": "https://outlook.office.com/owa/?itemid=x", "onlineMeeting": null
+        "webLink": "https://outlook.office.com/owa/?itemid=x", "onlineMeeting": null,
+        "attendees": [
+            { "type": "required", "emailAddress": { "name": "Marta Ruiz", "address": "marta@example.com" } },
+            { "type": "optional", "emailAddress": { "name": "", "address": "luis@example.com" } },
+            { "type": "resource", "emailAddress": { "name": "Sala 1", "address": "sala1@example.com" } }
+        ]
     })
 }
 
@@ -154,6 +159,7 @@ fn full_delta_round_then_incremental_round() {
     assert_eq!(t.data.title, "Reunión");
     assert_eq!(t.data.notes, "Agenda");
     assert_eq!(t.data.location, "Sala 1");
+    assert_eq!(t.data.attendees, vec!["Marta Ruiz".to_string(), "luis@example.com".to_string()], "rooms left out");
     assert_eq!(t.data.start, When::Instant(utc_ms(2026, 6, 16, 10, 0)));
     assert_eq!(t.data.end, Some(When::Instant(utc_ms(2026, 6, 16, 10, 30))));
     assert_eq!(t.data.alarms, vec![15]);

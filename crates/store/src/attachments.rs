@@ -43,7 +43,11 @@
 //! [`Store::export_v1`] writes them back under their v1 names.
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
+
+/// A reader that can also seek, and be sent to another thread (an audio player's).
+pub trait ReadSeek: Read + Seek + Send {}
+impl<T: Read + Seek + Send> ReadSeek for T {}
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -535,6 +539,18 @@ impl Store {
         let f = File::open(blob_path(&self.attachments_dir(), hash))?;
         let hb = crate::crypto::hash_bytes(hash).ok_or_else(|| anyhow!("bad hash"))?;
         Ok(Box::new(crate::crypto::DecryptReader::new(f, dek, &hb)?))
+    }
+
+    /// Open the blob's content for reads at any position (an audio player): a plain file, or the
+    /// encrypted one decrypted a chunk at a time.
+    pub fn open_attachment_seekable(&self, hash: &str) -> Result<Box<dyn ReadSeek>> {
+        let Some(dek) = &self.dek else { return Ok(Box::new(self.open_attachment(hash)?)) };
+        if !valid_hash(hash) || self.attachment_info(hash)?.is_none() {
+            bail!("attachment {hash} not found");
+        }
+        let f = File::open(blob_path(&self.attachments_dir(), hash))?;
+        let hb = crate::crypto::hash_bytes(hash).ok_or_else(|| anyhow!("bad hash"))?;
+        Ok(Box::new(crate::crypto::SeekDecryptReader::new(std::io::BufReader::new(f), dek, &hb)?))
     }
 
     /// The whole blob in memory (use [`Store::open_attachment`] for big files).

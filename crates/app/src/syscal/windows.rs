@@ -33,7 +33,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use windows::ApplicationModel::Appointments::{
-    Appointment, AppointmentCalendar, AppointmentDetailsKind, AppointmentManager, AppointmentProperties, AppointmentStore, AppointmentStoreAccessType, FindAppointmentsOptions,
+    Appointment, AppointmentCalendar, AppointmentDetailsKind, AppointmentManager, AppointmentParticipantRole, AppointmentProperties, AppointmentStore, AppointmentStoreAccessType, FindAppointmentsOptions,
 };
 use windows::Foundation::{DateTime, TimeSpan};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -299,6 +299,7 @@ fn find_options() -> windows::core::Result<FindAppointmentsOptions> {
         AppointmentProperties::OriginalStartTime()?,
         AppointmentProperties::IsCanceledMeeting()?,
         AppointmentProperties::Uri()?,
+        AppointmentProperties::Invitees()?,
     ] {
         props.Append(&p)?;
     }
@@ -337,6 +338,20 @@ fn to_event(a: &Appointment) -> Option<SysEvent> {
         data.alarms = vec![m];
     }
     data.url = a.Uri().and_then(|u| u.AbsoluteUri()).map(|s| s.to_string()).ok().filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+    // The people invited (rooms and equipment left out): their names, else their addresses.
+    if let Ok(list) = a.Invitees() {
+        for p in list {
+            if p.Role().is_ok_and(|r| r == AppointmentParticipantRole::Resource) {
+                continue;
+            }
+            let name = p.DisplayName().map(|s| s.to_string()).unwrap_or_default();
+            let name = if name.trim().is_empty() { p.Address().map(|s| s.to_string()).unwrap_or_default() } else { name };
+            let name = name.trim().to_string();
+            if !name.is_empty() && !data.attendees.contains(&name) {
+                data.attendees.push(name);
+            }
+        }
+    }
     Some(SysEvent { id: occurrence_id(&id, ticks_to_ms(original)), data })
 }
 

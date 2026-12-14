@@ -90,7 +90,7 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -952,6 +952,114 @@ impl<R: Read> Read for DecryptReader<R> {
     }
 }
 
+/// Random-access decryption of a blob written by [`encrypt_stream`]: a seek costs one chunk (64 KiB)
+/// decrypted, so a long recording can be played and cut without holding it in memory. The last chunk is
+/// checked when opening (it must be sealed as the last one), so a blob cut at a chunk boundary is refused
+/// and [`SeekDecryptReader::len`] can be trusted.
+pub struct SeekDecryptReader<R: Read + Seek> {
+    src: R,
+    key: Zeroizing<[u8; 32]>,
+    hash: [u8; 32],
+    prefix: [u8; 16],
+    /// Encrypted bytes after the header, chunks and plaintext length.
+    body: u64,
+    chunks: u64,
+    len: u64,
+    pos: u64,
+    /// The chunk held in `plain`, if any.
+    held: Option<u64>,
+    plain: Zeroizing<Vec<u8>>,
+}
+
+impl<R: Read + Seek> SeekDecryptReader<R> {
+    pub fn new(mut src: R, dek: &Dek, hash: &[u8; 32]) -> io::Result<Self> {
+        let total = src.seek(SeekFrom::End(0))?;
+        src.seek(SeekFrom::Start(0))?;
+        let head = read_up_to(&mut src, ATT_HEADER_LEN)?;
+        if head.len() != ATT_HEADER_LEN || &head[..4] != ATT_MAGIC {
+            return Err(bad("not an encrypted Folio attachment"));
+        }
+        let body = total - ATT_HEADER_LEN as u64;
+        if body < TAG_LEN as u64 {
+            return Err(bad("encrypted attachment is truncated"));
+        }
+        let step = (ATT_CHUNK + TAG_LEN) as u64;
+        let chunks = body.div_ceil(step);
+        // A last chunk of only a tag is an empty one: valid only when it is the sole chunk.
+        if chunks > 1 && body - (chunks - 1) * step < TAG_LEN as u64 + 1 {
+            return Err(bad("encrypted attachment is malformed"));
+        }
+        let mut prefix = [0u8; 16];
+        prefix.copy_from_slice(&head[4..]);
+        let mut r = Self { src, key: attachment_key(dek, hash), hash: *hash, prefix, body, chunks, len: body - chunks * TAG_LEN as u64, pos: 0, held: None, plain: Zeroizing::new(Vec::new()) };
+        r.load(chunks - 1)?;
+        Ok(r)
+    }
+
+    /// Plaintext length.
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn load(&mut self, k: u64) -> io::Result<()> {
+        if self.held == Some(k) {
+            return Ok(());
+        }
+        let step = (ATT_CHUNK + TAG_LEN) as u64;
+        let last = k + 1 == self.chunks;
+        let size = if last { self.body - k * step } else { step };
+        self.src.seek(SeekFrom::Start(ATT_HEADER_LEN as u64 + k * step))?;
+        let ct = read_up_to(&mut self.src, size as usize)?;
+        if ct.len() as u64 != size {
+            return Err(bad("encrypted attachment is truncated"));
+        }
+        let c = XChaCha20Poly1305::new((&*self.key).into());
+        let pt = c
+            .decrypt(&XNonce::from(chunk_nonce(&self.prefix, k)), Payload { msg: &ct, aad: &chunk_aad(&self.hash, last) })
+            .map_err(|_| bad("encrypted attachment failed authentication (damaged, truncated or wrong key)"))?;
+        self.plain = Zeroizing::new(pt);
+        self.held = Some(k);
+        Ok(())
+    }
+}
+
+impl<R: Read + Seek> Read for SeekDecryptReader<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.len || out.is_empty() {
+            return Ok(0);
+        }
+        let k = self.pos / ATT_CHUNK as u64;
+        self.load(k)?;
+        let at = (self.pos - k * ATT_CHUNK as u64) as usize;
+        let n = out.len().min(self.plain.len().saturating_sub(at));
+        if n == 0 {
+            return Err(bad("encrypted attachment is malformed"));
+        }
+        out[..n].copy_from_slice(&self.plain[at..at + n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl<R: Read + Seek> Seek for SeekDecryptReader<R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let p = match to {
+            SeekFrom::Start(n) => n as i128,
+            SeekFrom::End(d) => self.len as i128 + d as i128,
+            SeekFrom::Current(d) => self.pos as i128 + d as i128,
+        };
+        if p < 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "seek before the start"));
+        }
+        self.pos = p as u64;
+        Ok(self.pos)
+    }
+}
+
 pub(crate) fn hash_bytes(hex_hash: &str) -> Option<[u8; 32]> {
     unhex(hex_hash)?.try_into().ok()
 }
@@ -1266,6 +1374,49 @@ mod tests {
                 assert!(!enc.windows(64).any(|w| data[..64] == *w), "plaintext leaked");
             }
         }
+    }
+
+    #[test]
+    fn the_seekable_reader_reads_any_range_and_refuses_damage() {
+        let dek = random_dek();
+        for len in [0usize, 1, ATT_CHUNK - 1, ATT_CHUNK, ATT_CHUNK + 1, 3 * ATT_CHUNK + 17] {
+            let data: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+            let hash: [u8; 32] = Sha256::digest(&data).into();
+            let mut enc = Vec::new();
+            encrypt_stream(&dek, &hash, &data[..], &mut enc).unwrap();
+            let mut r = SeekDecryptReader::new(io::Cursor::new(&enc), &dek, &hash).unwrap();
+            assert_eq!(r.len(), len as u64, "len {len}");
+            let mut all = Vec::new();
+            r.read_to_end(&mut all).unwrap();
+            assert_eq!(all, data, "len {len}");
+            for (from, n) in [(0usize, 10usize), (ATT_CHUNK.saturating_sub(5), 10), (len / 2, 70_000), (len.saturating_sub(3), 10)] {
+                let from = from.min(len);
+                r.seek(SeekFrom::Start(from as u64)).unwrap();
+                let mut got = vec![0u8; n];
+                let mut have = 0;
+                while have < n {
+                    let k = r.read(&mut got[have..]).unwrap();
+                    if k == 0 {
+                        break;
+                    }
+                    have += k;
+                }
+                assert_eq!(&got[..have], &data[from..(from + n).min(len)], "len {len} from {from}");
+            }
+            assert_eq!(r.seek(SeekFrom::End(0)).unwrap(), len as u64);
+        }
+        let data = vec![7u8; 3 * ATT_CHUNK + 5];
+        let hash: [u8; 32] = Sha256::digest(&data).into();
+        let mut enc = Vec::new();
+        encrypt_stream(&dek, &hash, &data[..], &mut enc).unwrap();
+        let open = |b: &[u8]| SeekDecryptReader::new(io::Cursor::new(b.to_vec()), &dek, &hash).map(|_| ());
+        assert!(open(&enc[..ATT_HEADER_LEN + 2 * (ATT_CHUNK + TAG_LEN)]).is_err(), "cut at a chunk boundary");
+        assert!(open(&enc[..enc.len() - 1]).is_err());
+        assert!(SeekDecryptReader::new(io::Cursor::new(&enc), &random_dek(), &hash).is_err(), "wrong key");
+        let mut t = enc.clone();
+        t[ATT_HEADER_LEN + 100] ^= 1;
+        let mut r = SeekDecryptReader::new(io::Cursor::new(&t), &dek, &hash).unwrap();
+        assert!(r.read_to_end(&mut Vec::new()).is_err(), "a damaged chunk fails when it is read");
     }
 
     #[test]

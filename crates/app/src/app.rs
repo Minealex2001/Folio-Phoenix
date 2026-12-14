@@ -347,7 +347,10 @@ impl FolioApp {
             }
             PageEvent::TitleChanged { page_id, title } => {
                 if let Some(row) = this.rows.iter_mut().find(|r| &r.id == page_id) {
+                    let old = row.title.to_string();
                     row.title = title.clone().into();
+                    // a meeting named like its page follows it
+                    this.meet_page_retitled(page_id, &old, title, cx);
                 }
                 this.push_directory(cx);
                 let shown = if title.trim().is_empty() { "Sin título" } else { title.as_str() };
@@ -878,7 +881,7 @@ impl FolioApp {
     }
 
     /// No tab is open: the page area shows its empty state.
-    fn show_no_page(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show_no_page(&mut self, cx: &mut Context<Self>) {
         self.leave_screens(cx);
         self.history.update(cx, |h, cx| h.show_page(None, cx));
         self.links.update(cx, |l, cx| l.show_page(None, cx));

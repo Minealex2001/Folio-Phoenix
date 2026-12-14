@@ -202,8 +202,51 @@ fn pause_drops_audio_from_the_recording_and_bookmarks_are_journalled() {
     assert!((5_400..=6_600).contains(&duration_ms), "{duration_ms}");
     let st = journal::read(&sess).unwrap();
     assert_eq!(st.bookmarks.len(), 1);
-    assert!((1_000..=2_400).contains(&st.bookmarks[0].0), "{:?}", st.bookmarks);
+    assert!((1_000..=2_400).contains(&st.bookmarks[0].at_ms), "{:?}", st.bookmarks);
     h.close();
+}
+
+#[test]
+fn a_muted_track_records_silence_and_keeps_its_timeline() {
+    let d = tempfile::tempdir().unwrap();
+    let model = fake_model(d.path());
+    // 8 s at 4x = 2 s of wall time. The first tone (3.0-4.5 s, wall 0.75-1.1 s) falls while the
+    // microphone is muted; the second (6.5-7.5 s, wall 1.6-1.9 s) after it comes back.
+    let mic = file(d.path(), "mic.wav", 8_000, &[(3_000, 1_500), (6_500, 1_000)]);
+    let sess = d.path().join("s");
+    let mut h = Harness::new();
+    h.send(&start(&sess, Some(mic), None, 4.0, &model));
+    h.until(5, |e| matches!(e, Event::Started { .. }));
+    h.send(&Command::Mute { lane: Lane::Mic, on: true });
+    // pausing while muted does not unmute
+    std::thread::sleep(Duration::from_millis(200));
+    h.send(&Command::Pause);
+    h.send(&Command::Resume);
+    std::thread::sleep(Duration::from_millis(1_150));
+    h.send(&Command::Mute { lane: Lane::Mic, on: false });
+    let fin = h.until(20, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. }));
+    let Event::Finished { lines, audio, duration_ms, .. } = fin else { panic!("{fin:?}") };
+    assert!((7_600..=8_000).contains(&duration_ms), "the clock went on while muted: {duration_ms}");
+    let mic_lines: Vec<&Line> = lines.iter().filter(|l| l.lane == Lane::Mic).collect();
+    assert_eq!(mic_lines.len(), 1, "only the tone after unmuting is heard: {lines:?}");
+    assert!(mic_lines[0].start_ms >= 5_800, "{lines:?}");
+    // the kept audio is silent where the track was muted, and has the second tone
+    let a = crate::wav::read(&audio.unwrap()).unwrap();
+    let s = &a.samples;
+    assert!(s[3_100 * 16..4_400 * 16].iter().all(|x| *x == 0.0), "muted span kept nothing");
+    assert!(s[(6_600 * 16).min(s.len())..(7_400 * 16).min(s.len())].iter().any(|x| *x != 0.0), "the unmuted tone is kept");
+    // the muted microphone was still measured (for "you are talking muted"), and only while muted
+    assert!(h.seen.iter().any(|e| matches!(e, Event::Level { muted_mic: Some(v), mic, .. } if *v > 0.05 && *mic == 0.0)), "a muted tone shows as muted_mic");
+    assert!(!h.seen.iter().any(|e| matches!(e, Event::Level { muted_mic: Some(_), mic, .. } if *mic > 0.0)));
+    h.close();
+}
+
+#[test]
+fn mute_goes_over_the_wire() {
+    let c = Command::Mute { lane: Lane::System, on: true };
+    let j = serde_json::to_string(&c).unwrap();
+    assert_eq!(j, r#"{"cmd":"mute","lane":"system","on":true}"#);
+    assert_eq!(serde_json::from_str::<Command>(&j).unwrap(), c);
 }
 
 #[test]
@@ -268,6 +311,8 @@ fn recovery_finishes_a_crashed_session_from_its_journal() {
     }
     j.add(&Rec::Text { lane: Lane::Mic, start_ms: 1_700, end_ms: 4_300, text: "ya transcrito".into() }, false).unwrap();
     j.add(&Rec::Bookmark { at_ms: 13_000, kind: "important".into() }, false).unwrap();
+    // the app retyped it and wrote a note: what it sent last wins
+    j.add(&Rec::Marks { marks: vec![crate::proto::Mark { at_ms: 13_000, kind: "decision".into(), label: "Se aprueba".into() }] }, false).unwrap();
     drop(j);
     // a half-written segment the journal never heard of is ignored
     std::fs::write(sess.join("seg-000004.wav.tmp"), b"RIFF").unwrap();
@@ -280,7 +325,7 @@ fn recovery_finishes_a_crashed_session_from_its_journal() {
     let starts: Vec<(Lane, i64)> = lines.iter().map(|l| (l.lane, l.start_ms / 1000)).collect();
     assert_eq!(starts, vec![(Lane::Mic, 1), (Lane::System, 11), (Lane::Mic, 20)], "{lines:?}");
     assert_eq!(lines[0].text, "ya transcrito", "what was already done is kept, not redone");
-    assert!(h.seen.iter().any(|e| matches!(e, Event::Bookmark { at_ms: 13_000, .. })));
+    assert!(h.seen.iter().any(|e| matches!(e, Event::Bookmark { at_ms: 13_000, kind, label } if kind == "decision" && label == "Se aprueba")));
     assert_eq!(crate::wav::read(&audio.unwrap()).unwrap().frames(), 480_000);
     // a second recovery of a finished session gives the same result without new work
     h.send(&Command::Recover(RecoverArgs { dir: sess.clone(), model: "m".into(), model_name: String::new(), gpu: false, language: None, speakers: None }));

@@ -13,8 +13,9 @@
 
 use folio_ui::prelude::*;
 use folio_ui::tokens;
+use folio_ui::primitives::Tooltip;
 use gpui::{
-    AnimationExt, AnyWindowHandle, App, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, TitlebarOptions, Window,
+    AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, SharedString, Styled, TitlebarOptions, Window,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowHandle, WindowKind, WindowOptions, div, prelude::*, px, size,
 };
 
@@ -40,36 +41,16 @@ pub struct PopupView {
     live: Option<Live>,
     collapsed: bool,
     main: AnyWindowHandle,
-    /// "Marcador" was just pressed: the state line says so for a moment (bumped per press, so the entrance replays).
-    flash: Option<usize>,
-    flash_epoch: usize,
     /// The calendar's question at the end of the event (`cal_meet.rs`): the same one as in the tab strip.
     ask: Option<crate::cal_meet::Ask>,
     /// The window was folded when the question came: folded again once it is answered.
     fold_after_ask: bool,
     ask_epoch: usize,
+    /// "Nota" open: the field takes the transcript's place until Intro or Escape.
+    note: Option<(Entity<crate::field::TextField>, gpui::Subscription)>,
 }
 
 impl PopupView {
-    /// Confirm a bookmark in the window itself: the popup has no other sign that it was taken.
-    fn flash_bookmark(&mut self, cx: &mut Context<Self>) {
-        self.flash_epoch += 1;
-        let epoch = self.flash_epoch;
-        self.flash = Some(epoch);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(1800)).await;
-            this.update(cx, |v, cx| {
-                if v.flash == Some(epoch) {
-                    v.flash = None;
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
     pub fn set_live(&mut self, live: Option<Live>, cx: &mut Context<Self>) {
         self.live = live;
         cx.notify();
@@ -83,6 +64,30 @@ impl PopupView {
         cx.defer(move |cx| {
             app.update(cx, |app, cx| app.meet_live_cmd(c, cx)).ok();
         });
+    }
+
+    /// Open the note field (focused: clicking it brought this window to the front).
+    fn open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::field::{FieldEvent, TextField};
+        let f = cx.new(|cx| TextField::plain("pop-note", "Qué quieres apuntar", cx).max_chars(crate::meeting::BOOKMARK_LABEL_MAX).wrap());
+        let sub = cx.subscribe(&f, |this, f, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit => {
+                let v = f.read(cx).value().trim().to_string();
+                this.note = None;
+                if !v.is_empty() {
+                    this.cmd(LiveCmd::Note(v), cx);
+                }
+                cx.notify();
+            }
+            FieldEvent::Escape => {
+                this.note = None;
+                cx.notify();
+            }
+            _ => {}
+        });
+        f.update(cx, |f, cx| f.focus(window, cx));
+        self.note = Some((f, sub));
+        cx.notify();
     }
 
     fn set_collapsed(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -196,8 +201,44 @@ impl Render for PopupView {
                         .window_control_area(WindowControlArea::Drag)
                         .child(StatusDot::new(tone).pulsing(!paused && !processing))
                         .child(div().font_family(t.mono.clone()).text_size(t.text_md).text_color(t.text_strong).child(SharedString::from(if processing { "Procesando…".to_string() } else { clock(l.elapsed_ms) })))
-                        .when(!processing, |d| d.child(level_bars(&t, level, 12, tone, px(16.)))),
+                        .when(!processing, |d| d.child(level_bars(&t, level, 12, tone, px(16.))))
+                        .when(!processing && l.system_on && l.system_muted, |d| {
+                            d.child(div().id("pill-sys-off").flex_none().child(Icon::new(IconName::VolumeX).size(t.icon_sm).color(t.warning)).tooltip(Tooltip::text("Audio del sistema silenciado")))
+                        }),
                 )
+                // a muted track says so even folded; talking into it lights the pill and a press unmutes
+                .when(!processing && l.mic_on && l.mic_muted, |d| {
+                    let talking = l.alert() == Some(crate::meeting_live::Alert::TalkingMuted);
+                    let still = t.reduce_motion;
+                    let icon = div()
+                        .id("pill-mic-off")
+                        .flex_none()
+                        .p(px(2.))
+                        .rounded(t.radius_sm)
+                        .when(talking, |d| d.bg(t.warning_soft).cursor_pointer())
+                        .child(Icon::new(IconName::MicOff).size(t.icon_sm).color(t.warning))
+                        .tooltip(Tooltip::text(if talking { "Estás hablando con el micrófono silenciado. Pulsa para activarlo." } else { "Micrófono silenciado" }))
+                        .when(talking, |d| d.on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Mute { mic: true, on: false }, cx))));
+                    if talking && !still {
+                        d.child(icon.with_animation("pill-talk", gpui::Animation::new(std::time::Duration::from_millis(900)).repeat().with_easing(gpui::pulsating_between(0.45, 1.)), |d, v| d.opacity(v)).into_any_element())
+                    } else {
+                        d.child(icon.into_any_element())
+                    }
+                })
+                // any other warning: its icon, and a press opens the window to read it
+                .children(l.alert().filter(|a| *a != crate::meeting_live::Alert::TalkingMuted).map(|a| {
+                    let (icon, text, _) = crate::meetings_ui::alert_words(a);
+                    div()
+                        .id("pill-alert")
+                        .flex_none()
+                        .p(px(2.))
+                        .rounded(t.radius_sm)
+                        .bg(t.warning_soft)
+                        .cursor_pointer()
+                        .child(Icon::new(icon).size(t.icon_sm).color(t.warning))
+                        .tooltip(Tooltip::text(text))
+                        .on_click(cx.listener(|this, _, window, cx| this.set_collapsed(false, window, cx)))
+                }))
                 .child(pause("pill-pause", cx))
                 .child(IconButton::new("pop-expand", IconName::Maximize2).sm().tooltip("Expandir").on_click(cx.listener(|this, _, window, cx| this.set_collapsed(false, window, cx))))
                 .into_any_element();
@@ -239,17 +280,22 @@ impl Render for PopupView {
                 });
             })))
             .child(IconButton::new("pop-collapse", IconName::Minus).sm().tooltip("Plegar").on_click(cx.listener(|this, _, window, cx| this.set_collapsed(true, window, cx))));
+        let track = |mic: bool, cx: &mut Context<Self>| {
+            let (lv, muted) = if mic { (l.mic, l.mic_muted) } else { (l.system, l.system_muted) };
+            crate::meetings_ui::track_toggle(&t, if mic { "pop-mute-mic" } else { "pop-mute-sys" }, mic, if paused { 0. } else { lv }, muted, false, true)
+                .on_click(cx.listener(move |this, _, _, cx| this.cmd(LiveCmd::Mute { mic, on: !muted }, cx)))
+        };
         let timer = div()
             .flex()
             .items_end()
             .gap(t.space_3)
             .window_control_area(WindowControlArea::Drag)
-            .child(div().font_family(t.mono.clone()).text_size(t.text_h2).line_height(t.text_h2).text_color(t.text_strong).child(SharedString::from(clock(l.elapsed_ms))))
-            .child(match self.flash {
+            .child(div().font_family(t.mono.clone()).text_size(t.text_h2).line_height(t.text_h2).text_color(if paused { t.text_muted } else { t.text_strong }).child(SharedString::from(clock(l.elapsed_ms))))
+            .child(match &l.mark {
                 // the confirmation of "Marcador": slides in, then the state line returns
-                Some(epoch) => folio_ui::motion::slide_in(
-                    div().flex_1().min_w_0().flex().items_center().gap(t.space_1).pb(px(2.)).text_size(t.text_xs).text_color(t.success).child(Icon::new(IconName::Check).size(t.icon_xs).color(t.success)).child(div().truncate().child("Marcador añadido")),
-                    folio_ui::motion::replay_id("pop-flash", epoch),
+                Some(m) => folio_ui::motion::slide_in(
+                    div().flex_1().min_w_0().flex().items_center().gap(t.space_1).pb(px(2.)).text_size(t.text_xs).text_color(t.success).child(Icon::new(IconName::Check).size(t.icon_xs).color(t.success)).child(div().truncate().child("Marcado")),
+                    SharedString::from(format!("pop-flash-{}", m.id)),
                     &t,
                     folio_ui::motion::Edge::Bottom,
                     t.space_1,
@@ -258,8 +304,10 @@ impl Render for PopupView {
                 .into_any_element(),
                 None => div().flex_1().min_w_0().truncate().pb(px(2.)).text_size(t.text_xs).text_color(if paused { t.warning } else { t.text_muted }).child(state).into_any_element(),
             })
-            .child(level_bars(&t, level, 20, tone, px(22.)));
-        let line = div()
+            .when(processing, |d| d.child(level_bars(&t, level, 20, tone, px(22.))))
+            .when(!processing && l.mic_on, |d| d.child(track(true, cx)))
+            .when(!processing && l.system_on, |d| d.child(track(false, cx)));
+        let tail = div()
             .w_full()
             .flex_1()
             .min_h_0()
@@ -321,6 +369,62 @@ impl Render for PopupView {
                         .into_any_element(),
                 ],
             });
+        // what takes the transcript's place: the note being written, a bookmark just made (its type, to
+        // change), or a warning about the recording
+        let alert = l.alert();
+        let line: AnyElement = if let Some((f, _)) = &self.note {
+            folio_ui::motion::slide_in(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .px(t.space_2_5)
+                    .py(t.space_2)
+                    .rounded(t.radius_md)
+                    .bg(t.surface_sunken)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_1_5)
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(format!("Nota a las {} · Intro para guardarla", clock(l.elapsed_ms)))))
+                    .child(f.clone()),
+                SharedString::from("pop-note-in"),
+                &t,
+                folio_ui::motion::Edge::Bottom,
+                t.space_1,
+                t.motion_base,
+            )
+            .into_any_element()
+        } else if l.mark.is_none() && let Some(a) = alert {
+            use crate::meeting_live::Alert;
+            let action: Option<crate::meetings_ui::Click> =
+                (a == Alert::TalkingMuted).then(|| Box::new(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Mute { mic: true, on: false }, cx))) as crate::meetings_ui::Click);
+            div().w_full().flex_1().min_h_0().child(crate::meetings_ui::live_alert(&t, "pop-alert", a, true, action, Box::new(cx.listener(move |this, _, _, cx| this.cmd(LiveCmd::Dismiss(a), cx))))).into_any_element()
+        } else {
+        match &l.mark {
+            Some(m) => folio_ui::motion::slide_in(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .px(t.space_2_5)
+                    .py(t.space_2)
+                    .rounded(t.radius_md)
+                    .bg(t.surface_sunken)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_1_5)
+                    .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Tipo de marcador"))
+                    .child(crate::meetings_ui::bookmark_kind_chips(&t, "pop-kind", m.kind, |k| Box::new(cx.listener(move |this, _, _, cx| this.cmd(LiveCmd::Retype(k), cx))))),
+                SharedString::from(format!("pop-kind-{}", m.id)),
+                &t,
+                folio_ui::motion::Edge::Bottom,
+                t.space_1,
+                t.motion_base,
+            )
+            .into_any_element(),
+            None => tail.into_any_element(),
+        }
+        };
         let actions = div()
             .flex()
             .items_center()
@@ -335,7 +439,14 @@ impl Render for PopupView {
             )
             .child(Button::new("pop-mark", "Marcador").outline().sm().icon(IconName::Pin).disabled(processing).on_click(cx.listener(|this, _, _, cx| {
                 this.cmd(LiveCmd::Bookmark(BookmarkType::Important), cx);
-                this.flash_bookmark(cx);
+            })))
+            .child(IconButton::new("pop-note", IconName::Pencil).sm().tooltip("Nota con la hora de ahora").disabled(processing || paused).on_click(cx.listener(|this, _, window, cx| {
+                if this.note.is_some() {
+                    this.note = None;
+                    cx.notify();
+                } else {
+                    this.open_note(window, cx);
+                }
             })))
             .child(div().flex_1())
             .child(Button::new("pop-stop", "Detener").danger().sm().icon(IconName::Square).disabled(processing).on_click(cx.listener(|this, _, _, cx| this.cmd(LiveCmd::Stop, cx))));
@@ -430,6 +541,6 @@ pub fn open(
     };
     cx.open_window(opts, move |window, cx| -> Entity<PopupView> {
         round_corners(window);
-        cx.new(|_| PopupView { app, live, collapsed, main, flash: None, flash_epoch: 0, ask: None, fold_after_ask: false, ask_epoch: 0 })
+        cx.new(|_| PopupView { app, live, collapsed, main, ask: None, fold_after_ask: false, ask_epoch: 0, note: None })
     })
 }

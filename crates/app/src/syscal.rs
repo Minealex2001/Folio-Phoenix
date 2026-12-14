@@ -290,6 +290,8 @@ pub struct FakeEvent {
     pub location: String,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub attendees: Vec<String>,
 }
 
 impl Fake {
@@ -349,6 +351,7 @@ impl FakeEvent {
         let mut data = ItemData::new(self.title.clone(), start, end);
         data.location = self.location.clone();
         data.notes = self.notes.clone();
+        data.attendees = self.attendees.clone();
         Some(SysEvent { id: self.id.clone(), data })
     }
     fn span(&self) -> Option<(i64, i64)> {

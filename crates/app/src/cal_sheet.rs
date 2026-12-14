@@ -558,9 +558,9 @@ impl EventSheet {
         } else {
             normalize_alarms(input.data.alarms.clone())
         };
-        let title = cx.new(|cx| TextField::plain("fs-title", "Título del evento", cx).max_chars(120));
-        let location = cx.new(|cx| TextField::plain("fs-loc", "Añadir ubicación", cx).icon(IconName::Pin).max_chars(200));
-        let notes = cx.new(|cx| TextField::plain("fs-notes", "Notas del evento", cx).icon(IconName::FileText).max_chars(4000));
+        let title = cx.new(|cx| TextField::plain("fs-title", "Título del evento", cx).max_chars(120).wrap());
+        let location = cx.new(|cx| TextField::plain("fs-loc", "Añadir ubicación", cx).icon(IconName::Pin).max_chars(200).wrap());
+        let notes = cx.new(|cx| TextField::plain("fs-notes", "Notas del evento", cx).icon(IconName::FileText).max_chars(4000).multiline());
         let start_time = cx.new(|cx| TextField::plain("fs-stime", "", cx).max_chars(8));
         let end_time = cx.new(|cx| TextField::plain("fs-etime", "", cx).max_chars(8));
         title.update(cx, |f, cx| f.set_value(&input.data.title, cx));

@@ -123,7 +123,7 @@ block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError", "NSArray", "NSBundle", "NSCalendar", "NSDate", "NSEnumerator", "NSURL"] }
 # «Calendario del sistema» on macOS (syscal/macos.rs): the Mac's Calendar read through EventKit, and the
 # calendar colours converted to sRGB with Core Graphics. Zlib OR Apache-2.0 OR MIT.
-objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-graphics", "EKTypes", "EKEventStore", "EKCalendar", "EKCalendarItem", "EKEvent", "EKAlarm", "EKSource", "EKObject"] }
+objc2-event-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-graphics", "EKTypes", "EKEventStore", "EKCalendar", "EKCalendarItem", "EKEvent", "EKAlarm", "EKSource", "EKObject", "EKParticipant"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGColorSpace"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError", "LABiometryType"] }
 

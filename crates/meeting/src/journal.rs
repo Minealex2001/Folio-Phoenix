@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::proto::{Lane, Line};
+use crate::proto::{Lane, Line, Mark};
 
 pub const JOURNAL: &str = "journal.ndjson";
 pub const FINAL_AUDIO: &str = "audio.wav";
@@ -37,6 +37,8 @@ pub enum Rec {
     /// A transcribed utterance (also when the text came out empty, so recovery knows it was done).
     Text { lane: Lane, start_ms: i64, end_ms: i64, text: String },
     Bookmark { at_ms: i64, kind: String },
+    /// The app's bookmarks: replace every earlier `bookmark` / `marks`.
+    Marks { marks: Vec<Mark> },
     Resumed { at_ms: i64 },
     Stopped { duration_ms: i64 },
     Finished { duration_ms: i64, audio: Option<String>, model: String },
@@ -81,7 +83,7 @@ pub struct State {
     pub meta: Value,
     pub segs: Vec<(u32, i64, u32)>,
     pub texts: Vec<Line>,
-    pub bookmarks: Vec<(i64, String)>,
+    pub bookmarks: Vec<Mark>,
     pub stopped: Option<i64>,
     pub finished: Option<(i64, Option<String>)>,
     pub started: bool,
@@ -139,7 +141,8 @@ pub fn read(dir: &Path) -> io::Result<State> {
                 }
             }
             Rec::Text { lane, start_ms, end_ms, text } => s.texts.push(Line { lane, start_ms, end_ms, text, speaker: None }),
-            Rec::Bookmark { at_ms, kind } => s.bookmarks.push((at_ms, kind)),
+            Rec::Bookmark { at_ms, kind } => s.bookmarks.push(Mark { at_ms, kind, label: String::new() }),
+            Rec::Marks { marks } => s.bookmarks = marks,
             Rec::Resumed { .. } => {}
             Rec::Stopped { duration_ms } => s.stopped = Some(duration_ms),
             Rec::Finished { duration_ms, audio, .. } => s.finished = Some((duration_ms, audio)),
@@ -184,6 +187,11 @@ mod tests {
         j.add(&Rec::Meta { meta: serde_json::json!({"page": "p2", "block": "b"}) }, false).unwrap();
         j.add(&Rec::Bookmark { at_ms: 900, kind: "decision".into() }, false).unwrap();
         drop(j);
+        let mut j2 = Journal::open(d).unwrap();
+        j2.add(&Rec::Marks { marks: vec![Mark { at_ms: 500, kind: "important".into(), label: String::new() }] }, false).unwrap();
+        j2.add(&Rec::Bookmark { at_ms: 1_200, kind: "note".into() }, false).unwrap();
+        j2.add(&Rec::Marks { marks: vec![Mark { at_ms: 900, kind: "decision".into(), label: String::new() }] }, false).unwrap();
+        drop(j2);
         let mut f = OpenOptions::new().append(true).open(d.join(JOURNAL)).unwrap();
         f.write_all(br#"{"t":"stopped","durat"#).unwrap();
         let s = read(d).unwrap();
@@ -195,7 +203,7 @@ mod tests {
         assert_eq!(s.meta["page"], "p2");
         assert_eq!(s.meta["block"], "b");
         assert_eq!(s.title(), "T");
-        assert_eq!(s.bookmarks, vec![(900, "decision".into())]);
+        assert_eq!(s.bookmarks, vec![Mark { at_ms: 900, kind: "decision".into(), label: String::new() }]);
         assert!(s.stopped.is_none() && s.finished.is_none());
         assert_eq!(list(root.path()), vec![("s1".to_string(), d.clone())]);
     }

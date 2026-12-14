@@ -317,6 +317,20 @@ fn note_index(store: &folio_store::Store) -> Result<NoteIndex> {
     Ok(ix)
 }
 
+/// The people invited to the event a meeting came from (names to offer for its speakers). Folio's own
+/// events have none; an event no longer in the calendar gives none. Blocking.
+pub fn attendees(store: &folio_store::Store, e: &External) -> Vec<String> {
+    if e.provider == PROVIDER_OWN {
+        return Vec::new();
+    }
+    let Some(cal) = e.calendar.as_deref() else { return Vec::new() };
+    let items = match e.start_ms.map(Wall::from_ms) {
+        Some(w) => store.cal_source_items_between(w.day - MOVED_DAYS, w.day + MOVED_DAYS + 1),
+        None => store.cal_source_items_all(),
+    };
+    items.ok().into_iter().flatten().find(|(sid, it)| sid == cal && it.external_id == e.id).map(|(_, it)| it.data.attendees).unwrap_or_default()
+}
+
 // ------------------------------------------------------------------------------ what falls due
 
 /// An occurrence of the coming hours, with its UTC start and end.
@@ -1382,4 +1396,36 @@ mod tests {
         assert_eq!(lead_text(0), "Empieza ahora");
         assert_eq!(lead_text(5), "Empieza en 5 min");
     }
+
+    /// A meeting made from an account's event offers that event's people; one from an own event, none.
+    #[test]
+    fn a_meeting_offers_the_people_of_its_event() {
+        use folio_core::calendar::{ExternalItem, Source, SyncStatus, When};
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("notebook.db");
+        let mut s = folio_store::Store::create(&db, folio_store::StoreOptions::default()).unwrap();
+        let src = Source {
+            id: "src1".into(),
+            provider: "microsoft".into(),
+            name: "Trabajo".into(),
+            config: serde_json::json!({}),
+            color: "info".into(),
+            visible: true,
+            interval_min: 0,
+            last_attempt_ms: None,
+            last_ok_ms: None,
+            last_error: None,
+            sort: 0,
+        };
+        s.cal_put_source(&src).unwrap();
+        let start = Wall::new(20_500, 600);
+        let mut data = ItemData::new("Revisión", When::Floating(start), Some(When::Floating(start.plus_minutes(60))));
+        data.attendees = vec!["Marta Ruiz".into(), "luis@example.com".into()];
+        s.cal_replace_items("src1", &[ExternalItem { external_id: "ev1".into(), kind: ItemKind::Event, data, editable: false, sync: SyncStatus::Synced }]).unwrap();
+        let ext = External { provider: "microsoft".into(), id: "ev1".into(), calendar: Some("src1".into()), start_ms: Some(start.to_ms()) };
+        assert_eq!(attendees(&s, &ext), vec!["Marta Ruiz".to_string(), "luis@example.com".to_string()]);
+        assert!(attendees(&s, &External { id: "gone".into(), ..ext.clone() }).is_empty());
+        assert!(attendees(&s, &External { provider: PROVIDER_OWN.into(), ..ext }).is_empty());
+    }
 }
+

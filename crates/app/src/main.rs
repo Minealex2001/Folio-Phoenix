@@ -53,6 +53,7 @@ mod engine_worker;
 mod meetings_ui;
 mod meetings_hub;
 mod meeting_live;
+mod meeting_audio;
 mod meeting_page;
 mod meeting_popup;
 mod meeting_prefs;

@@ -297,7 +297,7 @@ impl BoardView {
             }
             _ => {}
         }));
-        let sub_new = cx.new(|cx| TextField::plain("kb-sheet-subnew", "Añadir subtarea…", cx).max_chars(200));
+        let sub_new = cx.new(|cx| TextField::plain("kb-sheet-subnew", "Añadir subtarea…", cx).max_chars(200).wrap());
         subs.push(cx.subscribe(&sub_new, move |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
                 let v = f.read(cx).value().trim().to_string();
@@ -338,7 +338,11 @@ impl BoardView {
     /// A single-line field showing `shown`; Enter commits it (see `commit_field`).
     #[allow(clippy::too_many_arguments)]
     fn make_field(&self, id: &str, hint: &str, max: usize, shown: &str, kind: FieldKind, subs: &mut Vec<Subscription>, cx: &mut Context<Self>) -> Entity<TextField> {
-        let entity = cx.new(|cx| TextField::plain(id, hint, cx).max_chars(max));
+        let entity = cx.new(|cx| {
+            let f = TextField::plain(id, hint, cx).max_chars(max);
+            // sentences wrap; short values (dates, times, numbers) stay on one line
+            if max >= 100 { f.wrap() } else { f }
+        });
         entity.update(cx, |f, cx| f.set_value(shown, cx));
         subs.push(cx.subscribe(&entity, move |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => this.commit_field(kind, cx),
