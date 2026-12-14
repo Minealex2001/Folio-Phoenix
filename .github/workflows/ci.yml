@@ -60,6 +60,7 @@ jobs:
       windows: ${{ steps.s.outputs.windows }}
       macos: ${{ steps.s.outputs.macos }}
       linux: ${{ steps.s.outputs.linux }}
+      icon: ${{ steps.icon.outputs.icon }}
     steps:
       - uses: actions/checkout@v7
       - id: s
@@ -69,6 +70,19 @@ jobs:
           MSG: ${{ github.event.head_commit.message }}
           REF: ${{ github.ref }}
         run: bash tools/ci/scope.sh
+      # Whether this push touches what macOS shows as Folio's icon (job macos-icon). Runs by hand always
+      # check it; so does a push whose earlier commit is unknown (a new branch, a forced push).
+      - id: icon
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          icon=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+             && git fetch --quiet --depth=1 origin "$BEFORE" 2>/dev/null; then
+            git diff --name-only "$BEFORE" "$GITHUB_SHA" > "$RUNNER_TEMP/changed.txt"
+            grep -qE '^(assets/icon/|tools/macos/|tools/folio-icons/|\.github/workflows/ci\.yml$)' "$RUNNER_TEMP/changed.txt" || icon=false
+          fi
+          echo "icon=$icon" | tee -a "$GITHUB_OUTPUT"
 
   windows:
     needs: scope
@@ -171,9 +185,11 @@ jobs:
   # https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/). A bare bundle
   # (no app inside, so no full build) with the icon as shipped now must pass; the one with only folio.icns
   # (as until 2026-12-14) and a quarantined copy (a download from the web) are only reported.
+  # Only when the icon's files change (scope.outputs.icon) or by hand: macOS runners are scarce, and the
+  # Release checks the icon of the dmg anyway.
   macos-icon:
     needs: scope
-    if: needs.scope.outputs.macos == 'true' && needs.scope.outputs.app == 'true'
+    if: needs.scope.outputs.macos == 'true' && needs.scope.outputs.app == 'true' && needs.scope.outputs.icon == 'true'
     strategy:
       fail-fast: false
       matrix:

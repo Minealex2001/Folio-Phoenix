@@ -43,7 +43,7 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión. Icono de macOS (2026-12-14):
     `tools/macos/icons.sh` añade un `Assets.car` (Icon Composer, `actool` de Xcode 26+) para macOS 26+;
     cada Nightly tiene su propio `CFBundleVersion`; la CI (`macos-icon`) pide a macOS el icono en macOS 26
-    y 27. La baldosa gris que vio el dueño en macOS 27 no se reproduce en CI: sin confirmar en su Mac.
+    y 27, solo cuando cambian ficheros del icono o a mano. La baldosa gris que vio el dueño en macOS 27 no se reproduce en CI: sin confirmar en su Mac.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
@@ -204,6 +204,11 @@ del evento externo y su proveedor.
 - CI parcial (tools/ci/scope.sh): a mano, Actions › CI › Run workflow con «paquetes» (`core store app`…) y «sistemas»
   (`windows macos linux`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
   `[ci-sistemas: linux]`. En `master` siempre corre entera; una ejecución parcial no guarda caché.
+- Máquinas Mac de GitHub (2026-12-14): son pocas a la vez y a veces no hay. Por eso la Release no espera a
+  macOS (`publish` sale con Windows y Linux; `publish-macos` añade el instalador y su entrada del índice
+  cuando termina, con `tools/ci/update-index.sh`), y en `cloud/**` solo se hace el instalador de macOS si el
+  commit dice `[instalador-mac]` (la CI sigue compilando y probando macOS). Un job atascado se relanza con
+  `gh run rerun <id> --failed`.
 - El ejecutable `target\debug\folio.exe` queda bloqueado mientras corre: cerrar tu propio proceso
   (comprobando PID y ruta) antes de compilar y reabrirlo después con `--open-largest` para el dueño.
 - Fusionar trabajo de agentes: `git merge --squash <rama>`, resolver conflictos conservando ambos lados,
