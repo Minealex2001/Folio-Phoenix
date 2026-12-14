@@ -1230,6 +1230,8 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
    se escribe. Al seleccionar texto, «Pregúntale a Quill» con mejorar, resumir, traducir y «convertir en
    tareas»; `/quill` (o espacio en una línea vacía) para que escriba ahí. Lo que escribe llega como propuesta
    con «Aceptar / Descartar / Reintentar», usando los permisos y el deshacer por cambio que ya existen.
+   *Hecho el 2026-12-14 en `cloud/quill-preguntar` (maqueta `crates/ui/mockup/quill/editor.html`, detalle en
+   `docs/QUILL_ARQUITECTURA.md`). Probado en la app con el proveedor falso; Ctrl+J y Ctrl+Z, para el dueño.*
 2. **Reuniones con Quill.** Al detener, resumen con decisiones y tareas propuestas; preguntar sobre una
    reunión concreta citando el momento del audio; las peticiones dichas en la reunión, acumuladas como se
    decidió (preguntan, no bloquean, «No» descarta solo esa).

@@ -63,6 +63,11 @@ struct Inner {
     embedder: Option<Arc<dyn Embedder>>,
     /// A meeting is recording: nothing is loaded until it stops.
     held: bool,
+    /// The model and context (`-c`) the chat slot was last loaded with.
+    loaded: Option<(String, u32)>,
+    /// Chat providers alive (a question being answered, learning, a summary): while any is, a new context level waits
+    /// for the next load so nothing in progress is cut (llama-server restarts to change `-c`).
+    in_use: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Shared with Quill's threads. Cheap to clone.
@@ -95,11 +100,20 @@ impl EngineHandle {
 
     /// The engine as a chat provider with `model` loaded (blocking: loads it when needed and says so through
     /// `step`: «Preparando el modelo por primera vez…» the very first time on this computer).
-    pub fn chat_provider(&self, model: &str, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
+    pub fn chat_provider(&self, model: &str, ctx: u32, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
         let held = self.lock().held;
         let engine = self.engine()?;
-        let chat = super::engine_impl::chat(&engine, model)?;
-        if engine.endpoint(Slot::Chat).is_none() {
+        // Another level while something still answers with the loaded one: keep the loaded one for now.
+        let ctx = {
+            let g = self.lock();
+            match &g.loaded {
+                Some((m, c)) if m == model && *c != ctx && g.in_use.load(std::sync::atomic::Ordering::SeqCst) > 0 && engine.endpoint(Slot::Chat).is_some() => *c,
+                _ => ctx,
+            }
+        };
+        let chat = super::engine_impl::chat(&engine, model, ctx)?;
+        let reload = engine.endpoint(Slot::Chat).is_some() && self.lock().loaded.as_ref().is_some_and(|(m, c)| m == model && *c != ctx);
+        if engine.endpoint(Slot::Chat).is_none() || reload {
             // A meeting records: its transcription comes first. Load only if the GPU still has room for both.
             if held {
                 step("Mirando si cabe junto a la grabación…");
@@ -112,7 +126,7 @@ impl EngineHandle {
                 }
             }
             let first = !super::engine_impl::warmed(model);
-            step(if first { "Preparando el modelo por primera vez…" } else { "Cargando el modelo…" });
+            step(if first { "Preparando el modelo por primera vez…" } else if reload { "Cargando el modelo con el contexto nuevo…" } else { "Cargando el modelo…" });
             self.lock().status = EngineStatus::Loading { model: model.to_string(), first };
             let t0 = std::time::Instant::now();
             match chat.warm_up(cancel) {
@@ -130,8 +144,34 @@ impl EngineHandle {
                 }
             }
         }
-        self.lock().status = EngineStatus::Ready { model: model.to_string() };
-        Ok(Box::new(chat))
+        let in_use = {
+            let mut g = self.lock();
+            g.status = EngineStatus::Ready { model: model.to_string() };
+            g.loaded = Some((model.to_string(), ctx));
+            g.in_use.clone()
+        };
+        Ok(Box::new(InUse::new(Box::new(chat), in_use)))
+    }
+
+    /// The level changed in Ajustes: reload the loaded model with it now if nothing is being answered (otherwise
+    /// the next question does).
+    pub fn apply_context(&self, model: &str, ctx: u32) {
+        let (loaded, busy) = {
+            let g = self.lock();
+            (g.loaded.clone(), g.in_use.load(std::sync::atomic::Ordering::SeqCst) > 0)
+        };
+        let ready = matches!(self.status(), EngineStatus::Ready { .. });
+        if busy || !ready || loaded.as_ref().is_none_or(|(m, c)| m != model || *c == ctx) {
+            return;
+        }
+        let h = self.clone();
+        let model = model.to_string();
+        std::thread::Builder::new()
+            .name("folio-quill-ctx".into())
+            .spawn(move || {
+                let _ = h.chat_provider(&model, ctx, &CancelToken::new(), &mut |_| {});
+            })
+            .ok();
     }
 
     /// The local search model when it is on disk and the engine is here (`None`: full-text search only).
@@ -163,6 +203,7 @@ impl EngineHandle {
             let mut g = self.lock();
             g.embedder = None;
             g.status = EngineStatus::Off;
+            g.loaded = None;
             g.engine.clone()
         };
         if let Some(e) = engine {
@@ -229,12 +270,74 @@ impl EngineGlue {
             return;
         }
         let h = self.handle.clone();
+        let ctx = engine_ctx(prefs, &model);
         std::thread::Builder::new()
             .name("folio-quill-warm".into())
             .spawn(move || {
-                let _ = h.chat_provider(&model, &CancelToken::new(), &mut |_| {});
+                let _ = h.chat_provider(&model, ctx, &CancelToken::new(), &mut |_| {});
             })
             .ok();
+    }
+
+    /// The engine's level changed (Ajustes › Quill): reload now if it is loaded and idle.
+    pub fn apply_context(&self, prefs: &QuillPrefs) {
+        if prefs.provider != Some(folio_llm::ProviderKind::Embedded) {
+            return;
+        }
+        let model = prefs.model_for(folio_llm::ProviderKind::Embedded);
+        if model.is_empty() {
+            return;
+        }
+        self.handle.apply_context(&model, engine_ctx(prefs, &model));
+    }
+}
+
+/// The context Folio's engine runs `model` with, from the preferences.
+pub fn engine_ctx(prefs: &QuillPrefs, model: &str) -> u32 {
+    let setup = super::backend::ProviderSetup {
+        kind: folio_llm::ProviderKind::Embedded,
+        base_url: String::new(),
+        model: model.to_string(),
+        key: super::keys::KeyRef { id: super::prefs::ENGINE_ID.into(), kind: folio_llm::ProviderKind::Embedded, legacy: false },
+        context: super::context::chosen_level(prefs, super::prefs::ENGINE_ID),
+    };
+    super::context::context_tokens(&setup) as u32
+}
+
+/// A chat provider counted while it lives (see `Inner::in_use`).
+struct InUse {
+    inner: Box<dyn ChatProvider>,
+    count: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl InUse {
+    fn new(inner: Box<dyn ChatProvider>, count: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self { inner, count }
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        self.count.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl ChatProvider for InUse {
+    fn kind(&self) -> folio_llm::ProviderKind {
+        self.inner.kind()
+    }
+    fn egress(&self) -> folio_llm::Egress {
+        self.inner.egress()
+    }
+    fn model(&self) -> &str {
+        self.inner.model()
+    }
+    fn chat(&self, req: &folio_llm::ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(folio_llm::ChatEvent)) -> Result<folio_llm::ChatDone, LlmError> {
+        self.inner.chat(req, cancel, on_event)
+    }
+    fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        self.inner.list_models()
     }
 }
 

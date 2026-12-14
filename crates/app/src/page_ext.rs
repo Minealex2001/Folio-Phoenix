@@ -375,7 +375,8 @@ impl PageView {
             | EditorEvent::PasteUrl { .. }
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::DragOutOfText(_)
-            | EditorEvent::PasteBlocks => {}
+            | EditorEvent::PasteBlocks
+            | EditorEvent::QuillSpace => {}
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
         }
     }
@@ -862,6 +863,7 @@ impl PageView {
         if matches!(self.ext.slash.as_ref().map(|s| &s.mode), Some(PopMode::Url(_))) {
             self.close_slash(cx);
         }
+        self.quill_refresh_on(cx);
         let ok_kind = self.doc.index_of(uid).is_some_and(|i| self.doc.blocks[i].kind.is_text());
         let can = ok_kind && !self.editing_title && sel.is_empty();
         let trig = if can { slash::trigger(&text, sel.end).map(|(s, q)| (s, q, PopMode::Slash)) } else { None };
@@ -961,7 +963,8 @@ impl PageView {
     pub(crate) fn popup_items(&self) -> Vec<PopItem> {
         let Some(s) = self.ext.slash.as_ref() else { return Vec::new() };
         match &s.mode {
-            PopMode::Slash => slash::filter(slash::registry(), &s.query, &self.ext.slash_recent)
+            // Quill's commands only while Quill is on
+            PopMode::Slash => slash::filter_where(slash::registry(), &s.query, &self.ext.slash_recent, |c| self.quill.on || !slash::needs_quill(&c.id))
                 .into_iter()
                 .map(|it| PopItem { label: it.label().to_string(), icon: it.icon, act: PopAct::Slash(it.id().to_string()) })
                 .collect(),
@@ -1103,6 +1106,10 @@ impl PageView {
 
     /// Carry out a chosen entry: the `/query` text is removed and the block converted or a block inserted.
     pub(crate) fn apply_slash(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if slash::needs_quill(id) {
+            self.quill_slash(id, window, cx);
+            return;
+        }
         if self.apply_kind_slash(id, window, cx) {
             return;
         }

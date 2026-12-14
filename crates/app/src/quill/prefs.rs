@@ -195,6 +195,9 @@ pub struct QuillPrefs {
     pub rules: BTreeMap<String, folio_quill::tools::Rule>,
     /// Quill in the corner (`corner.rs`): shown at all, and the pages where the user hid it.
     pub corner: CornerPrefs,
+    /// The context level chosen per connection (connection id → tokens: 4096, 8192, 16384 or 32768), for Folio's
+    /// engine and Ollama (`context.rs`). Missing: the default (the catalogue's for the engine, 8K for Ollama).
+    pub context_levels: BTreeMap<String, u32>,
 }
 
 /// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
@@ -246,6 +249,7 @@ impl Default for QuillPrefs {
             memory: Default::default(),
             rules: BTreeMap::new(),
             corner: CornerPrefs::default(),
+            context_levels: BTreeMap::new(),
         }
     }
 }
@@ -295,7 +299,7 @@ impl QuillPrefs {
         Self::from_json(&v)
     }
 
-    fn from_json(v: &Value) -> Self {
+    pub(crate) fn from_json(v: &Value) -> Self {
         let mut p = Self::from_json_raw(v);
         // Migration (2026-12-14): OpenAI's default became its EU endpoint, which only takes keys of projects with
         // European residency. Someone who already used OpenAI (a file from before regions) keeps the global
@@ -422,10 +426,15 @@ impl QuillPrefs {
                 })
                 .unwrap_or_default(),
             corner: CornerPrefs::from_json(v.get("corner")),
+            context_levels: v
+                .get("contextLevels")
+                .and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), u32::try_from(v.as_u64()?).ok()?))).collect())
+                .unwrap_or_default(),
         }
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         json!({
             "enabled": self.enabled,
             "connections": self.connections.iter().map(connection_json).collect::<Vec<_>>(),
@@ -442,6 +451,7 @@ impl QuillPrefs {
             "memory": self.memory.to_json(),
             "permissions": self.rules,
             "corner": self.corner.to_json(),
+            "contextLevels": self.context_levels,
         })
     }
 
@@ -505,6 +515,7 @@ impl QuillPrefs {
     pub fn remove_connection(&mut self, id: &str) -> Option<Connection> {
         let i = self.connections.iter().position(|c| c.id == id)?;
         let gone = self.connections.remove(i);
+        self.context_levels.remove(id);
         self.fix_active();
         self.sync_view();
         Some(gone)

@@ -54,6 +54,12 @@ pub enum IconName {
     /// Quill's mascot as a line icon (Folio's own drawing).
     Quill,
     Feather,
+    /// Translate (Quill inside the editor).
+    Languages,
+    /// Improve the writing (Quill inside the editor).
+    Wand,
+    /// Shorter text (Quill inside the editor).
+    AlignLeft,
     File,
     FileText,
     Filter,
@@ -192,6 +198,9 @@ impl IconName {
         IconName::EyeOff,
         IconName::Quill,
         IconName::Feather,
+        IconName::Languages,
+        IconName::Wand,
+        IconName::AlignLeft,
         IconName::File,
         IconName::FileText,
         IconName::Filter,
@@ -327,6 +336,9 @@ impl IconName {
             IconName::EyeOff => "icons/eye-off.svg",
             IconName::Quill => "icons/quill.svg",
             IconName::Feather => "icons/feather.svg",
+            IconName::Languages => "icons/languages.svg",
+            IconName::Wand => "icons/wand.svg",
+            IconName::AlignLeft => "icons/align-left.svg",
             IconName::File => "icons/file.svg",
             IconName::FileText => "icons/file-text.svg",
             IconName::Filter => "icons/filter.svg",
@@ -472,6 +484,9 @@ pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/eye-off.svg" => include_bytes!("../assets/icons/eye-off.svg"),
         "icons/quill.svg" => include_bytes!("../assets/icons/quill.svg"),
         "icons/feather.svg" => include_bytes!("../assets/icons/feather.svg"),
+        "icons/languages.svg" => include_bytes!("../assets/icons/languages.svg"),
+        "icons/wand.svg" => include_bytes!("../assets/icons/wand.svg"),
+        "icons/align-left.svg" => include_bytes!("../assets/icons/align-left.svg"),
         "icons/file.svg" => include_bytes!("../assets/icons/file.svg"),
         "icons/file-text.svg" => include_bytes!("../assets/icons/file-text.svg"),
         "icons/filter.svg" => include_bytes!("../assets/icons/filter.svg"),

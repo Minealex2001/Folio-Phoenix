@@ -60,6 +60,10 @@ pub enum SlashAction {
     InsertDate,
     /// Inline command: duplicate the previous block.
     DuplicatePrev,
+    /// Quill writes here (the prompt bar in the page).
+    Quill,
+    /// Quill translates the page, each block with its translation under it.
+    QuillTranslatePage,
 }
 
 /// Folio's own commands: registry id, native action and icon.
@@ -94,7 +98,14 @@ const NATIVE: &[(&str, SlashAction, IconName)] = &[
     ("folio.command.template-button", SlashAction::TemplateButton, IconName::Layers),
     ("folio.command.insert-date", SlashAction::InsertDate, IconName::Calendar),
     ("folio.command.duplicate-previous", SlashAction::DuplicatePrev, IconName::Copy),
+    ("folio.command.quill", SlashAction::Quill, IconName::Quill),
+    ("folio.command.quill-translate-page", SlashAction::QuillTranslatePage, IconName::Languages),
 ];
+
+/// Commands that need Quill switched on (the menu leaves them out otherwise).
+pub fn needs_quill(id: &str) -> bool {
+    matches!(SlashAction::of_id(id), Some(SlashAction::Quill | SlashAction::QuillTranslatePage))
+}
 
 impl SlashAction {
     /// The native action of one of Folio's own commands.
@@ -149,6 +160,7 @@ pub fn matches(cmd: &CommandDesc, q: &str) -> bool {
 
 /// Entries matching `query`, most recently used first (then registration order). `recent`
 /// counts uses by command id.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn filter<'a>(reg: &'a Registry, query: &str, recent: &HashMap<String, u32>) -> Vec<SlashItem<'a>> {
     filter_where(reg, query, recent, |_| true)
 }

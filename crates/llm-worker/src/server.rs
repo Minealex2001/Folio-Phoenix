@@ -395,4 +395,17 @@ mod tests {
         assert_eq!(random_key().len(), 64);
         assert_ne!(random_key(), random_key());
     }
+
+    #[test]
+    fn the_context_level_goes_to_llama_server_as_c() {
+        // Quill's levels (4K..32K) reach llama-server as `-c`; another level is another spec, so the worker restarts
+        // the server with it (`handle` compares specs)
+        let s = Spec { slot: Slot::Chat, model: "m.gguf".into(), ctx: 32_768, gpu_layers: -1, threads: None, pooling: None, reasoning: Some(false), mmproj: None };
+        let a = s.args(1).join(" ");
+        assert!(a.contains("-c 32768"), "{a}");
+        let low = Spec { ctx: 4096, ..s.clone() };
+        assert!(low.args(1).join(" ").contains("-c 4096"));
+        assert_ne!(s, low);
+        assert_eq!(s, s.clone());
+    }
 }

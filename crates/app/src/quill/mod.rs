@@ -27,6 +27,7 @@ pub mod host;
 pub mod permission_card;
 mod chat;
 mod consent;
+pub(crate) mod context;
 // Quill's face (the mascot of the approved mockup) and «Quill en la esquina».
 pub mod corner;
 pub mod mascot;
@@ -54,6 +55,9 @@ mod settings;
 mod setup;
 mod temporary;
 pub mod suggest;
+// Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.
+pub mod inline;
+pub mod inline_view;
 mod view;
 
 use gpui::{AnyElement, App, AppContext, Context, Entity, Global, IntoElement};

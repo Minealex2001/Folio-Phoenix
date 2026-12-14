@@ -118,6 +118,7 @@ mod paste;
 mod page_code;
 mod image;
 mod page_ext;
+mod page_quill;
 mod registry;
 mod slash;
 mod table;

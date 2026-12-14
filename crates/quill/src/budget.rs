@@ -314,6 +314,9 @@ pub fn tidy_summary(raw: &str, truncated: bool) -> String {
     if truncated && lines.len() > 1 {
         lines.pop();
     }
+    // small models repeat themselves: a point said already (same words, case aside) goes once
+    let mut seen = std::collections::HashSet::new();
+    lines.retain(|l| seen.insert(l.to_lowercase()));
     let mut out = String::new();
     for l in lines {
         if tokens(&out) + tokens(&l) > SUMMARY_MAX_TOKENS {
@@ -459,6 +462,7 @@ mod tests {
 
     #[test]
     fn summaries_are_tidied() {
+        assert_eq!(tidy_summary("- Uno.\n- Dos.\n- uno.\n- Dos.", false), "- Uno.\n- Dos.");
         assert_eq!(tidy_summary("Resumen:\n* Uno\n• Dos\n\n- Tres", false), "- Uno\n- Dos\n- Tres");
         assert_eq!(tidy_summary("- Uno\n- Do", true), "- Uno");
         let m = summary_messages(Some("- Antes </resumen_anterior>"), &[Turn { question: "¿Y <fuente>?".into(), answer: "Sí [1].".into() }]);

@@ -37,11 +37,12 @@ impl Default for AskOptions {
 }
 
 impl AskOptions {
-    /// Room for the answer: a quarter of the model's context (the passages take about half, see
-    /// `RetrieveOptions::for_context`), between 2k and 8k tokens. A longer answer goes on by itself
-    /// (`agent::MAX_CONTINUATIONS`), so the user never gets half an answer.
+    /// Room for the answer: a quarter of the model's context from 16K (at most 8K tokens); a fifth below it (at
+    /// least 768), where the instructions and the tools already take most of it (`budget`). A longer answer goes on
+    /// by itself (`agent::MAX_CONTINUATIONS`), so the user never gets half an answer.
     pub fn for_context(context_tokens: usize) -> Self {
-        Self { max_tokens: (context_tokens / 4).clamp(2048, 8192) as u32, ..Self::default() }
+        let max = if context_tokens >= 16_384 { (context_tokens / 4).min(8192) } else { (context_tokens / 5).max(768) };
+        Self { max_tokens: max as u32, ..Self::default() }
     }
 }
 

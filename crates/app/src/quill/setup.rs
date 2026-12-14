@@ -548,7 +548,7 @@ impl QuillHub {
             k if k.needs_key() => self.setup.key_url(k).ok()?,
             _ => kind.default_base_url().into(),
         };
-        Some(ProviderSetup { kind, base_url, model: self.setup.model.clone(), key: self.setup.key_ref(kind) })
+        Some(ProviderSetup { kind, base_url, model: self.setup.model.clone(), key: self.setup.key_ref(kind), context: None })
     }
 
     /// «Probar»: a tiny request (nothing of the notebook). A cloud provider asks for consent first.

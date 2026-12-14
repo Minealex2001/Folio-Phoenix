@@ -325,6 +325,11 @@ impl QuillHub {
         } else if c.kind.needs_key() {
             card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Con una dirección propia, Folio no sabe dónde se procesa."));
         }
+        // context.rs: «Contexto», the level of a local model (mockup `contexto.html`, frame 3)
+        let ctx_model = active.map(|a| a.model.clone()).filter(|m| !m.is_empty()).or_else(|| models.first().cloned()).unwrap_or_default();
+        if let Some(block) = self.render_context_card(c, &ctx_model, t, cx) {
+            card = card.child(block);
+        }
         // New rows (and the first paint of the page) come in; the rest stay still.
         fade_in(card, replay_id(format!("quill-conn-{}", c.id), 0), t).into_any_element()
     }

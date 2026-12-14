@@ -348,7 +348,22 @@ impl FolioApp {
                     .selected(is(BlockChoice::Todo))
                     .disabled(!text_block)
                     .on_click(list_button(BlockChoice::Todo)),
+            );
+        // Quill on the selection (or the line): only while Quill is on; without a model it opens its set-up.
+        let quill = crate::quill::inline_view::status(cx);
+        let toolbar = if quill.on() {
+            let selecting = self.page.read(cx).selecting();
+            let tip = format!("Quill sobre la selección ({})", crate::wording::shortcut("Mod+J"));
+            toolbar.child(ToolbarSeparator).child(
+                ToolbarButton::new("tb-quill", IconName::Quill)
+                    .tooltip(tip)
+                    .disabled(!(text_block || selecting))
+                    .on_click(cx.listener(|this, _, window, cx| this.page.update(cx, |p, cx| p.quill_invoke(window, cx)))),
             )
+        } else {
+            toolbar
+        };
+        let toolbar = toolbar
             .right(
                 ToolbarButton::new("tb-graph", IconName::GitBranch)
                     .tooltip("Vista de grafo")

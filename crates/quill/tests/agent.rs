@@ -283,7 +283,8 @@ fn folios_engine_continues_its_own_message() {
 #[test]
 fn answer_room_follows_the_context() {
     assert_eq!(AskOptions::for_context(16_384).max_tokens, 4096);
-    assert_eq!(AskOptions::for_context(4096).max_tokens, 2048);
+    assert_eq!(AskOptions::for_context(4096).max_tokens, 819);
+    assert_eq!(AskOptions::for_context(8192).max_tokens, 1638);
     assert_eq!(AskOptions::for_context(1_000_000).max_tokens, 8192);
 }
 

@@ -70,6 +70,7 @@ hace la app al abrir; comprobarlo y, si no, añadirlo):
    `prompt::UNKNOWN`) si no está. `Answer.citations` solo con números que existen; `unknown` si contestó eso.
 3. La app guarda la pregunta y la respuesta (no en chat temporal) y muestra debajo, en pequeño, si algo salió del
    equipo y a qué proveedor (`Answer.egress`).
+4. **Contexto** (mockup `contexto.html`; `folio-quill::budget` + `app/src/quill/context.rs`): se estima lo que se envía (3,3 caracteres por token, imágenes a coste fijo por proveedor) frente al contexto del modelo menos la reserva de respuesta; las fuentes ceden hasta que la conversación tiene el 40 %, y si aun así no cabe se resumen los turnos más antiguos con el mismo modelo (resumen en `extra.summary` de la conversación, con cuántos turnos cubre; se puede volver a resumir encima). Medidor (anillo sin números) en la barra de la caja, aviso si ni así cabe, niveles 4K/8K/16K/32K por conexión para el motor (`-c`) y Ollama (`/api/chat` nativo, `options.num_ctx`); LM Studio dice lo que cargó.
 
 ## Reglas que no se negocian
 
@@ -321,6 +322,14 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
 
 - Mascota: `quill/mascot/` (`engine.rs` = el motor de la maqueta en Rust, mismos números, con pruebas; `render.rs` = SVG del fotograma → resvg; `mod.rs` = vista con reloj propio por `on_next_frame`, que solo pide fotograma a la ventana cuando cambia el dibujo y se para cuando deja de pintarse; ~12 fps con la ventana en segundo plano o dormido; con «Reducir movimiento», pose fija y solo parpadeo). En el chat vacío (92 px), junto a «Quill» en su pantalla (fija, 24 px) y en la esquina. Modo según el estado real (`corner.rs::mascot_mode`); alegre al aplicar un cambio o guardar un recuerdo, «ups» en un error; dormido tras 10 min (`FOLIO_QUILL_SLEEP_SECS` en debug).
 - Esquina: `quill/corner.rs` (estado en `QuillHub::look`), vista `Place::Corner` que pinta el chrome en la columna de abajo a la derecha, con las tarjetas del calendario y los avisos encima (no se solapan). Es la conversación del panel (`Surface::Panel`): «Pasar al panel» y «Pantalla completa» se la llevan. Preferencias `corner` en `quill.json` (`shown`, `hiddenPages` con ids); se vuelve a mostrar en Ajustes › Quill › General.
+
+## Quill dentro del editor (2026-12-14, maqueta `crates/ui/mockup/quill/editor.html`)
+
+- Ficheros: `quill/inline.rs` (acciones, prompt, limpieza de la respuesta, traducción numerada `<b n>`, sin GPUI, con pruebas), `quill/inline_view.rs` (estado de Quill para el editor, arranque con el proveedor, el consentimiento y la conexión de Quill, icono de salida), `page_quill.rs` (menú, barra de la línea vacía, propuesta, aceptar). Ganchos pequeños en `editor.rs` (pista y espacio), `page.rs`, `page_ext.rs` (`/quill`, `/quill-translate-page`; registro en `folio-core::extensions::builtin`), `doc.rs` (la marca se va al editar a mano) y `chrome.rs` (botón en la barra de formato).
+- La propuesta no se guarda: se pinta bajo su bloque. Aceptar es un solo `splice` (un Ctrl+Z), después de una versión del historial con razón `quill` («Quill: <acción>»). Los bloques escritos llevan `aiGenerated: true` (como la app antigua), `aiModel` y `aiGeneratedAt` en el JSON del bloque: sin migración.
+- Aceptar = «Permitir una vez»: no hay tarjeta de tres botones para la página abierta. Con un proveedor en la nube sin consentimiento, sale la hoja de siempre (`AfterConsent::Inline`) y la petición sigue al aceptarla.
+- Contexto: la selección o el bloque y la página abierta (hasta ~12.000 caracteres alrededor). El resto de la libreta solo si la petición lo nombra (heurística de palabras; búsqueda de texto, 4 fragmentos como máximo).
+- El proveedor falso (`FOLIO_QUILL_FAKE`) escribe aquí una respuesta fija por acción, generada en `inline.rs`.
 
 ## Reparto (fase A en paralelo; cada agente solo sus ficheros)
 

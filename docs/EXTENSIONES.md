@@ -9,7 +9,7 @@ propias listas cerradas.
 
 - `crates/core/src/extensions/mod.rs` (`folio_core::extensions`): descriptores, `Registry`, errores,
   `API_VERSION`. Sin GPUI.
-- `crates/core/src/extensions/builtin.rs`: lo que aporta Folio (34 tipos de bloque, 30 comandos `/`, 4
+- `crates/core/src/extensions/builtin.rs`: lo que aporta Folio (34 tipos de bloque, 32 comandos `/`, 4
   importadores, 3 exportadores).
 - `crates/app/src/registry.rs`: el registro que lee la app (hoy `extensions::builtin()`).
 - Consumidores en la app:

@@ -121,7 +121,8 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;str
     </g></g>
     <path class="body" d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z"/>
     <path class="outline" d="M98 52 C126 52 146 68 156 90 C168 114 178 132 176 150 C173 172 148 181 99 181 C52 181 27 172 24 150 C22 128 37 100 52 78 C63 62 78 52 98 52 Z"/>
-    <path class="q-brow brow" d="M80 92 C86 84 98 82 106 88"/>
+    <path class="q-brow brow" d="M79 92 C83 86 91 85 98 89"/>
+    <path class="q-brow2 brow" d="M106 100 C110 94 118 93 125 97"/>
     <g class="q-phones">
       <path d="M36 112 C30 22 170 22 164 112" fill="none" stroke="var(--leaf)" stroke-width="8" stroke-linecap="round"/>
       <rect class="ink" x="24" y="98" width="22" height="34" rx="9"/><rect fill="#d9e3b8" x="30" y="106" width="9" height="18" rx="4"/>
@@ -130,6 +131,7 @@ svg.i{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;str
     <g class="q-eyes">
       <ellipse class="q-eye l ink" cx="88" cy="110" rx="6" ry="12" transform="rotate(18 88 110)"/>
       <ellipse class="q-eye r ink" cx="112" cy="118" rx="6" ry="12" transform="rotate(18 112 118)"/>
+      <path class="q-mouth ink" d="M92 131 C94 141 106 146 113 138 C106 139 98 137 92 131 Z" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"/>
       <path class="q-happy brow" d="M80 114 Q88 104 96 114 M104 122 Q112 112 120 122"/>
       <path class="q-closed brow" d="M80 112 Q88 118 96 112 M104 120 Q112 126 120 120"/>
     </g>
@@ -268,7 +270,7 @@ class Mascot{
   constructor(svg){
     this.svg=svg;svg.setAttribute('viewBox','0 0 200 200');svg.setAttribute('overflow','visible');svg.innerHTML=QSRC.innerHTML;
     const $=s=>svg.querySelector(s),$$=s=>[...svg.querySelectorAll(s)];
-    this.e={whole:$('.q-whole'),leaf:$('.q-leaf'),brow:$('.q-brow'),eyes:$('.q-eyes'),l:$('.q-eye.l'),r:$('.q-eye.r'),happy:$('.q-happy'),closed:$('.q-closed'),
+    this.e={whole:$('.q-whole'),leaf:$('.q-leaf'),brow:$('.q-brow'),brow2:$('.q-brow2'),eyes:$('.q-eyes'),l:$('.q-eye.l'),r:$('.q-eye.r'),happy:$('.q-happy'),closed:$('.q-closed'),
       lines:$$('.q-lines path'),zz:$$('.q-zz text'),pen:$('.q-pen'),penb:$('.q-penb'),inkl:$('.q-inkline'),lupa:$('.q-lupa'),lupab:$('.q-lupab'),phones:$('.q-phones')};
     this.mode=svg.dataset.mode||'idle';this.t0=now();this.loop=svg.dataset.loop||null;this.shot=null;this.lastShot=-9;
     const S=(x,k,z)=>new Spring(x,k,z);
@@ -347,7 +349,8 @@ function update(m,T,dt){
   const e=m.e;
   e.whole.setAttribute('transform',`translate(0 ${y}) translate(100 181) rotate(${tilt+p.shake}) scale(${sx} ${sy}) translate(-100 -181)`);
   e.leaf.setAttribute('transform',`rotate(${m.leaf} 118 68)`);
-  e.brow.setAttribute('transform',`translate(0 ${bY}) rotate(${bR} 93 88)`);
+  e.brow.setAttribute('transform',`translate(0 ${bY}) rotate(${bR} 89 89)`);
+  e.brow2.setAttribute('transform',`translate(0 ${bY}) rotate(${-bR} 115 97)`);
   e.eyes.setAttribute('transform',`translate(${gx} ${gy})`);
   const eo=1-Math.max(hap,clo);
   e.l.setAttribute('transform',`translate(88 110) rotate(18) scale(1 ${b}) translate(-88 -110)`);e.r.setAttribute('transform',`translate(112 118) rotate(18) scale(1 ${b}) translate(-112 -118)`);

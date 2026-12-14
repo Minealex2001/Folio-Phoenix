@@ -50,7 +50,7 @@ impl QuillHub {
         // Where it will really go: the address the set-up flow is testing, or the saved one.
         let url = match ask.then {
             AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
-            AfterConsent::Ask(..) => self.prefs.base_url_for(ask.kind),
+            AfterConsent::Ask(..) | AfterConsent::Inline => self.prefs.base_url_for(ask.kind),
         };
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
@@ -101,6 +101,7 @@ impl QuillHub {
         let then = match ask.then {
             AfterConsent::Ask(..) => "Permitir y preguntar",
             AfterConsent::Test => "Permitir y probar",
+            AfterConsent::Inline => "Permitir y escribir",
         };
         // With the user's own address it goes to that host, not to the provider: say so first.
         let to = if via.is_some() { host.clone() } else { format!("{name} ({host})") };

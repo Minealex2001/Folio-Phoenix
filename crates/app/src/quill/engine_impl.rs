@@ -245,15 +245,17 @@ fn gb(mib: u64) -> String {
     format!("{} GB", (mib as f64 / 1024.0).round() as u64)
 }
 
-/// The engine as a chat provider for `model` (loads on demand; postpones the idle unload while answering).
-pub fn chat(engine: &Engine, model: &str) -> Result<EngineChat, LlmError> {
+/// The engine as a chat provider for `model` with a context of `ctx` tokens (llama-server `-c`; a different context
+/// reloads the server). Loads on demand; postpones the idle unload while answering.
+pub fn chat(engine: &Engine, model: &str, ctx: u32) -> Result<EngineChat, LlmError> {
     let Some((spec, path)) = model_path(model) else {
         return Err(engine_error("El modelo no está descargado. Descárgalo en Ajustes › Quill."));
     };
     let make: folio_llm::engine::MakeProvider = Arc::new(folio_llm::provider_for);
     // The vision projector, when it is on disk: the model then sees the pictures of a question.
     let mmproj = catalog::vision_for(spec.id).and_then(|p| model_path_of(p));
-    Ok(EngineChat::new(engine.clone(), spec.name, path, LoadOptions { mmproj, ..LoadOptions::for_model(spec) }, make))
+    let ctx = if spec.max_ctx > 0 { ctx.min(spec.max_ctx) } else { ctx };
+    Ok(EngineChat::new(engine.clone(), spec.name, path, LoadOptions { mmproj, ctx, ..LoadOptions::for_model(spec) }, make))
 }
 
 /// The local search model, when it is on disk.

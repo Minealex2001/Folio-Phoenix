@@ -486,6 +486,8 @@ impl CompositeView {
                 }
             }
             EditorEvent::OpenLink { url } => crate::kinds::open_url(cx, url),
+            // (Quill's Space hook is the page's own: never asked for inside columns)
+            EditorEvent::QuillSpace => {}
             EditorEvent::SelectAllBlocks => {
                 let len = self.editor.read(cx).text().len();
                 let uid = self.lists[l].blocks[ix].uid;

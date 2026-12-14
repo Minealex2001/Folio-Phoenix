@@ -67,8 +67,15 @@ impl QuillHub {
         }
         let last = self.chat.turns.last().map(|t| t.id);
         let turns = self.chat.turns.clone();
+        // context.rs: the turns a summary covers are dimmed, and the summary's line goes after the last of them
+        let covered = self.covered_turns();
+        let divider_after = covered.last().copied();
         for turn in &turns {
-            content = content.child(self.render_turn(turn, Some(turn.id) == last, surface, &t, cx));
+            let el = self.render_turn(turn, Some(turn.id) == last, surface, &t, cx);
+            content = content.child(if covered.is_empty() { el } else { self.dim_covered(el, turn.id, covered.contains(&turn.id), &t) });
+            if Some(turn.id) == divider_after {
+                content = content.children(self.render_summary_divider(surface, &t, cx));
+            }
             // memory saved, updated or forgotten in this turn: the same bar as the learning one
             for (i, n) in turn.memory.iter().enumerate() {
                 content = content.child(self.learn_bar(format!("quill-mem-{}-{}-{i}", surface as usize, turn.id), n, false, cx));
@@ -76,6 +83,8 @@ impl QuillHub {
         }
         // memory: «Quill aprendió N cosas · Ver» after the last turn
         content = content.children(self.render_learn_notice(cx));
+        // «Compactar ahora» running
+        content = content.children(self.render_compacting(&t));
         let scroll = if full { self.scroll_full.clone() } else { self.scroll_panel.clone() };
         div()
             .size_full()
@@ -404,6 +413,13 @@ pub(crate) struct EgressTip {
     foot: Option<SharedString>,
 }
 
+impl EgressTip {
+    /// The same hover card for another surface (Quill inside the editor: `inline_view.rs`).
+    pub(crate) fn new(label: String, icon: IconName, color: gpui::Hsla, title: String, lines: Vec<String>, foot: Option<String>) -> Self {
+        Self { label: label.into(), icon, color, title: title.into(), lines: lines.into_iter().map(Into::into).collect(), foot: foot.map(Into::into) }
+    }
+}
+
 impl Render for EgressTip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if folio_ui::overlays::modal_shown(window, cx) {
@@ -461,7 +477,15 @@ fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option
             lines.push(format!("Fue a {host}, una dirección que pusiste tú en vez de la oficial de {}.", provider.label()));
         }
         if left {
-            lines.push("Tu pregunta y las anteriores de esta conversación.".into());
+            lines.push(if turn.sent.with_summary {
+                "Tu pregunta, las últimas de esta conversación y un resumen de las anteriores.".into()
+            } else {
+                "Tu pregunta y las anteriores de esta conversación.".into()
+            });
+            if turn.sent.compacted > 0 {
+                // the summary was made with the same provider: those turns went too
+                lines.push(format!("Para que cupiera, antes le envió los {} mensajes más antiguos para resumirlos.", turn.sent.compacted * 2));
+            }
             lines.push(match turn.sent.passages {
                 0 => "Ningún fragmento de la libreta (no encontró nada sobre ello).".into(),
                 1 => "1 fragmento de esta libreta.".into(),
@@ -574,11 +598,15 @@ impl QuillHub {
                 (IconName::Clock, format!("{name} pide esperar"), "Has llegado al límite de peticiones o de gasto de tu cuenta. Prueba dentro de un rato.".into())
             }
             ErrorKind::ContextTooLong => {
+                // context.rs: the same words as the warning above the box (what to take out, or a bigger model)
+                if last && self.chat.turns.iter().any(super::context::in_history) {
+                    actions.push(Button::new(("quill-fix-compact", turn as usize), "Compactar ahora").sm().icon(IconName::Layers).on_click(cx.listener(|this, _, _, cx| this.compact_now(cx))).into_any_element());
+                }
                 if last {
                     actions.push(retry("Reintentar", cx));
                 }
                 actions.push(Button::new(("quill-fix-new", turn as usize), "Conversación nueva").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.new_chat(cx))).into_any_element());
-                (IconName::CircleAlert, "No cabe en el modelo".into(), "La conversación es demasiado larga para este modelo. Empieza una nueva.".into())
+                (IconName::CircleAlert, "No cabe en el modelo".into(), message.trim().to_string())
             }
             ErrorKind::Cancelled => (IconName::Square, "Cancelado".into(), String::new()),
             ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported => {
@@ -613,7 +641,7 @@ impl QuillHub {
                             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(title))
                             .children((!body.is_empty()).then(|| div().text_size(t.text_sm).text_color(t.text_secondary).child(body)))
                             // The provider's own words, when they add something (a rejected key always reads the same).
-                            .children((!message.trim().is_empty() && kind != ErrorKind::Auth).then(|| div().text_size(t.text_xs).text_color(t.text_faint).child(message.trim().to_string()))),
+                            .children((!message.trim().is_empty() && kind != ErrorKind::Auth && kind != ErrorKind::ContextTooLong).then(|| div().text_size(t.text_xs).text_color(t.text_faint).child(message.trim().to_string()))),
                     ),
             );
         if !actions.is_empty() {
@@ -632,7 +660,9 @@ impl QuillHub {
         let focused = input.read(cx).is_focused(window);
         let busy = self.busy();
         let dictating = self.dictation.active() && self.dictation.surface == surface;
-        let blocked = self.compose.loading() || dictating;
+        // context.rs: not even summarising makes the question fit (the warning above the box says why)
+        let too_big = !busy && self.ctx_too_big(surface, cx);
+        let blocked = self.compose.loading() || dictating || too_big;
         // The send button: empty → ready → «Detener», each change pops in.
         let (state, action) = if busy {
             (2usize, IconButton::new(("quill-stop", sid), IconName::Square).filled().tooltip("Detener").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element())
@@ -771,6 +801,8 @@ impl QuillHub {
             )
             .child(mic)
             .child(div().flex_1())
+            // context.rs: how full the model's context is (a ring, no numbers; the card on hover says it all)
+            .children(self.render_ctx_meter(surface, t, cx))
             .child(action);
 
         // The box; the border follows the focus, and lights up while a picture is dragged over it.
@@ -870,7 +902,7 @@ impl QuillHub {
             .pb(pb)
             .border_t_1()
             .border_color(t.border_subtle)
-            .child(inner.children(notice).child(boxed).when(has_foot, |d| d.child(foot)));
+            .child(inner.children(notice).children(self.render_ctx_warning(surface, t, cx)).child(boxed).when(has_foot, |d| d.child(foot)));
         if let Some(img) = self.compose.viewing.clone() {
             root = root.child(self.image_viewer(&img, t, window, cx));
         }

@@ -227,7 +227,7 @@ del evento externo y su proveedor.
 
 - Guiones en `tools/ui-test/` (PID propio, `PrintWindow` + `PostMessage`):
   - `kdrive.ps1 -Exe -ExeArgs @('--data-dir',…) -Out -Seq -Wait`: una ventana. Verbos separados por `|`:
-    `click:x,y`, `hold:x,y` (pulsación lenta), `rhold:`, `drag:`, `scroll:x,y,n`, `key:N`, `text:`,
+    `click:x,y`, `hold:x,y` (pulsación lenta), `move:x,y` (pasar el ratón sin pulsar), `rhold:`, `drag:`, `scroll:x,y,n`, `key:N`, `text:`,
     `enter`, `esc`, `wait:ms`, `snap:nombre`, `size:w,h`, `min`, `restore`.
   - `drive4.ps1`: lo mismo más segunda ventana (flotante de reuniones): `inactive` / `active` (simula
     perder o recuperar el foco), `snappop:nombre`, `pophold:x,y`.
@@ -241,10 +241,10 @@ del evento externo y su proveedor.
   `FOLIO_MODELS_DIR`,
   `FOLIO_QUILL_FAKE=1` (Quill con el proveedor falso, solo debug; `FOLIO_QUILL_FAKE_MODEL`, `_DELAY_MS`, `_AS=<proveedor>`),
   `FOLIO_QUILL_FAKE_MODELS` (un guion por pregunta; guiones `fake-tool:<nombre>[:<json>]|…`, `fake-tool-badjson:`,
-  `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_LEARN_FAST=1`
+  `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_FAKE_CONTEXT=<tokens>` (contexto del modelo falso, para llegar a la compactación en pocas preguntas), `FOLIO_QUILL_LEARN_FAST=1`
   (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
-  `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
+  `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
   `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado; cada evento admite `attendees`), y el actualizador contra un servidor local (solo debug):

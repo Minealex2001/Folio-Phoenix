@@ -33,6 +33,9 @@ pub struct ProviderSetup {
     pub model: String,
     /// Whose key (the connection's keyring entry).
     pub key: super::keys::KeyRef,
+    /// The context level chosen for the connection (Folio's engine: llama-server `-c`; Ollama: `options.num_ctx`).
+    /// `None`: the default (see `context::context_tokens`).
+    pub context: Option<u32>,
 }
 
 impl ProviderSetup {
@@ -51,7 +54,8 @@ impl ProviderSetup {
             // (Preferences built by hand in tests: the provider's old entry.)
             None => super::keys::KeyRef { id: String::new(), kind, legacy: true },
         };
-        Some(Self { kind, base_url: p.base_url_for(kind), model, key })
+        let context = if super::context::has_levels(kind) || kind == ProviderKind::Fake { super::context::chosen_level(p, &key.id) } else { None };
+        Some(Self { kind, base_url: p.base_url_for(kind), model, key, context })
     }
 }
 
@@ -97,7 +101,7 @@ pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &Canc
         return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún modelo elegido."));
     }
     if kind == ProviderKind::Embedded {
-        return engine.chat_provider(&setup.model, cancel, step);
+        return engine.chat_provider(&setup.model, super::context::context_tokens(setup) as u32, cancel, step);
     }
     let mut cfg = ProviderConfig { kind, base_url: test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: None, timeout: timeout_for(kind) };
     if kind.needs_key() {
@@ -106,7 +110,39 @@ pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &Canc
             None => return Err(LlmError::new(ErrorKind::Auth, format!("Falta la clave de {}.", kind.label()))),
         }
     }
-    Ok(folio_llm::provider_for(cfg))
+    let provider = folio_llm::provider_for(cfg);
+    if kind == ProviderKind::Ollama {
+        // every request of this connection (answers, learning, summaries) runs with its level: Ollama reloads the model
+        // when `num_ctx` changes, so they must all agree
+        return Ok(Box::new(WithContext { inner: provider, context: super::context::context_tokens(setup) as u32 }));
+    }
+    Ok(provider)
+}
+
+/// A provider whose requests carry the connection's context (`ChatRequest::context_tokens`, Ollama's `num_ctx`).
+struct WithContext {
+    inner: Box<dyn ChatProvider>,
+    context: u32,
+}
+
+impl ChatProvider for WithContext {
+    fn kind(&self) -> ProviderKind {
+        self.inner.kind()
+    }
+    fn egress(&self) -> Egress {
+        self.inner.egress()
+    }
+    fn model(&self) -> &str {
+        self.inner.model()
+    }
+    fn chat(&self, req: &folio_llm::ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(folio_llm::ChatEvent)) -> Result<folio_llm::ChatDone, LlmError> {
+        let mut req = req.clone();
+        req.context_tokens = Some(self.context);
+        self.inner.chat(&req, cancel, on_event)
+    }
+    fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        self.inner.list_models()
+    }
 }
 
 /// Test hook (debug builds only): with `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<port>`, a cloud address
@@ -254,14 +290,10 @@ pub fn retrieve(
     })
 }
 
-/// The context the model is used with (tokens): the catalogue's for Folio's engine; a prudent 8k for
-/// local servers (their default context is often small); 32k for cloud models.
+/// The context the model is used with (tokens): see `context::context_tokens` (levels, what LM Studio loaded,
+/// 32K for cloud models).
 pub fn context_tokens(setup: &ProviderSetup) -> usize {
-    match setup.kind {
-        ProviderKind::Embedded => folio_llm::catalog::by_id(&setup.model).map(|m| m.ctx as usize).unwrap_or(8192),
-        ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::Fake => 8192,
-        _ => 32_768,
-    }
+    super::context::context_tokens(setup)
 }
 
 /// What the question's thread needs to build its tool host (host.rs).
@@ -286,13 +318,19 @@ pub fn answer(
     images: Vec<folio_llm::ImagePart>,
     profile: Vec<folio_quill::memory::ProfileFact>,
     context_tokens: usize,
+    summary: Option<String>,
+    tools: bool,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
     on_event: &mut dyn FnMut(folio_quill::agent::AgentEvent),
 ) -> Result<Answer, LlmError> {
     let today = crate::clock::Clock::now().today();
-    let opts = folio_quill::ask::AskOptions { images, profile, ..folio_quill::ask::AskOptions::for_context(context_tokens) };
+    let opts = folio_quill::ask::AskOptions { images, profile, summary, context_tokens: Some(context_tokens as u32), ..folio_quill::ask::AskOptions::for_context(context_tokens) };
+    if !tools {
+        // a small context (Bajo, 4K): the tools' descriptions would take most of it; Quill only answers
+        return folio_quill::ask::answer_with(provider, question, history, sources, today, &opts, cancel, on_token);
+    }
     let specs = folio_quill::tools::specs();
     let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
     if r.tools_unavailable {
@@ -451,6 +489,42 @@ pub fn conversation_pages(db: &Path, id: &str) -> Result<Vec<OpenPage>> {
         .collect())
 }
 
+/// The conversation's summary (`extra.summary`: text, how many turns it covers, when, where it was made), if any.
+pub fn conversation_summary(db: &Path, id: &str) -> Result<Option<super::context::ChatSummary>> {
+    let store = open_reader(db)?;
+    let Some(c) = store.quill_conversation(id)? else { return Ok(None) };
+    Ok(summary_from_json(c.extra.get("summary")))
+}
+
+pub fn summary_from_json(v: Option<&Value>) -> Option<super::context::ChatSummary> {
+    let v = v?;
+    let text = v.get("text")?.as_str()?.trim().to_string();
+    let covers = v.get("turns")?.as_u64()? as usize;
+    (!text.is_empty() && covers > 0).then(|| super::context::ChatSummary {
+        text,
+        covers,
+        at: v.get("at").and_then(Value::as_i64).unwrap_or(0),
+        egress: v.get("egress").and_then(folio_quill::ask::egress_from_json).unwrap_or(Egress::Local),
+        saved: true,
+    })
+}
+
+pub fn summary_to_json(s: &super::context::ChatSummary) -> Value {
+    json!({ "text": s.text, "turns": s.covers, "at": s.at, "egress": folio_quill::ask::egress_to_json(&s.egress) })
+}
+
+/// Keep the conversation's summary with it (in the notebook, encrypted like it). Replaces the previous one.
+pub fn save_summary(writer: &WriterHandle, id: &str, summary: &super::context::ChatSummary) -> Result<()> {
+    let (id, v) = (id.to_string(), summary_to_json(summary));
+    job(writer, move |s| {
+        let Some(c) = s.quill_conversation(&id)? else { return Ok(()) };
+        let mut extra = c.extra.clone();
+        extra.insert("summary".into(), v);
+        s.quill_update_conversation(&id, c.context_page_id.as_deref(), &extra)?;
+        Ok(())
+    })
+}
+
 /// attachments: keep the conversation's pages (its context page and other data stay).
 pub fn set_conversation_pages(writer: &WriterHandle, id: &str, pages: &[OpenPage]) -> Result<()> {
     let (id, v) = (id.to_string(), pages_json(pages));
@@ -489,6 +563,13 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
     extra.insert("truncated".into(), Value::Bool(t.truncated));
     extra.insert("sentPassages".into(), json!(t.sent.passages));
     extra.insert("sentOpenPage".into(), Value::Bool(t.sent.from_open_page));
+    extra.insert("sentSourcesTokens".into(), json!(t.sent.sources_tokens));
+    if t.sent.with_summary {
+        extra.insert("sentSummary".into(), Value::Bool(true));
+    }
+    if t.sent.compacted > 0 {
+        extra.insert("compacted".into(), json!(t.sent.compacted));
+    }
     if let Some(r) = t.region {
         extra.insert("region".into(), Value::String(r.id().into()));
     }
@@ -579,6 +660,9 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                     sent: Sent {
                         passages: m.extra.get("sentPassages").and_then(Value::as_u64).unwrap_or(0) as usize,
                         from_open_page: b("sentOpenPage"),
+                        sources_tokens: m.extra.get("sentSourcesTokens").and_then(Value::as_u64).unwrap_or(0) as usize,
+                        with_summary: b("sentSummary"),
+                        compacted: m.extra.get("compacted").and_then(Value::as_u64).unwrap_or(0) as usize,
                     },
                     acts,
                     images: std::mem::take(&mut asked.0),
@@ -759,7 +843,7 @@ mod tests {
         assert!(ProviderSetup::from_prefs(&p).is_none());
         assert!(!p.configured());
         let engine = EngineHandle::default();
-        let setup = ProviderSetup { kind: ProviderKind::Fake, base_url: String::new(), model: "fake".into(), key: super::super::keys::KeyRef { id: String::new(), kind: ProviderKind::Fake, legacy: false } };
+        let setup = ProviderSetup { kind: ProviderKind::Fake, base_url: String::new(), model: "fake".into(), key: super::super::keys::KeyRef { id: String::new(), kind: ProviderKind::Fake, legacy: false }, context: None };
         assert!(make_provider(&setup, &engine, &CancelToken::new(), &mut |_| {}).is_err());
     }
 
