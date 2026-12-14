@@ -3,6 +3,8 @@ name: CI
 # Folio on Windows, macOS and Linux. Every push to master or ci/** builds the app and runs the tests
 # that can run on a runner without anyone at it. The meeting worker (whisper.cpp) is heavy and only
 # built on request: Actions > CI > Run workflow > "worker".
+# To test only some packages or systems ("paquetes", "sistemas" when run by hand, or [ci: core store] and
+# [ci-sistemas: linux] in the commit message outside master), see tools/ci/scope.sh.
 
 on:
   push:
@@ -19,12 +21,21 @@ on:
         description: "Also build the meeting worker (Metal on macOS, Vulkan on Linux)"
         type: boolean
         default: false
+      paquetes:
+        description: "Paquetes a probar, separados por espacios (core store app…), o «todo»"
+        type: string
+        default: "todo"
+      sistemas:
+        description: "Sistemas: windows macos linux, o «todo»"
+        type: string
+        default: "todo"
 
 permissions:
   contents: read
 
+# A run by hand (often a partial one) does not cancel the push run of the same branch, nor the other way round.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -34,12 +45,40 @@ env:
   APP_UNIT_TESTS: "autostart:: instance:: shell:: paths:: tray:: clock:: wording:: file_assoc:: diag:: crash:: prefs:: quick_unlock:: syscal::"
 
 jobs:
+  # Which packages and systems this run tests (everything unless asked otherwise: tools/ci/scope.sh).
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      all: ${{ steps.s.outputs.all }}
+      cargo_args: ${{ steps.s.outputs.cargo_args }}
+      pure_args: ${{ steps.s.outputs.pure_args }}
+      app: ${{ steps.s.outputs.app }}
+      windows: ${{ steps.s.outputs.windows }}
+      macos: ${{ steps.s.outputs.macos }}
+      linux: ${{ steps.s.outputs.linux }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: s
+        env:
+          PAQUETES: ${{ inputs.paquetes }}
+          SISTEMAS: ${{ inputs.sistemas }}
+          MSG: ${{ github.event.head_commit.message }}
+          REF: ${{ github.ref }}
+        run: bash tools/ci/scope.sh
+
   windows:
+    needs: scope
+    if: needs.scope.outputs.windows == 'true'
     runs-on: windows-latest
+    env:
+      CARGO_ARGS: ${{ needs.scope.outputs.cargo_args }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A partial run does not replace the cache of the whole build.
+          save-if: ${{ needs.scope.outputs.all == 'true' }}
       # gpui's Direct3D renderer compiles its shaders with fxc.exe, which its build script cannot find.
       - name: Locate fxc.exe
         shell: pwsh
@@ -47,23 +86,32 @@ jobs:
           $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
       - name: Build
-        run: cargo test --workspace --no-run
-      - name: Tests (whole workspace)
-        run: cargo test --workspace --no-fail-fast -- --test-threads=4
+        run: cargo test $($env:CARGO_ARGS -split ' ') --no-run
+      - name: Tests (whole workspace, or the packages chosen)
+        run: cargo test $($env:CARGO_ARGS -split ' ') --no-fail-fast -- --test-threads=4
       # Calendario del sistema: whether Windows opens its appointment store to an unpackaged exe. Prints
       # only how the request went (granted / HRESULT / timed out) and counts, never names or titles. The
       # probe has its own timeouts; the step's limit and continue-on-error keep it from ever failing the job.
       - name: System calendar probe
+        if: needs.scope.outputs.app == 'true'
         continue-on-error: true
         timeout-minutes: 10
         run: cargo test -p folio-app --bin folio -- --ignored --nocapture real_system_calendar_probe
 
   macos:
+    needs: scope
+    if: needs.scope.outputs.macos == 'true'
     runs-on: macos-latest
+    env:
+      CARGO_ARGS: ${{ needs.scope.outputs.cargo_args }}
+      PURE_ARGS: ${{ needs.scope.outputs.pure_args }}
+      APP: ${{ needs.scope.outputs.app }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ needs.scope.outputs.all == 'true' }}
       # Xcode 26 or later, for the macOS 26+ icon (Assets.car from actool; tools/macos/icons.sh). The newest
       # non-beta Xcode on the runner: https://github.com/actions/runner-images (macOS images, Xcode).
       - name: Xcode 26 or later
@@ -71,23 +119,25 @@ jobs:
           X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
-      - name: Build (app and every test target)
+      - name: Build (app and every test target, or the packages chosen)
         run: |
-          cargo test --workspace --no-run
-          cargo build -p folio-app
+          cargo test $CARGO_ARGS --no-run
+          if [ "$APP" = true ]; then cargo build -p folio-app; fi
       - name: Tests (pure crates and the app's system pieces)
         env:
           FOLIO_TEST_KEYRING: "1"
         run: |
-          cargo test -p folio-core -p folio-store -p folio-update -p folio-sign -p folio-secrets
-          cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS
+          if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
+          if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi
       # Calendario del sistema: the real EventKit answering (its unit tests run above, in APP_UNIT_TESTS).
       # The probe never prompts and never fails for a missing permission; it prints only the status (and,
       # if already granted, how many calendars: no names, no events).
       - name: System calendar (EventKit)
+        if: needs.scope.outputs.app == 'true'
         run: cargo test -p folio-app --bin folio -- --ignored --nocapture real_system_calendar_probe
       # Desbloqueo rápido: the real keychain (a throwaway default keychain), everything but Touch ID.
       - name: Quick unlock (keychain)
+        if: needs.scope.outputs.app == 'true'
         run: |
           security create-keychain -p folio-ci "$RUNNER_TEMP/folio-ci.keychain-db"
           security unlock-keychain -p folio-ci "$RUNNER_TEMP/folio-ci.keychain-db"
@@ -95,15 +145,18 @@ jobs:
           security default-keychain -s "$RUNNER_TEMP/folio-ci.keychain-db"
           cargo test -p folio-app --bin folio -- --ignored --nocapture real_keychain_round_trip
       - name: Folio.app (debug, without the worker)
+        if: needs.scope.outputs.app == 'true'
         run: |
           PROFILE=debug WORKER=0 REQUIRE_ICON_CAR=1 tools/macos/bundle.sh
           ditto -c -k --keepParent target/debug/Folio.app "$RUNNER_TEMP/Folio-macos-debug.zip"
       # The bundled app: starts and keeps running, a second launch finds it, a backup on the command line
       # reaches its restore flow, the LaunchAgent is written, valid and removed (tools/ci/smoke.sh).
       - name: Smoke test
+        if: needs.scope.outputs.app == 'true'
         run: tools/ci/smoke.sh target/debug/Folio.app/Contents/MacOS/folio
       # Unsigned, debug, without the meeting worker: for trying it on a Mac, and for a release job to reuse.
       - uses: actions/upload-artifact@v7
+        if: needs.scope.outputs.app == 'true'
         with:
           name: Folio-macos-debug
           path: ${{ runner.temp }}/Folio-macos-debug.zip
@@ -115,6 +168,8 @@ jobs:
   # (no app inside, so no full build) with the icon as shipped now must pass; the one with only folio.icns
   # (as until 2026-12-14) and a quarantined copy (a download from the web) are only reported.
   macos-icon:
+    needs: scope
+    if: needs.scope.outputs.macos == 'true' && needs.scope.outputs.app == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -166,7 +221,13 @@ jobs:
           retention-days: 14
 
   linux:
+    needs: scope
+    if: needs.scope.outputs.linux == 'true'
     runs-on: ubuntu-latest
+    env:
+      CARGO_ARGS: ${{ needs.scope.outputs.cargo_args }}
+      PURE_ARGS: ${{ needs.scope.outputs.pure_args }}
+      APP: ${{ needs.scope.outputs.app }}
     steps:
       - uses: actions/checkout@v7
       # GPUI (X11 + Wayland), cpal (ALSA + PipeWire), bindgen (clang), SQLCipher's OpenSSL (perl, make);
@@ -181,17 +242,20 @@ jobs:
             dbus gnome-keyring xdotool imagemagick evolution-data-server
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build (app and every test target)
+        with:
+          save-if: ${{ needs.scope.outputs.all == 'true' }}
+      - name: Build (app and every test target, or the packages chosen)
         run: |
-          cargo test --workspace --no-run
-          cargo build -p folio-app
+          cargo test $CARGO_ARGS --no-run
+          if [ "$APP" = true ]; then cargo build -p folio-app; fi
       - name: Tests (pure crates and the app's system pieces)
         run: |
-          cargo test -p folio-core -p folio-store -p folio-update -p folio-sign -p folio-secrets
-          cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS
+          if [ -n "$PURE_ARGS" ]; then cargo test $PURE_ARGS; fi
+          if [ "$APP" = true ]; then cargo test -p folio-app --bin folio -- $APP_UNIT_TESTS; fi
       # On a virtual X display (software Vulkan): as on macOS, plus --background really withdraws the window
       # and a second launch maps it again (tools/ci/smoke.sh).
       - name: Smoke test
+        if: needs.scope.outputs.app == 'true'
         run: |
           Xvfb :99 -screen 0 1600x1000x24 &
           sleep 2
@@ -199,6 +263,7 @@ jobs:
       # Desbloqueo rápido with a real Secret Service (gnome-keyring on a private bus): the round trip, then the
       # app on a virtual display opening an encrypted notebook with «Abrir con el llavero».
       - name: Quick unlock (Secret Service, end to end)
+        if: needs.scope.outputs.app == 'true'
         run: |
           Xvfb :98 -screen 0 1600x1000x24 &
           sleep 2
@@ -208,22 +273,25 @@ jobs:
       # a throwaway HOME and invented events: calendars() lists the local calendar and events() returns a
       # timed, an all-day and a repeating event (with a time zone, an exception and a moved occurrence).
       - name: System calendar (Evolution Data Server, end to end)
+        if: needs.scope.outputs.app == 'true'
         run: tools/ci/eds_round_trip.sh
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && needs.scope.outputs.app == 'true'
         with:
           name: quick-unlock-linux-screenshots
           path: ${{ runner.temp }}/quick-unlock
           if-no-files-found: ignore
           retention-days: 14
       - uses: actions/upload-artifact@v7
+        if: needs.scope.outputs.app == 'true'
         with:
           name: Folio-linux-x86_64-debug
           path: target/debug/folio
           retention-days: 14
 
   worker-macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.worker
+    needs: scope
+    if: github.event_name == 'workflow_dispatch' && inputs.worker && needs.scope.outputs.macos == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -239,7 +307,8 @@ jobs:
           test -s "$RUNNER_TEMP/gpus.txt"
 
   worker-linux:
-    if: github.event_name == 'workflow_dispatch' && inputs.worker
+    needs: scope
+    if: github.event_name == 'workflow_dispatch' && inputs.worker && needs.scope.outputs.linux == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

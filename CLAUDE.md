@@ -192,6 +192,9 @@ del evento externo y su proveedor.
 - `./x.ps1 worker` compila `folio-meeting-worker` (release, directorio `E:\fmw`) y lo copia junto a
   `folio.exe`. Usa whisper-rs `=0.16.0` con Vulkan; habla NDJSON por stdio.
 - `./x.ps1 test --workspace` antes de cada commit.
+- CI parcial (tools/ci/scope.sh): a mano, Actions › CI › Run workflow con «paquetes» (`core store app`…) y «sistemas»
+  (`windows macos linux`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
+  `[ci-sistemas: linux]`. En `master` siempre corre entera; una ejecución parcial no guarda caché.
 - El ejecutable `target\debug\folio.exe` queda bloqueado mientras corre: cerrar tu propio proceso
   (comprobando PID y ruta) antes de compilar y reabrirlo después con `--open-largest` para el dueño.
 - Fusionar trabajo de agentes: `git merge --squash <rama>`, resolver conflictos conservando ambos lados,
