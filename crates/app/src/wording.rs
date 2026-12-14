@@ -66,6 +66,20 @@ pub fn system_name_for(os: Os) -> &'static str {
     }
 }
 
+/// The system calendar's name (`syscal.rs`): «Calendario de macOS» / «Calendario de Windows» /
+/// «Calendario del sistema» (Linux: GNOME's Evolution Data Server, whatever app shows it).
+pub fn system_calendar_name() -> &'static str {
+    system_calendar_name_for(OS)
+}
+
+pub fn system_calendar_name_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "Calendario de Windows",
+        Os::MacOs => "Calendario de macOS",
+        Os::Linux => "Calendario del sistema",
+    }
+}
+
 /// The button that shows a folder: «Mostrar en el Explorador» / «Mostrar en el Finder» / «Abrir la carpeta».
 pub fn open_in_file_manager() -> &'static str {
     open_in_file_manager_for(OS)
