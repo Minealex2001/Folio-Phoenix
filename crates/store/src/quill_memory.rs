@@ -31,6 +31,8 @@ pub const MEMORY_DELETED_KEEP_MS: i64 = 30 * 86_400_000;
 /// `quill_changes.state` values.
 pub const CHANGE_APPLIED: &str = "applied";
 pub const CHANGE_UNDONE: &str = "undone";
+/// Undoing found it changed since: nothing was undone; the snapshot to look at is `snapshot_id`.
+pub const CHANGE_CONFLICT: &str = "conflict";
 
 /// One memory.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,7 +101,7 @@ pub struct QuillChange {
     /// JSON of `folio_quill::actions::Undo`.
     pub undo: String,
     pub snapshot_id: Option<i64>,
-    /// [`CHANGE_APPLIED`] | [`CHANGE_UNDONE`].
+    /// [`CHANGE_APPLIED`] | [`CHANGE_UNDONE`] | [`CHANGE_CONFLICT`].
     pub state: String,
     pub created_at: i64,
 }
@@ -410,6 +412,14 @@ impl Store {
         Ok(self.conn.execute("UPDATE quill_changes SET state = ?1 WHERE id = ?2", params![state, id])? > 0)
     }
 
+    /// Undoing found a conflict: keep it (and the snapshot to look at, when there is one) so it shows again.
+    pub fn quill_change_set_conflict(&mut self, id: i64, snapshot_id: Option<i64>) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE quill_changes SET state = ?1, snapshot_id = COALESCE(?2, snapshot_id) WHERE id = ?3",
+            params![CHANGE_CONFLICT, snapshot_id, id],
+        )? > 0)
+    }
+
     /// Attach changes made before the turn's assistant message was stored to that message.
     pub fn quill_changes_set_message(&mut self, ids: &[i64], message_id: i64) -> Result<usize> {
         let mut n = 0;
@@ -636,6 +646,12 @@ mod tests {
         assert!(s.quill_change_set_state(a, CHANGE_UNDONE).unwrap());
         assert!(s.quill_change_set_state(a, "otro").is_err());
         assert_eq!(s.quill_change(a).unwrap().unwrap().state, CHANGE_UNDONE);
+        // a conflict is kept with its snapshot; without a new one the old snapshot stays
+        assert!(s.quill_change_set_conflict(a, Some(9)).unwrap());
+        let c = s.quill_change(a).unwrap().unwrap();
+        assert_eq!((c.state.as_str(), c.snapshot_id), (CHANGE_CONFLICT, Some(9)));
+        assert!(s.quill_change_set_conflict(b, None).unwrap());
+        assert_eq!(s.quill_change(b).unwrap().unwrap().snapshot_id, Some(3));
         assert_eq!(s.quill_changes_recent(1).unwrap()[0].id, b);
     }
 

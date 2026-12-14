@@ -41,7 +41,7 @@ pub use quill::{
     QuillPageSource, QuillReplaced, QuillStats, quill_blob_to_vec, quill_fts_query,
 };
 pub use quill_memory::{
-    CHANGE_APPLIED, CHANGE_UNDONE, MEMORY_DELETED_KEEP_MS, MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillChange,
+    CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, MEMORY_DELETED_KEEP_MS, MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillChange,
     QuillMemory, QuillMemoryFilter, QuillNewChange, QuillNewMemory, QuillPageInfo,
 };
 pub use search::{SearchHit, fts_query};

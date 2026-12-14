@@ -133,13 +133,11 @@ pub fn destination(p: &actions::Preview) -> String {
         P::Blocks { page_title, .. } | P::Move { page_title, .. } | P::Icon { page_title, .. } => title_or(page_title),
         P::NewPage { parent_path, .. } => path(parent_path),
         P::Rename { before, .. } => title_or(before),
-        P::Pages { pages, forever } => {
-            let what = if *forever { "Borrado" } else { "Papelera" };
-            match pages.len() {
-                1 => format!("{what} · {}", title_or(&pages[0].title)),
-                n => format!("{what} · {n} páginas"),
-            }
-        }
+        // The card's title says what happens to them; here only which.
+        P::Pages { pages, .. } => match pages.len() {
+            1 => title_or(&pages[0].title),
+            n => format!("{n} páginas"),
+        },
         P::Settings(_) => "Ajustes › Apariencia".into(),
     }
 }

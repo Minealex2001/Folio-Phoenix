@@ -14,6 +14,10 @@ public class W { [DllImport("user32.dll")] public static extern bool PrintWindow
  public struct R { public int L,T,Rt,B; } }
 "@
 $env:FOLIO_TEST_NO_CLIPBOARD="1"; $env:FOLIO_DEBUG_EXTERNAL="1"; $env:FOLIO_AUTO_NOTEBOOK="1"
+# Safety: the app makes automatic backups into the user's real Documents folder by default. Unless the caller
+# chose a folder, send them (and the test file association) to a throwaway place.
+if(-not ($EnvStr -match "FOLIO_BACKUP_DIR=")){ $bk=Join-Path $env:TEMP ("folio-uitest-backups-"+$PID); New-Item -ItemType Directory -Force $bk | Out-Null; [Environment]::SetEnvironmentVariable("FOLIO_BACKUP_DIR",$bk) }
+if(-not ($EnvStr -match "FOLIO_TEST_ASSOC_EXT=")){ [Environment]::SetEnvironmentVariable("FOLIO_TEST_ASSOC_EXT",".foliobackupuitest") }
 foreach($kv in $EnvStr.Split(";")){ if($kv){ $a=$kv.Split("=",2); [Environment]::SetEnvironmentVariable($a[0],$a[1]) } }
 $env:FOLIO_RECOVERY_PDF_PATH="$Out\recovery.pdf"
 $p = Start-Process -FilePath $Exe -ArgumentList $ExeArgs -PassThru -RedirectStandardError "$Out\err.txt"

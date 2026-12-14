@@ -10,7 +10,7 @@ use std::rc::Rc;
 use folio_quill::actions::{self, UndoCtx, UndoOutcome};
 use folio_quill::agent::AgentEvent;
 use folio_quill::tools::{Action, Decision, Rule};
-use folio_store::{CHANGE_APPLIED, CHANGE_UNDONE, QuillChange};
+use folio_store::{CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, QuillChange};
 use folio_ui::Tokens;
 use folio_ui::motion::{Edge, fade_in, replay_id, slide_in};
 use folio_ui::prelude::*;
@@ -266,6 +266,15 @@ fn res_from(s: &str) -> Option<Resolution> {
     })
 }
 
+/// The stored state of a change as the list shows it.
+pub fn change_state(stored: &str) -> ChangeState {
+    match stored {
+        CHANGE_UNDONE => ChangeState::Undone,
+        CHANGE_CONFLICT => ChangeState::Conflict,
+        _ => ChangeState::Applied,
+    }
+}
+
 /// A stored change as the list shows it (`title`: the page's title now, if it has one).
 pub fn row_from_store(c: &QuillChange, title: Option<String>) -> Option<ChangeRow> {
     let action = Action::from_id(&c.action)?;
@@ -280,7 +289,7 @@ pub fn row_from_store(c: &QuillChange, title: Option<String>) -> Option<ChangeRo
         page_id: c.page_id.clone(),
         snapshot_id: c.snapshot_id,
         undoable: undo.as_ref().is_some_and(|u| !u.is_none()),
-        state: if c.state == CHANGE_UNDONE { ChangeState::Undone } else { ChangeState::Applied },
+        state: change_state(&c.state),
         busy: false,
     })
 }
@@ -374,6 +383,10 @@ impl QuillHub {
                     let u = actions::Undo::from_json(&row.undo).ok_or("No se sabe deshacer ese cambio.")?;
                     let ctx = UndoCtx { snapshot_id: row.snapshot_id, appearance };
                     let o = if redo { actions::redo(s, &u, &ctx)? } else { actions::undo(s, &u, &ctx)? };
+                    if let UndoOutcome::Conflict { snapshot_id, .. } = &o {
+                        // kept, so reopening the conversation explains it again with «Ver historial»
+                        s.quill_change_set_conflict(id, *snapshot_id).map_err(|_| "No se pudo guardar el estado.".to_string())?;
+                    }
                     if matches!(o, UndoOutcome::Done { .. } | UndoOutcome::Appearance(_)) {
                         s.quill_change_set_state(id, if redo { CHANGE_APPLIED } else { CHANGE_UNDONE }).map_err(|_| "No se pudo guardar el estado.".to_string())?;
                     }
@@ -629,6 +642,33 @@ mod tests {
         // an error leaves it as it was
         a.after(3, false, &Err("x".into()));
         assert_eq!(a.changes[2].state, ChangeState::Applied);
+    }
+
+    /// A conflict found when undoing is kept: reopening shows the explanation and «Ver historial», not «Deshacer».
+    #[test]
+    fn quill_change_conflict_survives_reopening() {
+        let d = tempfile::TempDir::new().unwrap();
+        let info = crate::opener::create_notebook(d.path(), "Cambios", "leaf", None, false).unwrap().info;
+        let mut s = crate::keys::open_store(&info.db, crate::keys::opts()).unwrap();
+        let page = s.page_tree().unwrap()[0].meta.id.clone();
+        let id = s
+            .quill_change_insert(&folio_store::QuillNewChange {
+                message_id: Some(1),
+                action: Action::EditPage.id().into(),
+                tool: "anadir_bloques".into(),
+                page_id: Some(page.clone()),
+                summary: "Añadir 1 bloque".into(),
+                permission: "once".into(),
+                undo: format!("{{\"kind\":\"added_blocks\",\"page_id\":\"{page}\",\"blocks\":[]}}"),
+                snapshot_id: Some(4),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(change_state(&s.quill_change(id).unwrap().unwrap().state), ChangeState::Applied);
+        s.quill_change_set_conflict(id, Some(12)).unwrap();
+        let row = row_from_store(&s.quill_change(id).unwrap().unwrap(), Some("Página".into())).unwrap();
+        assert_eq!((row.state, row.snapshot_id), (ChangeState::Conflict, Some(12)));
+        assert!(TurnActs { changes: vec![row], ..Default::default() }.undo_all_targets().is_empty());
     }
 
     #[test]

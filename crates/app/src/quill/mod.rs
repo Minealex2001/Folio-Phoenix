@@ -7,6 +7,10 @@
 //! never reads them and can never build the fake provider (tests in `backend.rs`):
 //! - `FOLIO_QUILL_FAKE=1`: Quill on with the deterministic fake provider, without touching `quill.json`.
 //! - `FOLIO_QUILL_FAKE_MODEL=<fake|fake-slow|fake-truncated|fake-error-<kind>>`: its script (`folio_llm::fake`).
+//! - `FOLIO_QUILL_FAKE_MODELS=<fichero>`: one fake script per question of the run (line N for question N, the last
+//!   repeats), e.g. `fake-tool:renombrar_pagina:{"pagina":"Ideas","titulo":"X"}`, to try every change tool in one session.
+//! - `FOLIO_QUILL_FAKE_TAINT=1`: every read counts as text of a meeting (the permission card's «No» variant).
+//! - `FOLIO_TEST_AREA_DRAFT=<texto con \n>`: multi-line text areas (`crate::textarea`) start with that text.
 //! - `FOLIO_QUILL_FAKE_DELAY_MS=<ms>`: pause between streamed words (40 by default).
 //! - `FOLIO_QUILL_FAKE_AS=<mistral|openai|anthropic|gemini|meta|deepseek|ollama|lmstudio>`: the fake plays that provider (its
 //!   consent sheet, its «salió del equipo» line), still with no network.

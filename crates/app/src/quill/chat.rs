@@ -244,7 +244,8 @@ impl QuillHub {
                 }
                 let id = turn.id;
                 let mut row = div().flex().items_center().gap(t.space_2).child(note(t, IconName::Square, "Detenido. Puedes seguir preguntando."));
-                if last {
+                // A stopped answer that already changed something keeps its changes (and their undo): no retry.
+                if last && turn.acts.changes.is_empty() {
                     row = row.child(Button::new(("quill-retry-c", id as usize), "Reintentar").sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(move |this, _, _, cx| this.retry(id, cx))));
                 }
                 answer = answer.child(row);
