@@ -19,6 +19,7 @@ pub mod synth;
 
 mod encrypted;
 mod meetings;
+mod quill;
 mod secrets;
 mod store;
 mod trash;
@@ -33,8 +34,13 @@ pub use crypto::{
 pub use encrypted::{InjectedFailure, recover_conversion};
 pub use calendar::{DeltaApplied, OutboxEntry, SourceLink, StoredAccount};
 pub use meetings::{MeetingRow, PickPage};
+pub use quill::{
+    QUILL_ITEM_SEP, QUILL_MSG_CANCELLED, QUILL_MSG_DONE, QUILL_MSG_FAILED, QUILL_MSG_STREAMING, QUILL_SRC_EVENT, QUILL_SRC_ITEM, QUILL_SRC_PAGE,
+    QuillChunk, QuillChunkRow, QuillConversation, QuillDirty, QuillEventSource, QuillHit, QuillMessage, QuillMessagePatch, QuillNewMessage,
+    QuillPageSource, QuillReplaced, QuillStats, quill_blob_to_vec, quill_fts_query,
+};
 pub use search::{SearchHit, fts_query};
-pub use store::{BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
+pub use store::{MigrationBackupHook, set_migration_backup_hook, BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
 pub use history::{
     BlockChange, PageDiff, PageSnapshot, PruneItem, PruneReport, Retention, RestoreReport, SnapshotInfo, SnapshotMeta,
     SnapshotReason, auto_snapshot_due, diff_blocks, plan_prune,

@@ -47,6 +47,18 @@ impl Default for StoreOptions {
     }
 }
 
+/// Called before an existing notebook is migrated to a newer format (`from` < `to`), with the
+/// notebook's file and key: the app makes a backup there. An error aborts the open, unmigrated.
+pub type MigrationBackupHook = fn(db: &Path, dek: Option<&crate::crypto::Dek>, from: i64, to: i64) -> Result<()>;
+
+static MIGRATION_BACKUP: std::sync::OnceLock<MigrationBackupHook> = std::sync::OnceLock::new();
+static MIGRATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Install the backup-before-migration hook (once, at startup). Without one (tests, tools) nothing is copied.
+pub fn set_migration_backup_hook(hook: MigrationBackupHook) {
+    let _ = MIGRATION_BACKUP.set(hook);
+}
+
 pub struct Store {
     pub(crate) conn: Connection,
     pub(crate) path: PathBuf,
@@ -243,7 +255,19 @@ impl Store {
         conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.pragma_update(None, "cache_size", -opts.cache_kib)?;
         conn.pragma_update(None, "wal_autocheckpoint", 1000)?;
-        schema::migrate(&mut conn)?;
+        {
+            // One migration at a time, so two connections opening an old notebook back it up once.
+            let _one = MIGRATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let from = schema::stored_version(&conn)?;
+            let to = schema::latest_version();
+            if from > 0 && from < to {
+                if let Some(hook) = MIGRATION_BACKUP.get() {
+                    // No copy, no migration: the notebook stays as it was and the open fails.
+                    hook(path, key, from, to).context("backup before changing the notebook format")?;
+                }
+            }
+            schema::migrate(&mut conn)?;
+        }
         crate::links::ensure_links_schema(&conn)?;
         Ok(Self {
             conn,

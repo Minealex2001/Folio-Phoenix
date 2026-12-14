@@ -1,1 +1,202 @@
-//! Pending: see docs/QUILL_ARQUITECTURA.md.
+//! The incremental index. The app drives it from a background thread, in small steps:
+//!
+//! 1. [`Indexer::ensure`] once per open notebook: if the index is missing or was built by another chunker
+//!    version, everything is marked for a rebuild (unchanged chunks keep their vectors).
+//! 2. [`Indexer::step`] while [`folio_store::Store::quill_dirty_count`] > 0: takes a batch of dirty sources
+//!    (filled by triggers on every write path) and rewrites their chunks, one short transaction per source.
+//! 3. Embeddings, only with a local [`Embedder`]: [`embed_fetch`] (store locked) → [`embed_compute`] (store
+//!    NOT locked: the model runs) → [`embed_store`] (store locked). [`embed_step`] / [`embed_step_locked`]
+//!    chain the three for callers that own the store or keep it in a mutex.
+//!
+//! Pausing (during a recording, on battery…) is the app's: it simply stops calling.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow};
+use folio_llm::{CancelToken, Embedder, LlmError};
+use folio_store::{QUILL_SRC_EVENT, QUILL_SRC_ITEM, QUILL_SRC_PAGE, QuillChunk, QuillDirty, Store};
+
+use crate::chunk::{CHUNKER_VERSION, ChunkCtx, chunk_event, chunk_page, embed_text};
+
+/// `quill_meta` key of the version the index was built with.
+pub const META_INDEX_VERSION: &str = "index_version";
+/// `quill_meta` key of the embedding model of the stored vectors.
+pub const META_EMBED_MODEL: &str = "embed_model";
+
+/// The version written in `quill_meta`: a different one rebuilds the index.
+pub fn index_version() -> String {
+    format!("chunker-{CHUNKER_VERSION}")
+}
+
+/// What one [`Indexer::step`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepReport {
+    pub sources: usize,
+    pub inserted: usize,
+    pub kept: usize,
+    pub deleted: usize,
+    /// Sources still waiting after this step.
+    pub remaining: i64,
+    pub elapsed: Duration,
+}
+
+/// What one embedding step did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EmbedReport {
+    pub embedded: usize,
+    /// Nothing was left to embed for this model.
+    pub done: bool,
+}
+
+/// Turns dirty sources into chunks.
+#[derive(Clone)]
+pub struct Indexer {
+    offset_at: Arc<dyn Fn(i64) -> i64 + Send + Sync>,
+}
+
+impl Default for Indexer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Indexer {
+    /// Times written in UTC (tests). The app uses [`Indexer::with_offset`] with the local zone.
+    pub fn new() -> Self {
+        Self { offset_at: Arc::new(|_| 0) }
+    }
+
+    /// `offset_at(utc_ms)` = the local zone's UTC offset in ms at that instant (as `cal_data::offset_at`).
+    pub fn with_offset(offset_at: impl Fn(i64) -> i64 + Send + Sync + 'static) -> Self {
+        Self { offset_at: Arc::new(offset_at) }
+    }
+
+    /// Rebuild if missing: when `quill_meta` has no index version, or another one, mark everything dirty and
+    /// write the current version. Returns whether it did.
+    pub fn ensure(&self, store: &mut Store) -> Result<bool> {
+        let want = index_version();
+        if store.quill_meta_get(META_INDEX_VERSION)?.as_deref() == Some(want.as_str()) {
+            return Ok(false);
+        }
+        store.quill_mark_all_dirty()?;
+        store.quill_meta_set(META_INDEX_VERSION, &want)?;
+        Ok(true)
+    }
+
+    /// The chunks a dirty source has now (empty: it is gone or trashed).
+    pub fn chunks_of(&self, store: &Store, kind: &str, id: &str) -> Result<Vec<QuillChunk>> {
+        let ctx = ChunkCtx { offset_at: &*self.offset_at };
+        Ok(match kind {
+            QUILL_SRC_PAGE => match store.quill_page_source(id)? {
+                Some(p) if !p.trashed => chunk_page(&p.id, &p.title, &p.blocks, &ctx),
+                _ => Vec::new(),
+            },
+            QUILL_SRC_EVENT | QUILL_SRC_ITEM => store.quill_event_source(kind, id)?.map(|e| vec![chunk_event(&e, &ctx)]).unwrap_or_default(),
+            _ => Vec::new(),
+        })
+    }
+
+    /// Index up to `budget` dirty sources (each in its own short transaction).
+    pub fn step(&self, store: &mut Store, budget: usize) -> Result<StepReport> {
+        let t0 = Instant::now();
+        let mut rep = StepReport::default();
+        let batch: Vec<QuillDirty> = store.quill_dirty_batch(budget.max(1))?;
+        for d in &batch {
+            let chunks = self.chunks_of(store, &d.kind, &d.id)?;
+            let r = store.quill_replace_source(d, &chunks)?;
+            rep.sources += 1;
+            rep.inserted += r.inserted;
+            rep.kept += r.kept;
+            rep.deleted += r.deleted;
+        }
+        rep.remaining = store.quill_dirty_count()?;
+        rep.elapsed = t0.elapsed();
+        Ok(rep)
+    }
+
+    /// Step until nothing is dirty (tests, small notebooks). Returns the total.
+    pub fn run_to_end(&self, store: &mut Store, budget: usize) -> Result<StepReport> {
+        let t0 = Instant::now();
+        let mut total = StepReport::default();
+        loop {
+            let r = self.step(store, budget)?;
+            total.sources += r.sources;
+            total.inserted += r.inserted;
+            total.kept += r.kept;
+            total.deleted += r.deleted;
+            total.remaining = r.remaining;
+            if r.remaining == 0 || r.sources == 0 {
+                break;
+            }
+        }
+        total.elapsed = t0.elapsed();
+        Ok(total)
+    }
+}
+
+/// Chunks to embed, read from the store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmbedJob {
+    pub model: String,
+    pub ids: Vec<i64>,
+    pub texts: Vec<String>,
+}
+
+/// Step 1 (store locked): up to `batch` chunks with no vector of `model`. `None` if there are none.
+/// When the model differs from the one in `quill_meta`, the old model's vectors are dropped first.
+pub fn embed_fetch(store: &mut Store, model: &str, batch: usize) -> Result<Option<EmbedJob>> {
+    if store.quill_meta_get(META_EMBED_MODEL)?.as_deref() != Some(model) {
+        store.quill_drop_other_vectors(model)?;
+        store.quill_meta_set(META_EMBED_MODEL, model)?;
+    }
+    let rows = store.quill_chunks_missing_vectors(model, batch.max(1))?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(EmbedJob {
+        model: model.to_string(),
+        ids: rows.iter().map(|r| r.id).collect(),
+        texts: rows.iter().map(|r| embed_text(&r.chunk.title, &r.chunk.text)).collect(),
+    }))
+}
+
+/// Step 2 (store NOT locked): run the model. Checks the answer's shape.
+pub fn embed_compute(job: &EmbedJob, embedder: &dyn Embedder, cancel: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError> {
+    if cancel.is_cancelled() {
+        return Err(LlmError::cancelled());
+    }
+    let v = embedder.embed(&job.texts, false, cancel)?;
+    if v.len() != job.texts.len() || v.iter().any(|x| x.len() != embedder.dim()) {
+        return Err(LlmError::new(folio_llm::ErrorKind::Server, "El modelo de embeddings devolvió una respuesta inesperada"));
+    }
+    Ok(v)
+}
+
+/// Step 3 (store locked): store the vectors (chunks deleted meanwhile are skipped).
+pub fn embed_store(store: &mut Store, job: &EmbedJob, dim: usize, vectors: Vec<Vec<f32>>) -> Result<usize> {
+    let pairs: Vec<(i64, Vec<f32>)> = job.ids.iter().copied().zip(vectors).collect();
+    store.quill_put_vectors(&job.model, dim, &pairs)
+}
+
+/// The three steps with a store the caller owns (the store stays borrowed while the model runs: use
+/// [`embed_step_locked`] or the separate steps when other threads need the store meanwhile).
+pub fn embed_step(store: &mut Store, embedder: &dyn Embedder, batch: usize, cancel: &CancelToken) -> Result<EmbedReport> {
+    let Some(job) = embed_fetch(store, embedder.model_id(), batch)? else { return Ok(EmbedReport { embedded: 0, done: true }) };
+    let v = embed_compute(&job, embedder, cancel).map_err(|e| anyhow!(e))?;
+    let n = embed_store(store, &job, embedder.dim(), v)?;
+    Ok(EmbedReport { embedded: n, done: false })
+}
+
+/// The three steps with the store in a mutex: the lock is released while the model runs.
+pub fn embed_step_locked(store: &Mutex<Store>, embedder: &dyn Embedder, batch: usize, cancel: &CancelToken) -> Result<EmbedReport> {
+    let job = {
+        let mut s = store.lock().map_err(|_| anyhow!("store lock poisoned"))?;
+        embed_fetch(&mut s, embedder.model_id(), batch)?
+    };
+    let Some(job) = job else { return Ok(EmbedReport { embedded: 0, done: true }) };
+    let v = embed_compute(&job, embedder, cancel).map_err(|e| anyhow!(e))?;
+    let mut s = store.lock().map_err(|_| anyhow!("store lock poisoned"))?;
+    let n = embed_store(&mut s, &job, embedder.dim(), v)?;
+    Ok(EmbedReport { embedded: n, done: false })
+}

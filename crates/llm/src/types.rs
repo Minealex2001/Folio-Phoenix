@@ -16,6 +16,8 @@ pub enum ProviderKind {
     OpenAi,
     Anthropic,
     Gemini,
+    /// Mistral AI (La Plateforme), a European provider based in the EU.
+    Mistral,
     /// Deterministic provider for tests and CI (never offered in release builds' UI).
     Fake,
 }
@@ -30,6 +32,7 @@ impl ProviderKind {
             Self::OpenAi => "openai",
             Self::Anthropic => "anthropic",
             Self::Gemini => "gemini",
+            Self::Mistral => "mistral",
             Self::Fake => "fake",
         }
     }
@@ -41,6 +44,7 @@ impl ProviderKind {
             "openai" => Self::OpenAi,
             "anthropic" => Self::Anthropic,
             "gemini" => Self::Gemini,
+            "mistral" => Self::Mistral,
             "fake" => Self::Fake,
             _ => return None,
         })
@@ -54,11 +58,21 @@ impl ProviderKind {
             Self::OpenAi => "OpenAI",
             Self::Anthropic => "Claude (Anthropic)",
             Self::Gemini => "Gemini (Google)",
+            Self::Mistral => "Mistral AI",
             Self::Fake => "Proveedor de prueba",
         }
     }
     pub fn needs_key(self) -> bool {
-        matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini)
+        matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Mistral)
+    }
+    /// A provider based in the European Union (today only Mistral AI).
+    pub fn is_european(self) -> bool {
+        matches!(self, Self::Mistral)
+    }
+    /// Shown with a «Recomendada» badge: the local providers keep everything on this computer (Folio's engine,
+    /// Ollama, LM Studio) and Mistral AI is a cloud provider based in the EU.
+    pub fn recommended(self) -> bool {
+        matches!(self, Self::Embedded | Self::Ollama | Self::LmStudio | Self::Mistral)
     }
     pub fn default_base_url(self) -> &'static str {
         match self {
@@ -68,6 +82,8 @@ impl ProviderKind {
             Self::OpenAi => "https://api.openai.com/v1",
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::Gemini => "https://generativelanguage.googleapis.com/v1beta",
+            // https://docs.mistral.ai/api/endpoint/chat (cURL example: https://api.mistral.ai/v1/chat/completions)
+            Self::Mistral => "https://api.mistral.ai/v1",
             Self::Fake => "",
         }
     }

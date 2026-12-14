@@ -13,6 +13,8 @@ folio-llm = { path = "../llm" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+# Chunk hashes (already in the workspace lockfile through folio-store).
+sha2 = "0.11"
 
 [dev-dependencies]
 tempfile = "3"
