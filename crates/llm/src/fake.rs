@@ -206,11 +206,25 @@ fn fake_error(kind: ErrorKind) -> LlmError {
     LlmError::new(kind, message)
 }
 
+/// Byte index of the next `<fuente` opening tag (not `<fuentes>`, the wrapper the prompt puts around them).
+fn find_open(s: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = s[from..].find("<fuente") {
+        let at = from + i;
+        match s[at + "<fuente".len()..].chars().next() {
+            Some(c) if c == '>' || c.is_whitespace() => return Some(at),
+            None => return None,
+            _ => from = at + "<fuente".len(),
+        }
+    }
+    None
+}
+
 /// `(n, text)` of every `<fuente n="N" …>text</fuente>` in `s`, in order.
 fn find_sources(s: &str) -> Vec<(u32, String)> {
     let mut out = Vec::new();
     let mut rest = s;
-    while let Some(start) = rest.find("<fuente") {
+    while let Some(start) = find_open(rest) {
         let after = &rest[start + "<fuente".len()..];
         let Some(tag_end) = after.find('>') else { break };
         let attrs = &after[..tag_end];
@@ -240,7 +254,7 @@ fn attr_n(attrs: &str) -> Option<u32> {
 fn strip_sources(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
-    while let Some(start) = rest.find("<fuente") {
+    while let Some(start) = find_open(rest) {
         out.push_str(&rest[..start]);
         match rest[start..].find("</fuente>") {
             Some(e) => rest = &rest[start + e + "</fuente>".len()..],
@@ -317,6 +331,8 @@ mod tests {
     #[test]
     fn unknown_without_match() {
         let s = "<fuente n=\"1\">El gato duerme.</fuente> ¿Qué presupuesto hay?";
+        let wrapped = "<fuentes>\n<fuente n=\"1\">Reunión de presupuesto.</fuente>\n</fuentes>";
+        assert_eq!(find_sources(wrapped), vec![(1, "Reunión de presupuesto.".to_string())]);
         assert_eq!(FakeProvider::answer_for(&[Message::user(s)]), UNKNOWN);
         assert_eq!(FakeProvider::answer_for(&[Message::user("¿Qué presupuesto hay?")]), UNKNOWN);
     }
