@@ -240,6 +240,9 @@ del evento externo y su proveedor.
 ## Dónde está cada cosa (`crates/app/src`)
 
 - Chrome y pantallas: `chrome.rs`, `screens.rs`, `settings_view.rs`.
+- Extensiones (solo preparación, issue #23): registro en `folio_core::extensions` (tipos de bloque, comandos
+  `/`, importadores, exportadores); la app lo lee por `registry.rs`. Nada de listas cerradas nuevas de
+  tipos o comandos en la interfaz: preguntar al registro. Contrato en `docs/EXTENSIONES.md`.
 - Editor: `page.rs`, `fold.rs` (enlaces y menciones plegados), `block_cards.rs`.
 - Captura rápida: `capture.rs`, `dateparse.rs` (Ctrl+Shift+T).
 - Tareas y Kanban: `tasks.rs`, `kanban.rs`, `kanban_board.rs`, `kanban_sheet.rs`, `kanban_view.rs`. Las

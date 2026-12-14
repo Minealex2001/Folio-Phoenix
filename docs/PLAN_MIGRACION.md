@@ -136,7 +136,7 @@ No se reabren. Si algo cambia, se anota aquí con fecha.
   16. Modelo de Whisper elegido automáticamente (turbo con GPU, small sin ella), con opción de cambiarlo.
   17. Barra de reunión activa en la barra de pestañas, y además un popup (ventana flotante) de reunión.
   18. Pestañas con «+», menú contextual y reordenar.
-  19. Tienda de extensiones (`.folioapp`): fuera del plan por ahora; volverá en el futuro.
+  19. Tienda de extensiones (`.folioapp`): fuera del plan por ahora; volverá en el futuro. Preparado desde el 2026-12-14 (issue #23): registro de puntos de extensión en `folio_core::extensions`, ver `docs/EXTENSIONES.md`.
   20. Panel de telemetría de staff: fuera del plan.
   21. Atajo de marcador en reuniones (`Ctrl+Shift+B`): se implementa de verdad en la fase de reuniones.
   22. Relé de sincronización: fuera hasta decidir la sincronización.
@@ -1072,3 +1072,25 @@ y macOS solo en CI. Capturas en `docs/capturas/bloques/`.
 - Sin verificar: Windows y macOS fuera de CI; escala de pantalla mayor que 1; atajos con modificadores a mano;
   pegar archivos del portapapeles en Windows/macOS; copiar imagen en Wayland. Quedan fuera Spotify y la pista
   del sistema (integraciones, fase 7) y el visor de PDF (PR #16).
+
+## Entrega del 2026-12-14: preparar Folio para extensiones (issue #23, rama `claude/epic-brown-y2mdph`)
+
+Solo arquitectura, sin cambios visibles salvo uno: un bloque de un tipo que nada registrado conoce dice
+«no está disponible; sus datos se conservan» en lugar de «se abrirá en una versión posterior».
+
+- `folio_core::extensions` (sin GPUI): descriptores de tipos de bloque, comandos `/`, importadores y
+  exportadores; `Registry` con ids con espacio de nombres, registro todo o nada, desregistro por extensión
+  (lo de Folio no se puede quitar) y `API_VERSION`. Folio registra lo suyo por el mismo camino
+  (`builtin.rs`). Contrato en `docs/EXTENSIONES.md`.
+- La app lo consume: el menú `/` (página y columnas) se construye desde los comandos registrados y guarda
+  los recientes por id; los nombres de bloques, `needs_ui` y el menú de columnas salen de las capacidades;
+  Importar/Exportar lista formatos, textos e iconos desde los descriptores y elige el escritor de
+  `folio-interop` por id.
+- Probado: pruebas unitarias (registro, duplicados, espacios ajenos, lote rechazado sin restos,
+  desregistro, bloque desconocido que se guarda igual, un comando de prueba que aparece en el menú sin
+  tocarlo); `cargo test --workspace` en verde en Linux. Probado en la app bajo Xvfb (Linux): menú `/`
+  (filtro, flechas + Enter, recientes primero, fecha de hoy, Tablero, Columnas), menú `/` dentro de una
+  columna (solo tipos que caben, ecuación insertada), diálogo de Exportar (formatos y textos desde el
+  registro, exportación HTML real) y un bloque `com.ejemplo.github.issue` que se ve como tarjeta de reserva
+  y sigue intacto en la base de datos tras editar y guardar la página. Windows y macOS: solo compila en CI.
+  Sin probar: Importar (la lista de fuentes es la misma, leída del registro).

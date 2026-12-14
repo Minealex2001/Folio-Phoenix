@@ -477,3 +477,29 @@ fn equations_and_diagrams_in_markdown() {
     let md = crate::mdout::render(&[blk("equation", "E = mc^2"), blk("equation", "a\n\nb"), blk("mermaid", "pie\n  \"A\" : 1")], &mut NoLinks);
     assert_eq!(md, "$$\nE = mc^2\n$$\n\n```math\na\n\nb\n```\n\n```mermaid\npie\n  \"A\" : 1\n```\n", "{md}");
 }
+
+#[test]
+fn every_registered_exporter_has_a_writer() {
+    let reg = folio_core::extensions::builtin();
+    let ids: Vec<&str> = reg.exporters().map(|e| e.id.as_str()).collect();
+    for f in [ExportFormat::Markdown, ExportFormat::Html, ExportFormat::Pdf] {
+        assert_eq!(ExportFormat::of_exporter(f.exporter_id()), Some(f));
+        assert!(ids.contains(&f.exporter_id()));
+        // The descriptor's extension is the one written.
+        assert_eq!(format!(".{}", reg.exporter(f.exporter_id()).unwrap().extension), f.ext());
+    }
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ExportFormat::of_exporter("com.ejemplo.github.export"), None);
+}
+
+#[test]
+fn registered_importers_name_what_the_engine_reads() {
+    let reg = folio_core::extensions::builtin();
+    let md = reg.importer(folio_core::extensions::ids::IMPORT_MARKDOWN).unwrap();
+    for name in ["a.md", "a.markdown", "a.txt"] {
+        assert!(md.reads_file(name), "{name}");
+    }
+    assert!(reg.importer(folio_core::extensions::ids::IMPORT_FOLDER).unwrap().folders);
+    assert!(reg.importer(folio_core::extensions::ids::IMPORT_NOTION).unwrap().reads_file("Export.zip"));
+    assert!(reg.importer(folio_core::extensions::ids::IMPORT_BACKUP).unwrap().reads_file(&format!("x.{}", folio_store::backup::BACKUP_EXT)));
+}
