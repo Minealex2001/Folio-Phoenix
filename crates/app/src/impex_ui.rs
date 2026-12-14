@@ -28,7 +28,44 @@ use folio_ui::tokens;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, EventEmitter, FontWeight, PathPromptOptions, Render, SharedString, Subscription, Task, Window, div, px};
 
+use crate::registry::registry;
 use crate::writer::WriterHandle;
+use folio_core::extensions::{ExporterDesc, ids};
+
+/// The registered exporters this build can write, in registry order: the format chosen in the
+/// dialog is an index into this list.
+fn exporters() -> Vec<(&'static ExporterDesc, ExportFormat)> {
+    registry().exporters().filter_map(|e| Some((e, ExportFormat::of_exporter(&e.id)?))).collect()
+}
+
+fn exporter_icon(id: &str) -> IconName {
+    match id {
+        ids::EXPORT_MARKDOWN => IconName::FileText,
+        ids::EXPORT_HTML => IconName::Link,
+        ids::EXPORT_PDF => IconName::File,
+        _ => IconName::Puzzle,
+    }
+}
+
+fn importer_icon(id: &str) -> IconName {
+    match id {
+        ids::IMPORT_MARKDOWN => IconName::FileText,
+        ids::IMPORT_FOLDER => IconName::Folder,
+        ids::IMPORT_NOTION => IconName::Inbox,
+        ids::IMPORT_BACKUP => IconName::ShieldCheck,
+        _ => IconName::Puzzle,
+    }
+}
+
+/// `A, B o C`.
+fn spoken_list<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    let v: Vec<&str> = items.collect();
+    match v.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} o {last}", rest.join(", ")),
+    }
+}
 
 pub enum ImpexEvent {
     /// Pages were imported: reload the tree and open this page.
@@ -244,7 +281,7 @@ impl ImpexView {
     // -- export -------------------------------------------------------------------------------
 
     fn start_export(&mut self, cx: &mut Context<Self>) {
-        let format = [ExportFormat::Markdown, ExportFormat::Html, ExportFormat::Pdf][self.format];
+        let Some(format) = exporters().get(self.format).map(|(_, f)| *f) else { return };
         let page = match &self.job {
             Job::Export { page } => page.clone(),
             _ => return,
@@ -360,7 +397,11 @@ impl ImpexView {
                 _ => None,
             };
             let Some(sources) = sources.filter(|s| !s.is_empty()) else { return };
-            let backup = sources.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(folio_store::backup::BACKUP_EXT))).cloned();
+            // A Folio backup goes to its own flow (restore), whichever importer the registry names for it.
+            let backup = sources
+                .iter()
+                .find(|p| p.file_name().and_then(|n| n.to_str()).and_then(|n| registry().importer_for_file(n)).is_some_and(|i| i.id == ids::IMPORT_BACKUP))
+                .cloned();
             this.update(cx, |this, cx| match backup {
                 Some(b) => {
                     this.presence.set(false, tokens(cx).motion_base, cx);
@@ -848,7 +889,7 @@ impl ImpexView {
                 .child(
                     Segmented::new(
                         "exp-format",
-                        vec![("Markdown".into(), Some(IconName::FileText)), ("HTML".into(), Some(IconName::Link)), ("PDF".into(), Some(IconName::File))],
+                        exporters().iter().map(|(e, _)| (SharedString::from(e.label.clone()), Some(exporter_icon(&e.id)))).collect(),
                         self.format,
                     )
                     .on_select({
@@ -862,11 +903,9 @@ impl ImpexView {
                         }
                     }),
                 )
-                .child(div().text_size(t.text_sm).text_color(t.text_muted).child(match self.format {
-                    0 => "El formato de referencia: se puede volver a importar en Folio sin perder bloques. Los adjuntos van a la carpeta «adjuntos».",
-                    1 => "Una página web por página, con las imágenes dentro. Se abre en cualquier navegador.",
-                    _ => "Un PDF por página, con texto seleccionable, enlaces e imágenes.",
-                }))
+                .child(div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(
+                    exporters().get(self.format).map(|(e, _)| e.description.clone()).unwrap_or_default(),
+                )))
                 .into_any_element(),
         );
         out.push(
@@ -927,11 +966,8 @@ impl ImpexView {
         };
         let wrap = matches!(self.job, Job::Import { wrap: true });
         let new = matches!(self.job, Job::ImportNew { .. });
-        vec![
-            row(IconName::FileText, "Archivos Markdown", "Notas .md, .markdown o .txt, con sus imágenes y archivos enlazados."),
-            row(IconName::Folder, "Una carpeta", "Una bóveda de Obsidian o una exportación de Folio: las carpetas se convierten en páginas y subpáginas."),
-            row(IconName::Inbox, "Un ZIP de Notion", "La exportación «Markdown y CSV» de Notion; las bases de datos llegan como bases de datos de Folio, con una página por fila."),
-            row(IconName::ShieldCheck, "Una copia de Folio", "Un archivo .foliobackup se restaura como libreta nueva, con su cifrado."),
+        let mut v: Vec<AnyElement> = registry().importers().map(|i| row(importer_icon(&i.id), &i.label, &i.description)).collect();
+        v.push(
             div()
                 .text_size(t.text_sm)
                 .text_color(t.text_muted)
@@ -943,7 +979,8 @@ impl ImpexView {
                     "Las páginas se añaden a esta libreta; no se sobrescribe nada. Nada se descarga de internet."
                 })
                 .into_any_element(),
-        ]
+        );
+        v
     }
 
     fn running(&self, t: &folio_ui::Tokens) -> Vec<AnyElement> {
@@ -1010,7 +1047,7 @@ impl Render for ImpexView {
                 let enc = self.old.get(self.old_sel).is_some_and(|v| v.encrypted);
                 (format!("{} «{name}»", if enc { "Desbloquear" } else { "Importar" }), Some("Del Folio anterior a una libreta nueva.".to_string()), if enc { IconName::Lock } else { IconName::History }, false)
             }
-            _ if export => ("Exportar".to_string(), Some("Markdown, HTML o PDF, en tu equipo.".to_string()), IconName::Upload, false),
+            _ if export => ("Exportar".to_string(), Some(format!("{}, en tu equipo.", spoken_list(exporters().iter().map(|(e, _)| e.label.as_str())))), IconName::Upload, false),
             _ => ("Importar".to_string(), Some("Trae tus notas a Folio.".to_string()), IconName::Download, false),
         };
         let body = match self.phase {
@@ -1067,5 +1104,23 @@ impl Render for ImpexView {
             d = d.on_backdrop_click(cx.listener(|this, _, _, cx| this.close(cx)));
         }
         div().absolute().top_0().left_0().size_full().child(d).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dialog_lists_the_registered_formats() {
+        let labels: Vec<&str> = exporters().iter().map(|(e, _)| e.label.as_str()).collect();
+        assert_eq!(labels, ["Markdown", "HTML", "PDF"]);
+        assert_eq!(exporters()[0].1, ExportFormat::Markdown);
+        assert_eq!(spoken_list(labels.into_iter()), "Markdown, HTML o PDF");
+        assert_eq!(spoken_list(["A"].into_iter()), "A");
+        assert_eq!(spoken_list(["A", "B"].into_iter()), "A o B");
+        assert_eq!(registry().importers().count(), 4);
+        assert!(registry().importers().all(|i| importer_icon(&i.id) != IconName::Puzzle));
+        assert!(registry().exporters().all(|e| exporter_icon(&e.id) != IconName::Puzzle));
     }
 }

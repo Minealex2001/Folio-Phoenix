@@ -40,7 +40,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
     (`docs/FIRMA.md`). PR #2 (`cloud/distribucion`): los tres instaladores se instalan y arrancan en CI
     (`release.yml`), el de Windows con el trabajador de reuniones; icono provisional de una sola fuente
     (`assets/icon/folio.svg`, `tools/folio-icons`); versión del `Cargo.toml` del espacio de trabajo en
-    nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión.
+    nombres, Info.plist y recurso de versión de `folio.exe`; `SHA256SUMS` y notas de versión. Icono de macOS (2026-12-14):
+    `tools/macos/icons.sh` añade un `Assets.car` (Icon Composer, `actool` de Xcode 26+) para macOS 26+;
+    cada Nightly tiene su propio `CFBundleVersion`; la CI (`macos-icon`) pide a macOS el icono en macOS 26
+    y 27. La baldosa gris que vio el dueño en macOS 27 no se reproduce en CI: sin confirmar en su Mac.
 - «Octavo» es solo el nombre de la carpeta. Todo lo demás se llama Folio: crates `folio-core`,
   `folio-store`, `folio-ui`, `folio-app`, `folio-meeting`, `folio-meeting-worker`, el binario y los textos.
 - El plan y las decisiones están en `docs/PLAN_MIGRACION.md` (en español). Léelo antes de proponer fases y
@@ -240,6 +243,9 @@ del evento externo y su proveedor.
 ## Dónde está cada cosa (`crates/app/src`)
 
 - Chrome y pantallas: `chrome.rs`, `screens.rs`, `settings_view.rs`.
+- Extensiones (solo preparación, issue #23): registro en `folio_core::extensions` (tipos de bloque, comandos
+  `/`, importadores, exportadores); la app lo lee por `registry.rs`. Nada de listas cerradas nuevas de
+  tipos o comandos en la interfaz: preguntar al registro. Contrato en `docs/EXTENSIONES.md`.
 - Editor: `page.rs`, `fold.rs` (enlaces y menciones plegados), `block_cards.rs`.
 - Captura rápida: `capture.rs`, `dateparse.rs` (Ctrl+Shift+T).
 - Tareas y Kanban: `tasks.rs`, `kanban.rs`, `kanban_board.rs`, `kanban_sheet.rs`, `kanban_view.rs`. Las
@@ -281,8 +287,8 @@ Sin verificar o verde:
   `FOLIO_DIAR_THRESHOLD`; protocolo del worker en versión 3). Folio queda en la bandeja (`tray.rs`,
   `shell.rs`, `instance.rs`, `autostart.rs`). Queda para el dueño: una llamada real larga con más de
   cuatro personas, grabación en vivo, el icono y el menú de la bandeja con ratón de verdad, «Bloquear
-  ahora» desde la bandeja y el arranque real con Windows. El icono de la bandeja es provisional.
-  Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
+  ahora» desde la bandeja y el arranque real con Windows.
+  El icono de la bandeja es el de la app (`folio_icons::rgba`) desde el 2026-12-14. Fallos vistos al sacar capturas: en un tablero dentro de una página, una columna con tres o más
   tarjetas corta la última. (La semana del calendario que abría a la 01:00 se arregló en `cloud/calendario`.)
 - **Copias de seguridad** (entregadas el 2026-12-10): `crates/store/src/backup.rs` (un `.foliobackup`, ZIP
   con manifiesto y SHA-256, instantánea coherente, la cifrada sigue cifrada), `backups.rs`, `backup_ui.rs`,

@@ -94,7 +94,8 @@ pub struct SlashState {
 /// What choosing a menu entry does.
 #[derive(Clone, Debug)]
 pub enum PopAct {
-    Slash(SlashAction),
+    /// A `/` command, by its registry id.
+    Slash(String),
     Mention { id: String, title: String },
     CreatePage(String),
     Url(paste::Choice),
@@ -153,7 +154,8 @@ pub struct PageExt {
     pub slash: Option<SlashState>,
     pub slash_presence: Presence,
     pub slash_anchor: Point<Pixels>,
-    pub slash_recent: HashMap<SlashAction, u32>,
+    /// Uses of each `/` command this session, by command id.
+    pub slash_recent: HashMap<String, u32>,
     /// Pages of the notebook (for `@` and the chips); `None` until the app has sent them.
     pub dir: Option<Arc<Directory>>,
     /// "Cargar imágenes remotas automáticamente".
@@ -959,9 +961,9 @@ impl PageView {
     pub(crate) fn popup_items(&self) -> Vec<PopItem> {
         let Some(s) = self.ext.slash.as_ref() else { return Vec::new() };
         match &s.mode {
-            PopMode::Slash => slash::filter(&s.query, &self.ext.slash_recent)
+            PopMode::Slash => slash::filter(slash::registry(), &s.query, &self.ext.slash_recent)
                 .into_iter()
-                .map(|it| PopItem { label: it.label.to_string(), icon: it.icon, act: PopAct::Slash(it.action) })
+                .map(|it| PopItem { label: it.label().to_string(), icon: it.icon, act: PopAct::Slash(it.id().to_string()) })
                 .collect(),
             PopMode::Mention => {
                 let mut v: Vec<PopItem> = s
@@ -1018,7 +1020,7 @@ impl PageView {
     /// Carry out a chosen entry of whichever menu is open.
     pub(crate) fn apply_popup(&mut self, act: PopAct, window: &mut Window, cx: &mut Context<Self>) {
         match act {
-            PopAct::Slash(a) => self.apply_slash(a, window, cx),
+            PopAct::Slash(id) => self.apply_slash(&id, window, cx),
             PopAct::Mention { id, title } => {
                 let md = mention::markdown(&title, &id);
                 self.replace_trigger_text(md, window, cx);
@@ -1100,17 +1102,22 @@ impl PageView {
     }
 
     /// Carry out a chosen entry: the `/query` text is removed and the block converted or a block inserted.
-    pub(crate) fn apply_slash(&mut self, action: SlashAction, window: &mut Window, cx: &mut Context<Self>) {
-        if self.apply_kind_slash(action, window, cx) {
+    pub(crate) fn apply_slash(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.apply_kind_slash(id, window, cx) {
             return;
         }
+        let Some(action) = SlashAction::of_id(id) else {
+            // Nothing in this app carries it out (a command whose extension is gone).
+            self.close_slash(cx);
+            return;
+        };
         let (Some(ix), Some((text, sel)), Some(s)) = (self.editing_ix(), self.editor_state(cx), self.ext.slash.as_ref()) else {
             self.close_slash(cx);
             return;
         };
         let start = s.start.min(text.len());
         self.close_slash(cx);
-        *self.ext.slash_recent.entry(action).or_insert(0) += 1;
+        *self.ext.slash_recent.entry(id.to_string()).or_insert(0) += 1;
         let end = sel.end.clamp(start, text.len());
         let rest = format!("{}{}", &text[..start], &text[end..]);
         let uid = self.doc.blocks[ix].uid;

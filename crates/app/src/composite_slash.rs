@@ -1,12 +1,11 @@
 //! The `/` menu inside columns and template buttons: the page's menu (`slash.rs`), limited to the
-//! kinds a column holds (`composite::COLUMN_KINDS`). Typed at the start of an inner block or after
-//! a space it opens under the caret; arrows move, Enter or Tab converts, Esc closes, a click on an
-//! entry converts without taking the focus from the editor.
+//! commands whose block type can live in columns (`BlockCaps::in_columns` in the registry). Typed
+//! at the start of an inner block or after a space it opens under the caret; arrows move, Enter or
+//! Tab converts, Esc closes, a click on an entry converts without taking the focus from the editor.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use folio_interop::composite;
 use folio_ui::motion::{Edge, leave, pop_in, replay_id};
 use folio_ui::overlays::{MenuItem, MenuLabel};
 use folio_ui::prelude::Menu;
@@ -16,16 +15,18 @@ use gpui::{Anchor, AnyElement, Context, Edges, MouseButton, Window, anchored, de
 use super::{CompositeView, code_like, type_name};
 use crate::history::{Caret, Class};
 use crate::model::Kind;
-use crate::slash::{self, SlashAction};
+use crate::slash;
+use folio_core::extensions::{CommandDesc, Registry};
 
 /// One entry of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InnerItem {
-    /// Inner kind it converts to (one of `composite::COLUMN_KINDS`).
+    /// The `/` command (registry id).
+    pub id: &'static str,
+    /// Inner kind it converts to (a registered type that can live in columns).
     pub kind: &'static str,
     pub label: &'static str,
     pub icon: IconName,
-    keywords: &'static str,
 }
 
 /// The open menu.
@@ -38,57 +39,29 @@ pub(super) struct InnerSlash {
     pub selected: usize,
 }
 
-/// The page menu's entry for each inner kind; the equation has its own (the page offers it elsewhere).
-fn inner_kind(a: SlashAction) -> Option<&'static str> {
-    Some(match a {
-        SlashAction::Paragraph => "paragraph",
-        SlashAction::H1 => "h1",
-        SlashAction::H2 => "h2",
-        SlashAction::H3 => "h3",
-        SlashAction::Quote => "quote",
-        SlashAction::Divider => "divider",
-        SlashAction::Callout => "callout",
-        SlashAction::Bullet => "bullet",
-        SlashAction::Numbered => "numbered",
-        SlashAction::Todo => "todo",
-        SlashAction::Code => "code",
-        _ => return None,
-    })
+/// The block type a command makes, when that type can live inside columns.
+fn column_type(reg: &'static Registry, cmd: &CommandDesc) -> Option<&'static str> {
+    let t = reg.block_type(cmd.block_type()?)?;
+    t.caps.in_columns.then_some(t.type_name.as_str())
 }
 
-const EQUATION: InnerItem = InnerItem { kind: "equation", label: "Ecuación", icon: IconName::Hash, keywords: "equation ecuacion latex formula matematicas math tex" };
+fn entries(query: &str, recent: &HashMap<String, u32>) -> Vec<InnerItem> {
+    let reg = slash::registry();
+    slash::filter_where(reg, query, recent, |c| column_type(reg, c).is_some())
+        .into_iter()
+        .filter_map(|it| Some(InnerItem { id: it.id(), kind: column_type(reg, it.cmd)?, label: it.label(), icon: it.icon }))
+        .collect()
+}
 
-/// Every entry, in the page menu's order (the equation after the code).
+/// Every entry, in the page menu's order: its commands whose block type can live in columns.
 pub fn catalogue() -> Vec<InnerItem> {
-    let mut v: Vec<InnerItem> = Vec::new();
-    for it in slash::ITEMS {
-        let Some(kind) = inner_kind(it.action) else { continue };
-        v.push(InnerItem { kind, label: it.label, icon: it.icon, keywords: it.keywords });
-        if kind == "code" {
-            v.push(EQUATION);
-        }
-    }
-    if !v.iter().any(|i| i.kind == "equation") {
-        v.push(EQUATION);
-    }
-    debug_assert!(v.iter().all(|i| composite::column_kind_ok(i.kind)));
-    v
+    entries("", &HashMap::new())
 }
 
 /// Entries matching `query` (same rules as the page menu: label contains it or a keyword starts
 /// with it, accents ignored), most recently used first.
-pub fn filter(query: &str, recent: &HashMap<&'static str, u32>) -> Vec<InnerItem> {
-    let q = slash::fold(query.trim());
-    let mut hits: Vec<(usize, InnerItem)> = catalogue()
-        .into_iter()
-        .enumerate()
-        .filter(|(_, it)| q.is_empty() || slash::fold(it.label).contains(&q) || slash::fold(it.keywords).split_whitespace().any(|k| k.starts_with(&q)))
-        .collect();
-    hits.sort_by_key(|(i, it)| {
-        let prefix = q.is_empty() || slash::fold(it.label).starts_with(&q);
-        (std::cmp::Reverse(recent.get(it.kind).copied().unwrap_or(0)), !prefix, *i)
-    });
-    hits.into_iter().map(|(_, it)| it).collect()
+pub fn filter(query: &str, recent: &HashMap<String, u32>) -> Vec<InnerItem> {
+    entries(query, recent)
 }
 
 impl CompositeView {
@@ -159,7 +132,7 @@ impl CompositeView {
                 cx.notify();
             }
             MenuKey::Accept => match items.get(s.selected) {
-                Some(it) => self.apply_slash(it.kind, window, cx),
+                Some(it) => self.apply_slash(*it, window, cx),
                 None => self.close_slash(cx),
             },
             MenuKey::Close => self.close_slash(cx),
@@ -169,7 +142,8 @@ impl CompositeView {
 
     /// Carry out an entry: the `/query` text goes and the inner block becomes `kind` (a divider
     /// typed after text goes below it, as in the page).
-    pub(super) fn apply_slash(&mut self, kind: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_slash(&mut self, item: InnerItem, window: &mut Window, cx: &mut Context<Self>) {
+        let kind = item.kind;
         let Some(s) = self.slash.as_ref() else { return };
         let (l, uid, start) = (s.list, s.uid, s.start);
         self.close_slash(cx);
@@ -182,7 +156,7 @@ impl CompositeView {
         let start = crate::text::clamp_char(&text, start.min(text.len()));
         let end = crate::text::clamp_char(&text, sel.end.clamp(start, text.len()));
         let rest = format!("{}{}", &text[..start], &text[end..]);
-        *self.slash_recent.entry(kind).or_insert(0) += 1;
+        *self.slash_recent.entry(item.id.to_string()).or_insert(0) += 1;
         let now = self.now();
         cx.emit(super::CompositeEvent::Seal);
         let d = &mut self.lists[l];
@@ -257,7 +231,7 @@ impl CompositeView {
                         .id(("inner-slash", i))
                         .icon(it.icon)
                         .selected(i == selected)
-                        .on_click(cx.listener(move |this, _, window, cx| this.apply_slash(it.kind, window, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| this.apply_slash(it, window, cx))),
                 );
             }
         }
@@ -283,6 +257,7 @@ impl CompositeView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use folio_interop::composite;
 
     #[test]
     fn only_the_kinds_a_column_holds() {
@@ -305,7 +280,7 @@ mod tests {
         assert!(labels("tabla").is_empty(), "no tables in a column");
         assert!(labels("kanban").is_empty());
         let mut recent = HashMap::new();
-        recent.insert("quote", 2);
+        recent.insert("folio.command.quote".to_string(), 2);
         assert_eq!(filter("", &recent)[0].kind, "quote");
     }
 }
