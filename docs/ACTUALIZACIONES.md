@@ -43,6 +43,21 @@ interfaz), `crates/app/src/updates.rs` y `update_ui.rs` (Ajustes › Actualizaci
      encima. Folio se reabre solo.
    - Una copia que no vino del instalador (una compilación suelta, `cargo run`) lo dice y no se toca.
 
+## Nightly hecha en el PC (solo Windows)
+
+`tools\windows\nightly.ps1` hace en el PC lo mismo que el job `windows` de `release.yml`: `folio.exe`
+con `FOLIO_CHANNEL=nightly` y la versión `<Cargo.toml>-nightly.<hora del commit en UTC>`, el trabajador
+de reuniones, el motor de Quill, los iconos y el instalador de Inno Setup, en `target\nightly`. No firma
+nada, no publica nada ni hace índice: se instala a mano. `-Instalar` lo instala sin preguntas (en
+`%LOCALAPPDATA%\Programs\Folio Nightly`, con sus datos en `FolioNightly`) y comprueba la versión, el
+trabajador y el motor; `-Abrir` lo abre después. Si falta Inno Setup 6, lo instala con winget para el
+usuario. Como lleva el mismo nombre que la Nightly de GitHub del mismo commit, el actualizador la
+reemplaza en cuanto salga una Nightly más nueva.
+
+```
+pwsh -NoProfile -File tools\windows\nightly.ps1 -Instalar
+```
+
 ## La clave de firma (hecha el 2026-12-11)
 
 - La pareja de claves se generó el 2026-12-11 en el entorno del agente en la nube, a petición del dueño.
