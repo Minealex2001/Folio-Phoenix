@@ -426,36 +426,62 @@ impl FolioApp {
     fn render_panel(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity();
         let link_count = self.links.read(cx).badge();
-        // Quill is shown first; the other tabs keep their numbers (`TAB_QUILL` is the last one).
+        // The rail at the right edge (mockup `panel-derecho`, option A): Quill first and apart, then the
+        // page's sections. Rail index 0 is Quill; the others keep their tab numbers (`TAB_QUILL` is last).
         let quill_tab = crate::quill::TAB_QUILL;
-        let tabs = PanelTabs::new([
-            PanelTab::new("Quill"),
-            PanelTab::new("Esquema"),
-            PanelTab::new("Historial"),
-            PanelTab::new("Enlaces").badge(link_count),
-            PanelTab::new("Grafo"),
+        let open = self.panel.is_open();
+        let rail_ix = if self.panel_tab == quill_tab { 0 } else { self.panel_tab + 1 };
+        let rail = PanelRail::new([
+            RailItem::new(IconName::Sparkles, "Quill"),
+            RailItem::new(IconName::List, "Esquema"),
+            RailItem::new(IconName::History, "Historial"),
+            RailItem::new(IconName::Link, "Enlaces").dot(link_count > 0),
+            RailItem::new(IconName::GitBranch, "Grafo"),
         ])
-            .active(if self.panel_tab == quill_tab { 0 } else { self.panel_tab + 1 })
-            .show_close(true)
-            .on_select(move |i, _, cx| {
-                me.update(cx, |this, cx| {
-                    if i == 0 {
-                        this.quill_show_tab(cx);
-                    } else {
-                        this.set_panel_tab(i - 1, cx);
-                    }
-                });
-            })
-            .on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
+        .active(open.then_some(rail_ix))
+        .separate_after(0)
+        .on_select(move |ix, _, cx| me.update(cx, |this, cx| this.rail_select(ix, cx)));
+        let panel = self.render_panel_column(t, link_count, cx);
+        div().h_full().flex_none().flex().child(panel).child(rail).into_any_element()
+    }
+
+    /// A click on the rail: the open section closes the panel, any other opens it there.
+    fn rail_select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let tab = if ix == 0 { crate::quill::TAB_QUILL } else { ix - 1 };
+        if self.panel.is_open() && self.panel_tab == tab {
+            self.set_panel(false, cx);
+        } else if ix == 0 {
+            self.quill_show_tab(cx);
+        } else {
+            if !self.panel.is_open() {
+                self.set_panel(true, cx);
+            }
+            self.set_panel_tab(tab, cx);
+        }
+    }
+
+    fn render_panel_column(&self, t: &Tokens, link_count: usize, cx: &mut Context<Self>) -> AnyElement {
+        let quill_tab = crate::quill::TAB_QUILL;
+        let title = match self.panel_tab {
+            crate::side_screens::TAB_HISTORY => "Historial",
+            crate::links_view::TAB_LINKS => "Enlaces",
+            crate::graph_panel::TAB_GRAPH => "Grafo",
+            _ => "Esquema",
+        };
+        let mut header = PanelHeader::new(title).on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
+        if self.panel_tab == crate::links_view::TAB_LINKS {
+            header = header.count(link_count);
+        }
         if self.panel_tab == quill_tab {
+            // Quill brings its own bar (model, memory, conversations, full screen).
             let body = if self.panel.mounted() {
                 folio_ui::motion::fade_in(div().size_full().flex().flex_col().child(self.quill.panel.clone()), folio_ui::motion::replay_id("panel-tab-quill", self.panel_tab_epoch), t).into_any_element()
             } else {
                 div().into_any_element()
             };
-            return crate::quill::panel_column(tabs, self.panel.is_open(), body, cx);
+            return crate::quill::panel_column(self.panel.is_open(), body, cx);
         }
-        let mut panel = SidePanel::new().animate_width("side-panel-slide", self.panel.is_open()).header(tabs);
+        let mut panel = SidePanel::new().animate_width("side-panel-slide", self.panel.is_open()).header(header);
         if self.panel.mounted() && self.panel_tab == crate::side_screens::TAB_HISTORY {
             let body = div().w_full().child(self.history.clone());
             panel = panel.child(folio_ui::motion::fade_in(body, folio_ui::motion::replay_id("panel-tab-history", self.panel_tab_epoch), t));

@@ -186,6 +186,7 @@ pub struct Tokens {
     // --- Layout ---
     pub sidebar_width: Pixels,     // 256
     pub side_panel_width: Pixels,  // 340
+    pub panel_rail_width: Pixels,  // 44  icon strip at the right edge
     pub content_max_width: Pixels, // 760
     pub tab_strip_height: Pixels,  // 40
     pub toolbar_height: Pixels,    // 44
@@ -364,6 +365,7 @@ impl Tokens {
 
             sidebar_width: px(256.),
             side_panel_width: px(340.),
+            panel_rail_width: px(44.),
             content_max_width: px(760.),
             tab_strip_height: px(40.),
             toolbar_height: px(44.),

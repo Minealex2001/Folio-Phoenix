@@ -369,16 +369,16 @@ impl Shell {
     }
 
     fn side_panel(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let tabs = PanelTabs::new(PANEL_TABS.iter().map(|(l, i)| PanelTab::new(*l).icon(*i)))
-            .active(self.panel_tab)
-            .show_close(true)
-            .on_select(cx.listener_for_select())
-            .on_close(cx.listener(|this, _, _, cx| {
-                this.panel_open = false;
-                this.auto_collapsed = false;
-                cx.notify();
-            }));
-        let mut panel = SidePanel::new().animate_width("side-panel-slide", self.panel_open).header(tabs);
+        let header = PanelHeader::new(PANEL_TABS[self.panel_tab].0).on_close(cx.listener(|this, _, _, cx| {
+            this.panel_open = false;
+            this.auto_collapsed = false;
+            cx.notify();
+        }));
+        let rail = PanelRail::new(PANEL_TABS.iter().map(|(l, i)| RailItem::new(*i, *l)))
+            .active(self.panel_open.then_some(self.panel_tab))
+            .separate_after(0)
+            .on_select(cx.listener_for_select());
+        let mut panel = SidePanel::new().animate_width("side-panel-slide", self.panel_open).header(header);
         match self.panel_tab {
             0 => {
                 panel = panel
@@ -439,11 +439,11 @@ impl Shell {
                 );
             }
         }
-        panel.into_any_element()
+        div().h_full().flex().child(panel).child(rail).into_any_element()
     }
 }
 
-/// `PanelTabs::on_select` needs a `Fn(usize, ..)`; this builds it from the view.
+/// `PanelRail::on_select` needs a `Fn(usize, ..)`; this builds it from the view.
 trait SelectListener {
     fn listener_for_select(&self) -> Box<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 }
@@ -453,7 +453,14 @@ impl SelectListener for Context<'_, Shell> {
         let this = self.entity();
         Box::new(move |ix, _, cx| {
             this.update(cx, |s, cx| {
-                s.panel_tab = ix;
+                // The open section again closes the panel; another one opens it there.
+                if s.panel_open && s.panel_tab == ix {
+                    s.panel_open = false;
+                } else {
+                    s.panel_open = true;
+                    s.panel_tab = ix;
+                }
+                s.auto_collapsed = false;
                 cx.notify();
             })
         })

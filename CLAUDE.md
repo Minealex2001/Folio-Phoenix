@@ -104,7 +104,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `reuniones`).
 - Aspecto aprobado: superficies casi negras, acento verde musgo (elegible), títulos de página con serifa
   (opción serif/sans), barra lateral densa, tira de pestañas, propiedades de página en una línea, panel
-  derecho con pestañas (Quill / Esquema / Enlaces / Apps / Grafo), barra de estado inferior.
+  derecho con barra de iconos en el borde (Quill aparte arriba; Esquema / Historial / Enlaces / Grafo;
+  elegida por el dueño el 2026-12-14 en `crates/ui/mockup/panel-derecho/`, opción A, en lugar de las
+  pestañas de texto, que no cabían), barra de estado inferior.
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
   en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),
   integraciones (pestaña Apps).
