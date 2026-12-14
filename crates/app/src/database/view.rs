@@ -403,7 +403,7 @@ impl DatabaseView {
         let n = self.next_id();
         let id = format!("db-field-{n}");
         let f = cx.new(|cx| {
-            let mut f = TextField::plain(&id, placeholder, cx).max_chars(2000);
+            let mut f = TextField::plain(&id, placeholder, cx).max_chars(2000).wrap();
             f.set_value(initial, cx);
             f
         });

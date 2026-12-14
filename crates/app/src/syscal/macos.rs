@@ -48,7 +48,7 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{Bool, NSObjectProtocol};
 use objc2::sel;
 use objc2_core_graphics::{CGColor, CGColorRenderingIntent, CGColorSpace, kCGColorSpaceSRGB};
-use objc2_event_kit::{EKAuthorizationStatus, EKCalendar, EKEntityType, EKEvent, EKEventStore};
+use objc2_event_kit::{EKAuthorizationStatus, EKCalendar, EKEntityType, EKEvent, EKEventStore, EKParticipantType};
 use objc2_foundation::{NSArray, NSBundle, NSCalendar, NSCalendarUnit, NSDate, NSError, NSString};
 
 use super::{Access, Backend, SysCalendar, SysError, SysEvent};
@@ -192,6 +192,22 @@ fn event_of(ev: &EKEvent, cal: &NSCalendar) -> Option<SysEvent> {
         data.location = opt_string(ev.location());
         data.notes = opt_string(ev.notes());
         data.url = ev.URL().and_then(|u| u.absoluteString()).map(|u| u.to_string()).filter(|u| !u.is_empty());
+        // The people invited (rooms and equipment left out): their names, else the address of their
+        // `mailto:` URL.
+        if let Some(people) = ev.attendees() {
+            for p in people.iter() {
+                let kind = p.participantType();
+                if kind == EKParticipantType::Room || kind == EKParticipantType::Resource {
+                    continue;
+                }
+                let name = opt_string(p.name());
+                let name = if name.trim().is_empty() { p.URL().resourceSpecifier().map(|s| s.to_string()).unwrap_or_default() } else { name };
+                let name = name.trim().to_string();
+                if !name.is_empty() && !data.attendees.contains(&name) {
+                    data.attendees.push(name);
+                }
+            }
+        }
         if let Some(alarms) = ev.alarms() {
             let start_s = start.timeIntervalSince1970();
             data.alarms = alarm_minutes(alarms.iter().map(|a| match a.absoluteDate() {

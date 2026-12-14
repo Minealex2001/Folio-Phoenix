@@ -3,10 +3,12 @@
 //! looked at before the real engine exists.
 //!
 //! Extra debug variables: `FOLIO_FAKE_MEETING_PROBLEM=mic|system|disk|download|nogpu` raises that
-//! problem three seconds in; `FOLIO_FAKE_MEETING_RECOVER=1` reports one unfinished recording;
+//! problem three seconds in (`silent`: the system track records but stays at exact silence); `FOLIO_FAKE_MEETING_RECOVER=1` reports one unfinished recording;
 //! `FOLIO_FAKE_MEETING_LONG=1` (or `=2`, three times as long: more than the transcript panel shows) swaps the script for one speaker talking 25 s on without a pause (a
 //! partial of 480+ characters, words arriving steadily), then a short answer: the in-progress line that
 //! must wrap on the page and show its tail in the floating window.
+//! `FOLIO_FAKE_MEETING_AUDIO=1` hands back a synthetic recording (a hum where each line is said, exact
+//! silence between them) so playback, «Saltar silencios», trimming and export can be tried.
 
 use std::time::Instant;
 
@@ -79,12 +81,34 @@ pub struct FakeEngine {
     problem_sent: bool,
     recover_demo: bool,
     long: u8,
+    /// The system track gives exact silence (nothing plays on the output device).
+    silent_system: bool,
     tick: u64,
     /// The pre-flight levels monitor: which sources are switched on.
     monitor: Option<(bool, bool)>,
 }
 
 /// The scripted meter: a level that moves every 100 ms of `k`.
+/// A 16 kHz mono WAV in the temporary folder: a 200 Hz hum while each line is said, silence elsewhere,
+/// two seconds past the last line. Synthetic: nothing is ever captured.
+fn synthetic_audio(segs: &[Segment]) -> Option<String> {
+    const RATE: i64 = 16_000;
+    let end = segs.iter().filter_map(|s| s.end_ms).max()? + 2_000;
+    let mut samples = vec![0i16; (end * RATE / 1000) as usize];
+    for s in segs {
+        let (Some(a), Some(b)) = (s.start_ms, s.end_ms) else { continue };
+        for i in (a * RATE / 1000)..(b * RATE / 1000).min(samples.len() as i64) {
+            let t = i as f32 / RATE as f32;
+            samples[i as usize] = (6_000. * (std::f32::consts::TAU * 200. * t).sin()) as i16;
+        }
+    }
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("folio-fake-meeting-{}-{n}.wav", std::process::id()));
+    folio_meeting::wav::write_atomic(&path, 1, RATE as u32, &samples).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
 fn wave(k: f32) -> (f32, f32) {
     (0.35 + 0.55 * (k * 0.9).sin().abs(), 0.2 + 0.5 * (k * 0.47).cos().abs())
 }
@@ -117,6 +141,7 @@ impl FakeEngine {
             problem,
             problem_sent: false,
             recover_demo: std::env::var("FOLIO_FAKE_MEETING_RECOVER").as_deref() == Ok("1"),
+            silent_system: std::env::var("FOLIO_FAKE_MEETING_PROBLEM").as_deref() == Ok("silent"),
             long: match std::env::var("FOLIO_FAKE_MEETING_LONG").as_deref() {
                 Ok("1") => 1,
                 Ok("2") => 2,
@@ -255,15 +280,17 @@ impl MeetingEngine for FakeEngine {
                 out.push(EngineEvent::Progress { step: Step::Speakers, fraction: Some(f), detail: "3 hablantes detectados".into() });
             } else {
                 self.finished = true;
-                let segments = self
+                let segments: Vec<Segment> = self
                     .script()
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| !self.dropped.contains(i))
                     .map(|(_, l)| l)
-                    .map(|l| Segment { start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() })
+                    .map(|l| Segment { end_ms: Some(l.at_ms + l.say_ms), start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() })
                     .collect();
-                out.push(EngineEvent::Finished { segments, audio: None, duration_ms: self.elapsed_ms() });
+                let audio = if std::env::var("FOLIO_FAKE_MEETING_AUDIO").as_deref() == Ok("1") { synthetic_audio(&segments) } else { None };
+                let duration_ms = if audio.is_some() { segments.iter().filter_map(|s: &Segment| s.end_ms).max().unwrap_or(0) + 2_000 } else { self.elapsed_ms() };
+                out.push(EngineEvent::Finished { segments, audio, duration_ms });
             }
             return out;
         }
@@ -273,8 +300,13 @@ impl MeetingEngine for FakeEngine {
         let t = self.elapsed_ms();
         self.tick += 1;
         let (mic, system) = wave(self.tick as f32);
+        let script = self.script();
+        // the muted microphone is still measured: loud while "Tú" has a line going on
+        let talking = script.iter().any(|l| l.speaker == "Tú" && (l.at_ms..l.at_ms + l.say_ms).contains(&t));
+        let muted_mic = self.muted.0.then(|| if talking { mic.max(0.35) } else { 0.02 });
+        let system = if self.silent_system { 0. } else { system };
         let (mic, system) = (if self.muted.0 { 0. } else { mic }, if self.muted.1 { 0. } else { system });
-        out.push(EngineEvent::Level { mic, system });
+        out.push(EngineEvent::Level { mic, system, muted_mic });
         if let Some(p) = self.problem.clone()
             && !self.problem_sent
             && t >= 3_000
@@ -283,7 +315,6 @@ impl MeetingEngine for FakeEngine {
             self.problem_sent = true;
             out.push(EngineEvent::Problem(p));
         }
-        let script = self.script();
         while self.settled < script.len() {
             let l = &script[self.settled];
             if t < l.at_ms {
@@ -299,7 +330,7 @@ impl MeetingEngine for FakeEngine {
             let words: Vec<&str> = l.text.split_whitespace().collect();
             let shown = (((t - l.at_ms) as f32 / l.say_ms as f32) * words.len() as f32) as usize;
             if t >= l.at_ms + l.say_ms {
-                out.push(EngineEvent::Final(Segment { start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() }));
+                out.push(EngineEvent::Final(Segment { end_ms: Some(l.at_ms + l.say_ms), start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() }));
                 self.settled += 1;
                 self.partial_words = 0;
             } else {

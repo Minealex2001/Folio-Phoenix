@@ -35,6 +35,30 @@ pub struct Mark {
     pub kind: BookmarkType,
 }
 
+/// A warning about the recording itself, shown where the recording is (page, bar, popup) until it no
+/// longer holds or the user dismisses it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alert {
+    /// The microphone is muted and someone is talking into it.
+    TalkingMuted,
+    /// The system track has been exactly silent for [`SILENT_SYSTEM_MS`]: the call probably plays on
+    /// another device.
+    NoSystemAudio,
+    /// The engine says the disk is nearly full (the page also shows the engine's own card, with figures).
+    DiskLow,
+    /// Two hours or more of recording: maybe the meeting ended and nobody pressed Detener.
+    Long,
+}
+
+/// Recording time of exact silence on the system track before [`Alert::NoSystemAudio`].
+pub const SILENT_SYSTEM_MS: i64 = 30_000;
+/// Level (display scale) of the muted microphone that counts as talking.
+const TALKING_LEVEL: f32 = 0.2;
+/// The "talking muted" score: +2 per loud level, -1 per quiet one (levels come ~10 a second). The
+/// warning shows from `TALK_ON` (about a second and a half of voice) and goes when the score is back to 0.
+const TALK_ON: u32 = 15;
+const TALK_MAX: u32 = 40;
+
 #[derive(Clone, Debug)]
 pub struct Live {
     pub page_id: String,
@@ -63,6 +87,14 @@ pub struct Live {
     pub system_muted: bool,
     /// The bookmark just added, while its confirmation is up.
     pub mark: Option<Mark>,
+    talk_score: u32,
+    talking_muted: bool,
+    /// Recording time since which the system track is exactly silent.
+    silent_since: Option<i64>,
+    /// The last "llevas N h grabando" reminder given (hours).
+    told_hours: i64,
+    /// Warnings the user closed (each comes back once its cause has gone and returned).
+    dismissed: Vec<Alert>,
 }
 
 impl Live {
@@ -89,6 +121,89 @@ impl Live {
             mic_muted: false,
             system_muted: false,
             mark: None,
+            talk_score: 0,
+            talking_muted: false,
+            silent_since: None,
+            told_hours: 0,
+            dismissed: Vec::new(),
+        }
+    }
+
+    /// The warning to show now, if any (talking muted first: it loses words right now).
+    pub fn alert(&self) -> Option<Alert> {
+        if self.phase != Phase::Recording {
+            return None;
+        }
+        let show = |a: Alert| !self.dismissed.contains(&a);
+        if self.talking_muted && self.mic_muted && show(Alert::TalkingMuted) {
+            return Some(Alert::TalkingMuted);
+        }
+        if show(Alert::DiskLow) && self.problems.iter().any(|p| matches!(p, EngineError::DiskLow { .. })) {
+            return Some(Alert::DiskLow);
+        }
+        if self.system_on && !self.system_muted && self.silent_since.is_some_and(|s| self.elapsed_ms - s >= SILENT_SYSTEM_MS) && show(Alert::NoSystemAudio) {
+            return Some(Alert::NoSystemAudio);
+        }
+        if self.told_hours > 0 && show(Alert::Long) {
+            return Some(Alert::Long);
+        }
+        None
+    }
+
+    /// Hours recorded, when a "still recording" reminder is due: at 2 h, then every hour. Once each.
+    pub fn due_reminder(&mut self) -> Option<i64> {
+        let h = self.elapsed_ms / 3_600_000;
+        if self.is_active() && h >= 2 && h > self.told_hours {
+            self.told_hours = h;
+            // each new hour asks again, also where the last one was closed
+            self.dismissed.retain(|a| *a != Alert::Long);
+            return Some(h);
+        }
+        None
+    }
+
+    /// The user closed the warning: it stays away until its cause ends and comes back.
+    pub fn dismiss_alert(&mut self, a: Alert) {
+        if !self.dismissed.contains(&a) {
+            self.dismissed.push(a);
+        }
+    }
+
+    /// A track was muted or unmuted: the warnings about it start over.
+    pub fn set_muted(&mut self, mic: bool, on: bool) {
+        if mic {
+            self.mic_muted = on;
+            self.mic = 0.;
+            self.talk_score = 0;
+            self.talking_muted = false;
+            self.dismissed.retain(|a| *a != Alert::TalkingMuted);
+        } else {
+            self.system_muted = on;
+            self.system = 0.;
+            self.silent_since = None;
+            self.dismissed.retain(|a| *a != Alert::NoSystemAudio);
+        }
+    }
+
+    fn watch_levels(&mut self, system: f32, muted_mic: Option<f32>) {
+        if self.phase != Phase::Recording {
+            return;
+        }
+        match muted_mic {
+            Some(v) if self.mic_muted && v >= TALKING_LEVEL => self.talk_score = (self.talk_score + 2).min(TALK_MAX),
+            _ => self.talk_score = self.talk_score.saturating_sub(1),
+        }
+        if self.talk_score >= TALK_ON {
+            self.talking_muted = true;
+        } else if self.talk_score == 0 && self.talking_muted {
+            self.talking_muted = false;
+            self.dismissed.retain(|a| *a != Alert::TalkingMuted);
+        }
+        if self.system_on && !self.system_muted && system == 0. {
+            self.silent_since.get_or_insert(self.elapsed_ms);
+        } else if system > 0. {
+            self.silent_since = None;
+            self.dismissed.retain(|a| *a != Alert::NoSystemAudio);
         }
     }
 
@@ -99,9 +214,10 @@ impl Live {
     /// Fold one engine event in.
     pub fn apply(&mut self, ev: EngineEvent) {
         match ev {
-            EngineEvent::Level { mic, system } => {
+            EngineEvent::Level { mic, system, muted_mic } => {
                 self.mic = if self.mic_muted { 0. } else { mic };
                 self.system = if self.system_muted { 0. } else { system };
+                self.watch_levels(system, muted_mic);
             }
             EngineEvent::Partial { speaker, text } => {
                 if self.live_transcript {
@@ -114,7 +230,12 @@ impl Live {
                     self.segments.push(seg);
                 }
             }
-            EngineEvent::Bookmark { at_ms, kind } => self.add_bookmark(at_ms, kind),
+            EngineEvent::Bookmark { at_ms, kind, label } => {
+                self.add_bookmark(at_ms, kind);
+                if let Some(b) = self.bookmarks.last_mut() {
+                    b.label = label;
+                }
+            }
             EngineEvent::Progress { step, fraction, detail } => {
                 self.phase = Phase::Processing;
                 for s in &mut self.steps {
@@ -206,10 +327,10 @@ mod tests {
     #[test]
     fn partials_settle_and_levels_follow() {
         let mut l = live();
-        l.apply(EngineEvent::Level { mic: 0.5, system: 0.2 });
+        l.apply(EngineEvent::Level { mic: 0.5, system: 0.2, muted_mic: None });
         l.apply(EngineEvent::Partial { speaker: "Tú".into(), text: "Hola".into() });
         assert_eq!(l.partial.as_ref().unwrap().1, "Hola");
-        l.apply(EngineEvent::Final(Segment { start_ms: Some(0), speaker: "Tú".into(), text: "Hola a todos".into() }));
+        l.apply(EngineEvent::Final(Segment { end_ms: None, start_ms: Some(0), speaker: "Tú".into(), text: "Hola a todos".into() }));
         assert!(l.partial.is_none());
         assert_eq!(l.segments.len(), 1);
         assert_eq!((l.mic, l.system), (0.5, 0.2));
@@ -219,7 +340,7 @@ mod tests {
     fn without_live_transcript_nothing_is_shown_but_the_clock() {
         let mut l = Live::new("p".into(), "b".into(), "T".into(), 0, false);
         l.apply(EngineEvent::Partial { speaker: "A".into(), text: "x".into() });
-        l.apply(EngineEvent::Final(Segment { start_ms: None, speaker: "A".into(), text: "x".into() }));
+        l.apply(EngineEvent::Final(Segment { end_ms: None, start_ms: None, speaker: "A".into(), text: "x".into() }));
         assert!(l.segments.is_empty() && l.partial.is_none());
     }
 
@@ -271,7 +392,7 @@ mod tests {
     fn a_muted_track_shows_no_level() {
         let mut l = live();
         l.mic_muted = true;
-        l.apply(EngineEvent::Level { mic: 0.7, system: 0.4 });
+        l.apply(EngineEvent::Level { mic: 0.7, system: 0.4, muted_mic: None });
         assert_eq!((l.mic, l.system), (0., 0.4));
     }
 
@@ -281,5 +402,87 @@ mod tests {
         l.apply(EngineEvent::Failed(EngineError::MicPermission));
         assert_eq!(l.phase, Phase::Failed);
         assert!(!l.is_active());
+    }
+
+    /// `n` level events, 100 ms of recording each.
+    fn level(l: &mut Live, system: f32, muted_mic: Option<f32>, n: usize) {
+        for _ in 0..n {
+            l.elapsed_ms += 100;
+            l.apply(EngineEvent::Level { mic: 0.3, system, muted_mic });
+        }
+    }
+
+    #[test]
+    fn talking_into_a_muted_microphone_is_warned_until_it_stops_or_is_dismissed() {
+        let mut l = live();
+        l.set_muted(true, true);
+        level(&mut l, 0.2, Some(0.02), 30);
+        assert_eq!(l.alert(), None, "a quiet room is not talking");
+        level(&mut l, 0.2, Some(0.5), 4);
+        assert_eq!(l.alert(), None, "a cough is not talking");
+        level(&mut l, 0.2, Some(0.5), 10);
+        assert_eq!(l.alert(), Some(Alert::TalkingMuted));
+        level(&mut l, 0.2, Some(0.02), 3);
+        assert_eq!(l.alert(), Some(Alert::TalkingMuted), "a pause between words keeps it");
+        l.dismiss_alert(Alert::TalkingMuted);
+        level(&mut l, 0.2, Some(0.5), 10);
+        assert_eq!(l.alert(), None, "dismissed while the talking goes on");
+        level(&mut l, 0.2, Some(0.02), TALK_MAX as usize);
+        level(&mut l, 0.2, Some(0.5), 10);
+        assert_eq!(l.alert(), Some(Alert::TalkingMuted), "back after a silence");
+        l.set_muted(true, false);
+        assert_eq!(l.alert(), None, "unmuting ends it");
+        l.phase = Phase::Paused;
+        l.set_muted(true, true);
+        level(&mut l, 0.2, Some(0.5), 20);
+        assert_eq!(l.alert(), None, "not while paused");
+    }
+
+    #[test]
+    fn a_silent_system_track_is_warned_after_thirty_seconds() {
+        let mut l = live();
+        level(&mut l, 0.0, None, (SILENT_SYSTEM_MS / 100) as usize);
+        assert_eq!(l.alert(), None);
+        level(&mut l, 0.0, None, 1);
+        assert_eq!(l.alert(), Some(Alert::NoSystemAudio));
+        l.dismiss_alert(Alert::NoSystemAudio);
+        level(&mut l, 0.0, None, 50);
+        assert_eq!(l.alert(), None);
+        level(&mut l, 0.1, None, 1);
+        level(&mut l, 0.0, None, (SILENT_SYSTEM_MS / 100) as usize + 1);
+        assert_eq!(l.alert(), Some(Alert::NoSystemAudio), "sound came and went: warned again");
+        l.set_muted(false, true);
+        assert_eq!(l.alert(), None, "a muted system track is meant to be silent");
+        let mut off = live();
+        off.system_on = false;
+        level(&mut off, 0.0, None, 400);
+        assert_eq!(off.alert(), None, "not recorded at all");
+    }
+
+    #[test]
+    fn a_recovered_bookmark_keeps_its_note() {
+        let mut l = live();
+        l.apply(EngineEvent::Bookmark { at_ms: 4_000, kind: BookmarkType::Decision, label: "Se aprueba".into() });
+        assert_eq!((l.bookmarks[0].kind, l.bookmarks[0].label.as_str()), (BookmarkType::Decision, "Se aprueba"));
+    }
+
+    #[test]
+    fn a_long_recording_is_reminded_at_two_hours_then_every_hour() {
+        let mut l = live();
+        l.elapsed_ms = 3_599_000 * 2;
+        assert_eq!(l.due_reminder(), None);
+        l.elapsed_ms = 7_200_000;
+        assert_eq!(l.due_reminder(), Some(2));
+        assert_eq!(l.due_reminder(), None, "once");
+        l.elapsed_ms = 10_900_000;
+        assert_eq!(l.due_reminder(), Some(3));
+        assert_eq!(l.alert(), Some(Alert::Long), "the reminder stays on the bar and the floating window");
+        l.dismiss_alert(Alert::Long);
+        assert_eq!(l.alert(), None);
+        l.elapsed_ms = 4 * 3_600_000;
+        assert_eq!(l.due_reminder(), Some(4));
+        assert_eq!(l.alert(), Some(Alert::Long), "a new hour asks again");
+        l.problems.push(EngineError::DiskLow { free_mb: 900, minutes_left: 60 });
+        assert_eq!(l.alert(), Some(Alert::DiskLow), "a full disk comes before the reminder");
     }
 }

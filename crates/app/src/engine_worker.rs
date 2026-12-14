@@ -332,18 +332,18 @@ impl WorkerEngine {
             Event::Ready { backend, device, model, load_ms } => {
                 eprintln!("[folio] meeting model {model} ready on {backend}{} in {load_ms} ms", device.map(|d| format!(" ({d})")).unwrap_or_default());
             }
-            Event::Level { t_ms, mic, system } => {
+            Event::Level { t_ms, mic, system, muted_mic } => {
                 if let Some(s) = self.session.as_mut() {
                     s.elapsed_ms = t_ms;
                 }
-                self.out.push(EngineEvent::Level { mic, system });
+                self.out.push(EngineEvent::Level { mic, system, muted_mic });
             }
             Event::Partial { lane, text, .. } => self.out.push(EngineEvent::Partial { speaker: lane.speaker().into(), text }),
-            Event::Final(l) => self.out.push(EngineEvent::Final(Segment { start_ms: Some(l.start_ms), speaker: l.who().to_string(), text: l.text })),
-            Event::Bookmark { at_ms, kind } => {
+            Event::Final(l) => self.out.push(EngineEvent::Final(Segment { end_ms: Some(l.end_ms), start_ms: Some(l.start_ms), speaker: l.who().to_string(), text: l.text })),
+            Event::Bookmark { at_ms, kind, label } => {
                 // only a recovered session sends its bookmarks back (live ones are added by the app)
                 if self.session.as_ref().is_some_and(|s| s.mode == Mode::Recovering) {
-                    self.out.push(EngineEvent::Bookmark { at_ms, kind: BookmarkType::parse(Some(&kind)) });
+                    self.out.push(EngineEvent::Bookmark { at_ms, kind: BookmarkType::parse(Some(&kind)), label });
                 }
             }
             Event::Progress { step, done, total } => {
@@ -375,7 +375,7 @@ impl WorkerEngine {
                 let Some(s) = self.session.take() else { return };
                 let name = if model.is_empty() { s.model_name.clone() } else { model };
                 self.finished = Some((s.dir.clone(), name));
-                let segments = lines.into_iter().map(|l| Segment { start_ms: Some(l.start_ms), speaker: l.who().to_string(), text: l.text }).collect();
+                let segments = lines.into_iter().map(|l| Segment { end_ms: Some(l.end_ms), start_ms: Some(l.start_ms), speaker: l.who().to_string(), text: l.text }).collect();
                 self.out.push(EngineEvent::Finished { segments, audio: audio.map(|p| p.to_string_lossy().into_owned()), duration_ms });
             }
             Event::Failed { kind, message } => {
@@ -462,6 +462,15 @@ impl MeetingEngine for WorkerEngine {
 
     fn bookmark(&mut self, kind: BookmarkType) {
         self.send(&Cmd::Bookmark { kind: kind.stored().into() });
+    }
+
+    fn set_marks(&mut self, marks: &[crate::meeting::Bookmark]) {
+        // an older worker would only log it: its journal keeps the bookmarks as first made
+        if info().protocol.is_some_and(|p| p < 5) || self.session.as_ref().is_none_or(|s| s.mode != Mode::Recording) {
+            return;
+        }
+        let marks = marks.iter().map(|b| folio_meeting::proto::Mark { at_ms: b.at_ms, kind: b.kind.stored().into(), label: b.label.clone() }).collect();
+        self.send(&Cmd::Marks { marks });
     }
 
     fn set_muted(&mut self, mic: bool, on: bool) {

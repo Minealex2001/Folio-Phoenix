@@ -118,6 +118,8 @@ impl Bookmark {
 pub struct Segment {
     /// Minute of the turn in the recording; `None` for transcripts made by the old app (no times stored).
     pub start_ms: Option<i64>,
+    /// End of the turn (recordings made since the "saltar silencios" player); `None` before.
+    pub end_ms: Option<i64>,
     /// Speaker label as stored ("Speaker 1", "Marta"); empty for a line with no label.
     pub speaker: String,
     pub text: String,
@@ -138,8 +140,8 @@ pub fn parse_transcript(text: &str) -> Vec<Segment> {
     text.lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| match split_speaker(l) {
-            Some((s, t)) => Segment { start_ms: None, speaker: s.to_string(), text: t.trim_end().to_string() },
-            None => Segment { start_ms: None, speaker: String::new(), text: l.trim().to_string() },
+            Some((s, t)) => Segment { end_ms: None, start_ms: None, speaker: s.to_string(), text: t.trim_end().to_string() },
+            None => Segment { end_ms: None, start_ms: None, speaker: String::new(), text: l.trim().to_string() },
         })
         .collect()
 }
@@ -159,6 +161,7 @@ fn segments_from_value(v: &Value) -> Option<Vec<Segment>> {
             .filter_map(|s| {
                 let m = s.as_object()?;
                 Some(Segment {
+                    end_ms: m.get("endMs").and_then(Value::as_f64).map(|n| n as i64),
                     start_ms: m.get("startMs").and_then(Value::as_f64).map(|n| n as i64),
                     speaker: m.get("speaker").and_then(Value::as_str).unwrap_or("").to_string(),
                     text: m.get("text").and_then(Value::as_str)?.to_string(),
@@ -175,6 +178,9 @@ fn segments_to_value(segs: &[Segment]) -> Value {
                 let mut m = Map::new();
                 if let Some(t) = s.start_ms {
                     m.insert("startMs".into(), t.into());
+                }
+                if let Some(t) = s.end_ms {
+                    m.insert("endMs".into(), t.into());
                 }
                 m.insert("speaker".into(), s.speaker.clone().into());
                 m.insert("text".into(), s.text.clone().into());
@@ -305,6 +311,58 @@ pub fn fingerprint(segs: &[Segment], bins: usize) -> Vec<Option<usize>> {
         at += w;
     }
     out
+}
+
+/// Where turn `i` sits along [`fingerprint`]'s bar (the middle of its words), 0..=1.
+pub fn segment_fraction(segs: &[Segment], i: usize) -> f32 {
+    let w = |s: &Segment| s.text.split_whitespace().count().max(1);
+    let total: usize = segs.iter().map(w).sum();
+    if total == 0 || i >= segs.len() {
+        return 0.;
+    }
+    let before: usize = segs[..i].iter().map(w).sum();
+    (before as f32 + w(&segs[i]) as f32 / 2.) / total as f32
+}
+
+/// A silence shorter than this is played (pauses between sentences are part of the talk).
+pub const SILENCE_MIN_MS: i64 = 1_500;
+/// Playback lands this long before the next voice, so its first word is not cut.
+const SILENCE_LEAD_MS: i64 = 300;
+/// Speaking rate used to guess where a turn without an end (older recordings) stops.
+const MS_PER_WORD: i64 = 450;
+
+/// The stretches of the recording where someone speaks, merged, from the turns' times. A turn with no end
+/// (recorded before ends were kept) is given one from its words, never past the next turn.
+pub fn speech_spans(segs: &[Segment]) -> Vec<(i64, i64)> {
+    let timed: Vec<&Segment> = segs.iter().filter(|s| s.start_ms.is_some()).collect();
+    let mut spans: Vec<(i64, i64)> = Vec::new();
+    for (k, s) in timed.iter().enumerate() {
+        let a = s.start_ms.unwrap_or(0);
+        let next = timed.get(k + 1).and_then(|n| n.start_ms);
+        let guess = a + s.text.split_whitespace().count().max(1) as i64 * MS_PER_WORD + 600;
+        let b = s.end_ms.unwrap_or_else(|| next.map_or(guess, |n| guess.min(n))).max(a);
+        spans.push((a, b));
+    }
+    spans.sort();
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    for (a, b) in spans {
+        match out.last_mut() {
+            Some(l) if a < l.1 + SILENCE_MIN_MS => l.1 = l.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// With «Saltar silencios»: where playback at `pos` should jump, when it is in a silence of at least
+/// [`SILENCE_MIN_MS`] before the next voice. `None`: keep playing (inside speech, a short gap, or after
+/// the last voice).
+pub fn skip_silence(spans: &[(i64, i64)], pos: i64) -> Option<i64> {
+    if spans.iter().any(|&(a, b)| pos >= a - SILENCE_LEAD_MS && pos < b) {
+        return None;
+    }
+    let next = spans.iter().find(|&&(a, _)| a > pos)?.0;
+    (next - pos >= SILENCE_MIN_MS).then_some(next - SILENCE_LEAD_MS)
 }
 
 // ------------------------------------------------------------------ summary and actions
@@ -538,6 +596,9 @@ pub fn add_bookmark(block: &mut Block, b: &Bookmark) {
     }
 }
 
+/// Longest bookmark note.
+pub const BOOKMARK_LABEL_MAX: usize = 80;
+
 /// Change bookmark `id`: its type and / or its label (trimmed, at most 80 characters; empty removes it).
 /// Returns whether it exists and changed.
 pub fn update_bookmark(block: &mut Block, id: &str, kind: Option<BookmarkType>, label: Option<&str>) -> bool {
@@ -551,7 +612,7 @@ pub fn update_bookmark(block: &mut Block, id: &str, kind: Option<BookmarkType>, 
         changed = true;
     }
     if let Some(l) = label {
-        let l: String = l.trim().chars().take(80).collect();
+        let l: String = l.trim().chars().take(BOOKMARK_LABEL_MAX).collect();
         let old = m.get("label").and_then(Value::as_str).unwrap_or("").to_string();
         if l != old {
             if l.is_empty() {
@@ -642,6 +703,91 @@ pub fn store_recording(block: &mut Block, segs: &[Segment], started_at_ms: i64, 
     if !model.is_empty() {
         block.extra.insert("meetingNoteModel".into(), model.into());
     }
+}
+
+/// Correct turn `i`: its words (`text`, trimmed; empty removes the turn) and / or who said it (`speaker`,
+/// 2..=30 characters, no `:`, as speaker names are). False when nothing changed or the values are not valid.
+pub fn edit_segment(block: &mut Block, i: usize, text: Option<&str>, speaker: Option<&str>) -> bool {
+    let Some(m) = Meeting::from_block(block) else { return false };
+    let mut segs = m.segments;
+    if i >= segs.len() {
+        return false;
+    }
+    let mut changed = false;
+    if let Some(sp) = speaker.map(str::trim) {
+        let n = sp.chars().count();
+        if !(2..=30).contains(&n) || sp.contains(':') {
+            return false;
+        }
+        if segs[i].speaker != sp {
+            segs[i].speaker = sp.to_string();
+            changed = true;
+        }
+    }
+    if let Some(tx) = text {
+        let tx = tx.split_whitespace().collect::<Vec<_>>().join(" ");
+        if tx.is_empty() {
+            segs.remove(i);
+            changed = true;
+        } else if segs[i].text != tx {
+            segs[i].text = tx;
+            changed = true;
+        }
+    }
+    if changed {
+        block.text = transcript_text(&segs);
+        block.extra.insert("meetingNoteSegments".into(), segments_to_value(&segs));
+    }
+    changed
+}
+
+/// Keep only `from_ms..to_ms` of the recording (the audio was cut to it): turns, bookmarks and the times of
+/// decisions and actions move to the new start; what falls outside goes. Old turns with no time stay.
+pub fn trim_recording(block: &mut Block, from_ms: i64, to_ms: i64) -> bool {
+    let Some(m) = Meeting::from_block(block) else { return false };
+    if from_ms < 0 || to_ms <= from_ms {
+        return false;
+    }
+    let inside = |t: i64| t >= from_ms && t < to_ms;
+    let segs: Vec<Segment> = m
+        .segments
+        .into_iter()
+        .filter(|s| s.start_ms.is_none_or(|a| inside(a) || s.end_ms.is_some_and(|e| e > from_ms && a < to_ms)))
+        .map(|mut s| {
+            s.start_ms = s.start_ms.map(|a| (a - from_ms).max(0));
+            s.end_ms = s.end_ms.map(|e| (e.min(to_ms) - from_ms).max(0));
+            s
+        })
+        .collect();
+    block.text = transcript_text(&segs);
+    block.extra.insert("meetingNoteSegments".into(), segments_to_value(&segs));
+    if let Some(Value::Array(a)) = block.extra.get_mut("meetingNoteBookmarks") {
+        a.retain(|b| b.get("timestampMs").and_then(Value::as_f64).is_some_and(|t| inside(t as i64)));
+        for b in a.iter_mut().filter_map(Value::as_object_mut) {
+            let t = b.get("timestampMs").and_then(Value::as_f64).unwrap_or(0.) as i64;
+            b.insert("timestampMs".into(), (t - from_ms).into());
+        }
+    }
+    if let Some(sm) = block.extra.get_mut("meetingNoteSummary").and_then(Value::as_object_mut) {
+        for key in ["decisions", "actionItems"] {
+            if let Some(Value::Array(a)) = sm.get_mut(key) {
+                for x in a.iter_mut().filter_map(Value::as_object_mut) {
+                    if let Some(t) = x.get("atMs").and_then(Value::as_f64).map(|t| t as i64) {
+                        if inside(t) {
+                            x.insert("atMs".into(), (t - from_ms).into());
+                        } else {
+                            x.remove("atMs");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    block.extra.insert("meetingNoteDurationMs".into(), (to_ms - from_ms).into());
+    if let Some(st) = m.started_at_ms {
+        block.extra.insert("meetingNoteStartedAtMs".into(), (st + from_ms).into());
+    }
+    true
 }
 
 /// A new, empty `meeting_note` block (what "Nueva reunión" inserts).
@@ -822,8 +968,8 @@ mod tests {
     fn rename_keeps_segments_in_step() {
         let mut b = old_block();
         let segs = vec![
-            Segment { start_ms: Some(1000), speaker: "Speaker 1".into(), text: "Hola".into() },
-            Segment { start_ms: Some(9000), speaker: "Speaker 2".into(), text: "Vale".into() },
+            Segment { end_ms: None, start_ms: Some(1000), speaker: "Speaker 1".into(), text: "Hola".into() },
+            Segment { end_ms: None, start_ms: Some(9000), speaker: "Speaker 2".into(), text: "Vale".into() },
         ];
         store_recording(&mut b, &segs, 1_000, 60_000, "small");
         assert_eq!(b.text, "Speaker 1: Hola\nSpeaker 2: Vale");
@@ -875,9 +1021,9 @@ mod tests {
     #[test]
     fn search_finds_hits_ignoring_case_and_accents() {
         let segs = vec![
-            Segment { start_ms: Some(62_000), speaker: "A".into(), text: "La LATENCIA sube; otra latencia más".into() },
-            Segment { start_ms: None, speaker: "B".into(), text: "Sin nada".into() },
-            Segment { start_ms: Some(90_000), speaker: "A".into(), text: "¿Cuánto cuesta? cuanto".into() },
+            Segment { end_ms: None, start_ms: Some(62_000), speaker: "A".into(), text: "La LATENCIA sube; otra latencia más".into() },
+            Segment { end_ms: None, start_ms: None, speaker: "B".into(), text: "Sin nada".into() },
+            Segment { end_ms: None, start_ms: Some(90_000), speaker: "A".into(), text: "¿Cuánto cuesta? cuanto".into() },
         ];
         let h = search_transcript(&segs, "latencia");
         assert_eq!(h.len(), 2);
@@ -891,7 +1037,7 @@ mod tests {
 
     #[test]
     fn fingerprint_and_shares() {
-        let s = |who: &str, words: usize| Segment { start_ms: None, speaker: who.into(), text: vec!["x"; words].join(" ") };
+        let s = |who: &str, words: usize| Segment { end_ms: None, start_ms: None, speaker: who.into(), text: vec!["x"; words].join(" ") };
         let segs = vec![s("A", 10), s("B", 30), s("A", 10), s("", 5)];
         let sh = speaker_shares(&segs);
         assert_eq!(sh.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), vec!["A", "B"]);
@@ -941,7 +1087,7 @@ mod tests {
         assert_eq!(clock(3_725_000), "1:02:05");
         assert_eq!(length_label(2_300_000), "38 min");
         let mut b = old_block();
-        store_recording(&mut b, &[Segment { start_ms: Some(62_000), speaker: "Marta".into(), text: "Hola".into() }], 0, 62_000, "");
+        store_recording(&mut b, &[Segment { end_ms: None, start_ms: Some(62_000), speaker: "Marta".into(), text: "Hola".into() }], 0, 62_000, "");
         let md = export_markdown("Revisión", Some("10 de diciembre a las 18:01"), &Meeting::from_block(&b).unwrap());
         assert!(md.starts_with("## Revisión\n\n10 de diciembre a las 18:01 · 1 min\n"), "{md}");
         assert!(md.contains("### Resumen") && md.contains("- [ ] Medir la latencia") && md.contains("- [x] Revisar el foco"));
@@ -991,4 +1137,67 @@ mod tests {
         assert!(!remove_bookmark(&mut b, &id2));
         assert_eq!(Meeting::from_block(&b).unwrap().bookmarks.len(), 1);
     }
+
+    fn recorded() -> Block {
+        let mut b = new_block("m".into(), "Revisión", None);
+        let segs = vec![
+            Segment { start_ms: Some(1_000), end_ms: Some(4_000), speaker: "Hablante 1".into(), text: "Hola a todos.".into() },
+            Segment { start_ms: Some(6_000), end_ms: Some(9_000), speaker: "Hablante 2".into(), text: "Empezamos con la latensia.".into() },
+            Segment { start_ms: Some(12_000), end_ms: Some(15_000), speaker: "Hablante 1".into(), text: "Vale.".into() },
+        ];
+        store_recording(&mut b, &segs, 1_700_000_000_000, 20_000, "base");
+        b
+    }
+
+    #[test]
+    fn a_turn_is_corrected_moved_to_another_speaker_or_removed() {
+        let mut b = recorded();
+        assert!(edit_segment(&mut b, 1, Some("  Empezamos con   la latencia. "), None));
+        assert!(!edit_segment(&mut b, 1, Some("Empezamos con la latencia."), None), "no change");
+        assert!(edit_segment(&mut b, 1, None, Some("Marta")));
+        assert!(!edit_segment(&mut b, 1, None, Some("M")), "too short for a speaker");
+        assert!(!edit_segment(&mut b, 1, None, Some("A: b")));
+        assert!(!edit_segment(&mut b, 9, Some("x"), None));
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!((m.segments[1].speaker.as_str(), m.segments[1].text.as_str()), ("Marta", "Empezamos con la latencia."));
+        assert_eq!(m.segments[1].end_ms, Some(9_000), "times are kept");
+        assert!(b.text.contains("Marta: Empezamos con la latencia."), "{}", b.text);
+        assert!(edit_segment(&mut b, 0, Some("   "), None));
+        assert_eq!(Meeting::from_block(&b).unwrap().segments.len(), 2);
+    }
+
+    #[test]
+    fn trimming_moves_everything_to_the_new_start() {
+        let mut b = recorded();
+        add_bookmark(&mut b, &Bookmark { id: "a".into(), at_ms: 2_000, kind: BookmarkType::Note, label: String::new(), created_at_ms: None });
+        add_bookmark(&mut b, &Bookmark { id: "b".into(), at_ms: 7_000, kind: BookmarkType::Decision, label: String::new(), created_at_ms: None });
+        assert!(!trim_recording(&mut b, 5_000, 5_000));
+        assert!(trim_recording(&mut b, 5_000, 13_000));
+        let m = Meeting::from_block(&b).unwrap();
+        let starts: Vec<_> = m.segments.iter().map(|s| (s.start_ms, s.end_ms)).collect();
+        assert_eq!(starts, vec![(Some(1_000), Some(4_000)), (Some(7_000), Some(8_000))], "the first turn is gone, the last is cut at the end");
+        assert_eq!(m.bookmarks.iter().map(|x| (x.id.as_str(), x.at_ms)).collect::<Vec<_>>(), vec![("b", 2_000)]);
+        assert_eq!(m.duration_ms, Some(8_000));
+        assert_eq!(m.started_at_ms, Some(1_700_000_005_000));
+    }
+
+    #[test]
+    fn silences_are_skipped_but_short_pauses_are_played() {
+        let seg = |a: i64, e: Option<i64>, text: &str| Segment { start_ms: Some(a), end_ms: e, speaker: "A".into(), text: text.into() };
+        let segs = vec![seg(1_000, Some(4_000), "uno"), seg(4_800, Some(6_000), "dos"), seg(20_000, Some(22_000), "tres")];
+        let spans = speech_spans(&segs);
+        assert_eq!(spans, vec![(1_000, 6_000), (20_000, 22_000)], "a 0,8 s pause joins two turns");
+        assert_eq!(skip_silence(&spans, 0), None, "the first second is not worth a jump");
+        assert_eq!(skip_silence(&spans, 3_000), None, "speaking");
+        assert_eq!(skip_silence(&spans, 6_500), Some(19_700), "a 14 s silence");
+        assert_eq!(skip_silence(&spans, 19_000), None, "too close to the next voice");
+        assert_eq!(skip_silence(&spans, 23_000), None, "after the last voice");
+        // Older turns have no end: it is guessed from the words, never past the next turn.
+        let old = vec![seg(0, None, "una frase de cinco palabras"), seg(30_000, None, "otra")];
+        assert_eq!(speech_spans(&old), vec![(0, 2_850), (30_000, 31_050)]);
+        let close = vec![seg(0, None, "una frase de cinco palabras"), seg(1_000, None, "otra")];
+        assert_eq!(speech_spans(&close), vec![(0, 2_050)]);
+        assert!((segment_fraction(&segs, 1) - 0.5).abs() < 1e-6);
+    }
 }
+

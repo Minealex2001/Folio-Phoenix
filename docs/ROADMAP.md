@@ -101,7 +101,7 @@ se indica. De macOS y Linux se dice «probado en CI» o «solo compila»; nadie 
 | Necesario | Estado | Notas |
 |---|---|---|
 | Editor, tareas, Kanban, calendario, grafo | Hecho | Todos los bloques de la app anterior (PR #13: ecuación, Mermaid, columnas, botón de plantilla, base de datos, lienzo, Drive), probados en Linux; Windows y macOS solo en CI. Calendario con fichas, series, avisos y calendarios propios (PR #19). Pendientes menores en `CLAUDE.md` |
-| Reuniones con transcripción y hablantes | Hecho | Falta probar con llamadas reales largas. Añadido: reuniones desde el calendario y «Llamada detectada» (PR #20; Linux probado, Windows y macOS solo compilan). Abierto: audio en libretas cifradas sin descifrarlo entero (PR #7, solo el encargo) |
+| Reuniones con transcripción y hablantes | Hecho | Falta probar con llamadas reales largas. Añadido: reuniones desde el calendario y «Llamada detectada» (PR #20; Linux probado, Windows y macOS solo compilan). Audio de libretas cifradas leído por trozos (sin descifrarlo entero) |
 | Libretas cifradas | Hecho | Desbloqueo rápido (PR #12): Linux probado en CI; Windows Hello y Touch ID solo compilan, los prueba el dueño |
 | Folio en la bandeja, instancia única | Hecho | Icono provisional. macOS y Linux escritos (PR #3), sin ver en un Mac |
 | **Instalador y actualizador** | Hecho, sin firma de código | PR #1, #2 y #17. Tres canales; Nightly aparte con sus datos y ya publicada en GitHub Releases desde `master`. Instaladores de Windows, macOS (dmg) y AppImage instalados y arrancados en CI. Actualizaciones firmadas con la clave propia. Falta: certificados de Windows y Apple (los compra el dueño, `docs/FIRMA.md`), ver una actualización real de punta a punta en el PC del dueño y estrenar el canal Beta |
@@ -491,6 +491,12 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 20 | Silenciar el micrófono o el audio del sistema mientras se graba | Hecho | El reloj sigue y el tramo silenciado se graba como silencio. Protocolo del motor 4: un motor antiguo avisa y sigue grabando. Probado con fuentes de fichero, no con dispositivos reales | |
 | 20 | Cambiar el nombre de una reunión terminada | Hecho | Desde la cabecera o la lista; si la página se llamaba igual, cambia con ella, y al renombrar la página la reunión la sigue | |
 | 20 | Borrar una reunión o solo su audio, con confirmación | Hecho | Si es su propia página va a la papelera; si la página tiene más contenido se guarda antes una versión en el historial. Borrar solo el audio, sin probar en la app (el motor simulado no guarda audio) | |
+| 20 | Avisos en vivo: micrófono silenciado al hablar, audio del sistema sin señal, duración y disco | Hecho | Probado con el motor simulado | |
+| 20 | Notas con la hora mientras se graba | Hecho | Desde la página y la ventana flotante | |
+| 20 | Corregir la transcripción: texto, quién lo dijo, borrar una línea | Hecho | | |
+| 20 | Asistentes del evento como nombres de hablante | Hecho | ICS, Microsoft y calendario del sistema; macOS «solo compila» | |
+| 20 | Saltar silencios al reproducir y coincidencias de búsqueda en la barra | Hecho | | |
+| 20 | Recortar el audio y guardarlo como WAV | Hecho | Sin probar en la app con una libreta cifrada | |
 | 20, 50 | Métricas: tiempo de palabra por hablante y duración | Falta | | Beta |
 
 ### §21 Colaboración en tiempo real

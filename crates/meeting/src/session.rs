@@ -32,6 +32,7 @@ pub enum Ctl {
     Pause,
     Resume,
     Bookmark(String),
+    Marks(Vec<crate::proto::Mark>),
     /// Silence one track (`true`) or bring it back.
     Mute(Lane, bool),
     Meta(Value),
@@ -384,6 +385,7 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
     let mut stop = false;
     let mut last_level = Instant::now();
     let (mut lvl_m, mut lvl_s): (Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new());
+    let mut lvl_muted: Vec<f32> = Vec::new();
     let mut last_partial = Instant::now();
     let mut partial_len = [0usize; 2];
     let mut next_disk = Instant::now();
@@ -414,6 +416,9 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
                     let at = (t_samples * 1000 / SEG_RATE as u64) as i64;
                     let _ = core.journal.add(&Rec::Bookmark { at_ms: at, kind }, false);
                 }
+                Ok(Ctl::Marks(marks)) => {
+                    let _ = core.journal.add(&Rec::Marks { marks }, false);
+                }
                 Ok(Ctl::Meta(m)) => {
                     let _ = core.journal.add(&Rec::Meta { meta: m }, true);
                 }
@@ -428,6 +433,10 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
         }
         let mut pulled = source.pull();
         // a muted track records silence: zeroed here, before anything keeps, measures or transcribes it
+        // (the muted microphone is only measured first, for "you are talking muted")
+        if muted[0] && !paused {
+            lvl_muted.extend_from_slice(&pulled.mic);
+        }
         if muted[0] {
             pulled.mic.iter_mut().for_each(|x| *x = 0.0);
         }
@@ -499,7 +508,9 @@ pub fn record(mut cfg: Config, mut source: Box<dyn AudioSource>, loader: Loader,
         }
         if last_level.elapsed() >= Duration::from_millis(100) {
             let t_ms = (t_samples * 1000 / SEG_RATE as u64) as i64;
-            emit(Event::Level { t_ms, mic: dsp::meter(dsp::rms(&lvl_m)), system: dsp::meter(dsp::rms(&lvl_s)) });
+            let muted_mic = muted[0].then(|| dsp::meter(dsp::rms(&lvl_muted)));
+            emit(Event::Level { t_ms, mic: dsp::meter(dsp::rms(&lvl_m)), system: dsp::meter(dsp::rms(&lvl_s)), muted_mic });
+            lvl_muted.clear();
             lvl_m.clear();
             lvl_s.clear();
             last_level = Instant::now();
@@ -584,8 +595,8 @@ pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name:
     } else {
         core.diar = speakers;
     }
-    for (at, kind) in &st.bookmarks {
-        emit(Event::Bookmark { at_ms: *at, kind: kind.clone() });
+    for m in &st.bookmarks {
+        emit(Event::Bookmark { at_ms: m.at_ms, kind: m.kind.clone(), label: m.label.clone() });
     }
     let duration_ms = st.stopped.unwrap_or_else(|| st.recorded_ms());
     if st.finished.is_none() {

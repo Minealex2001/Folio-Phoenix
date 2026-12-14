@@ -65,6 +65,26 @@ impl Comp {
     }
 }
 
+/// The people of an event (`ATTENDEE`, RFC 5545 §3.8.4.1): each one's common name (`CN`), else the
+/// address without `mailto:`. Resources and rooms (`CUTYPE=RESOURCE|ROOM`) are left out; no repeats.
+fn attendee_names(props: &[Line]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for l in props.iter().filter(|l| l.name == "ATTENDEE") {
+        if l.param("CUTYPE").is_some_and(|c| c.eq_ignore_ascii_case("RESOURCE") || c.eq_ignore_ascii_case("ROOM")) {
+            continue;
+        }
+        let cn = l.param("CN").map(|c| c.trim().trim_matches('"').trim().to_string()).filter(|c| !c.is_empty());
+        let name = cn.unwrap_or_else(|| {
+            let v = l.value.trim();
+            v.get(..7).filter(|p| p.eq_ignore_ascii_case("mailto:")).map(|_| &v[7..]).unwrap_or(v).to_string()
+        });
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 /// Undo RFC 5545 line folding: a line starting with a space or tab continues the previous one.
 pub fn unfold(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -420,6 +440,7 @@ pub fn parse(text: &str) -> Result<IcsDoc, IcsError> {
             external_id = format!("{external_id}#{}", rid_key(rid));
         }
         let url = c.prop("URL").map(|l| l.value.trim().to_string()).filter(|s| !s.is_empty());
+        let attendees = attendee_names(&c.props);
         doc.items.push(ExternalItem {
             external_id,
             kind: if is_todo { ItemKind::Task } else { ItemKind::Event },
@@ -434,6 +455,7 @@ pub fn parse(text: &str) -> Result<IcsDoc, IcsError> {
                 url,
                 // Reminders of a subscribed calendar are its owner's, not ours.
                 alarms: Vec::new(),
+                attendees,
                 raw: None,
             },
             editable: false,
@@ -829,4 +851,17 @@ mod tests {
         assert_eq!(lines.iter().filter(|l| **l == "END:VEVENT").count(), 1);
         assert!(out.contains("DTSTART:20261210T100000\r\n"));
     }
+
+    #[test]
+    fn attendees_are_read_by_name_or_address() {
+        let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20260616T100000Z\r\nSUMMARY:Revisión\r\n\
+ATTENDEE;CN=\"Marta Ruiz\";ROLE=REQ-PARTICIPANT:mailto:marta@example.com\r\n\
+ATTENDEE:MAILTO:luis@example.com\r\n\
+ATTENDEE;CUTYPE=ROOM;CN=Sala 1:mailto:sala@example.com\r\n\
+ATTENDEE;CN=Marta Ruiz:mailto:marta@example.com\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let doc = parse(text).unwrap();
+        assert_eq!(doc.items[0].data.attendees, vec!["Marta Ruiz".to_string(), "luis@example.com".to_string()]);
+    }
 }
+

@@ -98,13 +98,18 @@ pub struct StartConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineEvent {
     /// Input levels, 0..=1.
-    Level { mic: f32, system: f32 },
+    Level {
+        mic: f32,
+        system: f32,
+        /// While the microphone is muted: how loud it is (never recorded), for "you are talking muted".
+        muted_mic: Option<f32>,
+    },
     /// The line being spoken now; it changes until a `Final` replaces it.
     Partial { speaker: String, text: String },
     /// A settled turn.
     Final(Segment),
     /// The engine added a bookmark by itself (a global shortcut, the popup).
-    Bookmark { at_ms: i64, kind: BookmarkType },
+    Bookmark { at_ms: i64, kind: BookmarkType, label: String },
     /// Processing progress after stop: `fraction` 0..=1, or `None` when it cannot be measured.
     Progress { step: Step, fraction: Option<f32>, detail: String },
     /// A non-fatal problem; recording goes on.
@@ -155,6 +160,9 @@ pub trait MeetingEngine {
     fn resume(&mut self);
     /// Add a bookmark at the current time.
     fn bookmark(&mut self, kind: BookmarkType);
+    /// The recording's bookmarks as the app has them now (types and notes), kept with the recording so
+    /// that a recovered meeting has them as they were.
+    fn set_marks(&mut self, _marks: &[crate::meeting::Bookmark]) {}
     /// Mute (`on`) or unmute one track while recording: `mic` = the microphone, else the system output.
     /// A muted track keeps its timeline but records silence (nothing of it is kept or transcribed) and
     /// reports level 0. Survives pause/resume and a worker restart; ignored for a track not recorded.

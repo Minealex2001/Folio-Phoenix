@@ -85,6 +85,8 @@ pub struct MeetingPrefs {
     /// Playback volume, 0..=100, and whether it is muted (the level is kept while muted).
     pub volume: u8,
     pub muted: bool,
+    /// Playback jumps over silences of a second and a half or more (between turns).
+    pub skip_silence: bool,
     /// Name the voices of the system track «Hablante 1..N» when a recording stops (needs its models).
     pub speakers: bool,
     /// «Desde el calendario» (`cal_meet.rs`): the card and system notice when an event with a meeting
@@ -126,6 +128,7 @@ impl Default for MeetingPrefs {
             popup_on_top: true,
             volume: 100,
             muted: false,
+            skip_silence: false,
             speakers: true,
             cal_warn: true,
             cal_warn_min: 0,
@@ -155,6 +158,7 @@ impl MeetingPrefs {
             "popupOnTop": self.popup_on_top,
             "volume": self.volume,
             "muted": self.muted,
+            "skipSilence": self.skip_silence,
             "speakers": self.speakers,
             "calWarn": self.cal_warn,
             "calWarnMin": self.cal_warn_min,
@@ -186,6 +190,7 @@ impl MeetingPrefs {
             popup_on_top: b("popupOnTop", d.popup_on_top),
             volume: v.get("volume").and_then(Value::as_u64).map(|n| n.min(100) as u8).unwrap_or(d.volume),
             muted: b("muted", d.muted),
+            skip_silence: b("skipSilence", d.skip_silence),
             speakers: b("speakers", d.speakers),
             cal_warn: b("calWarn", d.cal_warn),
             cal_warn_min: v.get("calWarnMin").and_then(Value::as_u64).map(|n| n as u32).filter(|n| WARN_MINS.contains(n)).unwrap_or(d.cal_warn_min),
@@ -291,6 +296,7 @@ mod tests {
             popup_on_top: false,
             volume: 35,
             muted: true,
+            skip_silence: true,
             speakers: false,
             cal_warn_min: 10,
             cal_prep: false,

@@ -10,6 +10,7 @@ use folio_store::BlockPatch;
 use folio_ui::motion::{Edge, fade_in, leave, replay_id, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::tokens;
+use gpui::AnimationExt as _;
 use gpui::{
     AnyElement, AnyWindowHandle, Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, ScrollHandle, SharedString, Styled, Subscription, Task,
     WindowHandle, deferred, div, prelude::*, px,
@@ -182,7 +183,7 @@ impl Meet {
         let hub = cx.new(MeetingsHub::new);
         let page = cx.new(MeetingPage::new);
         page.update(cx, |p, _| p.set_editor(editor));
-        let sheet_title = cx.new(|cx| TextField::plain("sheet-title", "Título de la reunión", cx).max_chars(120));
+        let sheet_title = cx.new(|cx| TextField::plain("sheet-title", "Título de la reunión", cx).max_chars(120).wrap());
         let sheet_search = cx.new(|cx| TextField::plain("sheet-page-search", "Buscar página…", cx).max_chars(120));
         let subs = vec![
             cx.subscribe(&hub, |this, _, ev: &HubEvent, cx| this.meet_hub_event(ev, cx)),
@@ -460,8 +461,13 @@ impl FolioApp {
                 cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(10)).ok() }).await;
             }
             let id2 = id.clone();
-            let block = cx
-                .background_spawn(async move { open_reader(&db).and_then(|s| s.load_blocks(&id2)).ok().and_then(|bs| bs.into_iter().find(|b| b.kind == "meeting_note")) })
+            let (block, people) = cx
+                .background_spawn(async move {
+                    let Ok(s) = open_reader(&db) else { return (None, Vec::new()) };
+                    let block = s.load_blocks(&id2).ok().and_then(|bs| bs.into_iter().find(|b| b.kind == "meeting_note"));
+                    let people = block.as_ref().and_then(Meeting::from_block).and_then(|m| m.external).map(|e| crate::cal_meet::attendees(&s, &e)).unwrap_or_default();
+                    (block, people)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 let live = this.meet.live.clone().filter(|l| l.page_id == id);
@@ -471,6 +477,7 @@ impl FolioApp {
                         let reload = page.read(cx).page_id() != id || !page.read(cx).has_audio();
                         page.update(cx, |p, cx| {
                             p.set_meeting(&id, &title, b, Clock::now(), cx);
+                            p.set_attendees(people, cx);
                             p.set_live(live, cx);
                             if let Some(q) = &query {
                                 p.set_query(q, cx);
@@ -494,11 +501,11 @@ impl FolioApp {
     }
 
     /// Open a meeting's audio for the page's player. A plain notebook streams the attachment file itself.
-    /// An encrypted one is decrypted into memory (never to disk) and played from there.
+    /// An encrypted one is decrypted a piece at a time as it plays (never to disk).
     fn meet_load_audio(&mut self, page_id: String, url: String, cx: &mut Context<Self>) {
         enum Audio {
             File(std::path::PathBuf),
-            Bytes(Vec<u8>),
+            Stream(Box<dyn folio_store::ReadSeek>),
         }
         let Some(writer) = self.writer.clone() else { return };
         self.meet.page.update(cx, |p, cx| p.set_audio_loading(&page_id, cx));
@@ -512,16 +519,13 @@ impl FolioApp {
                         if let Ok(Some(p)) = s.attachment_path(&h) {
                             return Ok(Audio::File(p));
                         }
-                        // ponytail: the whole decrypted WAV in memory (~115 MB per hour); a seekable
-                        // decrypting reader in folio-store (the format is 64 KiB chunks) would stream it.
-                        let mut v = Vec::new();
-                        std::io::Read::read_to_end(&mut s.open_attachment_reader(&h)?, &mut v)?;
-                        Ok(Audio::Bytes(v))
+                        // Encrypted: decrypted a 64 KiB chunk at a time as it plays or seeks.
+                        Ok(Audio::Stream(s.open_attachment_seekable(&h)?))
                     })
                     .map_err(|e| format!("{e:#}"))?;
                     match audio {
                         Audio::File(p) => folio_meeting::player::open_file(&p, false),
-                        Audio::Bytes(v) => folio_meeting::player::Player::open(std::io::Cursor::new(v), None),
+                        Audio::Stream(r) => folio_meeting::player::Player::open(r, None),
                     }
                     .map_err(|e| format!("el audio no es un WAV legible ({e})"))
                 })
@@ -573,14 +577,126 @@ impl FolioApp {
             MeetingEvent::CreateAllTasks => self.meet_create_tasks(None, cx),
             MeetingEvent::Export { name, markdown } => self.meet_export(name.clone(), markdown.clone(), cx),
             MeetingEvent::CopyText(t) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(t.clone())),
-            MeetingEvent::Live(c) => self.meet_live_cmd(*c, cx),
+            MeetingEvent::Live(c) => self.meet_live_cmd(c.clone(), cx),
             MeetingEvent::OpenNotes => self.show_main(MainView::Page, cx),
             MeetingEvent::Rename(new) => self.meet_rename(new, cx),
             MeetingEvent::Delete { audio_only } => {
                 let id = self.meet.page.read(cx).page_id().to_string();
                 self.meet_ask_delete(&id, *audio_only, cx);
             }
+            MeetingEvent::TrimAudio { from_ms, to_ms } => self.meet_trim_audio(*from_ms, *to_ms, cx),
+            MeetingEvent::ExportAudio { name } => self.meet_export_audio(name.clone(), cx),
         }
+    }
+
+    /// Keep only `from_ms..to_ms` of the shown meeting's recording: the cut is a new attachment, the
+    /// block follows it (turns, bookmarks, length) and the old recording is let go.
+    fn meet_trim_audio(&mut self, from_ms: i64, to_ms: i64, cx: &mut Context<Self>) {
+        let page_id = self.meet.page.read(cx).page_id().to_string();
+        let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
+        let title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let p2 = page_id.clone();
+            let r = cx
+                .background_spawn(async move {
+                    let mut b = open_reader(&db)?.load_blocks(&p2)?.into_iter().find(|b| b.kind == "meeting_note").ok_or_else(|| anyhow::anyhow!("la reunión ya no está"))?;
+                    let url = Meeting::from_block(&b).and_then(|m| m.audio).ok_or_else(|| anyhow::anyhow!("la reunión no tiene audio"))?;
+                    let src = crate::image::classify(&url);
+                    let src2 = src.clone();
+                    let (old, reader) = crate::attach::on_writer(&writer, move |s| {
+                        let h = crate::attach::resolve_hash(s, &src2)?;
+                        let r = s.open_attachment_seekable(&h)?;
+                        Ok((h, r))
+                    })?;
+                    let tmp = std::env::temp_dir().join(format!("folio-cut-{}-{}.wav", std::process::id(), crate::ids::uuid_v4()));
+                    let cut = crate::meeting_audio::cut_wav(reader, from_ms, to_ms, &tmp);
+                    let len = match cut {
+                        Ok(n) => n,
+                        Err(e) => {
+                            let _ = std::fs::remove_file(&tmp);
+                            return Err(e.into());
+                        }
+                    };
+                    let (bid, pid) = (b.id.clone(), p2.clone());
+                    let tmp2 = tmp.clone();
+                    let stored = crate::attach::on_writer(&writer, move |s| {
+                        let (st, _) = crate::attach::add_any_file(s, &tmp2)?;
+                        s.add_attachment_ref(&st.hash, &pid, &bid)?;
+                        if st.hash != old {
+                            s.remove_attachment_ref(&old, &pid, &bid)?;
+                        }
+                        Ok(st.path)
+                    });
+                    let _ = std::fs::remove_file(&tmp);
+                    let url = stored?;
+                    meeting::trim_recording(&mut b, from_ms, from_ms + len);
+                    b.extra.insert("url".into(), url.clone().into());
+                    anyhow::Ok((b, url, len))
+                })
+                .await;
+            this.update(cx, |this, cx| match r {
+                Ok((b, url, len)) => {
+                    this.meet_write_block(&page_id, b.clone(), cx);
+                    if this.meet.page.read(cx).page_id() == page_id {
+                        this.meet.page.update(cx, |p, cx| p.set_meeting(&page_id, &title, b, Clock::now(), cx));
+                        this.meet_load_audio(page_id.clone(), url, cx);
+                    }
+                    this.toast(format!("Audio recortado: se queda {}.", meeting::clock(len)), folio_ui::overlays::ToastTone::Success, None, cx);
+                }
+                Err(e) => {
+                    crate::diag::warn("meeting_audio_trim_failed", &[]);
+                    this.toast(format!("No se pudo recortar el audio: {e:#}"), folio_ui::overlays::ToastTone::Danger, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Save a copy of the shown meeting's recording where the user picks (a plain WAV, also from an
+    /// encrypted notebook: the user asked for the file).
+    fn meet_export_audio(&mut self, name: String, cx: &mut Context<Self>) {
+        let page_id = self.meet.page.read(cx).page_id().to_string();
+        let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
+        let forced = std::env::var_os("FOLIO_DEBUG_SAVE_DIR").map(std::path::PathBuf::from);
+        let ask = forced.is_none().then(|| {
+            let dir = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
+            cx.prompt_for_new_path(&dir, Some(&name))
+        });
+        cx.spawn(async move |this, cx| {
+            let dest = match (forced, ask) {
+                (Some(dir), _) => Some(dir.join(&name)),
+                (None, Some(rx)) => rx.await.ok().and_then(|r| r.ok()).flatten(),
+                _ => None,
+            };
+            let Some(dest) = dest else { return };
+            let d2 = dest.clone();
+            let r = cx
+                .background_spawn(async move {
+                    let b = open_reader(&db)?.load_blocks(&page_id)?.into_iter().find(|b| b.kind == "meeting_note").ok_or_else(|| anyhow::anyhow!("la reunión ya no está"))?;
+                    let url = Meeting::from_block(&b).and_then(|m| m.audio).ok_or_else(|| anyhow::anyhow!("la reunión no tiene audio"))?;
+                    let src = crate::image::classify(&url);
+                    let reader = crate::attach::on_writer(&writer, move |s| {
+                        let h = crate::attach::resolve_hash(s, &src)?;
+                        s.open_attachment_seekable(&h)
+                    })?;
+                    crate::meeting_audio::export(reader, &d2)?;
+                    anyhow::Ok(())
+                })
+                .await;
+            this.update(cx, |this, cx| match r {
+                Ok(()) => {
+                    let file = dest.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    this.toast(format!("Audio guardado como «{file}»."), folio_ui::overlays::ToastTone::Success, None, cx);
+                }
+                Err(e) => {
+                    crate::diag::warn("meeting_audio_export_failed", &[]);
+                    this.toast(format!("No se pudo guardar el audio: {e:#}"), folio_ui::overlays::ToastTone::Danger, None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     // -- writing -------------------------------------------------------------------------------
@@ -1232,26 +1348,33 @@ impl FolioApp {
                 let at = self.meet.engine.elapsed_ms();
                 let id = l.mark(at, k);
                 self.meet.engine.bookmark(k);
+                self.meet.engine.set_marks(&l.bookmarks);
                 self.meet_mark_confirm(id, at, cx);
             }
             LiveCmd::Retype(k) => {
                 if !l.retype_mark(k) {
                     return;
                 }
+                self.meet.engine.set_marks(&l.bookmarks);
             }
+            LiveCmd::Note(text) if l.is_active() => {
+                let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if text.is_empty() {
+                    return;
+                }
+                let at = self.meet.engine.elapsed_ms();
+                let id = l.mark(at, BookmarkType::Note);
+                if let Some(b) = l.bookmarks.last_mut() {
+                    b.label = text.chars().take(meeting::BOOKMARK_LABEL_MAX).collect();
+                }
+                self.meet.engine.bookmark(BookmarkType::Note);
+                self.meet.engine.set_marks(&l.bookmarks);
+                self.meet_mark_confirm(id, at, cx);
+            }
+            LiveCmd::Dismiss(a) => l.dismiss_alert(a),
             LiveCmd::Mute { mic, on } if l.is_active() && (if mic { l.mic_on } else { l.system_on }) => {
                 self.meet.engine.set_muted(mic, on);
-                if mic {
-                    l.mic_muted = on;
-                    if on {
-                        l.mic = 0.;
-                    }
-                } else {
-                    l.system_muted = on;
-                    if on {
-                        l.system = 0.;
-                    }
-                }
+                l.set_muted(mic, on);
             }
             LiveCmd::Stop if l.is_active() => {
                 self.meet.engine.stop();
@@ -1277,7 +1400,8 @@ impl FolioApp {
                     .into_any_element(),
             )
         });
-        let toast = self.toast_with(format!("Marcador a las {}", meeting::clock(at_ms)), folio_ui::overlays::ToastTone::Success, extra, SHOW, cx);
+        let what = if self.meet.live.as_ref().and_then(|l| l.bookmarks.last()).is_some_and(|b| b.id == id && !b.label.is_empty()) { "Nota" } else { "Marcador" };
+        let toast = self.toast_with(format!("{what} a las {}", meeting::clock(at_ms)), folio_ui::overlays::ToastTone::Success, extra, SHOW, cx);
         self.meet.mark_toast = Some(toast);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHOW).await;
@@ -1307,13 +1431,16 @@ impl FolioApp {
                         if l.is_active() {
                             l.elapsed_ms = elapsed;
                         }
-                        let bookmarks_before = l.bookmarks.len();
                         for e in events {
                             l.apply(e);
                         }
-                        let _ = bookmarks_before;
+                        let reminder = l.due_reminder().map(|h| (h, l.title.clone()));
                         let done = l.phase == Phase::Done;
                         let failed = l.phase == Phase::Failed;
+                        if let Some((h, title)) = reminder {
+                            let what = if title.trim().is_empty() { "la reunión".to_string() } else { format!("«{}»", title.trim()) };
+                            this.toast(format!("Llevas {h} h grabando {what}. Si ya terminó, pulsa Detener."), folio_ui::overlays::ToastTone::Neutral, None, cx);
+                        }
                         if done {
                             this.meet_finish(cx);
                         } else if failed {
@@ -1563,6 +1690,8 @@ impl FolioApp {
         let t = tokens(cx).clone();
         // the end-of-event question hangs from it (`cal_meet.rs`)
         let asking = self.cal_meet_asking();
+        let alert = l.alert();
+        let warn = asking || alert.is_some();
         let shell = div()
             .id("meet-bar")
             .flex()
@@ -1572,8 +1701,8 @@ impl FolioApp {
             .px(t.space_3)
             .rounded(t.radius_full)
             .border_1()
-            .border_color(if asking { t.warning } else { t.border })
-            .bg(if asking { t.warning_soft } else { t.surface });
+            .border_color(if warn { t.warning } else { t.border })
+            .bg(if warn { t.warning_soft } else { t.surface });
         match l.phase {
             Phase::Processing => {
                 let pct = (l.processing_fraction() * 100.).round() as i32;
@@ -1597,6 +1726,40 @@ impl FolioApp {
                         .child(StatusDot::new(if paused { Tone::Warning } else { Tone::Danger }).pulsing(!paused))
                         .child(div().font_family(t.mono.clone()).text_size(t.text_sm).text_color(if paused { t.text_muted } else { t.text_strong }).child(SharedString::from(meeting::clock(l.elapsed_ms))))
                         .when(paused, |d| d.child(div().text_size(t.text_xs).text_color(t.warning).child("En pausa")))
+                        .children(alert.map(|a| {
+                            use crate::meeting_live::Alert;
+                            let (icon, text, _) = crate::meetings_ui::alert_words(a);
+                            let short = match a {
+                                Alert::TalkingMuted => "Hablas en silencio",
+                                Alert::NoSystemAudio => "Sin sonido del equipo",
+                                Alert::DiskLow => "Disco casi lleno",
+                                Alert::Long => "Más de 2 h",
+                            };
+                            let tip = match a {
+                                Alert::TalkingMuted => format!("{text} Pulsa para activar el micrófono."),
+                                Alert::NoSystemAudio | Alert::DiskLow | Alert::Long => format!("{text} Pulsa para ocultar el aviso."),
+                            };
+                            let still = t.reduce_motion;
+                            div()
+                                .id("bar-alert")
+                                .flex()
+                                .items_center()
+                                .gap(t.space_1)
+                                .px(t.space_1_5)
+                                .rounded(t.radius_sm)
+                                .cursor_pointer()
+                                .text_size(t.text_xs)
+                                .text_color(t.warning)
+                                .hover(|s| s.bg(t.surface_hover))
+                                .child(Icon::new(icon).size(t.icon_xs).color(t.warning))
+                                .child(short)
+                                .tooltip(folio_ui::primitives::Tooltip::text(tip))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let c = if a == Alert::TalkingMuted { LiveCmd::Mute { mic: true, on: false } } else { LiveCmd::Dismiss(a) };
+                                    this.meet_live_cmd(c, cx)
+                                }))
+                                .with_animation("bar-alert-in", gpui::Animation::new(t.motion_base).with_easing(gpui::ease_out_quint()), move |d, v| if still { d } else { d.opacity(v) })
+                        }))
                         .when(l.mic_on, |d| d.child(track(true, cx)))
                         .when(l.system_on, |d| d.child(track(false, cx)))
                         .child(

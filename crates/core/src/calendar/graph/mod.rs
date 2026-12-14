@@ -310,6 +310,18 @@ fn map_event(ev: &Value, can_write: bool, warnings: &mut Vec<String>, tz_warned:
     } else {
         Vec::new()
     };
+    // attendees[].emailAddress {name, address} (resources excluded: type "resource").
+    let mut attendees: Vec<String> = Vec::new();
+    for a in ev.get("attendees").and_then(Value::as_array).into_iter().flatten() {
+        if s(a, "type") == Some("resource") {
+            continue;
+        }
+        let Some(e) = a.get("emailAddress") else { continue };
+        let name = s(e, "name").map(str::trim).filter(|n| !n.is_empty()).or_else(|| s(e, "address").map(str::trim)).unwrap_or("");
+        if !name.is_empty() && !attendees.iter().any(|x| x == name) {
+            attendees.push(name.to_string());
+        }
+    }
     let raw = json!({ "notes": notes_raw, "location": location_raw, "type": kind, "seriesMasterId": s(ev, "seriesMasterId") });
     let item = ExternalItem {
         external_id: id,
@@ -324,6 +336,7 @@ fn map_event(ev: &Value, can_write: bool, warnings: &mut Vec<String>, tz_warned:
             exdates: Vec::new(),
             url,
             alarms,
+            attendees,
             raw: Some(raw.to_string()),
         },
         editable: can_write && ev.get("isOrganizer").and_then(Value::as_bool).unwrap_or(true),

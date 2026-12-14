@@ -13,7 +13,11 @@ use serde_json::Value;
 /// `speakers` and its lines stay "Otros"; an older app ignores `speaker`.
 /// 4: `mute` (one track records silence while recording). An older worker answers it with a `log`
 /// line and keeps recording that track: the app checks `hello.protocol` before offering it.
-pub const PROTOCOL: u32 = 4;
+/// 5: `muted_mic` in `level` (how loud the microphone is while muted, never recorded: "you are talking
+/// muted"), `marks` (the app's bookmarks, with their type and note, kept in the journal for recovery)
+/// and `label` in `bookmark`. All optional: an older app ignores them; to an older worker the app sends
+/// `bookmark` instead of `marks`.
+pub const PROTOCOL: u32 = 5;
 
 /// Which track a line or a level comes from. The microphone is "Tú", the system output "Otros".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -36,6 +40,15 @@ impl Lane {
             Lane::System => 1,
         }
     }
+}
+
+/// A bookmark as the app has it: minute, type (`important`, `decision`...) and an optional note.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub at_ms: i64,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
 }
 
 /// Where the audio comes from.
@@ -111,6 +124,9 @@ pub enum Command {
     Pause,
     Resume,
     Bookmark { kind: String },
+    /// All the bookmarks of the recording as the app has them now (after one is added, retyped or
+    /// noted): replaces the journal's, so a recovered meeting keeps their types and notes.
+    Marks { marks: Vec<Mark> },
     /// Mute (`on`) or unmute one track while recording: it keeps its timeline but records silence, so
     /// nothing of it is kept, transcribed or separated, and its level is 0. Survives pause / resume.
     Mute { lane: Lane, on: bool },
@@ -212,10 +228,22 @@ pub enum Event {
     /// The model is loaded.
     Ready { backend: String, device: Option<String>, model: String, load_ms: u64 },
     /// ~10 per second while recording. Levels 0..=1 (display scale), `t_ms` = recording time.
-    Level { t_ms: i64, mic: f32, system: f32 },
+    Level {
+        t_ms: i64,
+        mic: f32,
+        system: f32,
+        /// While the microphone is muted: its level before muting (only measured, never kept).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        muted_mic: Option<f32>,
+    },
     Partial { lane: Lane, start_ms: i64, text: String },
     Final(Line),
-    Bookmark { at_ms: i64, kind: String },
+    Bookmark {
+        at_ms: i64,
+        kind: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        label: String,
+    },
     Progress { step: Step, done: u32, total: u32 },
     Problem { kind: ProblemKind, message: String, #[serde(default)] free_mb: Option<u64> },
     Finished { lines: Vec<Line>, audio: Option<PathBuf>, duration_ms: i64, model: String },
