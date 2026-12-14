@@ -64,6 +64,7 @@ impl FolioApp {
                 2 => Some(MainView::Tasks),
                 4 => Some(MainView::Meetings),
                 3 => Some(MainView::Calendar),
+                5 => Some(MainView::Quill),
                 _ => None,
             };
             let Some(target) = target else { return item.disabled(true).tooltip("Próximamente") };
@@ -259,6 +260,15 @@ impl FolioApp {
                     .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
             );
         }
+        if self.screens.main == MainView::Quill {
+            strip = strip.tab(
+                Tab::new("tab-quill", "Quill")
+                    .icon(IconName::Sparkles)
+                    .active(true)
+                    .max_width(t.sidebar_width)
+                    .on_close(cx.listener(|this, _, _, cx| this.show_main(MainView::Page, cx))),
+            );
+        }
         if let Some(bar) = self.meet_bar(cx) {
             strip = strip.trailing(bar);
         }
@@ -406,18 +416,35 @@ impl FolioApp {
     fn render_panel(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity();
         let link_count = self.links.read(cx).badge();
+        // Quill is shown first; the other tabs keep their numbers (`TAB_QUILL` is the last one).
+        let quill_tab = crate::quill::TAB_QUILL;
         let tabs = PanelTabs::new([
+            PanelTab::new("Quill"),
             PanelTab::new("Esquema"),
             PanelTab::new("Historial"),
             PanelTab::new("Enlaces").badge(link_count),
             PanelTab::new("Grafo"),
         ])
-            .active(self.panel_tab)
+            .active(if self.panel_tab == quill_tab { 0 } else { self.panel_tab + 1 })
             .show_close(true)
             .on_select(move |i, _, cx| {
-                me.update(cx, |this, cx| this.set_panel_tab(i, cx));
+                me.update(cx, |this, cx| {
+                    if i == 0 {
+                        this.quill_show_tab(cx);
+                    } else {
+                        this.set_panel_tab(i - 1, cx);
+                    }
+                });
             })
             .on_close(cx.listener(|this, _, _, cx| this.set_panel(false, cx)));
+        if self.panel_tab == quill_tab {
+            let body = if self.panel.mounted() {
+                folio_ui::motion::fade_in(div().size_full().flex().flex_col().child(self.quill.panel.clone()), folio_ui::motion::replay_id("panel-tab-quill", self.panel_tab_epoch), t).into_any_element()
+            } else {
+                div().into_any_element()
+            };
+            return crate::quill::panel_column(tabs, self.panel.is_open(), body, cx);
+        }
         let mut panel = SidePanel::new().animate_width("side-panel-slide", self.panel.is_open()).header(tabs);
         if self.panel.mounted() && self.panel_tab == crate::side_screens::TAB_HISTORY {
             let body = div().w_full().child(self.history.clone());
@@ -760,6 +787,8 @@ impl Render for FolioApp {
         for overlay in self.security_overlays(cx) {
             root = root.child(overlay);
         }
+        // Quill's sheets (set-up, consent, delete): over Ajustes, which can open them.
+        root = root.child(self.quill.overlays.clone());
         // Painted last: marks the end of the frame's CPU work.
         root.child(canvas(|_, _, _| (), move |_, _, _, _| perf.borrow_mut().end_frame()).absolute().size_0())
     }

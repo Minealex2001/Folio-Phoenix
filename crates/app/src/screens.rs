@@ -46,6 +46,8 @@ pub enum MainView {
     Meetings,
     /// A meeting's own page (`meeting_page.rs`), with the page's tab kept.
     Meeting,
+    /// Quill full screen (`quill/screen.rs`).
+    Quill,
 }
 
 pub struct Screens {
@@ -88,6 +90,7 @@ impl Screens {
             Ok("graph") => Some(MainView::Graph),
             Ok("meetings") => Some(MainView::Meetings),
             Ok("calendar") => Some(MainView::Calendar),
+            Ok("quill") => Some(MainView::Quill),
             _ => None,
         };
         let subs = vec![
@@ -173,6 +176,12 @@ impl FolioApp {
         if view == MainView::Calendar {
             self.open_calendar_view(cx);
         }
+        if view == MainView::Quill {
+            self.quill.hub.update(cx, |h, cx| {
+                h.set_full(true, cx);
+                h.opened_from_menu(cx);
+            });
+        }
         if matches!(view, MainView::Home | MainView::Tasks) {
             self.refresh_screens(Duration::ZERO, cx);
         }
@@ -213,6 +222,7 @@ impl FolioApp {
                 "meetings",
             ),
             MainView::Meeting => (self.meet.page.clone().into_any_element(), "meeting"),
+            MainView::Quill => (self.quill.full.clone().into_any_element(), "quill"),
         };
         // Screen switch: a short fade and rise; it replays on every change of screen.
         Some(

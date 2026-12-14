@@ -1,0 +1,554 @@
+//! The one place the app calls into `folio-quill`, `folio-llm` and the store's `quill_*` tables. Everything
+//! here is blocking: it runs on Quill's own threads or on the background executor, never on the UI thread.
+//! The notebook is opened for short reads; writes of conversations go through the notebook's writer.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow};
+use folio_llm::{CancelToken, ChatProvider, Egress, Embedder, ErrorKind, LlmError, ProviderConfig, ProviderKind};
+use folio_quill::retrieve::VectorCache;
+use folio_quill::{Answer, Citation, OpenPage, Source, Turn};
+use folio_store::{QuillConversation, QuillNewMessage, Store};
+use futures::channel::mpsc::UnboundedSender;
+use serde_json::{Map, Value, json};
+
+use super::engine_glue::EngineHandle;
+use super::prefs::QuillPrefs;
+use super::service::{Sent, TurnState, UiTurn};
+use crate::opener::open_reader;
+use crate::writer::WriterHandle;
+
+const WAIT: Duration = Duration::from_secs(20);
+
+// -- providers ------------------------------------------------------------------------------------
+
+/// What is needed to build the provider on a background thread (the key is read there, from the keyring).
+#[derive(Clone, Debug)]
+pub struct ProviderSetup {
+    pub kind: ProviderKind,
+    pub base_url: String,
+    pub model: String,
+}
+
+impl ProviderSetup {
+    /// `None` with no provider chosen (Quill then shows its set-up state). The fake provider only with
+    /// `fake_ok` (debug builds with `FOLIO_QUILL_FAKE`).
+    pub fn from_prefs(p: &QuillPrefs) -> Option<Self> {
+        Self::resolve(p, super::service::fake_mode())
+    }
+
+    pub fn resolve(p: &QuillPrefs, fake_ok: bool) -> Option<Self> {
+        let kind = p.provider.filter(|k| *k != ProviderKind::Fake || fake_ok)?;
+        let model = if kind == ProviderKind::Fake && p.model_for(kind).is_empty() { fake_model() } else { p.model_for(kind) };
+        Some(Self { kind, base_url: p.base_url_for(kind), model })
+    }
+}
+
+/// Timeout of a request: local models may take long to produce the first token on a CPU.
+fn timeout_for(kind: ProviderKind) -> Duration {
+    match kind {
+        ProviderKind::Embedded | ProviderKind::Ollama | ProviderKind::LmStudio => Duration::from_secs(180),
+        _ => Duration::from_secs(60),
+    }
+}
+
+/// The model the fake provider plays (debug: `FOLIO_QUILL_FAKE_MODEL`, see `folio_llm::fake`).
+fn fake_model() -> String {
+    super::service::debug_env("FOLIO_QUILL_FAKE_MODEL").unwrap_or_else(|| "fake".into())
+}
+
+/// Build the provider of `setup`: reads the key (keyring), starts the embedded engine if needed.
+pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
+    let kind = setup.kind;
+    if kind == ProviderKind::Fake {
+        // Never in release builds, whatever the preferences say.
+        if !super::service::fake_mode() {
+            return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún proveedor elegido."));
+        }
+        return Ok(fake_provider(&setup.model));
+    }
+    if setup.model.trim().is_empty() {
+        return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún modelo elegido."));
+    }
+    if kind == ProviderKind::Embedded {
+        return engine.chat_provider(&setup.model, cancel, step);
+    }
+    let mut cfg = ProviderConfig { kind, base_url: setup.base_url.clone(), model: setup.model.clone(), api_key: None, timeout: timeout_for(kind) };
+    if kind.needs_key() {
+        match super::keys::load(kind) {
+            Some(k) => cfg.api_key = Some(k),
+            None => return Err(LlmError::new(ErrorKind::Auth, format!("Falta la clave de {}.", kind.label()))),
+        }
+    }
+    Ok(folio_llm::provider_for(cfg))
+}
+
+/// Test hooks of the fake provider (debug builds): `FOLIO_QUILL_FAKE_DELAY_MS` between tokens (default 40)
+/// and `FOLIO_QUILL_FAKE_AS=openai|anthropic|gemini|ollama` to play a provider of that kind (its consent
+/// sheet and its «salió del equipo» line), still with no network.
+fn fake_provider(model: &str) -> Box<dyn ChatProvider> {
+    let delay = super::service::debug_env("FOLIO_QUILL_FAKE_DELAY_MS").and_then(|v| v.parse().ok()).unwrap_or(40);
+    let cfg = ProviderConfig { kind: ProviderKind::Fake, base_url: String::new(), model: model.to_string(), api_key: None, timeout: Duration::from_secs(5) };
+    let inner = folio_llm::FakeProvider::from_config(&cfg).with_delay(Duration::from_millis(delay));
+    Box::new(Posing { inner, kind: fake_as() })
+}
+
+
+pub fn fake_as() -> Option<ProviderKind> {
+    if !super::service::fake_mode() {
+        return None;
+    }
+    super::service::debug_env("FOLIO_QUILL_FAKE_AS").and_then(|k| ProviderKind::from_id(&k)).filter(|k| *k != ProviderKind::Fake)
+}
+
+/// The fake provider, maybe wearing another provider's name (debug test mode only).
+struct Posing {
+    inner: folio_llm::FakeProvider,
+    kind: Option<ProviderKind>,
+}
+
+impl ChatProvider for Posing {
+    fn kind(&self) -> ProviderKind {
+        self.kind.unwrap_or(ProviderKind::Fake)
+    }
+    fn egress(&self) -> Egress {
+        match self.kind {
+            Some(k) if super::service::needs_consent(k) => Egress::Cloud { provider: k },
+            Some(_) => Egress::Local,
+            None => self.inner.egress(),
+        }
+    }
+    fn model(&self) -> &str {
+        self.inner.model()
+    }
+    fn chat(&self, req: &folio_llm::ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(folio_llm::ChatEvent)) -> Result<folio_llm::ChatDone, LlmError> {
+        self.inner.chat(req, cancel, on_event)
+    }
+    fn list_models(&self) -> Result<Vec<String>, LlmError> {
+        self.inner.list_models()
+    }
+}
+
+/// The models a server or provider offers (for the pickers). Blocking.
+pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Result<Vec<String>, LlmError> {
+    if kind == ProviderKind::Fake {
+        return if super::service::fake_mode() { Ok(fake_models()) } else { Err(LlmError::new(ErrorKind::ModelNotFound, "Ese proveedor no existe.")) };
+    }
+    let cfg = ProviderConfig {
+        kind,
+        base_url: base_url.to_string(),
+        model: String::new(),
+        api_key: key.map(|k| zeroize::Zeroizing::new(k.to_string())),
+        timeout: Duration::from_secs(8),
+    };
+    let mut list = folio_llm::provider_for(cfg).list_models()?;
+    list.sort();
+    list.dedup();
+    Ok(list)
+}
+
+pub fn fake_models() -> Vec<String> {
+    ["fake", "fake-slow", "fake-truncated", "fake-error-auth", "fake-error-network", "fake-error-model", "fake-error-engine", "fake-error-server", "fake-error-ratelimit"]
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+/// A tiny request that proves the provider answers (the set-up flow's «Probar»). Sends nothing of the notebook.
+pub fn test_provider(setup: &ProviderSetup, engine: &EngineHandle, step: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
+    let cancel = CancelToken::new();
+    let provider = make_provider(setup, engine, &cancel, step)?;
+    step("Esperando la respuesta del modelo…");
+    let req = folio_llm::ChatRequest {
+        messages: vec![folio_llm::Message::system("Responde con una sola palabra."), folio_llm::Message::user("Di «hola».")],
+        max_tokens: 16,
+        temperature: 0.0,
+    };
+    let t0 = Instant::now();
+    let mut text = String::new();
+    provider.chat(&req, &cancel, &mut |ev| {
+        if let folio_llm::ChatEvent::Token(t) = ev {
+            text.push_str(&t);
+        }
+    })?;
+    let ms = t0.elapsed().as_millis();
+    let said = text.trim().chars().take(40).collect::<String>();
+    Ok(if said.is_empty() { format!("Responde ({ms} ms).") } else { format!("Responde en {:.1} s: «{said}».", ms as f64 / 1000.) })
+}
+
+// -- asking ---------------------------------------------------------------------------------------
+
+/// Retrieve the passages for `question`. The notebook is open only during the query.
+/// The question is embedded first (local model, nothing locked), then the notebook is opened for the
+/// search; the vectors are kept in memory per notebook (`cache`). The budget follows the model's context.
+#[allow(clippy::too_many_arguments)]
+pub fn retrieve(
+    db: &Path,
+    embedder: Option<&dyn Embedder>,
+    cache: &Mutex<VectorCache>,
+    question: &str,
+    open: Option<&OpenPage>,
+    setup: &ProviderSetup,
+    cancel: &CancelToken,
+) -> Result<Vec<Source>, LlmError> {
+    let qv = match embedder {
+        Some(e) => match folio_quill::retrieve::query_vector(e, question, cancel) {
+            Ok(v) => Some(v),
+            Err(e) if e.kind == ErrorKind::Cancelled => return Err(e),
+            // Meaning search unavailable: words only.
+            Err(_) => None,
+        },
+        None => None,
+    };
+    let store = open_reader(db).map_err(|e| {
+        eprintln!("[folio] quill: could not open the notebook: {e:#}");
+        LlmError::new(ErrorKind::Server, "No se pudo leer la libreta.")
+    })?;
+    let opts = folio_quill::retrieve::RetrieveOptions::for_context(context_tokens(setup));
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    folio_quill::retrieve::retrieve_with(&store, qv.as_ref(), Some(&mut cache), question, open, &opts, cancel).map_err(|e| match e.downcast::<LlmError>() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[folio] quill: retrieval failed: {e:#}");
+            LlmError::new(ErrorKind::Server, "No se pudo buscar en la libreta.")
+        }
+    })
+}
+
+/// The context the model is used with (tokens): the catalogue's for Folio's engine; a prudent 8k for
+/// local servers (their default context is often small); 32k for cloud models.
+pub fn context_tokens(setup: &ProviderSetup) -> usize {
+    match setup.kind {
+        ProviderKind::Embedded => folio_llm::catalog::by_id(&setup.model).map(|m| m.ctx as usize).unwrap_or(8192),
+        ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::Fake => 8192,
+        _ => 32_768,
+    }
+}
+
+/// Ask the model with those passages, streaming the visible text.
+pub fn answer(provider: &dyn ChatProvider, question: &str, history: &[Turn], sources: &[Source], cancel: &CancelToken, on_token: &mut dyn FnMut(&str)) -> Result<Answer, LlmError> {
+    let today = crate::clock::Clock::now().today();
+    folio_quill::ask::answer(provider, question, history, sources, today, cancel, on_token)
+}
+
+// -- conversations --------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConvMeta {
+    pub id: String,
+    pub title: String,
+    pub updated_at: i64,
+    pub context_page: Option<String>,
+}
+
+impl From<QuillConversation> for ConvMeta {
+    fn from(c: QuillConversation) -> Self {
+        Self { id: c.id, title: c.title, updated_at: c.updated_at, context_page: c.context_page_id }
+    }
+}
+
+/// A question and its answer as stored.
+#[derive(Clone, Debug)]
+pub struct StoredTurn {
+    pub question: String,
+    pub answer: String,
+    pub citations: Vec<Citation>,
+    pub unknown: bool,
+    pub egress: Egress,
+    /// `None`: stored by a provider this Folio does not know.
+    pub provider: Option<ProviderKind>,
+    pub model: String,
+    pub truncated: bool,
+    pub sent: Sent,
+}
+
+impl StoredTurn {
+    pub fn from_answer(question: &str, a: &Answer, sent: Sent) -> Self {
+        Self {
+            question: question.to_string(),
+            answer: a.text.clone(),
+            citations: a.citations.clone(),
+            unknown: a.unknown,
+            egress: a.egress.clone(),
+            provider: Some(a.provider),
+            model: a.model.clone(),
+            truncated: a.truncated,
+            sent,
+        }
+    }
+
+    pub fn into_ui(self, id: u64) -> UiTurn {
+        UiTurn {
+            id,
+            question: self.question,
+            text: self.answer,
+            state: TurnState::Done { citations: self.citations, unknown: self.unknown, egress: self.egress, provider: self.provider, model: self.model, truncated: self.truncated },
+            sent: self.sent,
+            stored: true,
+        }
+    }
+}
+
+const CONV_KIND: &str = "chat";
+
+pub fn list_conversations(db: &Path) -> Result<Vec<ConvMeta>> {
+    let store = open_reader(db)?;
+    Ok(store.quill_list_conversations(Some(CONV_KIND), 500)?.into_iter().map(ConvMeta::from).collect())
+}
+
+fn job<T: Send + 'static>(writer: &WriterHandle, f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static) -> Result<T> {
+    writer.run_job_now("quill", f).recv_timeout(WAIT).map_err(|_| anyhow!("la libreta no respondió a tiempo"))?.map_err(|e| anyhow!(e))
+}
+
+pub fn create_conversation(writer: &WriterHandle, title: &str, context_page: Option<&str>) -> Result<String> {
+    let (title, ctx) = (title.to_string(), context_page.map(str::to_string));
+    job(writer, move |s| Ok(s.quill_create_conversation(&title, CONV_KIND, ctx.as_deref(), &Map::new())?.id))
+}
+
+pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<()> {
+    let conv = conv.to_string();
+    let user = QuillNewMessage {
+        role: "user".into(),
+        text: t.question.clone(),
+        citations: Value::Array(Vec::new()),
+        egress: None,
+        provider: None,
+        model: None,
+        status: folio_store::QUILL_MSG_DONE.into(),
+        extra: Map::new(),
+    };
+    let mut extra = Map::new();
+    extra.insert("unknown".into(), Value::Bool(t.unknown));
+    extra.insert("truncated".into(), Value::Bool(t.truncated));
+    extra.insert("sentPassages".into(), json!(t.sent.passages));
+    extra.insert("sentOpenPage".into(), Value::Bool(t.sent.from_open_page));
+    let assistant = QuillNewMessage {
+        role: "assistant".into(),
+        text: t.answer.clone(),
+        citations: folio_quill::ask::citations_to_json(&t.citations),
+        egress: Some(folio_quill::ask::egress_to_json(&t.egress)),
+        provider: t.provider.map(|p| p.id().to_string()),
+        model: Some(t.model.clone()),
+        status: folio_store::QUILL_MSG_DONE.into(),
+        extra,
+    };
+    job(writer, move |s| {
+        s.quill_append_message(&conv, &user)?;
+        s.quill_append_message(&conv, &assistant)?;
+        Ok(())
+    })
+}
+
+pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
+    let store = open_reader(db)?;
+    let msgs = store.quill_messages(id)?;
+    let mut out = Vec::new();
+    let mut question: Option<String> = None;
+    for m in msgs {
+        match m.role.as_str() {
+            "user" => question = Some(m.text),
+            "assistant" => {
+                let Some(q) = question.take() else { continue };
+                if m.status != folio_store::QUILL_MSG_DONE {
+                    continue;
+                }
+                let b = |k: &str| m.extra.get(k).and_then(Value::as_bool).unwrap_or(false);
+                out.push(StoredTurn {
+                    question: q,
+                    answer: m.text,
+                    citations: folio_quill::ask::citations_from_json(&m.citations),
+                    unknown: b("unknown"),
+                    egress: m.egress.as_ref().and_then(folio_quill::ask::egress_from_json).unwrap_or(Egress::Local),
+                    provider: stored_provider(m.provider.as_deref(), super::service::fake_mode()),
+                    model: m.model.unwrap_or_default(),
+                    truncated: b("truncated"),
+                    sent: Sent {
+                        passages: m.extra.get("sentPassages").and_then(Value::as_u64).unwrap_or(0) as usize,
+                        from_open_page: b("sentOpenPage"),
+                    },
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// The provider of a stored answer: unknown ids (and the fake provider outside its test mode) stay unknown.
+pub fn stored_provider(id: Option<&str>, fake_ok: bool) -> Option<ProviderKind> {
+    id.and_then(ProviderKind::from_id).filter(|k| *k != ProviderKind::Fake || fake_ok)
+}
+
+pub fn rename_conversation(writer: &WriterHandle, id: &str, title: &str) -> Result<()> {
+    let (id, title) = (id.to_string(), title.to_string());
+    job(writer, move |s| s.quill_rename_conversation(&id, &title).map(|_| ()))
+}
+
+pub fn delete_conversation(writer: &WriterHandle, id: &str) -> Result<()> {
+    let id = id.to_string();
+    job(writer, move |s| s.quill_delete_conversation(&id).map(|_| ()))
+}
+
+/// The title of a page (to show the context of a stored conversation).
+pub fn page_title(db: &Path, page_id: &str) -> Result<Option<String>> {
+    let store = open_reader(db)?;
+    Ok(store.quill_page_source(page_id)?.filter(|p| !p.trashed).map(|p| if p.title.trim().is_empty() { "Sin título".into() } else { p.title }))
+}
+
+
+// -- the index ------------------------------------------------------------------------------------
+
+/// What the indexer reports to Ajustes.
+#[derive(Clone, Debug, Default)]
+pub struct IndexReport {
+    pub chunks: usize,
+    pub pending: usize,
+    pub vectors: usize,
+    pub running: bool,
+    pub error: Option<String>,
+}
+
+/// The indexer of one notebook: small steps through the notebook's writer (so it never fights the
+/// editor's saves), the embedding model run between them with nothing locked; paused while a meeting
+/// records; idle when there is nothing to do. Ends when `stop` is set. Nothing leaves the computer.
+pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: EngineHandle, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>, tx: UnboundedSender<IndexReport>) {
+    let report = |r: IndexReport| {
+        let _ = tx.unbounded_send(r);
+    };
+    let indexer = Arc::new(folio_quill::index::Indexer::with_offset(crate::cal_data::offset_at));
+    let mut last_report = Instant::now() - Duration::from_secs(10);
+    let mut first = true;
+    let cancel = CancelToken::new();
+    while !stop.load(Ordering::SeqCst) {
+        if pause.load(Ordering::SeqCst) {
+            sleep_unless(&stop, Duration::from_millis(500));
+            continue;
+        }
+        let embedder = if embed { engine.embedder() } else { None };
+        let step = (|| -> Result<(bool, IndexReport)> {
+            if first {
+                let ix = indexer.clone();
+                job(&writer, move |s| ix.ensure(s))?;
+            }
+            let ix = indexer.clone();
+            let rep = job(&writer, move |s| ix.step(s, 8))?;
+            let mut embedded = 0;
+            if let Some(e) = embedder.as_deref() {
+                let model = e.model_id().to_string();
+                if let Some(j) = job(&writer, move |s| folio_quill::index::embed_fetch(s, &model, 16))? {
+                    // A failing embedding model only costs the meaning search: full text still works.
+                    if let Ok(v) = folio_quill::index::embed_compute(&j, e, &cancel) {
+                        let dim = e.dim();
+                        embedded = job(&writer, move |s| folio_quill::index::embed_store(s, &j, dim, v))?;
+                    }
+                }
+            }
+            let stats = open_reader(&db)?.quill_stats(embedder.as_deref().map(|e| e.model_id()))?;
+            let busy = rep.sources > 0 || embedded > 0;
+            Ok((busy, IndexReport { chunks: stats.chunks as usize, pending: stats.dirty as usize, vectors: stats.vectorised as usize, running: busy, error: None }))
+        })();
+        match step {
+            Ok((busy, r)) => {
+                if busy || first || last_report.elapsed() > Duration::from_secs(5) {
+                    report(r);
+                    last_report = Instant::now();
+                }
+                first = false;
+                if busy {
+                    // A short breath between steps keeps the writer free for the editor.
+                    std::thread::sleep(Duration::from_millis(40));
+                } else {
+                    sleep_unless(&stop, Duration::from_secs(3));
+                }
+            }
+            Err(e) => {
+                eprintln!("[folio] quill: index step failed: {e:#}");
+                report(IndexReport { error: Some("No se pudo actualizar el índice.".into()), ..Default::default() });
+                last_report = Instant::now();
+                sleep_unless(&stop, Duration::from_secs(15));
+            }
+        }
+    }
+}
+
+fn sleep_unless(stop: &AtomicBool, d: Duration) {
+    let until = Instant::now() + d;
+    while Instant::now() < until && !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Answers left half-written by a closed Folio show as failed (when the notebook opens).
+pub fn fail_streaming(writer: &WriterHandle) {
+    if let Err(e) = job(writer, |s| s.quill_fail_streaming().map(|_| ())) {
+        eprintln!("[folio] quill: could not mark unfinished answers: {e:#}");
+    }
+}
+
+/// Mark everything to be indexed again.
+pub fn rebuild_index(writer: &WriterHandle) -> Result<()> {
+    job(writer, |s| s.quill_mark_all_dirty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use folio_quill::SourceKind;
+
+    fn src(n: u32, text: &str) -> Source {
+        Source { n, kind: SourceKind::Page, page_id: Some("p".into()), block_id: Some(format!("b{n}")), event_id: None, title: "Lanzamiento".into(), text: text.into(), from_open_page: false }
+    }
+
+    /// The fake provider is a debug-only test hook: a release build builds none, whatever is set.
+    #[test]
+    fn release_builds_never_reach_the_fake_provider() {
+        use super::super::service::fake_wanted;
+        assert!(!fake_wanted(false, Some("1")));
+        assert!(!fake_wanted(true, None));
+        assert!(!fake_wanted(true, Some("0")));
+        assert!(fake_wanted(true, Some("1")));
+        let mut p = QuillPrefs { enabled: true, provider: Some(ProviderKind::Fake), ..QuillPrefs::default() };
+        assert!(ProviderSetup::resolve(&p, fake_wanted(false, Some("1"))).is_none());
+        assert!(ProviderSetup::resolve(&p, true).is_some_and(|s| s.kind == ProviderKind::Fake));
+        // no provider chosen: nothing, never a stand-in
+        p.provider = None;
+        assert!(ProviderSetup::resolve(&p, true).is_none());
+        assert_eq!(stored_provider(Some("fake"), false), None);
+        assert_eq!(stored_provider(Some("algo-nuevo"), true), None);
+        assert_eq!(stored_provider(None, true), None);
+        assert_eq!(stored_provider(Some("mistral"), false), Some(ProviderKind::Mistral));
+    }
+
+    /// In a release build the variables are not read at all.
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn release_ignores_the_fake_variables() {
+        // SAFETY: test-only; no other test in this binary reads these variables in release.
+        unsafe {
+            std::env::set_var("FOLIO_QUILL_FAKE", "1");
+            std::env::set_var("FOLIO_QUILL_FAKE_AS", "mistral");
+        }
+        assert!(!super::super::service::fake_mode());
+        assert!(fake_as().is_none());
+        let p = QuillPrefs { enabled: true, provider: Some(ProviderKind::Fake), ..QuillPrefs::default() };
+        assert!(ProviderSetup::from_prefs(&p).is_none());
+        assert!(!p.configured());
+        let engine = EngineHandle::default();
+        let setup = ProviderSetup { kind: ProviderKind::Fake, base_url: String::new(), model: "fake".into() };
+        assert!(make_provider(&setup, &engine, &CancelToken::new(), &mut |_| {}).is_err());
+    }
+
+    /// The fake provider (UI tests) and the real prompt agree: a source sharing words is cited.
+    #[test]
+    fn the_fake_provider_cites_through_the_real_prompt() {
+        let cfg = ProviderConfig { kind: ProviderKind::Fake, base_url: String::new(), model: "fake".into(), api_key: None, timeout: Duration::from_secs(5) };
+        let p = Posing { inner: folio_llm::FakeProvider::from_config(&cfg).with_delay(Duration::ZERO), kind: None };
+        let sources = [src(1, "Decidimos mover la demo del lanzamiento al jueves."), src(2, "Otra cosa sin relación.")];
+        let a = folio_quill::ask::answer(&p, "¿Cuándo es la demo del lanzamiento?", &[], &sources, 20_000, &CancelToken::new(), &mut |_| {}).unwrap();
+        assert!(!a.unknown, "{}", a.text);
+        assert_eq!(a.citations.first().map(|c| c.n), Some(1), "{}", a.text);
+    }
+}

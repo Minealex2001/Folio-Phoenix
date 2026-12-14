@@ -66,6 +66,20 @@ pub fn system_name_for(os: Os) -> &'static str {
     }
 }
 
+/// Where an API key is kept (Quill, `quill/keys.rs`), for the middle of a sentence: «el Administrador
+/// de credenciales de Windows» / «el Llavero de macOS» / «el llavero del sistema» (Secret Service).
+pub fn key_store() -> &'static str {
+    key_store_for(OS)
+}
+
+pub fn key_store_for(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "el Administrador de credenciales de Windows",
+        Os::MacOs => "el Llavero de macOS",
+        Os::Linux => "el llavero del sistema",
+    }
+}
+
 /// The system calendar's name (`syscal.rs`): «Calendario de macOS» / «Calendario de Windows» /
 /// «Calendario del sistema» (Linux: GNOME's Evolution Data Server, whatever app shows it).
 pub fn system_calendar_name() -> &'static str {
@@ -475,6 +489,9 @@ mod tests {
         assert_eq!(key_caps_for(Os::MacOs, "Mod+Alt+B"), ["⌘", "⌥", "B"]);
         assert_eq!(autostart_title_for(Os::Windows), "Abrir Folio al iniciar Windows");
         assert_eq!(autostart_title_for(Os::MacOs), "Abrir Folio al iniciar sesión");
+        assert_eq!(key_store_for(Os::MacOs), "el Llavero de macOS");
+        assert!(key_store_for(Os::Windows).contains("Windows"));
+        assert!(!key_store_for(Os::Linux).contains("Windows"));
         for os in ALL {
             let mac = os == Os::MacOs;
             for text in [tray_close_title_for(os), minimize_title_for(os), minimize_detail_for(os), tray_intro_for(os), autostart_detail_for(os), tray_notice_for(os).0, tray_close_detail_for(os).into()] {

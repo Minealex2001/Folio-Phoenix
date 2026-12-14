@@ -1,0 +1,216 @@
+//! Folio's own engine (llama-server driven by folio-llm-worker, `folio_llm::engine`) as the app uses it:
+//! loaded on the first message (or when Quill opens, if its model is on disk), unloaded by the worker after
+//! five minutes without use (`EngineChat` touches it while answering), and unloaded while a meeting records
+//! so the transcription has the GPU. Nothing is started while Quill is off or uses another provider. The models live
+//! outside every notebook, next to the transcription models (`<data dir>/models/llm`).
+//!
+//! `EngineHandle` is shared with Quill's threads (asking, indexing); `EngineGlue` is the hub's side.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use folio_llm::engine::{Engine, Slot};
+use folio_llm::{CancelToken, ChatProvider, Embedder, ErrorKind, LlmError};
+
+use super::prefs::QuillPrefs;
+
+/// The engine unloads a model after this long without use (the worker's idle rule; `EngineChat` postpones it
+/// while it answers).
+pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
+
+/// What the engine is doing, for Ajustes and the set-up flow.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum EngineStatus {
+    #[default]
+    Off,
+    Loading { model: String, first: bool },
+    Ready { model: String },
+    /// Unloaded because a meeting is recording.
+    Yielded,
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Inner {
+    /// Created on first use: nothing runs while Quill is off or uses another provider.
+    engine: Option<Engine>,
+    status: EngineStatus,
+    embedder: Option<Arc<dyn Embedder>>,
+    /// A meeting is recording: nothing is loaded until it stops.
+    held: bool,
+}
+
+/// Shared with Quill's threads. Cheap to clone.
+#[derive(Clone, Default)]
+pub struct EngineHandle(Arc<Mutex<Inner>>);
+
+impl EngineHandle {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn engine(&self) -> Result<Engine, LlmError> {
+        let mut g = self.lock();
+        if let Some(e) = &g.engine {
+            return Ok(e.clone());
+        }
+        let e = Engine::with_idle_secs(super::engine_impl::engine_paths()?, IDLE_UNLOAD.as_secs());
+        g.engine = Some(e.clone());
+        Ok(e)
+    }
+
+    /// What the engine is doing (the worker's own idle unload shows as «Off»).
+    pub fn status(&self) -> EngineStatus {
+        let g = self.lock();
+        match (&g.status, &g.engine) {
+            (EngineStatus::Ready { .. }, Some(e)) if e.endpoint(Slot::Chat).is_none() => EngineStatus::Off,
+            (s, _) => s.clone(),
+        }
+    }
+
+    /// The engine as a chat provider with `model` loaded (blocking: loads it when needed and says so through
+    /// `step`: «Preparando el modelo por primera vez…» the very first time on this computer).
+    pub fn chat_provider(&self, model: &str, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
+        if self.lock().held {
+            return Err(engine_error("Quill espera a que termine la grabación de la reunión para usar el motor de Folio."));
+        }
+        let engine = self.engine()?;
+        let chat = super::engine_impl::chat(&engine, model)?;
+        if engine.endpoint(Slot::Chat).is_none() {
+            let first = !super::engine_impl::warmed(model);
+            step(if first { "Preparando el modelo por primera vez…" } else { "Cargando el modelo…" });
+            self.lock().status = EngineStatus::Loading { model: model.to_string(), first };
+            match chat.warm_up(cancel) {
+                Ok(_) => {
+                    super::engine_impl::mark_warmed(model);
+                    crate::diag::info("quill: motor cargado", &[("primera_vez", first.into())]);
+                }
+                Err(e) => {
+                    let mut g = self.lock();
+                    g.status = if e.kind == ErrorKind::Cancelled { EngineStatus::Off } else { EngineStatus::Failed(e.message.clone()) };
+                    if e.kind != ErrorKind::Cancelled {
+                        crate::diag::warn("quill: el motor no arrancó", &[]);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        self.lock().status = EngineStatus::Ready { model: model.to_string() };
+        Ok(Box::new(chat))
+    }
+
+    /// The local search model when it is on disk and the engine is here (`None`: full-text search only).
+    pub fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+        if super::service::fake_mode() || self.lock().held {
+            return None;
+        }
+        if let Some(e) = &self.lock().embedder {
+            return Some(e.clone());
+        }
+        let engine = self.engine().ok()?;
+        let e = super::engine_impl::embedder(&engine)?;
+        self.lock().embedder = Some(e.clone());
+        Some(e)
+    }
+
+    /// The user is still using Quill: postpone the idle unload.
+    pub fn touch(&self) {
+        if let Some(e) = &self.lock().engine {
+            if e.endpoint(Slot::Chat).is_some() {
+                e.touch(Slot::Chat);
+            }
+        }
+    }
+
+    /// Free the models now (blocking: the worker is told).
+    pub fn unload(&self) {
+        let engine = {
+            let mut g = self.lock();
+            g.embedder = None;
+            g.status = EngineStatus::Off;
+            g.engine.clone()
+        };
+        if let Some(e) = engine {
+            e.unload(Slot::Chat);
+            e.unload(Slot::Embed);
+            crate::diag::info("quill: motor descargado", &[]);
+        }
+    }
+}
+
+/// The hub's side.
+#[derive(Default)]
+pub struct EngineGlue {
+    handle: EngineHandle,
+}
+
+impl EngineGlue {
+    pub fn handle(&mut self) -> EngineHandle {
+        self.handle.clone()
+    }
+
+    pub fn status(&self) -> EngineStatus {
+        self.handle.status()
+    }
+
+    pub fn unload(&self) {
+        let h = self.handle.clone();
+        // Telling the worker waits for it: off the UI thread.
+        std::thread::spawn(move || h.unload());
+    }
+
+    pub fn touch(&self) {
+        let h = self.handle.clone();
+        std::thread::spawn(move || h.touch());
+    }
+
+    /// A meeting started (`true`) or stopped recording: let go of the GPU while it records.
+    pub fn set_recording(&self, recording: bool) {
+        let h = self.handle.clone();
+        h.lock().held = recording;
+        if recording {
+            std::thread::spawn(move || {
+                let had = h.lock().engine.as_ref().is_some_and(|e| e.endpoint(Slot::Chat).is_some() || e.endpoint(Slot::Embed).is_some());
+                h.unload();
+                if had {
+                    h.lock().status = EngineStatus::Yielded;
+                }
+            });
+        } else if h.lock().status == EngineStatus::Yielded {
+            h.lock().status = EngineStatus::Off;
+        }
+    }
+
+    /// Quill came into view: load the engine now if it is the provider and its model is on disk.
+    pub fn warm_if_ready(&mut self, prefs: &QuillPrefs) {
+        if !prefs.enabled || prefs.provider != Some(folio_llm::ProviderKind::Embedded) || self.handle.lock().held {
+            return;
+        }
+        let model = prefs.model_for(folio_llm::ProviderKind::Embedded);
+        if model.is_empty() || !super::engine_impl::model_ready(&model) {
+            return;
+        }
+        if matches!(self.handle.status(), EngineStatus::Ready { .. } | EngineStatus::Loading { .. }) {
+            return;
+        }
+        let h = self.handle.clone();
+        std::thread::Builder::new()
+            .name("folio-quill-warm".into())
+            .spawn(move || {
+                let _ = h.chat_provider(&model, &CancelToken::new(), &mut |_| {});
+            })
+            .ok();
+    }
+}
+
+/// The models folder (the engine's files go in its `llm` subfolder), the same one Meetings uses
+/// (`FOLIO_MODELS_DIR` moves both).
+pub fn models_dir() -> Option<PathBuf> {
+    crate::meeting_models::dir()
+}
+
+/// An engine error with the app's words.
+pub fn engine_error(msg: impl Into<String>) -> LlmError {
+    LlmError::new(ErrorKind::Engine, msg)
+}

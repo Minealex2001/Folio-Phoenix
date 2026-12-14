@@ -237,6 +237,11 @@ impl SettingsView {
         }
     }
 
+    /// Show Ajustes › Quill (from Quill's model chip and its error cards).
+    pub(crate) fn open_quill(&mut self, cx: &mut Context<Self>) {
+        self.select(Cat::Quill, cx);
+    }
+
     fn close(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_base;
         self.presence.set(false, hold, cx);
@@ -538,6 +543,7 @@ impl SettingsView {
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
             Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
+            Cat::Quill => SettingsSection::new("Quill e IA").child(crate::quill::settings_pane(cx)).into_any_element(),
             Cat::Integrations => match &self.integ {
                 Some(i) => i.clone().into_any_element(),
                 None => EmptyState::new(IconName::Link, "No hay una libreta abierta")

@@ -21,6 +21,9 @@ folio-interop = { path = "../interop" }
 # Build-time identity (Folio / Folio Nightly / Folio (desarrollo)) and updates.
 folio-update = { path = "../update" }
 folio-secrets = { path = "../secrets" }
+# Quill: model providers and the embedded engine (folio-llm), retrieval and answers (folio-quill).
+folio-llm = { path = "../llm" }
+folio-quill = { path = "../quill" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1,0 +1,146 @@
+//! What the window does for Quill: tell it the notebook, the open page, recording and lock state; carry
+//! out what it asks (open a cited block or event, switch between panel and full screen, open Ajustes).
+
+use folio_quill::OpenPage;
+use folio_store::Store;
+use gpui::{AppContext, Context};
+
+use super::service::{NbCtx, QuillEvent};
+use crate::app::{Dest, FolioApp};
+use crate::screens::MainView;
+
+impl FolioApp {
+    /// Hook the hub's requests (call once, from `FolioApp::new`).
+    pub(crate) fn quill_subscribe(&mut self, cx: &mut Context<Self>) {
+        let hub = self.quill.hub.clone();
+        cx.subscribe(&hub, |this, _, ev: &QuillEvent, cx| this.on_quill_event(ev, cx)).detach();
+    }
+
+    fn on_quill_event(&mut self, ev: &QuillEvent, cx: &mut Context<Self>) {
+        match ev {
+            QuillEvent::OpenBlock { page_id, block_id } => {
+                if !self.rows.iter().any(|r| &r.id == page_id) {
+                    self.toast_error("Esa página ya no existe o está en la papelera.", cx);
+                    return;
+                }
+                // From the panel the conversation stays next to the page; from full screen the page opens
+                // in a new tab and the editor takes the main area.
+                let dest = if self.screens.main == MainView::Quill { Dest::NewTab } else { Dest::Current };
+                self.go_to(page_id, dest, block_id.clone(), false, cx);
+            }
+            QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
+            QuillEvent::GoFull => self.show_main(MainView::Quill, cx),
+            QuillEvent::GoPanel => {
+                let page = self.current_page_id();
+                if page.is_some() {
+                    self.show_main(MainView::Page, cx);
+                } else if let Some(id) = self.rows.first().map(|r| r.id.clone()) {
+                    self.go_to(&id, Dest::Current, None, false, cx);
+                }
+                self.quill_show_tab(cx);
+            }
+            QuillEvent::OpenSettings => {
+                self.open_settings(cx);
+                if let Some(s) = self.sec.settings.clone() {
+                    s.update(cx, |s, cx| s.open_quill(cx));
+                }
+            }
+            QuillEvent::Toast { message, error } => {
+                if *error {
+                    self.toast_error(message.clone(), cx);
+                } else {
+                    self.toast_info(message.clone(), cx);
+                }
+            }
+        }
+    }
+
+    /// Open the panel on the Quill tab.
+    pub(crate) fn quill_show_tab(&mut self, cx: &mut Context<Self>) {
+        if !self.panel.is_open() {
+            self.set_panel(true, cx);
+        }
+        if self.panel_tab != super::TAB_QUILL {
+            self.set_panel_tab(super::TAB_QUILL, cx);
+        }
+        self.quill.hub.update(cx, |h, cx| h.panel_shown(cx));
+    }
+
+    /// The notebook opened (or closed: `None`).
+    pub(crate) fn quill_notebook(&mut self, cx: &mut Context<Self>) {
+        let nb = match (&self.db, &self.writer, &self.notebook_id) {
+            (Some(db), Some(w), Some(id)) if !self.in_memory => Some(NbCtx { db: db.clone(), id: id.clone(), name: self.notebook_name.to_string(), writer: w.clone() }),
+            _ => None,
+        };
+        self.quill.hub.update(cx, |h, cx| h.set_notebook(nb, cx));
+    }
+
+    /// Every tick: the open page, whether a meeting records, whether the notebook is locked.
+    pub(crate) fn quill_tick(&mut self, cx: &mut Context<Self>) {
+        let page = if matches!(self.screens.main, MainView::Page) {
+            self.current_page_id().and_then(|id| {
+                let title = self.rows.iter().find(|r| r.id == id)?.display_title().to_string();
+                Some(OpenPage { page_id: id.to_string(), title })
+            })
+        } else {
+            None
+        };
+        let recording = self.meet.is_recording();
+        let locked = self.is_locked();
+        let full = self.screens.main == MainView::Quill;
+        let h = self.quill.hub.read(cx);
+        if h.open_page != page || h.recording != recording || h.locked != locked || h.full != full {
+            self.quill.hub.update(cx, |h, cx| {
+                h.set_context(page, recording, locked, cx);
+                h.set_full(full, cx);
+            });
+        }
+    }
+
+    /// A cited event: the calendar on its next occurrence, with its card open.
+    fn quill_open_event(&mut self, event_id: String, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        let task = cx.background_spawn(async move {
+            let store = crate::opener::open_reader(&db)?;
+            event_target(&store, &event_id)
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok(Some((day, key))) => this.open_calendar_at(day, key, cx),
+                Ok(None) => this.toast_error("Ese evento ya no está en el calendario.", cx),
+                Err(e) => {
+                    eprintln!("[folio] quill: could not open the event: {e:#}");
+                    this.toast_error("No se pudo abrir el evento.", cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// (day, item key) of an event's next occurrence (or its last one), as the search opens it. `event_id` is
+/// an own event's id or `source_id` + U+001F + `external_id` for an item of a calendar source.
+fn event_target(store: &Store, event_id: &str) -> anyhow::Result<Option<(i64, String)>> {
+    use crate::cal_model::{self as m, Origin};
+    use folio_core::calendar as fc;
+    let today = crate::clock::Clock::now().today();
+    let (from, to) = (today - 366, today + 731);
+    let offset = &crate::cal_data::offset_at;
+    let pick = |items: Vec<m::CalItem>| items.iter().find(|i| i.days().1 >= today).or(items.last()).map(|i| (i.start.day, i.key.clone()));
+    if let Some((sid, ext)) = event_id.split_once(folio_store::QUILL_ITEM_SEP) {
+        for (s, it) in store.cal_source_items_all()? {
+            if s == sid && it.external_id == ext {
+                return Ok(pick(m::occurrence_items(Origin::External, &it.external_id, &s, "info", &it.data, it.kind, it.editable, &it.sync, from, to, offset)));
+            }
+        }
+        return Ok(None);
+    }
+    for e in store.cal_all_events()? {
+        if e.id == event_id {
+            return Ok(pick(m::occurrence_items(Origin::Event, &e.id, &e.calendar_id, "info", &e.data, fc::ItemKind::Event, true, &fc::SyncStatus::Synced, from, to, offset)));
+        }
+    }
+    Ok(None)
+}

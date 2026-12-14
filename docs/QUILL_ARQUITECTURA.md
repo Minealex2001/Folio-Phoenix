@@ -115,3 +115,12 @@ hace la app al abrir; comprobarlo y, si no, añadirlo):
 comentado. Nadie hace commits: los hace el arquitecto. Compilar a menudo con
 `pwsh -NoProfile -File ./x.ps1 test -p <crate>` (el directorio `target` se comparte: si cargo espera el
 bloqueo, es otro agente compilando).
+
+## Siguientes entregas (orden decidido por el dueño el 2026-12-14)
+
+1. Cerrar esta entrega (interfaz probada control a control, CI verde en los tres sistemas).
+2. **Memoria automática y acciones con permiso**, en esta misma rama. El **servidor MCP local** es parte de
+   Quill (el dueño, 2026-12-14): se diseña con el mismo registro cerrado de herramientas que las acciones, con
+   lista de lectura por libreta y aprobación por cliente como la app antigua (`docs/referencia/quill-ia.md`, Q5),
+   escuchando solo en 127.0.0.1.
+3. Reuniones (resumen, hablantes, ayuda en vivo); segundo plano; contexto del chat (`@`, adjuntos, plantillas).
