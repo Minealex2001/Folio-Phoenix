@@ -3439,6 +3439,7 @@ Used by:
 - azul-core 0.0.22 (<https://github.com/maps4print/azul>)
 - azul-css 0.0.22 (<https://github.com/maps4print/azul>)
 - azul-layout 0.0.22 (<https://github.com/maps4print/azul>)
+- objc2-event-kit 0.3.2 (<https://github.com/madsmtm/objc2>)
 - ratex-font 0.1.16 (<https://github.com/erweixin/RaTeX>)
 - ratex-font-loader 0.1.16 (<https://github.com/erweixin/RaTeX>)
 - ratex-katex-fonts 0.1.16 (<https://github.com/erweixin/RaTeX>)
