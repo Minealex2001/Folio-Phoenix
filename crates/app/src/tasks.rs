@@ -268,6 +268,9 @@ impl EventEmitter<TasksEvent> for TasksView {}
 
 const ROW_PREFIX: &str = "task-row";
 
+/// Hint of the filter field (drawn by its editor while empty).
+const SEARCH_PLACEHOLDER: &str = "Filtrar por texto, página o etiqueta…";
+
 impl TasksView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -393,7 +396,11 @@ impl TasksView {
         if self.search.is_some() {
             return;
         }
-        let editor = cx.new(|cx| TextEditor::new(window, cx));
+        let editor = cx.new(|cx| {
+            let mut e = TextEditor::new(window, cx);
+            e.set_placeholder(SEARCH_PLACEHOLDER);
+            e
+        });
         editor.update(cx, |e, cx| e.load(String::new(), 0..0, window, cx));
         let sub = cx.subscribe_in(&editor, window, |this, ed, ev: &EditorEvent, window, cx| match ev {
             EditorEvent::Edited { .. } => {
@@ -630,7 +637,7 @@ impl Render for TasksView {
             }));
         let search = InputShell::new("tasks-search")
             .icon(IconName::Search)
-            .placeholder("Filtrar por texto, página o etiqueta…")
+            .placeholder(SEARCH_PLACEHOLDER)
             .content(self.search.clone().expect("created above"));
 
         let body: AnyElement = if !self.loaded {

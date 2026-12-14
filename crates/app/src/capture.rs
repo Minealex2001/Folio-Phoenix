@@ -92,7 +92,13 @@ impl EventEmitter<CaptureEvent> for CaptureField {}
 
 impl CaptureField {
     pub fn new(id: impl Into<SharedString>, placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let editor = cx.new(|cx| TextEditor::new(window, cx));
+        let placeholder: SharedString = placeholder.into();
+        let editor = cx.new(|cx| {
+            let mut e = TextEditor::new(window, cx);
+            // The shell does not draw a placeholder over custom content: the editor does.
+            e.set_placeholder(placeholder.clone());
+            e
+        });
         editor.update(cx, |e, cx| e.load(String::new(), 0..0, window, cx));
         let sub = cx.subscribe_in(&editor, window, |this, ed, ev: &EditorEvent, window, cx| match ev {
             EditorEvent::Edited { .. } => {
@@ -119,7 +125,7 @@ impl CaptureField {
             parsed: parse("", 0, &[]),
             skip: Vec::new(),
             clock: Clock::now(),
-            placeholder: placeholder.into(),
+            placeholder,
             events: false,
             _sub: sub,
         }
