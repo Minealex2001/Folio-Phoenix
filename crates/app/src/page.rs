@@ -2161,6 +2161,7 @@ impl Render for PageView {
                     .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
                     .children(self.render_quill_menu(cx))
+                    .children(self.render_format_float(cx))
                     .children(self.render_board_full(cx))
                     .children(self.render_drive_full(cx))
                     .children(self.render_db_full(cx))

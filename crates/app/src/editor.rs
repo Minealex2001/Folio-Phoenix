@@ -409,6 +409,21 @@ impl TextEditor {
         Some(Bounds::new(layout.bounds.origin + at, size(px(1.), layout.line_height)))
     }
 
+    /// Window bounds of the selected text's first line (from the selection start to its end on that
+    /// line, or to the line's right edge when it goes on), as of the last paint. None without a
+    /// selection or while the mouse is still dragging it (the floating format bar waits for the release).
+    pub fn selection_bounds(&self) -> Option<Bounds<Pixels>> {
+        if self.selected_range.is_empty() || self.is_selecting {
+            return None;
+        }
+        let layout = self.layout.as_ref()?;
+        let s = layout.position_for_index(self.selected_range.start);
+        let e = layout.position_for_index(self.selected_range.end);
+        let o = layout.bounds.origin;
+        let right = if e.y == s.y { e.x } else { layout.bounds.size.width };
+        Some(Bounds::from_corners(o + s, o + point(right.max(s.x + px(1.)), s.y + layout.line_height)))
+    }
+
     /// Which links are folded for the current selection: all but those with the caret, a selection
     /// end or the composition strictly inside. Block text only (not titles, not code).
     fn fold(&self) -> Fold {

@@ -130,6 +130,13 @@ enum PState {
     Consent(ProviderKind),
 }
 
+impl InlineState {
+    /// Quill has something of its own up (menu, prompt bar or a proposal): the floating format bar steps aside.
+    pub(crate) fn busy(&self) -> bool {
+        self.menu_presence.is_open() || self.bar.is_some() || self.prop.is_some()
+    }
+}
+
 /// Quill's state in one page.
 pub struct InlineState {
     /// Quill is on (cached for the `/` menu, which filters without a context).
