@@ -124,6 +124,8 @@ jobs:
         with:
           key: release
           cache-directories: C:\fmw
+          # Only master (nightly, beta, stable) saves; cloud/** pushes read master's (the 10 GB limit, ci.yml).
+          save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Locate fxc.exe
         shell: pwsh
         run: |
@@ -312,6 +314,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
+          save-if: ${{ github.ref == 'refs/heads/master' }}
           workspaces: |
             . -> target
             crates/meeting-worker -> ../../target/worker
@@ -432,6 +435,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
+          save-if: ${{ github.ref == 'refs/heads/master' }}
           workspaces: |
             . -> target
             crates/meeting-worker -> ../../target/worker
