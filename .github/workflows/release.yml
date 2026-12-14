@@ -295,10 +295,17 @@ jobs:
         run: |
           echo "::notice::No macOS signing secret: Folio.app is signed ad hoc and not notarised (docs/FIRMA.md, docs/INSTALAR_EN_MAC.md)."
           echo "MACOS_SIGN_IDENTITY=" >> "$GITHUB_ENV"
+      # Xcode 26 or later, for the macOS 26+ icon (Assets.car from actool; tools/macos/icons.sh). The newest
+      # non-beta Xcode on the runner: https://github.com/actions/runner-images (macOS images, Xcode).
+      - name: Xcode 26 or later
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
       - name: Folio.app (release, with the meeting worker)
         run: |
           if [ "$FOLIO_CHANNEL" = nightly ]; then export CHANNEL=nightly; fi
-          PROFILE=release WORKER=1 tools/macos/bundle.sh
+          PROFILE=release WORKER=1 REQUIRE_ICON_CAR=1 tools/macos/bundle.sh
       # notarytool and stapler: https://developer.apple.com/documentation/security/customizing-the-notarization-workflow
       - name: Notarise Folio.app
         if: env.MACOS_SIGN_IDENTITY != '' && env.APPLE_APP_PASSWORD != ''
@@ -339,6 +346,9 @@ jobs:
           done
           [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "${{ needs.meta.outputs.numeric }}" ] || fail "Info.plist has another version"
           [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$APP/Contents/Info.plist")" = folio ] || fail "Info.plist names no icon"
+          [ -s "$APP/Contents/Resources/Assets.car" ] || fail "no Assets.car (the macOS 26+ icon)"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconName' "$APP/Contents/Info.plist")" = AppIcon ] || fail "Info.plist names no macOS 26+ icon"
+          swift tools/macos/icon-check.swift "$APP" "$RUNNER_TEMP/icon.png" || fail "macOS does not show Folio's icon for the app in the disk image"
           codesign --verify --strict --verbose=2 "$APP" || fail "the app's signature does not verify"
           "$APP/Contents/MacOS/folio-meeting-worker" --status | tee "$RUNNER_TEMP/status.json"
           grep -q '"gpu_backend":"metal"' "$RUNNER_TEMP/status.json" || fail "the worker was not built with Metal"

@@ -57,6 +57,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      # Xcode 26 or later, for the macOS 26+ icon (Assets.car from actool; tools/macos/icons.sh). The newest
+      # non-beta Xcode on the runner: https://github.com/actions/runner-images (macOS images, Xcode).
+      - name: Xcode 26 or later
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
       - name: Build (app and every test target)
         run: |
           cargo test --workspace --no-run
@@ -77,7 +84,7 @@ jobs:
           cargo test -p folio-app --bin folio -- --ignored --nocapture real_keychain_round_trip
       - name: Folio.app (debug, without the worker)
         run: |
-          PROFILE=debug WORKER=0 tools/macos/bundle.sh
+          PROFILE=debug WORKER=0 REQUIRE_ICON_CAR=1 tools/macos/bundle.sh
           ditto -c -k --keepParent target/debug/Folio.app "$RUNNER_TEMP/Folio-macos-debug.zip"
       # The bundled app: starts and keeps running, a second launch finds it, a backup on the command line
       # reaches its restore flow, the LaunchAgent is written, valid and removed (tools/ci/smoke.sh).
@@ -88,6 +95,62 @@ jobs:
         with:
           name: Folio-macos-debug
           path: ${{ runner.temp }}/Folio-macos-debug.zip
+          retention-days: 14
+
+  # What Finder and the Dock show as Folio's icon (NSWorkspace, tools/macos/icon-check.swift), on the
+  # default macOS image and on macOS 27 (the Xcode 27 image, label `xcode-27`:
+  # https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/). A bare bundle
+  # (no app inside, so no full build) with the icon as shipped now must pass; the one with only folio.icns
+  # (as until 2026-12-14) and a quarantined copy (a download from the web) are only reported.
+  macos-icon:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: icon
+      # Xcode 26 or later, for the macOS 26+ icon (Assets.car from actool; tools/macos/icons.sh). The newest
+      # non-beta Xcode on the runner: https://github.com/actions/runner-images (macOS images, Xcode).
+      - name: Xcode 26 or later
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
+      - name: Bundles
+        run: |
+          sw_vers
+          LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          for v in only-icns now; do
+            APP="$RUNNER_TEMP/$v/Folio.app"
+            mkdir -p "$APP/Contents/MacOS"
+            sed -e "s/@VERSION@/0.0.1/g" -e "s/@BUNDLE_ID@/app.folio.iconcheck.$v/g" -e "s/@APP_NAME@/Folio/g" tools/macos/Info.plist > "$APP/Contents/Info.plist"
+            cp /usr/bin/true "$APP/Contents/MacOS/folio"
+            if [ "$v" = only-icns ]; then ICON_CAR=0 tools/macos/icons.sh "$APP" "$RUNNER_TEMP/icons-$v"
+            else REQUIRE_ICON_CAR=1 tools/macos/icons.sh "$APP" "$RUNNER_TEMP/icons-$v"; fi
+            codesign --force --deep --sign - "$APP"
+            "$LSREG" -f "$APP"
+            ls -la "$APP/Contents/Resources"
+          done
+          # the shipped icon, quarantined as a browser download is
+          cp -R "$RUNNER_TEMP/now" "$RUNNER_TEMP/quarantined"
+          xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$RUNNER_TEMP/quarantined/Folio.app"
+          "$LSREG" -f "$RUNNER_TEMP/quarantined/Folio.app"
+      - name: What macOS shows
+        run: |
+          mkdir -p "$RUNNER_TEMP/shown"
+          swift tools/macos/icon-check.swift "$RUNNER_TEMP/only-icns/Folio.app" "$RUNNER_TEMP/shown/only-icns.png" || echo "::warning::${{ matrix.runner }}: with only folio.icns macOS does not show Folio's icon"
+          swift tools/macos/icon-check.swift "$RUNNER_TEMP/quarantined/Folio.app" "$RUNNER_TEMP/shown/quarantined.png" || echo "::warning::${{ matrix.runner }}: quarantined, macOS does not show Folio's icon"
+          swift tools/macos/icon-check.swift "$RUNNER_TEMP/now/Folio.app" "$RUNNER_TEMP/shown/now.png"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-icon-${{ matrix.runner }}
+          path: ${{ runner.temp }}/shown
           retention-days: 14
 
   linux:

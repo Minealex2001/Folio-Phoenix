@@ -11,10 +11,11 @@
 #                                         signed for distribution (hardened runtime, timestamp, entitlements);
 #                                         notarising is a separate step (docs/FIRMA.md, release workflow)
 #
-# Needs Xcode (or its command line tools), Rust, and for the worker CMake (`brew install cmake`).
+# Needs Xcode (26 or later for the macOS 26+ icon; the command line tools alone leave it out), Rust, and for the worker CMake (`brew install cmake`).
 # Without MACOS_SIGN_IDENTITY the bundle is signed ad hoc: enough to run it on this Mac; not notarised.
-# The icon comes from assets/icon/folio.svg (tools/folio-icons, then Apple's iconutil); LICENSE and
-# THIRD-PARTY-NOTICES.md go in Contents/Resources.
+# The icon comes from assets/icon/folio.svg (tools/macos/icons.sh: folio.icns by iconutil and, with
+# Xcode 26 or later, Assets.car by actool for macOS 26+; REQUIRE_ICON_CAR=1 makes a missing Assets.car an
+# error). LICENSE and THIRD-PARTY-NOTICES.md go in Contents/Resources.
 set -eu
 cd "$(dirname "$0")/../.."
 PROFILE="${PROFILE:-release}"
@@ -47,9 +48,8 @@ if [ "$WORKER" = 1 ]; then
 fi
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@BUNDLE_ID@/$ID/g" -e "s/@APP_NAME@/$NAME/g" tools/macos/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist"
-# The icon: PNGs from the one source, folio.icns by iconutil (man iconutil: `-c icns <name>.iconset`).
-cargo run -q -p folio-icons -- "$TARGET/icons"
-iconutil -c icns "$TARGET/icons/folio.iconset" -o "$APP/Contents/Resources/folio.icns"
+# The icon: folio.icns (macOS 11-15) and Assets.car (macOS 26+, needs Xcode 26), see tools/macos/icons.sh.
+tools/macos/icons.sh "$APP" "$TARGET/icons"
 cp LICENSE THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/"
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
     # Inside out, each executable with the hardened runtime and a secure timestamp, as notarisation

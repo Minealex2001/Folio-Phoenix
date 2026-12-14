@@ -5,6 +5,10 @@
 //!   16-byte ICONDIRENTRY per image, then the images; width/height 0 means 256; PNG images allowed since
 //!   Windows Vista) is Microsoft's: <https://learn.microsoft.com/en-us/previous-versions/ms997538(v=msdn.10)>
 //!   and <https://learn.microsoft.com/en-us/windows/win32/uxguide/vis-icons>.
+//! - [`rgba`]: the icon as raw pixels, for the tray / menu-bar icon (`crates/app/src/tray.rs`), so the
+//!   app and its tray show the same image on every system.
+//! - [`icon_composer`]: the icon as an Icon Composer document (`AppIcon.icon`), which Xcode 26's `actool`
+//!   compiles into the `Assets.car` macOS 26 and later draw app icons from (`tools/macos/icons.sh`).
 //! - [`write_all`]: everything the packaging scripts need, in one folder (see its docs).
 
 use std::path::Path;
@@ -43,6 +47,85 @@ pub fn png(n: u32) -> Result<Vec<u8>, Error> {
     Ok(pixmap.encode_png()?)
 }
 
+/// The icon as `n`×`n` straight (not premultiplied) RGBA pixels, row by row.
+pub fn rgba(n: u32) -> Result<Vec<[u8; 4]>, Error> {
+    let tree = resvg::usvg::Tree::from_str(SOURCE, &resvg::usvg::Options::default())?;
+    let mut pixmap = tiny_skia::Pixmap::new(n, n).ok_or("empty icon size")?;
+    let s = tree.size();
+    resvg::render(&tree, tiny_skia::Transform::from_scale(n as f32 / s.width(), n as f32 / s.height()), &mut pixmap.as_mut());
+    Ok(pixmap.pixels().iter().map(|p| {
+        let c = p.demultiply();
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    }).collect())
+}
+
+/// The plate colour of the icon: the `fill` of the source's first `<rect>`, as `#rrggbb`.
+fn plate_colour() -> Result<&'static str, Error> {
+    let rect = &SOURCE[SOURCE.find("<rect").ok_or("folio.svg has no <rect>")?..];
+    let at = rect.find("fill=\"#").ok_or("the first <rect> of folio.svg has no fill colour")? + 6;
+    let c = rect.get(at..at + 7).ok_or("short fill colour")?;
+    if c.len() == 7 && c[1..].chars().all(|h| h.is_ascii_hexdigit()) { Ok(c) } else { Err("the plate fill is not #rrggbb".into()) }
+}
+
+/// The element `<g id="glyph" …>…</g>` of the source (the drawing on the plate).
+fn glyph_element() -> Result<&'static str, Error> {
+    let start = SOURCE.find("<g id=\"glyph\"").ok_or("folio.svg has no <g id=\"glyph\">")?;
+    let len = SOURCE[start..].find("</g>").ok_or("unclosed glyph group")? + "</g>".len();
+    Ok(&SOURCE[start..start + len])
+}
+
+/// An Icon Composer document (the `.icon` folder Xcode 26 opens and `actool` compiles), as
+/// `(relative path, contents)`: `icon.json` and the glyph as one SVG layer in `Assets/`. The plate is
+/// not a layer: on macOS 26+ the system draws the icon's shape and fills it with `fill`, so the glyph is
+/// scaled to keep its size against the shape (in `folio.svg` the plate is 896 px of the 1024 canvas).
+/// No Liquid Glass and no shadow, so it looks like the icon of the other systems. The keys are the
+/// ones Icon Composer writes (`fill.solid`, `groups[].layers[].image-name`/`glass`, `shadow`,
+/// `translucency`, `supported-platforms.squares`).
+pub fn icon_composer() -> Result<Vec<(&'static str, Vec<u8>)>, Error> {
+    let hex = plate_colour()?;
+    let ch = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map(|v| v as f64 / 255.0);
+    let (r, g, b) = (ch(1)?, ch(3)?, ch(5)?);
+    let json = format!(
+        r#"{{
+  "fill" : {{
+    "solid" : "srgb:{r:.5},{g:.5},{b:.5},1.00000"
+  }},
+  "groups" : [
+    {{
+      "layers" : [
+        {{
+          "glass" : false,
+          "image-name" : "glyph.svg",
+          "name" : "glyph"
+        }}
+      ],
+      "shadow" : {{
+        "kind" : "none",
+        "opacity" : 0.5
+      }},
+      "translucency" : {{
+        "enabled" : false,
+        "value" : 0.5
+      }}
+    }}
+  ],
+  "supported-platforms" : {{
+    "squares" : [
+      "macOS"
+    ]
+  }}
+}}
+"#
+    );
+    let k = 1024.0 / 896.0;
+    let shift = 512.0 * (1.0 - k);
+    let glyph = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\">\n  <g transform=\"translate({shift:.3} {shift:.3}) scale({k:.6})\">\n    {}\n  </g>\n</svg>\n",
+        glyph_element()?
+    );
+    Ok(vec![("icon.json", json.into_bytes()), ("Assets/glyph.svg", glyph.into_bytes())])
+}
+
 /// A `.ico` holding the given PNG images (each `(size, png bytes)`, size at most 256).
 pub fn ico_from(images: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -76,7 +159,8 @@ pub fn ico() -> Result<Vec<u8>, Error> {
 /// - `folio.ico` (Windows: the installer's own icon);
 /// - `folio.png` (256 px: the AppImage's top-level icon);
 /// - `hicolor/<n>x<n>/apps/folio.png` (Linux icon theme);
-/// - `folio.iconset/` (macOS: `iconutil -c icns folio.iconset` makes `folio.icns`).
+/// - `folio.iconset/` (macOS: `iconutil -c icns folio.iconset` makes `folio.icns`);
+/// - `AppIcon.icon/` (macOS 26+: `actool` makes `Assets.car`, see [`icon_composer`]).
 pub fn write_all(out: &Path) -> Result<(), Error> {
     std::fs::create_dir_all(out)?;
     std::fs::write(out.join("folio.ico"), ico()?)?;
@@ -90,6 +174,13 @@ pub fn write_all(out: &Path) -> Result<(), Error> {
     std::fs::create_dir_all(&set)?;
     for (name, n) in ICONSET {
         std::fs::write(set.join(name), png(n)?)?;
+    }
+    let doc = out.join("AppIcon.icon");
+    let _ = std::fs::remove_dir_all(&doc);
+    for (rel, data) in icon_composer()? {
+        let p = doc.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        std::fs::write(p, data)?;
     }
     Ok(())
 }
@@ -134,6 +225,38 @@ mod tests {
         assert!(d.join("folio.png").is_file());
         assert!(d.join("hicolor/512x512/apps/folio.png").is_file());
         assert!(d.join("folio.iconset/icon_512x512@2x.png").is_file());
+        assert!(d.join("AppIcon.icon/icon.json").is_file());
+        assert!(d.join("AppIcon.icon/Assets/glyph.svg").is_file());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn rgba_matches_the_png() {
+        let px = rgba(32).unwrap();
+        assert_eq!(px.len(), 32 * 32);
+        assert_eq!(px[0][3], 0, "transparent corner");
+        assert_eq!(px[16 * 32 + 3][3], 255, "opaque plate");
+        // some pixels are the moss green of the glyph
+        assert!(px.iter().any(|p| p[3] == 255 && p[1] > 150 && p[0] < 200 && p[2] < 140));
+    }
+
+    #[test]
+    fn icon_composer_document_is_valid() {
+        let doc = icon_composer().unwrap();
+        let json = std::str::from_utf8(&doc[0].1).unwrap();
+        // #1b1c19, the plate of folio.svg
+        assert!(json.contains("\"solid\" : \"srgb:0.10588,0.10980,0.09804,1.00000\""), "{json}");
+        assert!(json.contains("\"image-name\" : \"glyph.svg\""));
+        assert_eq!(doc[1].0, "Assets/glyph.svg");
+        // the layer is a valid SVG with the glyph and no plate
+        let svg = std::str::from_utf8(&doc[1].1).unwrap();
+        assert!(svg.contains("id=\"glyph\"") && !svg.contains("<rect"));
+        let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).unwrap();
+        assert_eq!(tree.size().width(), 1024.0);
+        // the glyph is centred: its bounding box centre is near the centre of the canvas
+        let b = tree.root().abs_bounding_box();
+        let (cx, cy) = (b.x() + b.width() / 2.0, b.y() + b.height() / 2.0);
+        assert!((cx - 512.0).abs() < 20.0 && (cy - 512.0).abs() < 20.0, "{cx} {cy}");
+        assert!(b.width() > 450.0 && b.width() < 800.0, "{}", b.width());
     }
 }
