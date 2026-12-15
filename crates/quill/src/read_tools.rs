@@ -165,6 +165,19 @@ fn buscar(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) -> R
     Ok(result(json!({"herramienta": tools::T_BUSCAR, "fragmentos": v.len()}), sources_block_ids(&v), v))
 }
 
+/// `text` cut to at most `max` bytes at a line boundary when there is one in its second half (else at a char
+/// boundary), with a Spanish marker saying it was cut.
+fn cut_block(text: &str, max: usize) -> String {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if let Some(nl) = text[..end].rfind('\n').filter(|&n| n >= end / 2) {
+        end = nl;
+    }
+    format!("{}\n(cortado: la reunión sigue; pregunta por un momento concreto)", &text[..end])
+}
+
 fn leer_pagina(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) -> Result<ToolOutcome, String> {
     let page = resolve_page(store, arg(m, "pagina"), false)?;
     if !ctx.readable(Some(&page.id)) {
@@ -183,6 +196,16 @@ fn leer_pagina(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx)
             next = Some(i);
             break;
         }
+        let line = if line.len() > PAGE_CHARS {
+            // One block alone is bigger than a whole call (a long meeting transcript): cut it, and go on with
+            // the next block if there is one. `desde` counts blocks, so the rest of this one cannot be resumed.
+            if i + 1 < blocks.len() {
+                next = Some(i + 1);
+            }
+            cut_block(&line, PAGE_CHARS)
+        } else {
+            line
+        };
         used += line.len();
         meeting |= b.kind == "meeting_note";
         lines.push(line);
@@ -392,4 +415,25 @@ fn recordar(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) ->
     let meta = json!({"herramienta": tools::T_RECORDAR, "recuerdos": v.len()});
     let body = if v.is_empty() { "Quill no recuerda nada sobre eso.".to_string() } else { sources_block_ids(&v) };
     Ok(result(meta, body, v))
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_block_is_cut_at_a_line_or_char_boundary() {
+        let lines: Vec<String> = (0..2_000).map(|i| format!("[{i}] Hablante 1: ñandú está aquí")).collect();
+        let big = lines.join("\n");
+        let cut = cut_block(&big, PAGE_CHARS);
+        assert!(cut.len() < PAGE_CHARS + 100);
+        assert!(cut.contains("(cortado: la reunión sigue; pregunta por un momento concreto)"));
+        // Cut at a line end: the last kept line is whole.
+        let kept = cut.split("\n(cortado").next().unwrap_or("");
+        assert!(kept.ends_with("ñandú está aquí"));
+        // No line boundary: still never inside a char.
+        let one = "é".repeat(PAGE_CHARS);
+        let cut = cut_block(&one, PAGE_CHARS);
+        assert!(cut.starts_with('é') && cut.contains("cortado"));
+    }
 }

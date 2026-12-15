@@ -10,6 +10,7 @@ pub mod ask;
 pub mod budget;
 pub mod chunk;
 pub mod index;
+pub mod meeting_ai;
 pub mod memory;
 pub mod prompt;
 pub mod read_tools;
