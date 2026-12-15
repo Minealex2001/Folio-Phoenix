@@ -39,3 +39,23 @@ fn anthropic_says_each_models_context() {
 fn mistral_says_each_models_context() {
     check(ProviderKind::Mistral, "FOLIO_TEST_MISTRAL_KEY");
 }
+
+/// The official model pages of OpenAI and Meta (no key needed): only with `FOLIO_TEST_DOCS=1`.
+#[test]
+fn openai_and_meta_pages_say_the_context() {
+    if std::env::var("FOLIO_TEST_DOCS").is_err() {
+        eprintln!("FOLIO_TEST_DOCS not set: docs skipped");
+        return;
+    }
+    let cfg = |kind: ProviderKind, model: &str| ProviderConfig { kind, base_url: kind.default_base_url().to_string(), model: model.to_string(), api_key: None, timeout: Duration::from_secs(20) };
+    for m in ["gpt-6.3-astra", "gpt-6-luna"] {
+        let n = folio_llm::model_docs::openai_context(&cfg(ProviderKind::OpenAi, m)).expect("openai page");
+        println!("openai {m}: {n:?}");
+        assert!(n.is_some(), "{m}");
+    }
+    for m in ["muse-wonder-1.0", "muse-spark-1.3"] {
+        let n = folio_llm::model_docs::meta_context(&cfg(ProviderKind::Meta, m)).expect("meta page");
+        println!("meta {m}: {n:?}");
+        assert!(n.is_some(), "{m}");
+    }
+}

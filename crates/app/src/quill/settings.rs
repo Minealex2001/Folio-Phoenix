@@ -27,6 +27,7 @@ impl QuillHub {
             super::SettingsPage::Index => self.settings_index(cx),
             super::SettingsPage::Memory => self.render_memory_settings(window, cx),
             super::SettingsPage::Permissions => self.settings_permissions(cx),
+            super::SettingsPage::Usage => self.settings_usage(cx),
             // Drawn by Ajustes itself (`settings_mcp::section`).
             super::SettingsPage::Apps => div().into_any_element(),
             // Drawn by Ajustes itself (`settings_ext_mcp::section`).

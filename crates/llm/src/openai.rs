@@ -287,15 +287,32 @@ impl ChatProvider for OpenAiCompat {
             .collect())
     }
 
-    /// Mistral: `GET /v1/models/{id}` → `max_context_length` (https://docs.mistral.ai/api/endpoint/models). The others
-    /// served here do not say (OpenAI's model object has no such field; LM Studio and the engine go their own way).
+    /// What the model takes:
+    /// - Mistral: `GET /v1/models/{id}` → `max_context_length` (https://docs.mistral.ai/api/endpoint/models).
+    /// - DeepSeek: `GET /models` → the model's `context_window` (https://api-docs.deepseek.com/api/list-models).
+    /// - OpenAI and Meta: their model objects carry no such field; their official model pages do
+    ///   ([`crate::model_docs`]).
+    /// LM Studio and the engine go their own way.
     fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
-        if self.cfg.kind != ProviderKind::Mistral || self.cfg.model.trim().is_empty() {
+        let model = self.cfg.model.trim();
+        if model.is_empty() {
             return Ok(None);
         }
-        let url = format!("{}/models/{}", self.cfg.base_url, crate::anthropic::encode(self.cfg.model.trim()));
-        let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.auth_headers())?;
-        Ok(crate::types::positive_u32(v.get("max_context_length")))
+        match self.cfg.kind {
+            ProviderKind::Mistral => {
+                let url = format!("{}/models/{}", self.cfg.base_url, crate::anthropic::encode(model));
+                let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.auth_headers())?;
+                Ok(crate::types::positive_u32(v.get("max_context_length")))
+            }
+            ProviderKind::DeepSeek => {
+                let v = sse::get_json(&self.who(), self.cfg.timeout, &format!("{}/models", self.cfg.base_url), &self.auth_headers())?;
+                let data = v.get("data").and_then(|d| d.as_array()).ok_or_else(|| self.who().garbled())?;
+                Ok(data.iter().find(|m| m.get("id").and_then(|i| i.as_str()) == Some(model)).and_then(|m| crate::types::positive_u32(m.get("context_window"))))
+            }
+            ProviderKind::OpenAi => crate::model_docs::openai_context(&self.cfg),
+            ProviderKind::Meta => crate::model_docs::meta_context(&self.cfg),
+            _ => Ok(None),
+        }
     }
 }
 

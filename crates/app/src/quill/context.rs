@@ -482,7 +482,8 @@ impl QuillHub {
         let m = self.meter(surface, cx)?;
         let frac = m.breakdown.fraction().clamp(0., 1.);
         let (ok, warn, bad, track) = (t.accent, t.warning, t.danger, t.border_strong);
-        let tip = CtxTip { meter: m.clone(), hub: cx.entity().downgrade(), local: has_levels(m.provider) || m.provider == ProviderKind::LmStudio || has_cloud_levels(m.provider), busy: self.busy() || self.ctx.compacting.is_some(), history: self.chat.turns.iter().any(in_history) };
+        let usage = super::settings_usage::conv_total(&self.chat.turns);
+        let tip = CtxTip { meter: m.clone(), hub: cx.entity().downgrade(), local: has_levels(m.provider) || m.provider == ProviderKind::LmStudio || has_cloud_levels(m.provider), busy: self.busy() || self.ctx.compacting.is_some(), history: self.chat.turns.iter().any(in_history), usage };
         let ring = div().size(px(18.));
         let ring = tween(ring, SharedString::from(format!("quill-ctx-ring-{}", surface as usize)), t, frac, t.motion_slow, 0., move |d, v: f32| {
             let color = ring_color(v, ok, warn, bad);
@@ -1099,6 +1100,8 @@ pub(crate) struct CtxTip {
     local: bool,
     busy: bool,
     history: bool,
+    /// What this conversation sent and received (`settings_usage.rs`; mockup `consumo.html`, frame 2).
+    usage: super::usage::Tally,
 }
 
 /// «12.400».
@@ -1179,6 +1182,28 @@ impl Render for CtxTip {
                 }
             })
         });
+        // «Esta conversación: N tokens enviados · M recibidos» (only once something was counted)
+        let kind = super::settings_usage::shown_kind(self.meter.provider);
+        let usage = super::settings_usage::meter_line(&self.usage, kind).map(|line| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .mt(t.space_1)
+                .pt(t.space_2)
+                .border_t_1()
+                .border_color(t.border_subtle)
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(t.space_2)
+                        .text_color(t.text_secondary)
+                        .child(div().pt(px(2.)).child(Icon::new(if kind.is_cloud() { IconName::Cloud } else { IconName::ShieldCheck }).size(t.icon_xs).color(t.text_faint)))
+                        .child(div().flex_1().min_w_0().child(line)),
+                )
+                .child(div().text_color(t.text_faint).child(super::settings_usage::bill_note(kind)))
+        });
         let foot = div()
             .flex()
             .flex_col()
@@ -1209,6 +1234,7 @@ impl Render for CtxTip {
             .child(div().text_color(t.text_faint).child(who))
             .child(div().pt(t.space_1).child(stack))
             .child(legend)
+            .children(usage)
             .child(foot)
             .into_any_element()
     }

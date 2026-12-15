@@ -359,6 +359,12 @@ pub(crate) fn get_json(
     url: &str,
     headers: &[(&'static str, String)],
 ) -> Result<serde_json::Value, LlmError> {
+    let text = get_text(who, timeout, url, headers)?;
+    serde_json::from_str(&text).map_err(|e| who.garbled_by(&e))
+}
+
+/// A GET whose body is text (a documentation page).
+pub(crate) fn get_text(who: &Who, timeout: Duration, url: &str, headers: &[(&'static str, String)]) -> Result<String, LlmError> {
     let agent = agent(timeout, url);
     let mut req = agent.get(url);
     for (k, v) in headers {
@@ -375,7 +381,7 @@ pub(crate) fn get_json(
         .limit(16 * 1024 * 1024)
         .read_to_string()
         .map_err(|e| if matches!(e, ureq::Error::Timeout(_)) { who.timed_out_by(&e) } else { who.cut_by(&e) })?;
-    serde_json::from_str(&text).map_err(|e| who.garbled_by(&e))
+    Ok(text)
 }
 
 /// What a provider's stream parser says after each event.

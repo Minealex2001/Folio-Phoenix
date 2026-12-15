@@ -138,3 +138,10 @@ fn cancel_mid_stream() {
     let p = provider_for(config(ProviderKind::DeepSeek, &server.base, "deepseek-flash", Some(KEY)));
     assert_cancel_mid_stream(p.as_ref(), &server);
 }
+
+#[test]
+fn model_context_from_the_model_list() {
+    let server = Server::start(vec![Reply::json(200, r#"{"object":"list","data":[{"id":"deepseek-flash","object":"model","owned_by":"deepseek","context_window":1048576,"max_output_tokens":393216},{"id":"deepseek-v4-pro","object":"model","owned_by":"deepseek"}]}"#)]);
+    let p = provider_for(config(ProviderKind::DeepSeek, &server.base, "deepseek-flash", Some(KEY)));
+    assert_eq!(p.model_context_max().unwrap(), Some(1_048_576));
+}

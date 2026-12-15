@@ -296,6 +296,8 @@ pub struct QuillHub {
     pub(crate) ctx: super::context::CtxState,
     /// Summaries of meetings being written, or that failed, by meeting block id (`meeting.rs`).
     pub(crate) meet_jobs: std::collections::HashMap<String, super::meeting::MeetJob>,
+    /// «Consumo»: the lit row and the soft limits' fields (`settings_usage.rs`).
+    pub(crate) usage_ui: super::settings_usage::UsageUi,
     _subs: Vec<Subscription>,
 }
 
@@ -435,6 +437,7 @@ impl QuillHub {
             look: super::corner::Look::new(cx),
             ctx: Default::default(),
             meet_jobs: Default::default(),
+            usage_ui: Default::default(),
             _subs: subs,
         }
     }

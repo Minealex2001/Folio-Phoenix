@@ -61,6 +61,8 @@ impl QuillHub {
             .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_strong).child(title))
             .children(if ready && !self.mem.shown { self.render_temp_toggle("quill-f-temp", &t, cx) } else { None })
             .child(self.render_model_chip(Surface::Full, cx))
+            // «Consumo»: the conversation's total, next to the model (settings_usage.rs)
+            .children(if self.mem.shown { None } else { self.render_conv_total(Surface::Full, &t, cx) })
             .child(
                 Button::new("quill-f-panel", "Seguir en el panel")
                     .sm()

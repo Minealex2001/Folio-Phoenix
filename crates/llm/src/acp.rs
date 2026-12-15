@@ -440,6 +440,72 @@ impl ChatProvider for CopilotAcp {
         let r = s.call("session/new", json!({ "cwd": s.cwd_str(), "mcpServers": [] }), &cancel, None, &mut |_| {})?;
         Ok(models_of(&r))
     }
+
+    /// Asks Copilot how much context the model takes, before any question: Copilot's own `/context` command, which
+    /// «returns its output without invoking the model» (no premium request;
+    /// https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). The figure comes from a
+    /// `usage_update` if Copilot sends one, else from the command's text ([`context_of_text`]; its format is not
+    /// documented). `None` when neither says it.
+    fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
+        let cancel = CancelToken::new();
+        let mut s = self.start()?;
+        let sid = s.open(&cancel, Vec::new())?;
+        let mut text = String::new();
+        let model = self.cfg.model.clone();
+        let mut on_update = |u: &Value| match u.get("sessionUpdate").and_then(Value::as_str).unwrap_or("") {
+            "usage_update" => record_usage(&model, u),
+            "agent_message_chunk" => text.push_str(u.pointer("/content/text").and_then(Value::as_str).unwrap_or("")),
+            _ => {}
+        };
+        let prompt = json!([{ "type": "text", "text": "/context" }]);
+        s.call("session/prompt", json!({ "sessionId": sid, "prompt": prompt }), &cancel, Some(&sid), &mut on_update)?;
+        let from_update = reported_context(&self.cfg.model);
+        let from_text = context_of_text(&text);
+        folio_log::info("acp: context asked", &[("from_update", from_update.map(|n| n as u64).into()), ("from_text", from_text.map(|n| n as u64).into()), ("text_chars", text.chars().count().into())]);
+        if let (None, Some(n)) = (from_update, from_text) {
+            REPORTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(model_key(&self.cfg.model), ReportedUsage { size: n, used: 0, cost: None });
+        }
+        Ok(from_update.or(from_text))
+    }
+}
+
+/// A token count as Copilot may write it: «128000», «128,000», «128k», «1.2M».
+fn count_token(s: &str) -> Option<u64> {
+    let s = s.trim().trim_end_matches("tokens").trim();
+    let (num, mult) = match s.chars().last()? {
+        'k' | 'K' => (&s[..s.len() - 1], 1000.),
+        'm' | 'M' => (&s[..s.len() - 1], 1_000_000.),
+        _ => (s, 1.),
+    };
+    let num = num.replace(',', "");
+    let v: f64 = num.parse().ok()?;
+    Some((v * mult).round() as u64)
+}
+
+/// The context size in the text of Copilot's `/context`: the larger side of a «used/total» pair («12.3k/128k»), else
+/// a number next to «context window» / «limit». Tolerant on purpose: the format is not documented.
+pub fn context_of_text(text: &str) -> Option<u32> {
+    let mut best: Option<u64> = None;
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '|')) {
+        if let Some((a, b)) = word.split_once('/') {
+            if let (Some(_), Some(total)) = (count_token(a), count_token(b)) {
+                best = best.max(Some(total));
+            }
+        }
+    }
+    if best.is_none() {
+        let lower = text.to_ascii_lowercase();
+        for key in ["context window", "limit", "max"] {
+            if let Some(i) = lower.find(key) {
+                let rest = &lower[i + key.len()..];
+                best = rest.split_whitespace().take(4).filter_map(|w| count_token(w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != ','))).find(|n| *n >= 1024);
+                if best.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    best.filter(|n| *n >= 1024).map(|n| n.min(u32::MAX as u64) as u32)
 }
 
 /// What Copilot said about its context in a session (ACP `usage_update`, stable since June 2026:
@@ -935,6 +1001,14 @@ mod tests {
         assert!(p.contains("<conversacion>\nUsuario:\nHola\n\nQuill:\nHola, dime.\n</conversacion>"));
         assert!(p.ends_with("Usuario:\n¿Qué hay hoy?"));
         assert_eq!(flatten(&[msg(Role::User, "solo")]), "Usuario:\nsolo");
+    }
+
+    #[test]
+    fn context_from_the_context_command() {
+        assert_eq!(context_of_text("Context usage: 12.3k/128k tokens (10%)"), Some(128_000));
+        assert_eq!(context_of_text("System 3,200/200,000"), Some(200_000));
+        assert_eq!(context_of_text("Context window: 1M tokens"), Some(1_000_000));
+        assert_eq!(context_of_text("nothing to see"), None);
     }
 
     #[test]
