@@ -154,8 +154,14 @@ fn learnt(setup: &ProviderSetup) -> Option<u32> {
 
 /// The provider refused a question Quill sent within `used` tokens of context: from now on the model is used with
 /// three quarters of it, and its figure is asked again. `false` when it cannot go lower (the question then fails).
-pub fn learn_too_long(setup: &ProviderSetup, used: usize) -> bool {
-    let cap = (used as u64 * 3 / 4).min(u32::MAX as u64) as u32;
+/// When the error states the model's figure (`stated`, e.g. Meta's «context length is only N tokens»), that figure,
+/// a little under, is used instead.
+pub fn learn_too_long(setup: &ProviderSetup, used: usize, stated: Option<u32>) -> bool {
+    let cap = match stated.filter(|n| (*n as usize) < used) {
+        // what the model takes, less room for the answer and the estimate's error
+        Some(n) => (n as u64 * 9 / 10) as u32,
+        None => (used as u64 * 3 / 4).min(u32::MAX as u64) as u32,
+    };
     if cap < LEARN_FLOOR {
         return false;
     }
@@ -212,7 +218,7 @@ fn server_stale(setup: &ProviderSetup) -> bool {
 /// Whether Folio asks the provider about the model's context (Ollama, LM Studio, and the cloud providers whose model
 /// list says it: Anthropic, Gemini, Mistral).
 pub fn asks_server(kind: ProviderKind) -> bool {
-    matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Mistral)
+    matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) || kind.is_cloud()
 }
 
 /// Ask Ollama (`/api/show`), LM Studio (its REST API) or a cloud provider's model list about the model. Blocking; a
@@ -222,18 +228,21 @@ pub fn refresh_server_ctx(setup: &ProviderSetup) {
         return;
     }
     if setup.kind.is_cloud() {
-        let max = match super::keys::load(&setup.key) {
-            Some(key) => {
-                let cfg = folio_llm::ProviderConfig { kind: setup.kind, base_url: backend::test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: Some(key), timeout: Duration::from_secs(8) };
-                match folio_llm::provider_for(cfg).model_context_max() {
-                    Ok(m) => m,
-                    Err(e) => {
-                        crate::diag::info("quill: model context not read", &[("provider", setup.kind.id().into()), ("why", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
-                        None
-                    }
+        // OpenAI and Meta are read from their public model pages and Copilot from its `/context`: no key needed
+        let key = if setup.kind.needs_key() { super::keys::load(&setup.key) } else { None };
+        let key_needed = matches!(setup.kind, ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Mistral | ProviderKind::DeepSeek);
+        let max = if key_needed && key.is_none() {
+            None
+        } else {
+            let timeout = Duration::from_secs(if setup.kind == ProviderKind::Copilot { 60 } else { 8 });
+            let cfg = folio_llm::ProviderConfig { kind: setup.kind, base_url: backend::test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: key, timeout };
+            match folio_llm::provider_for(cfg).model_context_max() {
+                Ok(m) => m,
+                Err(e) => {
+                    crate::diag::info("quill: model context not read", &[("provider", setup.kind.id().into()), ("why", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+                    None
                 }
             }
-            None => None,
         };
         crate::diag::debug("quill: model context", &[("provider", setup.kind.id().into()), ("max", max.map(|m| m as u64).unwrap_or(0).into())]);
         SERVER.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(server_key(setup), (Instant::now(), ServerCtx { loaded: None, max }));
@@ -949,7 +958,8 @@ impl QuillHub {
         let detail = match (max, c.kind) {
             (Some(m), ProviderKind::Copilot) => format!("GitHub Copilot dijo que el modelo admite hasta {}.", cloud_tokens_label(m)),
             (Some(m), k) => format!("{shown} admite hasta {} (lo dice {}).", cloud_tokens_label(m), k.label()),
-            (None, ProviderKind::Copilot) => format!("Los niveles se ajustarán cuando GitHub Copilot diga cuánto admite el modelo (tras la primera respuesta); hasta entonces, sobre {unknown}."),
+            (None, ProviderKind::Copilot) if server_ctx(&setup).is_none() => "Preguntando a GitHub Copilot cuánto admite el modelo con su orden /context (no usa el modelo ni gasta créditos)…".to_string(),
+            (None, ProviderKind::Copilot) => format!("GitHub Copilot no dijo cuánto admite el modelo: los niveles se calculan sobre {unknown} y se ajustarán cuando lo diga al responder."),
             (None, k) if asks_server(k) && server_ctx(&setup).is_none() => format!("Preguntando a {} cuánto admite el modelo…", k.label()),
             (None, k) => format!("{} no dice cuánto admite este modelo: los niveles se calculan sobre {unknown}.", k.label()),
         };
@@ -1317,13 +1327,16 @@ mod tests {
         let shrink = setup(ProviderKind::Gemini, "shrinks", Some(4));
         SERVER.lock().unwrap().get_or_insert_with(HashMap::new).insert(server_key(&shrink), (Instant::now(), ServerCtx { loaded: None, max: Some(1_000_000) }));
         assert_eq!(context_tokens(&shrink), 1_000_000);
-        assert!(learn_too_long(&shrink, 1_000_000));
+        assert!(learn_too_long(&shrink, 1_000_000, None));
         assert_eq!(context_tokens(&shrink), 750_000);
         assert!(server_stale(&shrink), "the figure is asked again");
-        assert!(!learn_too_long(&shrink, 1_000_000), "not higher than what was learnt");
-        assert!(learn_too_long(&shrink, 750_000));
+        assert!(!learn_too_long(&shrink, 1_000_000, None), "not higher than what was learnt");
+        assert!(learn_too_long(&shrink, 750_000, None));
         assert_eq!(context_tokens(&shrink), 562_500);
-        assert!(!learn_too_long(&shrink, 5000), "never under the floor");
+        assert!(!learn_too_long(&shrink, 5000, None), "never under the floor");
+        // the error says the figure: 9/10 of it
+        assert!(learn_too_long(&shrink, 562_500, Some(400_000)));
+        assert_eq!(context_tokens(&shrink), 360_000);
         assert_eq!(cloud_tokens_label(200_000), "200K");
         assert_eq!(cloud_tokens_label(131_072), "128K");
         assert_eq!(cloud_tokens_label(1_048_576), "1M");

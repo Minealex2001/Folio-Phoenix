@@ -1970,7 +1970,7 @@ fn ask_thread(
     match res {
         Ok(a) => send(AskMsg::Done(a)),
         // the model takes less than Quill thought: learn it and ask again (only while the limit keeps going down)
-        Err(e) if e.kind == ErrorKind::ContextTooLong && super::context::learn_too_long(&setup, context) => {
+        Err(e) if e.kind == ErrorKind::ContextTooLong && super::context::learn_too_long(&setup, context, folio_llm::model_docs::context_from_error(&format!("{} {}", e.message, e.detail.as_deref().unwrap_or("")))) => {
             crate::diag::warn("quill: the model refused the length", &[("turn", turn.into()), ("provider", setup.kind.id().into()), ("context_tokens", context.into()), ("detail", e.detail.as_deref().map(crate::diag::text).into())]);
             send(AskMsg::Shrunk(e));
         }
