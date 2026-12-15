@@ -183,6 +183,10 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         models = models.row(SettingsRow::new("Modelos").description(list).control(div().text_size(t.text_xs).text_color(t.text_faint).child(if installed { "Disponibles" } else { "No disponibles" })));
     }
     col = col.child(SettingsSection::new("Modelo de transcripción").child(models));
+    // Hugging Face or the organisation's mirror, and «Importar desde un fichero» (shared with Quill)
+    if crate::meeting_models::dir().is_some() {
+        col = col.child(crate::model_source_ui::section(cx));
+    }
 
     // Speakers: the switch, and while it is on, the download of what is missing (same rows as Whisper's)
     if installed && !crate::engine::fake_enabled() {

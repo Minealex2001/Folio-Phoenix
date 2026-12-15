@@ -134,11 +134,8 @@ pub fn recommend(m: &Machine) -> Recommendation {
         return Recommendation::Recommended { model: default, reason: format!("{} de {gpu_word}: cabe {} entero.", gb(vram), default.name) };
     }
     if vram >= LIGHT_MIN_FREE_MIB && m.ram_mib >= LIGHT_MIN_RAM_MIB {
-        let why = if vram >= DEFAULT_MIN_FREE_MIB {
-            format!("Con {} de memoria del equipo, mejor un modelo ligero.", gb(m.ram_mib))
-        } else {
-            format!("{} de {gpu_word}: no cabe {}, sí uno ligero.", gb(vram), default.name)
-        };
+        // Only the fact (the owner, 2026-12-15: no «no cabe…», no explanation); the recommended model is shown below it.
+        let why = if vram >= DEFAULT_MIN_FREE_MIB { format!("{} de memoria del equipo.", gb(m.ram_mib)) } else { format!("{} de {gpu_word}.", gb(vram)) };
         return Recommendation::Light { model: light, reason: why };
     }
     let no_gpu = if m.unified_memory && vram == 0 {
@@ -335,6 +332,9 @@ mod tests {
         let r = recommend(&pc(vec![dev("Vulkan0", "NVIDIA GeForce RTX 3060", 12288, 11500)], 12, true));
         assert_eq!(id(&r), catalog::LIGHT_CHAT);
         assert!(r.reason().contains("memoria del equipo"));
+        assert_eq!(r.reason(), "12 GB de memoria del equipo.");
+        let r = recommend(&pc(vec![dev("Vulkan0", "NVIDIA GeForce RTX 4060", 8188, 7300)], 32, true));
+        assert_eq!(r.reason(), "7,1 GB de memoria libre en la tarjeta gráfica.");
         // the best of two devices
         assert_eq!(id(&recommend(&pc(vec![dev("Vulkan0", "Intel(R) UHD Graphics 770", 16000, 16000), dev("Vulkan1", "NVIDIA GeForce RTX 4070", 12282, 11000)], 32, true))), catalog::DEFAULT_CHAT);
     }

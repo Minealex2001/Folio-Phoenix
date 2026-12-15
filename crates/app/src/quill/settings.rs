@@ -474,6 +474,10 @@ impl QuillHub {
             models = models.row(SettingsRow::new("Ningún modelo descargado").description("Los modelos del motor de Folio se guardan fuera de las libretas y valen para todas."));
         }
         col = col.child(SettingsSection::new("Modelos en este equipo").child(models));
+        // Hugging Face or the organisation's mirror, and «Importar desde un fichero» (shared with Reuniones)
+        if super::engine_glue::models_dir().is_some() {
+            col = col.child(crate::model_source_ui::section(cx));
+        }
         col.into_any_element()
     }
 }

@@ -35,7 +35,7 @@ mod dictation;
 // Several connections and models: the chip's menu, using and removing connections.
 mod connections;
 mod engine_glue;
-mod engine_impl;
+pub(crate) mod engine_impl;
 mod glue;
 pub mod keys;
 // Automatic memory: the learner, Quill › Memoria, «Importar de otra IA» and its section of Ajustes.

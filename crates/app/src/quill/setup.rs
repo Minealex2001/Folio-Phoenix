@@ -851,6 +851,10 @@ impl QuillHub {
         let id = self.setup.engine_model.clone().unwrap_or(rec.id.clone());
         let model = engine_impl::catalog().into_iter().find(|m| m.id == id).unwrap_or(rec.clone());
         col = col.child(model_download_row(t, &model, id == rec.id, cx, "quill-setup-dl"));
+        // A network that does not reach Hugging Face: import the file, or the organisation's mirror.
+        if !engine_impl::model_ready(&model.id) {
+            col = col.child(crate::model_source_ui::compact(cx));
+        }
         // «Probar» answers here, next to the model it tried (the list below can be scrolled out of sight).
         col = col.child(self.test_line(t));
         // The other chat models of the catalogue (a lighter one, or a bigger one at the user's risk).

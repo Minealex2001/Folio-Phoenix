@@ -88,13 +88,22 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
+    /// Its official address on Hugging Face.
     pub fn url(&self) -> String {
-        format!("https://huggingface.co/{}/resolve/{}/{}", self.repo, self.revision, self.file)
+        self.url_at(HF_ENDPOINT)
+    }
+    /// Its address on `endpoint`: Hugging Face or a mirror with the same paths
+    /// (`<endpoint>/<repo>/resolve/<revision>/<file>`), such as an organisation's Artifactory or Nexus.
+    pub fn url_at(&self, endpoint: &str) -> String {
+        format!("{}/{}/resolve/{}/{}", endpoint.trim_end_matches('/'), self.repo, self.revision, self.file)
     }
     pub fn size_mb(&self) -> u32 {
         (self.bytes / 1_000_000) as u32
     }
 }
+
+/// Where the catalogue's files are published.
+pub const HF_ENDPOINT: &str = "https://huggingface.co";
 
 const APACHE: &str = "Apache-2.0";
 

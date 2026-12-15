@@ -18,6 +18,12 @@ use crate::proto::Gpu;
 
 pub const BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
+/// The Whisper base URL on `endpoint`: Hugging Face or a mirror with its paths (`<endpoint>/<repo>/resolve/…`),
+/// such as an organisation's Artifactory or Nexus. The speaker models come from GitHub and keep their URL.
+pub fn base_url_at(endpoint: &str) -> String {
+    format!("{}/ggerganov/whisper.cpp/resolve/main/", endpoint.trim_end_matches('/'))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelSpec {
     pub id: &'static str,
@@ -140,6 +146,73 @@ pub fn sha256_file(p: &Path) -> std::io::Result<String> {
         h.update(&buf[..n]);
     }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn import_path(dir: &Path, m: &ModelSpec) -> PathBuf {
+    dir.join(format!("{}.import", m.file))
+}
+
+/// Install `src`, a copy of `m` the user already has (for a speaker model, its official download: the archive
+/// when it is one), without the network: copied into `dir` while its SHA-256 is computed, checked against the
+/// catalogue, then renamed (or unpacked) into place, as a download is. `src` is only read. `done` counts the
+/// bytes copied; `cancel` stops and removes the copy. `Ok(false)` = cancelled. Blocking.
+pub fn import(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
+    let len = std::fs::metadata(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?.len();
+    if len != m.bytes {
+        return Err(format!("El fichero no tiene el tamaño de {} ({} bytes y debería tener {}): está incompleto o es otra versión.", m.name, len, m.bytes));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("No se puede crear la carpeta de modelos: {}", e.kind()))?;
+    if let Some(free) = crate::sys::disk_free(dir)
+        && free < m.bytes + 100_000_000
+    {
+        return Err(format!("No hay espacio: hacen falta {} MB y quedan {} MB.", m.bytes / 1_000_000, free / 1_000_000));
+    }
+    let tmp = import_path(dir, m);
+    let sha = match copy_hashing(src, &tmp, done, cancel) {
+        Ok(Some(h)) => h,
+        other => {
+            let _ = std::fs::remove_file(&tmp);
+            return other.map(|_| false);
+        }
+    };
+    if sha != m.sha256 {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("El fichero no coincide con la huella SHA-256 de {}: no es el modelo oficial o está dañado. No se ha copiado.", m.name));
+    }
+    let r = match m.unpack {
+        Some(member) => unpack(&tmp, member, dir, &path(dir, m)),
+        None => std::fs::rename(&tmp, path(dir, m)).map_err(|e| format!("No se pudo guardar el modelo: {}", e.kind())),
+    };
+    let _ = std::fs::remove_file(&tmp);
+    r?;
+    // a paused download of the same model is no longer needed
+    let _ = std::fs::remove_file(part_path(dir, m));
+    Ok(true)
+}
+
+/// Copy `src` to `to`, returning the SHA-256 of what was copied (`None` when cancelled).
+fn copy_hashing(src: &Path, to: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<Option<String>, String> {
+    let mut f = File::open(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?;
+    let mut out = File::create(to).map_err(|e| format!("No se puede escribir en la carpeta de modelos: {}", e.kind()))?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut at = 0u64;
+    done.store(0, Ordering::Relaxed);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let n = f.read(&mut buf).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(|e| format!("No se pudo copiar el modelo: {}", e.kind()))?;
+        at += n as u64;
+        done.store(at, Ordering::Relaxed);
+    }
+    out.sync_all().map_err(|e| format!("No se pudo copiar el modelo: {}", e.kind()))?;
+    Ok(Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect()))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -462,6 +535,42 @@ mod tests {
         assert_eq!(std::fs::read(path(dir.path(), spec)).unwrap(), b"onnx!");
         assert_eq!(on_disk(dir.path(), spec), OnDisk::Ready);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no archive or scratch folder left");
+    }
+
+    #[test]
+    fn an_imported_file_or_archive_is_checked_and_installed_without_the_network() {
+        let src = tempfile::tempdir().unwrap();
+        let body: Vec<u8> = (0..2_000_000u32).map(|i| (i * 31 % 253) as u8).collect();
+        let file = src.path().join("ggml-algo.bin");
+        std::fs::write(&file, &body).unwrap();
+        let spec = fake_spec(&body);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(part_path(dir.path(), spec), [1u8; 4]).unwrap();
+        let (done, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
+        assert_eq!(import(dir.path(), spec, &file, &done, &cancel), Ok(true));
+        assert_eq!(std::fs::read(path(dir.path(), spec)).unwrap(), body);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no part or scratch file left");
+        assert!(file.exists(), "the source stays");
+        // an archive (speaker segmentation) is unpacked like a download
+        std::fs::create_dir_all(src.path().join("pkg")).unwrap();
+        std::fs::write(src.path().join("pkg").join("model.onnx"), b"onnx!").unwrap();
+        let arc = src.path().join("a.tar.bz2");
+        assert!(std::process::Command::new(tar_exe()).arg("-cjf").arg(&arc).arg("-C").arg(src.path()).arg("pkg/model.onnx").status().unwrap().success());
+        let mut a = *fake_spec(&std::fs::read(&arc).unwrap());
+        a.file = "m.onnx";
+        a.unpack = Some("pkg/model.onnx");
+        let dir2 = tempfile::tempdir().unwrap();
+        assert_eq!(import(dir2.path(), &a, &arc, &done, &cancel), Ok(true));
+        assert_eq!(std::fs::read(path(dir2.path(), &a)).unwrap(), b"onnx!");
+        assert_eq!(on_disk(dir2.path(), &a), OnDisk::Ready);
+        assert_eq!(std::fs::read_dir(dir2.path()).unwrap().count(), 1);
+        // another file is refused and leaves nothing
+        let mut wrong = *spec;
+        wrong.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+        let dir3 = tempfile::tempdir().unwrap();
+        assert!(import(dir3.path(), &wrong, &file, &done, &cancel).unwrap_err().contains("SHA-256"));
+        assert_eq!(std::fs::read_dir(dir3.path()).unwrap().count(), 0);
+        assert_eq!(base_url_at("https://mirror.example/hf/"), BASE_URL.replace("https://huggingface.co", "https://mirror.example/hf"));
     }
 
     #[test]

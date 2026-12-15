@@ -113,7 +113,7 @@ pub fn dl_state(id: &str) -> DlView {
             let ended = ENDED.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|(id, _)| *id == m.id).map(|e| e.1);
             match ended {
                 Some(DlState::DiskLow { need, free }) => DlView::DiskLow { need_mb: need / 1_000_000, free_mb: free / 1_000_000 },
-                Some(DlState::Failed(e)) => DlView::Failed(e),
+                Some(DlState::Failed(e)) => DlView::Failed(crate::model_source::explain_failure(e)),
                 _ => match on {
                     OnDisk::Partial(n) => DlView::Paused(n, m.bytes),
                     _ => DlView::Missing,
@@ -139,8 +139,26 @@ pub fn download(id: &str) {
         old.pause();
     }
     *ENDED.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    crate::diag::info("quill: descarga de modelo", &[("bytes", m.bytes.into())]);
-    *dl = Some(Download::start(&dir, m));
+    // from Hugging Face or the organisation's mirror (Ajustes › «Origen de los modelos»); checked by SHA-256 either way
+    let endpoint = match crate::model_source::endpoint() {
+        Ok(e) => e,
+        Err(e) => {
+            *ENDED.lock().unwrap_or_else(|e| e.into_inner()) = Some((m.id, DlState::Failed(e)));
+            return;
+        }
+    };
+    crate::diag::info("quill: descarga de modelo", &[("bytes", m.bytes.into()), ("replica", (endpoint != crate::model_source::HF).into())]);
+    *dl = Some(Download::start_from(&dir, m, &m.url_at(&endpoint)));
+}
+
+/// Stop the download of `id` if it runs (an import of the same model is about to put it in place).
+pub fn pause_if(id: &str) {
+    let mut dl = DL.lock().unwrap_or_else(|e| e.into_inner());
+    if dl.as_ref().is_some_and(|d| d.model.id == id)
+        && let Some(mut d) = dl.take()
+    {
+        d.pause();
+    }
 }
 
 pub fn pause() {

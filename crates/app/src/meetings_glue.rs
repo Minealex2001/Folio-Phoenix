@@ -2371,11 +2371,13 @@ pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio
                     mm::download(spec);
                     p2(app);
                 })))
-                .child(div().text_size(t.text_xs).text_color(t.text_faint).child(if spec.url.is_some() {
-                    "Se descarga una vez de las publicaciones oficiales de sherpa-onnx (k2-fsa) en GitHub y se comprueba su huella SHA-256."
+                .child(div().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(if spec.url.is_some() {
+                    "Se descarga una vez de las publicaciones oficiales de sherpa-onnx (k2-fsa) en GitHub y se comprueba su huella SHA-256.".to_string()
+                } else if crate::model_source::get().use_mirror {
+                    "Se descarga una vez de la réplica de modelos de tu organización y se comprueba su huella SHA-256 con la del fichero oficial de whisper.cpp.".to_string()
                 } else {
-                    "Se descarga una vez del repositorio oficial de whisper.cpp en Hugging Face y se comprueba su huella SHA-256."
-                }))
+                    "Se descarga una vez del repositorio oficial de whisper.cpp en Hugging Face y se comprueba su huella SHA-256.".to_string()
+                })))
                 .into_any_element()
         }
     }
