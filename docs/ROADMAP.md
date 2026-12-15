@@ -19,11 +19,12 @@ pruebas pública (Nightly) para Windows, macOS y Linux; todavía no hay versión
 **Ya funciona**
 
 - Páginas hechas de bloques, con enlaces entre páginas y vista de grafo.
+- Árbol de notas como en Notion: arrastrar y mover, carpetas, icono, portada, descripción y propiedades.
 - Bloques para casi todo: ecuaciones, diagramas, columnas, lienzo infinito, carpetas de archivos y bases de
   datos con varias vistas (tabla, tablero, calendario, galería…).
 - Tareas y tableros Kanban dentro de las propias páginas.
 - Calendario con eventos propios, repeticiones y avisos, suscripción a calendarios externos y cuentas de
-  iCloud y otros servidores CalDAV.
+  iCloud y otros servidores CalDAV, y el calendario del propio sistema.
 - Reuniones: graba el micrófono y el audio del equipo, transcribe en tu ordenador y separa quién habla.
   El audio y el texto no salen del equipo. Se pueden empezar desde un evento del calendario, y Folio avisa
   cuando detecta una llamada y ofrece grabarla.
@@ -32,6 +33,12 @@ pruebas pública (Nightly) para Windows, macOS y Linux; todavía no hay versión
 - Importar desde Markdown, Notion y el Folio anterior; exportar a Markdown, HTML y PDF.
 - Instaladores y actualizaciones automáticas firmadas.
 - Folio en segundo plano, en la bandeja del sistema o la barra de menús.
+- En la compilación Nightly, adelantado de la Beta: **Quill**, el asistente que conoce tu libreta. Responde
+  citando tus páginas, recuerda lo importante, puede hacer cambios pidiendo permiso, escribe dentro del
+  editor y resume las reuniones. Con un modelo en tu ordenador o con tu cuenta de OpenAI, Claude, Gemini,
+  Mistral o GitHub Copilot.
+- Servidor MCP local, apagado por defecto, para que otras apps (Claude, Cursor, Copilot) usen tu libreta
+  con tu permiso.
 
 ### Etapa 1. Acceso anticipado
 
@@ -58,7 +65,8 @@ Para cualquiera que quiera usarlo.
 
 - **Quill, el asistente que conoce tu libreta.** Le preguntas y responde citando tus páginas. Funciona
   con un modelo que se ejecuta en tu ordenador, sin instalar nada más, o con tu propia clave de OpenAI,
-  Claude o Gemini. Siempre te dice si algo ha salido de tu equipo.
+  Claude, Gemini o Mistral, o con GitHub Copilot. Siempre te dice si algo ha salido de tu equipo. Ya se
+  puede probar en Nightly.
 - Memoria de Quill: recuerda lo importante de tus notas, chats y reuniones; la puedes ver, corregir y
   borrar.
 - Quill puede actuar: crear páginas y tareas, preparar una reunión, resumirla. Antes de cambiar nada,
@@ -95,7 +103,7 @@ bien en un ordenador corriente.
 
 ## Parte 2. Interna: qué falta para abrir el acceso anticipado
 
-Estado a 2026-12-13 (commit `2a43068`). «Hecho» significa en `master`; lo que aún no ha probado el dueño
+Estado a 2026-12-13 (commit `2a43068`); «Adelantado» revisado el 2026-12-15 (commit `74887ff`). «Hecho» significa en `master`; lo que aún no ha probado el dueño
 se indica. De macOS y Linux se dice «probado en CI» o «solo compila»; nadie lo ha visto en un Mac.
 
 | Necesario | Estado | Notas |
@@ -142,13 +150,17 @@ Ya está en `master` aunque no era requisito del acceso anticipado:
 - Bases de datos dentro de las páginas (era de la 1.0).
 - «Llamada detectada» (era de la 1.0).
 - Cuentas de calendario: iCloud y CalDAV probadas contra Radicale; Microsoft probada solo contra un
-  servidor falso, sin cuenta real; Google sin hacer.
+  servidor falso, sin cuenta real; Google sin hacer. Calendario del sistema en solo lectura.
+- Quill (era de la Beta): preguntar con citas, memoria automática, cambios con permiso, Quill en el editor
+  y en las reuniones, GitHub Copilot por ACP y Quill como cliente MCP. Probado en Linux bajo Xvfb con el
+  proveedor falso; sin probar con modelos reales en Windows y macOS (`docs/QUILL_ARQUITECTURA.md`).
+- Servidor MCP local (era de la 1.0).
+- Notas: árbol con arrastrar, carpetas, icono, portada y propiedades de página (PR #40).
 
-Encargados y sin empezar (PR abiertos que solo llevan el encargo): Quill «preguntar a la libreta» (#11),
-plantillas de página (#14), enlaces `folio://` y atajos globales (#15), visor de PDF (#16), imágenes
+Encargados y sin empezar (PR abiertos que solo llevan el encargo): plantillas de página (#14), enlaces `folio://` y atajos globales (#15), visor de PDF (#16), imágenes
 remotas (#9).
 
-Quill queda fuera del acceso anticipado a propósito: es lo más vistoso, pero nadie puede adoptar una
+Quill está en `master` y en Nightly, pero no es requisito del acceso anticipado: es lo más vistoso, pero nadie puede adoptar una
 aplicación de notas que no instala, no importa lo que ya tiene o puede perder lo que escribe.
 
 ### Decisiones del dueño (2026-12-10)
@@ -156,14 +168,15 @@ aplicación de notas que no instala, no importa lo que ya tiene o puede perder l
 - El acceso anticipado es gratuito, quizá con lista de espera al principio.
 - El código es visible (repositorio público) con licencia propietaria: el dueño conserva todos los derechos.
 - A los usuarios de la app anterior se les ofrece una migración guiada.
-- Quill no entra en el acceso anticipado; en el primer uso aparece como «Próximamente».
+- Quill no entra en el acceso anticipado; en el primer uso aparece como «Próximamente». (Desde que Quill
+  está en `master`, el primer uso lo nombra en «Extras».)
 - macOS y Linux, desde el acceso anticipado.
 
 ---
 
 ## Parte 3. Interna: inventario completo de la app anterior y estado de la migración
 
-Estado a 2026-12-13. Esta parte recorre `FolioApp/docs/FEATURES.md` entero: las secciones §1 a §56, el
+Estado a 2026-12-13; Quill, MCP, notas, grafo, barra flotante y «Convertir en» revisados el 2026-12-15. Esta parte recorre `FolioApp/docs/FEATURES.md` entero: las secciones §1 a §56, el
 apéndice de ajustes y los apéndices de correcciones. Cada función de la app Flutter tiene su fila, esté
 migrada o no, para ver de un vistazo cómo va la migración.
 
@@ -181,13 +194,13 @@ Cómo leer la columna «Estado»:
 
 ### Avance de la migración
 
-El inventario tiene **598 funciones**. Quitando las 22 que no se migran y las 42 que están por decidir, quedan **534 por traer**:
+El inventario tiene **607 funciones**. Quitando las 22 que no se migran y las 42 que están por decidir, quedan **543 por traer**:
 
 | Estado | Funciones | % |
 |---|---|---|
-| Hecho | 241 | 45 % |
-| A medias | 47 | 9 % |
-| Falta | 246 | 46 % |
+| Hecho | 302 | 56 % |
+| A medias | 57 | 10 % |
+| Falta | 184 | 34 % |
 
 El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un atajo de teclado o toda la sincronización entre dispositivos. Sirve para ver la tendencia, no como medida de trabajo pendiente.
 
@@ -195,9 +208,9 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 |---|---|---|---|---|---|---|
 | §1 Plataformas | 7 | 4 | 0 | 2 | 1 | 0 |
 | §2 Editor de bloques | 10 | 5 | 2 | 3 | 0 | 0 |
-| §3 Tipos de bloque | 54 | 36 | 14 | 4 | 0 | 0 |
+| §3 Tipos de bloque | 54 | 37 | 13 | 4 | 0 | 0 |
 | §4 Texto enriquecido | 8 | 7 | 0 | 0 | 0 | 1 |
-| §5 Barra de formato flotante | 9 | 2 | 3 | 4 | 0 | 0 |
+| §5 Barra de formato flotante | 9 | 3 | 2 | 4 | 0 | 0 |
 | §6 Menú `/` | 8 | 6 | 2 | 0 | 0 | 0 |
 | §7 Menciones `@` | 4 | 4 | 0 | 0 | 0 | 0 |
 | §8 Atajos del editor | 11 | 10 | 0 | 1 | 0 | 0 |
@@ -206,26 +219,26 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | §11 a §14 Selección, arrastre, duplicado y apariencia | 15 | 14 | 1 | 0 | 0 | 0 |
 | §15 y §16 Historial y deshacer | 11 | 9 | 2 | 0 | 0 | 0 |
 | §17 a §19 Medios y pegado | 15 | 6 | 5 | 4 | 0 | 0 |
-| §20 y §50 Reuniones | 24 | 17 | 2 | 5 | 0 | 0 |
+| §20 y §50 Reuniones | 30 | 23 | 2 | 5 | 0 | 0 |
 | §21 Colaboración en tiempo real | 7 | 0 | 0 | 7 | 0 | 0 |
 | §22 Sincronización P2P entre dispositivos | 12 | 0 | 0 | 11 | 1 | 0 |
-| §23, §24 y §49 Quill | 49 | 0 | 0 | 49 | 0 | 0 |
+| §23, §24 y §49 Quill | 49 | 29 | 12 | 8 | 0 | 0 |
 | §24.1 Copias en NAS o servidor | 13 | 5 | 0 | 7 | 0 | 1 |
 | §25 Folio Cloud | 41 | 0 | 1 | 31 | 7 | 2 |
 | §26 y §56 Seguridad y almacenamiento | 22 | 18 | 2 | 2 | 0 | 0 |
 | §27, §28 y §40 Importar y exportar | 9 | 5 | 0 | 4 | 0 | 0 |
 | §29 Integraciones | 19 | 1 | 0 | 16 | 2 | 0 |
 | §30 y §31 Búsqueda y captura rápida | 11 | 6 | 1 | 4 | 0 | 0 |
-| §32 y §33 Temas e iconos | 18 | 6 | 0 | 12 | 0 | 0 |
+| §32 y §33 Temas e iconos | 18 | 9 | 0 | 9 | 0 | 0 |
 | §34 a §36 Primer uso, actualizaciones y diagnóstico | 26 | 14 | 4 | 4 | 0 | 4 |
-| §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 13 | 2 | 10 | 0 | 0 |
+| §37 a §41 Zen, bloques sincronizados, grafo, lienzo | 25 | 14 | 2 | 9 | 0 | 0 |
 | §42, §43 y §48 Inicio, tareas y widgets | 65 | 28 | 3 | 27 | 6 | 1 |
-| §44 Papelera de páginas | 12 | 8 | 1 | 2 | 1 | 0 |
-| §45 Servidor MCP local | 16 | 0 | 0 | 16 | 0 | 0 |
+| §44 Papelera de páginas | 12 | 10 | 0 | 1 | 1 | 0 |
+| §45 Servidor MCP local | 16 | 14 | 1 | 1 | 0 | 0 |
 | §46 y §47 Personalización avanzada | 23 | 1 | 0 | 2 | 20 | 0 |
 | §51 a §55 Licencias, Staff, organizaciones y tienda | 23 | 3 | 0 | 4 | 3 | 13 |
-| Funciones que FEATURES.md menciona de paso | 14 | 5 | 1 | 8 | 0 | 0 |
-| **Total** | **601** | **244** | **47** | **246** | **42** | **22** |
+| Funciones que FEATURES.md menciona de paso | 14 | 6 | 1 | 7 | 0 | 0 |
+| **Total** | **607** | **302** | **57** | **184** | **42** | **22** |
 
 ### §1 Plataformas
 
@@ -311,7 +324,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 | 3 | Tarea: metadatos de IA (generada, confianza, fecha sugerida) | Falta | Va con Quill | Beta |
 | 3 | Tarea en el editor: casilla, barra rápida y vista ampliada | Hecho | | |
 | 3 | Mover un bloque de tarea a otra página | Falta | | AA |
-| 3 | Selector de tipo de bloque («Convertir en») | A medias | 8 destinos de texto; faltan toggle, callout, código y separador | AA |
+| 3 | Selector de tipo de bloque («Convertir en») | Hecho | Texto, código, tabla, ecuación, Mermaid, aviso y desplegable (PR #42) | |
 
 ### §4 Texto enriquecido
 
@@ -330,7 +343,7 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 5 | Barra que aparece sobre el texto seleccionado | A medias | Hay barra fija arriba y atajos; no flota | AA |
+| 5 | Barra que aparece sobre el texto seleccionado | Hecho | Flota sobre la selección, con Quill; Ajustes › Editor: arriba, flotante o las dos (PR #37) | |
 | 5 | Scroll horizontal de la barra con flechas | Falta | Va con la barra flotante | AA |
 | 5 | Botón de apariencia del bloque | A medias | Sin botón en la barra; la apariencia está en el menú del asa del bloque | AA |
 | 5 | Botones de negrita, cursiva, subrayado, código y tachado | Hecho | En la barra fija | |
@@ -530,60 +543,64 @@ El recuento es por filas, y las filas no pesan lo mismo: una fila puede ser un a
 
 ### §23, §24 y §49 Quill
 
-Todo falta: en la app es un «Próximamente» y la primera entrega está encargada (PR #11). Para Quill la
-app anterior es un suelo, no la especificación (ver `CLAUDE.md`).
+En `master` desde el PR #11 y siguientes (#37, #38, #39); detalle en `docs/QUILL_ARQUITECTURA.md`. Estado leído en
+el código y en ese documento el 2026-12-15, sin repasar cada fila en la app: casi todo está probado en Linux bajo
+Xvfb con el proveedor falso; Windows y macOS solo compilan y faltan pruebas con modelos reales. Para Quill la app
+anterior es un suelo, no la especificación (ver `CLAUDE.md`). Además de lo de esta tabla: GitHub Copilot por ACP,
+Quill como cliente MCP, Quill en las reuniones (resumen, preguntas, nombres de hablantes), modelo por función,
+dictado y chat temporal.
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 23 | Activar la IA con diálogo de consentimiento | Falta | | Beta |
-| 23 | Subtítulo fijo «Asistente IA» | Falta | | Beta |
-| 23 | Marca «generado por IA» en los bloques, que se quita al editar | Falta | | Beta |
-| 23 | Ajustes › IA básico: estado, comparativa nube y local, proveedor y modelo | Falta | | Beta |
-| 23 | Ajustes › IA experiencia: pensamiento, vista dividida, Copilot, instrucciones propias | Falta | | Beta |
-| 23 | Ajustes › IA avanzado: ventana de contexto, endpoint, clave, tiempo de espera, lista de modelos | Falta | | Beta |
-| 23 | Proveedor Ollama | Falta | | Beta |
-| 23 | Proveedor LM Studio | Falta | | Beta |
-| 23 | Proveedor Quill Cloud | Falta | | 1.0 |
-| 23 | Proveedor OpenAI con clave propia | Falta | | Beta |
-| 23 | Proveedor Gemini con clave propia | Falta | | Beta |
-| 23 | Modo chat | Falta | | Beta |
-| 23 | Modo resumir la página | Falta | | Beta |
-| 23 | Modo añadir al final de la página | Falta | | Beta |
-| 23 | Modo reemplazar la página | Falta | | Beta |
-| 23 | Modo editar secciones | Falta | | Beta |
-| 23 | Modo crear página con contenido | Falta | | Beta |
-| 23 | Uso de herramientas en bucle (hasta 14 pasos) | Falta | | Beta |
-| 23 | Ajuste para apagar el uso de herramientas | Falta | | Beta |
-| 23 | Generar imagen desde el chat | Falta | | 1.0 |
-| 23 | Generar imagen: entrada propia con «usar la página como contexto» | Falta | | 1.0 |
-| 23 | Imagen generada: tarjeta en el chat e «Insertar en la página» | Falta | | 1.0 |
-| 23 | Modo Plan: propuesta editable | Falta | | Beta |
-| 23 | Modo Plan: aprobar y ejecutar | Falta | | Beta |
-| 23 | Modo Plan: ajustar y rechazar | Falta | | Beta |
-| 23 | Modo Plan: confirmación extra para borrados permanentes | Falta | En la nueva los borrados permanentes preguntan siempre | Beta |
-| 23 | Panel: cabecera con título del hilo y contexto | Falta | | Beta |
-| 23 | Panel: barra de tokens y tinta | Falta | | Beta |
-| 23 | Panel: acoplado estrecho, amplio y vista dividida | Falta | | Beta |
-| 23 | Hilos: selector con búsqueda, renombrar, eliminar, nuevo chat | Falta | | Beta |
-| 23 | Hilos: título automático tras el primer turno | Falta | | Beta |
-| 23 | Mensajes: razonamiento, escritura progresiva, valoración | Falta | | Beta |
-| 23 | Compositor: fichas de contexto, `@` y adjuntos | Falta | | Beta |
-| 23 | Estado vacío del chat | Falta | | Beta |
-| 23 | Adjuntar archivos | Falta | | Beta |
-| 23 | Instrucciones de sistema en español e inglés | Falta | | Beta |
-| 23 | Insertar tareas y listas desde la respuesta | Falta | | Beta |
-| 23 | Traducción bilingüe de la página | Falta | | Beta |
-| 23 | Comandos de IA en el menú `/` | Falta | | Beta |
-| 23 | Inspector de herramientas | Falta | | Después |
-| 23, 49 | Workflows guardados, de un clic | Falta | | 1.0 |
-| 23, 49 | Memoria de la libreta inyectada en las respuestas | Falta | En la nueva será automática | Beta |
-| 23, 49 | Pantalla para revisar, añadir, editar y borrar la memoria | Falta | | Beta |
-| 23, 49 | Explorador de capacidades | Falta | | Después |
-| 24 | Contexto `@`: página actual | Falta | | Beta |
-| 24 | Contexto `@`: otras páginas | Falta | | Beta |
-| 24 | Contexto `@`: nota de reunión | Falta | | Beta |
-| 24 | Contexto `@`: archivo del disco | Falta | | Beta |
-| 24 | Etiqueta de transparencia en las menciones | Falta | | Beta |
+| 23 | Activar la IA con diálogo de consentimiento | Hecho | Consentimiento por proveedor de la nube |  |
+| 23 | Subtítulo fijo «Asistente IA» | A medias | Quill tiene mascota y nombre; sin ese subtítulo | Beta |
+| 23 | Marca «generado por IA» en los bloques, que se quita al editar | A medias | Los cambios de Quill quedan en el historial con su etiqueta; sin marca en el bloque | Beta |
+| 23 | Ajustes › IA básico: estado, comparativa nube y local, proveedor y modelo | Hecho | Ajustes › Quill |  |
+| 23 | Ajustes › IA experiencia: pensamiento, vista dividida, Copilot, instrucciones propias | A medias | Copilot por ACP y modelo por función; sin instrucciones propias | Beta |
+| 23 | Ajustes › IA avanzado: ventana de contexto, endpoint, clave, tiempo de espera, lista de modelos | Hecho | Claves solo en el llavero |  |
+| 23 | Proveedor Ollama | Hecho |  |  |
+| 23 | Proveedor LM Studio | Hecho |  |  |
+| 23 | Proveedor Quill Cloud | Falta |  | 1.0 |
+| 23 | Proveedor OpenAI con clave propia | Hecho | Además Claude, Mistral, GitHub Copilot y el motor de Folio |  |
+| 23 | Proveedor Gemini con clave propia | Hecho |  |  |
+| 23 | Modo chat | Hecho | Panel, esquina y pantalla completa |  |
+| 23 | Modo resumir la página | A medias | Se pide en el chat o desde el editor; sin modo propio | Beta |
+| 23 | Modo añadir al final de la página | Hecho | Herramienta `anadir_bloques`, con permiso |  |
+| 23 | Modo reemplazar la página | Hecho | Herramientas `editar_bloque` y `borrar_bloques`, con permiso |  |
+| 23 | Modo editar secciones | Hecho | Quill dentro del editor sobre una selección |  |
+| 23 | Modo crear página con contenido | Hecho | Herramienta `crear_pagina` |  |
+| 23 | Uso de herramientas en bucle (hasta 14 pasos) | Hecho | Hasta 8 rondas |  |
+| 23 | Ajuste para apagar el uso de herramientas | A medias | Reglas «Nunca» por tipo de acción en Ajustes › Quill › Permisos; sin interruptor general | Beta |
+| 23 | Generar imagen desde el chat | Falta |  | 1.0 |
+| 23 | Generar imagen: entrada propia con «usar la página como contexto» | Falta |  | 1.0 |
+| 23 | Imagen generada: tarjeta en el chat e «Insertar en la página» | Falta |  | 1.0 |
+| 23 | Modo Plan: propuesta editable | Falta |  | Beta |
+| 23 | Modo Plan: aprobar y ejecutar | A medias | Cada cambio pide permiso con su vista previa; sin plan conjunto | Beta |
+| 23 | Modo Plan: ajustar y rechazar | A medias | Se rechaza por cambio («Nunca»/«No») y se deshace por turno | Beta |
+| 23 | Modo Plan: confirmación extra para borrados permanentes | Hecho | Los borrados permanentes preguntan siempre |  |
+| 23 | Panel: cabecera con título del hilo y contexto | Hecho |  |  |
+| 23 | Panel: barra de tokens y tinta | Hecho | Medidor de contexto con compactación |  |
+| 23 | Panel: acoplado estrecho, amplio y vista dividida | A medias | Panel derecho, esquina y pantalla completa; sin vista dividida | Beta |
+| 23 | Hilos: selector con búsqueda, renombrar, eliminar, nuevo chat | A medias | Chats guardados y nuevo chat; sin comprobar búsqueda ni renombrar | Beta |
+| 23 | Hilos: título automático tras el primer turno | A medias | Sin comprobar | Beta |
+| 23 | Mensajes: razonamiento, escritura progresiva, valoración | A medias | Escritura progresiva; sin valoración | Beta |
+| 23 | Compositor: fichas de contexto, `@` y adjuntos | Hecho |  |  |
+| 23 | Estado vacío del chat | Hecho | Con sugerencias |  |
+| 23 | Adjuntar archivos | Hecho |  |  |
+| 23 | Instrucciones de sistema en español e inglés | A medias | En español; sin comprobar inglés | Beta |
+| 23 | Insertar tareas y listas desde la respuesta | Hecho | Herramientas `crear_tarea` y `anadir_bloques` |  |
+| 23 | Traducción bilingüe de la página | Hecho | «Traducir a…» y «Insertar traducciones» |  |
+| 23 | Comandos de IA en el menú `/` | Hecho | `/quill` y «Quill: traducir la página» |  |
+| 23 | Inspector de herramientas | Falta |  | Después |
+| 23, 49 | Workflows guardados, de un clic | Falta |  | 1.0 |
+| 23, 49 | Memoria de la libreta inyectada en las respuestas | Hecho | Automática: perfil y recuerdos parecidos, citados |  |
+| 23, 49 | Pantalla para revisar, añadir, editar y borrar la memoria | Hecho | Quill › Memoria; también importar de otra IA |  |
+| 23, 49 | Explorador de capacidades | Falta |  | Después |
+| 24 | Contexto `@`: página actual | Hecho | La página abierta es el contexto |  |
+| 24 | Contexto `@`: otras páginas | Hecho |  |  |
+| 24 | Contexto `@`: nota de reunión | Hecho | También preguntar desde la pantalla de la reunión |  |
+| 24 | Contexto `@`: archivo del disco | Hecho |  |  |
+| 24 | Etiqueta de transparencia en las menciones | Hecho | Cada respuesta dice si algo salió del equipo y a qué proveedor |  |
 
 ### §24.1 Copias en NAS o servidor
 
@@ -745,11 +762,11 @@ app anterior es un suelo, no la especificación (ver `CLAUDE.md`).
 | 32 | Escala de la interfaz en Ajustes | Falta | | AA |
 | 32 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | Falta | | AA |
 | 32 | Tokens de diseño | Hecho | Sistema de diseño propio | |
-| 33 | Selector de icono: emojis rápidos | Falta | El emoji se muestra pero no se cambia | AA |
-| 33 | Selector de icono: todos los emojis | Falta | | AA |
+| 33 | Selector de icono: emojis rápidos | Hecho | Recientes en el selector de la cabecera y del árbol (PR #40) | |
+| 33 | Selector de icono: todos los emojis | Hecho | Búsqueda en español e inglés, categorías y teclado (PR #40) | |
 | 33 | Selector de icono: importados | Falta | | Después |
 | 33 | Icono de texto libre | Falta | | AA |
-| 33 | Quitar el icono | Falta | | AA |
+| 33 | Quitar el icono | Hecho | PR #40 | |
 | 33 | Importar iconos SVG y PNG | Falta | | Después |
 | 33 | Explorador de Iconify | Falta | | Después |
 
@@ -764,7 +781,7 @@ app anterior es un suelo, no la especificación (ver `CLAUDE.md`).
 | 34 | Fiabilidad: copias y arranque | Hecho | «En tu equipo» | |
 | 34 | Privacidad y confianza | Hecho | Sin estadísticas; informes de fallo apagados | |
 | 34 | Presentación de Folio Cloud con compra | No se migra | Folio Cloud queda fuera por ahora | |
-| 34 | Presentación de Quill | A medias | Sale como «Próximamente» | Beta |
+| 34 | Presentación de Quill | A medias | La pantalla «Extras» del primer uso nombra Quill; sin presentación propia | Beta |
 | 34 | Páginas iniciales según el perfil (4 a 6) | A medias | Una página «Empieza aquí» | AA |
 | 34 | Importar una copia desde un archivo | Hecho | | |
 | 34 | Importar una copia desde Folio Cloud | Falta | | 1.0 |
@@ -806,7 +823,7 @@ app anterior es un suelo, no la especificación (ver `CLAUDE.md`).
 | 39 | Grafo: arrastrar nodos | Hecho | El nodo queda fijado donde se suelta | |
 | 39 | Grafo: clic abre la página | Hecho | | |
 | 39 | Grafo: filtro «páginas sin enlaces» | Hecho | «Incluir páginas sin enlaces» | |
-| 39 | Grafo: estado vacío | Falta | Pendiente anotado en `CLAUDE.md` | AA |
+| 39 | Grafo: estado vacío | Hecho | Vacío, sin enlaces y error al leer; sin ver en la app | |
 | 41 | Lienzo: desplazamiento y zoom sin límite | Hecho | | |
 | 41 | Lienzo: notas, formas, imágenes | Hecho | | |
 | 41 | Lienzo: conectores | Hecho | | |
@@ -895,8 +912,8 @@ app anterior es un suelo, no la especificación (ver `CLAUDE.md`).
 | 44 | Purga a los 30 días | Hecho | | |
 | 44 | Siempre queda al menos una página activa | Por decidir | La nueva admite una libreta sin páginas; decidir si se quiere la regla antigua | |
 | 44 | Lo que está en la papelera no sale en árbol, búsqueda, grafo ni tareas | Hecho | Leído en el código; sin una prueba que cubra los cuatro sitios | |
-| 44 | Menú de la página: emoji | Falta | | AA |
-| 44 | Menú de la página: mover y renombrar | A medias | Renombrar es editar el título; no se puede mover una página a otro padre | AA |
+| 44 | Menú de la página: emoji | Hecho | Selector de emojis en la cabecera y en el árbol (PR #40) | |
+| 44 | Menú de la página: mover y renombrar | Hecho | Arrastrar en el árbol, «Mover a…» con búsqueda y renombrar con doble clic (PR #40) | |
 | 44 | Menú de la página: plantilla | Falta | PR #14 | Beta |
 | 44 | Menú de la página: borrar con confirmación | Hecho | | |
 | 44 | Entrada «Papelera» en la barra lateral con contador | Hecho | | |
@@ -905,22 +922,22 @@ app anterior es un suelo, no la especificación (ver `CLAUDE.md`).
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 45 | Servidor MCP local, apagado por defecto | Falta | | 1.0 |
-| 45 | Clave de acceso que se conserva | Falta | | 1.0 |
-| 45 | Dirección y clave visibles en Ajustes | Falta | | 1.0 |
-| 45 | «Copiar config de Cursor» | Falta | | 1.0 |
-| 45 | «Copiar JSON de Claude Desktop» | Falta | | 1.0 |
-| 45 | Solo escucha en el propio equipo | Falta | | 1.0 |
-| 45 | Acciones de contenido: crear página, añadir, reemplazar, editar e insertar bloques, tareas, traducir | Falta | | 1.0 |
-| 45 | Acciones de gestión: carpetas, renombrar, mover, reordenar, duplicar, emoji, etiquetas, papelera | Falta | | 1.0 |
-| 45 | Buscar páginas y listar hijas | Falta | | 1.0 |
-| 45 | Leer el contenido de una página | Falta | | 1.0 |
-| 45 | Lista de páginas legibles por libreta | Falta | | 1.0 |
-| 45 | Diálogo: denegar, permitir una vez, permitir y recordar | Falta | | 1.0 |
-| 45 | Gestionar la lista en Ajustes | Falta | | 1.0 |
-| 45 | Aprobación por cliente la primera vez | Falta | | 1.0 |
-| 45 | Volver a pedir permiso si cambian las capacidades | Falta | | 1.0 |
-| 45 | Revocar un cliente desde Ajustes › Integraciones | Falta | | 1.0 |
+| 45 | Servidor MCP local, apagado por defecto | Hecho | Ajustes › Quill › «Conectar otras apps (MCP)» |  |
+| 45 | Clave de acceso que se conserva | Hecho | Token en el llavero del sistema; se puede regenerar |  |
+| 45 | Dirección y clave visibles en Ajustes | Hecho |  |  |
+| 45 | «Copiar config de Cursor» | Hecho |  |  |
+| 45 | «Copiar JSON de Claude Desktop» | Hecho | También Claude Code, GitHub Copilot y genérica |  |
+| 45 | Solo escucha en el propio equipo | Hecho | `127.0.0.1:45831`, comprueba `Host` y `Origin` |  |
+| 45 | Acciones de contenido: crear página, añadir, reemplazar, editar e insertar bloques, tareas, traducir | Hecho | Las herramientas de Quill, con permiso |  |
+| 45 | Acciones de gestión: carpetas, renombrar, mover, reordenar, duplicar, emoji, etiquetas, papelera | A medias | Renombrar, mover, icono y papelera; sin duplicar ni etiquetas | 1.0 |
+| 45 | Buscar páginas y listar hijas | Hecho |  |  |
+| 45 | Leer el contenido de una página | Hecho |  |  |
+| 45 | Lista de páginas legibles por libreta | Hecho | Una página cubre sus hijas |  |
+| 45 | Diálogo: denegar, permitir una vez, permitir y recordar | Hecho |  |  |
+| 45 | Gestionar la lista en Ajustes | Hecho |  |  |
+| 45 | Aprobación por cliente la primera vez | Hecho |  |  |
+| 45 | Volver a pedir permiso si cambian las capacidades | Falta |  | 1.0 |
+| 45 | Revocar un cliente desde Ajustes › Integraciones | Hecho | Se revoca en Ajustes › Quill |  |
 
 ### §46 y §47 Personalización avanzada
 
@@ -984,7 +1001,7 @@ No tienen sección propia, pero aparecen dentro de otras.
 
 | § | Función | Estado | Nota | Etapa |
 |---|---|---|---|---|
-| 15, 44 | Etiquetas y propiedades de página | Falta | Solo hay propiedades en las bases de datos y etiquetas en tareas | Beta |
+| 15, 44 | Etiquetas y propiedades de página | Hecho | Propiedades de los 7 tipos de la app anterior; «Etiquetas» es una propiedad de selección múltiple (PR #40) | |
 | 37, 44 | Comentarios de página | Falta | Va con la colaboración | Después |
 | 44 | Permisos de página | Falta | Va con la colaboración | Después |
 | 37 | Panel de retroenlaces | Hecho | Pestaña «Enlaces», con menciones sin enlazar y enlaces rotos | |
