@@ -476,6 +476,11 @@ pub fn reported_usage(model: &str) -> Option<ReportedUsage> {
     REPORTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&model_key(model)).cloned()
 }
 
+/// The cost of the last session (Copilot opens one per question), once: `None` when it sent none or it was taken.
+pub fn take_session_cost(model: &str) -> Option<(f64, String)> {
+    REPORTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.get_mut(&model_key(model))?.cost.take()
+}
+
 /// The model's context window as Copilot reported it.
 pub fn reported_context(model: &str) -> Option<u32> {
     reported_usage(model).map(|r| r.size)

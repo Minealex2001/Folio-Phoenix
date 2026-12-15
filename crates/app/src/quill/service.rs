@@ -86,6 +86,8 @@ pub struct Sent {
     pub with_summary: bool,
     /// Turns this question summarised before answering (0: none).
     pub compacted: usize,
+    /// Tokens and cost of the turn (compaction, tool rounds and answer), Folio's count (`usage.rs`).
+    pub usage: super::usage::Tally,
 }
 
 /// The state of one answer.
@@ -212,6 +214,8 @@ enum AskMsg {
     /// it said, or the estimate fell short): the limit was learnt (`context::learn_too_long`) and the question is
     /// asked again, compacting with the smaller context. The error, for when it cannot be asked again here.
     Shrunk(LlmError),
+    /// What the turn consumed (sent before `Done` or `Failed`).
+    Usage(super::usage::Tally),
 }
 
 /// The background indexer of one notebook.
@@ -746,7 +750,7 @@ impl QuillHub {
         }
         t.text.clear();
         t.state = TurnState::Working("Buscando en la libreta…".into());
-        t.sent = Sent::default();
+        t.sent = Sent { usage: std::mem::take(&mut t.sent.usage), ..Sent::default() };
         t.acts = Default::default();
         self.run_turn(turn, surface, cx);
     }
@@ -973,7 +977,11 @@ impl QuillHub {
                 false
             }
             AskMsg::Sent(s) => {
-                t.sent = s;
+                t.sent = super::service::Sent { usage: std::mem::take(&mut t.sent.usage), ..s };
+                false
+            }
+            AskMsg::Usage(u) => {
+                t.sent.usage.add(&u);
                 false
             }
             AskMsg::Compacted { .. } => false,
@@ -1038,6 +1046,16 @@ impl QuillHub {
                 true
             }
         };
+        // «Avisarme al pasar de N tokens al mes» (usage.rs): a warning once a month, never a block
+        if finished.is_some() {
+            for (id, limit) in self.prefs.usage_limits.clone() {
+                if let Some(used) = super::usage::limit_passed(&id, limit) {
+                    let name = self.prefs.connection(&id).map(|c| c.display_name()).unwrap_or_else(|| "esta conexión".into());
+                    crate::diag::info("quill: usage limit passed", &[("limit", limit.into()), ("month_tokens", used.into())]);
+                    cx.emit(QuillEvent::Toast { message: format!("Has pasado de {} tokens este mes en {name}. Quill sigue funcionando; puedes cambiar el aviso en Ajustes › Quill › Consumo.", super::context::thousands(limit as usize)), error: false });
+                }
+            }
+        }
         // the mascots: an error is an «oops»; an answer finished with the small chat closed, the green dot
         match finished {
             Some(true) => {
@@ -1766,6 +1784,8 @@ fn ask_thread(
     tx: UnboundedSender<AskMsg>,
 ) {
     let t_all = std::time::Instant::now();
+    // everything this thread asks the model for this turn (summaries, tool rounds, the answer)
+    let tally = super::usage::TurnTally::start();
     let send = |m: AskMsg| {
         let _ = tx.unbounded_send(m);
     };
@@ -1790,6 +1810,7 @@ fn ask_thread(
                 ],
             );
         }
+        let _ = tx.unbounded_send(AskMsg::Usage(tally.total()));
         let _ = tx.unbounded_send(AskMsg::Failed(e));
     };
     // The provider first: a missing key or a stopped server is said before reading anything.
@@ -1899,7 +1920,7 @@ fn ask_thread(
         folio_quill::budget::Plan::Fits { sources: keep } => sources.truncate(keep),
     }
     let sources_tokens: usize = sources.iter().map(|s| folio_quill::budget::tokens(&folio_quill::prompt::source_element(s, true))).sum();
-    send(AskMsg::Sent(Sent { passages: sources.len(), from_open_page: sources.iter().any(|s| s.from_open_page), sources_tokens, with_summary: summary.is_some(), compacted }));
+    send(AskMsg::Sent(Sent { passages: sources.len(), from_open_page: sources.iter().any(|s| s.from_open_page), sources_tokens, with_summary: summary.is_some(), compacted, usage: Default::default() }));
     match sources.first() {
         Some(s) if sources.len() == 1 => send(AskMsg::Step(format!("Leyendo «{}»", s.title))),
         Some(_) => send(AskMsg::Step(format!("Leyendo {} fragmentos de la libreta", sources.len()))),
@@ -1942,6 +1963,7 @@ fn ask_thread(
     drop(provider);
     let _ = pump.join();
     crate::diag::info("quill: timings", &[("turn", turn.into()), ("first_token_ms", first.map(|f| f as u64).into()), ("model_ms", crate::diag::since(t0)), ("total_ms", crate::diag::since(t_all)), ("sources", sources.len().into()), ("vectors", embedder.is_some().into()), ("ok", res.is_ok().into())]);
+    send(AskMsg::Usage(tally.total()));
     match res {
         Ok(a) => send(AskMsg::Done(a)),
         // the model takes less than Quill thought: learn it and ask again (only while the limit keeps going down)

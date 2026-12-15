@@ -62,6 +62,7 @@ mod settings_tasks;
 mod setup;
 mod setup_copilot;
 mod temporary;
+pub mod usage;
 pub mod suggest;
 // Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.
 pub mod inline;
