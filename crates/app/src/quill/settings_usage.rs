@@ -244,8 +244,7 @@ impl QuillHub {
         }
         let (conn, kind, model) = self.conv_target(surface);
         let tip = UsageTip { total: total.clone(), kind, model, connection: conn.clone(), hub: cx.entity().downgrade() };
-        let mut el = div()
-            .id(("quill-usage-total", surface as usize))
+        let mut el = folio_ui::tap(("quill-usage-total", surface as usize))
             .flex_none()
             .flex()
             .items_center()
@@ -598,8 +597,7 @@ impl Render for UsageTip {
         let t = tokens(cx).clone();
         let hub = self.hub.clone();
         let conn = self.connection.clone();
-        let go = div()
-            .id("quill-usage-go")
+        let go = folio_ui::tap("quill-usage-go")
             .flex()
             .items_center()
             .gap(px(5.))

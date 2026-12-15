@@ -51,8 +51,18 @@ impl QuillHub {
             .row({
                 let h = cx.entity();
                 SettingsRow::new("Quill en la esquina")
-                    .description("Un botón abajo a la derecha para preguntar sin abrir el panel, con la página abierta como contexto.")
+                    .description("Un botón abajo a la derecha para preguntar desde cualquier pantalla, con la página abierta como contexto.")
                     .control(Switch::new("quill-set-corner", p.corner.shown).on_change(move |on, _, cx| h.update(cx, |this, cx| this.change_prefs(|p| p.corner.shown = on, cx))))
+            })
+            .when(p.corner.shown, |g| {
+                let h = cx.entity();
+                g.row(
+                    SettingsRow::new("Dónde se queda en las páginas")
+                        .description("Flotando sobre la página, o al pie de la barra de iconos de la derecha. En las demás pantallas siempre flota.")
+                        .control(Segmented::new("quill-set-rail", vec![("Flotando".into(), None), ("En la barra".into(), None)], p.corner.in_rail as usize).on_select(move |i, _, cx| {
+                            h.update(cx, |this, cx| this.change_prefs(|p| p.corner.in_rail = i == 1, cx))
+                        })),
+                )
             })
             .when(!p.corner.hidden_pages.is_empty(), |g| {
                 let h = cx.entity();

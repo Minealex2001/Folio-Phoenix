@@ -15,7 +15,12 @@
 //!   be scaled, so there is no true "scale-in": [`pop_in`] is fade + a few px of slide.
 //!
 //! Not possible declaratively:
-//! - **Hover/press fills** cannot be transitioned: `.hover(..)` styles switch instantly.
+//! - **Hover/press fills**: `.hover(..)` styles switch instantly. `crate::interact` keeps the hover and the
+//!   press of each control as springs and sets the colours itself (`alive`, and `Tap` for the app).
+//!
+//! When a number is more convenient than a wrapper element (two effects on one `div`, a value read by a
+//! child), [`glided`] gives the spring's value for this frame. It asks for frames only while it moves.
+//!
 //! - **Exit animations**: an element that is no longer rendered is gone. Use [`Presence`]
 //!   in the owning view to keep it mounted while [`leave`] plays.
 //! - Animating layout (height/width of content) is possible through springs on `Pixels`
@@ -27,8 +32,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, App, Context, ElementId, InteractiveElement, IntoElement, Pixels, Styled, px,
-    SpringAnimation, SpringConfig, SpringPlayback, SpringTarget, pulsating_between,
+    Animation, AnimationExt, App, Context, ElementId, Hsla, InteractiveElement, IntoElement, Pixels, SharedString, SpringAnimation,
+    SpringConfig, SpringPlayback, SpringState, SpringTarget, Styled, Window, pulsating_between, px,
 };
 
 use crate::Tokens;
@@ -66,7 +71,7 @@ impl Ease {
 }
 
 /// Solve a CSS-style cubic bezier at time `x`.
-fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
+pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {
     if x <= 0. {
         return 0.;
     }
@@ -242,6 +247,104 @@ where
     tween(el, id, t, target, duration, bounce, apply)
 }
 
+/// Mix two colours in sRGB. Unlike [`blend`] it never passes through another hue (grey to accent), and a
+/// transparent end takes the other's colour, so a fill fades in without a dark smudge.
+pub fn fade(from: Hsla, to: Hsla, p: f32) -> Hsla {
+    let p = p.clamp(0., 1.);
+    if p <= 0. || from == to {
+        return from;
+    }
+    if p >= 1. {
+        return to;
+    }
+    let a = if from.a <= 0. { Hsla { a: 0., ..to } } else { from };
+    let b = if to.a <= 0. { Hsla { a: 0., ..from } } else { to };
+    <gpui::Rgba as gpui::Interpolate>::interpolate(a.into(), b.into(), p).into()
+}
+
+/// Notices a spring pulled two ways: two elements that share an id give it a new target on every single render,
+/// so it would never settle and would keep asking for frames. After a few of those in a row it is told to jump.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Tug(u8);
+
+impl Tug {
+    const LIMIT: u8 = 6;
+    /// Count this render; true when the spring must not animate.
+    pub(crate) fn pulled(&mut self, changed: bool) -> bool {
+        self.0 = if changed { self.0.saturating_add(1) } else { 0 };
+        self.0 >= Self::LIMIT
+    }
+}
+
+/// A spring read as a number: where `target` is being chased to in this frame. The first time it is already
+/// there. `id` must be stable and unique among siblings; call it only while rendering an element.
+pub fn glided(id: impl Into<ElementId>, t: &Tokens, target: f32, duration: Duration, bounce: f32, window: &mut Window, cx: &mut App) -> f32 {
+    struct Chase {
+        at: SpringState,
+        target: f32,
+        config: SpringConfig,
+        last: Instant,
+        tug: Tug,
+    }
+    let config = spring_for(duration, bounce);
+    let state = window.use_keyed_state(id, cx, |_, _| Chase { at: SpringState { position: target, velocity: 0. }, target, config, last: Instant::now(), tug: Tug::default() });
+    let still = t.reduce_motion;
+    let (value, moving) = state.update(cx, |s, _| {
+        let now = Instant::now();
+        let dt = now.saturating_duration_since(s.last).as_secs_f32();
+        if s.at.position != s.target || s.at.velocity != 0. {
+            s.at = s.config.step(s.at, s.target, dt);
+        }
+        let still = s.tug.pulled(s.target != target) || still;
+        (s.target, s.config, s.last) = (target, config, now);
+        // Settled within a thousandth of a unit step, or a twentieth of a pixel on larger values.
+        let moving = !still && !config.is_settled(s.at, target, if target.abs() > 4. { 0.05 } else { 0.003 });
+        if !moving {
+            s.at = SpringState { position: target, velocity: 0. };
+        }
+        (s.at.position, moving)
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    value
+}
+
+/// [`glided`] for an on/off state: 0..=1, may overshoot with `bounce`.
+pub fn glided_bool(id: impl Into<ElementId>, t: &Tokens, on: bool, duration: Duration, bounce: f32, window: &mut Window, cx: &mut App) -> f32 {
+    glided(id, t, if on { 1. } else { 0. }, duration, bounce, window, cx)
+}
+
+/// A colour that cross-fades when it changes (over `motion_base`).
+pub fn fade_color(id: impl Into<ElementId>, t: &Tokens, color: Hsla, window: &mut Window, cx: &mut App) -> Hsla {
+    struct Fade {
+        from: Hsla,
+        to: Hsla,
+        turn: usize,
+        tug: Tug,
+    }
+    let id = id.into();
+    let state = window.use_keyed_state(id.clone(), cx, |_, _| Fade { from: color, to: color, turn: 0, tug: Tug::default() });
+    let sub = |turn: usize| ElementId::from((id.clone(), SharedString::from(if turn % 2 == 0 { "a" } else { "b" })));
+    // Two springs take turns: the one in use goes from its rest to 1 while the other waits at 0.
+    let (from, to, turn) = {
+        let s = state.read(cx);
+        (s.from, s.to, s.turn)
+    };
+    let live = glided(sub(turn), t, if turn == 0 { 0. } else { 1. }, t.motion_base, 0., window, cx);
+    let _ = glided(sub(turn + 1), t, 0., Duration::ZERO, 0., window, cx);
+    let shown = if turn == 0 { to } else { fade(from, to, live) };
+    let pulled = state.update(cx, |s, _| s.tug.pulled(color != to));
+    if color != to {
+        state.update(cx, |s, _| *s = Fade { from: shown, to: color, turn: turn + 1, tug: s.tug });
+        if t.reduce_motion || pulled {
+            return color;
+        }
+        window.request_animation_frame();
+    }
+    shown
+}
+
 /// Keeps an element mounted while its leave animation plays. Store one in the owning view.
 ///
 /// ```ignore
@@ -329,6 +432,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_spring_pulled_two_ways_stops_animating() {
+        let mut tug = Tug::default();
+        // two elements share an id: every render brings the other one's target
+        assert!(!tug.pulled(true));
+        assert!((0..20).map(|_| tug.pulled(true)).last().unwrap());
+        // a value that changes now and then always animates
+        let mut tug = Tug::default();
+        assert!(!(0..200).any(|i| tug.pulled(i % 2 == 0)));
+    }
+
+    #[test]
     fn bezier_endpoints_and_monotone_out() {
         let f = Ease::Out.func();
         assert_eq!(f(0.), 0.);
@@ -341,6 +455,17 @@ mod tests {
     fn emphasized_overshoots() {
         let f = Ease::Emphasized.func();
         assert!((0..100).any(|i| f(i as f32 / 100.) > 1.0));
+    }
+
+    #[test]
+    fn fade_from_transparent_keeps_the_hue() {
+        let green: Hsla = gpui::rgb(0xa9c06a).into();
+        let half = fade(gpui::transparent_black(), green, 0.5);
+        assert!((half.a - 0.5).abs() < 1e-3 && (half.h - green.h).abs() < 1e-2 && (half.l - green.l).abs() < 1e-2);
+        let out = fade(green, gpui::transparent_black(), 0.5);
+        assert!((out.l - green.l).abs() < 1e-2 && (out.a - 0.5).abs() < 1e-3);
+        assert_eq!(fade(green, gpui::black(), 0.), green);
+        assert_eq!(fade(green, gpui::black(), 1.), gpui::black());
     }
 
     #[test]

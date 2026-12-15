@@ -654,8 +654,7 @@ impl PageView {
         let mut grid = div().flex().flex_wrap().gap(tk.space_1_5);
         for (i, (id, label)) in COVER_PRESETS.iter().enumerate() {
             let selected = current.as_deref() == Some(*id);
-            let sw = div()
-                .id(("cover-preset", i))
+            let sw = folio_ui::tap(("cover-preset", i))
                 .w(tk.space_8 * 2.)
                 .h(tk.control_lg)
                 .rounded(tk.radius_sm)

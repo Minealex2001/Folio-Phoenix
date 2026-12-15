@@ -13,7 +13,7 @@ use gpui::{
     relative, size,
 };
 
-use crate::interact::{Feel, Handler, handler, interactive};
+use crate::interact::{Feel, Handler, handler, interactive, alive, lively};
 use crate::motion::{blend, tween_bool};
 use crate::primitives::{Button, Chip, Checkbox, IconButton, StatusChip};
 use crate::{Icon, IconName, Tokens, mix, tokens};
@@ -428,8 +428,8 @@ impl_styled!(Card);
 impl_children!(Card);
 
 impl RenderOnce for Card {
-    fn render(self, _w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let static_hover = self.hoverable && self.on_click.is_none() && !self.disabled;
         let header = (self.icon.is_some() || self.title.is_some() || self.action.is_some()).then(|| {
             div()
@@ -450,7 +450,6 @@ impl RenderOnce for Card {
                 )
                 .children(self.action)
         });
-        let (border_hover, bg_hover) = (t.border_strong, t.surface_hover);
         let el = div()
             .id(self.id)
             .flex()
@@ -461,14 +460,16 @@ impl RenderOnce for Card {
             .border_1()
             .border_color(t.border)
             .text_color(t.text);
-        let mut el = interactive(el, t, self.disabled, self.on_click, card_feel(t))
-            .children(header)
-            .children(self.children);
-        if static_hover {
-            el = el.hover(move |s| s.border_color(border_hover).bg(bg_hover));
-        }
+        // The caller's style first: the motion starts from the colours the card really has.
+        let mut el = el;
         el.style().refine(&self.style);
-        el
+        let (el, _) = if static_hover {
+            let feel = Feel { active_bg: None, ..card_feel(t) };
+            crate::interact::glow(el, t, feel, window, cx)
+        } else {
+            alive(el, t, self.disabled, self.on_click, card_feel(t), window, cx)
+        };
+        el.children(header).children(self.children)
     }
 }
 
@@ -522,8 +523,8 @@ impl FeatureCard {
 impl_styled!(FeatureCard);
 
 impl RenderOnce for FeatureCard {
-    fn render(self, _w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let el = div()
             .id(self.id)
             .flex()
@@ -535,8 +536,11 @@ impl RenderOnce for FeatureCard {
             .bg(t.surface)
             .border_1()
             .border_color(t.border);
-        let mut el = interactive(el, t, self.disabled, self.on_click, card_feel(t))
-            .child(Icon::new(self.icon).size(t.icon_lg).color(t.accent))
+        let mut el = el;
+        el.style().refine(&self.style);
+        let (el, live) = alive(el, t, self.disabled, self.on_click, card_feel(t), window, cx);
+        el
+            .child(lively(Icon::new(self.icon).size(t.icon_lg).color(t.accent), self.icon, live))
             .child(
                 div().text_size(t.text_lg).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(self.title),
             )
@@ -546,9 +550,7 @@ impl RenderOnce for FeatureCard {
                     .line_height(relative(t.line_normal))
                     .text_color(t.text_muted)
                     .child(self.description),
-            );
-        el.style().refine(&self.style);
-        el
+            )
     }
 }
 
@@ -597,8 +599,8 @@ impl StatCard {
 impl_styled!(StatCard);
 
 impl RenderOnce for StatCard {
-    fn render(self, _w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let el = div()
             .id(self.id)
             .flex()
@@ -609,13 +611,16 @@ impl RenderOnce for StatCard {
             .bg(t.surface)
             .border_1()
             .border_color(t.border);
-        let mut el = interactive(el, t, self.disabled, self.on_click, card_feel(t))
+        let mut el = el;
+        el.style().refine(&self.style);
+        let (el, live) = alive(el, t, self.disabled, self.on_click, card_feel(t), window, cx);
+        el
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(t.space_2_5)
-                    .child(Icon::new(self.icon).size(t.icon_xl).color(t.accent))
+                    .child(lively(Icon::new(self.icon).size(t.icon_xl).color(t.accent), self.icon, live))
                     .child(
                         div()
                             .text_size(t.text_h2)
@@ -625,9 +630,7 @@ impl RenderOnce for StatCard {
                             .child(self.value),
                     ),
             )
-            .child(div().text_size(t.text_md).text_color(t.text_muted).child(self.label));
-        el.style().refine(&self.style);
-        el
+            .child(div().text_size(t.text_md).text_color(t.text_muted).child(self.label))
     }
 }
 
@@ -1163,9 +1166,11 @@ pub struct TaskRow {
 impl TaskRow {
     /// A pending task with this text.
     pub fn new(text: impl Into<SharedString>) -> Self {
+        let text = text.into();
         Self {
-            id: default_id(),
-            text: text.into(),
+            // Its checkbox keeps state, so rows left without an id must not share one.
+            id: ElementId::from((default_id(), text.clone())),
+            text,
             done: false,
             priority: None,
             due: None,

@@ -111,8 +111,7 @@ impl QuillHub {
         let place = target.as_ref().filter(|_| choice != TaskChoice::Off).map(|(c, _)| is_local_connection(c));
         let open = self.conns.task_menu.is_open() && self.conns.task_menu_for == task;
         let epoch = self.conns.task_epoch;
-        div()
-            .id(SharedString::from(format!("quill-task-pick-{}", task.id())))
+        folio_ui::tap(SharedString::from(format!("quill-task-pick-{}", task.id())))
             .flex()
             .flex_none()
             .items_center()
@@ -271,8 +270,7 @@ impl QuillHub {
             groups.retain(|g| p.connection(&g.connection).is_some_and(|c| is_local_connection(&c)));
         }
         let row = |id: String, on: bool| {
-            div()
-                .id(SharedString::from(id))
+            folio_ui::tap(SharedString::from(id))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -352,8 +350,7 @@ impl QuillHub {
         }
         if p.local_models(&engine).is_empty() && task.local_only() {
             card = card.child(
-                div()
-                    .id("quill-task-menu-add")
+                folio_ui::tap("quill-task-menu-add")
                     .flex()
                     .flex_none()
                     .items_center()

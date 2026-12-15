@@ -1449,3 +1449,40 @@ importación de Notion real de punta a punta.
   CLI real (su formato no está documentado): si no se entiende la respuesta, no se muestra cifra y el registro lo dice
   (`acp: context asked`, `acp: session usage`).
 - Pendiente (dueño, para otra tarea): elegir el esfuerzo de razonamiento en los modelos en la nube.
+
+## Ventana más limpia: navegación, Quill e Inicio (2026-12-15, rama `ui/ventana`)
+
+- Pedido por el dueño: «Notas» no tenía sentido en el menú, la lista era larga, Quill estaba en muchos sitios y
+  faltaban animaciones. Maqueta `crates/ui/mockup/ventana/index.html`, aprobada entera.
+- Barra lateral (`folio_ui::sidebar_nav`): Inicio, Tareas, Calendario y Reuniones, en **iconos** (por defecto) o en
+  **lista**; se elige en Ajustes › Apariencia y en «Hazlo tuyo» del primer uso. Papelera y Ajustes, al pie. La marca
+  del árbol y la de la navegación se deslizan; plegar el árbol está animado.
+- Quill tiene un solo sitio (`quill/corner.rs`): un botón que **flota** abajo a la derecha en todas las pantallas y
+  se aparta del panel derecho; si el usuario lo prefiere, en las páginas se queda **al pie de la barra de iconos**
+  (Ajustes › Quill › General, o clic derecho sobre él). De ahí sale el chat pequeño, al lado o a pantalla completa, siempre
+  la misma conversación. Ya no está en el menú, ni en las pestañas, ni como icono de la barra derecha. Ctrl+J lo abre
+  y lo cierra; Esc va de completa a pequeño y a cerrado; Ctrl+K ofrece «Preguntar a Quill».
+- Página: ruta y «⋯» arriba; la barra de formato aparece al seleccionar texto (la fija sigue en Ajustes › Editor). Las
+  pantallas ya no abren pestañas: las pestañas son solo páginas (y el grafo).
+- El foco del teclado se dibuja por dentro del control: por fuera, tapaba con un bloque los iconos sin fondo.
+
+- Inicio: paisaje dinámico (hora real, cuatro escenas, seis colores, movimiento) e imagen propia. Sin compilar ni probar en
+  macOS y Linux fuera de la CI.
+- Controles: hover, pulsado, selección, deslizador, interruptor y menús animados en `folio-ui` y en los controles hechos a
+  mano. Quedan instantáneas a propósito las filas de listas largas.
+- Arreglado: un cambio hecho desde Inicio o Tareas en una página abierta en pestaña no se veía en ella y podía perderse al
+  editarla (`reread_page`).
+
+### Primer uso con Quill de guía (2026-12-15)
+
+- Maqueta `crates/ui/mockup/onboarding/quill.html`, aprobada por el dueño en su segunda versión; detalle en `NOTAS.md`.
+- Dos mitades: la escena (`onb_scene.rs`: paisaje, Quill, objeto de la derecha y despedida) y los pasos (`onboarding.rs` y
+  `onboarding/`: estado, ajustes reales, descargas).
+- Probado en la app en Windows, tema oscuro: recorrido sin cifrar entero; cifrado por tramos; reanudar desde la clave y
+  desde «Hazlo tuyo»; los ajustes de esos pasos y sus ficheros; descarga real de Whisper Tiny; Quill con clave inventada
+  contra un servidor de imitación; despedida.
+- Sin probar: cifrado de una sola vez, saltarlo todo, saltar la clave con su aviso, «Nueva libreta», «Volver a ver la
+  bienvenida», «Traer lo que ya tengo» con una importación, 960×600 con los pasos reales, tema claro en casi todas las
+  tarjetas, desbloqueo rápido, elegir otro dispositivo de audio, cancelar la descarga desde la píldora, Ollama, LM Studio y
+  Copilot conectados, llavero y proveedor reales, «Reducir movimiento» en la despedida, macOS y Linux.
+- Pendiente: el Folio pequeño no enseña la imagen propia de Inicio.

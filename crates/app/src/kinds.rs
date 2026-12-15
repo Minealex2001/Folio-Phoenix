@@ -684,8 +684,7 @@ impl PageView {
             let selected = (cur.scale - f).abs() < 0.005;
             let cur = cur.clone();
             sizes = sizes.child(
-                div()
-                    .id(("ap-s", n))
+                folio_ui::tap(("ap-s", n))
                     .h(tk.control_sm)
                     .min_w(tk.control_md)
                     .px(tk.space_2)

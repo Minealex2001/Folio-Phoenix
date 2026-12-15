@@ -120,7 +120,7 @@ hace la app al abrir; comprobarlo y, si no, añadirlo):
 | Proveedores | `crates/llm/src/{openai,anthropic,gemini,fake,sse}.rs`, `provider_for` en `crates/llm/src/lib.rs`, `crates/llm/tests/` (prefijo `providers_`) |
 | Motor | `crates/llm-worker/**`, `crates/llm/src/{engine,catalog,download,hardware}.rs`, `crates/llm/tests/` (prefijo `engine_`), `x.ps1` (solo la orden `llm`), `.github/workflows/{ci,release}.yml` (bloques nuevos, aditivos) |
 | Índice | `crates/store/src/{quill.rs,schema.rs (solo la migración nueva),lib.rs (solo exports),bulk.rs (marcar todo)}`, `crates/quill/**` |
-| Interfaz (fase B) | `crates/app/src/quill/**` y los enganches mínimos en `app.rs`, `chrome.rs`, `settings_view.rs`, `first_run_ui.rs`, `wording.rs`, `main.rs` |
+| Interfaz (fase B) | `crates/app/src/quill/**` y los enganches mínimos en `app.rs`, `chrome.rs`, `settings_view.rs`, `onboarding/frame.rs`, `wording.rs`, `main.rs` |
 
 `crates/llm/Cargo.toml` lo comparten Proveedores y Motor: cada uno añade dependencias solo en su bloque
 comentado. Nadie hace commits: los hace el arquitecto. Compilar a menudo con

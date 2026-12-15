@@ -299,8 +299,7 @@ impl MeetingsHub {
         let t = tokens(cx);
         let (bg, fg) = if on { (t.accent_soft, t.text_strong) } else { (t.chip, t.text_secondary) };
         let hover = t.surface_hover;
-        div()
-            .id(id)
+        folio_ui::tap(id)
             .flex_none()
             .px(t.space_2_5)
             .py(t.space_1)
@@ -395,8 +394,7 @@ impl MeetingsHub {
             .capture_any_mouse_down(|_, window, _| window.prevent_default());
         let item = |id: &'static str, label: &'static str, icon: IconName, danger: bool, ev: HubEvent, cx: &mut Context<Self>| {
             let hover = t.surface_hover;
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .flex()
                 .items_center()
                 .gap(t.space_2)
@@ -443,8 +441,7 @@ impl MeetingsHub {
             .capture_any_mouse_down(|_, window, _| window.prevent_default());
         let mut item = |id: String, label: String, on: bool, value: Option<String>, cx: &mut Context<Self>| {
             let hover = t.surface_hover;
-            div()
-                .id(SharedString::from(id))
+            folio_ui::tap(SharedString::from(id))
                 .px(t.space_2)
                 .py(t.space_1_5)
                 .rounded(t.radius_sm)
@@ -689,8 +686,7 @@ impl MeetingsHub {
             .opacity(if menu_open { 1. } else { 0. })
             .group_hover("meeting-row", |s| s.opacity(1.))
             .child(
-                div()
-                    .id(SharedString::from(format!("meeting-more-{i}")))
+                folio_ui::tap(SharedString::from(format!("meeting-more-{i}")))
                     .size(t.control_sm)
                     .flex()
                     .items_center()

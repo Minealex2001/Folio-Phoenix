@@ -841,6 +841,7 @@ impl PageView {
         } else {
             self.title.clone()
         };
+        let path_here = crate::prefs::FormatBar::current(cx).top();
         let mut crumb = Breadcrumb::new("page-crumb");
         for (id, label) in &self.crumbs {
             let (weak, id) = (weak.clone(), id.clone());
@@ -883,20 +884,13 @@ impl PageView {
                     .absolute()
                     .size_full(),
             )
-            .child(
-                div()
-                    .h(theme.crumb_height)
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .child(crumb),
-            )
+            // The path is over the page (chrome.rs) unless the fixed format bar takes that place.
+            .children(path_here.then(|| div().h(theme.crumb_height).flex().items_center().overflow_hidden().child(crumb)))
             .children(self.render_cover(weak, &tk))
             .children(self.emoji.clone().map(|emoji| {
                 let w = weak.clone();
                 stop_press(
-                    div()
-                        .id("page-icon")
+                    folio_ui::tap("page-icon")
                         .flex_none()
                         .self_start()
                         .rounded(tk.radius_md)
@@ -930,8 +924,7 @@ impl PageView {
             |id: &'static str, icon: IconName, label: &'static str, pop: Option<HeaderPop>| {
                 let w = weak.clone();
                 stop_press(
-                    div()
-                        .id(id)
+                    folio_ui::tap(id)
                         .h(tk.control_sm)
                         .px(tk.space_2)
                         .flex()
@@ -1002,8 +995,7 @@ impl PageView {
         // The page's options, at the right end of the row (Notion keeps them in the page's «…» menu).
         let w = weak.clone();
         let more = stop_press(
-            div()
-                .id("hdr-options")
+            folio_ui::tap("hdr-options")
                 .size(tk.control_sm)
                 .flex_none()
                 .flex()
@@ -1053,8 +1045,7 @@ impl PageView {
         let w = weak.clone();
         Some(
             stop_press(
-                div()
-                    .id("hdr-show-hidden")
+                folio_ui::tap("hdr-show-hidden")
                     .h(tk.control_sm)
                     .px(tk.space_2)
                     .flex()
@@ -1164,8 +1155,7 @@ impl PageView {
         let btn = |id: &'static str, label: &'static str, remove: bool| {
             let w = weak.clone();
             stop_press(
-                div()
-                    .id(id)
+                folio_ui::tap(id)
                     .h(tk.control_sm)
                     .px(tk.space_2_5)
                     .flex()
@@ -1289,8 +1279,7 @@ impl PageView {
             // Folded: one muted line that unfolds on click.
             let w = weak.clone();
             let line = stop_press(
-                div()
-                    .id("props-folded")
+                folio_ui::tap("props-folded")
                     .h(px(PROP_ROW_H))
                     .px(tk.space_1_5)
                     .mx(-tk.space_1_5)
@@ -1350,8 +1339,7 @@ impl PageView {
             );
             body = body.child(
                 stop_press(
-                    div()
-                        .id("props-more-toggle")
+                    folio_ui::tap("props-more-toggle")
                         .h(px(PROP_ROW_H))
                         .px(tk.space_1_5)
                         .mx(-tk.space_1_5)
@@ -1372,8 +1360,7 @@ impl PageView {
         }
         let w = weak.clone();
         let add = stop_press(
-            div()
-                .id("props-add")
+            folio_ui::tap("props-add")
                 .h(px(PROP_ROW_H))
                 .px(tk.space_1_5)
                 .mx(-tk.space_1_5)
@@ -1520,8 +1507,7 @@ impl PageView {
                     .flatten()
                     .map(|url| {
                         stop_press(
-                            div()
-                                .id(("prop-open", i))
+                            folio_ui::tap(("prop-open", i))
                                 .flex_none()
                                 .p(tk.space_0_5)
                                 .rounded(tk.radius_xs)

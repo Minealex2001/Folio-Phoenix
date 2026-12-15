@@ -431,8 +431,7 @@ impl CalendarScreen {
         };
         let opt = |id: &'static str, label: &'static str, sub: &'static str, scope: Scope, cx: &mut Context<Self>| {
             let hover = t.surface_hover;
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .flex()
                 .flex_col()
                 .gap(px(2.))

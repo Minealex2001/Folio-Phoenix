@@ -1795,8 +1795,7 @@ impl FolioApp {
                                 Alert::NoSystemAudio | Alert::DiskLow | Alert::Long => format!("{text} Pulsa para ocultar el aviso."),
                             };
                             let still = t.reduce_motion;
-                            div()
-                                .id("bar-alert")
+                            folio_ui::tap("bar-alert")
                                 .flex()
                                 .items_center()
                                 .gap(t.space_1)
@@ -1911,8 +1910,7 @@ impl FolioApp {
             let list = showing.then(|| {
                 let rows = options.into_iter().enumerate().map(|(i, (value, label))| {
                     let on = value == chosen;
-                    div()
-                        .id(SharedString::from(format!("sheet-pick-{key}-{i}")))
+                    folio_ui::tap(SharedString::from(format!("sheet-pick-{key}-{i}")))
                         .flex()
                         .items_center()
                         .gap(t.space_2)
@@ -2075,8 +2073,7 @@ impl FolioApp {
                 Some((_, title)) => title.clone(),
                 None => format!("Crear página nueva en «{MEETINGS_FOLDER}»"),
             };
-            let field = div()
-                .id("sheet-pick-page")
+            let field = folio_ui::tap("sheet-pick-page")
                 .flex()
                 .items_center()
                 .gap(t.space_2)
@@ -2398,7 +2395,7 @@ pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio
     match mm::state(spec) {
         ModelState::Ready => row.child(div().text_size(t.text_sm).text_color(t.accent_text).child("Descargado")).into_any_element(),
         ModelState::Downloading(done, total) => row
-            .child(div().flex_1().child(ProgressBar::new(done as f32 / total.max(1) as f32).tone(Tone::Accent)))
+            .child(div().flex_1().child(ProgressBar::new(done as f32 / total.max(1) as f32).tone(Tone::Accent).animated("meet-job")))
             .child(div().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(format!("{} de {}", mm::size_label(done), mm::size_label(total)))))
             .child(Button::new(id("pause"), "Pausar").outline().sm().icon(IconName::Pause).on_click(move |_, _, app| {
                 mm::pause();
@@ -2406,7 +2403,7 @@ pub fn model_download_row<V: 'static>(t: &folio_ui::Tokens, spec: &'static folio
             }))
             .into_any_element(),
         ModelState::Verifying => row
-            .child(div().flex_1().child(ProgressBar::new(1.).tone(Tone::Accent)))
+            .child(div().flex_1().child(ProgressBar::new(1.).tone(Tone::Accent).animated("meet-job")))
             .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Comprobando el archivo…"))
             .into_any_element(),
         _ if mm::queued(spec) => row.child(div().text_size(t.text_sm).text_color(t.text_muted).child("En cola: se descarga después del anterior")).into_any_element(),

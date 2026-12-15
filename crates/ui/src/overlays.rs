@@ -11,8 +11,9 @@
 //!
 //! Entrances are mount animations (see [`crate::motion`]): [`floating`], [`CommandPalette`]
 //! and the [`Dialog`] card pop in, the dialog backdrop fades, a [`Toast`] slides in from the
-//! right edge, the [`PanelRail`] item of the open section fills and grows its edge bar, and
-//! [`SidePanel::animate_width`] slides the column open or closed.
+//! right edge, the [`PanelRail`] mark slides to the open section, and [`SidePanel::animate_width`] slides the
+//! column open or closed. The rows of a [`Menu`] follow one another by a few milliseconds and share one
+//! highlight that slides under the pointer; so do the results of a [`CommandPalette`].
 //!
 //! Exit animations need the owner to keep the element mounted while it leaves. Keep a
 //! [`Presence`] per overlay in the owning view:
@@ -32,11 +33,11 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnimationExt, AnyElement, App, ClickEvent, Div, Edges, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
-    anchored, deferred, div, px, relative, transparent_black,
+    anchored, deferred, div, prelude::FluentBuilder, px, relative, transparent_black,
 };
 
-use crate::interact::{Feel, Handler, handler, interactive};
-use crate::motion::{Edge, Presence, anim, blend, fade_in, leave, pop_in, replay_id, slide_in, tween_bool};
+use crate::interact::{Feel, GlideState, Handler, Live, alive, glide, handler, interactive, lively};
+use crate::motion::{Edge, Presence, anim, blend, fade_in, glided_bool, leave, pop_in, replay_id, slide_in, stagger, tween_bool};
 use crate::primitives::{Button, ButtonVariant, ControlSize, Counter, IconButton, Kbd, Tooltip};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
@@ -354,12 +355,31 @@ impl PanelRail {
     }
 }
 
+/// Top of each item of the rail, from its top padding: `size` high, `gap` apart, and a divider (`rule` high
+/// with its margins) after `separate_after`.
+fn rail_tops(n: usize, separate_after: Option<usize>, pad: f32, size: f32, gap: f32, rule: f32) -> Vec<f32> {
+    (0..n).map(|i| pad + i as f32 * (size + gap) + if separate_after.is_some_and(|s| i > s) { rule + gap } else { 0. }).collect()
+}
+
 impl RenderOnce for PanelRail {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let on_select = self.on_select;
+        let size = t.control_md;
+        let rule = px(1.);
+        // One mark for the whole rail, the sidebar's selection in mirror: a soft fill and a bar on the window edge.
+        let state = window.use_keyed_state("panel-rail-glide", cx, |_, _| GlideState::default());
+        let tops = rail_tops(self.items.len(), self.separate_after, f32::from(t.space_2), f32::from(size), f32::from(t.space_1), f32::from(rule + t.space_1 * 2.));
+        let edge = (t.panel_rail_width - size) / 2.;
+        let mark = div()
+            .left(edge - px(1.))
+            .w(size)
+            .rounded(t.radius_sm)
+            .child(div().absolute().right(-edge).top(relative(0.25)).h(relative(0.5)).w(px(2.)).rounded(px(1.)).bg(t.accent));
+        let mark = glide("panel-rail-mark".into(), &state, &t, self.active, t.accent_faint, mark, |ix| Some((*tops.get(ix)?, f32::from(size))), window, cx);
         let mut col = div()
             .id("panel-rail")
+            .relative()
             .w(t.panel_rail_width)
             .h_full()
             .flex_none()
@@ -370,57 +390,22 @@ impl RenderOnce for PanelRail {
             .py(t.space_2)
             .bg(t.bg_chrome)
             .border_l_1()
-            .border_color(t.border_subtle);
-        let size = t.control_md;
+            .border_color(t.border_subtle)
+            .children(mark);
         for (ix, item) in self.items.into_iter().enumerate() {
             let active = self.active == Some(ix);
-            // Icon colour and the soft accent fill glide in; the bar on the left edge grows from its
-            // centre on the window edge (and shrinks on the section that was left), the sidebar's selection in mirror.
-            let tt = t.clone();
-            let icon = item.icon;
-            let face = tween_bool(
-                div().size(size).flex().items_center().justify_center().rounded(t.radius_sm),
-                ("panel-rail-face", ix),
-                &t,
-                active,
-                t.motion_base,
-                0.,
-                move |e, v| {
-                    let v = v.clamp(0., 1.);
-                    e.bg(tt.accent_faint.opacity(v)).child(Icon::new(icon).size(tt.icon_md).color(blend(tt.text_muted, tt.accent, v)))
-                },
-            );
-            let accent = t.accent;
-            let bar = tween_bool(
-                div().absolute().right(-(t.panel_rail_width - size) / 2.).w(px(2.)).rounded(px(1.)),
-                ("panel-rail-bar", ix),
-                &t,
-                active,
-                t.motion_base,
-                0.,
-                move |e, v| {
-                    let v = v.clamp(0., 1.);
-                    let h = size * (0.5 * v);
-                    e.top((size - h) / 2.).h(h).bg(accent.opacity(v))
-                },
-            );
+            let ink = glided_bool(("panel-rail-ink", ix), &t, active, t.motion_base, 0., window, cx);
+            let el = div().id(("panel-rail-item", ix)).relative().size(size).flex().flex_none().items_center().justify_center().rounded(t.radius_sm).tooltip(Tooltip::text(item.label.clone()));
+            let click = on_select.clone().map(|h| handler(move |_, w, cx| h(ix, w, cx)));
+            let feel = if active { Feel::none() } else { Feel { active_bg: Some(t.chip), hover_bg: Some(t.surface_hover), ..Feel::none() } };
+            let (el, live) = alive(el, &t, false, click, feel, window, cx);
+            let quiet = blend(t.text_muted, t.text_strong, live.hover);
             let dot = item.dot.then(|| {
                 div().absolute().top(t.space_1_5).right(t.space_1_5).size(t.status_dot).rounded_full().bg(t.accent).border_1().border_color(t.bg_chrome)
             });
-            let el = div()
-                .id(("panel-rail-item", ix))
-                .relative()
-                .size(size)
-                .rounded(t.radius_sm)
-                .tooltip(Tooltip::text(item.label.clone()))
-                .child(face)
-                .child(bar)
-                .children(dot);
-            let handler = on_select.clone().map(|h| handler(move |_, w, cx| h(ix, w, cx)));
-            let feel = Feel { hover_bg: Some(t.surface_hover), ..Feel::default() };
-            col = col.child(interactive(el, &t, false, handler, feel));
+            col = col.child(el.child(lively(Icon::new(item.icon).size(t.icon_md).color(crate::motion::fade(quiet, t.accent, ink)), item.icon, live)).children(dot));
             if self.separate_after == Some(ix) {
-                col = col.child(div().w(t.space_5).h(px(1.)).my(t.space_1).bg(t.border));
+                col = col.child(div().flex_none().w(t.space_5).h(rule).my(t.space_1).bg(t.border));
             }
         }
         col
@@ -469,7 +454,7 @@ impl RenderOnce for PanelHeader {
             .border_b_1()
             .border_color(t.border_subtle)
             .child(div().text_size(t.text_sm).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(self.title))
-            .children(self.count.filter(|n| *n > 0).map(|n| Counter::new(if n > 99 { "99+".to_string() } else { n.to_string() })))
+            .children(self.count.filter(|n| *n > 0).map(|n| Counter::new(if n > 99 { "99+".to_string() } else { n.to_string() }).animated("panel-count")))
             .children(close)
     }
 }
@@ -942,55 +927,122 @@ impl Menu {
     }
 }
 
+/// Height of a group heading of a menu: fixed, so the highlight knows where every row is.
+fn label_height(t: &Tokens) -> Pixels {
+    t.icon_lg + t.space_2
+}
+
+/// Top and height of every entry, stacked without gaps from `pad`.
+fn stacked(heights: impl IntoIterator<Item = f32>, pad: f32) -> Vec<(f32, f32)> {
+    let mut y = pad;
+    heights
+        .into_iter()
+        .map(|h| {
+            let at = (y, h);
+            y += h;
+            at
+        })
+        .collect()
+}
+
+/// Longest a row of a menu waits for the ones above it, in rows: long menus do not trickle in.
+const STAGGERED_ROWS: usize = 8;
+
 impl RenderOnce for Menu {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let base = t.surface_raised;
-        let rows = self.entries.into_iter().map(|entry| match entry {
-            MenuEntry::Separator => div().h_px().mx(t.space_1).my(t.space_1).bg(t.border_subtle).into_any_element(),
-            MenuEntry::Label(text) => div()
-                .px(t.space_2)
-                .pt(t.space_1_5)
-                .pb(t.space_1)
-                .text_size(t.text_xs)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_faint)
-                .child(text)
-                .into_any_element(),
-            MenuEntry::Item(item) => {
-                let (fg, icon_fg) = if item.danger { (t.danger_text, t.danger) } else { (t.text, t.text_secondary) };
-                let feel = if item.danger {
-                    Feel::bg(t.danger_soft, mix(t.danger, base, 0.22))
-                } else {
-                    Feel::bg(t.surface_raised_hover, t.chip)
-                };
-                let mut row = div()
-                    .id(item.id)
-                    .h(t.tree_row)
+        let places = stacked(
+            self.entries.iter().map(|e| {
+                f32::from(match e {
+                    MenuEntry::Separator => px(1.) + t.space_1 * 2.,
+                    MenuEntry::Label(_) => label_height(&t),
+                    MenuEntry::Item(_) => t.tree_row,
+                })
+            }),
+            f32::from(t.space_1),
+        );
+        // A menu has no id of its own: its highlight goes by its first row, which siblings do not share.
+        let first = self.entries.iter().find_map(|e| if let MenuEntry::Item(i) = e { Some(i.id.clone()) } else { None }).unwrap_or_else(|| "menu".into());
+        let key = |part: &str| ElementId::from((first.clone(), SharedString::from(format!("menu-{part}"))));
+        let state = window.use_keyed_state(key("glide"), cx, |_, _| GlideState::default());
+        let chosen = self.entries.iter().position(|e| matches!(e, MenuEntry::Item(i) if i.selected && !i.disabled));
+        // The pointer wins over the keyboard's choice while it is on a row that can be used.
+        let over = state.read(cx).over.filter(|ix| matches!(self.entries.get(*ix), Some(MenuEntry::Item(i)) if !i.disabled));
+        let at = over.or(chosen);
+        let danger = matches!(at.and_then(|ix| self.entries.get(ix)), Some(MenuEntry::Item(i)) if i.danger);
+        let mark = div().left(t.space_1).right(t.space_1).rounded(t.radius_sm);
+        let fill = if danger { t.danger_soft } else { t.surface_raised_hover };
+        let mark = glide(key("mark"), &state, &t, at, fill, mark, |ix| places.get(ix).copied(), window, cx);
+        let mut rows = Vec::with_capacity(self.entries.len());
+        for (ix, entry) in self.entries.into_iter().enumerate() {
+            let row = match entry {
+                MenuEntry::Separator => div().flex_none().h_px().mx(t.space_1).my(t.space_1).bg(t.border_subtle).into_any_element(),
+                MenuEntry::Label(text) => div()
+                    .flex_none()
+                    .h(label_height(&t))
                     .flex()
-                    .items_center()
-                    .gap(t.space_2)
+                    .items_end()
                     .px(t.space_2)
-                    .rounded(t.radius_sm)
-                    .text_size(t.text_sm)
-                    .text_color(fg)
-                    .children(item.icon.map(|i| Icon::new(i).size(t.icon_md).color(icon_fg)))
-                    .child(div().flex_1().truncate().child(item.label))
-                    .children(item.shortcut.map(|s| div().text_size(t.text_caption).text_color(t.text_faint).child(s)))
-                    .children(item.checked.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)));
-                if item.selected && !item.disabled {
-                    row = row.bg(if item.danger { t.danger_soft } else { t.surface_raised_hover });
+                    .pb(t.space_0_5)
+                    .text_size(t.text_xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_faint)
+                    .child(text)
+                    .into_any_element(),
+                MenuEntry::Item(item) => {
+                    let (fg, icon_fg) = if item.danger { (t.danger_text, t.danger) } else { (t.text, t.text_secondary) };
+                    let lit = glided_bool(key(&format!("lit-{ix}")), &t, at == Some(ix), t.motion_hover, 0., window, cx).clamp(0., 1.);
+                    // The icon answers to the highlight, so the keyboard moves it too.
+                    let live = Live { hover: lit, swing: lit, ..Live::default() };
+                    let icon_fg = if item.danger { icon_fg } else { blend(icon_fg, t.text_strong, lit) };
+                    let row = div()
+                        .id(item.id)
+                        .flex_none()
+                        .h(t.tree_row)
+                        .flex()
+                        .items_center()
+                        .gap(t.space_2)
+                        .px(t.space_2)
+                        .rounded(t.radius_sm)
+                        .text_size(t.text_sm)
+                        .text_color(fg)
+                        .children(item.icon.map(|i| lively(Icon::new(i).size(t.icon_md).color(icon_fg), i, live)))
+                        .child(div().flex_1().truncate().child(item.label))
+                        .children(item.shortcut.map(|s| div().text_size(t.text_caption).text_color(t.text_faint).child(s)))
+                        .children(item.checked.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)));
+                    let feel = Feel { active_bg: Some(if item.danger { mix(t.danger, base, 0.22) } else { t.chip }), ..Feel::none() };
+                    let state = state.clone();
+                    interactive(row, &t, item.disabled, Some(item.on_click.unwrap_or_else(noop_handler)), feel)
+                        .on_hover(move |on, _, cx| {
+                            state.update(cx, |s, cx| {
+                                if *on {
+                                    s.over = Some(ix);
+                                } else if s.over == Some(ix) {
+                                    s.over = None;
+                                } else {
+                                    return;
+                                }
+                                cx.notify();
+                            })
+                        })
+                        .into_any_element()
                 }
-                interactive(row, &t, item.disabled, Some(item.on_click.unwrap_or_else(noop_handler)), feel)
-                    .into_any_element()
-            }
-        });
+            };
+            rows.push(if t.reduce_motion {
+                row
+            } else {
+                stagger(div().flex_none().child(row), key(&format!("in-{ix}")), &t, ix.min(STAGGERED_ROWS), t.motion_fast / 8, t.motion_base).into_any_element()
+            });
+        }
         let menu = raised(&t)
+            .relative()
             .w(self.width.unwrap_or(t.menu_width))
             .p(t.space_1)
             .rounded(t.radius_md)
             .flex()
             .flex_col()
+            .children(mark)
             .children(rows);
         match self.animate {
             Some(id) => pop_in(menu, id, &t).into_any_element(),
@@ -1513,7 +1565,7 @@ impl Toast {
 }
 
 impl RenderOnce for Toast {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let (bg, border, fg, icon_fg, default_icon) = match self.tone {
             ToastTone::Neutral => (t.surface_raised, t.border, t.text, t.text_secondary, IconName::Info),
@@ -1542,7 +1594,7 @@ impl RenderOnce for Toast {
                 .text_size(t.text_sm)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if danger { t.danger_text } else { t.accent_text });
-            interactive(a, &t, false, Some(self.on_action.unwrap_or_else(noop_handler)), feel).child(label)
+            alive(a, &t, false, Some(self.on_action.unwrap_or_else(noop_handler)), feel, window, cx).0.child(label)
         });
         let dismiss = self.on_dismiss.map(|h| {
             IconButton::new(ElementId::Name(SharedString::from(format!("toast-dismiss-{key}"))), IconName::X).sm().on_click(move |e, w, cx| h(e, w, cx))
@@ -1744,14 +1796,32 @@ impl CommandPalette {
 }
 
 impl RenderOnce for CommandPalette {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let query = self.query.filter(|q| !q.is_empty());
+        let (row_h, head_h) = (t.control_lg + t.space_1, label_height(&t));
+        // The chosen result is one mark that slides with the arrows. A message over the list has no known
+        // height, so with one the row paints itself.
+        let state = window.use_keyed_state("palette-glide", cx, |_, _| GlideState::default());
+        let slides = self.message.is_none();
+        let mut places = Vec::with_capacity(self.items.len());
+        let mut y = f32::from(t.space_1_5);
+        for item in &self.items {
+            if item.section.is_some() {
+                y += f32::from(head_h + t.space_0_5);
+            }
+            places.push((y, f32::from(row_h)));
+            y += f32::from(row_h + t.space_0_5);
+        }
+        let chosen = self.items.iter().position(|i| i.selected).filter(|_| slides);
+        let mark = div().left(t.space_1_5).right(t.space_1_5).rounded(t.radius_md);
+        let mark = glide("palette-mark".into(), &state, &t, chosen, t.accent_soft, mark, |ix| places.get(ix).copied(), window, cx);
         let rows = self.items.into_iter().enumerate().map(|(ix, mut item)| {
             let section = item.section.take();
             let row = div()
                 .id(("palette-item", ix))
-                .h(t.control_lg + t.space_1)
+                .flex_none()
+                .h(row_h)
                 .flex()
                 .items_center()
                 .gap(t.space_3)
@@ -1793,7 +1863,7 @@ impl RenderOnce for CommandPalette {
                 )
                 .children(item.shortcut.map(Kbd::new));
             let (row, feel) = if item.selected {
-                (row.bg(t.accent_soft), Feel::bg(t.accent_soft, t.accent_highlight))
+                (row.when(!slides, |d| d.bg(t.accent_soft)), Feel { active_bg: Some(t.accent_highlight), ..Feel::none() })
             } else {
                 (row, Feel::bg(t.surface_raised_hover, t.chip))
             };
@@ -1803,7 +1873,7 @@ impl RenderOnce for CommandPalette {
                     .flex()
                     .flex_col()
                     .gap(t.space_0_5)
-                    .child(div().px(t.space_3).pt(t.space_2).pb(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).child(label))
+                    .child(div().flex_none().h(head_h).flex().items_end().px(t.space_3).pb(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).child(label))
                     .child(row)
                     .into_any_element(),
                 None => row.into_any_element(),
@@ -1835,10 +1905,12 @@ impl RenderOnce for CommandPalette {
             )
             .child(
                 div()
+                    .relative()
                     .p(t.space_1_5)
                     .flex()
                     .flex_col()
                     .gap(t.space_0_5)
+                    .children(mark)
                     .children(self.message.map(|m| {
                         div().px(t.space_3).py(t.space_2).text_size(t.text_md).text_color(t.text_faint).child(m)
                     }))
@@ -2265,6 +2337,14 @@ mod tests {
     #[test]
     fn outline_level_is_clamped_to_one() {
         assert_eq!(OutlineItem::new("x", 0).level, 1);
+    }
+
+    #[test]
+    fn rows_know_their_place() {
+        // label, item, separator, item
+        assert_eq!(stacked([26., 28., 9., 28.], 4.), vec![(4., 26.), (30., 28.), (58., 9.), (67., 28.)]);
+        assert_eq!(rail_tops(3, Some(0), 8., 30., 4., 9.), vec![8., 55., 89.]);
+        assert_eq!(rail_tops(2, None, 8., 30., 4., 9.), vec![8., 42.]);
     }
 
     #[test]

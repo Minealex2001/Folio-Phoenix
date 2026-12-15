@@ -1,18 +1,21 @@
 //! The create-notebook flow, and the first use of this installation built around it.
 //!
-//! Three modes share the same frame (side stepper and stage) and the same notebook steps:
+//! Three modes share the same card, landscape and Quill (`onb_scene.rs`) and the same notebook steps:
 //! - **Nueva libreta** (`Mode::NewNotebook`): name and icon, protection, password, recovery key,
 //!   done, with «Nueva | Importar» above the first step.
-//! - **Primer uso** (`Mode::FirstRun`): a welcome screen, the same notebook steps, then «Hazlo
-//!   tuyo», «En tu equipo» and «Extras», and the hand-off into Folio (no «Lista» screen). Every
-//!   step is written to the first-run mark (`prefs::FirstRunMark`) so closing mid-way resumes.
-//! - **Volver a ver la bienvenida** (`Mode::Replay`): only the three settings screens.
+//! - **Primer uso** (`Mode::FirstRun`): the welcome, Quill's introduction, the same notebook steps, then
+//!   «Hazlo tuyo», «En tu equipo», «Reuniones» and «Quill», and the hand-off into Folio. Every step is
+//!   written to the first-run mark (`prefs::FirstRunMark`) so closing mid-way resumes.
+//! - **Volver a ver la bienvenida** (`Mode::Replay`): only the four settings steps.
+//!
+//! The settings steps have tabs: the large button turns to the next one and only leaves the step from the
+//! last; «Atrás» does the same backwards. Every control changes the real setting at once; «Dejar como
+//! está» puts the whole step back as it was and leaves it.
 //!
 //! The notebook is created on the background executor as soon as the password is accepted (or at
 //! the protection step for a plain one), so the recovery key shown is real. Going back is not
 //! possible after that point. «Ahora no» at the key step asks first (what is lost, plainly) and then
 //! removes the key. The recovery key lives in a zeroizing buffer that is wiped when the flow ends.
-//! The welcome, import, resume and settings screens are drawn in `first_run_ui.rs`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,27 +23,43 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use folio_ui::Appearance;
-use folio_ui::forms::{CheckRow, RadioCard, Segmented, StepState, Stepper, StepperItem, StrengthMeter};
-use folio_ui::motion::{Edge, Presence, fade_in, leave, replay_id, slide_in};
-use folio_ui::overlays::{Dialog, DialogButton, DialogButtonKind};
+use folio_ui::motion::{Edge, Presence, fade_in, leave, replay_id};
+use folio_ui::overlays::{Dialog, DialogButton, DialogButtonKind, modal_shown};
 use folio_ui::prelude::*;
-use folio_ui::primitives::{Button, ControlSize};
-use folio_ui::surfaces::CalloutTone;
 use folio_ui::tokens;
 use gpui::prelude::*;
-use gpui::{AnimationExt, AnyElement, Context, Entity, EventEmitter, FontWeight, Render, SharedString, Subscription, Task, Window, div, px};
+use gpui::{AnimationExt, AnyElement, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, Task, Window, div, px};
 use zeroize::Zeroizing;
 
 use crate::backups::BackupPrefs;
 use crate::field::{FieldEvent, TextField};
 use crate::first_run::{OldVault, Resume};
 use crate::keys;
+use crate::meeting_prefs::{self, MeetingPrefs};
 use crate::nbmeta;
 use crate::notebooks::{self, NotebookInfo};
+use crate::onb_scene::{Act, DevicePane, Part, Scene, SceneState, Skill};
 use crate::opener;
 use crate::prefs::{FirstRunMark, Settings};
-use crate::recovery_ui;
-use crate::strength::{requirements, strength};
+use crate::quick_unlock::QuickState;
+use crate::quill::mascot::Gesture;
+use crate::quill::prefs::QuillPrefs;
+use crate::quill::service::QuillHub;
+use crate::sec_dialogs::SecDialog;
+use crate::strength::requirements;
+
+mod device;
+mod frame;
+mod intro;
+mod lines;
+mod look;
+mod meet;
+mod notebook;
+mod parts;
+mod quill;
+
+/// The name of a notebook left without one.
+const DEFAULT_NAME: &str = "Mi libreta";
 
 /// What the flow tells the app.
 pub enum OnboardingEvent {
@@ -79,6 +98,7 @@ pub enum Mode {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Step {
     Welcome,
+    Hello,
     Resume,
     Import,
     Name,
@@ -88,28 +108,25 @@ pub(crate) enum Step {
     Done,
     Look,
     Device,
-    Extras,
+    Meet,
+    Quill,
 }
 
 impl Step {
-    pub(crate) fn number(self) -> usize {
-        match self {
-            Step::Welcome | Step::Resume => 0,
-            Step::Import | Step::Name => 1,
-            Step::Protection => 2,
-            Step::Password => 3,
-            Step::Key => 4,
-            Step::Done => 5,
-            Step::Look => 6,
-            Step::Device => 7,
-            Step::Extras => 8,
-        }
+    /// Position in the flow.
+    fn number(self) -> usize {
+        self as usize
+    }
+
+    /// A step of settings: it has tabs and «Dejar como está».
+    fn is_settings(self) -> bool {
+        self.number() >= Step::Look.number()
     }
 
     /// The name written in the first-run mark.
-    pub(crate) fn key(self) -> &'static str {
+    fn key(self) -> &'static str {
         match self {
-            Step::Welcome | Step::Resume => "welcome",
+            Step::Welcome | Step::Hello | Step::Resume => "welcome",
             Step::Import => "import",
             Step::Name => "name",
             Step::Protection => "protection",
@@ -118,33 +135,81 @@ impl Step {
             Step::Done => "done",
             Step::Look => "look",
             Step::Device => "device",
-            Step::Extras => "extras",
+            Step::Meet => "meet",
+            Step::Quill => "quill",
         }
     }
 
     fn from_key(k: &str) -> Option<Self> {
-        [Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Extras].into_iter().find(|s| s.key() == k)
+        // «Extras» was one step with Reuniones and Quill before they had one each.
+        let k = if k == "extras" { "meet" } else { k };
+        [Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Meet, Step::Quill].into_iter().find(|s| s.key() == k)
     }
 }
 
-/// The steps of the side stepper for this flow.
-pub(crate) fn path(mode: Mode, encrypted: bool, imported: bool) -> &'static [Step] {
+/// The steps of the progress bar for this flow.
+fn path(mode: Mode, encrypted: bool, imported: bool) -> &'static [Step] {
+    use Step::*;
     match (mode, encrypted, imported) {
-        (Mode::NewNotebook, true, _) => &[Step::Name, Step::Protection, Step::Password, Step::Key, Step::Done],
-        (Mode::NewNotebook, false, _) => &[Step::Name, Step::Protection, Step::Done],
-        (Mode::FirstRun, _, true) => &[Step::Import, Step::Look, Step::Device, Step::Extras],
-        (Mode::FirstRun, true, false) => &[Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Extras],
-        (Mode::FirstRun, false, false) => &[Step::Name, Step::Protection, Step::Look, Step::Device, Step::Extras],
-        (Mode::Replay, ..) => &[Step::Look, Step::Device, Step::Extras],
+        (Mode::NewNotebook, true, _) => &[Name, Protection, Password, Key, Done],
+        (Mode::NewNotebook, false, _) => &[Name, Protection, Done],
+        (Mode::FirstRun, _, true) => &[Import, Look, Device, Meet, Quill],
+        (Mode::FirstRun, true, false) => &[Name, Protection, Password, Key, Look, Device, Meet, Quill],
+        (Mode::FirstRun, false, false) => &[Name, Protection, Look, Device, Meet, Quill],
+        (Mode::Replay, ..) => &[Look, Device, Meet, Quill],
     }
 }
 
-/// "Paso 2 de 4" for `step` on this path (None on the «Lista» screen and off the path).
-pub fn step_counter(mode: Mode, encrypted: bool, imported: bool, step: Step) -> Option<(usize, usize)> {
+/// (2, 4) for the second of four steps (None on «Lista» and off the path).
+fn step_counter(mode: Mode, encrypted: bool, imported: bool, step: Step) -> Option<(usize, usize)> {
     let p = path(mode, encrypted, imported);
     let total = p.iter().filter(|s| **s != Step::Done).count();
     let idx = p.iter().position(|s| *s == step)?;
     (step != Step::Done).then_some((idx + 1, total))
+}
+
+/// The tabs of «En tu equipo»: copies need a notebook on disk, the lock one that is encrypted.
+fn device_panes(notebook: bool, encrypted: bool) -> &'static [DevicePane] {
+    match (notebook, encrypted) {
+        (true, true) => &[DevicePane::Copies, DevicePane::Lock, DevicePane::System],
+        (true, false) => &[DevicePane::Copies, DevicePane::System],
+        (false, _) => &[DevicePane::System],
+    }
+}
+
+fn tab_names(step: Step, notebook: bool, encrypted: bool) -> Vec<&'static str> {
+    match step {
+        Step::Look => vec!["Color", "Forma", "Paisaje", "Detalles"],
+        Step::Device => device_panes(notebook, encrypted)
+            .iter()
+            .map(|p| match p {
+                DevicePane::Copies => "Copias",
+                DevicePane::Lock => "Bloqueo",
+                DevicePane::System => "Sistema",
+            })
+            .collect(),
+        Step::Meet => vec!["Transcribir", "Audio", "Avisos"],
+        Step::Quill => vec!["Cerebro", "Memoria", "Permisos"],
+        _ => Vec::new(),
+    }
+}
+
+/// The tab «Continuar» (or «Atrás») turns to. None: it leaves the step.
+fn turned(tab: usize, tabs: usize, forward: bool) -> Option<usize> {
+    match (forward, tabs) {
+        (_, 0) => None,
+        (true, n) => Some(tab + 1).filter(|i| *i < n),
+        (false, _) => tab.checked_sub(1),
+    }
+}
+
+/// How full a stretch of the progress bar is: the steps behind are, the current one fills with its tabs.
+fn stretch(at: usize, current: usize, tab: usize, tabs: usize) -> f32 {
+    match at.cmp(&current) {
+        std::cmp::Ordering::Less => 1.,
+        std::cmp::Ordering::Equal => (tab + 1) as f32 / tabs.max(1) as f32,
+        std::cmp::Ordering::Greater => 0.,
+    }
 }
 
 pub(crate) fn icon_for(key: &str) -> IconName {
@@ -164,29 +229,53 @@ pub(crate) fn icon_for(key: &str) -> IconName {
     }
 }
 
+/// What a settings step had when it was entered («Dejar como está» puts it back).
+#[derive(Clone)]
+struct Snapshot {
+    settings: Settings,
+    autostart: bool,
+    bk: Option<BackupPrefs>,
+    meet: MeetingPrefs,
+    quill: QuillPrefs,
+    /// Quick unlock was on.
+    quick: bool,
+}
+
+/// The settings as they were when the step began. How far the first use has got is not one of them.
+fn put_back(now: &Settings, was: Settings) -> Settings {
+    Settings { first_run: now.first_run.clone(), ..was }
+}
+
 /// The create-notebook screen (and the first use around it).
 pub struct Onboarding {
-    pub(crate) mode: Mode,
+    mode: Mode,
     can_cancel: bool,
-    pub(crate) data_dir: PathBuf,
-    pub(crate) step: Step,
-    /// Step being left (for its exit animation) and when that animation ends.
-    leaving: Option<(Step, Instant)>,
+    data_dir: PathBuf,
+    step: Step,
+    /// Tab of a settings step, from 0.
+    tab: usize,
+    /// Step and tab being left (for the exit animation) and when that animation ends.
+    leaving: Option<(Step, usize, Instant)>,
     forward: bool,
-    pub(crate) epoch: usize,
+    epoch: usize,
+    /// The epoch the current step came in with (turning its tabs goes on from there).
+    entry: usize,
     presence: Presence,
     /// The whole flow leaves into Folio (shrink and fade) instead of a plain fade.
     handoff: bool,
+    /// The keyboard is here unless a field or a control has it: Intro continues, Esc goes back.
+    focus: FocusHandle,
+    scroll: ScrollHandle,
     name: Entity<TextField>,
     pw1: Entity<TextField>,
     pw2: Entity<TextField>,
     /// Resume at the key step: the password, to make a new key.
-    pub(crate) resume_pw: Entity<TextField>,
-    pub(crate) icon: &'static str,
-    pub(crate) encrypted: bool,
-    pub(crate) busy: bool,
-    pub(crate) error: Option<SharedString>,
-    pub(crate) created: Option<NotebookInfo>,
+    resume_pw: Entity<TextField>,
+    icon: &'static str,
+    encrypted: bool,
+    busy: bool,
+    error: Option<SharedString>,
+    created: Option<NotebookInfo>,
     key: Option<Zeroizing<String>>,
     created_ms: i64,
     key_saved: bool,
@@ -194,52 +283,87 @@ pub struct Onboarding {
     copied: bool,
     note: Option<SharedString>,
     focus_request: Option<u8>,
-    pub(crate) task: Option<Task<()>>,
+    task: Option<Task<()>>,
+    /// The exit of a step or tab (apart from `task`: a picker or a notebook being made goes on).
+    turning: Option<Task<()>>,
     _subs: Vec<Subscription>,
     /// «Ahora no» at the key step: the warning that says what is lost.
     confirm_skip: Presence,
     /// «Nueva libreta»: the «Importar» side of the selector is shown.
-    pub(crate) import_tab: bool,
-    /// The first use went through «Traer lo que ya tengo» and a notebook came from it.
-    pub(crate) imported: bool,
-    pub(crate) resume: Option<Resume>,
-    pub(crate) old_vaults: Vec<OldVault>,
+    import_tab: bool,
+    /// The first use goes through «Traer lo que ya tengo».
+    imported: bool,
+    resume: Option<Resume>,
+    old_vaults: Vec<OldVault>,
     /// The preferences as they are now (the flow edits a copy and sends it back).
-    pub(crate) settings: Settings,
+    settings: Settings,
     pub(crate) system: Appearance,
-    pub(crate) autostart: bool,
+    autostart: bool,
     /// Backup settings of the notebook (En tu equipo).
-    pub(crate) bk: Option<BackupPrefs>,
-    /// What a settings screen had when it was entered («Dejar como está» puts it back).
-    pub(crate) snapshot: Option<(Settings, bool, Option<BackupPrefs>)>,
-    /// «Más tarde» on the Reuniones card.
-    pub(crate) meetings_later: bool,
+    bk: Option<BackupPrefs>,
+    snapshot: Option<Snapshot>,
+    // -- En tu equipo
+    /// What this computer offers for quick unlock (None: not asked, or the notebook is not open).
+    quick: Option<QuickState>,
+    /// It was switched off in this step: done when the step is left.
+    quick_off: bool,
+    quick_dialog: Option<(Entity<SecDialog>, Subscription)>,
+    // -- Reuniones
+    /// The list of devices that is open: 0 microphone, 1 the computer's sound.
+    devices: Option<u8>,
     /// Stops the queued speaker-model download when the model download is cancelled.
-    pub(crate) dl_cancel: Arc<AtomicBool>,
-    pub(crate) narrow: bool,
-    pub(crate) repaint: Option<Task<()>>,
+    dl_cancel: Arc<AtomicBool>,
+    /// A download started here: its pill stays until it ends.
+    dl_meet: bool,
+    /// The model of Quill being fetched, likewise.
+    dl_quill: Option<String>,
+    repaint: Option<Task<()>>,
+    // -- Quill
+    hub: Entity<QuillHub>,
+    /// The way picked in «Cerebro» (None: Quill stays as it is).
+    brain: Option<crate::quill::setup::Path>,
+    act: Act,
+    // -- the scene
+    scene: Entity<Scene>,
+    scene_was: Option<SceneState>,
+    skill: Option<Skill>,
+    password_ok: bool,
+    /// The consent sheet was over the flow when it was last drawn.
+    covered: bool,
+    narrow: bool,
+    short: bool,
+    /// The small Folio fills the window: the hand-off only fades.
+    grown: bool,
+    /// The skill of Quill under the pointer.
+    skill_over: Option<Skill>,
 }
 
 impl EventEmitter<OnboardingEvent> for Onboarding {}
 
 impl Onboarding {
     /// The flow. `can_cancel`: «Cancelar» is offered (there is something to go back to).
-    pub fn new(mode: Mode, can_cancel: bool, data_dir: PathBuf, settings: Settings, autostart: bool, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| TextField::plain("onb-name", "Nombre de la libreta", cx).max_chars(40));
-        name.update(cx, |f, cx| f.set_value("Libreta personal", cx));
-        let pw1 = cx.new(|cx| TextField::secret("onb-pw1", "Al menos 10 caracteres", cx));
-        let pw2 = cx.new(|cx| TextField::secret("onb-pw2", "", cx));
-        let resume_pw = cx.new(|cx| TextField::secret("onb-rpw", "Tu contraseña", cx));
+    pub fn new(mode: Mode, can_cancel: bool, data_dir: PathBuf, settings: Settings, autostart: bool, hub: Entity<QuillHub>, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| TextField::plain("onb-name", DEFAULT_NAME, cx).icon(IconName::BookOpen).large().max_chars(40));
+        let pw1 = cx.new(|cx| TextField::secret("onb-pw1", "Contraseña", cx).icon(IconName::KeyRound).large());
+        let pw2 = cx.new(|cx| TextField::secret("onb-pw2", "Repítela", cx).icon(IconName::Check).large());
+        let resume_pw = cx.new(|cx| TextField::secret("onb-rpw", "Tu contraseña", cx).icon(IconName::KeyRound).large());
         let mut subs = Vec::new();
         for f in [&name, &pw1, &pw2] {
             subs.push(cx.subscribe(f, move |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Submit => this.next(cx),
-                FieldEvent::Changed => cx.notify(),
+                FieldEvent::Changed => this.typed(cx),
                 // Esc goes one step back and never leaves the flow.
                 FieldEvent::Escape => this.back(cx),
             }));
         }
-        subs.push(cx.subscribe(&resume_pw, |_, _, _ev: &FieldEvent, cx| cx.notify()));
+        subs.push(cx.subscribe(&resume_pw, |this, _, ev: &FieldEvent, cx| match ev {
+            FieldEvent::Submit => this.next(cx),
+            _ => cx.notify(),
+        }));
+        let scene = cx.new(Scene::new);
+        // (the scene's own timers, and Quill's set-up, which answers through the hub)
+        subs.push(cx.observe(&scene, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&hub, |_, _, cx| cx.notify()));
         if crate::meeting_models::dir().is_none() {
             crate::meeting_models::init(&data_dir);
         }
@@ -259,11 +383,15 @@ impl Onboarding {
             can_cancel,
             data_dir,
             step,
+            tab: 0,
             leaving: None,
             forward: true,
             epoch: 0,
+            entry: 0,
             presence,
             handoff: false,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             name,
             pw1,
             pw2,
@@ -279,8 +407,9 @@ impl Onboarding {
             skipped_key: false,
             copied: false,
             note: None,
-            focus_request: (step == Step::Name).then_some(0),
+            focus_request: Some(if step == Step::Name { 0 } else { 9 }),
             task: None,
+            turning: None,
             _subs: subs,
             confirm_skip: Presence::new(false),
             import_tab: false,
@@ -292,32 +421,49 @@ impl Onboarding {
             autostart,
             bk: None,
             snapshot: None,
-            meetings_later: false,
+            quick: None,
+            quick_off: false,
+            quick_dialog: None,
+            devices: None,
             dl_cancel: Arc::new(AtomicBool::new(false)),
-            narrow: false,
+            dl_meet: false,
+            dl_quill: None,
             repaint: None,
+            hub,
+            brain: None,
+            act: Act::default(),
+            scene,
+            scene_was: None,
+            skill: None,
+            password_ok: false,
+            covered: false,
+            narrow: false,
+            short: false,
+            grown: false,
+            skill_over: None,
         };
         if mode != Mode::Replay {
             me.load_old_vaults(cx);
         }
-        if mode == Mode::Replay {
-            me.take_snapshot();
+        match mode {
+            Mode::Replay => me.entered(cx),
+            Mode::NewNotebook => me.say(lines::step(Step::Name), Some(Gesture::Hello), cx),
+            Mode::FirstRun => {}
         }
         me
     }
 
     /// «Volver a ver la bienvenida»: the settings screens for the open notebook (None: no backups part).
-    pub fn for_notebook(&mut self, info: Option<NotebookInfo>) {
+    pub fn for_notebook(&mut self, info: Option<NotebookInfo>, cx: &mut Context<Self>) {
         self.bk = info.as_ref().map(|i| BackupPrefs::load(&i.dir));
         self.encrypted = info.as_ref().is_some_and(|i| keys::is_encrypted(&i.db));
         self.created = info;
-        self.take_snapshot();
+        self.entered(cx);
     }
 
     /// Resume an unfinished first use from its mark.
     pub fn resume_from(&mut self, mark: &FirstRunMark, resume: Option<Resume>, cx: &mut Context<Self>) {
-        let name = if mark.name.trim().is_empty() { "Libreta personal" } else { mark.name.as_str() };
-        self.name.update(cx, |f, cx| f.set_value(name, cx));
+        self.name.update(cx, |f, cx| f.set_value(mark.name.trim(), cx));
         self.icon = nbmeta::ICONS.into_iter().find(|k| *k == mark.icon).unwrap_or(nbmeta::DEFAULT_ICON);
         self.encrypted = mark.encrypted;
         self.created = mark.notebook.as_deref().and_then(|id| notebooks::list(&self.data_dir).into_iter().find(|n| n.id == id));
@@ -326,7 +472,8 @@ impl Onboarding {
         self.settings.first_run = Some(mark.clone());
         if resume.is_some() {
             self.step = Step::Resume;
-            self.focus_request = (resume == Some(Resume::AtKey)).then_some(3);
+            self.focus_request = Some(if resume == Some(Resume::AtKey) { 3 } else { 9 });
+            self.say(lines::step(Step::Resume), Some(Gesture::Hello), cx);
         }
         cx.notify();
     }
@@ -363,7 +510,12 @@ impl Onboarding {
 
     /// On screen and not leaving.
     pub fn is_live(&self) -> bool {
-        self.presence.is_open()
+        self.presence.is_open() && !self.handoff
+    }
+
+    /// It is giving way to the notebook it opened (or to its unlock screen), under it.
+    pub fn is_handing_over(&self) -> bool {
+        self.handoff
     }
 
     fn load_old_vaults(&mut self, cx: &mut Context<Self>) {
@@ -378,24 +530,42 @@ impl Onboarding {
         t.detach();
     }
 
-    pub(crate) fn name_text(&self, cx: &gpui::App) -> String {
+    fn name_text(&self, cx: &gpui::App) -> String {
         let n = self.name.read(cx).value().trim().to_string();
-        if n.is_empty() { "Libreta sin nombre".to_string() } else { n }
+        if n.is_empty() { DEFAULT_NAME.to_string() } else { n }
     }
 
-    fn valid(&self, cx: &Context<Self>) -> bool {
+    /// Something was typed in a field of the notebook steps.
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        let ok = self.step == Step::Password && requirements(self.pw1.read(cx).value(), self.pw2.read(cx).value()).ok();
+        if ok && !self.password_ok {
+            self.say("Cerrada. Buena contraseña.", Some(Gesture::Happy), cx);
+        }
+        self.password_ok = ok;
+        cx.notify();
+    }
+
+    fn can_go_on(&self, cx: &gpui::App) -> bool {
         match self.step {
-            Step::Name => !self.name.read(cx).value().trim().is_empty(),
             Step::Password => requirements(self.pw1.read(cx).value(), self.pw2.read(cx).value()).ok(),
             Step::Key => self.key_saved,
             _ => true,
         }
     }
 
+    fn say(&mut self, line: &'static str, gesture: Option<Gesture>, cx: &mut Context<Self>) {
+        self.scene.update(cx, |s, cx| s.say(line, gesture, cx));
+    }
+
     /// The preferences changed: apply them (the app writes the file).
-    pub(crate) fn push_settings(&mut self, cx: &mut Context<Self>) {
+    fn push_settings(&mut self, cx: &mut Context<Self>) {
         cx.emit(OnboardingEvent::Settings(self.settings.clone()));
         cx.notify();
+    }
+
+    fn change(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        f(&mut self.settings);
+        self.push_settings(cx);
     }
 
     /// Write where the first use is (never the password).
@@ -417,43 +587,107 @@ impl Onboarding {
         self.push_settings(cx);
     }
 
-    fn take_snapshot(&mut self) {
-        self.snapshot = Some((self.settings.clone(), self.autostart, self.bk.clone()));
+    fn tabs(&self) -> Vec<&'static str> {
+        tab_names(self.step, self.bk.is_some(), self.encrypted)
     }
 
-    pub(crate) fn go(&mut self, to: Step, cx: &mut Context<Self>) {
-        let t = tokens(cx).clone();
-        self.forward = to.number() >= self.step.number();
-        let hold = if t.reduce_motion { t.motion_fast } else { Duration::from_millis(160) };
-        self.leaving = Some((self.step, Instant::now() + hold));
+    /// The pane of «En tu equipo» at `tab`.
+    fn device_pane(&self, tab: usize) -> DevicePane {
+        device_panes(self.bk.is_some(), self.encrypted).get(tab).copied().unwrap_or(DevicePane::System)
+    }
+
+    /// A settings step starts: remember everything as it is.
+    fn entered(&mut self, cx: &mut Context<Self>) {
+        self.snapshot = Some(Snapshot {
+            settings: self.settings.clone(),
+            autostart: self.autostart,
+            bk: self.bk.clone(),
+            meet: meeting_prefs::get(cx),
+            quill: crate::quill::prefs::get(cx),
+            quick: false,
+        });
+        self.devices = None;
+        self.brain = None;
+        if self.step == Step::Device {
+            self.quick = None;
+            self.ask_quick(true, cx);
+        }
+        self.say(lines::step(self.step), (self.step == Step::Look).then_some(Gesture::Happy), cx);
+    }
+
+    fn go(&mut self, to: Step, cx: &mut Context<Self>) {
+        let was = self.step;
+        self.forward = to.number() >= was.number();
+        self.leave_for(cx);
+        self.entry = self.epoch;
         self.step = to;
-        self.epoch += 1;
+        self.tab = 0;
         self.error = None;
+        self.skill = None;
         self.focus_request = Some(match to {
             Step::Name => 0,
             Step::Password => 1,
             _ => 9,
         });
-        if matches!(to, Step::Look | Step::Device | Step::Extras) {
-            self.take_snapshot();
+        if to.is_settings() {
+            self.entered(cx);
+        } else {
+            let gesture = matches!(was, Step::Welcome | Step::Hello).then_some(Gesture::Hello);
+            self.say(lines::step(to), gesture, cx);
         }
         self.save_mark(cx);
-        self.task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(hold + Duration::from_millis(30)).await;
+        cx.notify();
+    }
+
+    /// What is on the card now goes out; what comes slides in after it.
+    fn leave_for(&mut self, cx: &mut Context<Self>) {
+        let t = tokens(cx).clone();
+        let hold = if t.reduce_motion { t.motion_fast } else { Duration::from_millis(150) };
+        self.leaving = Some((self.step, self.tab, Instant::now() + hold));
+        self.epoch += 1;
+        self.turning = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(hold + Duration::from_millis(10)).await;
             this.update(cx, |this, cx| {
                 this.leaving = None;
+                this.scroll.set_offset(gpui::point(px(0.), px(0.)));
                 cx.notify();
             })
             .ok();
         }));
+    }
+
+    /// Another tab of the same step.
+    fn turn_to(&mut self, tab: usize, cx: &mut Context<Self>) {
+        if tab == self.tab || self.leaving.is_some() {
+            return;
+        }
+        self.forward = tab > self.tab;
+        self.leave_for(cx);
+        self.tab = tab;
+        self.error = None;
+        self.focus_request = Some(9);
+        let line = lines::tab(self.step, tab, self.device_pane(tab));
+        self.say(line, None, cx);
         cx.notify();
     }
 
-    pub(crate) fn next(&mut self, cx: &mut Context<Self>) {
-        if self.busy || !self.valid(cx) || self.leaving.is_some() {
+    fn next(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.leaving.is_some() || !self.can_go_on(cx) {
+            return;
+        }
+        if let Some(tab) = turned(self.tab, self.tabs().len(), true) {
+            self.turn_to(tab, cx);
             return;
         }
         match self.step {
+            Step::Welcome => self.start(false, cx),
+            Step::Hello => self.go(if self.imported { Step::Import } else { Step::Name }, cx),
+            Step::Resume => match self.resume {
+                Some(Resume::AtKey) => self.new_key(cx),
+                _ => self.continue_resume(cx),
+            },
+            Step::Import => {}
+            Step::Name if self.import_tab => {}
             Step::Name => self.go(Step::Protection, cx),
             Step::Protection if !self.encrypted => self.create(None, cx),
             Step::Protection => self.go(Step::Password, cx),
@@ -462,49 +696,105 @@ impl Onboarding {
                 self.create(Some(pw), cx);
             }
             Step::Key => self.finish_key(cx),
-            Step::Look => self.go(Step::Device, cx),
-            Step::Device => self.go(Step::Extras, cx),
-            Step::Extras => self.finish(cx),
-            Step::Welcome | Step::Resume | Step::Import | Step::Done => {}
+            Step::Done => self.open_created(cx),
+            Step::Look | Step::Device => self.advance(cx),
+            Step::Meet => {
+                if matches!(self.meeting_need(cx), meet::Need::Download(_)) {
+                    self.start_download(cx);
+                }
+                self.advance(cx);
+            }
+            Step::Quill => {
+                self.connect_quill(cx);
+                self.advance(cx);
+            }
         }
     }
 
-    pub(crate) fn back(&mut self, cx: &mut Context<Self>) {
+    /// «Empezar» or «Traer lo que ya tengo»: Quill introduces itself first.
+    fn start(&mut self, import: bool, cx: &mut Context<Self>) {
+        self.imported = import;
+        self.go(Step::Hello, cx);
+    }
+
+    /// A settings step is over, with whatever it has now: the next one, or Folio.
+    fn advance(&mut self, cx: &mut Context<Self>) {
+        self.settle(cx);
+        let p = path(self.mode, self.encrypted, self.imported);
+        match p.iter().position(|s| *s == self.step).and_then(|i| p.get(i + 1)) {
+            Some(s) => self.go(*s, cx),
+            None => self.finish(cx),
+        }
+    }
+
+    /// What waits for the user to leave a settings step, by any side.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        match self.step {
+            Step::Look => self.tidy_pictures(cx),
+            Step::Device if self.quick_off => self.turn_quick_off(cx),
+            Step::Quill => self.hub.update(cx, |h, cx| h.close_setup(cx)),
+            _ => {}
+        }
+        self.quick_off = false;
+    }
+
+    fn back(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.leaving.is_some() {
             return;
         }
+        if let Some(tab) = turned(self.tab, self.tabs().len(), false) {
+            self.turn_to(tab, cx);
+        } else if let Some(prev) = self.before() {
+            self.settle(cx);
+            self.go(prev, cx);
+        }
+    }
+
+    /// The step before this one, if going back is possible.
+    fn before(&self) -> Option<Step> {
+        if self.step == Step::Hello {
+            return Some(Step::Welcome);
+        }
         if self.mode == Mode::FirstRun && matches!(self.step, Step::Name | Step::Import) && self.created.is_none() {
-            self.go(Step::Welcome, cx);
-            return;
+            return Some(Step::Hello);
         }
         let p = path(self.mode, self.encrypted, self.imported);
-        let Some(i) = p.iter().position(|s| *s == self.step).filter(|i| *i > 0) else { return };
-        let prev = p[i - 1];
+        let i = p.iter().position(|s| *s == self.step).filter(|i| *i > 0)?;
         // Nothing before the notebook can be changed once it exists.
-        if self.created.is_some() && prev.number() < Step::Look.number() {
+        (self.created.is_none() || p[i - 1].is_settings()).then_some(p[i - 1])
+    }
+
+    /// «Dejar como está», «Ahora no»: put back what this step changed, all its tabs, and leave it.
+    fn leave_as_is(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.leaving.is_some() {
             return;
         }
-        self.go(prev, cx);
-    }
-
-    /// «Dejar como está»: put back what this screen changed, then go on.
-    pub(crate) fn leave_as_is(&mut self, cx: &mut Context<Self>) {
-        if let Some((s, auto, bk)) = self.snapshot.clone() {
-            let mark = self.settings.first_run.clone();
-            self.settings = Settings { first_run: mark, ..s };
-            self.push_settings(cx);
-            if auto != self.autostart {
-                cx.emit(OnboardingEvent::Autostart(auto));
+        if let Some(s) = self.snapshot.clone() {
+            let settings = put_back(&self.settings, s.settings);
+            if settings != self.settings {
+                self.settings = settings;
+                self.push_settings(cx);
             }
-            if bk != self.bk {
-                self.bk = bk;
+            if s.autostart != self.autostart {
+                cx.emit(OnboardingEvent::Autostart(s.autostart));
+            }
+            if s.bk != self.bk {
+                self.bk = s.bk;
                 self.write_backup_prefs(cx);
             }
+            if meeting_prefs::get(cx) != s.meet {
+                meeting_prefs::update(cx, |p| *p = s.meet);
+            }
+            if crate::quill::prefs::get(cx) != s.quill {
+                self.hub.update(cx, |h, cx| h.change_prefs(|p| *p = s.quill, cx));
+            }
+            // Switched on here: off again. Switched off here: nothing was done yet.
+            self.quick_off = !s.quick && self.quick.as_ref().is_some_and(|q| q.on);
         }
-        self.next(cx);
+        self.advance(cx);
     }
 
-    pub(crate) fn write_backup_prefs(&mut self, cx: &mut Context<Self>) {
+    fn write_backup_prefs(&mut self, cx: &mut Context<Self>) {
         let (Some(p), Some(info)) = (self.bk.as_ref(), self.created.as_ref()) else { return };
         if let Err(e) = p.save(&info.dir) {
             self.error = Some(format!("No se pudieron guardar las copias: {e}").into());
@@ -611,7 +901,7 @@ impl Onboarding {
     }
 
     /// Resuming at the key: unlock with the password and make a new key (the old one stops working).
-    pub(crate) fn new_key(&mut self, cx: &mut Context<Self>) {
+    fn new_key(&mut self, cx: &mut Context<Self>) {
         let Some(info) = self.created.clone() else { return };
         let pw = Zeroizing::new(self.resume_pw.read(cx).value().to_string());
         if pw.is_empty() {
@@ -650,16 +940,16 @@ impl Onboarding {
     }
 
     /// «Empezar de cero» (nothing was created yet).
-    pub(crate) fn start_over(&mut self, cx: &mut Context<Self>) {
+    fn start_over(&mut self, cx: &mut Context<Self>) {
         self.resume = None;
-        self.name.update(cx, |f, cx| f.set_value("Libreta personal", cx));
+        self.name.update(cx, |f, cx| f.set_value("", cx));
         self.icon = nbmeta::DEFAULT_ICON;
         self.encrypted = true;
         self.go(Step::Welcome, cx);
     }
 
     /// «Continuar» on the resume screen.
-    pub(crate) fn continue_resume(&mut self, cx: &mut Context<Self>) {
+    fn continue_resume(&mut self, cx: &mut Context<Self>) {
         let saved = self.settings.first_run.as_ref().and_then(|m| Step::from_key(&m.step));
         let to = match self.resume {
             Some(Resume::BeforeNotebook) => match saved {
@@ -667,7 +957,7 @@ impl Onboarding {
                 _ => Step::Name,
             },
             _ => match saved {
-                Some(s @ (Step::Look | Step::Device | Step::Extras)) => s,
+                Some(s) if s.is_settings() => s,
                 _ => Step::Look,
             },
         };
@@ -690,7 +980,7 @@ impl Onboarding {
     }
 
     /// The end of the first use («Entrar en Folio», «Entrar ya»), or of the replay («Listo»).
-    pub(crate) fn finish(&mut self, cx: &mut Context<Self>) {
+    fn finish(&mut self, cx: &mut Context<Self>) {
         if self.mode == Mode::Replay {
             self.close(cx);
             return;
@@ -702,8 +992,19 @@ impl Onboarding {
         }
         self.push_settings(cx);
         self.handoff = true;
+        self.busy = true;
         cx.emit(OnboardingEvent::Enter(id));
-        self.close(cx);
+        // The small Folio grows into the window while the real one opens under it.
+        let wait = self.scene.update(cx, |s, cx| s.farewell(cx));
+        if wait.is_zero() {
+            self.close(cx);
+            return;
+        }
+        self.grown = true;
+        self.task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| this.close(cx)).ok();
+        }));
     }
 
     fn open_created(&mut self, cx: &mut Context<Self>) {
@@ -713,358 +1014,98 @@ impl Onboarding {
         }
     }
 
-    // -- rendering of each step ------------------------------------------------------------------
+    // -- the scene ---------------------------------------------------------------------------------
 
-    pub(crate) fn heading(&self, t: &folio_ui::Tokens, title: &str, sub: &str) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap(t.space_2)
-            .child(
-                div()
-                    .font_family(t.title_family())
-                    .text_size(px(28.))
-                    .line_height(gpui::relative(t.line_tight))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.text_strong)
-                    .child(title.to_string()),
-            )
-            .child(div().text_size(t.text_xl).line_height(gpui::relative(t.line_relaxed)).text_color(t.text_muted).child(sub.to_string()))
-            .into_any_element()
+    /// The state of the flow as the scene draws it. The password and the key never leave here.
+    fn scene_state(&self, window: &Window, cx: &gpui::App) -> SceneState {
+        let meet = meeting_prefs::get(cx);
+        let quill = crate::quill::prefs::get(cx);
+        let (brain_label, brain_cloud) = self.brain_for_scene(&quill, cx);
+        let part = match self.step {
+            Step::Welcome => Part::Welcome,
+            Step::Hello => Part::Hello,
+            Step::Resume => Part::Resume,
+            Step::Import => Part::Import,
+            Step::Name if self.import_tab => Part::Import,
+            Step::Name => Part::Name,
+            Step::Protection => Part::Protection,
+            Step::Password => Part::Password,
+            Step::Key => Part::Key,
+            Step::Done => Part::Done,
+            Step::Look => Part::Look(self.tab),
+            Step::Device => Part::Device(self.device_pane(self.tab)),
+            Step::Meet => Part::Meet(self.tab),
+            Step::Quill => Part::Quill(self.tab),
+        };
+        SceneState {
+            part,
+            settings: self.settings.clone(),
+            name: self.name_text(cx).into(),
+            icon: self.icon,
+            encrypted: self.encrypted,
+            password_ok: self.password_ok,
+            password_focus: self.step == Step::Password && [&self.pw1, &self.pw2].into_iter().any(|f| f.read(cx).has_focus(window)),
+            password_shown: [&self.pw1, &self.pw2].into_iter().any(|f| f.read(cx).is_revealed()),
+            key_sheet: self.step == Step::Key && self.key.is_some(),
+            skill: self.skill,
+            copies: self.bk.as_ref().is_some_and(|b| b.enabled),
+            copies_every_minutes: self.bk.as_ref().map(|b| b.every_minutes).unwrap_or_default(),
+            stays: self.settings.close_to_tray || self.autostart,
+            meeting_model: self.meeting_model(cx).name.into(),
+            meeting_language: meet.language.into(),
+            meeting_speakers: meet.speakers,
+            meeting_keep: lines::retention_foot(meet.retention).into(),
+            meeting_detect: meet.call_detect,
+            meeting_float: meet.popup_on_blur,
+            brain_label,
+            brain_cloud,
+            learn_notes: quill.memory.pages,
+            learn_meetings: quill.memory.meetings,
+            learn_chats: quill.memory.chats,
+            act: self.act,
+            rule: quill::rule_shown(self.act, &quill),
+        }
     }
 
-    fn step_body(&mut self, step: Step, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let label = |s: &'static str| div().text_size(t.text_sm).font_weight(FontWeight::MEDIUM).text_color(t.text_secondary).child(s);
-        let error = self.error.clone().map(|e| {
-            div()
-                .flex()
-                .items_center()
-                .gap(t.space_1_5)
-                .text_size(t.text_sm)
-                .text_color(t.danger_text)
-                .child(Icon::new(IconName::CircleAlert).size(t.icon_sm).color(t.danger))
-                .child(e)
-        });
-        let mut col = div().flex().flex_col().gap(t.space_5).w_full().max_w(px(if step.number() >= Step::Look.number() { 760. } else { 540. }));
-        // «Nueva | Importar» over the first step of «Nueva libreta».
-        if self.mode == Mode::NewNotebook && step == Step::Name && self.created.is_none() {
-            let me = cx.entity();
-            col = col.child(
-                Segmented::new("onb-newimp", vec![("Nueva".into(), Some(IconName::Plus)), ("Importar".into(), Some(IconName::Download))], usize::from(self.import_tab))
-                    .on_select(move |i, _, app| {
-                        me.update(app, |this, cx| {
-                            this.import_tab = i == 1;
-                            this.epoch += 1;
-                            cx.notify();
-                        })
-                    }),
-            );
-            if self.import_tab {
-                col = col.child(self.import_body(t, cx));
-                if let Some(e) = error {
-                    col = col.child(e);
-                }
-                return col.into_any_element();
-            }
+    fn sync_scene(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = self.scene_state(window, cx);
+        if self.scene_was.as_ref().is_some_and(|was| same_scene(was, &now)) {
+            return;
         }
-        match step {
-            Step::Welcome | Step::Resume | Step::Import | Step::Look | Step::Device | Step::Extras => {
-                col = col.child(match step {
-                    Step::Welcome => self.welcome_body(t, cx),
-                    Step::Resume => self.resume_body(t, cx),
-                    Step::Import => self.import_body(t, cx),
-                    Step::Look => self.look_body(t, cx),
-                    Step::Device => self.device_body(t, cx),
-                    _ => self.extras_body(t, cx),
-                });
+        self.scene_was = Some(now.clone());
+        self.scene.update(cx, |s, cx| s.set(now, cx));
+    }
+
+    /// A text field has the keyboard.
+    fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        let h = self.hub.read(cx);
+        [&self.name, &self.pw1, &self.pw2, &self.resume_pw, &h.key_field, &h.url_field, &h.ghe_field].into_iter().any(|f| f.read(cx).has_focus(window))
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
+        // A dialog over the flow answers for itself; only the warning about the key is ours.
+        if self.confirm_skip.is_open() {
+            if matches!(key, "escape" | "enter") {
+                self.cancel_skip(cx);
+                cx.stop_propagation();
             }
-            Step::Name => {
-                let mut grid = div().flex().flex_wrap().gap(t.space_2).max_w(px(330.));
-                for key in nbmeta::ICONS {
-                    let on = key == self.icon;
-                    grid = grid.child(
-                        div()
-                            .id(SharedString::from(format!("onb-icon-{key}")))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(44.))
-                            .rounded(t.radius_md)
-                            .border_1()
-                            .border_color(if on { t.accent } else { t.border })
-                            .bg(if on { t.accent_soft } else { t.surface })
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.surface_hover))
-                            .child(Icon::new(icon_for(key)).size(t.icon_lg).color(if on { t.accent_text } else { t.text_muted }))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.icon = key;
-                                cx.notify();
-                            })),
-                    );
-                }
-                let preview_name = self.name_text(cx);
-                col = col
-                    .child(self.heading(t, "Ponle nombre a tu libreta", "Una libreta es una colección independiente de páginas. Puedes tener tantas como quieras."))
-                    .child(div().flex().flex_col().gap(t.space_2).child(label("Nombre")).child(self.name.clone()))
-                    .child(div().flex().flex_col().gap(t.space_2).child(label("Icono")).child(grid))
-                    .child(
-                        div().flex().flex_col().gap(t.space_2).child(label("Así se verá en el selector")).child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(t.space_2_5)
-                                .w(px(230.))
-                                .h(t.control_lg)
-                                .px(t.space_2_5)
-                                .rounded(t.radius_md)
-                                .border_1()
-                                .border_color(t.border)
-                                .bg(t.surface)
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .size(px(20.))
-                                        .rounded(t.radius_xs)
-                                        .bg(t.accent_soft)
-                                        .child(Icon::new(icon_for(self.icon)).size(t.icon_xs).color(t.accent_text)),
-                                )
-                                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_color(t.text_strong).child(preview_name))
-                                .child(Icon::new(IconName::ChevronDown).size(t.icon_sm).color(t.text_faint)),
-                        ),
-                    );
-            }
-            Step::Protection => {
-                col = col
-                    .child(self.heading(t, "¿Cómo quieres protegerla?", "Puedes cifrar esta libreta o dejarla como un archivo normal. Es decisión tuya, libreta a libreta."))
-                    .child(
-                        RadioCard::new(
-                            "onb-enc",
-                            IconName::Lock,
-                            "Cifrada con contraseña",
-                            "Todo lo que escribas, adjuntos incluidos, se guarda ilegible en tu disco y solo se abre con tu contraseña.",
-                            self.encrypted,
-                        )
-                        .chip("Recomendada")
-                        .on_select(cx.listener(|this, _, _, cx| {
-                            this.encrypted = true;
-                            this.save_mark(cx);
-                        })),
-                    )
-                    .child(
-                        RadioCard::new(
-                            "onb-plain",
-                            IconName::FileText,
-                            "Sin cifrar",
-                            "Se abre al instante, pero cualquiera con acceso a tu equipo, o a una copia de su carpeta, puede leerla.",
-                            !self.encrypted,
-                        )
-                        .on_select(cx.listener(|this, _, _, cx| {
-                            this.encrypted = false;
-                            this.save_mark(cx);
-                        })),
-                    );
-                if !self.encrypted {
-                    col = col.child(fade_in(
-                        Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(
-                            "Sin contraseña no hay pantalla de bloqueo ni clave de recuperación. Podrás cifrarla más adelante desde Ajustes.",
-                        ),
-                        "onb-plain-warn",
-                        t,
-                    ));
-                }
-            }
-            Step::Password => {
-                let (p1, p2) = (Zeroizing::new(self.pw1.read(cx).value().to_string()), Zeroizing::new(self.pw2.read(cx).value().to_string()));
-                let s = strength(&p1);
-                let req = requirements(&p1, &p2);
-                let mut reqs = div().flex().flex_col().gap(t.space_1_5);
-                for (ok, text) in [
-                    (req.long_enough, "10 caracteres como mínimo"),
-                    (req.good_enough, "Nivel «Buena» o superior"),
-                    (req.matches, "Las dos contraseñas coinciden"),
-                ] {
-                    reqs = reqs.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space_2)
-                            .text_size(t.text_sm)
-                            .text_color(if ok { t.text } else { t.text_faint })
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(16.))
-                                    .rounded(t.radius_full)
-                                    .bg(if ok { t.accent } else { t.chip })
-                                    .child(Icon::new(IconName::Check).size(px(10.)).color(if ok { t.on_accent } else { t.text_faint })),
-                            )
-                            .child(text),
-                    );
-                }
-                col = col
-                    .child(self.heading(t, "Elige una contraseña", "Con ella se abrirá la libreta cada vez que Folio se bloquee. Una frase larga es mejor que una palabra rara."))
-                    .child(div().flex().flex_col().gap(t.space_2).child(label("Contraseña")).child(self.pw1.clone()))
-                    .child(StrengthMeter::new("onb-meter", s.level(), s.label()))
-                    .child(div().flex().flex_col().gap(t.space_2).child(label("Repite la contraseña")).child(self.pw2.clone()))
-                    .child(reqs)
-                    .child(
-                        Callout::new().tone(CalloutTone::Warning).icon(IconName::TriangleAlert).text(
-                            "Folio no puede recuperar esta contraseña. No se guarda en ningún sitio. Si la olvidas, solo la clave de recuperación del paso siguiente abrirá tu libreta.",
-                        ),
-                    );
-            }
-            Step::Key => {
-                if let Some(key) = self.key.clone() {
-                    let (k1, k2) = (key.clone(), key.clone());
-                    let (nb_name, created) = (self.name_text(cx), self.created_ms);
-                    let me = cx.entity();
-                    let me2 = cx.entity();
-                    let panel = recovery_ui::key_panel(
-                        "onb-key",
-                        &key,
-                        self.epoch,
-                        self.copied,
-                        move |_, _, cx| {
-                            let (n, k) = (nb_name.clone(), k1.clone());
-                            me.update(cx, |_, cx| {
-                                recovery_ui::save_pdf(cx, n, created, k, |this: &mut Onboarding, res, cx| {
-                                    match res {
-                                        Ok(Some(p)) => this.note = Some(format!("PDF guardado en {}", p.display()).into()),
-                                        Ok(None) => {}
-                                        Err(e) => this.note = Some(e.into()),
-                                    }
-                                    cx.notify();
-                                })
-                            });
-                        },
-                        move |_, _, cx| {
-                            recovery_ui::copy_key(cx, &k2);
-                            me2.update(cx, |this, cx| {
-                                this.copied = true;
-                                cx.notify();
-                            });
-                        },
-                        t,
-                    );
-                    col = col
-                        .child(self.heading(t, "Guarda tu clave de recuperación", "Es la única forma de entrar si olvidas la contraseña. Se muestra ahora, una sola vez."))
-                        .child(panel);
-                }
-                if let Some(n) = self.note.clone() {
-                    col = col.child(div().text_size(t.text_xs).text_color(t.text_muted).child(n));
-                }
-                let me = cx.entity();
-                col = col
-                    .child(
-                        div()
-                            .text_size(t.text_md)
-                            .line_height(gpui::relative(t.line_relaxed))
-                            .text_color(t.text_muted)
-                            .child("Quien tenga esta clave puede abrir tu libreta sin contraseña. Guárdala fuera de este equipo: impresa, o en tu gestor de contraseñas."),
-                    )
-                    .child(
-                        CheckRow::new("onb-saved", self.key_saved, "La he guardado")
-                            .detail("en un lugar que no es solo este equipo")
-                            .on_change(move |v, _, cx| {
-                                me.update(cx, |this, cx| {
-                                    this.key_saved = v;
-                                    cx.notify();
-                                })
-                            }),
-                    );
-            }
-            Step::Done => {
-                let name = self.name_text(cx);
-                let plain = !self.encrypted;
-                let sub = if plain {
-                    format!("«{name}» se abrirá directamente, sin pantalla de bloqueo.")
-                } else {
-                    format!("«{name}» está creada y cifrada. La verás en el selector de libretas.")
-                };
-                let row = |icon: IconName, warn: bool, title: &str, detail: &str| {
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(t.space_3)
-                        .px(t.space_4)
-                        .py(t.space_3)
-                        .child(Icon::new(icon).size(t.icon_lg).color(if warn { t.warning } else { t.accent_text }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(div().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(title.to_string()))
-                                .children((!detail.is_empty()).then(|| div().text_size(t.text_sm).text_color(t.text_muted).child(detail.to_string()))),
-                        )
-                };
-                let mut sum = div()
-                    .flex()
-                    .flex_col()
-                    .rounded(t.radius_lg)
-                    .border_1()
-                    .border_color(t.border)
-                    .bg(t.surface)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(t.space_3)
-                            .px(t.space_4)
-                            .py(t.space_3)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(28.))
-                                    .rounded(t.radius_sm)
-                                    .bg(t.accent_soft)
-                                    .child(Icon::new(icon_for(self.icon)).size(t.icon_md).color(t.accent_text)),
-                            )
-                            .child(div().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(name)),
-                    );
-                sum = sum.child(div().h_px().bg(t.border_subtle));
-                if plain {
-                    sum = sum.child(row(IconName::TriangleAlert, true, "Sin cifrar", "Su contenido queda legible en el disco. Puedes cifrarla desde Ajustes."));
-                } else {
-                    sum = sum.child(row(IconName::Lock, false, "Cifrada con contraseña", "Base de datos y adjuntos")).child(div().h_px().bg(t.border_subtle));
-                    sum = sum.child(if self.skipped_key {
-                        row(IconName::TriangleAlert, true, "Sin clave de recuperación", "Puedes crearla cuando quieras en Ajustes. Hasta entonces, no olvides la contraseña.")
-                    } else {
-                        row(IconName::KeyRound, false, "Clave de recuperación guardada", "Está en tus manos: Folio no conserva copia legible.")
-                    });
-                }
-                let mark = div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(56.))
-                    .rounded(t.radius_lg)
-                    .bg(t.accent_soft)
-                    .child(Icon::new(IconName::Check).size(px(28.)).color(t.accent_text));
-                let mark = folio_ui::motion::pop_in(mark, replay_id("onb-done-mark", self.epoch), t);
-                col = col
-                    .child(mark)
-                    .child(self.heading(t, if plain { "Tu libreta está creada" } else { "Tu libreta está lista" }, &sub))
-                    .child(sum)
-                    .child(
-                        Button::new("onb-open", "Abrir libreta")
-                            .primary()
-                            .size(ControlSize::Lg)
-                            .trailing_icon(IconName::ArrowRight)
-                            .on_click(cx.listener(|this, _, _, cx| this.open_created(cx))),
-                    );
-            }
+            return;
         }
-        // Welcome, resume and «En tu equipo» show their error in place.
-        if let Some(e) = error.filter(|_| !matches!(step, Step::Welcome | Step::Resume | Step::Device)) {
-            col = col.child(e);
+        if modal_shown(window, cx) {
+            return;
         }
-        col.into_any_element()
+        match key {
+            "tab" if ev.keystroke.modifiers.shift => window.focus_prev(cx),
+            "tab" => window.focus_next(cx),
+            // On a control, Intro is its click.
+            "enter" if self.focus.is_focused(window) => self.next(cx),
+            // (an open list of devices closes first)
+            "escape" if self.devices.take().is_some() => cx.notify(),
+            "escape" => self.back(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 
     /// The warning before going on without a recovery key.
@@ -1104,6 +1145,21 @@ fn pw_error(what: &str, e: &anyhow::Error) -> String {
     }
 }
 
+/// Whether the scene would draw the same.
+fn same_scene(a: &SceneState, b: &SceneState) -> bool {
+    a.part == b.part
+        && a.settings == b.settings
+        && a.name == b.name
+        && a.icon == b.icon
+        && (a.encrypted, a.password_ok, a.password_focus, a.password_shown, a.key_sheet) == (b.encrypted, b.password_ok, b.password_focus, b.password_shown, b.key_sheet)
+        && a.skill == b.skill
+        && (a.copies, a.copies_every_minutes, a.stays) == (b.copies, b.copies_every_minutes, b.stays)
+        && (&a.meeting_model, &a.meeting_language, &a.meeting_keep) == (&b.meeting_model, &b.meeting_language, &b.meeting_keep)
+        && (a.meeting_speakers, a.meeting_detect, a.meeting_float) == (b.meeting_speakers, b.meeting_detect, b.meeting_float)
+        && (&a.brain_label, a.brain_cloud, a.act, a.rule) == (&b.brain_label, b.brain_cloud, b.act, b.rule)
+        && (a.learn_notes, a.learn_meetings, a.learn_chats) == (b.learn_notes, b.learn_meetings, b.learn_chats)
+}
+
 impl Render for Onboarding {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens(cx).clone();
@@ -1111,227 +1167,59 @@ impl Render for Onboarding {
             return div().into_any_element();
         }
         self.system = crate::prefs::system_appearance(window.appearance());
-        self.narrow = window.viewport_size().width < px(1100.);
+        let view = window.viewport_size();
+        self.narrow = view.width < px(1100.);
+        self.short = view.height < px(660.);
+        // The keyboard comes back when a sheet that had it goes (the consent of a provider).
+        let covered = self.hub.read(cx).consent_open();
+        if std::mem::replace(&mut self.covered, covered) && !covered && self.focus_request.is_none() && self.presence.is_open() {
+            self.focus_request = Some(9);
+        }
         if let Some(which) = self.focus_request.take() {
-            let f = match which {
+            let field = match which {
                 0 => Some(&self.name),
                 1 => Some(&self.pw1),
                 3 => Some(&self.resume_pw),
                 _ => None,
             };
-            if let Some(f) = f {
-                f.update(cx, |f, cx| f.focus(window, cx));
+            match field {
+                Some(f) => f.update(cx, |f, cx| f.focus(window, cx)),
+                None => window.focus(&self.focus, cx),
             }
         }
-        let leaving_out = self.leaving.filter(|(_, until)| Instant::now() < *until).map(|(s, _)| s);
-        let bare = matches!(self.step, Step::Welcome | Step::Resume);
-
-        let dir_forward = self.forward;
-        let (out_edge, in_edge) = if dir_forward { (Edge::Left, Edge::Right) } else { (Edge::Right, Edge::Left) };
-        let body: AnyElement = if let Some(old) = leaving_out {
-            let b = self.step_body(old, &t, cx);
-            leave(div().w_full().flex().justify_center().child(b), replay_id("onb-out", self.epoch), &t, out_edge, px(24.)).into_any_element()
-        } else {
-            let b = self.step_body(self.step, &t, cx);
-            slide_in(div().w_full().flex().justify_center().child(b), replay_id("onb-in", self.epoch), &t, in_edge, px(24.), Duration::from_millis(240)).into_any_element()
-        };
-        let pad_x = if self.narrow { px(36.) } else { t.space_6 };
-
-        let main = if bare {
-            // Welcome and resume: no stepper, the screen is the content.
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(div().flex().items_center().h(px(56.)).px(t.space_6).child(BrandRow::new(crate::theme::app_name())))
-                .child(
-                    div()
-                        .id("onb-stage")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .px(pad_x)
-                        .py(t.space_6)
-                        .child(div().flex_none().w_full().child(body)),
-                )
-        } else {
-            let p = path(self.mode, self.encrypted, self.imported);
-            // -- left rail ----------------------------------------------------------------------
-            let cur = self.step.number();
-            let items: Vec<StepperItem> = p
-                .iter()
-                .map(|s| {
-                    let n = s.number();
-                    let state = if n < cur { StepState::Done } else if n == cur { StepState::Current } else { StepState::Todo };
-                    let (title, sub) = match s {
-                        Step::Import => ("Qué traes", Some("Origen y archivo")),
-                        Step::Name => ("Tu libreta", Some("Nombre e icono")),
-                        Step::Protection => ("Protección", Some("Cifrada o sin cifrar")),
-                        Step::Password => ("Contraseña", Some("Con la que se abrirá")),
-                        Step::Key => ("Clave de recuperación", Some("Tu red de seguridad")),
-                        Step::Done => ("Lista", None),
-                        Step::Look => ("Hazlo tuyo", Some("Tema, color y letra")),
-                        Step::Device => ("En tu equipo", Some("Copias y segundo plano")),
-                        Step::Extras => ("Extras", Some("Reuniones y Quill")),
-                        Step::Welcome | Step::Resume => ("", None),
-                    };
-                    let mut it = StepperItem::new(title, state);
-                    if let Some(sub) = sub.filter(|_| !self.narrow) {
-                        it = it.subtitle(sub);
-                    }
-                    if *s == Step::Done {
-                        it = it.icon(IconName::Leaf);
-                    }
-                    it
-                })
-                .collect();
-            let can_jump = self.created.is_none() && !self.busy && self.step.number() < Step::Done.number();
-            let stepper = Stepper::new("onb-stepper", items).on_select(cx.listener_jump(can_jump));
-            let caption = match self.mode {
-                Mode::FirstRun => "PRIMER USO",
-                Mode::NewNotebook if self.import_tab => "IMPORTAR A UNA LIBRETA NUEVA",
-                Mode::NewNotebook => "NUEVA LIBRETA",
-                Mode::Replay => "BIENVENIDA",
-            };
-            let rail = div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .w(px(if self.narrow { 220. } else { 300. }))
-                .h_full()
-                .p(t.space_6)
-                .gap(t.space_5)
-                .bg(t.bg_chrome)
-                .border_r_1()
-                .border_color(t.border_subtle)
-                .child(BrandRow::new(crate::theme::app_name()))
-                .child(div().text_size(t.text_caption).text_color(t.text_faint).child(caption))
-                .child(stepper)
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(t.space_2)
-                        .text_size(t.text_sm)
-                        .text_color(t.text_muted)
-                        .child(Icon::new(IconName::Info).size(t.icon_sm).color(t.text_faint))
-                        .child(div().flex_1().min_w_0().child("Lo que elijas aquí se puede cambiar más tarde desde Ajustes.")),
-                );
-
-            // -- stage --------------------------------------------------------------------------
-            let counter = step_counter(self.mode, self.encrypted, self.imported, self.step).map(|(i, n)| format!("Paso {i} de {n}")).unwrap_or_else(|| "Listo".into());
-            let can_cancel = (self.can_cancel && self.created.is_none() && !self.busy) || self.mode == Mode::Replay;
-            let top = div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .h(px(48.))
-                .px(pad_x)
-                .child(div().text_size(t.text_sm).text_color(t.text_faint).child(counter))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(t.space_2)
-                        .children((self.mode == Mode::NewNotebook && self.step == Step::Name && self.created.is_none() && !self.busy).then(|| {
-                            Button::new("onb-trash", "Papelera de libretas").ghost().sm().icon(IconName::Trash2).on_click(cx.listener(|_, _, _, cx| cx.emit(OnboardingEvent::NotebookTrash)))
-                        }))
-                        .children(can_cancel.then(|| {
-                            Button::new("onb-cancel", if self.mode == Mode::Replay { "Cerrar" } else { "Cancelar" }).ghost().sm().on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-                        })),
-                );
-            let stage = div()
-                .id("onb-stage")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .px(pad_x)
-                .py(t.space_8)
-                .child(div().flex_none().w_full().child(body));
-
-            // -- footer -------------------------------------------------------------------------
-            let valid = self.valid(cx);
-            let busy = self.busy;
-            let step = self.step;
-            let in_import = step == Step::Import || (step == Step::Name && self.import_tab);
-            let back_ok = match step {
-                Step::Name | Step::Import => self.mode == Mode::FirstRun && self.created.is_none(),
-                Step::Protection | Step::Password => self.created.is_none(),
-                Step::Device | Step::Extras => true,
-                _ => false,
-            } && !(step == Step::Name && self.import_tab);
-            let next_label = if busy {
-                "Creando…"
-            } else {
-                match step {
-                    Step::Key if self.mode == Mode::FirstRun => "Continuar",
-                    Step::Key => "Terminar",
-                    Step::Protection if !self.encrypted => "Crear libreta",
-                    Step::Password if self.mode == Mode::FirstRun => "Crear libreta",
-                    Step::Extras if self.mode == Mode::Replay => "Listo",
-                    Step::Extras => "Entrar en Folio",
-                    _ => "Continuar",
-                }
-            };
-            let skippable = matches!(step, Step::Look | Step::Device);
-            let mut next = Button::new("onb-next", next_label).primary().disabled(!valid || busy).on_click(cx.listener(|this, _, _, cx| this.next(cx)));
-            if step == Step::Extras {
-                next = next.trailing_icon(IconName::ArrowRight);
-            }
-            let foot = div()
-                .flex()
-                .items_center()
-                .gap(t.space_2)
-                .h(px(64.))
-                .px(pad_x)
-                .border_t_1()
-                .border_color(t.border_subtle)
-                .child(div().w(px(100.)).children(back_ok.then(|| {
-                    Button::new("onb-back", "Atrás").ghost().icon(IconName::ArrowLeft).disabled(busy).on_click(cx.listener(|this, _, _, cx| this.back(cx)))
-                })))
-                .child(div().flex_1())
-                .children((step == Step::Key).then(|| Button::new("onb-skip", "Ahora no").ghost().disabled(busy).on_click(cx.listener(|this, _, _, cx| this.ask_skip_key(cx)))))
-                .children(skippable.then(|| Button::new("onb-asis", "Dejar como está").ghost().disabled(busy).on_click(cx.listener(|this, _, _, cx| this.leave_as_is(cx)))))
-                .children((step != Step::Done && !in_import).then_some(next));
-            let skip_hint = (step == Step::Key).then(|| {
-                div()
-                    .px(pad_x)
-                    .pb(t.space_2)
-                    .text_size(t.text_xs)
-                    .text_color(t.text_faint)
-                    .text_right()
-                    .child("Si eliges «Ahora no», solo tu contraseña abrirá la libreta: no podrás recuperarla si la olvidas.")
-            });
-            let main = div().flex().flex_col().flex_1().min_w_0().h_full().child(top).child(stage).children(skip_hint).child(foot);
-            div().flex().flex_row().size_full().child(rail).child(main)
-        };
-
+        self.sync_scene(window, cx);
+        let content = self.content(&t, window, cx);
+        let stage = self.scene.clone().update(cx, |s, cx| s.compose(content, window, cx));
         let root = div()
+            .id("onb-root")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            // A click leaves the keyboard on what was clicked, where Intro would press it again.
+            .capture_any_mouse_up(cx.listener(|_, _, window, cx| {
+                cx.defer_in(window, |this, window, cx| {
+                    if this.presence.is_open() && !this.typing(window, cx) && !modal_shown(window, cx) {
+                        window.focus(&this.focus, cx);
+                    }
+                });
+            }))
             .absolute()
             .top_0()
             .left_0()
             .size_full()
             .occlude()
-            .flex()
-            .flex_row()
             .bg(t.bg_content)
             .font_family(t.sans.clone())
             .text_size(t.text_md)
             .text_color(t.text)
-            .child(main)
-            .children(self.skip_dialog(&t, cx));
+            .child(stage)
+            .child(self.corner(&t, cx))
+            .children(self.skip_dialog(&t, cx))
+            .children(self.quick_dialog.as_ref().map(|(d, _)| d.clone()));
         if self.presence.is_open() {
             fade_in(root, replay_id("onb-root-in", self.presence.epoch()), &t).into_any_element()
         } else if self.handoff {
             // The hand-off: the first use shrinks a little and fades while Folio shows through.
-            let still = t.reduce_motion;
+            let still = t.reduce_motion || self.grown;
             root.with_animation(
                 replay_id("onb-handoff", self.presence.epoch()),
                 folio_ui::motion::anim(&t, t.motion_slow, t.ease_in),
@@ -1348,28 +1236,6 @@ impl Render for Onboarding {
     }
 }
 
-trait JumpExt {
-    fn listener_jump(&self, enabled: bool) -> Box<dyn Fn(usize, &mut Window, &mut gpui::App) + 'static>;
-}
-
-impl JumpExt for Context<'_, Onboarding> {
-    /// Click on a finished step of the side stepper: go back to it (only before the notebook exists).
-    fn listener_jump(&self, enabled: bool) -> Box<dyn Fn(usize, &mut Window, &mut gpui::App) + 'static> {
-        let me = self.entity();
-        Box::new(move |i, _, cx| {
-            if !enabled {
-                return;
-            }
-            me.update(cx, |this, cx| {
-                let p = path(this.mode, this.encrypted, this.imported);
-                if let Some(s) = p.get(i).copied().filter(|s| s.number() < this.step.number()) {
-                    this.go(s, cx);
-                }
-            })
-        })
-    }
-}
-
 /// The notebook (if any) a first-run mark names, in this data folder.
 pub fn mark_notebook(data: &Path, mark: Option<&FirstRunMark>) -> Option<NotebookInfo> {
     let id = mark?.notebook.as_deref()?;
@@ -1379,6 +1245,21 @@ pub fn mark_notebook(data: &Path, mark: Option<&FirstRunMark>) -> Option<Noteboo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_a_step_as_it_was_keeps_the_place_of_the_first_use() {
+        let was = Settings::default();
+        let mut now = was.clone();
+        now.reduce_motion = !was.reduce_motion;
+        now.close_to_tray = !was.close_to_tray;
+        now.auto_lock_minutes = None;
+        now.week_start = 6;
+        now.home.motion = !was.home.motion;
+        now.first_run = Some(FirstRunMark { step: "device".into(), ..Default::default() });
+        let back = put_back(&now, was.clone());
+        assert_eq!(back.first_run, now.first_run);
+        assert_eq!(Settings { first_run: was.first_run.clone(), ..back }, was);
+    }
 
     #[test]
     fn the_step_counter_adapts_to_the_choice() {
@@ -1393,16 +1274,22 @@ mod tests {
     }
 
     #[test]
-    fn the_first_use_has_seven_steps_and_no_done_screen() {
+    fn the_first_use_ends_with_four_steps_of_settings_and_no_done_screen() {
         let fr = Mode::FirstRun;
-        assert_eq!(step_counter(fr, true, false, Step::Name), Some((1, 7)));
-        assert_eq!(step_counter(fr, true, false, Step::Extras), Some((7, 7)));
-        assert_eq!(step_counter(fr, false, false, Step::Look), Some((3, 5)));
-        assert!(!path(fr, true, false).contains(&Step::Done));
-        assert_eq!(path(fr, true, true), &[Step::Import, Step::Look, Step::Device, Step::Extras]);
-        assert_eq!(step_counter(Mode::Replay, true, false, Step::Device), Some((2, 3)));
-        // the welcome screen is not a step
+        let last = [Step::Look, Step::Device, Step::Meet, Step::Quill];
+        assert_eq!(step_counter(fr, true, false, Step::Name), Some((1, 8)));
+        assert_eq!(step_counter(fr, true, false, Step::Quill), Some((8, 8)));
+        assert_eq!(step_counter(fr, false, false, Step::Look), Some((3, 6)));
+        for (enc, imp) in [(true, false), (false, false), (true, true), (false, true)] {
+            let p = path(fr, enc, imp);
+            assert!(!p.contains(&Step::Done));
+            assert_eq!(p[p.len() - 4..], last);
+        }
+        assert_eq!(path(fr, true, true)[0], Step::Import);
+        assert_eq!(path(Mode::Replay, true, false), last);
+        // the welcome and Quill's introduction are not steps
         assert_eq!(step_counter(fr, true, false, Step::Welcome), None);
+        assert_eq!(step_counter(fr, true, false, Step::Hello), None);
     }
 
     #[test]
@@ -1414,10 +1301,49 @@ mod tests {
 
     #[test]
     fn mark_steps_round_trip() {
-        for s in [Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Extras] {
+        for s in [Step::Name, Step::Protection, Step::Password, Step::Key, Step::Look, Step::Device, Step::Meet, Step::Quill] {
             assert_eq!(Step::from_key(s.key()), Some(s));
         }
+        // someone who closed Folio in the old «Extras» goes on at its first half
+        assert_eq!(Step::from_key("extras"), Some(Step::Meet));
         assert_eq!(Step::from_key("welcome"), None);
+    }
+
+    #[test]
+    fn continue_and_back_go_tab_by_tab() {
+        for (step, n) in [(Step::Look, 4), (Step::Device, 3), (Step::Meet, 3), (Step::Quill, 3)] {
+            let tabs = tab_names(step, true, true).len();
+            assert_eq!(tabs, n, "{step:?}");
+            let walk = |from: usize, forward: bool| {
+                let mut seen = vec![from];
+                while let Some(i) = turned(seen[seen.len() - 1], tabs, forward) {
+                    seen.push(i);
+                }
+                seen
+            };
+            assert_eq!(walk(0, true), (0..n).collect::<Vec<_>>(), "every tab is seen before the step is left");
+            assert_eq!(walk(n - 1, false), (0..n).rev().collect::<Vec<_>>());
+        }
+        // a step without tabs is left at once, both ways
+        assert_eq!(turned(0, tab_names(Step::Name, true, true).len(), true), None);
+        assert_eq!(turned(0, 0, false), None);
+    }
+
+    #[test]
+    fn the_lock_tab_is_only_for_an_encrypted_notebook() {
+        assert_eq!(tab_names(Step::Device, true, true), ["Copias", "Bloqueo", "Sistema"]);
+        assert_eq!(tab_names(Step::Device, true, false), ["Copias", "Sistema"]);
+        assert_eq!(device_panes(true, false)[1], DevicePane::System);
+        // replay with no notebook open
+        assert_eq!(tab_names(Step::Device, false, false), ["Sistema"]);
+    }
+
+    #[test]
+    fn the_stretch_of_a_step_fills_with_its_tabs() {
+        assert_eq!(stretch(0, 2, 0, 4), 1.);
+        assert_eq!(stretch(3, 2, 3, 4), 0.);
+        assert_eq!((0..4).map(|tab| stretch(2, 2, tab, 4)).collect::<Vec<_>>(), [0.25, 0.5, 0.75, 1.]);
+        assert_eq!(stretch(1, 1, 0, 0), 1.);
     }
 
     #[test]

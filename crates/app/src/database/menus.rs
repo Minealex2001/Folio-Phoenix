@@ -29,8 +29,7 @@ impl DatabaseView {
 
     /// A small pill button inside a popover (a property, an operator, a value).
     fn pill(&self, t: &Tokens, id: String, text: &str, act: Act, cx: &Context<Self>) -> AnyElement {
-        div()
-            .id(SharedString::from(id))
+        folio_ui::tap(SharedString::from(id))
             .flex_none()
             .max_w(px(150.))
             .h(t.control_sm)
@@ -57,8 +56,7 @@ impl DatabaseView {
     }
 
     fn icon_btn(&self, t: &Tokens, id: String, icon: IconName, act: Act, cx: &Context<Self>) -> AnyElement {
-        div()
-            .id(SharedString::from(id))
+        folio_ui::tap(SharedString::from(id))
             .flex_none()
             .size(t.control_sm)
             .flex()
@@ -842,8 +840,7 @@ impl DatabaseView {
 
     /// A chip that adds `insert` at the end of the formula.
     fn append_chip(&self, t: &Tokens, id: String, text: &str, insert: String, cx: &Context<Self>) -> AnyElement {
-        div()
-            .id(SharedString::from(id))
+        folio_ui::tap(SharedString::from(id))
             .px(t.space_1_5)
             .h(px(20.))
             .flex()

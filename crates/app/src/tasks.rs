@@ -450,8 +450,7 @@ impl TasksView {
         let t = tokens(cx);
         let (bg, fg) = if on { (t.accent_soft, t.text_strong) } else { (t.chip, t.text_secondary) };
         let hover = t.surface_hover;
-        div()
-            .id(id)
+        folio_ui::tap(id)
             .flex_none()
             .px(t.space_2_5)
             .py(t.space_1)

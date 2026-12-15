@@ -608,8 +608,7 @@ impl DatabaseView {
         for v in &db.views {
             let on = v.id == active;
             let id = v.id.clone();
-            let tab = div()
-                .id(SharedString::from(format!("db-tab-{}", v.id)))
+            let tab = folio_ui::tap(SharedString::from(format!("db-tab-{}", v.id)))
                 .flex_none()
                 .h(t.control_sm)
                 .px(t.space_2)
@@ -706,8 +705,7 @@ impl DatabaseView {
             )
             .when(!locked, |d| {
                 d.child(
-                    div()
-                        .id("db-new-row")
+                    folio_ui::tap("db-new-row")
                         .flex_none()
                         .h(t.control_sm)
                         .px(t.space_2_5)

@@ -51,6 +51,8 @@ struct Painted {
 pub struct Mascot {
     engine: Engine,
     size: f32,
+    /// Painted at this size while it grows or shrinks (the picture stays the one of `size`).
+    shown: Option<f32>,
     /// Never moves (a small icon): one frame, no clock.
     still: bool,
     clock: Instant,
@@ -77,6 +79,7 @@ impl Mascot {
         Self {
             engine: Engine::new(0., seed),
             size,
+            shown: None,
             still: false,
             clock: Instant::now(),
             last: 0.,
@@ -147,6 +150,14 @@ impl Mascot {
             self.size = size;
             cx.notify();
         }
+    }
+
+    /// The size while it travels: painted at `shown` px from the picture of the larger end (`largest`), which
+    /// is drawn once; when both are the same it is drawn at its size again. For the frame being rendered:
+    /// it does not ask for another one.
+    pub fn travel(&mut self, shown: f32, largest: f32) {
+        self.size = largest.max(1.);
+        self.shown = ((shown - largest).abs() > 0.01).then_some(shown);
     }
 
     /// Play the hub's cue once (a gesture asked for in the last 1.5 s).
@@ -260,7 +271,8 @@ impl Render for Mascot {
         }
         let image = self.image.as_ref().map(|i| i.2.clone());
         let painted = self.painted.clone();
-        let size = self.size;
+        let size = self.shown.unwrap_or(self.size);
+        let side = size * VIEW.2 / 200.;
         let (ox, oy) = (VIEW.0 / 200. * size, VIEW.1 / 200. * size);
         div().size(px(size)).flex_none().relative().child(
             canvas(

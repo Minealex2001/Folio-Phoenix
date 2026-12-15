@@ -4,6 +4,8 @@
 /// One tab: a page and what to restore when it comes back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabState {
+    /// Stays the same while the tab shows one page after another (the strip animates tabs, not pages).
+    pub uid: u64,
     pub page_id: String,
     pub title: String,
     /// Row and pixel offset the page was scrolled to when the tab was left.
@@ -25,6 +27,7 @@ pub enum Closed {
 pub struct Tabs {
     tabs: Vec<TabState>,
     active: Option<usize>,
+    next_uid: u64,
 }
 
 impl Tabs {
@@ -61,8 +64,8 @@ impl Tabs {
         self.tabs.iter().position(|t| t.page_id == page_id)
     }
 
-    fn fresh(page_id: &str, title: &str) -> TabState {
-        TabState { page_id: page_id.to_string(), title: title.to_string(), scroll: None }
+    fn fresh(uid: u64, page_id: &str, title: &str) -> TabState {
+        TabState { uid, page_id: page_id.to_string(), title: title.to_string(), scroll: None }
     }
 
     /// Remember where the shown tab is scrolled to.
@@ -82,7 +85,7 @@ impl Tabs {
         }
         match self.active {
             Some(a) => {
-                self.tabs[a] = Self::fresh(page_id, title);
+                self.tabs[a] = Self::fresh(self.tabs[a].uid, page_id, title);
                 a
             }
             None => self.open_new(page_id, title),
@@ -95,7 +98,8 @@ impl Tabs {
             self.active = Some(i);
             return i;
         }
-        self.tabs.push(Self::fresh(page_id, title));
+        self.next_uid += 1;
+        self.tabs.push(Self::fresh(self.next_uid, page_id, title));
         let i = self.tabs.len() - 1;
         self.active = Some(i);
         i

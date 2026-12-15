@@ -306,8 +306,7 @@ impl QuillHub {
             Surface::Panel => "quill-model-chip-p".into(),
             Surface::Full => "quill-model-chip-f".into(),
         };
-        let chip = div()
-            .id(id)
+        let chip = folio_ui::tap(id)
             .flex()
             .items_center()
             .gap(t.space_1_5)
@@ -367,8 +366,7 @@ impl QuillHub {
                 let (cid, mid) = (g.connection.clone(), m.clone());
                 let shown = super::service::model_display(g.kind, m);
                 list = list.child(
-                    div()
-                        .id(SharedString::from(format!("quill-chip-m-{gi}-{mi}")))
+                    folio_ui::tap(SharedString::from(format!("quill-chip-m-{gi}-{mi}")))
                         .flex()
                         .flex_none()
                         .items_center()
@@ -392,8 +390,7 @@ impl QuillHub {
             }
         }
         let action = |id: &'static str, icon: IconName, label: &'static str| {
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .flex()
                 .flex_none()
                 .items_center()

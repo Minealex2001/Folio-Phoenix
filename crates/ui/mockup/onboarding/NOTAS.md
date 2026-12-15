@@ -1,3 +1,29 @@
+# Primer uso con Quill de guía (maqueta `quill.html`, segunda versión, 2026-12-15, aprobada)
+
+`quill.html` es el aspecto nuevo del recorrido; `index.html` es el anterior. Las reglas y los casos límite de más abajo no
+cambian: cifrada preseleccionada, aviso serio al saltar la clave, la libreta se crea a mitad, informes de fallo y arranque
+apagados. En los pasos con pestañas, «Continuar» recorre todas las pestañas antes de pasar al siguiente (dueño, 2026-12-15);
+«Dejar como está» o «Ahora no» salta el paso entero.
+
+Recorrido (10 pasos; 8 sin cifrar): **Bienvenido a Folio** (qué es, en tres frases) · **Hola, soy Quill** (presentación,
+también antes de «Traer lo que ya tengo») · Tu libreta (nombre e icono) · Protección · Contraseña · Clave · Hazlo tuyo ·
+En tu equipo · **Reuniones** · **Quill**. «Extras» desaparece (dueño, 2026-12-15): Reuniones y Quill son pasos
+configurables, y los dos se pueden dejar con «Ahora no».
+
+- **Fondo:** el paisaje de Inicio a toda la ventana (formas y mezclas de `crates/ui/src/hero.rs`). Cada paso adelanta la
+  hora: de noche a día. Quill duerme en la colina de la bienvenida y se despierta en su presentación.
+- **Quill guía** con una frase por paso y otra corta al elegir. Las frases están escritas: no hay ningún modelo en marcha.
+  Cierra los ojos mientras se escribe la contraseña (gesto nuevo, `shy`).
+- **A la derecha se ve lo que se decide:** la libreta con su nombre, su icono, el candado, la hoja de la clave y las copias;
+  Folio en pequeño; una reunión de ejemplo; una conversación, la memoria o una petición de permiso.
+- **Pestañas:** Hazlo tuyo (Color, Forma, Paisaje, Detalles), En tu equipo (Copias, Bloqueo, Sistema), Reuniones
+  (Transcribir, Audio, Avisos), Quill (Cerebro, Memoria, Permisos). Todos los ajustes existen ya en la app; las frecuencias
+  de copia y los plazos son ejemplos que hay que casar con los de `backup_ui.rs` y `meeting_prefs.rs`.
+- **Descargas:** el botón dice cuánto ocupa; siguen en una píldora arriba a la derecha mientras se continúa.
+- **Nueva libreta** usa el mismo marco con sus cuatro pasos.
+
+---
+
 # Primer uso de Folio: notas de la maqueta
 
 Maqueta: `index.html`, en esta misma carpeta. Es un solo archivo, sin red. Tiene un prototipo clicable, un tablero con todas

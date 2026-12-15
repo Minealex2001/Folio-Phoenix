@@ -21,8 +21,7 @@ impl PageView {
         let top = self.list_state.bounds_for_item(self.row_for_block(first)?)?;
         let t = tokens(cx).clone();
         let n = blocks.len();
-        let button = div()
-            .id("bf-quill")
+        let button = folio_ui::tap("bf-quill")
             .flex()
             .items_center()
             .gap(t.space_1_5)
@@ -75,8 +74,7 @@ impl PageView {
         let t = tokens(cx).clone();
         let fmt = |what: Format| cx.listener(move |this: &mut Self, _, window, cx| this.format(what, window, cx));
         let quill = crate::quill::inline_view::status(cx).on().then(|| {
-            div()
-                .id("ff-quill")
+            folio_ui::tap("ff-quill")
                 .flex()
                 .items_center()
                 .gap(t.space_1_5)
@@ -112,7 +110,13 @@ impl PageView {
             .child(ToolbarButton::new("ff-bold", IconName::Bold).tooltip("Negrita").on_click(fmt(Format::Bold)))
             .child(ToolbarButton::new("ff-italic", IconName::Italic).tooltip("Cursiva").on_click(fmt(Format::Italic)))
             .child(ToolbarButton::new("ff-code", IconName::Code).tooltip("Código en línea").on_click(fmt(Format::Code)))
-            .child(ToolbarButton::new("ff-link", IconName::Link).tooltip("Enlace").on_click(fmt(Format::Link)));
+            .child(ToolbarButton::new("ff-link", IconName::Link).tooltip("Enlace").on_click(fmt(Format::Link)))
+            .child(ToolbarSeparator)
+            .child(ToolbarButton::new("ff-kind", IconName::Type).tooltip("Convertir en").on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                if let Some((uid, _)) = this.editing_block() {
+                    this.open_block_menu(uid, crate::page_ext::MenuKind::Convert, ev.position(), cx);
+                }
+            })));
         // replays its small jump each time a new selection is made (not on every repaint)
         let key = (f32::from(sel.origin.x) as i64) ^ ((f32::from(sel.origin.y) as i64) << 20);
         let body = pop_in(bar, replay_id("format-float", key as usize), &t);

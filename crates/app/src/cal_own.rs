@@ -305,8 +305,7 @@ impl CalendarScreen {
         let me = cx.entity();
         let item = |key: &'static str, icon: Option<IconName>, label: String, danger: bool, right: Option<AnyElement>| {
             let hover = if danger { t.danger_soft } else { t.surface_raised_hover };
-            div()
-                .id(SharedString::from(format!("cm-{key}")))
+            folio_ui::tap(SharedString::from(format!("cm-{key}")))
                 .h(t.tree_row)
                 .flex()
                 .items_center()
@@ -695,8 +694,7 @@ impl CalendarScreen {
                 .flex_1()
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_calendar(&id, cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.open_cal_menu(&rid, ev.position, cx)));
-            let more = div()
-                .id(SharedString::from(format!("sm-{}", c.id)))
+            let more = folio_ui::tap(SharedString::from(format!("sm-{}", c.id)))
                 .flex_none()
                 .size(t.control_sm)
                 .flex()

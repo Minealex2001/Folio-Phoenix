@@ -208,8 +208,7 @@ impl Composer {
         let key = part.key();
         let id = SharedString::from(format!("cc-chip-{key}"));
         let hover = t.surface_hover;
-        let chip = div()
-            .id(id.clone())
+        let chip = folio_ui::tap(id.clone())
             .flex()
             .flex_none()
             .items_center()
@@ -247,8 +246,7 @@ impl Render for Composer {
         let tab = |id: &'static str, label: &'static str, icon: IconName, m: Mode, cx: &mut Context<Self>| {
             let on = mode == m;
             let hover = t.surface_hover;
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .flex()
                 .items_center()
                 .gap(t.space_1_5)

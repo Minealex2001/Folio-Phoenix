@@ -499,8 +499,7 @@ impl QuillHub {
             d.child(canvas(|_, _, _| {}, move |b, _, window, _| paint_ring(b, v, track, color, window)).size_full())
         });
         Some(
-            div()
-                .id(("quill-ctx-meter", surface as usize))
+            folio_ui::tap(("quill-ctx-meter", surface as usize))
                 .flex_none()
                 .size(px(26.))
                 .flex()
@@ -651,8 +650,7 @@ impl QuillHub {
         let chev_icon = tween_bool(div().flex(), SharedString::from(format!("quill-sum-chev-{sid}")), t, open, t.motion_base, 0., move |d, p| {
             d.child(chev.rotate(0.25 * p.clamp(0., 1.)))
         });
-        let pill = div()
-            .id(("quill-sum-line", sid))
+        let pill = folio_ui::tap(("quill-sum-line", sid))
             .flex()
             .items_center()
             .gap(t.space_1_5)
@@ -798,8 +796,7 @@ impl QuillHub {
                 let s = 16. + 3. * p;
                 d.size(px(s))
             });
-            let mut col = div()
-                .id(SharedString::from(format!("quill-ctx-stop-{}-{i}", c.id)))
+            let mut col = folio_ui::tap(SharedString::from(format!("quill-ctx-stop-{}-{i}", c.id)))
                 .flex_1()
                 .flex()
                 .flex_col()
@@ -932,8 +929,7 @@ impl QuillHub {
                 d.size(px(s))
             });
             let label = format!("{} · {}", lv.name, cloud_tokens_label(tokens));
-            let mut col = div()
-                .id(SharedString::from(format!("quill-ctx-stop-{}-{i}", c.id)))
+            let mut col = folio_ui::tap(SharedString::from(format!("quill-ctx-stop-{}-{i}", c.id)))
                 .flex_1()
                 .flex()
                 .flex_col()

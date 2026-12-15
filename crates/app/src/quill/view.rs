@@ -43,7 +43,8 @@ impl Render for QuillView {
             (Place::Overlays, Some(el)) => div().absolute().top_0().left_0().size_full().child(el),
             (Place::Overlays, None) => div().absolute().size_0(),
             (Place::Settings, Some(el)) => div().w_full().child(el),
-            (Place::Corner, Some(el)) => div().child(el),
+            (Place::Corner, Some(el)) => div().absolute().top_0().left_0().size_full().child(el),
+            (Place::Corner, None) => div().absolute().size_0(),
             (_, Some(el)) => div().size_full().min_h_0().flex().flex_col().child(el),
             (_, None) => div(),
         }

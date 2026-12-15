@@ -5,8 +5,11 @@
 //! microphone's level, 10 minutes unused → asleep), and the gestures from what just happened (a change done or a
 //! memory saved → happy, an error → oops, hovered → hello).
 //!
-//! The corner: a round button over the status bar, bottom right, on every screen but Quill's own (and not while
-//! Quill's tab of the panel is open). Hover: what it can do here and a hello. Click: a small chat that grows
+//! The corner is Quill's only place (mockup `ventana`, approved 2026-12-15): a round button, bottom right, on
+//! every screen, floating: over a page it stays left of the side rail (and of the side panel while that is
+//! open), or, if the user prefers it
+//! (`CornerPrefs::in_rail`, in Ajustes and its own menu), it rests at the foot of the rail, smaller. From it the same conversation is a small
+//! chat, a column beside the page or the whole area. It is not drawn in the last two. Hover: what it can do here and a hello. Click: a small chat that grows
 //! from it. It is the panel's conversation (`Surface::Panel`: the page open is the context, the draft and the
 //! answers are the same), so «Pasar al panel» and «Pantalla completa» take it along. Right click: open in the
 //! panel, hide on this page, hide always, Ajustes. The chrome decides whether it is shown (`set_corner_shown`)
@@ -14,7 +17,7 @@
 
 use std::time::{Duration, Instant};
 
-use folio_ui::motion::{Edge, anim, fade_in, present, replay_id, slide_in, tween_bool};
+use folio_ui::motion::{Edge, anim, fade_in, present, replay_id, slide_in, tween, tween_bool};
 use folio_ui::prelude::*;
 use gpui::prelude::*;
 use gpui::{AnimationExt, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString, Task, Window, div, px, relative};
@@ -27,8 +30,11 @@ use super::service::{QuillEvent, QuillHub, Surface, TurnState};
 const BTN: f32 = 52.;
 const BTN_FACE: f32 = 40.;
 /// The chat that grows from the button.
-const CHAT_W: f32 = 340.;
-const CHAT_H: f32 = 400.;
+pub const CHAT_W: f32 = 360.;
+pub const CHAT_H: f32 = 460.;
+/// The button at the foot of the side rail (`CornerPrefs::in_rail`).
+const DOCK_BTN: f32 = 36.;
+const DOCK_FACE: f32 = 28.;
 /// Mascot sizes: the empty chat's, the small chat's greeting and its header.
 pub const FACE: f32 = 92.;
 const HI: f32 = 64.;
@@ -48,7 +54,7 @@ pub struct Look {
     /// Next to «Quill» on its screen: still (the face below is the one that moves).
     pub(crate) mark: Entity<Mascot>,
     btn: Entity<Mascot>,
-    head: Entity<Mascot>,
+    pub(crate) head: Entity<Mascot>,
     hi: Entity<Mascot>,
     cue_seq: u64,
     cue: Option<(Gesture, Instant)>,
@@ -57,6 +63,12 @@ pub struct Look {
     _sleep: Option<Task<()>>,
     /// The chrome shows the corner (the button).
     shown: Presence,
+    /// What the side rail and the side panel take from the right edge: the corner stays left of them.
+    pub(crate) inset: f32,
+    /// Over a page, and the user wants the button in the rail.
+    pub(crate) docked: bool,
+    /// Focus the composer on the next frame (opened from outside, without a window at hand).
+    focus: Option<Surface>,
     /// The small chat is open.
     open: Presence,
     /// The pointer is over the button (the tooltip).
@@ -102,6 +114,9 @@ impl Look {
             sleepy: false,
             _sleep: Some(task),
             shown: Presence::new(false),
+            inset: 0.,
+            docked: false,
+            focus: None,
             open: Presence::new(false),
             tip: false,
             menu: Presence::new(false),
@@ -112,6 +127,21 @@ impl Look {
 
     pub fn corner_mounted(&self) -> bool {
         self.shown.mounted()
+    }
+
+    /// What the floating button takes from the right of the content, for controls placed in that corner.
+    pub fn button_width(&self) -> f32 {
+        if self.shown.mounted() && !self.docked { BTN + 12. } else { 0. }
+    }
+
+    /// What the corner takes from the bottom of the window, for what stacks over it (the calendar's cards and
+    /// the toasts), over `status` px of status bar.
+    pub fn corner_height(&self, status: f32) -> f32 {
+        match (self.shown.mounted(), self.open.is_open(), self.docked) {
+            (false, ..) | (true, false, true) => status,
+            (true, true, _) => status + 12. + CHAT_H,
+            (true, false, false) => status + 12. + BTN,
+        }
     }
 }
 
@@ -227,6 +257,7 @@ impl QuillHub {
         }
         let hold = tokens(cx).motion_base;
         self.look.shown.set(shown, hold, cx);
+        self.look.tip = false;
         if !shown {
             // gone with it: the small chat, the tooltip and the menu
             self.look.open = Presence::new(false);
@@ -240,14 +271,8 @@ impl QuillHub {
         self.look.open.is_open()
     }
 
-    fn open_corner(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let hold = tokens(cx).motion_base;
-        self.look.tip = false;
-        self.look.menu.set(false, hold, cx);
-        self.look.badge = false;
-        self.panel_history = false;
-        self.look.open.set(true, hold, cx);
-        self.quill_touch(cx);
+    /// Says hello as the small chat opens.
+    fn corner_hello(&mut self, cx: &mut Context<Self>) {
         // it greets as it opens (the mockup waits for the chat to grow)
         let hi = self.look.hi.clone();
         cx.spawn(async move |_, cx| {
@@ -259,13 +284,9 @@ impl QuillHub {
             });
         })
         .detach();
-        let input = self.input(Surface::Panel).clone();
-        input.update(cx, |a, cx| a.focus(window, cx));
-        cx.notify();
     }
 
-    /// Close the small chat (the conversation stays: it is the panel's).
-    /// Open the small chat from outside it (the meeting screen's «Preguntar»): the same entrance, no focus moved.
+    /// Open the small chat (the button, Ctrl+J, the meeting screen's «Preguntar»).
     pub(crate) fn open_corner_for(&mut self, cx: &mut Context<Self>) {
         if self.look.open.is_open() {
             return;
@@ -277,13 +298,30 @@ impl QuillHub {
         self.panel_history = false;
         self.look.open.set(true, hold, cx);
         self.quill_touch(cx);
+        self.corner_hello(cx);
         cx.notify();
     }
 
+    /// Close the small chat (the conversation stays).
     pub(crate) fn close_corner(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_base;
         self.look.open.set(false, hold, cx);
         cx.notify();
+    }
+
+    /// Put the caret in the composer once there is a window (`render_corner`, `render_panel_body`, `render_full`).
+    pub(crate) fn want_focus(&mut self, surface: Surface, cx: &mut Context<Self>) {
+        self.look.focus = Some(surface);
+        cx.notify();
+    }
+
+    pub(crate) fn take_focus(&mut self, surface: Surface, window: &mut Window, cx: &mut Context<Self>) {
+        if self.look.focus == Some(surface) {
+            self.look.focus = None;
+            let input = self.input(surface).clone();
+            // (after this frame: the field has to be in the window first)
+            window.defer(cx, move |window, cx| input.update(cx, |a, cx| a.focus(window, cx)));
+        }
     }
 
     fn close_corner_now(&mut self) {
@@ -300,6 +338,7 @@ impl QuillHub {
                 self.close_corner_now();
                 self.go_panel(cx);
             }
+            MenuItem::Rail => self.change_prefs(|q| q.corner.in_rail = !q.corner.in_rail, cx),
             MenuItem::HidePage => {
                 if let Some(p) = self.open_page.clone() {
                     self.change_prefs(
@@ -327,13 +366,20 @@ impl QuillHub {
         if !self.look.shown.mounted() {
             return None;
         }
+        if self.look.open.is_open() {
+            self.take_focus(Surface::Panel, window, cx);
+        }
         let t = tokens(cx).clone();
         let chat = self.look.open.mounted();
-        let (w, h) = if chat { (CHAT_W, CHAT_H) } else { (BTN, BTN) };
-        let mut root = div().relative().flex_none().w(px(w)).h(px(h));
-        if chat {
-            root = root.child(self.render_corner_chat(&t, window, cx));
-        }
+        let docked = self.look.docked;
+        let (btn, face) = if docked { (DOCK_BTN, DOCK_FACE) } else { (BTN, BTN_FACE) };
+        self.look.btn.update(cx, |m, cx| m.set_size(face, cx));
+        // Where it is, from the window's bottom right: over the status bar and left of the side column, or at
+        // the foot of the rail. The chat always opens left of the column.
+        let status = f32::from(t.status_bar_height + t.space_3);
+        let right = self.look.inset + f32::from(t.space_4);
+        let (btn_right, btn_bottom) = if docked { ((f32::from(t.panel_rail_width) - DOCK_BTN) / 2., 8.) } else { (right, status) };
+        let mut root = div().relative().size(px(btn));
         root = root.child(self.render_corner_button(&t, cx));
         if self.look.tip && !chat && !self.look.menu.mounted() {
             let what = match &self.open_page {
@@ -355,12 +401,24 @@ impl QuillHub {
                 .child(div().text_color(t.text_faint).child(" · clic"))
                 .flex();
             // (the slide positions its element relatively: the absolute placement goes on a wrapper)
-            root = root.child(div().absolute().right(px(BTN + 12.)).bottom(px(10.)).child(slide_in(tip, "quill-corner-tip", &t, Edge::Right, px(8.), t.motion_slow)));
+            root = root.child(div().absolute().right(px(btn + 12.)).bottom(px((btn - 32.) / 2.)).child(slide_in(tip, "quill-corner-tip", &t, Edge::Right, px(8.), t.motion_slow)));
         }
         if let Some(menu) = self.render_corner_menu(&t, cx) {
             root = root.child(menu);
         }
-        present(&self.look.shown, root.id("quill-corner"), "quill-corner-in", &t, Edge::Bottom, px(10.), cx)
+        let button = present(&self.look.shown, root.id("quill-corner"), "quill-corner-in", &t, Edge::Bottom, px(10.), cx)?;
+        // It glides when the side column comes or goes, and between its two places.
+        let button = tween(div().absolute().bottom_0().child(button), "quill-corner-x", &t, btn_right, t.motion_slow, 0., |e, x| e.right(px(x)));
+        let button = tween(div().absolute().right_0().child(button), "quill-corner-y", &t, btn_bottom, t.motion_slow, 0., |e, y| e.bottom(px(y)));
+        let mut layer = div().absolute().top_0().left_0().size_full().child(button);
+        if chat {
+            // (in a narrow window it goes over the side panel rather than over the sidebar)
+            let room = f32::from(window.viewport_size().width - t.sidebar_width) - CHAT_W - f32::from(t.space_3);
+            let side = right.min(room.max(f32::from(t.space_3)));
+            let chat = div().absolute().bottom(px(status)).w(px(CHAT_W)).h(px(CHAT_H)).child(self.render_corner_chat(&t, window, cx));
+            layer = layer.child(tween(chat, "quill-corner-chat-x", &t, side, t.motion_slow, 0., |e, x| e.right(px(x))));
+        }
+        Some(layer.into_any_element())
     }
 
     fn render_corner_button(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
@@ -370,18 +428,22 @@ impl QuillHub {
         let hover_m = face.clone();
         let mut b = div()
             .id("quill-corner-btn")
-            .size(px(BTN))
+            // its click is not for what is under it (a day of the calendar)
+            .occlude()
+            .size(px(if self.look.docked { DOCK_BTN } else { BTN }))
             .rounded_full()
             .bg(t.surface_raised)
             .border_1()
             .border_color(t.border_strong)
-            .shadow(t.shadow_raised())
+            .when(!self.look.docked, |d| d.shadow(t.shadow_raised()))
             .flex()
             .items_center()
             .justify_center()
             .child(face)
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if this.look.open.is_open() {
+                // (on its way in or out the pointer may be over it without anybody asking)
+                if this.look.open.is_open() || !this.look.shown.is_open() {
+                    this.look.tip = false;
                     return;
                 }
                 this.look.tip = *hovered;
@@ -397,7 +459,7 @@ impl QuillHub {
             b = b
                 .cursor_pointer()
                 .hover(|s| s.bg(t.surface_raised_hover))
-                .on_click(cx.listener(|this, _, window, cx| this.open_corner(window, cx)))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(QuillEvent::Pressed)))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(|this, _, _, cx| {
@@ -437,8 +499,10 @@ impl QuillHub {
                 let hold = tokens(cx).motion_base;
                 this.look.menu.set(false, hold, cx);
             }));
-        let rows: [(MenuItem, IconName, &str, bool); 3] = [
-            (MenuItem::Panel, IconName::PanelRight, "Abrir en el panel", true),
+        let rail = if self.prefs.corner.in_rail { "Dejarlo flotando" } else { "Dejarlo en la barra derecha" };
+        let rows: [(MenuItem, IconName, &str, bool); 4] = [
+            (MenuItem::Panel, IconName::PanelRight, "Abrir al lado", true),
+            (MenuItem::Rail, IconName::ArrowRight, rail, has_page),
             (MenuItem::HidePage, IconName::EyeOff, "Ocultar en esta página", has_page),
             (MenuItem::HideAlways, IconName::EyeOff, "Ocultar siempre", true),
         ];
@@ -448,7 +512,7 @@ impl QuillHub {
         col = col.child(div().my(px(4.)).mx(px(2.)).h(px(1.)).bg(t.border_subtle));
         col = col.child(menu_row(("quill-corner-mi", 9usize), IconName::Settings, "Ajustes de Quill…", true, t).on_click(cx.listener(|this, _, _, cx| this.corner_menu_action(MenuItem::Settings, cx))));
         let menu = present(&self.look.menu, col, "quill-corner-menu-p", t, Edge::Right, px(8.), cx)?;
-        Some(div().absolute().right(px(BTN + 12.)).bottom(px(2.)).child(menu).into_any_element())
+        Some(div().absolute().right(px(if self.look.docked { DOCK_BTN } else { BTN } + 12.)).bottom(px(2.)).child(menu).into_any_element())
     }
 
     fn render_corner_chat(&mut self, t: &folio_ui::Tokens, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -467,7 +531,7 @@ impl QuillHub {
             .child(head)
             .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child("Quill"))
             .child(div().flex_1())
-            .child(IconButton::new("quill-c-panel", IconName::PanelRight).sm().tooltip("Pasar al panel").on_click(cx.listener(|this, _, _, cx| {
+            .child(IconButton::new("quill-c-panel", IconName::PanelRight).sm().tooltip("Poner al lado").on_click(cx.listener(|this, _, _, cx| {
                 this.close_corner_now();
                 this.go_panel(cx);
             })))
@@ -541,6 +605,8 @@ impl QuillHub {
 #[derive(Clone, Copy)]
 enum MenuItem {
     Panel,
+    /// In the rail, or floating again.
+    Rail,
     HidePage,
     HideAlways,
     Settings,

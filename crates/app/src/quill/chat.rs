@@ -339,8 +339,7 @@ impl QuillHub {
             let tip = if s.text.chars().count() > 220 { format!("{snippet}…") } else { snippet };
             let cc = c.clone();
             row = row.child(
-                div()
-                    .id(SharedString::from(format!("quill-cite-{}-{}", turn.id, c.n)))
+                folio_ui::tap(SharedString::from(format!("quill-cite-{}-{}", turn.id, c.n)))
                     .flex()
                     .items_center()
                     .gap(t.space_1)
@@ -394,8 +393,7 @@ impl QuillHub {
         let (title, lines, foot) = egress_detail(turn, egress, place, provider, model);
         let tip = EgressTip { label: label.into(), icon, color, title: title.into(), lines: lines.into_iter().map(Into::into).collect(), foot: foot.map(Into::into) };
         row = row.child(
-            div()
-                .id(SharedString::from(format!("quill-egress-{}", turn.id)))
+            folio_ui::tap(SharedString::from(format!("quill-egress-{}", turn.id)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -962,8 +960,7 @@ impl QuillHub {
                 row = row.child(Button::new(("quill-dict-dl", sid), "Descargar").sm().ghost().on_click(cx.listener(|this, _, _, cx| this.dictation_download(cx))));
             }
             row = row.child(
-                div()
-                    .id(("quill-notice-x", sid))
+                folio_ui::tap(("quill-notice-x", sid))
                     .flex_none()
                     .p(px(2.))
                     .rounded(t.radius_xs)
@@ -1072,8 +1069,7 @@ impl QuillHub {
                     .child(div().min_w_0().overflow_hidden().text_ellipsis().child(rest)),
             );
         }
-        let mut card = div()
-            .id(id.clone())
+        let mut card = folio_ui::tap(id.clone())
             .group(group.clone())
             .relative()
             .flex()
@@ -1106,8 +1102,7 @@ impl QuillHub {
     /// The open page while it is not the context: a dashed card that adds it back.
     fn ghost_card(&mut self, surface: Surface, title: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let sid = surface as usize;
-        let el = div()
-            .id(("quill-ghost-card", sid))
+        let el = folio_ui::tap(("quill-ghost-card", sid))
             .flex()
             .flex_none()
             .items_center()
@@ -1333,8 +1328,7 @@ impl QuillHub {
                 let open = turn.open_page.as_deref() == Some(p.page_id.as_str());
                 let pid = p.page_id.clone();
                 row = row.child(
-                    div()
-                        .id(SharedString::from(format!("quill-q-page-{}-{}", turn.id, p.page_id)))
+                    folio_ui::tap(SharedString::from(format!("quill-q-page-{}-{}", turn.id, p.page_id)))
                         .flex()
                         .items_center()
                         .gap(t.space_2)
@@ -1402,9 +1396,8 @@ fn image_box(img: Option<&ChatImage>, w: gpui::Pixels, h: gpui::Pixels, label: S
 }
 
 /// The ✕ circle on the top-right corner of a card or picture, shown while the pointer is over it.
-fn remove_x(id: SharedString, group: SharedString, tip: &'static str, t: &folio_ui::Tokens) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+fn remove_x(id: SharedString, group: SharedString, tip: &'static str, t: &folio_ui::Tokens) -> folio_ui::Tap {
+    folio_ui::tap(id)
         .absolute()
         .top(px(-7.))
         .right(px(-7.))
@@ -1451,9 +1444,8 @@ fn popover(t: &folio_ui::Tokens) -> gpui::Div {
 
 /// A row of the «+» menu: icon, label, hint below, and a key or a check on the right.
 #[allow(clippy::too_many_arguments)]
-fn menu_row(id: impl Into<gpui::ElementId>, icon: IconName, label: &str, hint: &str, key: Option<&'static str>, check: bool, disabled: bool, t: &folio_ui::Tokens) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+fn menu_row(id: impl Into<gpui::ElementId>, icon: IconName, label: &str, hint: &str, key: Option<&'static str>, check: bool, disabled: bool, t: &folio_ui::Tokens) -> folio_ui::Tap {
+    folio_ui::tap(id)
         .flex()
         .items_center()
         .gap(t.space_2_5)

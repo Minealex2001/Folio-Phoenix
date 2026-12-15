@@ -12,8 +12,8 @@ use gpui::{
     SharedString, Styled, Window, div, prelude::*, transparent_black,
 };
 
-use crate::interact::{Feel, Handler, interactive};
-use crate::motion::{blend, tween_bool};
+use crate::interact::{Feel, Handler, interactive, alive, lively};
+use crate::motion::{blend, glided_bool, tween_bool};
 use crate::primitives::{Button, ButtonVariant, ControlSize, IconButton, Pill, ProgressBar, StatusChip, StatusDot, Tone};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
@@ -146,29 +146,8 @@ impl MediaPlayer {
 }
 
 /// Play/pause button: both glyphs stacked, cross-fading (and scaling a little) on change.
-fn play_pause(id: ElementId, playing: bool, t: &Tokens, h: &Option<ClickHandler>) -> impl IntoElement {
-    let (size, icon, color) = (t.icon_sm, t.icon_sm, t.text_strong);
-    let glyphs = tween_bool(
-        div().relative().size(size).flex_none(),
-        sub(&id, "fade"),
-        t,
-        playing,
-        t.motion_fast,
-        0.,
-        move |d, v| {
-            let v = v.clamp(0., 1.);
-            let layer = |name: IconName, o: f32| {
-                div()
-                    .absolute()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::new(name).size(icon).color(color).opacity(o).scale(0.8 + 0.2 * o))
-            };
-            d.child(layer(IconName::Play, 1. - v)).child(layer(IconName::Pause, v))
-        },
-    );
+fn play_pause(id: ElementId, playing: bool, t: &Tokens, h: &Option<ClickHandler>, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    let v = glided_bool(sub(&id, "fade"), t, playing, t.motion_base, 0., window, cx).clamp(0., 1.);
     let el = div()
         .id(id)
         .size(t.control_sm)
@@ -177,12 +156,16 @@ fn play_pause(id: ElementId, playing: bool, t: &Tokens, h: &Option<ClickHandler>
         .items_center()
         .justify_center()
         .rounded(t.radius_sm);
-    let feel = Feel::neutral(t);
-    interactive(el, t, h.is_none(), h.clone(), feel).child(glyphs)
+    let (el, live) = alive(el, t, h.is_none(), h.clone(), Feel::neutral(t), window, cx);
+    let layer = |name: IconName, o: f32| {
+        let icon = Icon::new(name).size(t.icon_sm).color(t.text_strong).opacity(o).scale((0.8 + 0.2 * o) * (1. - 0.12 * live.press));
+        div().absolute().size_full().flex().items_center().justify_center().child(icon)
+    };
+    el.child(div().relative().size(t.icon_sm).flex_none().child(layer(IconName::Play, 1. - v)).child(layer(IconName::Pause, v)))
 }
 
 impl RenderOnce for MediaPlayer {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if self.state == PlaybackState::Stopped {
             return div().into_any_element();
         }
@@ -219,7 +202,7 @@ impl RenderOnce for MediaPlayer {
 
         let prev = icon_button(sub(&self.id, "prev"), IconName::SkipBack, &self.on_prev);
         let next = icon_button(sub(&self.id, "next"), IconName::SkipForward, &self.on_next);
-        let pp = play_pause(sub(&self.id, "pp"), playing, &t, &self.on_play_pause);
+        let pp = play_pause(sub(&self.id, "pp"), playing, &t, &self.on_play_pause, window, cx);
 
         let fraction = match self.duration {
             Some(d) if d > 0 => self.elapsed as f32 / d as f32,
@@ -567,6 +550,7 @@ pub struct MiniCalendar {
     event_days: Vec<u32>,
     note_days: Vec<u32>,
     week_start: u32,
+    bare: bool,
     on_prev: Option<ClickHandler>,
     on_next: Option<ClickHandler>,
     on_select: Option<DayHandler>,
@@ -584,6 +568,7 @@ impl MiniCalendar {
             event_days: Vec::new(),
             note_days: Vec::new(),
             week_start: 0,
+            bare: false,
             on_prev: None,
             on_next: None,
             on_select: None,
@@ -592,6 +577,11 @@ impl MiniCalendar {
     /// Weekday the week starts on: 0 Monday (default), 5 Saturday, 6 Sunday.
     pub fn week_start(mut self, first: u32) -> Self {
         self.week_start = first % 7;
+        self
+    }
+    /// Without its card (no fill, border or padding), to sit directly on the content. Off by default.
+    pub fn bare(mut self, bare: bool) -> Self {
+        self.bare = bare;
         self
     }
     /// Selected day of the month (accent fill).
@@ -718,11 +708,7 @@ impl RenderOnce for MiniCalendar {
             .flex()
             .flex_col()
             .gap(t.space_1)
-            .p(t.space_4)
-            .bg(t.surface)
-            .border_1()
-            .border_color(t.border_subtle)
-            .rounded(t.radius_lg)
+            .when(!self.bare, |d| d.p(t.space_4).bg(t.surface).border_1().border_color(t.border_subtle).rounded(t.radius_lg))
             .child(header)
             .child(div().flex().flex_col().child(weekdays).children(rows))
     }
@@ -786,7 +772,7 @@ impl EventCard {
 }
 
 impl RenderOnce for EventCard {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let el = div()
             .id(self.id.clone())
@@ -813,7 +799,7 @@ impl RenderOnce for EventCard {
                         d.child(div().truncate().text_size(t.text_xs).text_color(t.text_faint).child(m))
                     }),
             );
-        interactive(el, &t, false, self.on_click, Feel::neutral(&t))
+        alive(el, &t, false, self.on_click, Feel::neutral(&t), window, cx).0
     }
 }
 
@@ -855,7 +841,7 @@ impl QuickCaptureTile {
 }
 
 impl RenderOnce for QuickCaptureTile {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let side = t.control_lg * 2.;
         let el = div()
@@ -872,9 +858,11 @@ impl RenderOnce for QuickCaptureTile {
             .border_1()
             .border_color(t.border_subtle)
             .rounded(t.radius_md)
-            .child(Icon::new(self.icon).size(t.icon_xl).color(t.text_secondary))
-            .child(div().text_size(t.text_xs).text_color(t.text_secondary).child(self.label.clone()));
-        interactive(el, &t, self.disabled, self.on_click, Feel::neutral(&t))
+            .text_color(t.text_secondary);
+        let feel = Feel { hover_fg: Some(t.text_strong), hover_border: Some(t.border), ..Feel::neutral(&t) };
+        let (el, live) = alive(el, &t, self.disabled, self.on_click, feel, window, cx);
+        let ink = blend(t.text_secondary, t.accent, live.hover);
+        el.child(lively(Icon::new(self.icon).size(t.icon_xl).color(ink), self.icon, live)).child(div().text_size(t.text_xs).child(self.label.clone()))
     }
 }
 
@@ -982,7 +970,7 @@ impl IntegrationRow {
 }
 
 impl RenderOnce for IntegrationRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let status = self.status.clone().unwrap_or_else(|| {
             match self.state {
@@ -1043,7 +1031,7 @@ impl RenderOnce for IntegrationRow {
                     .child(status_line),
             )
             .child(trailing);
-        interactive(el, &t, false, self.on_click, Feel::neutral(&t))
+        alive(el, &t, false, self.on_click, Feel::neutral(&t), window, cx).0
     }
 }
 
@@ -1321,6 +1309,12 @@ pub fn gallery(_window: &mut Window, cx: &mut App) -> AnyElement {
             ),
             captioned(&t, "Marzo 2025 (6 filas, sin selección)", Some(panel), MiniCalendar::new("cal-mar", 2025, 3).event_days([6, 20])),
             captioned(&t, "Febrero 2021 (4 filas)", Some(panel), MiniCalendar::new("cal-feb", 2021, 2).today(Some(1))),
+            captioned(
+                &t,
+                "Sin tarjeta (bare)",
+                Some(panel),
+                MiniCalendar::new("cal-bare", 2026, 12).bare(true).today(Some(10)).event_days([3, 14]).note_days([3, 9]).on_select(|_, _, _| {}),
+            ),
         ],
     );
     let events = group(

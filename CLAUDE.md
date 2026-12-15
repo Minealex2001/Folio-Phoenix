@@ -104,9 +104,18 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   `reuniones`).
 - Aspecto aprobado: superficies casi negras, acento verde musgo (elegible), títulos de página con serifa
   (opción serif/sans), barra lateral densa, tira de pestañas, propiedades de página en una línea, panel
-  derecho con barra de iconos en el borde (Quill aparte arriba; Esquema / Historial / Enlaces / Grafo;
-  elegida por el dueño el 2026-12-14 en `crates/ui/mockup/panel-derecho/`, opción A, en lugar de las
-  pestañas de texto, que no cabían), barra de estado inferior.
+  derecho con barra de iconos en el borde (Esquema / Historial / Enlaces / Grafo), barra de estado inferior.
+- **Ventana** (maqueta `crates/ui/mockup/ventana/`, aprobada entera el 2026-12-15; detalle en el plan): menú de cuatro
+  (Inicio, Tareas, Calendario, Reuniones), sin «Notas» ni «Quill», en iconos (por defecto) o en lista, a elegir en
+  Ajustes › Apariencia y en el primer uso (`folio_ui::sidebar_nav`). **Quill, en un solo sitio** (`quill/corner.rs`):
+  botón flotante por defecto o al pie de la barra derecha en las páginas, a elegir (`CornerPrefs::in_rail`). No volver
+  a ponerlo en el menú, las pestañas ni como icono de panel. Al dueño le gusta dar opciones al usuario en el aspecto.
+- **Cabecera de Inicio** (`folio_ui::hero`, `home_header.rs`, `home_image.rs`): paisaje que sigue la hora real, con escena,
+  color, movimiento e imagen propia (copia sin cifrar en `<datos>/home/`). **Controles:** en los hechos a mano,
+  `folio_ui::tap(id)` en vez de `div().id(id)` (hover y pulsado animados); en listas largas, hover instantáneo. Regla en
+  `DESIGN.md`, «Movimiento de los controles».
+- Los controles que vayan abajo a la derecha dejan sitio a Quill (`Look::button_width`, `corner_height`).
+- La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
   en curso (tira de pestañas), presencia y compartir, cuenta, sincronización y avisos (barra de estado),
   integraciones (pestaña Apps).
@@ -139,7 +148,8 @@ Decidido por el dueño (2026-12-10):
 - Al pasar una conversación del panel a pantalla completa, la página abierta sigue siendo el contexto.
 - Deshacer por turno y por cambio, más el historial de la página; sin vista de «actividad de Quill».
 - Cada respuesta indica, en pequeño, si algo salió del equipo y a qué proveedor.
-- La entrada «Quill» del menú es un chat a pantalla completa; la memoria es una pantalla dentro de Quill.
+- Quill se abre desde su botón (o Ctrl+J) en chat pequeño, al lado o a pantalla completa, siempre la misma
+  conversación; la memoria es una pantalla dentro de Quill. (Ya no hay entrada «Quill» en el menú, 2026-12-15.)
 - Estado (2026-12-14, PR #11 `cloud/quill-preguntar`): primera entrega, solo preguntar con citas. Piezas:
   `crates/llm` (proveedores y motor), `crates/llm-worker` (vida de `llama-server` b12977), `crates/quill`
   (trocear, índice, recuperar, prompt, citas), `crates/store/src/quill.rs` (migración 8), `crates/app/src/quill/`.
@@ -210,6 +220,11 @@ Decidido por el dueño (2026-12-10):
 - Licencia: el repositorio es público pero **propietario con el código visible**; el dueño conserva todos
   los derechos. Los textos legales (licencia de uso, privacidad, marca) los pone él. Los certificados de
   firma los comprará más adelante.
+- **Primer uso con Quill de guía** (dueño, 2026-12-15; maqueta `quill.html`, aprobada; sustituye el aspecto y los pasos de
+  arriba): Bienvenido a Folio · Hola, soy Quill · libreta · protección · contraseña · clave · Hazlo tuyo · En tu equipo ·
+  Reuniones · Quill. «Extras» ya no existe. En los pasos con pestañas, «Continuar» pasa por todas antes de cambiar de paso y
+  «Dejar como está» / «Ahora no» salta el paso entero. Escena en `onb_scene.rs` (no decide nada), pasos en
+  `onboarding.rs` y `onboarding/`.
 - El PDF exportado vale como está para el acceso anticipado.
 ## Conectores
 
@@ -257,6 +272,8 @@ del evento externo y su proveedor.
 - Las teclas modificadoras no se pueden simular: los atajos con Ctrl/Alt/Shift los prueba el dueño a mano.
 - `PrintWindow` no recoge lo que dibuja Windows (esquinas redondeadas, sombra).
 - Variables de entorno de prueba: `FOLIO_AUTO_NOTEBOOK=1`, `FOLIO_START_VIEW=tasks|graph|calendar|meetings`,
+  `FOLIO_TEST_ONB_SCENE=<parte>[:pestaña]` (la escena del primer uso suelta; teclas en `onb_scene/preview.rs`),
+  `FOLIO_TEST_PICK_HOME_IMAGE=<fichero>` y `FOLIO_TEST_HOME_HOUR=<hora>[,<horas por segundo>]` (cabecera de Inicio),
   `FOLIO_FAKE_MEETING=1` (motor simulado, solo debug; con `FOLIO_FAKE_MEETING_RECOVER=1` ofrece una
   grabación recuperable, con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo o, con `=silent`, audio del sistema
   sin señal, y con `FOLIO_FAKE_MEETING_AUDIO=1` deja un WAV sintético para reproducir, saltar silencios y

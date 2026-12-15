@@ -52,6 +52,41 @@ pub(crate) struct TreeUi {
     /// The emoji picker of a row (a folder's icon: folders have no page header).
     pub(crate) icon_pop: Option<IconPop>,
     pub(crate) icon_presence: Presence,
+    /// Rows just opened or folded away under a row, while they move.
+    pub(crate) fold: Option<Fold>,
+}
+
+/// A row opening or closing: its children come out one by one while the rows below make room (or the rows
+/// below close the gap). The list is virtual, so this only moves what it draws.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Fold {
+    /// Visible position of the row that was toggled, and how many rows it showed or hid.
+    pub(crate) at: usize,
+    pub(crate) count: usize,
+    pub(crate) opening: bool,
+    pub(crate) since: Instant,
+}
+
+impl Fold {
+    /// 0..1 of the way after `elapsed`, or `None` once it is over.
+    pub(crate) fn progress(&self, t: &folio_ui::Tokens) -> Option<f32> {
+        let p = self.since.elapsed().as_secs_f32() / t.motion_slow.as_secs_f32().max(0.001);
+        (p < 1. && !t.reduce_motion).then(|| t.ease_out.func()(p))
+    }
+
+    /// How far (in rows) the visible row `v` is from its place, and its opacity, at progress `p`.
+    pub(crate) fn offset(&self, v: usize, p: f32) -> (f32, f32) {
+        let n = self.count as f32;
+        if v <= self.at {
+            (0., 1.)
+        } else if self.opening && v <= self.at + self.count {
+            (0., (p * n - (v - self.at - 1) as f32).clamp(0., 1.))
+        } else if self.opening {
+            (-n * (1. - p), 1.)
+        } else {
+            (n * (1. - p), 1.)
+        }
+    }
 }
 
 impl Default for TreeUi {
@@ -71,6 +106,7 @@ impl Default for TreeUi {
             op: None,
             icon_pop: None,
             icon_presence: Presence::new(false),
+            fold: None,
         }
     }
 }

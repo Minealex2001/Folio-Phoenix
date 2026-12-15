@@ -54,7 +54,7 @@ actions!(
         CancelTrash,
         CloseTab,
         NextTab,
-        PrevTab
+        PrevTab, ToggleQuill
     ]
 );
 
@@ -76,6 +76,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("shift-b"), crate::meetings_glue::AddMeetingBookmark, Some(ROOT_CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("k"), OpenSearch, Some(ROOT_CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("p"), OpenSearch, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("j"), ToggleQuill, Some(ROOT_CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("w"), CloseTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-tab", NextTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PrevTab, Some(ROOT_CONTEXT)),
@@ -154,9 +155,11 @@ pub enum MenuKind {
     Notebooks,
     /// Context menu of a tree row (page id).
     Tree(String),
-    /// The «+» of the «Espacios» header: a page or a folder at the root.
+    /// The «+» of the «Notas» header: a page or a folder at the root.
     TreeNew,
     BlockType,
+    /// The «⋯» over the page: undo, redo, its panels.
+    PageMore,
 }
 
 /// A tree reload that ends by opening a page.
@@ -235,6 +238,8 @@ pub struct FolioApp {
     pub(crate) panel: Presence,
     /// The panel closed itself because the window is narrow (it reopens when wide again).
     pub(crate) panel_auto_closed: bool,
+    /// Whether the window was too narrow for the side panel, the last time it was drawn.
+    pub(crate) was_narrow: Option<bool>,
     pub(crate) current_heading: Option<usize>,
     pub(crate) settings: Settings,
     pub(crate) settings_dir: Option<PathBuf>,
@@ -439,6 +444,7 @@ impl FolioApp {
             menu_block: None,
             panel: Presence::new(true),
             panel_auto_closed: false,
+            was_narrow: None,
             current_heading: None,
             settings,
             settings_dir,
@@ -816,7 +822,15 @@ impl FolioApp {
         if !self.expanded.remove(&row.id) {
             self.expanded.insert(row.id.clone());
         }
+        let before = self.visible.len();
         self.recompute_visible();
+        let after = self.visible.len();
+        self.tree_ui.fold = self.visible.iter().position(|&v| v == ix).filter(|_| before != after).map(|at| crate::tree_ui::Fold {
+            at,
+            count: before.abs_diff(after),
+            opening: after > before,
+            since: std::time::Instant::now(),
+        });
         cx.notify();
     }
 
@@ -907,6 +921,21 @@ impl FolioApp {
     pub(crate) fn close_tab(&mut self, i: usize, cx: &mut Context<Self>) {
         if let (Some(w), Some(t)) = (&self.writer, self.tabs.get(i)) {
             w.page_closed(&t.page_id); // snapshot it if it changed
+        }
+        if let Some(tab) = self.tabs.get(i) {
+            // it closes in the strip for a moment before it is gone
+            let emoji = self.rows.iter().find(|r| r.id == tab.page_id).and_then(|r| r.emoji.clone());
+            self.screens.closing.push(crate::screens::ClosingTab { at: i, uid: tab.uid, title: tab.title.clone(), emoji });
+            let (uid, hold) = (tab.uid, tokens(cx).motion_base);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(hold).await;
+                this.update(cx, |this, cx| {
+                    this.screens.closing.retain(|c| c.uid != uid);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
         }
         match self.tabs.close(i) {
             Closed::Same => cx.notify(),
@@ -1131,12 +1160,17 @@ impl FolioApp {
             .iter()
             .map(|r| (r.id.clone(), crate::search::PageLook { title: r.display_title().to_string(), emoji: r.emoji.clone(), folder: r.folder }))
             .collect();
-        let view = cx.new(|cx| SearchView::new(db, titles, window, cx));
+        let quill = self.quill_available(cx);
+        let view = cx.new(|cx| SearchView::new(db, titles, window, cx).offer_quill(quill));
         cx.subscribe_in(&view, window, |this, _, ev: &SearchEvent, window, cx| match ev {
             SearchEvent::Close => this.close_search(window, cx),
             SearchEvent::Command(crate::search::Command::Graph) => {
                 this.close_search(window, cx);
                 this.open_graph(cx);
+            }
+            SearchEvent::AskQuill(q) => {
+                this.close_search(window, cx);
+                this.quill_ask(q.clone(), cx);
             }
             SearchEvent::Open { page_id, block_id } => {
                 this.close_search(window, cx);
@@ -1210,6 +1244,10 @@ impl FolioApp {
 
     /// A narrow window folds the panel away by itself; a wide one brings it back.
     pub(crate) fn follow_window_width(&mut self, narrow: bool, cx: &mut Context<Self>) {
+        if self.was_narrow == Some(narrow) {
+            return; // only when the width crosses the line: in a narrow window the user can still open it
+        }
+        self.was_narrow = Some(narrow);
         let hold = tokens(cx).motion_slow;
         if narrow && self.panel.is_open() {
             self.panel.set(false, hold, cx);

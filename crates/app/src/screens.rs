@@ -73,10 +73,19 @@ pub struct Screens {
     local_gen: u64,
     /// Bumped on every screen change (restarts the entrance animation).
     epoch: usize,
-    /// Quill's full screen keeps its tab after a citation opened a page in a new tab: the tab strip shows it
-    /// (inactive) until it is closed.
-    pub quill_tab: bool,
+    /// What was shown before Quill took the whole area: leaving full size goes back there.
+    pub before_quill: MainView,
+    /// Tabs just closed, while they shrink in the strip.
+    pub closing: Vec<ClosingTab>,
     _subs: Vec<Subscription>,
+}
+
+/// A closed tab on its way out of the strip.
+pub struct ClosingTab {
+    pub at: usize,
+    pub uid: u64,
+    pub title: String,
+    pub emoji: Option<gpui::SharedString>,
 }
 
 impl Screens {
@@ -111,7 +120,7 @@ impl Screens {
                 }
             }),
         ];
-        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, quill_tab: false, _subs: subs }
+        Self { main: MainView::Page, start, home, tasks, graph: None, graph_sub: None, calendar: None, calendar_sub: None, cal_sync, graph_panel, open_tasks: None, refresh: None, local_gen: 0, epoch: 0, before_quill: MainView::Home, closing: Vec::new(), _subs: subs }
     }
 }
 
@@ -143,6 +152,13 @@ impl FolioApp {
     pub(crate) fn show_main(&mut self, view: MainView, cx: &mut Context<Self>) {
         if self.screens.main == view {
             return;
+        }
+        if view == MainView::Quill {
+            // (a preview or the graph are rebuilt when shown: the page is where they came from)
+            self.screens.before_quill = match self.screens.main {
+                MainView::Preview | MainView::Graph | MainView::Trash => MainView::Page,
+                m => m,
+            };
         }
         self.screens.main = view;
         self.screens.epoch += 1;
@@ -188,6 +204,8 @@ impl FolioApp {
         if matches!(view, MainView::Home | MainView::Tasks) {
             self.refresh_screens(Duration::ZERO, cx);
         }
+        // Quill's button follows at once (the tick would move it a moment later).
+        self.quill_tick(cx);
         cx.notify();
     }
 
@@ -204,7 +222,7 @@ impl FolioApp {
     }
 
     /// The Home or Tasks element for the main area (None while pages are shown).
-    pub(crate) fn render_screen(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_screen(&self, area: gpui::Size<gpui::Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = tokens(cx).clone();
         let (child, name): (AnyElement, &str) = match self.screens.main {
             MainView::Page => return None,
@@ -227,6 +245,25 @@ impl FolioApp {
             MainView::Meeting => (self.meet.page.clone().into_any_element(), "meeting"),
             MainView::Quill => (self.quill.full.clone().into_any_element(), "quill"),
         };
+        if self.screens.main == MainView::Quill {
+            // The same conversation growing from its corner until it fills the area (laid out at its final
+            // size from the start: only the frame around it grows).
+            let (w, h) = (area.width, area.height);
+            let (w0, h0) = (gpui::px(crate::quill::corner::CHAT_W), gpui::px(crate::quill::corner::CHAT_H));
+            let inner = div().absolute().right_0().bottom_0().w(w).h(h).child(child);
+            let still = t.reduce_motion;
+            let frame = div().absolute().right_0().bottom_0().overflow_hidden().bg(t.bg_content).child(inner);
+            let frame = gpui::AnimationExt::with_animation(
+                frame,
+                SharedString::from(format!("screen-quill-{}", self.screens.epoch)),
+                folio_ui::motion::anim(&t, t.motion_slower, t.ease_out),
+                move |e, v| {
+                    let k = if still { 1. } else { v };
+                    e.w(w0 + (w - w0) * k).h(h0 + (h - h0) * k).rounded(gpui::px(16. * (1. - k))).opacity((v * 2.5).clamp(0., 1.))
+                },
+            );
+            return Some(div().relative().flex_1().min_h_0().w_full().overflow_hidden().child(frame).into_any_element());
+        }
         // Screen switch: a short fade and rise; it replays on every change of screen.
         Some(
             slide_in(
@@ -534,6 +571,8 @@ impl FolioApp {
             HomeEvent::ToggleTask(item) => self.toggle_task(item, cx),
             HomeEvent::AddTask(task) => self.quick_add_task(task.clone(), cx),
             HomeEvent::Refresh => self.refresh_screens(Duration::ZERO, cx),
+            HomeEvent::Header(h) => self.save_home_header(h.clone(), cx),
+            HomeEvent::HeaderFailed(message) => self.toast_error(*message, cx),
             HomeEvent::ShowTasks => self.show_main(MainView::Tasks, cx),
             HomeEvent::ShowMeetings => self.show_meetings(cx),
             HomeEvent::ShowCalendar => self.show_main(MainView::Calendar, cx),
@@ -591,11 +630,23 @@ impl FolioApp {
     fn send_task_op(&mut self, writer: crate::writer::WriterHandle, page_id: &str, op: BlockOp, cx: &mut Context<Self>) {
         writer.send_ops(page_id, vec![op]);
         self.screens.local_gen += 1;
+        self.reread_page(page_id, cx);
         let rx = writer.flush_async();
         self.screens.refresh = Some(cx.spawn(async move |this, cx| {
             cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(10)).ok() }).await;
             this.update(cx, |this, cx| this.refresh_screens(Duration::from_millis(60), cx)).ok();
         }));
+    }
+
+    /// A block of this page was written from another screen. The page behind it keeps its own copy of the
+    /// blocks, which would show the old text and could write it back: read it again where it was.
+    fn reread_page(&mut self, page_id: &str, cx: &mut Context<Self>) {
+        if self.current_page_id() != Some(page_id) {
+            return;
+        }
+        let Some(ix) = self.rows.iter().position(|r| r.id == page_id) else { return };
+        let scroll = self.page.read(cx).scroll_state();
+        self.open_row(ix, None, false, scroll, cx);
     }
 
     /// Append a to-do (or `task` block) to the "Bandeja de entrada" page, creating it on first use.
@@ -605,7 +656,7 @@ impl FolioApp {
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return };
         self.screens.local_gen += 1;
         self.screens.refresh = Some(cx.spawn(async move |this, cx| {
-            let result: Result<bool, String> = cx
+            let result: Result<(String, bool), String> = cx
                 .background_spawn(async move {
                     let found = open_reader(&db).and_then(|s| s.find_root_page_by_title(INBOX_TITLE)).map_err(|e| format!("{e:#}"))?;
                     let (page, first_block) = match found {
@@ -643,14 +694,15 @@ impl FolioApp {
                     };
                     writer.send_ops(&page, ops);
                     writer.flush(Duration::from_secs(10));
-                    Ok(first_block.is_some())
+                    Ok((page, first_block.is_some()))
                 })
                 .await;
             this.update(cx, |this, cx| match result {
-                Ok(created) => {
+                Ok((page, created)) => {
                     if created {
                         this.reload_tree(None, cx);
                     }
+                    this.reread_page(&page, cx);
                     this.refresh_screens(Duration::ZERO, cx);
                 }
                 Err(e) => this.sidebar_message = Some((format!("No se pudo añadir la tarea: {e}").into(), true)),

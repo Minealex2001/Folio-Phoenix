@@ -1204,10 +1204,9 @@ impl DriveView {
         (rows, searching)
     }
 
-    pub(crate) fn icon_btn(&self, t: &Tokens, id: &'static str, icon: IconName, on: bool) -> gpui::Stateful<gpui::Div> {
+    pub(crate) fn icon_btn(&self, t: &Tokens, id: &'static str, icon: IconName, on: bool) -> folio_ui::Tap {
         let hover = t.surface_hover;
-        div()
-            .id(id)
+        folio_ui::tap(id)
             .size(t.control_sm)
             .flex_none()
             .flex()
@@ -1221,10 +1220,9 @@ impl DriveView {
             .child(Icon::new(icon).size(t.icon_md).color(if on { t.accent } else { t.text_secondary }))
     }
 
-    fn pill(&self, t: &Tokens, id: &'static str, icon: IconName, label: &str, primary: bool) -> gpui::Stateful<gpui::Div> {
+    fn pill(&self, t: &Tokens, id: &'static str, icon: IconName, label: &str, primary: bool) -> folio_ui::Tap {
         let hover = t.surface_hover;
-        div()
-            .id(id)
+        folio_ui::tap(id)
             .h(t.control_sm)
             .px(t.space_3)
             .flex()
@@ -1322,8 +1320,7 @@ impl DriveView {
                 let go = to.clone();
                 let hover = t.surface_hover;
                 let acc_soft = t.accent_soft;
-                div()
-                    .id((id, key))
+                folio_ui::tap((id, key))
                     .h(t.control_sm)
                     .px(t.space_2)
                     .flex()
@@ -1654,8 +1651,7 @@ impl DriveView {
                 .child(div().w(px(84.)).flex_none().truncate().text_size(t.text_xs).text_color(t.text_secondary).child(SharedString::from(if row.folder { row.size.clone() } else { row.size.clone() })))
                 .child(div().w(px(110.)).flex_none().truncate().text_size(t.text_xs).text_color(t.text_secondary).child(SharedString::from(row.when.clone())))
                 .child(
-                    div()
-                        .id(("dv-row-more", i))
+                    folio_ui::tap(("dv-row-more", i))
                         .size(px(24.))
                         .flex_none()
                         .flex()
@@ -1727,8 +1723,7 @@ impl DriveView {
             .child(div().max_w(px(380.)).truncate().child(SharedString::from(n.text.clone())))
             .when(has_undo, |d| {
                 d.child(
-                    div()
-                        .id("dv-undo")
+                    folio_ui::tap("dv-undo")
                         .h(t.control_sm)
                         .px(t.space_2)
                         .flex()
@@ -1769,8 +1764,7 @@ impl DriveView {
             let w = weak.clone();
             let (fg, ic) = if danger { (t.danger_text, t.danger) } else { (t.text, t.text_secondary) };
             let hover = if danger { t.danger_soft } else { t.surface_raised_hover };
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .h(t.tree_row)
                 .pl(t.space_2 + px(indent))
                 .pr(t.space_2)

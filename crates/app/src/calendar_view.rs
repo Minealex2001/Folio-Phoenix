@@ -1475,10 +1475,9 @@ impl CalendarScreen {
 
     // ------------------------------------------------------------ side column
 
-    fn side_row(&self, id: impl Into<gpui::ElementId>, col: Hsla, label: String, on: bool, sub: Option<(String, bool)>, count: Option<usize>, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+    fn side_row(&self, id: impl Into<gpui::ElementId>, col: Hsla, label: String, on: bool, sub: Option<(String, bool)>, count: Option<usize>, t: &Tokens) -> folio_ui::Tap {
         let hover = t.surface_hover;
-        div()
-            .id(id)
+        folio_ui::tap(id)
             .flex()
             .items_center()
             .gap(t.space_2)
@@ -2139,8 +2138,7 @@ impl CalendarScreen {
             if n > FEW {
                 let label = if self.overdue_all { "Ver menos".to_string() } else { format!("Ver las {} restantes", n - FEW) };
                 sec = sec.child(
-                    div()
-                        .id("cal-od-more")
+                    folio_ui::tap("cal-od-more")
                         .px(t.space_2)
                         .py(t.space_1)
                         .text_size(t.text_xs)

@@ -1198,10 +1198,9 @@ fn hint(t: &Tokens, s: impl Into<SharedString>) -> gpui::Div {
 }
 
 /// A round colour choice; the selected one wears a ring.
-fn swatch(t: &Tokens, id: SharedString, key: &str, on: bool) -> gpui::Stateful<gpui::Div> {
+fn swatch(t: &Tokens, id: SharedString, key: &str, on: bool) -> folio_ui::Tap {
     let c = cal_color(t, key);
-    div()
-        .id(id)
+    folio_ui::tap(id)
         .flex_none()
         .size(px(22.))
         .rounded(t.radius_full)
@@ -1214,10 +1213,9 @@ fn swatch(t: &Tokens, id: SharedString, key: &str, on: bool) -> gpui::Stateful<g
 }
 
 /// The coloured square of a calendar that opens its palette.
-fn color_button(t: &Tokens, id: SharedString, key: &str) -> gpui::Stateful<gpui::Div> {
+fn color_button(t: &Tokens, id: SharedString, key: &str) -> folio_ui::Tap {
     let color = cal_color(t, key);
-    div()
-        .id(id)
+    folio_ui::tap(id)
         .flex_none()
         .size(px(26.))
         .rounded(t.radius_md)
@@ -1459,8 +1457,7 @@ impl CalAccountDialog {
                 user = user.child(hint(t, "No se cambia: es la cuenta que ya tienes conectada."));
             }
             col = col.child(user).child(div().child(label(t, "Contraseña de app")).child(self.password.clone()));
-            let link = div()
-                .id("acct-apple-link")
+            let link = folio_ui::tap("acct-apple-link")
                 .flex()
                 .items_center()
                 .gap(t.space_1)
@@ -1614,8 +1611,7 @@ impl CalAccountDialog {
             for (i, (key, name, on)) in options.into_iter().enumerate() {
                 let (me, pick) = (me.clone(), pick.clone());
                 list = list.child(
-                    div()
-                        .id(SharedString::from(format!("{id}-opt-{i}")))
+                    folio_ui::tap(SharedString::from(format!("{id}-opt-{i}")))
                         .flex()
                         .items_center()
                         .gap(t.space_2)

@@ -55,6 +55,7 @@ pub struct TextField {
     icon: Option<IconName>,
     /// The small frame (inline rename in the page tree).
     compact: bool,
+    large: bool,
     /// Caret and selection, in bytes of `value`.
     caret: Caret,
     /// The mouse button is down after a press in the field (drag selects).
@@ -123,7 +124,7 @@ impl TextField {
     fn base(id: &str, placeholder: &str, secret: bool, cx: &mut Context<Self>) -> Self {
         Self {
             id: SharedString::from(id.to_string()),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             value: Zeroizing::new(String::new()),
             marked: String::new(),
             secret,
@@ -137,6 +138,7 @@ impl TextField {
             disabled: false,
             icon: None,
             compact: false,
+            large: false,
             caret: Caret::default(),
             selecting: false,
             scroll_x: px(0.),
@@ -158,6 +160,12 @@ impl TextField {
     /// The small frame, to sit inside a list row (the page tree's inline rename).
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    /// The tall frame, for the one or two fields of a whole screen.
+    pub fn large(mut self) -> Self {
+        self.large = true;
         self
     }
 
@@ -235,6 +243,16 @@ impl TextField {
             self.disabled = disabled;
             cx.notify();
         }
+    }
+
+    /// The keyboard is in it.
+    pub fn has_focus(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    /// A secret shown in clear (its eye is open).
+    pub fn is_revealed(&self) -> bool {
+        self.secret && self.revealed
     }
 
     /// Put the keyboard focus here.
@@ -628,7 +646,11 @@ impl Render for TextField {
             .focused(focused)
             .invalid(self.invalid)
             .disabled(self.disabled)
-            .size(if self.compact { folio_ui::primitives::ControlSize::Sm } else { folio_ui::primitives::ControlSize::Md })
+            .size(match (self.compact, self.large) {
+                (true, _) => folio_ui::primitives::ControlSize::Sm,
+                (_, true) => folio_ui::primitives::ControlSize::Xl,
+                _ => folio_ui::primitives::ControlSize::Md,
+            })
             .content(content);
         if let Some(icon) = self.icon {
             shell = shell.icon(icon);

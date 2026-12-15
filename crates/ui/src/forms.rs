@@ -1,24 +1,26 @@
 //! Form and settings building blocks: stepper, radio card, strength meter, slider, segmented
 //! control, settings rows/groups, danger zone, check row and the recovery-key grid.
 //! Everything reads [`crate::tokens`]; all components are stateless (the slider keeps only its
-//! drag flag in element state).
+//! drag in element state).
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce, SharedString,
-    Styled, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce, SharedString, SpringState,
+    Styled, TextRun, Window, canvas, div, font, prelude::*, px, relative,
 };
 
-use crate::interact::{Feel, Handler, handler, interactive};
-use crate::motion::{blend, stagger, tween, tween_bool};
-use crate::{Icon, IconName, tokens};
+use crate::interact::{Feel, Handler, alive, focus_ring, handler, interactive, lively};
+use crate::motion::{blend, fade, glided, glided_bool, spring_for, stagger, tween_bool};
+use crate::primitives::{radio_dot, still_alive, tick_box};
+use crate::{Icon, IconName, Tokens, tokens};
 
 type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 type ValueHandler = Rc<dyn Fn(u32, &mut Window, &mut App) + 'static>;
+type ValueLabel = Rc<dyn Fn(u32) -> SharedString>;
 
 fn sub(id: &ElementId, name: &'static str) -> ElementId {
     ElementId::from((id.clone(), SharedString::from(name)))
@@ -203,20 +205,25 @@ impl RadioCard {
 }
 
 impl RenderOnce for RadioCard {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let sel = self.selected;
-        let (border, accent, surface, faint) = (t.border, t.accent, t.surface, t.accent_faint);
-        let dot = div()
+        let v = glided_bool(sub(&self.id, "dot"), &t, sel, t.motion_slow, 0.35, window, cx);
+        let card = div()
+            .id(self.id)
             .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(18.))
-            .rounded(t.radius_full)
+            .items_start()
+            .gap(t.space_3_5)
+            .w_full()
+            .p(t.space_4)
+            .rounded(t.radius_lg)
             .border_1()
-            .border_color(if sel { t.accent } else { t.border_strong })
-            .child(div().size(px(8.)).rounded(t.radius_full).bg(if sel { t.accent } else { gpui::transparent_black() }));
+            .font_family(t.sans.clone())
+            .bg(if sel { t.accent_faint } else { t.surface })
+            .border_color(if sel { t.accent } else { t.border });
+        let feel = if sel { Feel::none() } else { Feel { hover_border: Some(t.border_strong), ..Feel::bg(t.surface_hover, t.chip) } };
+        let (card, live) = alive(card, &t, false, self.on_select, feel, window, cx);
+        let dot = radio_dot(&t, px(18.), px(8.), v, live).bg(gpui::transparent_black());
         let tile = div()
             .flex()
             .flex_none()
@@ -224,8 +231,8 @@ impl RenderOnce for RadioCard {
             .justify_center()
             .size(px(38.))
             .rounded(t.radius_md)
-            .bg(if sel { t.accent_soft } else { t.chip })
-            .child(Icon::new(self.icon).size(t.icon_lg).color(if sel { t.accent_text } else { t.text_muted }));
+            .bg(fade(t.chip, t.accent_soft, v))
+            .child(lively(Icon::new(self.icon).size(t.icon_lg).color(fade(t.text_muted, t.accent_text, v)), self.icon, live));
         let title = div()
             .flex()
             .items_center()
@@ -253,24 +260,7 @@ impl RenderOnce for RadioCard {
             .gap(t.space_1)
             .child(title)
             .child(div().text_size(t.text_sm).line_height(relative(t.line_normal)).text_color(t.text_muted).child(self.description));
-        let card = div()
-            .id(sub(&self.id, "card"))
-            .flex()
-            .items_start()
-            .gap(t.space_3_5)
-            .w_full()
-            .p(t.space_4)
-            .rounded(t.radius_lg)
-            .border_1()
-            .font_family(t.sans.clone())
-            .child(tile)
-            .child(body)
-            .child(dot);
-        let card = tween_bool(card, sub(&self.id, "sel"), &t, sel, t.motion_base, 0., move |d, v| {
-            d.border_color(blend(border, accent, v)).bg(blend(surface, faint, v))
-        });
-        let wrapper = div().id(self.id).w_full().child(card);
-        interactive(wrapper, &t, false, self.on_select, Feel::none())
+        card.child(tile).child(body).child(dot)
     }
 }
 
@@ -337,7 +327,32 @@ pub fn slider_value(x: f32, left: f32, width: f32, min: u32, max: u32) -> u32 {
     min + (f * (max - min) as f32).round() as u32
 }
 
-/// A horizontal slider over whole numbers with a scale of labels underneath.
+/// Where a pointer at `x` stands on the track (0..=1), without snapping.
+fn slider_frac(x: f32, left: f32, width: f32) -> f32 {
+    if width <= 0. { 0. } else { ((x - left) / width).clamp(0., 1.) }
+}
+
+/// The value a key moves the slider to; `None` for any other key.
+fn slider_key(key: &str, value: u32, min: u32, max: u32) -> Option<u32> {
+    let page = ((max.saturating_sub(min)) / 10).max(1);
+    let v = match key {
+        "left" | "down" => value.saturating_sub(1),
+        "right" | "up" => value.saturating_add(1),
+        "pagedown" => value.saturating_sub(page),
+        "pageup" => value.saturating_add(page),
+        "home" => min,
+        "end" => max,
+        _ => return None,
+    };
+    Some(v.clamp(min, max.max(min)))
+}
+
+/// A slider with this many steps or fewer shows a mark at each one.
+const MARKED_STEPS: u32 = 10;
+
+/// A horizontal slider over whole numbers with a scale of labels underneath. The thumb sticks to the pointer
+/// while dragged and settles on the nearest value when let go; a click far away makes it glide there. With
+/// the keyboard: arrows, page keys, home and end.
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
@@ -346,17 +361,23 @@ pub struct Slider {
     value: u32,
     disabled: bool,
     scale: Vec<SharedString>,
+    label: Option<ValueLabel>,
     on_change: Option<ValueHandler>,
 }
 
 impl Slider {
     /// A slider over `min..=max` showing `value`.
     pub fn new(id: impl Into<ElementId>, min: u32, max: u32, value: u32) -> Self {
-        Self { id: id.into(), min, max, value: value.clamp(min, max.max(min)), disabled: false, scale: Vec::new(), on_change: None }
+        Self { id: id.into(), min, max, value: value.clamp(min, max.max(min)), disabled: false, scale: Vec::new(), label: None, on_change: None }
     }
     /// Labels spread evenly under the track.
     pub fn scale(mut self, labels: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.scale = labels.into_iter().map(Into::into).collect();
+        self
+    }
+    /// How the bubble over the thumb writes a value while dragging ("15 min"); by default, the number alone.
+    pub fn value_label(mut self, f: impl Fn(u32) -> SharedString + 'static) -> Self {
+        self.label = Some(Rc::new(f));
         self
     }
     /// Dim the slider and ignore input.
@@ -364,130 +385,233 @@ impl Slider {
         self.disabled = disabled;
         self
     }
-    /// Called with the new value while the thumb is dragged or the track is clicked.
+    /// Called with the new value while the thumb is dragged, the track is clicked or a key moves it.
     pub fn on_change(mut self, f: impl Fn(u32, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
         self
     }
 }
 
-/// Track bounds and drag flag of a slider, kept in element state (not part of the app's data).
-#[derive(Default)]
+/// What a slider remembers between frames (not part of the app's data).
 struct SliderCell {
+    /// The stretch the thumb's centre travels, in the window.
     bounds: Cell<Option<Bounds<Pixels>>>,
-    drag: Cell<bool>,
+    /// Where the pointer holds the thumb (0..=1) while dragging.
+    held: Cell<Option<f32>>,
+    /// Distance between the thumb on screen and where it belongs; it springs to 0.
+    lag: Cell<SpringState>,
+    /// Where the thumb belonged in the last frame.
+    home: Cell<f32>,
+    last: Cell<Instant>,
+}
+
+impl SliderCell {
+    fn new(frac: f32) -> Self {
+        Self {
+            bounds: Cell::new(None),
+            held: Cell::new(None),
+            lag: Cell::new(SpringState { position: 0., velocity: 0. }),
+            home: Cell::new(frac),
+            last: Cell::new(Instant::now()),
+        }
+    }
+    /// The thumb now belongs at `home`; what it was away from it becomes lag to glide over.
+    fn leap(&self, home: f32) {
+        self.lag.set(SpringState { position: self.home.get() + self.lag.get().position - home, velocity: 0. });
+        self.home.set(home);
+    }
+    /// Where to draw the thumb in this frame, and whether it still moves. `frac` is the value's own place.
+    fn frame(&self, frac: f32, now: Instant, glide: Duration, still: bool) -> (f32, bool) {
+        let dt = now.saturating_duration_since(self.last.replace(now)).as_secs_f32();
+        let spring = spring_for(glide, 0.);
+        let mut lag = self.lag.get();
+        if lag.position != 0. || lag.velocity != 0. {
+            lag = spring.step(lag, 0., dt);
+            self.lag.set(lag);
+        }
+        match self.held.get() {
+            // Held: exactly under the pointer, plus whatever is left of the first jump.
+            Some(at) => self.home.set(at),
+            None if (self.home.get() - frac).abs() > 1e-4 => self.leap(frac),
+            None => {}
+        }
+        let moving = !still && !spring.is_settled(self.lag.get(), 0., 0.001);
+        if !moving {
+            self.lag.set(SpringState { position: 0., velocity: 0. });
+        }
+        ((self.home.get() + self.lag.get().position).clamp(0., 1.), moving)
+    }
 }
 
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
-        let state = window.use_keyed_state(sub(&self.id, "state"), cx, |_, _| Rc::new(SliderCell::default()));
-        let cell: Rc<SliderCell> = state.read(cx).clone();
         let (min, max, value, disabled) = (self.min, self.max, self.value, self.disabled);
         let frac = if max > min { (value - min) as f32 / (max - min) as f32 } else { 0. };
-        let thumb = px(16.);
-        let track_h = px(4.);
+        let state = window.use_keyed_state(sub(&self.id, "state"), cx, |_, _| Rc::new(SliderCell::new(frac)));
+        let cell: Rc<SliderCell> = state.read(cx).clone();
+        let (at, moving) = cell.frame(frac, Instant::now(), t.motion_base, t.reduce_motion);
+        if moving {
+            window.request_animation_frame();
+        }
+        let held = cell.held.get().is_some();
+        let grip = glided_bool(sub(&self.id, "grip"), &t, held, t.motion_base, 0.2, window, cx);
 
-        let from_pos = {
-            let cell = cell.clone();
-            move |x: Pixels| -> Option<u32> {
-                let b = cell.bounds.get()?;
-                Some(slider_value(f32::from(x), f32::from(b.origin.x), f32::from(b.size.width), min, max))
-            }
-        };
-
-        let (c_fill, c_track) = (t.accent, t.border);
-        let fill = div().h_full().rounded(t.radius_full).bg(c_fill);
-        let fill = tween(fill, sub(&self.id, "fill"), &t, frac, t.motion_fast, 0., |d, v| d.w(relative(v.clamp(0., 1.))));
-        // The thumb travels inside a layer inset by half its size, so it never leaves the track.
-        let thumb_dot = div()
-            .absolute()
-            .top(-(thumb - track_h) / 2.)
-            .ml(-(thumb / 2.))
-            .size(thumb)
-            .rounded(t.radius_full)
-            .bg(t.accent)
-            .border_2()
-            .border_color(t.bg_content)
-            .shadow_sm();
-        let thumb_dot = tween(thumb_dot, sub(&self.id, "thumb"), &t, frac, t.motion_fast, 0., |d, v| {
-            d.left(relative(v.clamp(0., 1.)))
-        });
-        let thumb_el = div().absolute().top_0().bottom_0().left(thumb / 2.).right(thumb / 2.).child(thumb_dot);
-
-        let on_change = self.on_change.clone();
-        let track = div()
-            .id(sub(&self.id, "track"))
+        let ring = focus_ring(&t);
+        let hit = div()
+            .id(sub(&self.id, "hit"))
             .relative()
-            .w_full()
-            .h(track_h)
-            .rounded(t.radius_full)
-            .bg(c_track)
-            .child(div().size_full().overflow_hidden().rounded(t.radius_full).child(fill))
-            .child(thumb_el)
+            // Taller than the track so it is easy to grab, and a little wider so the focus ring clears it.
+            .mx(-t.space_1_5)
+            .h(t.icon_xl)
+            .flex()
+            .items_center()
+            .rounded(t.radius_full);
+        let hit = if disabled { hit } else { hit.focusable().tab_stop(true).cursor_pointer().focus_visible(move |s| s.shadow(ring)) };
+        let (hit, live) = if disabled { (hit, Default::default()) } else { crate::interact::glow(hit, &t, Feel::none(), window, cx) };
+
+        let thumb = t.slider_thumb;
+        let reach = thumb / 2.;
+        let place = relative(at);
+        let side = thumb + px(2.) * live.hover + px(3.) * grip;
+        let centred = |size: Pixels| div().absolute().left(place).top_1_2().ml(-(size / 2.)).mt(-(size / 2.)).size(size).rounded(t.radius_full);
+        let halo = side + px(10.) * grip.max(0.);
+        let marks = (max > min && max - min <= MARKED_STEPS).then(|| {
+            let n = max - min;
+            let mark = px(6.);
+            // Not under the thumb, where a dimmed slider would show it through.
+            (0..=n).map(move |i| i as f32 / n as f32).filter(move |f| (f - at).abs() > 0.02).map(move |f| (f, mark)).collect::<Vec<_>>()
+        });
+        let bubble = (grip > 0.02).then(|| {
+            let shown = match (cell.held.get(), min < max) {
+                (Some(at), true) => min + (at * (max - min) as f32).round() as u32,
+                _ => value,
+            };
+            let text = self.label.as_ref().map_or_else(|| shown.to_string().into(), |f| f(shown));
+            let g = grip.clamp(0., 1.);
+            // A box wider than any value, centred on the thumb, so the bubble centres whatever its text.
+            div().absolute().left(place).ml(px(-60.)).w(px(120.)).bottom(t.icon_xl + px(4.) * g).flex().justify_center().opacity(g).child(
+                div()
+                    .px(t.space_2)
+                    .py(t.space_0_5)
+                    .rounded(t.radius_sm)
+                    .bg(t.surface_raised)
+                    .border_1()
+                    .border_color(t.border_strong)
+                    .shadow(t.shadow_raised())
+                    .text_size(t.text_xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_strong)
+                    .whitespace_nowrap()
+                    .child(text),
+            )
+        });
+
+        let bar = || div().absolute().top_1_2().mt(-(t.slider_track / 2.)).h(t.slider_track).rounded(t.radius_full);
+        // Everything is placed in the stretch the thumb's centre travels: the track minus half a thumb at each end.
+        let lane = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(reach + t.space_1_5)
+            .right(reach + t.space_1_5)
+            .child(bar().left(-reach).w(reach + t.slider_track).bg(t.accent))
+            .child(bar().left_0().w(place).bg(t.accent))
+            .children(marks.into_iter().flatten().map(|(f, m)| {
+                div().absolute().left(relative(f)).top_1_2().ml(-(m / 2.)).mt(-(m / 2.)).size(m).rounded(t.radius_full).bg(if f <= at + 0.001 { t.accent } else { t.border_strong })
+            }))
+            .when(grip > 0.02, |d| d.child(centred(halo).bg(t.accent.opacity(0.22 * grip.clamp(0., 1.)))))
+            .child(centred(side).bg(t.accent).border_2().border_color(t.bg_content).shadow_sm())
+            .children(bubble)
             .child({
-                let (cell, on_change, from_pos) = (cell.clone(), on_change.clone(), from_pos.clone());
+                let (cell, on_change, state) = (cell.clone(), self.on_change.clone(), state.clone());
                 canvas(
                     {
                         let cell = cell.clone();
                         move |bounds, _, _| cell.bounds.set(Some(bounds))
                     },
                     move |_, _, window, _| {
-                        let (cell1, cb1, fp1) = (cell.clone(), on_change.clone(), from_pos.clone());
+                        // Always listening, not only while held: the button can come up before the next frame.
+                        if disabled {
+                            return;
+                        }
+                        // Let go: the thumb settles on its value.
+                        let release = {
+                            let (cell, state) = (cell.clone(), state.clone());
+                            move |cx: &mut App| {
+                                if cell.held.take().is_some() {
+                                    state.update(cx, |_, cx| cx.notify());
+                                }
+                            }
+                        };
+                        let let_go = release.clone();
                         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
-                            if phase != gpui::DispatchPhase::Bubble || !cell1.drag.get() {
+                            if phase != gpui::DispatchPhase::Bubble || cell.held.get().is_none() {
                                 return;
                             }
                             if ev.pressed_button != Some(MouseButton::Left) {
-                                cell1.drag.set(false);
-                                return;
+                                return let_go(cx);
                             }
-                            if let (Some(v), Some(f)) = (fp1(ev.position.x), &cb1) {
+                            let Some(b) = cell.bounds.get() else { return };
+                            let (x, left, width) = (f32::from(ev.position.x), f32::from(b.origin.x), f32::from(b.size.width));
+                            cell.held.set(Some(slider_frac(x, left, width)));
+                            state.update(cx, |_, cx| cx.notify());
+                            let v = slider_value(x, left, width, min, max);
+                            if let Some(f) = on_change.as_ref().filter(|_| v != value) {
                                 f(v, window, cx);
                             }
                         });
-                        let cell2 = cell.clone();
-                        window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| cell2.drag.set(false));
+                        window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| release(cx));
                     },
                 )
                 .absolute()
                 .size_full()
             });
-        // The hit area is taller than the visible track so it is easy to grab.
-        let hit = div()
-            .id(sub(&self.id, "hit"))
-            .w_full()
-            .h(px(22.))
-            .flex()
-            .items_center()
-            .when(!disabled, |d| d.cursor_pointer())
-            .when(!disabled, {
-                let (cell, from_pos) = (cell.clone(), from_pos.clone());
-                move |d| {
-                    d.on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
-                        cell.drag.set(true);
-                        if let (Some(v), Some(f)) = (from_pos(ev.position.x), &on_change) {
-                            f(v, window, cx);
-                        }
-                    })
-                }
+        let hit = hit
+            .when(!disabled, |d| {
+                let (cell, state, on_change, on_key) = (cell.clone(), state.clone(), self.on_change.clone(), self.on_change.clone());
+                d.on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
+                    let Some(b) = cell.bounds.get() else { return };
+                    let (x, left, width) = (f32::from(ev.position.x), f32::from(b.origin.x), f32::from(b.size.width));
+                    let at = slider_frac(x, left, width);
+                    cell.leap(at);
+                    cell.held.set(Some(at));
+                    state.update(cx, |_, cx| cx.notify());
+                    let v = slider_value(x, left, width, min, max);
+                    if let Some(f) = on_change.as_ref().filter(|_| v != value) {
+                        f(v, window, cx);
+                    }
+                })
+                .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                    if ev.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let Some(v) = slider_key(&ev.keystroke.key, value, min, max) else { return };
+                    cx.stop_propagation();
+                    if let Some(f) = on_key.as_ref().filter(|_| v != value) {
+                        f(v, window, cx);
+                    }
+                })
             })
-            .child(track);
-        let scale = div()
-            .flex()
-            .justify_between()
-            .w_full()
-            .pt(t.space_1)
-            .text_size(t.text_xs)
-            .text_color(t.text_faint)
-            .children(self.scale.into_iter().map(|s| div().child(s)));
+            .child(bar().left(t.space_1_5).right(t.space_1_5).bg(fade(t.border, t.border_strong, live.hover)))
+            .child(lane);
+        let scale = (!self.scale.is_empty()).then(|| {
+            div()
+                .flex()
+                .justify_between()
+                .w_full()
+                .pt(t.space_1)
+                .text_size(t.text_xs)
+                .text_color(t.text_faint)
+                .children(self.scale.into_iter().map(|s| div().child(s)))
+        });
         div()
             .id(self.id)
             .w_full()
             .font_family(t.sans.clone())
             .when(disabled, |d| d.opacity(t.disabled_opacity))
             .child(hit)
-            .child(scale)
+            .children(scale)
     }
 }
 
@@ -495,19 +619,53 @@ impl RenderOnce for Slider {
 // Segmented control
 // ---------------------------------------------------------------------------
 
-/// A row of equal-width options with a thumb that slides to the selected one.
+/// Left edge and width of each option of a segmented control, from the width of what each one holds: the
+/// same air on both sides of every label, and none narrower than `min`.
+fn segments(contents: &[f32], pad: f32, min: f32) -> Vec<(f32, f32)> {
+    let mut x = 0.;
+    contents
+        .iter()
+        .map(|c| {
+            let w = (c + pad * 2.).ceil().max(min);
+            let at = (x, w);
+            x += w;
+            at
+        })
+        .collect()
+}
+
+/// Width of one line of text in the interface font.
+fn text_width(text: &SharedString, size: Pixels, weight: FontWeight, t: &Tokens, window: &Window) -> f32 {
+    let run = TextRun {
+        len: text.len(),
+        font: gpui::Font { weight, ..font(t.sans.clone()) },
+        color: t.text,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(window.text_system().shape_line(text.clone(), size, &[run], None).width)
+}
+
+/// A row of options with a pill that slides to the selected one. Each option is as wide as its label asks for.
 #[derive(IntoElement)]
 pub struct Segmented {
     id: ElementId,
     options: Vec<(SharedString, Option<IconName>)>,
     selected: usize,
+    width: Option<Pixels>,
     on_select: Option<SelectHandler>,
 }
 
 impl Segmented {
     /// A control over `options` (label, optional icon) with `selected` chosen.
     pub fn new(id: impl Into<ElementId>, options: Vec<(SharedString, Option<IconName>)>, selected: usize) -> Self {
-        Self { id: id.into(), options, selected, on_select: None }
+        Self { id: id.into(), options, selected, width: None, on_select: None }
+    }
+    /// This wide in all, every option the same (a form where the rows line up).
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
     }
     /// Called with the index of the option clicked.
     pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
@@ -517,22 +675,40 @@ impl Segmented {
 }
 
 impl RenderOnce for Segmented {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let n = self.options.len().max(1);
         let sel = self.selected.min(n - 1);
-        let inset = px(2.);
-        let thumb = div().absolute().top(inset).bottom(inset).rounded(t.radius_sm).bg(t.surface_raised).border_1().border_color(t.border).shadow_sm();
-        let thumb = tween(thumb, sub(&self.id, "thumb"), &t, sel as f32, t.motion_base, 0.15, move |d, v| {
-            d.left(relative(v / n as f32)).w(relative(1. / n as f32))
-        });
-        let mut buttons = div().relative().flex().w_full().h_full();
+        let contents: Vec<f32> = self
+            .options
+            .iter()
+            .map(|(label, icon)| text_width(label, t.text_sm, FontWeight::MEDIUM, &t, window) + icon.map_or(0., |_| f32::from(t.icon_sm + t.space_1_5)))
+            .collect();
+        let places = match self.width {
+            Some(w) => {
+                // (its own border and padding are outside)
+                let each = (f32::from(w - t.space_0_5 * 2.) - 2.) / n as f32;
+                (0..n).map(|i| (i as f32 * each, each)).collect()
+            }
+            None => segments(&contents, f32::from(t.space_3), f32::from(t.control_lg + t.space_5)),
+        };
+        let total: f32 = places.iter().map(|p| p.1).sum();
+        let (x, w) = places.get(sel).copied().unwrap_or((0., 0.));
+        let x = glided(sub(&self.id, "thumb-x"), &t, x, t.motion_slow, 0.12, window, cx);
+        let w = glided(sub(&self.id, "thumb-w"), &t, w, t.motion_slow, 0., window, cx);
+        // The spring may overshoot a little, never past the ends.
+        let x = x.clamp(0., (total - w).max(0.));
+        let thumb = div().absolute().top_0().bottom_0().left(px(x)).w(px(w)).rounded(t.radius_sm).bg(t.surface_raised).border_1().border_color(t.border).shadow_sm();
+        let mut row = div().relative().flex().h_full().w(px(total)).child(thumb);
         for (i, (label, icon)) in self.options.into_iter().enumerate() {
             let on = i == sel;
-            let id = ElementId::from((self.id.clone(), SharedString::from(format!("opt-{i}"))));
+            let key = |part: &str| ElementId::from((self.id.clone(), SharedString::from(format!("{part}-{i}"))));
+            let ink = glided_bool(key("ink"), &t, on, t.motion_base, 0., window, cx);
             let b = div()
-                .id(id)
-                .flex_none().w(px(86.)).whitespace_nowrap()
+                .id(key("opt"))
+                .flex_none()
+                .w(px(places[i].1))
+                .whitespace_nowrap()
                 .flex()
                 .items_center()
                 .justify_center()
@@ -540,26 +716,26 @@ impl RenderOnce for Segmented {
                 .h_full()
                 .rounded(t.radius_sm)
                 .text_size(t.text_sm)
-                .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
-                .text_color(if on { t.text_strong } else { t.text_muted })
-                .children(icon.map(|ic| Icon::new(ic).size(t.icon_sm).color(if on { t.accent_text } else { t.text_faint })))
-                .child(label);
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if on { t.text_strong } else { t.text_muted });
             let click = self.on_select.clone().map(|f| handler(move |_, w, cx| f(i, w, cx)));
-            buttons = buttons.child(interactive(b, &t, false, click, Feel::none()));
+            let feel = if on { Feel::none() } else { Feel { hover_fg: Some(t.text), ..Feel::none() } };
+            let (b, live) = alive(b, &t, false, click, feel, window, cx);
+            row = row.child(
+                b.children(icon.map(|ic| lively(Icon::new(ic).size(t.icon_sm).color(fade(t.text_faint, t.accent_text, ink)), ic, live))).child(label),
+            );
         }
         div()
-            .relative()
             .flex()
             .flex_none()
-            .h(px(32.)).w(px(86. * n as f32 + 8.))
-            .p(inset)
+            .h(t.nav_row)
+            .p(t.space_0_5)
             .rounded(t.radius_md)
             .bg(t.surface_sunken)
             .border_1()
             .border_color(t.border)
             .font_family(t.sans.clone())
-            .child(div().absolute().top(inset).bottom(inset).left(inset).right(inset).child(thumb))
-            .child(buttons)
+            .child(row)
     }
 }
 
@@ -595,25 +771,19 @@ impl CheckRow {
 }
 
 impl RenderOnce for CheckRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let checked = self.checked;
-        let (surface, border, accent, on_accent) = (t.surface, t.border_strong, t.accent, t.on_accent);
-        let (icon_xs, size, radius, thick) = (t.icon_xs, t.checkbox_size, t.radius_xs, t.border_thick);
-        let boxed = div().flex().flex_none().items_center().justify_center().size(size).mt(px(1.)).rounded(radius).border(thick);
-        let boxed = tween_bool(boxed, sub(&self.id, "box"), &t, checked, t.motion_base, 0.35, move |d, v| {
-            d.bg(blend(surface, accent, v)).border_color(blend(border, accent, v)).child(
-                Icon::new(IconName::Check).size(icon_xs).color(on_accent).scale(0.4 + 0.6 * v.max(0.)).opacity(v.clamp(0., 1.)),
-            )
-        });
+        let v = glided_bool(sub(&self.id, "box"), &t, checked, t.motion_slow, 0.35, window, cx);
         let texts = div()
             .flex()
             .flex_col()
             .child(div().text_size(t.text_md).font_weight(FontWeight::MEDIUM).text_color(t.text_strong).child(self.title))
             .children(self.detail.map(|d| div().text_size(t.text_meta).text_color(t.text_faint).child(d)));
-        let el = div().id(self.id).flex().items_start().gap(t.space_2_5).font_family(t.sans.clone()).child(boxed).child(texts);
+        let el = div().id(self.id).flex().items_start().gap(t.space_2_5).rounded(t.radius_xs).font_family(t.sans.clone());
         let click = self.on_change.map(|f| handler(move |_, w, cx| f(!checked, w, cx)));
-        interactive(el, &t, false, click, Feel::none())
+        let (el, live) = still_alive(el, &t, false, click, window, cx);
+        el.child(tick_box(&t, v, live).mt(px(1.))).child(texts)
     }
 }
 
@@ -888,6 +1058,8 @@ impl RenderOnce for KeyGrid {
 pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
     let t = tokens(cx).clone();
     let slider = window.use_keyed_state("forms-gallery-slider", cx, |_, _| 15u32);
+    let depth = window.use_keyed_state("forms-gallery-depth", cx, |_, _| 2u32);
+    let long = window.use_keyed_state("forms-gallery-long", cx, |_, _| 0usize);
     let seg = window.use_keyed_state("forms-gallery-seg", cx, |_, _| 0usize);
     let radio = window.use_keyed_state("forms-gallery-radio", cx, |_, _| 0usize);
     let check = window.use_keyed_state("forms-gallery-check", cx, |_, _| true);
@@ -916,7 +1088,10 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         })
         .collect();
     let step_w = step.clone();
-    let stepper = Stepper::new("g-stepper", items).on_select(move |i, _, cx| step_w.update(cx, |v, _| *v = i));
+    let stepper = Stepper::new("g-stepper", items).on_select(move |i, _, cx| step_w.update(cx, |v, cx| {
+            *v = i;
+            cx.notify()
+        }));
 
     let r = *radio.read(cx);
     let (ra, rb) = (radio.clone(), radio.clone());
@@ -927,11 +1102,17 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         .child(
             RadioCard::new("g-radio-a", IconName::Lock, "Cifrada con contraseña", "Se abre solo con tu contraseña.", r == 0)
                 .chip("Recomendada")
-                .on_select(move |_, _, cx| ra.update(cx, |v, _| *v = 0)),
+                .on_select(move |_, _, cx| ra.update(cx, |v, cx| {
+            *v = 0;
+            cx.notify()
+        })),
         )
         .child(
             RadioCard::new("g-radio-b", IconName::FileText, "Sin cifrar", "Se abre al instante.", r == 1)
-                .on_select(move |_, _, cx| rb.update(cx, |v, _| *v = 1)),
+                .on_select(move |_, _, cx| rb.update(cx, |v, cx| {
+            *v = 1;
+            cx.notify()
+        })),
         )
         .into_any_element();
 
@@ -944,6 +1125,8 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         .child(StrengthMeter::new("g-str-4", 4, "Fuerte"))
         .into_any_element();
 
+    let dv = *depth.read(cx);
+    let dl = depth.clone();
     let sv = *slider.read(cx);
     let sl = slider.clone();
     let slider_el = div()
@@ -954,8 +1137,18 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         .child(
             Slider::new("g-slider", 1, 60, sv)
                 .scale(["1 min", "15", "30", "60 min"])
-                .on_change(move |v, _, cx| sl.update(cx, |x, _| *x = v)),
+                .value_label(|v| format!("{v} min").into())
+                .on_change(move |v, _, cx| sl.update(cx, |x, cx| {
+                    *x = v;
+                    cx.notify()
+                })),
         )
+        .child(div().pt(t.space_2).text_size(t.text_sm).child(format!("Profundidad: {dv}")))
+        .child(Slider::new("g-slider-few", 1, 5, dv).on_change(move |v, _, cx| dl.update(cx, |x, cx| {
+            *x = v;
+            cx.notify()
+        })))
+        .child(Slider::new("g-slider-off", 1, 5, 3).disabled(true))
         .into_any_element();
 
     let sg = seg.clone();
@@ -964,13 +1157,33 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         vec![("Sistema".into(), Some(IconName::Monitor)), ("Oscuro".into(), Some(IconName::Moon)), ("Claro".into(), Some(IconName::Sun))],
         *seg.read(cx),
     )
-    .on_select(move |i, _, cx| sg.update(cx, |x, _| *x = i))
-    .into_any_element();
+    .on_select(move |i, _, cx| sg.update(cx, |x, cx| {
+        *x = i;
+        cx.notify()
+    }));
+    let lg = long.clone();
+    let labels = ["Fila de iconos", "Lista", "Réplica de la organización"];
+    let segmented = div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(t.space_2)
+        .child(segmented)
+        .child(Segmented::new("g-seg-long", labels.iter().map(|l| (SharedString::from(*l), None)).collect(), *long.read(cx)).on_select(move |i, _, cx| {
+            lg.update(cx, |x, cx| {
+                *x = i;
+                cx.notify()
+            })
+        }))
+        .into_any_element();
 
     let ck = check.clone();
     let check_el = CheckRow::new("g-check", *check.read(cx), "Entiendo lo que cambia")
         .detail("Una casilla con texto de apoyo.")
-        .on_change(move |v, _, cx| ck.update(cx, |x, _| *x = v))
+        .on_change(move |v, _, cx| ck.update(cx, |x, cx| {
+            *x = v;
+            cx.notify()
+        }))
         .into_any_element();
 
     let settings = SettingsSection::new("Sección de ajustes")
@@ -1003,7 +1216,10 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
             ["ABCD", "EFGH", "JKMN", "PQRS", "TVWX", "YZ01", "2345", "6789"].iter().map(|g| SharedString::from(*g)).collect(),
         )
         .epoch(ep))
-        .child(crate::prelude::Button::new("g-key-replay", "Repetir").sm().on_click(move |_, _, cx| ep_w.update(cx, |v, _| *v += 1)))
+        .child(crate::prelude::Button::new("g-key-replay", "Repetir").sm().on_click(move |_, _, cx| ep_w.update(cx, |v, cx| {
+            *v += 1;
+            cx.notify()
+        })))
         .into_any_element();
 
     div()
@@ -1025,6 +1241,58 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_are_as_wide_as_their_labels() {
+        let p = segments(&[20., 90., 35.5], 12., 56.);
+        assert_eq!(p, vec![(0., 56.), (56., 114.), (170., 60.)]);
+        // Long labels keep their air on both sides.
+        assert!(p[1].1 >= 90. + 24.);
+        assert!(segments(&[], 12., 56.).is_empty());
+    }
+
+    #[test]
+    fn keys_move_the_slider_within_its_range() {
+        assert_eq!(slider_key("left", 1, 1, 60), Some(1));
+        assert_eq!(slider_key("right", 59, 1, 60), Some(60));
+        assert_eq!(slider_key("right", 60, 1, 60), Some(60));
+        assert_eq!(slider_key("pageup", 10, 1, 60), Some(15));
+        assert_eq!(slider_key("pagedown", 2, 0, 3), Some(1));
+        assert_eq!(slider_key("home", 30, 1, 60), Some(1));
+        assert_eq!(slider_key("end", 30, 1, 60), Some(60));
+        assert_eq!(slider_key("a", 30, 1, 60), None);
+    }
+
+    fn cell_at(frac: f32) -> (SliderCell, Instant) {
+        let c = SliderCell::new(frac);
+        let t0 = c.last.get();
+        (c, t0)
+    }
+
+    #[test]
+    fn the_thumb_glides_to_a_far_click_and_sticks_while_dragged() {
+        let glide = Duration::from_millis(160);
+        let (c, t0) = cell_at(0.);
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        assert_eq!(c.frame(0., t0, glide, false), (0., false));
+        // pressed far away: it starts where it was
+        c.leap(0.8);
+        c.held.set(Some(0.8));
+        let (p, moving) = c.frame(0.8, ms(0), glide, false);
+        assert!(p < 0.01 && moving);
+        let (p, _) = c.frame(0.8, ms(60), glide, false);
+        assert!(p > 0.1 && p < 0.8, "{p}");
+        let (p, moving) = c.frame(0.8, ms(1000), glide, false);
+        assert_eq!((p, moving), (0.8, false));
+        // dragging: exactly where the pointer is, at once
+        c.held.set(Some(0.43));
+        assert_eq!(c.frame(0.5, ms(1010), glide, false), (0.43, false));
+        // let go: it starts from there toward the value
+        c.held.set(None);
+        let (p, moving) = c.frame(0.5, ms(1020), glide, false);
+        assert!((p - 0.43).abs() < 1e-3 && moving);
+        assert_eq!(c.frame(0.5, ms(3000), glide, false), (0.5, false));
+    }
 
     #[test]
     fn slider_value_snaps_and_clamps() {

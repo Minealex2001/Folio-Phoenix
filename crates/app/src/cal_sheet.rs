@@ -1056,10 +1056,9 @@ fn probe(cell: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
 }
 
 /// A field-like button (date, repetition).
-fn field_button(id: impl Into<gpui::ElementId>, t: &Tokens, open: bool, warn: bool) -> gpui::Stateful<gpui::Div> {
+fn field_button(id: impl Into<gpui::ElementId>, t: &Tokens, open: bool, warn: bool) -> folio_ui::Tap {
     let hover = t.border_strong;
-    div()
-        .id(id)
+    folio_ui::tap(id)
         .relative()
         .flex()
         .flex_none()
@@ -1109,10 +1108,9 @@ fn stepper(id: &'static str, value: u32, t: &Tokens, on: impl Fn(i32, &mut Windo
 }
 
 /// Two or more choices as joined pills (used where the labels are too long for `Segmented`).
-fn choice_pill(id: impl Into<gpui::ElementId>, label: String, on: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+fn choice_pill(id: impl Into<gpui::ElementId>, label: String, on: bool, t: &Tokens) -> folio_ui::Tap {
     let hover = t.surface_hover;
-    div()
-        .id(id)
+    folio_ui::tap(id)
         .flex()
         .flex_none()
         .items_center()
@@ -1284,8 +1282,7 @@ impl EventSheet {
                 let chips = div().flex().gap(px(5.)).children((0..7u32).map(move |i| (i + first) % 7).map(|wd| {
                     let on = r.weekdays.contains(&wd);
                     let hover = t.border_strong;
-                    div()
-                        .id(("fs-wd", wd as usize))
+                    folio_ui::tap(("fs-wd", wd as usize))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1483,8 +1480,7 @@ impl EventSheet {
                 let col = cal_color(t, &c.color);
                 let hover = t.surface_hover;
                 let id = c.id.clone();
-                div()
-                    .id(("fs-cal", i))
+                folio_ui::tap(("fs-cal", i))
                     .flex()
                     .items_center()
                     .gap(t.space_1_5)
@@ -1519,8 +1515,7 @@ impl EventSheet {
             ("Crear reunión desde este evento", "Crea la nota de reunión enlazada al evento, lista para grabar y transcribir.")
         };
         let hover = t.surface_hover;
-        let card = div()
-            .id("fs-meet")
+        let card = folio_ui::tap("fs-meet")
             .flex()
             .items_center()
             .gap(t.space_3)

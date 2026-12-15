@@ -322,7 +322,7 @@ impl LinksPanel {
                     .text_color(t.text_muted)
                     .child(SharedString::from(label.to_uppercase())),
             )
-            .child(Counter::new(count))
+            .child(Counter::new(count).animated("links-count"))
             .into_any_element()
     }
 

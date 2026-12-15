@@ -178,8 +178,7 @@ impl DriveView {
         let hover_bg: Hsla = gpui::white().opacity(0.12);
 
         let btn = |id: &'static str, icon: IconName, label: Option<&str>| {
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .h(px(32.))
                 .min_w(px(32.))
                 .px(if label.is_some() { t.space_3 } else { px(0.) })
@@ -257,8 +256,7 @@ impl DriveView {
         };
 
         let arrow = |id: &'static str, icon: IconName, delta: isize, left: bool| {
-            let el = div()
-                .id(id)
+            let el = folio_ui::tap(id)
                 .absolute()
                 .top(px(area.1 / 2. - 22.))
                 .size(px(44.))
