@@ -131,6 +131,16 @@ impl ChatProvider for AnthropicProvider {
         }
         Ok(out)
     }
+
+    /// `GET /v1/models/{id}` → `max_input_tokens` (https://platform.claude.com/docs/en/api/models-list).
+    fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
+        if self.cfg.model.trim().is_empty() {
+            return Ok(None);
+        }
+        let url = format!("{}/models/{}", self.cfg.base_url, encode(self.cfg.model.trim()));
+        let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.headers())?;
+        Ok(crate::types::positive_u32(v.get("max_input_tokens")))
+    }
 }
 
 /// Percent-encodes a query value.

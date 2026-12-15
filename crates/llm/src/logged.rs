@@ -51,6 +51,9 @@ impl ChatProvider for Logged {
     fn model(&self) -> &str {
         self.inner.model()
     }
+    fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
+        self.inner.model_context_max()
+    }
 
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
         let started = Instant::now();

@@ -157,3 +157,11 @@ fn list_models_follows_pages() {
     assert_eq!(server.request(1).path, "/v1/models?limit=1000&after_id=claude-a");
     assert_eq!(server.request(1).header("x-api-key"), Some(KEY));
 }
+
+#[test]
+fn model_context_from_max_input_tokens() {
+    let server = Server::start(vec![Reply::json(200, r#"{"type":"model","id":"claude-a","display_name":"A","created_at":"2026-01-01T00:00:00Z","max_input_tokens":200000,"max_tokens":64000}"#)]);
+    let p = provider_for(config(ProviderKind::Anthropic, &server.base, "claude-a", Some(KEY)));
+    assert_eq!(p.model_context_max().unwrap(), Some(200_000));
+    assert_eq!(server.request(0).path, "/v1/models/claude-a");
+}

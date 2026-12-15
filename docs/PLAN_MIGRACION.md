@@ -1415,3 +1415,15 @@ importación de Notion real de punta a punta.
 - Probado: pruebas del espacio de trabajo en verde; Folio abierto con libreta temporal y Quill simulado, registro
   revisado (arranque, copia, pregunta de principio a fin). Sin probar: proveedores reales, una reunión real,
   calendario con cuenta real; el stderr real de Copilot y de servidores MCP. macOS y Linux: solo compila.
+
+## Contexto de los modelos en la nube y consumo (2026-12-15)
+
+- El dueño vio que con GitHub Copilot en «auto» Quill marcaba 32K, igual que su nivel local: todos los modelos en la
+  nube usaban 32K fijos. Decidido: leer el máximo real y elegir nivel (Ahorro, Normal por defecto, Amplio, Máximo)
+  en la tarjeta de cada conexión, calculados sobre el máximo de cada modelo (1/8, 1/4, 1/2, todo), sin cifras fijas. Detalle en `docs/QUILL_ARQUITECTURA.md` (Contexto).
+- Probado en la app (Windows, conexión OpenAI sin clave): la tarjeta, los cuatro niveles y que se guardan. Pruebas
+  de la lectura con Claude, Gemini y Mistral contra servidores de imitación. Sin probar: con claves reales, y si
+  Copilot CLI envía `usage_update` (lo dirá el registro tras una respuesta).
+- Consumo: maqueta `crates/ui/mockup/quill/consumo.html` para que el dueño la valide antes de hacer nada. Primera
+  revisión del dueño: nada de consumo por mensaje, solo el total de la conversación en una esquina.
+- Pendiente (dueño, para otra tarea): elegir el esfuerzo de razonamiento en los modelos en la nube.

@@ -176,7 +176,7 @@ impl ChatProvider for WithContext {
 /// `https://<host>/<path>` is sent to `<server>/<host>/<path>` instead, so the set-up flow (regions, «Avanzado», the
 /// model picker, a refused key) can be tried against a local stand-in without touching any real service. The rest of
 /// the app (egress line, consent, saved preferences) still sees the real address.
-fn test_wire_url(url: &str) -> String {
+pub(crate) fn test_wire_url(url: &str) -> String {
     // (a GitHub host for Copilot is not an API address: never rewritten; see `folio_llm::acp`)
     if url.ends_with(".ghe.com") {
         return url.to_string();

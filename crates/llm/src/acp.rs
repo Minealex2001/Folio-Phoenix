@@ -416,7 +416,10 @@ impl ChatProvider for CopilotAcp {
                     on_event(ChatEvent::Token(text.to_string()));
                 }
                 "agent_thought_chunk" if !text.is_empty() => on_event(ChatEvent::Reasoning(text.to_string())),
-                _ => {}
+                "usage_update" => record_usage(&self.cfg.model, u),
+                "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "user_message_chunk" => {}
+                // the kind's name only: to see what this Copilot version sends
+                other => folio_log::debug("acp: session update not used", &[("kind", folio_log::text(other))]),
             }
         };
         let prompt = json!([{ "type": "text", "text": flatten(&req.messages) }]);
@@ -437,6 +440,45 @@ impl ChatProvider for CopilotAcp {
         let r = s.call("session/new", json!({ "cwd": s.cwd_str(), "mcpServers": [] }), &cancel, None, &mut |_| {})?;
         Ok(models_of(&r))
     }
+}
+
+/// What Copilot said about its context in a session (ACP `usage_update`, stable since June 2026:
+/// https://agentclientprotocol.com/protocol/v1/prompt-turn#session-usage-updates).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportedUsage {
+    /// The model's context window (tokens).
+    pub size: u32,
+    /// Tokens in the context at that moment.
+    pub used: u64,
+    /// The session's cumulative cost, when Copilot sends it (`currency` may be "credits").
+    pub cost: Option<(f64, String)>,
+}
+
+static REPORTED: std::sync::Mutex<Option<std::collections::HashMap<String, ReportedUsage>>> = std::sync::Mutex::new(None);
+
+fn model_key(model: &str) -> String {
+    let m = model.trim();
+    if m.is_empty() { DEFAULT_MODEL.to_string() } else { m.to_string() }
+}
+
+/// Keep a `usage_update` (fields `used`, `size`, optional `cost {amount, currency}`). Logs numbers only.
+pub fn record_usage(model: &str, u: &Value) {
+    let Some(size) = crate::types::positive_u32(u.get("size")) else { return };
+    let used = u.get("used").and_then(Value::as_u64).unwrap_or(0);
+    let cost = u.get("cost").filter(|c| !c.is_null()).and_then(|c| Some((c.get("amount")?.as_f64()?, c.get("currency").and_then(Value::as_str).unwrap_or("").to_string())));
+    folio_log::debug("acp: usage update", &[("size", (size as u64).into()), ("used", used.into()), ("has_cost", cost.is_some().into())]);
+    REPORTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(model_key(model), ReportedUsage { size, used, cost });
+}
+
+/// The last `usage_update` Copilot sent for this model (its own choice when `model` is empty or [`DEFAULT_MODEL`]);
+/// `None` until an answer brings one (Copilot may never send it).
+pub fn reported_usage(model: &str) -> Option<ReportedUsage> {
+    REPORTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&model_key(model)).cloned()
+}
+
+/// The model's context window as Copilot reported it.
+pub fn reported_context(model: &str) -> Option<u32> {
+    reported_usage(model).map(|r| r.size)
 }
 
 /// The model ids a `session/new` result offers.

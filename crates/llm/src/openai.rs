@@ -286,6 +286,17 @@ impl ChatProvider for OpenAiCompat {
             .filter(|id| self.cfg.kind != ProviderKind::Meta || !["image", "voice", "transcribe", "sam-"].iter().any(|x| id.contains(x)))
             .collect())
     }
+
+    /// Mistral: `GET /v1/models/{id}` → `max_context_length` (https://docs.mistral.ai/api/endpoint/models). The others
+    /// served here do not say (OpenAI's model object has no such field; LM Studio and the engine go their own way).
+    fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
+        if self.cfg.kind != ProviderKind::Mistral || self.cfg.model.trim().is_empty() {
+            return Ok(None);
+        }
+        let url = format!("{}/models/{}", self.cfg.base_url, crate::anthropic::encode(self.cfg.model.trim()));
+        let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.auth_headers())?;
+        Ok(crate::types::positive_u32(v.get("max_context_length")))
+    }
 }
 
 struct OpenAiParser {

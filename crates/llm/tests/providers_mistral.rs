@@ -122,3 +122,11 @@ fn list_models_keeps_chat_models() {
     assert_eq!(p.list_models().unwrap(), vec!["mistral-small-latest".to_string()]);
     assert_eq!(server.request(0).path, "/v1/models");
 }
+
+#[test]
+fn model_context_from_the_model_card() {
+    let server = Server::start(vec![Reply::json(200, r#"{"id":"mistral-small-latest","object":"model","max_context_length":131072,"capabilities":{"completion_chat":true}}"#)]);
+    let p = provider_for(config(ProviderKind::Mistral, &server.base, "mistral-small-latest", Some(KEY)));
+    assert_eq!(p.model_context_max().unwrap(), Some(131_072));
+    assert_eq!(server.request(0).path, "/v1/models/mistral-small-latest");
+}
