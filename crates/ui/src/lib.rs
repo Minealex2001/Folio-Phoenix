@@ -14,6 +14,7 @@ mod motion_fx;
 mod tokens;
 
 pub mod data;
+pub mod emoji;
 pub mod forms;
 pub mod navigation;
 pub mod overlays;

@@ -409,6 +409,9 @@ Sin verificar o verde:
       se recuerda al reiniciar (`notified.rs`, solo hashes). Una vez movida con «Solo este» conserva su
       nota (`cal_meet::replacement`, sin escribir nada). Las notas se abren en pestaña nueva salvo que el
       usuario elija «La actual» en Ajustes › Reuniones.
+- **Notas** (2026-12-15, rama `claude/cool-rubin-rh9yde`, detalle en el plan): arrastrar y mover en el
+  árbol, carpetas, renombrar en línea, icono, portada, descripción, propiedades y etiquetas en la cabecera.
+  Probado en Linux bajo Xvfb; Windows y macOS sin probar.
 - **Grafo:** estados de error, vacío y bloqueo.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes

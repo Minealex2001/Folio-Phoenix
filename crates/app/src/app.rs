@@ -115,6 +115,8 @@ pub struct SidebarRow {
     pub title: SharedString,
     pub emoji: Option<SharedString>,
     pub depth: u32,
+    /// A folder (`isFolder` in the page's meta): it only holds pages, a click opens or closes it.
+    pub folder: bool,
 }
 
 impl SidebarRow {
@@ -128,6 +130,7 @@ fn rows_from(tree: Vec<PageTreeEntry>) -> Vec<SidebarRow> {
         .map(|e| SidebarRow {
             id: e.meta.id,
             title: e.meta.title.into(),
+            folder: e.meta.extra.get("isFolder").and_then(|v| v.as_bool()).unwrap_or(false),
             emoji: e.meta.emoji.filter(|s| !s.trim().is_empty()).map(Into::into),
             depth: e.depth,
         })
@@ -148,6 +151,8 @@ pub enum MenuKind {
     Notebooks,
     /// Context menu of a tree row (page id).
     Tree(String),
+    /// The «+» of the «Espacios» header: a page or a folder at the root.
+    TreeNew,
     BlockType,
 }
 
@@ -197,7 +202,7 @@ pub struct FolioApp {
     pub(crate) data_dir: Option<PathBuf>,
     pub(crate) rows: Vec<SidebarRow>,
     /// Nesting level of every row (for the tree maths).
-    depths: Vec<u32>,
+    pub(crate) depths: Vec<u32>,
     /// Rows whose children are shown.
     pub(crate) expanded: HashSet<String>,
     /// Rows currently shown in the sidebar (indices into `rows`).
@@ -207,6 +212,8 @@ pub struct FolioApp {
     pub(crate) sidebar_scroll: UniformListScrollHandle,
     pub(crate) sidebar_message: Option<(SharedString, bool)>,
     pub(crate) sidebar_focus: FocusHandle,
+    /// Drag and drop, inline rename and «Mover a…» in the page tree (`tree_ui.rs`).
+    pub(crate) tree_ui: crate::tree_ui::TreeUi,
     pub(crate) tabs: Tabs,
     /// Page waiting for the trash confirmation (id, title).
     pub(crate) trash_target: Option<(String, SharedString)>,
@@ -335,6 +342,8 @@ impl FolioApp {
             PageEvent::OpenPage { page_id } => this.go_to(page_id, Dest::Current, None, false, cx),
             PageEvent::OpenPageInNewTab { page_id } => this.go_to(page_id, Dest::NewTab, None, false, cx),
             PageEvent::PageCreated => this.reload_tree(None, cx),
+            // the icon or a header field was stored: tree rows and tabs pick up the new icon
+            PageEvent::MetaChanged { .. } => this.reload_tree(None, cx),
             PageEvent::BenchFrame => {
                 // Round 1 is the cold open (fonts, glyphs); later rounds reopen
                 // an identical page in the warm app.
@@ -410,6 +419,7 @@ impl FolioApp {
             sidebar_scroll: UniformListScrollHandle::new(),
             sidebar_message: None,
             sidebar_focus: cx.focus_handle(),
+            tree_ui: Default::default(),
             tabs: Tabs::new(),
             trash_target: None,
             trash_dialog: Presence::new(false),
@@ -571,6 +581,7 @@ impl FolioApp {
             title: format!("Página sintética · {n} bloques").into(),
             emoji: Some("🧪".into()),
             depth: 0,
+            folder: false,
         }];
         self.rows_changed();
         self.selected = Some(0);
@@ -664,8 +675,8 @@ impl FolioApp {
                         }
                         None => self.page.update(cx, |p, cx| p.set_empty("Ninguna página tiene bloques", cx)),
                     }
-                } else if !self.rows.is_empty() {
-                    let id = self.rows[0].id.clone();
+                } else if let Some(first) = self.rows.iter().find(|r| !r.folder) {
+                    let id = first.id.clone();
                     self.go_to(&id, Dest::Current, None, false, cx);
                 }
             }
@@ -786,14 +797,14 @@ impl FolioApp {
     }
 
     /// Expand the ancestors of row `ix` so that it is shown.
-    fn reveal_row(&mut self, ix: usize) {
+    pub(crate) fn reveal_row(&mut self, ix: usize) {
         for a in tree::ancestors(&self.depths, ix) {
             self.expanded.insert(self.rows[a].id.clone());
         }
         self.recompute_visible();
     }
 
-    fn crumbs_for(&self, ix: usize) -> Vec<(String, SharedString)> {
+    pub(crate) fn crumbs_for(&self, ix: usize) -> Vec<(String, SharedString)> {
         tree::ancestors(&self.depths, ix)
             .into_iter()
             .map(|a| (self.rows[a].id.clone(), self.rows[a].display_title()))
@@ -809,6 +820,11 @@ impl FolioApp {
     /// Open a page in the shown tab or in a new one (a page that is already open
     /// just gets its tab shown). `block`: scroll to it once loaded.
     pub fn go_to(&mut self, id: &str, dest: Dest, block: Option<String>, edit_title: bool, cx: &mut Context<Self>) {
+        if let Some(ix) = self.rows.iter().position(|r| r.id == id && r.folder) {
+            // A folder has no editor: it opens in the tree (search, links, the graph, the breadcrumb).
+            self.show_folder(ix, cx);
+            return;
+        }
         self.show_page_view(cx);
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else {
             self.reload_tree(Some(OpenAfter { id: id.to_string(), dest, block, edit_title }), cx);
@@ -965,6 +981,16 @@ impl FolioApp {
                         this.rows_changed();
                         this.push_directory(cx);
                         this.selected = current.and_then(|id| this.rows.iter().position(|r| r.id == id));
+                        if let Some(ix) = this.selected {
+                            // A move changes the breadcrumb of the open page (and a rename its titles).
+                            let crumbs = this.crumbs_for(ix);
+                            let shown = this.rows[ix].id.clone();
+                            this.page.update(cx, |p, cx| {
+                                if p.page_id() == Some(shown.as_str()) {
+                                    p.set_crumbs(crumbs, cx);
+                                }
+                            });
+                        }
                         for i in 0..this.tabs.len() {
                             let Some(t) = this.tabs.get(i) else { continue };
                             let id = t.page_id.clone();
@@ -1216,6 +1242,10 @@ impl FolioApp {
 
     pub(crate) fn open_selected(&mut self, cx: &mut Context<Self>) {
         if let Some(ix) = self.selected {
+            if self.rows[ix].folder {
+                self.toggle_row(ix, cx);
+                return;
+            }
             let id = self.rows[ix].id.clone();
             self.go_to(&id, Dest::Current, None, false, cx);
         }

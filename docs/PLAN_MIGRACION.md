@@ -1256,3 +1256,27 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
 - Probado en Windows con `kdrive.ps1`: abrir cada sección, cambiar, cerrar pulsando la abierta, abrir desde
   cerrado y cerrar con la ✕. Sin probar: tema claro, «Reducir movimiento», teclado (Tab/Intro) y macOS y Linux
   («solo compila» en CI). «Apps» sigue sin existir: no se añade un icono hasta que tenga contenido.
+
+## Notas: árbol y cabecera de página (2026-12-15, rama `claude/cool-rubin-rh9yde`)
+
+Pedido por el dueño: las notas iban muy por detrás (sin reordenar, sin carpetas, sin icono, sin descripción,
+nada parecido a Notion). Entregado:
+
+- Almacén (`crates/store/src/pagemeta.rs`): `description`, `cover`, `isFolder`, `properties`, `tags`,
+  `fullWidth` en el `extra` de la página, con las claves y formas del Folio anterior (las libretas importadas
+  ya las traían y no se mostraban); `create_folder`, `dissolve_folder`, `page_meta`.
+- Barra lateral (`tree_dnd.rs`, `tree_ui.rs`, `move_dialog.rs`, `chrome.rs`): arrastrar y soltar (dentro,
+  entre filas con nivel, a la raíz; ciclos rechazados; abrir al pasar 600 ms; desplazamiento en los bordes;
+  Esc cancela), «Mover a…» con búsqueda, carpetas (nueva, convertir, el clic despliega, borrar con o sin su
+  contenido), emoji en filas y pestañas, renombrar con doble clic.
+- Cabecera (`page_header.rs`, `page_header_pop.rs`, `page_props.rs`, `crates/ui/src/emoji.rs`): acciones al
+  pasar el ratón, selector de emojis (búsqueda en español e inglés, recientes, categorías, teclado), portada de
+  color o imagen (por el almacén de adjuntos), descripción, propiedades de los 7 tipos del Folio anterior,
+  «Editada …» y etiquetas. Dependencia nueva: `emojis` 0.9.1 (MIT o Apache-2.0, Unicode-3.0).
+
+Probado en Linux bajo Xvfb con xdotool. Sin probar: Windows y macOS, ratón real, una portada en libreta
+cifrada, el selector de ficheros nativo, refresco de la cabecera al restaurar del historial. Pendiente:
+icono de carpetas (no tienen cabecera), recordar qué filas están desplegadas, «Ancho completo», carpetas con
+su icono en Ctrl+K. En Linux algunos emojis salen en blanco y negro (fuente de emoji de GPUI). El Markdown
+que escribe el MCP/Quill (tablas como texto) lo lleva otra sesión: el fallo es `markdown_blocks` en
+`crates/quill/src/actions.rs`, que no usa el lector de `crates/interop/src/mdin.rs`.

@@ -53,6 +53,8 @@ pub struct TextField {
     shake_epoch: usize,
     disabled: bool,
     icon: Option<IconName>,
+    /// The small frame (inline rename in the page tree).
+    compact: bool,
     /// Caret and selection, in bytes of `value`.
     caret: Caret,
     /// The mouse button is down after a press in the field (drag selects).
@@ -134,6 +136,7 @@ impl TextField {
             shake_epoch: 0,
             disabled: false,
             icon: None,
+            compact: false,
             caret: Caret::default(),
             selecting: false,
             scroll_x: px(0.),
@@ -150,6 +153,12 @@ impl TextField {
     /// A password field (bullets, zeroizing buffer, eye button). `id` must be unique in the window.
     pub fn secret(id: &str, placeholder: &str, cx: &mut Context<Self>) -> Self {
         Self::base(id, placeholder, true, cx)
+    }
+
+    /// The small frame, to sit inside a list row (the page tree's inline rename).
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
     }
 
     /// An ordinary text field.
@@ -608,7 +617,7 @@ impl Render for TextField {
         let content = div()
             .relative()
             .w_full()
-            .h(t.text_md * 1.6)
+            .h(if self.compact { t.text_md * 1.4 } else { t.text_md * 1.6 })
             .overflow_hidden()
             .whitespace_nowrap()
             .when(self.mono, |d| d.font_family(t.mono.clone()))
@@ -619,6 +628,7 @@ impl Render for TextField {
             .focused(focused)
             .invalid(self.invalid)
             .disabled(self.disabled)
+            .size(if self.compact { folio_ui::primitives::ControlSize::Sm } else { folio_ui::primitives::ControlSize::Md })
             .content(content);
         if let Some(icon) = self.icon {
             shell = shell.icon(icon);

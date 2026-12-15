@@ -450,9 +450,13 @@ pub struct TreeRow {
     id: ElementId,
     label: SharedString,
     icon: Option<IconName>,
+    emoji: Option<SharedString>,
+    editor: Option<AnyElement>,
     depth: usize,
     disclosure: Disclosure,
     selected: bool,
+    drop_target: bool,
+    dimmed: bool,
     actions: Option<AnyElement>,
     on_click: Option<Handler>,
     on_toggle: Option<Handler>,
@@ -466,9 +470,13 @@ impl TreeRow {
             id: id.into(),
             label: label.into(),
             icon: None,
+            emoji: None,
+            editor: None,
             depth: 0,
             disclosure: Disclosure::None,
             selected: false,
+            drop_target: false,
+            dimmed: false,
             actions: None,
             on_click: None,
             on_toggle: None,
@@ -478,6 +486,26 @@ impl TreeRow {
     /// Leading icon.
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+    /// The page's own icon (an emoji), shown instead of the leading icon.
+    pub fn emoji(mut self, emoji: Option<SharedString>) -> Self {
+        self.emoji = emoji.filter(|e| !e.trim().is_empty());
+        self
+    }
+    /// Show this element (an inline rename field) instead of the label; the hover actions hide.
+    pub fn editor(mut self, editor: impl IntoElement) -> Self {
+        self.editor = Some(editor.into_any_element());
+        self
+    }
+    /// Highlight the row as the place a dragged page would go into.
+    pub fn drop_target(mut self, on: bool) -> Self {
+        self.drop_target = on;
+        self
+    }
+    /// Fade the row (the page being dragged and its subpages).
+    pub fn dimmed(mut self, on: bool) -> Self {
+        self.dimmed = on;
         self
     }
     /// Nesting level; each level indents by `tree_indent`.
@@ -527,6 +555,7 @@ impl RenderOnce for TreeRow {
             Feel { hover_bg: Some(row_hover(t)), active_bg: Some(t.surface_hover), ..Feel::none() }
         };
         let fill_id = sub_id(&self.id, "fill");
+        let dim_id = sub_id(&self.id, "dim");
         let (fill, quiet, strong) = (t.surface_hover, t.text_secondary, t.text_strong);
 
         let slot = div().flex_none().w(t.icon_xs).h(t.tree_row).flex().items_center().justify_center();
@@ -562,17 +591,46 @@ impl RenderOnce for TreeRow {
             .rounded(t.radius_sm)
             .text_size(t.text_sm)
             .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
+        let editing = self.editor.is_some();
+        let lead = match (self.emoji, self.icon) {
+            (Some(e), _) => Some(
+                div()
+                    .flex_none()
+                    .w(t.icon_md)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(t.text_sm)
+                    .line_height(t.tree_row)
+                    .overflow_hidden()
+                    .child(e)
+                    .into_any_element(),
+            ),
+            (None, Some(icon)) => {
+                Some(Icon::new(icon).size(t.icon_sm).color(if selected { t.text_strong } else { t.text_muted }).into_any_element())
+            }
+            (None, None) => None,
+        };
         let el = interactive(el, t, false, self.on_click, feel)
             .child(slot)
-            .when_some(self.icon, |d, icon| {
-                d.child(Icon::new(icon).size(t.icon_sm).color(if selected { t.text_strong } else { t.text_muted }))
+            .children(lead)
+            .child(match self.editor {
+                Some(editor) => div().flex_1().min_w_0().child(editor),
+                None => div().flex_1().min_w_0().truncate().child(self.label),
             })
-            .child(div().flex_1().min_w_0().truncate().child(self.label))
-            .when_some(self.actions, |d, actions| {
+            .when_some(self.actions.filter(|_| !editing), |d, actions| {
                 d.child(div().flex_none().flex().items_center().invisible().group_hover("tree-row", |s| s.visible()).child(actions))
             });
-        tween_bool(el, fill_id, t, selected, t.motion_base, 0., move |d, v| {
-            d.bg(blend(clear(fill), fill, v)).text_color(blend(quiet, strong, v))
+        let (target_fill, target_border) = (t.accent_soft, t.accent);
+        let target = self.drop_target;
+        // One spring for the fill: the selection's, or the accent of a drop target (with its border).
+        let el = tween_bool(el.border_1(), fill_id, t, selected || target, t.motion_base, 0., move |d, v| {
+            let to = if target { target_fill } else { fill };
+            let border = if target { blend(clear(target_border), target_border, v) } else { clear(target_border) };
+            d.bg(blend(clear(to), to, v)).border_color(border).text_color(blend(quiet, strong, v))
+        });
+        tween_bool(div().w_full().flex().flex_col().child(el), dim_id, t, self.dimmed, t.motion_fast, 0., |d, v| {
+            d.opacity(1. - 0.55 * v)
         })
     }
 }
@@ -587,6 +645,7 @@ pub struct Tab {
     id: ElementId,
     title: SharedString,
     icon: Option<IconName>,
+    emoji: Option<SharedString>,
     active: bool,
     max_width: Option<Pixels>,
     on_click: Option<Handler>,
@@ -597,11 +656,16 @@ pub struct Tab {
 impl Tab {
     /// Tab with a title.
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), title: title.into(), icon: None, active: false, max_width: None, on_click: None, on_close: None, on_aux: None }
+        Self { id: id.into(), title: title.into(), icon: None, emoji: None, active: false, max_width: None, on_click: None, on_close: None, on_aux: None }
     }
     /// Leading icon.
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+    /// The page's own icon (an emoji), shown instead of the leading icon.
+    pub fn emoji(mut self, emoji: Option<SharedString>) -> Self {
+        self.emoji = emoji.filter(|e| !e.trim().is_empty());
         self
     }
     /// Mark this tab as the visible document.
@@ -664,7 +728,8 @@ impl RenderOnce for Tab {
             .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
         let close_id = sub_id(&self.id, "close");
         let el = interactive(el, t, false, self.on_click, feel)
-            .when_some(self.icon, |d, icon| {
+            .when_some(self.emoji.clone(), |d, e| d.child(div().flex_none().text_size(t.text_sm).child(e)))
+            .when_some(self.icon.filter(|_| self.emoji.is_none()), |d, icon| {
                 d.child(Icon::new(icon).size(t.icon_sm).color(if active { t.accent } else { t.text_muted }))
             })
             .child(div().flex_1().min_w_0().truncate().child(self.title))
