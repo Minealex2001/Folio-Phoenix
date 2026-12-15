@@ -73,8 +73,20 @@ body.rm-on *,body.rm-on *:before,body.rm-on *:after{transition:none!important;an
 .chwin{max-width:640px}
 .chd{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--b);padding:0 0 10px;margin-bottom:14px}
 .chd b{font-weight:600}
-.tot{position:relative;display:inline-flex;gap:4px;align-items:center;font-size:11.5px;color:var(--t3);font-variant-numeric:tabular-nums;cursor:default;border-radius:6px;padding:1px 5px}
-.tot:hover,.tot:focus-visible{background:var(--hover);color:var(--t2)}
+.tot{position:relative;display:inline-flex;gap:4px;align-items:center;font-size:11.5px;color:var(--t3);font-variant-numeric:tabular-nums;border-radius:6px;padding:1px 5px}
+.tot{cursor:pointer;transition:background .15s,color .15s}
+.tot:hover,.tot:focus-visible{background:var(--hover);color:var(--t)}
+.tot:hover>span:first-child,.tot:focus-visible>span:first-child{text-decoration:underline;text-decoration-color:var(--b-strong);text-underline-offset:3px}
+.tipc .golink{display:flex;gap:5px;align-items:center;margin-top:8px;color:var(--ac);font-size:12px}
+.tipc .btnrow{display:flex;gap:6px;margin-top:10px;padding-top:9px;border-top:1px solid var(--b);align-items:center}
+.tipc .btnrow .b{font-size:12px;padding:3px 9px}
+.b.pri{background:var(--ac-soft);border-color:rgba(169,192,106,.45);color:var(--ac)}
+.b.pri:hover{background:rgba(169,192,106,.2)}
+.b[disabled]{opacity:.45;cursor:not-allowed}
+.b[disabled]:hover{border-color:var(--b-strong);color:var(--t);background:var(--chip)}
+.b.pri[disabled]:hover{border-color:rgba(169,192,106,.45);color:var(--ac);background:var(--ac-soft)}
+.prow{transition:background .3s var(--e-out),box-shadow .3s var(--e-out);border-radius:8px}
+.prow.hl{background:var(--ac-soft);box-shadow:0 0 0 6px var(--ac-soft)}
 .tot .c{color:var(--ac)}
 .tot .tipc{top:28px;bottom:auto;right:0;width:310px;transform:translateY(-6px)}
 .tot:hover .tipc,.tot:focus-visible .tipc{opacity:1;transform:none;pointer-events:auto}
@@ -156,10 +168,10 @@ body.rm-on *,body.rm-on *:before,body.rm-on *:after{transition:none!important;an
 <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
 <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12 3.5 3.5 0 0 0 6 19z"/></symbol>
 <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
 <symbol id="i-ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
 <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
 <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></symbol>
-<symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
 </defs></svg>
 
 <h1>Quill: cuánto consume</h1>
@@ -171,10 +183,10 @@ body.rm-on *,body.rm-on *:before,body.rm-on *:after{transition:none!important;an
 <!-- 1 -->
 <div class="frame wide">
   <h2>1 · Total de la conversación</h2>
-  <p class="note">Las respuestas <b>no llevan cifras</b>: solo conservan la pequeña etiqueta de adónde fue (equipo o proveedor). El total corrido de la conversación va, discreto, en la <b>cabecera del chat, a la derecha, junto al modelo</b>, como en Claude o Copilot: «12,4K tokens» con clave propia o modelo local; «12,4K tokens · 3 créditos» si Copilot informó de un coste; y, si Copilot no dice nada, solo un icono de información con el tooltip «GitHub Copilot no informa del consumo». Al pasar el ratón (o con el foco) sale la tarjeta con enviados y recibidos, el coste si lo hay y la aclaración de que es la cuenta de Folio. El número <b>cuenta hacia arriba</b> cuando cambia; con «Reducir movimiento» salta directo.</p>
+  <p class="note">Las respuestas <b>no llevan cifras</b>: solo conservan la pequeña etiqueta de adónde fue (equipo o proveedor). El total corrido de la conversación va, discreto, en la <b>cabecera del chat, a la derecha, junto al modelo</b>, como en Claude o Copilot: «12,4K tokens» con clave propia o modelo local; «12,4K tokens · 3 créditos» si Copilot informó de un coste; y, si Copilot no dice nada, solo un icono de información con el tooltip «GitHub Copilot no informa del consumo». Al pasar el ratón (o con el foco) sale la tarjeta con enviados y recibidos, el coste si lo hay y la aclaración de que es la cuenta de Folio, y acaba en «Ver consumo…». <b>Pulsar el total abre Ajustes › Quill › Consumo</b> (marco 3) con la fila de la conexión de esta conversación resaltada un momento; aquí, en la maqueta, salta hasta ese marco. El número <b>cuenta hacia arriba</b> cuando cambia; con «Reducir movimiento» salta directo.</p>
   <div class="chwin">
     <div class="chd"><b>Plan de lanzamiento</b><span class="sp"></span><span class="egr" id="hchip"></span>
-      <span class="tot" id="tot" tabindex="0"></span></div>
+      <span class="tot" id="tot" tabindex="0" role="button"></span></div>
     <div class="chat" id="chat1"></div>
   </div>
   <div class="sel2" role="group" aria-label="Caso de ejemplo"><span class="mt" style="font-size:12.5px">Caso:</span><span class="btns" style="margin:0" id="scsel"></span><span class="btns" style="margin:0 0 0 10px"><button onclick="addAnswer()"><svg class="i s"><use href="#i-plus"/></svg>Otra respuesta</button></span></div>
@@ -197,19 +209,21 @@ body.rm-on *,body.rm-on *:before,body.rm-on *:after{transition:none!important;an
             <div class="row"><svg class="i s"><use href="#i-cloud"/></svg><span>Esta conversación: <span class="v">41.300</span> tokens enviados · <span class="v">2.150</span> recibidos</span></div>
             <div class="sub">Cuenta de Folio en este equipo; no es la factura de Anthropic.</div>
           </div>
+          <div class="btnrow"><button class="b" type="button">Ajustar contexto…</button><span id="cmpw" data-tip=""><button class="b pri" id="cmp" type="button">Compactar ahora</button></span></div>
         </div>
       </div>
       <span class="send"><svg class="i"><use href="#i-up"/></svg></span></div>
   </div></div>
-  <p class="cap">Al pasar el ratón sobre el anillo (aquí fijada abierta): aparece con fundido y un desplazamiento de 6 px.</p>
+  <div class="sel2" role="group" aria-label="Estado del historial"><span class="mt" style="font-size:12.5px">Conversación:</span><span class="btns" style="margin:0" id="hsel"><button class="on" data-h="1">Con historial</button><button data-h="0">Recién empezada (sin historial)</button></span></div>
+  <p class="cap">Al pasar el ratón sobre el anillo (aquí fijada abierta): aparece con fundido y un desplazamiento de 6 px. «Compactar ahora» (como en contexto.html) resume lo más antiguo de la conversación para liberar contexto; sin historial que compactar queda apagado, con un tooltip que lo dice.</p>
 </div>
 
 <!-- 4 (frame order: 3 below) -->
 <div class="frame">
   <h2>4 · Límite blando opcional y aviso</h2>
-  <p class="note">En cada proveedor con clave, un interruptor «Avisarme al pasar de N tokens al mes». Es <b>solo un aviso</b>: Quill nunca se bloquea ni se detiene por él. Al cruzarlo (una vez por mes y proveedor) sale este aviso al terminar la respuesta, sin cortarla.</p>
+  <p class="note">En cada conexión con clave, un interruptor «Avisarme al pasar de N tokens al mes». Es <b>solo un aviso</b>: Quill nunca se bloquea ni se detiene por él. Al cruzarlo (una vez por mes y conexión) sale este aviso al terminar la respuesta, sin cortarla.</p>
   <div class="set" style="padding:12px 16px">
-    <div class="lim" style="grid-column:auto"><button class="sw" id="limsw" role="switch" aria-checked="true" aria-label="Avisarme al pasar de este número de tokens al mes"></button><span>Avisarme al pasar de</span><input class="num" id="limnum" value="2.000.000" aria-label="Tokens al mes" inputmode="numeric"><span>tokens al mes en <b style="color:var(--t)">Claude</b></span></div>
+    <div class="lim" style="grid-column:auto"><button class="sw" id="limsw" role="switch" aria-checked="true" aria-label="Avisarme al pasar de este número de tokens al mes"></button><span>Avisarme al pasar de</span><input class="num" id="limnum" value="2.000.000" aria-label="Tokens al mes" inputmode="numeric"><span>tokens al mes en la conexión <b style="color:var(--t)">Claude</b></span></div>
     <div class="mt" style="font-size:12px;margin-top:8px">Este mes en Claude: <span id="lused" style="color:var(--t2)">1.730.000</span> tokens (cuenta de Folio).</div>
   </div>
   <div class="btns"><button onclick="bump()">Simular otra respuesta grande (+300.000)</button><button onclick="document.getElementById('toast').classList.remove('show')">Cerrar el aviso</button></div>
@@ -222,15 +236,15 @@ body.rm-on *,body.rm-on *:before,body.rm-on *:after{transition:none!important;an
 </div>
 
 <!-- 3 -->
-<div class="frame wide">
+<div class="frame wide" id="f3">
   <h2>3 · Ajustes › Quill › Consumo</h2>
-  <p class="note">Una sección nueva. Por proveedor: tokens de hoy y de este mes con barra (la barra se escala al límite blando si lo hay, y si no al proveedor con más uso). Debajo, la advertencia de qué es la cifra. Cada proveedor con clave lleva «Ver gasto en …» (abre la consola del proveedor en el navegador); Copilot, «Ver uso en GitHub». Las barras crecen al entrar en la sección. Cambia el periodo para ver los estados.</p>
+  <p class="note">Una sección nueva. <b>Una fila por conexión, no por proveedor</b>: si tienes dos claves de OpenAI salen dos filas, cada una con el nombre de su conexión («OpenAI (UE)», «OpenAI · Trabajo»), sus propias barras y su propio «Ver gasto en OpenAI». Tokens de hoy y de este mes con barra (la barra se escala al límite blando de la conexión si lo hay, y si no a la conexión con más uso). Debajo, la advertencia de qué es la cifra. Cada conexión con clave lleva «Ver gasto en …» (abre la consola del proveedor en el navegador); Copilot, «Ver uso en GitHub». Las barras crecen al entrar en la sección. Al llegar desde el total de la conversación, la fila de esa conexión se resalta un momento.</p>
   <div class="set">
     <h3>Consumo</h3>
     <div class="sub">Tokens que Quill ha enviado y recibido, contados en este equipo.</div>
-    <div class="honest" style="margin:0 0 6px"><svg class="i"><use href="#i-info"/></svg><span><b style="color:var(--t)">Es la cuenta de Folio, no la factura del proveedor.</b> Se guarda solo en este equipo, dentro de la libreta, cifrada como ella. Ningún proveedor da el saldo ni el gasto en dinero con una clave normal, así que Folio no lo inventa: para el gasto real, usa el botón de cada proveedor.</span></div>
+    <div class="honest" style="margin:0 0 6px"><svg class="i"><use href="#i-info"/></svg><span><b style="color:var(--t)">Es la cuenta de Folio, no la factura del proveedor.</b> Se guarda solo en este equipo, dentro de la libreta, cifrada como ella. Ningún proveedor da el saldo ni el gasto en dinero con una clave normal, así que Folio no lo inventa: para el gasto real, usa el botón de cada conexión.</span></div>
     <div id="prov"></div>
-    <div class="btns"><button onclick="resetAll()"><svg class="i s"><use href="#i-reset"/></svg>Poner a cero todo el consumo contado</button><span class="mt" style="align-self:center;font-size:12px" id="resetmsg">«Poner a cero» solo borra la cuenta de Folio; no toca nada del proveedor. Pide confirmación.</span></div>
+    <div class="mt" style="font-size:12px;margin-top:10px" id="resetmsg">Cada conexión lleva su propia cuenta, aunque comparta proveedor con otra.</div>
   </div>
 </div>
 
@@ -263,10 +277,10 @@ function countTo(el,from,to,f){if(reduced()||from===to){el.textContent=f(to);ret
 
 /* ---- frame 1 ---- */
 const SC=[
- {lab:'Clave propia (Claude)',chip:'Anthropic',ic:'cloud',out:1,model:'claude-sonnet',s:10800,r:1600,per:[4210,186],prov:'Anthropic'},
- {lab:'Modelo local',chip:'Local',ic:'shield',out:0,model:'Modelo local',s:9100,r:1400,per:[3980,142],free:1,prov:'Folio'},
- {lab:'Copilot con coste',chip:'GitHub Copilot',ic:'cloud',out:1,model:'GitHub Copilot',s:10800,r:1600,per:[5030,210],cost:3,dc:0.6,prov:'GitHub'},
- {lab:'Copilot sin informar',chip:'GitHub Copilot',ic:'cloud',out:1,model:'GitHub Copilot',s:0,r:0,per:[0,0],none:1,prov:'GitHub'}
+ {lab:'Clave propia (Claude)',chip:'Anthropic',ic:'cloud',out:1,model:'claude-sonnet',s:10800,r:1600,per:[4210,186],prov:'Anthropic',conn:'Claude'},
+ {lab:'Modelo local',chip:'Local',ic:'shield',out:0,model:'Modelo local',s:9100,r:1400,per:[3980,142],free:1,prov:'Folio',conn:'Motor de Folio'},
+ {lab:'Copilot con coste',chip:'GitHub Copilot',ic:'cloud',out:1,model:'GitHub Copilot',s:10800,r:1600,per:[5030,210],cost:3,dc:0.6,prov:'GitHub',conn:'GitHub Copilot'},
+ {lab:'Copilot sin informar',chip:'GitHub Copilot',ic:'cloud',out:1,model:'GitHub Copilot',s:0,r:0,per:[0,0],none:1,prov:'GitHub',conn:'GitHub Copilot'}
 ];
 let si=0,shown=null;
 const chipH=c=>`<span class="egr ${c.out?'out':''}"><svg class="i s"><use href="#i-${c.ic}"/></svg>${c.chip}</span>`;
@@ -274,10 +288,9 @@ function answerHtml(c,t){return `<div><div class="a">${t}</div><div class="meta"
 function drawTot(animate){
   const c=SC[si],el=$('#tot'),tot=c.s+c.r;
   $('#hchip').innerHTML=chipH(c)+'';
-  if(c.none){shown=null;el.innerHTML=`<svg class="i s" style="width:13px;height:13px"><use href="#i-info"/></svg><div class="tipc"><b>GitHub Copilot no informa del consumo</b><div class="foot" style="border:0;padding:0;margin-top:4px">Folio no inventa cifras: si Copilot no las manda, no hay nada que contar. La cuota de peticiones premium solo se ve en github.com.</div></div>`;el.setAttribute('aria-label','GitHub Copilot no informa del consumo');el.title='GitHub Copilot no informa del consumo';return}
-  el.removeAttribute('title');
-  el.setAttribute('aria-label','Total de la conversación: '+fmtK(tot)+' tokens');
-  el.innerHTML=`<span id="tn"></span><span>tokens</span>${c.cost!=null?`<span class="c" id="tcw">· <span id="tcn"></span></span>`:''}<div class="tipc"><b>Total de esta conversación</b><div class="mt">${c.model} · ${c.prov}</div><div class="kv"><span>Enviados</span><span class="v">${fmt(c.s)}</span><span>Recibidos</span><span class="v">${fmt(c.r)}</span>${c.cost!=null?`<span>Coste según Copilot</span><span class="v" style="color:var(--ac)">${fmtCr(c.cost)}</span>`:''}${c.free?`<span>Coste</span><span class="v">gratis</span>`:''}</div><div class="foot">Cuenta de Folio en este equipo; no es la factura de ${c.prov==='Folio'?'nadie: todo ocurre en tu equipo':c.prov}.</div></div>`;
+  if(c.none){shown=null;el.innerHTML=`<svg class="i s" style="width:13px;height:13px"><use href="#i-info"/></svg><div class="tipc"><b>GitHub Copilot no informa del consumo</b><div class="foot" style="border:0;padding:0;margin-top:4px">Folio no inventa cifras: si Copilot no las manda, no hay nada que contar. La cuota de peticiones premium solo se ve en github.com.</div><div class="foot" style="margin-top:8px"><div class="golink" style="margin:0">Ver consumo…<svg class="i s"><use href="#i-arrow"/></svg></div></div></div>`;el.setAttribute('aria-label','GitHub Copilot no informa del consumo. Ver consumo');return}
+  el.setAttribute('aria-label','Total de la conversación: '+fmtK(tot)+' tokens. Ver consumo');
+  el.innerHTML=`<span id="tn"></span><span>tokens</span>${c.cost!=null?`<span class="c" id="tcw">· <span id="tcn"></span></span>`:''}<div class="tipc"><b>Total de esta conversación</b><div class="mt">${c.model} · ${c.prov}</div><div class="kv"><span>Enviados</span><span class="v">${fmt(c.s)}</span><span>Recibidos</span><span class="v">${fmt(c.r)}</span>${c.cost!=null?`<span>Coste según Copilot</span><span class="v" style="color:var(--ac)">${fmtCr(c.cost)}</span>`:''}${c.free?`<span>Coste</span><span class="v">gratis</span>`:''}</div><div class="foot">Cuenta de Folio en este equipo; no es la factura de ${c.prov==='Folio'?'nadie: todo ocurre en tu equipo':c.prov}.<div class="golink">Ver consumo…<svg class="i s"><use href="#i-arrow"/></svg></div></div></div>`;
   const prev=animate&&shown?shown:{t:tot,c:c.cost};
   countTo($('#tn'),prev.t,tot,fmtK);
   if(c.cost!=null)countTo($('#tcn'),prev.c,c.cost,fmtCr);
@@ -288,16 +301,36 @@ function drawSC(){$('#scsel').innerHTML=SC.map((c,i)=>`<button class="${i===si?'
 function addAnswer(){const c=SC[si];c.s+=c.per[0];c.r+=c.per[1];if(c.cost!=null)c.cost+=c.dc;
   $('#chat1').insertAdjacentHTML('beforeend',`<div class="u">Y ahora, los riesgos con más detalle.</div>`+answerHtml(c,'Tres riesgos: el proveedor de pagos, la fecha de la tienda y la migración de datos [1][2].'));drawTot(true)}
 drawSC();drawChat();drawTot(false);
+$('#tot').onclick=()=>goConsumo(SC[si].conn);
+$('#tot').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();goConsumo(SC[si].conn)}};
+let hlT;
+function goConsumo(conn){
+  $('#f3').scrollIntoView({behavior:reduced()?'auto':'smooth',block:'start'});
+  document.querySelectorAll('.prow.hl').forEach(e=>e.classList.remove('hl'));
+  const row=document.querySelector('.prow[data-conn="'+conn+'"]');if(!row)return;
+  clearTimeout(hlT);setTimeout(()=>row.classList.add('hl'),reduced()?0:350);
+  hlT=setTimeout(()=>row.classList.remove('hl'),reduced()?2400:2400)}
 
-/* ---- frame 3 ---- */
+/* ---- frame 2 ---- */
+let hist=1;
+function drawCmp(){const b=$('#cmp'),w=$('#cmpw');b.disabled=!hist;b.setAttribute('aria-disabled',!hist);w.dataset.tip=hist?'':'No hay historial que compactar: la conversación acaba de empezar.'}
+document.querySelectorAll('#hsel button').forEach(b=>b.onclick=()=>{hist=+b.dataset.h;document.querySelectorAll('#hsel button').forEach(x=>x.classList.toggle('on',x===b));drawCmp()});
+$('#cmp').onclick=()=>{if(!hist)return;hist=0;document.querySelectorAll('#hsel button').forEach(x=>x.classList.toggle('on',x.dataset.h==='0'));drawCmp()};
+const cw=$('#cmpw');
+cw.onmouseenter=()=>{if(!cw.dataset.tip)return;const t=$('#tt'),r=cw.getBoundingClientRect();t.textContent=cw.dataset.tip;t.style.left=Math.max(8,r.left-120)+'px';t.style.top=(r.bottom+8)+'px';t.classList.add('show')};
+cw.onmouseleave=()=>$('#tt').classList.remove('show');
+drawCmp();
+
+/* ---- frame 3 ---- 
 const PROV=[
- {n:'OpenAI',k:'cloud',d:128000,m:3100000,url:'la consola de OpenAI'},
- {n:'Claude',sub:'Anthropic',k:'cloud',d:410000,m:1730000,url:'la consola de Anthropic',lim:2000000},
- {n:'Gemini',k:'cloud',d:0,m:240000,url:'Google AI Studio'},
- {n:'Mistral',k:'cloud',d:22000,m:610000,url:'la consola de Mistral'},
- {n:'Meta',k:'cloud',d:0,m:0,url:'la consola de Meta'},
- {n:'DeepSeek',k:'cloud',d:9000,m:380000,url:'la consola de DeepSeek'},
- {n:'GitHub Copilot',k:'copilot',d:0,m:0,url:'github.com/settings/billing'},
+ {n:'OpenAI (UE)',pv:'OpenAI',k:'cloud',d:128000,m:3100000,url:'la consola de OpenAI'},
+ {n:'OpenAI · Trabajo',pv:'OpenAI',k:'cloud',d:54000,m:940000,url:'la consola de OpenAI'},
+ {n:'Claude',pv:'Claude',sub:'Anthropic',k:'cloud',d:410000,m:1730000,url:'la consola de Anthropic',lim:2000000},
+ {n:'Gemini',pv:'Gemini',k:'cloud',d:0,m:240000,url:'Google AI Studio'},
+ {n:'Mistral',pv:'Mistral',k:'cloud',d:22000,m:610000,url:'la consola de Mistral'},
+ {n:'Meta',pv:'Meta',k:'cloud',d:0,m:0,url:'la consola de Meta'},
+ {n:'DeepSeek',pv:'DeepSeek',k:'cloud',d:9000,m:380000,url:'la consola de DeepSeek'},
+ {n:'GitHub Copilot',pv:'GitHub',k:'copilot',d:0,m:0,url:'github.com/settings/billing'},
  {n:'Motor de Folio',k:'local',d:88000,m:2200000},
  {n:'Ollama',k:'local',d:0,m:0}
 ];
@@ -313,14 +346,12 @@ function drawProv(){
       return `<div class="brow"><span>${l}</span><div class="trkb"><i data-w="${pct}" class="${cls}"></i>${p.lim&&j==1?`<u style="right:0" title="Límite blando"></u>`:''}</div><span class="n">${fmt(v)} tokens${loc?' · gratis':''}</span></div>`}).join('')+`</div>`;
     const acts=cp?`<button class="b"><svg class="i s"><use href="#i-ext"/></svg>Ver uso en GitHub</button>`
       :loc?`<span class="mt" style="font-size:12px;text-align:center">Nada sale del equipo</span>`
-      :`<button class="b" onclick="openC('${p.url}')"><svg class="i s"><use href="#i-ext"/></svg>Ver gasto en ${p.n}</button><button class="b" onclick="zero(${i})"><svg class="i s"><use href="#i-reset"/></svg>Poner a cero</button>`;
+      :`<button class="b" onclick="openC('${p.url}')"><svg class="i s"><use href="#i-ext"/></svg>Ver gasto en ${p.pv}</button>`;
     const nm=`<div class="nm"><b>${p.n}${loc?'<span class="pill free">Gratis</span>':''}</b><span>${cp?'Vía Copilot CLI':loc?'En este equipo':'Con tu clave'}</span></div>`;
     const empty=!cp&&p.m===0&&p.d===0?`<div class="mt" style="font-size:12px">Sin uso contado todavía.</div>`:'';
-    return `<div class="prow">${nm}${empty||body}<div class="acts">${acts}</div></div>`}).join('');
+    return `<div class="prow" data-conn="${p.n}">${nm}${empty||body}<div class="acts">${acts}</div></div>`}).join('');
   requestAnimationFrame(()=>requestAnimationFrame(()=>document.querySelectorAll('.trkb i').forEach(e=>e.style.width=e.dataset.w+'%')));
 }
-function zero(i){if(!confirm('¿Poner a cero el consumo contado de '+PROV[i].n+'? Solo borra la cuenta de Folio.'))return;PROV[i].d=0;PROV[i].m=0;drawProv()}
-function resetAll(){if(!confirm('¿Poner a cero todo el consumo contado? Solo borra la cuenta de Folio en este equipo.'))return;PROV.forEach(p=>{p.d=0;p.m=0});drawProv()}
 function openC(u){$('#resetmsg').textContent='Se abriría '+u+' en el navegador (lo que gastas de verdad, según el proveedor).'}
 drawProv();
 
@@ -330,7 +361,7 @@ const num=$('#limnum'),lsw=$('#limsw');
 lsw.onclick=()=>{const on=lsw.getAttribute('aria-checked')!=='true';lsw.setAttribute('aria-checked',on);num.disabled=!on};
 function toast(on){$('#toast').classList.toggle('show',!!on)}
 function bump(){const lim=+num.value.replace(/\./g,'')||0;const was=used;used+=300000;$('#lused').textContent=fmt(used);
-  PROV[1].m=used;PROV[1].lim=lim||0;drawProv();
+  const cl=PROV.find(x=>x.n==='Claude');cl.m=used;cl.lim=lim||0;drawProv();
   if(lsw.getAttribute('aria-checked')==='true'&&was<=lim&&used>lim)toast(1)}
 
 /* ---- frame 5 ---- */

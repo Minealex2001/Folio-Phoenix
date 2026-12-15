@@ -1425,5 +1425,6 @@ importación de Notion real de punta a punta.
   de la lectura con Claude, Gemini y Mistral contra servidores de imitación. Sin probar: con claves reales, y si
   Copilot CLI envía `usage_update` (lo dirá el registro tras una respuesta).
 - Consumo: maqueta `crates/ui/mockup/quill/consumo.html` para que el dueño la valide antes de hacer nada. Primera
-  revisión del dueño: nada de consumo por mensaje, solo el total de la conversación en una esquina.
+  revisión del dueño: nada de consumo por mensaje, solo el total de la conversación en una esquina. Segunda: el total abre Ajustes › Quill › Consumo; «Compactar ahora» en la tarjeta del medidor; consumo por conexión (dos claves de OpenAI, dos filas) y sin «Poner a cero». Aprobada salvo esos cambios, ya hechos en la maqueta.
+- Probado contra las API reales con claves de un proyecto de prueba del dueño (`crates/llm/tests/live_context.rs`, solo corre con `FOLIO_TEST_GEMINI_KEY`/`_ANTHROPIC_KEY`/`_MISTRAL_KEY`): Claude dice 1M en todos sus modelos; Gemini 1.048.576 en los de texto (8K los de voz, 32K el de imágenes).
 - Pendiente (dueño, para otra tarea): elegir el esfuerzo de razonamiento en los modelos en la nube.
