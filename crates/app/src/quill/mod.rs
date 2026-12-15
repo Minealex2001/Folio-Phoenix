@@ -59,9 +59,13 @@ pub mod service;
 mod settings;
 // «Qué usa cada cosa»: the model of each task (Ajustes › Quill › Modelo y proveedor).
 mod settings_tasks;
+// «Consumo»: the conversation's total in the chat's header and Ajustes › Quill › Consumo.
+pub(crate) mod settings_usage;
 mod setup;
 mod setup_copilot;
 mod temporary;
+pub mod prices;
+pub mod usage;
 pub mod suggest;
 // Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.
 pub mod inline;
@@ -134,12 +138,14 @@ pub enum SettingsPage {
     External,
     /// The notebook's index, meaning search and the engine's models on disk.
     Index,
+    /// «Consumo»: tokens per connection, today and this month, and the soft limits (`settings_usage.rs`).
+    Usage,
 }
 
 impl SettingsPage {
     /// The pages offered today, in order.
     pub fn offered() -> &'static [SettingsPage] {
-        &[SettingsPage::General, SettingsPage::Model, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Index]
+        &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Index]
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -150,6 +156,7 @@ impl SettingsPage {
             SettingsPage::Apps => "Conectar otras apps",
             SettingsPage::External => "Herramientas externas",
             SettingsPage::Index => "Índice y motor",
+            SettingsPage::Usage => "Consumo",
         }
     }
     /// Extra words for the Ajustes search.
@@ -162,6 +169,7 @@ impl SettingsPage {
             SettingsPage::Apps => "mcp conectar apps claude desktop cursor token cliente",
             SettingsPage::External => "mcp herramientas externas servidores jira empresa oauth iniciar sesion usar otras apps",
             SettingsPage::Index => "indice busqueda significado motor modelos descargados",
+            SettingsPage::Usage => "consumo tokens gasto creditos limite coste factura uso aviso mes",
         }
     }
 }

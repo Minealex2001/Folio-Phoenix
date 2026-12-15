@@ -199,9 +199,11 @@ pub struct QuillPrefs {
     pub rules: BTreeMap<String, folio_quill::tools::Rule>,
     /// Quill in the corner (`corner.rs`): shown at all, and the pages where the user hid it.
     pub corner: CornerPrefs,
-    /// The context level chosen per connection (connection id → tokens: 4096, 8192, 16384 or 32768), for Folio's
-    /// engine and Ollama (`context.rs`). Missing: the default (the catalogue's for the engine, 8K for Ollama).
+    /// The context level chosen per connection (`context.rs`): tokens (4096, 8192, 16384 or 32768) for Folio's
+    /// engine and Ollama; the level's number (1-4) for cloud models. Missing: the default.
     pub context_levels: BTreeMap<String, u32>,
+    /// «Avisarme al pasar de N tokens al mes» per connection (`usage.rs`): a warning, never a block. Missing: off.
+    pub usage_limits: BTreeMap<String, u64>,
     /// «Qué usa cada cosa»: the model chosen per task (`Task::id` → choice). Missing: [`QuillPrefs::default_choice`].
     /// The chat's own choice is `active`, never stored here.
     pub tasks: BTreeMap<Task, TaskChoice>,
@@ -262,6 +264,7 @@ impl Default for QuillPrefs {
             rules: BTreeMap::new(),
             corner: CornerPrefs::default(),
             context_levels: BTreeMap::new(),
+            usage_limits: BTreeMap::new(),
             tasks: BTreeMap::new(),
             external: Default::default(),
             copilot_tools: false,
@@ -446,6 +449,11 @@ impl QuillPrefs {
                 .and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), u32::try_from(v.as_u64()?).ok()?))).collect())
                 .unwrap_or_default(),
+            usage_limits: v
+                .get("usageLimits")
+                .and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64().filter(|n| *n > 0)?))).collect())
+                .unwrap_or_default(),
             tasks: v
                 .get("tasks")
                 .and_then(Value::as_object)
@@ -474,6 +482,7 @@ impl QuillPrefs {
             "permissions": self.rules,
             "corner": self.corner.to_json(),
             "contextLevels": self.context_levels,
+            "usageLimits": self.usage_limits,
             "tasks": self.tasks.iter().map(|(t, c)| (t.id().to_string(), c.to_json())).collect::<serde_json::Map<String, Value>>(),
             "externalMcp": self.external.to_json(),
             "copilotTools": self.copilot_tools,
@@ -541,6 +550,7 @@ impl QuillPrefs {
         let i = self.connections.iter().position(|c| c.id == id)?;
         let gone = self.connections.remove(i);
         self.context_levels.remove(id);
+        self.usage_limits.remove(id);
         // what each task used of it goes back to its default
         self.tasks.retain(|_, c| !matches!(c, TaskChoice::Use(a) if a.connection == id));
         self.fix_active();
@@ -972,6 +982,9 @@ pub fn init(dir: Option<PathBuf>, cx: &mut App) {
         && crate::meeting_models::dir().is_none()
     {
         crate::meeting_models::init(d);
+    }
+    if let Some(d) = &dir {
+        super::usage::init(d);
     }
     cx.set_global(QuillPrefsGlobal { prefs, dir });
 }

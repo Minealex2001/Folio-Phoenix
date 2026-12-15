@@ -371,6 +371,29 @@ impl CopilotAcp {
         let host = host_name(self.cfg.base_url.trim());
         Session::start(&cli, &args, (!host.is_empty()).then_some(host), self.cfg.timeout)
     }
+
+    /// What this session cost, from Copilot's own `/usage` («session usage metrics… each model's row also shows its own
+    /// AI credit consumption (for example, `1 AIC`)»; it does not invoke the model:
+    /// https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference). Kept as the session's
+    /// cost for [`take_session_cost`]. Quiet on failure: the answer is already there.
+    fn ask_session_usage(&self, s: &mut Session, sid: &str, cancel: &CancelToken) {
+        let mut text = String::new();
+        let mut on_update = |u: &Value| {
+            if u.get("sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk") {
+                text.push_str(u.pointer("/content/text").and_then(Value::as_str).unwrap_or(""));
+            }
+        };
+        let prompt = json!([{ "type": "text", "text": "/usage" }]);
+        if let Err(e) = s.call("session/prompt", json!({ "sessionId": sid, "prompt": prompt }), cancel, Some(sid), &mut on_update) {
+            folio_log::debug("acp: usage not asked", &[("why", folio_log::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+            return;
+        }
+        let credits = credits_of_text(&text);
+        folio_log::debug("acp: session usage", &[("credits", credits.into()), ("text_chars", text.chars().count().into())]);
+        if let Some(c) = credits {
+            set_session_cost(&self.cfg.model, (c, "credits".into()));
+        }
+    }
 }
 
 /// What the model picker offers when Copilot lists none: Copilot's own choice (its default or «auto»).
@@ -416,12 +439,18 @@ impl ChatProvider for CopilotAcp {
                     on_event(ChatEvent::Token(text.to_string()));
                 }
                 "agent_thought_chunk" if !text.is_empty() => on_event(ChatEvent::Reasoning(text.to_string())),
-                _ => {}
+                "usage_update" => record_usage(&self.cfg.model, u),
+                "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "user_message_chunk" => {}
+                // the kind's name only: to see what this Copilot version sends
+                other => folio_log::debug("acp: session update not used", &[("kind", folio_log::text(other))]),
             }
         };
         let prompt = json!([{ "type": "text", "text": flatten(&req.messages) }]);
         let stop = s.call("session/prompt", json!({ "sessionId": sid, "prompt": prompt }), cancel, Some(&sid), &mut on_update)?;
         let reason = stop.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn");
+        if reason != "cancelled" && !has_session_cost(&self.cfg.model) {
+            self.ask_session_usage(&mut s, &sid, cancel);
+        }
         match reason {
             "cancelled" => Err(LlmError::cancelled()),
             "refusal" => Err(LlmError::new(ErrorKind::BadRequest, "GitHub Copilot no quiso responder a esta pregunta.").with_detail("stopReason refusal")),
@@ -437,6 +466,148 @@ impl ChatProvider for CopilotAcp {
         let r = s.call("session/new", json!({ "cwd": s.cwd_str(), "mcpServers": [] }), &cancel, None, &mut |_| {})?;
         Ok(models_of(&r))
     }
+
+    /// Asks Copilot how much context the model takes, before any question: Copilot's own `/context` command, which
+    /// «returns its output without invoking the model» (no premium request;
+    /// https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server). The figure comes from a
+    /// `usage_update` if Copilot sends one, else from the command's text ([`context_of_text`]; its format is not
+    /// documented). `None` when neither says it.
+    fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
+        let cancel = CancelToken::new();
+        let mut s = self.start()?;
+        let sid = s.open(&cancel, Vec::new())?;
+        let mut text = String::new();
+        let model = self.cfg.model.clone();
+        let mut on_update = |u: &Value| match u.get("sessionUpdate").and_then(Value::as_str).unwrap_or("") {
+            "usage_update" => record_usage(&model, u),
+            "agent_message_chunk" => text.push_str(u.pointer("/content/text").and_then(Value::as_str).unwrap_or("")),
+            _ => {}
+        };
+        let prompt = json!([{ "type": "text", "text": "/context" }]);
+        s.call("session/prompt", json!({ "sessionId": sid, "prompt": prompt }), &cancel, Some(&sid), &mut on_update)?;
+        let from_update = reported_context(&self.cfg.model);
+        let from_text = context_of_text(&text);
+        folio_log::info("acp: context asked", &[("from_update", from_update.map(|n| n as u64).into()), ("from_text", from_text.map(|n| n as u64).into()), ("text_chars", text.chars().count().into())]);
+        if let (None, Some(n)) = (from_update, from_text) {
+            REPORTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(model_key(&self.cfg.model), ReportedUsage { size: n, used: 0, cost: None });
+        }
+        Ok(from_update.or(from_text))
+    }
+}
+
+/// A token count as Copilot may write it: «128000», «128,000», «128k», «1.2M».
+fn count_token(s: &str) -> Option<u64> {
+    let s = s.trim().trim_end_matches("tokens").trim();
+    let (num, mult) = match s.chars().last()? {
+        'k' | 'K' => (&s[..s.len() - 1], 1000.),
+        'm' | 'M' => (&s[..s.len() - 1], 1_000_000.),
+        _ => (s, 1.),
+    };
+    let num = num.replace(',', "");
+    let v: f64 = num.parse().ok()?;
+    Some((v * mult).round() as u64)
+}
+
+/// The context size in the text of Copilot's `/context`: the larger side of a «used/total» pair («12.3k/128k»), else
+/// a number next to «context window» / «limit». Tolerant on purpose: the format is not documented.
+pub fn context_of_text(text: &str) -> Option<u32> {
+    let mut best: Option<u64> = None;
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '|')) {
+        if let Some((a, b)) = word.split_once('/') {
+            if let (Some(_), Some(total)) = (count_token(a), count_token(b)) {
+                best = best.max(Some(total));
+            }
+        }
+    }
+    if best.is_none() {
+        let lower = text.to_ascii_lowercase();
+        for key in ["context window", "limit", "max"] {
+            if let Some(i) = lower.find(key) {
+                let rest = &lower[i + key.len()..];
+                best = rest.split_whitespace().take(4).filter_map(|w| count_token(w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != ','))).find(|n| *n >= 1024);
+                if best.is_some() {
+                    break;
+                }
+            }
+        }
+    }
+    best.filter(|n| *n >= 1024).map(|n| n.min(u32::MAX as u64) as u32)
+}
+
+/// What Copilot said about its context in a session (ACP `usage_update`, stable since June 2026:
+/// https://agentclientprotocol.com/protocol/v1/prompt-turn#session-usage-updates).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReportedUsage {
+    /// The model's context window (tokens).
+    pub size: u32,
+    /// Tokens in the context at that moment.
+    pub used: u64,
+    /// The session's cumulative cost, when Copilot sends it (`currency` may be "credits").
+    pub cost: Option<(f64, String)>,
+}
+
+static REPORTED: std::sync::Mutex<Option<std::collections::HashMap<String, ReportedUsage>>> = std::sync::Mutex::new(None);
+/// The last session's cost per model, until taken ([`take_session_cost`]).
+static SESSION_COST: std::sync::Mutex<Option<std::collections::HashMap<String, (f64, String)>>> = std::sync::Mutex::new(None);
+
+fn set_session_cost(model: &str, cost: (f64, String)) {
+    SESSION_COST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(model_key(model), cost);
+}
+
+fn has_session_cost(model: &str) -> bool {
+    SESSION_COST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&model_key(model)))
+}
+
+/// The AI credits in the text of Copilot's `/usage` («… 1 AIC», «0.33 AIC»): the largest figure, which is the total
+/// when there is a total line and the only model's otherwise. The format is not documented: tolerant on purpose.
+pub fn credits_of_text(text: &str) -> Option<f64> {
+    let words: Vec<&str> = text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '|' | ':' | '[' | ']')).filter(|w| !w.is_empty()).collect();
+    let mut best: Option<f64> = None;
+    for (i, w) in words.iter().enumerate() {
+        let (num, unit) = match w.to_ascii_lowercase().strip_suffix("aic") {
+            Some(n) if !n.is_empty() => (n.to_string(), true),
+            _ => (w.to_string(), words.get(i + 1).is_some_and(|n| n.eq_ignore_ascii_case("aic") || n.to_ascii_lowercase().starts_with("credit"))),
+        };
+        if unit {
+            if let Ok(v) = num.replace(',', ".").parse::<f64>() {
+                best = Some(best.map_or(v, |b: f64| b.max(v)));
+            }
+        }
+    }
+    best
+}
+
+fn model_key(model: &str) -> String {
+    let m = model.trim();
+    if m.is_empty() { DEFAULT_MODEL.to_string() } else { m.to_string() }
+}
+
+/// Keep a `usage_update` (fields `used`, `size`, optional `cost {amount, currency}`). Logs numbers only.
+pub fn record_usage(model: &str, u: &Value) {
+    let Some(size) = crate::types::positive_u32(u.get("size")) else { return };
+    let used = u.get("used").and_then(Value::as_u64).unwrap_or(0);
+    let cost = u.get("cost").filter(|c| !c.is_null()).and_then(|c| Some((c.get("amount")?.as_f64()?, c.get("currency").and_then(Value::as_str).unwrap_or("").to_string())));
+    folio_log::debug("acp: usage update", &[("size", (size as u64).into()), ("used", used.into()), ("has_cost", cost.is_some().into())]);
+    if let Some(c) = cost.clone() {
+        set_session_cost(model, c);
+    }
+    REPORTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(model_key(model), ReportedUsage { size, used, cost });
+}
+
+/// The last `usage_update` Copilot sent for this model (its own choice when `model` is empty or [`DEFAULT_MODEL`]);
+/// `None` until an answer brings one (Copilot may never send it).
+pub fn reported_usage(model: &str) -> Option<ReportedUsage> {
+    REPORTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&model_key(model)).cloned()
+}
+
+/// The cost of the last session (Copilot opens one per question), once: `None` when it sent none or it was taken.
+pub fn take_session_cost(model: &str) -> Option<(f64, String)> {
+    SESSION_COST.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.remove(&model_key(model))
+}
+
+/// The model's context window as Copilot reported it.
+pub fn reported_context(model: &str) -> Option<u32> {
+    reported_usage(model).map(|r| r.size)
 }
 
 /// The model ids a `session/new` result offers.
@@ -888,6 +1059,22 @@ mod tests {
         assert!(p.contains("<conversacion>\nUsuario:\nHola\n\nQuill:\nHola, dime.\n</conversacion>"));
         assert!(p.ends_with("Usuario:\n¿Qué hay hoy?"));
         assert_eq!(flatten(&[msg(Role::User, "solo")]), "Usuario:\nsolo");
+    }
+
+    #[test]
+    fn credits_from_the_usage_command() {
+        assert_eq!(credits_of_text("gpt-x  12.3k in · 800 out  1 AIC"), Some(1.0));
+        assert_eq!(credits_of_text("model-a 0.33 AIC\nmodel-b 1 AIC\nTotal: 1.33 AIC"), Some(1.33));
+        assert_eq!(credits_of_text("Credits used: 2 credits"), Some(2.0));
+        assert_eq!(credits_of_text("Requests: 3"), None);
+    }
+
+    #[test]
+    fn context_from_the_context_command() {
+        assert_eq!(context_of_text("Context usage: 12.3k/128k tokens (10%)"), Some(128_000));
+        assert_eq!(context_of_text("System 3,200/200,000"), Some(200_000));
+        assert_eq!(context_of_text("Context window: 1M tokens"), Some(1_000_000));
+        assert_eq!(context_of_text("nothing to see"), None);
     }
 
     #[test]

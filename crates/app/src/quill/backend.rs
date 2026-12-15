@@ -110,8 +110,13 @@ pub fn fake_model_for_question(kind: ProviderKind) -> Option<String> {
     lines.get(n.min(lines.len().checked_sub(1)?)).map(|l| l.to_string())
 }
 
-/// Build the provider of `setup`: reads the key (keyring), starts the embedded engine if needed.
+/// Build the provider of `setup`: reads the key (keyring), starts the embedded engine if needed. Every request it
+/// makes is counted for the connection (`usage::Counting`).
 pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
+    make_provider_uncounted(setup, engine, cancel, step).map(|p| super::usage::Counting::wrap(p, &setup.key.id, &setup.base_url))
+}
+
+fn make_provider_uncounted(setup: &ProviderSetup, engine: &EngineHandle, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
     let kind = setup.kind;
     if kind == ProviderKind::Fake {
         // Never in release builds, whatever the preferences say.
@@ -176,7 +181,7 @@ impl ChatProvider for WithContext {
 /// `https://<host>/<path>` is sent to `<server>/<host>/<path>` instead, so the set-up flow (regions, «Avanzado», the
 /// model picker, a refused key) can be tried against a local stand-in without touching any real service. The rest of
 /// the app (egress line, consent, saved preferences) still sees the real address.
-fn test_wire_url(url: &str) -> String {
+pub(crate) fn test_wire_url(url: &str) -> String {
     // (a GitHub host for Copilot is not an API address: never rewritten; see `folio_llm::acp`)
     if url.ends_with(".ghe.com") {
         return url.to_string();
@@ -478,7 +483,7 @@ pub fn copilot_with_tools(
     let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: setup.base_url.clone(), model: setup.model.clone(), api_key: None, timeout: timeout_for(ProviderKind::Copilot) };
     let tools = AcpTools { mcp_servers: values, available, on_permission, on_tool };
     // (the CLI is found as for questions without tools: `FOLIO_COPILOT_CLI`, the PATH…)
-    Box::new(CopilotAcp::new(cfg).with_tools(tools))
+    super::usage::Counting::wrap(Box::new(CopilotAcp::new(cfg).with_tools(tools)), &setup.key.id, &setup.base_url)
 }
 
 /// Ask the model with those passages and the registry's tools (reads and changes through `host`), streaming the
@@ -829,6 +834,9 @@ pub fn end_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: S
     extra.insert("truncated".into(), Value::Bool(t.truncated));
     extra.insert("sentPassages".into(), json!(t.sent.passages));
     extra.insert("sentOpenPage".into(), Value::Bool(t.sent.from_open_page));
+    if !t.sent.usage.is_empty() {
+        extra.insert("usage".into(), t.sent.usage.to_json());
+    }
     extra.insert("sentSourcesTokens".into(), json!(t.sent.sources_tokens));
     if t.sent.with_summary {
         extra.insert("sentSummary".into(), Value::Bool(true));
@@ -935,6 +943,7 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                         sources_tokens: m.extra.get("sentSourcesTokens").and_then(Value::as_u64).unwrap_or(0) as usize,
                         with_summary: b("sentSummary"),
                         compacted: m.extra.get("compacted").and_then(Value::as_u64).unwrap_or(0) as usize,
+                        usage: m.extra.get("usage").map(super::usage::Tally::from_json).unwrap_or_default(),
                     },
                     acts,
                     images: std::mem::take(&mut asked.0),

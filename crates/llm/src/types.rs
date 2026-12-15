@@ -521,6 +521,17 @@ pub trait ChatProvider: Send + Sync {
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError>;
     /// Models the server offers (for the picker); providers without a list return an empty vec.
     fn list_models(&self) -> Result<Vec<String>, LlmError>;
+    /// The longest input the model takes (tokens), when the provider says it: Anthropic (`max_input_tokens`), Gemini
+    /// (`inputTokenLimit`) and Mistral (`max_context_length`) in their model list; `None` for the rest (OpenAI does not
+    /// say; GitHub Copilot reports it during a session, see [`crate::acp::reported_context`]).
+    fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
+        Ok(None)
+    }
+}
+
+/// A JSON number that is a usable token count (positive, fits in `u32`).
+pub(crate) fn positive_u32(v: Option<&serde_json::Value>) -> Option<u32> {
+    v.and_then(serde_json::Value::as_u64).filter(|n| *n > 0).map(|n| n.min(u32::MAX as u64) as u32)
 }
 
 /// A local embedding model. Never implemented by cloud providers: the index is built on this computer.

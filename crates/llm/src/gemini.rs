@@ -150,6 +150,18 @@ impl ChatProvider for GeminiProvider {
         }
         Ok(out)
     }
+
+    /// `GET /v1beta/models/{model}` → `inputTokenLimit` (https://ai.google.dev/api/models).
+    fn model_context_max(&self) -> Result<Option<u32>, LlmError> {
+        let model = self.cfg.model.trim();
+        let model = model.strip_prefix("models/").unwrap_or(model);
+        if model.is_empty() {
+            return Ok(None);
+        }
+        let url = format!("{}/models/{}", self.cfg.base_url, encode(model));
+        let v = sse::get_json(&self.who(), self.cfg.timeout, &url, &self.headers())?;
+        Ok(crate::types::positive_u32(v.get("inputTokenLimit")))
+    }
 }
 
 /// Separates the call id from Gemini's thought signature inside [`ToolCall::id`] (base64 has no `#`).

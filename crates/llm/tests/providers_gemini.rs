@@ -121,3 +121,11 @@ fn list_models_filters_and_strips_prefix() {
     assert_eq!(server.request(1).path, "/v1beta/models?pageSize=1000&pageToken=tok%2F2");
     assert_eq!(server.request(1).header("x-goog-api-key"), Some(KEY));
 }
+
+#[test]
+fn model_context_from_input_token_limit() {
+    let server = Server::start_with_prefix(vec![Reply::json(200, r#"{"name":"models/gemini-a","inputTokenLimit":1048576,"outputTokenLimit":65536}"#)], "/v1beta");
+    let p = provider_for(config(ProviderKind::Gemini, &server.base, "gemini-a", Some(KEY)));
+    assert_eq!(p.model_context_max().unwrap(), Some(1_048_576));
+    assert_eq!(server.request(0).path, "/v1beta/models/gemini-a");
+}

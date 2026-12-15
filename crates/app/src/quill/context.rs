@@ -45,15 +45,56 @@ pub const LEVELS: [LevelText; 4] = [
     LevelText { name: "Ultra", fits: "Varios documentos largos a la vez.", speed: "Más lenta; necesita mucha memoria." },
 ];
 
-/// The context a cloud model is used with. Their models take 128K or more, but every token is paid for and slows
-/// the answer: Quill works within 32K and compacts beyond it.
+/// The cloud levels, Ahorro / Normal / Amplio / Máximo, are not fixed numbers (owner, 2026-12-15: «que sea dinámico,
+/// no hardcodeado»): they are 1/8, 1/4, 1/2 and all of what the model takes, as its provider says it
+/// ([`cloud_levels`]). The preferences keep the level's number, 1 to 4, so it follows the model.
+pub const CLOUD_LEVEL_IDS: [u32; 4] = [1, 2, 3, 4];
+/// The level used when none was chosen: Normal (a quarter of the model; 32K for a 128K model, as before).
+pub const CLOUD_DEFAULT_LEVEL: u32 = 2;
+/// The smallest level offered: below it Quill's own instructions and tools leave little room.
+pub const CLOUD_MIN: u32 = 16_384;
+/// What a model is assumed to take when its provider does not say (OpenAI, Meta, DeepSeek; Copilot before its first
+/// answer): the levels are computed on it.
+pub const CLOUD_UNKNOWN_MAX: u32 = 131_072;
+/// What a cloud model used before the levels (kept for the tests and the default of a 128K model).
 pub const CLOUD_CONTEXT: usize = 32_768;
+
+/// The four cloud levels for a model that takes `max` tokens: 1/8, 1/4, 1/2 and all, rounded down (to a multiple of
+/// 1024 when the model's figure is one, else of 1000) and never under [`CLOUD_MIN`] (nor over `max`).
+pub fn cloud_levels(max: u32) -> [u32; 4] {
+    let unit = if max % 1024 == 0 { 1024 } else { 1000 };
+    let at = |div: u32| {
+        let v = max / div;
+        let v = if v >= unit { v / unit * unit } else { v };
+        v.max(CLOUD_MIN).min(max)
+    };
+    [at(8), at(4), at(2), max]
+}
 /// What a local server is assumed to run with when it does not say (Ollama's and LM Studio's usual default).
 pub const SERVER_DEFAULT: usize = 8192;
 
 /// The level chosen for a connection, if the user chose one (only for Folio's engine and Ollama).
 pub fn chosen_level(prefs: &super::prefs::QuillPrefs, connection: &str) -> Option<u32> {
-    prefs.context_levels.get(connection).copied().filter(|t| hardware::CONTEXT_LEVELS.contains(t))
+    prefs.context_levels.get(connection).copied().filter(|t| hardware::CONTEXT_LEVELS.contains(t) || CLOUD_LEVEL_IDS.contains(t))
+}
+
+/// Whether a provider has the cloud level selector (every model that runs outside this computer).
+pub fn has_cloud_levels(kind: ProviderKind) -> bool {
+    kind.is_cloud()
+}
+
+/// The position (0-3) of a cloud connection's chosen level; Normal when none (or a value of another kind).
+pub fn cloud_level_index(chosen: Option<u32>) -> usize {
+    let id = chosen.filter(|t| CLOUD_LEVEL_IDS.contains(t)).unwrap_or(CLOUD_DEFAULT_LEVEL);
+    (id - 1) as usize
+}
+
+/// The longest input a cloud model takes, when its provider said it (model list, or Copilot's `usage_update`).
+pub fn cloud_max(setup: &ProviderSetup) -> Option<u32> {
+    if setup.kind == ProviderKind::Copilot {
+        return folio_llm::acp::reported_context(&setup.model);
+    }
+    server_ctx(setup).and_then(|s| s.max)
 }
 
 /// Whether a provider has the level selector.
@@ -66,6 +107,14 @@ pub fn has_levels(kind: ProviderKind) -> bool {
 /// maximum; what LM Studio says it loaded; 32K for cloud models. Debug test hook: `FOLIO_QUILL_FAKE_CONTEXT=<tokens>`
 /// for the fake provider (to reach a compaction in a few questions).
 pub fn context_tokens(setup: &ProviderSetup) -> usize {
+    let n = configured_tokens(setup);
+    match learnt(setup) {
+        Some(cap) => n.min(cap as usize),
+        None => n,
+    }
+}
+
+fn configured_tokens(setup: &ProviderSetup) -> usize {
     match setup.kind {
         ProviderKind::Embedded => {
             let spec = folio_llm::catalog::by_id(&setup.model);
@@ -84,8 +133,53 @@ pub fn context_tokens(setup: &ProviderSetup) -> usize {
             .filter(|t| *t >= 1024)
             .or(setup.context.map(|t| t as usize))
             .unwrap_or(SERVER_DEFAULT),
-        _ => CLOUD_CONTEXT,
+        _ => {
+            let levels = cloud_levels(cloud_max(setup).unwrap_or(CLOUD_UNKNOWN_MAX));
+            levels[cloud_level_index(setup.context)] as usize
+        }
     }
+}
+
+// -- what the model refused (learnt while Folio runs) --------------------------------------------
+
+/// Limits learnt from a «too long» of the provider itself: what the model took is less than what it said (or than
+/// Quill's estimate). Kept until Folio closes; the provider is asked again for the model's figure at the same time.
+static LEARNT: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+/// Never learnt below this: a model that refuses even this much has another problem.
+const LEARN_FLOOR: u32 = 4096;
+
+fn learnt(setup: &ProviderSetup) -> Option<u32> {
+    LEARNT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&server_key(setup)).copied()
+}
+
+/// The provider refused a question Quill sent within `used` tokens of context: from now on the model is used with
+/// three quarters of it, and its figure is asked again. `false` when it cannot go lower (the question then fails).
+/// When the error states the model's figure (`stated`, e.g. Meta's «context length is only N tokens»), that figure,
+/// a little under, is used instead.
+pub fn learn_too_long(setup: &ProviderSetup, used: usize, stated: Option<u32>) -> bool {
+    let cap = match stated.filter(|n| (*n as usize) < used) {
+        // what the model takes, less room for the answer and the estimate's error
+        Some(n) => (n as u64 * 9 / 10) as u32,
+        None => (used as u64 * 3 / 4).min(u32::MAX as u64) as u32,
+    };
+    if cap < LEARN_FLOOR {
+        return false;
+    }
+    let key = server_key(setup);
+    let mut map = LEARNT.lock().unwrap_or_else(|e| e.into_inner());
+    let map = map.get_or_insert_with(HashMap::new);
+    if map.get(&key).is_some_and(|c| *c <= cap) {
+        return false;
+    }
+    map.insert(key.clone(), cap);
+    // the model's figure is asked again (kept meanwhile: the levels stay on it, under the limit learnt)
+    if let Some(e) = SERVER.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.get_mut(&key)) {
+        if let Some(old) = Instant::now().checked_sub(CLOUD_TTL + Duration::from_secs(1)) {
+            e.0 = old;
+        }
+    }
+    crate::diag::info("quill: context limit learnt", &[("provider", setup.kind.id().into()), ("tokens", (cap as u64).into())]);
+    true
 }
 
 // -- what local servers say (cached; read on background threads) ---------------------------------
@@ -101,6 +195,8 @@ pub struct ServerCtx {
 
 static SERVER: Mutex<Option<HashMap<String, (Instant, ServerCtx)>>> = Mutex::new(None);
 const SERVER_TTL: Duration = Duration::from_secs(30);
+/// A cloud model's limit does not change: asked again once an hour (and not hammered when the answer fails).
+const CLOUD_TTL: Duration = Duration::from_secs(3600);
 
 fn server_key(setup: &ProviderSetup) -> String {
     format!("{}|{}|{}", setup.kind.id(), setup.base_url, setup.model)
@@ -114,14 +210,42 @@ pub fn server_ctx(setup: &ProviderSetup) -> Option<ServerCtx> {
 /// Whether it is time to ask the server again.
 fn server_stale(setup: &ProviderSetup) -> bool {
     match SERVER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&server_key(setup))) {
-        Some((at, _)) => at.elapsed() > SERVER_TTL,
+        Some((at, _)) => at.elapsed() > if setup.kind.is_cloud() { CLOUD_TTL } else { SERVER_TTL },
         None => true,
     }
 }
 
-/// Ask Ollama (`/api/show`) or LM Studio (its REST API) about the model. Blocking; a failure keeps the default.
+/// Whether Folio asks the provider about the model's context (Ollama, LM Studio, and the cloud providers whose model
+/// list says it: Anthropic, Gemini, Mistral).
+pub fn asks_server(kind: ProviderKind) -> bool {
+    matches!(kind, ProviderKind::Ollama | ProviderKind::LmStudio) || kind.is_cloud()
+}
+
+/// Ask Ollama (`/api/show`), LM Studio (its REST API) or a cloud provider's model list about the model. Blocking; a
+/// failure keeps the default.
 pub fn refresh_server_ctx(setup: &ProviderSetup) {
-    if !matches!(setup.kind, ProviderKind::Ollama | ProviderKind::LmStudio) || setup.model.trim().is_empty() {
+    if !asks_server(setup.kind) || setup.model.trim().is_empty() {
+        return;
+    }
+    if setup.kind.is_cloud() {
+        // OpenAI and Meta are read from their public model pages and Copilot from its `/context`: no key needed
+        let key = if setup.kind.needs_key() { super::keys::load(&setup.key) } else { None };
+        let key_needed = matches!(setup.kind, ProviderKind::Anthropic | ProviderKind::Gemini | ProviderKind::Mistral | ProviderKind::DeepSeek);
+        let max = if key_needed && key.is_none() {
+            None
+        } else {
+            let timeout = Duration::from_secs(if setup.kind == ProviderKind::Copilot { 60 } else { 8 });
+            let cfg = folio_llm::ProviderConfig { kind: setup.kind, base_url: backend::test_wire_url(&setup.base_url), model: setup.model.clone(), api_key: key, timeout };
+            match folio_llm::provider_for(cfg).model_context_max() {
+                Ok(m) => m,
+                Err(e) => {
+                    crate::diag::info("quill: model context not read", &[("provider", setup.kind.id().into()), ("why", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+                    None
+                }
+            }
+        };
+        crate::diag::debug("quill: model context", &[("provider", setup.kind.id().into()), ("max", max.map(|m| m as u64).unwrap_or(0).into())]);
+        SERVER.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(server_key(setup), (Instant::now(), ServerCtx { loaded: None, max }));
         return;
     }
     let cfg = folio_llm::ProviderConfig { kind: setup.kind, base_url: setup.base_url.clone(), model: setup.model.clone(), api_key: None, timeout: Duration::from_secs(4) };
@@ -341,7 +465,7 @@ impl QuillHub {
             self.ctx.machine_task = true;
             std::thread::Builder::new().name("folio-quill-machine".into()).spawn(probe_machine).ok();
         }
-        if matches!(setup.kind, ProviderKind::Ollama | ProviderKind::LmStudio) && !self.ctx.server_task && server_stale(setup) {
+        if asks_server(setup.kind) && !self.ctx.server_task && server_stale(setup) {
             self.ctx.server_task = true;
             let s = setup.clone();
             let task = cx.background_spawn(async move { refresh_server_ctx(&s) });
@@ -367,7 +491,8 @@ impl QuillHub {
         let m = self.meter(surface, cx)?;
         let frac = m.breakdown.fraction().clamp(0., 1.);
         let (ok, warn, bad, track) = (t.accent, t.warning, t.danger, t.border_strong);
-        let tip = CtxTip { meter: m.clone(), hub: cx.entity().downgrade(), local: has_levels(m.provider) || m.provider == ProviderKind::LmStudio, busy: self.busy() || self.ctx.compacting.is_some(), history: self.chat.turns.iter().any(in_history) };
+        let usage = super::settings_usage::conv_total(&self.chat.turns);
+        let tip = CtxTip { meter: m.clone(), hub: cx.entity().downgrade(), local: has_levels(m.provider) || m.provider == ProviderKind::LmStudio || has_cloud_levels(m.provider), busy: self.busy() || self.ctx.compacting.is_some(), history: self.chat.turns.iter().any(in_history), usage };
         let ring = div().size(px(18.));
         let ring = tween(ring, SharedString::from(format!("quill-ctx-ring-{}", surface as usize)), t, frac, t.motion_slow, 0., move |d, v: f32| {
             let color = ring_color(v, ok, warn, bad);
@@ -624,6 +749,9 @@ impl QuillHub {
     /// The «Contexto» block of a connection's card (mockup frame 3): engine and Ollama get the four levels, LM Studio
     /// says what it loaded.
     pub(crate) fn render_context_card(&mut self, c: &super::prefs::Connection, model: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if has_cloud_levels(c.kind) {
+            return self.render_cloud_context_card(c, model, t, cx);
+        }
         if !(has_levels(c.kind) || c.kind == ProviderKind::LmStudio) || model.trim().is_empty() {
             return None;
         }
@@ -736,6 +864,122 @@ impl QuillHub {
         if c.kind == ProviderKind::Ollama {
             card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Ollama carga el modelo con este contexto en la primera pregunta (options.num_ctx)."));
         }
+        Some(card.into_any_element())
+    }
+}
+
+/// What each cloud level means (mockup `consumo.html`, last frame).
+pub const CLOUD_LEVEL_TEXT: [LevelText; 4] = [
+    LevelText { name: "Ahorro", fits: "Unas cuantas páginas y una conversación normal.", speed: "" },
+    LevelText { name: "Normal", fits: "Un documento largo o una conversación larga.", speed: "" },
+    LevelText { name: "Amplio", fits: "Varios documentos largos a la vez.", speed: "" },
+    LevelText { name: "Máximo", fits: "Todo lo que admite el modelo.", speed: "" },
+];
+
+/// A token count as people read it: 32K, 200K, 1M.
+pub fn cloud_tokens_label(t: u32) -> String {
+    if t >= 1_000_000 {
+        let m = format!("{:.1}", t as f64 / 1_000_000.);
+        format!("{}M", m.trim_end_matches(".0").replace('.', ","))
+    } else if t >= 1024 && t % 1024 == 0 {
+        format!("{}K", t / 1024)
+    } else if t >= 1000 {
+        format!("{}K", (t as f64 / 1000.).round() as u32)
+    } else {
+        t.to_string()
+    }
+}
+
+impl QuillHub {
+    /// The «Contexto» block of a cloud connection's card: Ahorro / Normal / Amplio / Máximo, limited by what the model
+    /// takes when the provider says it (owner, 2026-12-15: before, every cloud model ran with a fixed 32K).
+    fn render_cloud_context_card(&mut self, c: &super::prefs::Connection, model: &str, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = if model.trim().is_empty() {
+            if c.kind != ProviderKind::Copilot {
+                return None;
+            }
+            folio_llm::acp::DEFAULT_MODEL
+        } else {
+            model
+        };
+        let setup = ProviderSetup { kind: c.kind, base_url: c.base_url(), model: model.to_string(), key: super::keys::KeyRef::of(c), context: chosen_level(&self.prefs, &c.id) };
+        self.ctx_refresh(&setup, cx);
+        let max = cloud_max(&setup);
+        let levels = cloud_levels(max.unwrap_or(CLOUD_UNKNOWN_MAX));
+        let cur_i = cloud_level_index(setup.context);
+        let current = context_tokens(&setup) as u32;
+        let shown = super::service::model_display(c.kind, model);
+        let head = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_0_5)
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("Contexto"))
+            .child(div().text_size(t.text_xs).text_color(t.text_muted).child("Cuánto envía Quill en cada pregunta: tus páginas, lo que adjuntes y la conversación. Más contexto, más gasto por pregunta."));
+        let mut card = div().id(SharedString::from(format!("quill-ctx-card-{}", c.id))).flex().flex_col().gap(t.space_3).mt(t.space_1).p(t.space_3).rounded(t.radius_md).border_1().border_color(t.border_subtle).bg(t.surface_sunken).child(head);
+        let frac = cur_i as f32 / 3.;
+        let fill = tween(div().absolute().left_0().top_0().bottom_0().rounded(px(2.)).bg(t.accent), SharedString::from(format!("quill-ctx-fill-{}", c.id)), t, frac, t.motion_base, 0., |d, v: f32| d.w(relative(v.clamp(0., 1.))));
+        let track = div().absolute().top(px(7.)).left(relative(0.125)).right(relative(0.125)).h(px(4.)).rounded(px(2.)).bg(t.border_strong).child(fill);
+        let mut stops = div().flex().w_full();
+        for (i, (lv, tokens)) in CLOUD_LEVEL_TEXT.iter().zip(levels).enumerate() {
+            let on = i == cur_i;
+            let past = i < cur_i;
+            // a small model: a level that comes out the same as the next one gives nothing more
+            let blocked = (!on && i < 3 && tokens == levels[i + 1]).then(|| format!("Con {shown} este nivel es igual que el siguiente."));
+            let id_value = CLOUD_LEVEL_IDS[i];
+            let dot = div().size(px(16.)).rounded_full().border_2().border_color(if on || past { t.accent } else { t.border_strong }).bg(if on { t.accent } else { t.surface_sunken });
+            let dot = tween_bool(dot, SharedString::from(format!("quill-ctx-dot-{}-{i}", c.id)), t, on, t.motion_base, 0.3, |d, p| {
+                let s = 16. + 3. * p;
+                d.size(px(s))
+            });
+            let label = format!("{} · {}", lv.name, cloud_tokens_label(tokens));
+            let mut col = div()
+                .id(SharedString::from(format!("quill-ctx-stop-{}-{i}", c.id)))
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(t.space_1_5)
+                .text_size(t.text_sm)
+                .text_color(if on { t.text_strong } else { t.text_secondary })
+                .child(div().h(px(19.)).flex().items_center().child(dot))
+                .child(label)
+                .children((CLOUD_LEVEL_IDS[i] == CLOUD_DEFAULT_LEVEL).then(|| div().px(t.space_1_5).rounded_full().border_1().border_color(t.accent_soft).text_size(t.text_2xs).text_color(t.accent_text).child("Recomendado")));
+            if let Some(why) = blocked {
+                col = col.opacity(0.4).cursor_not_allowed().tooltip(Tooltip::text(why));
+            } else if !on {
+                let id = c.id.clone();
+                col = col.cursor_pointer().hover(|s| s.text_color(t.text_strong)).on_click(cx.listener(move |this, _, _, cx| this.set_context_level(&id, id_value, cx)));
+            }
+            stops = stops.child(col);
+        }
+        let slider = div().relative().w_full().pt(px(2.)).child(track).child(stops);
+        let cost = format!("Cada pregunta envía como mucho unos {} tokens.", cloud_tokens_label(current));
+        let unknown = cloud_tokens_label(CLOUD_UNKNOWN_MAX);
+        let detail = match (max, c.kind) {
+            (Some(m), ProviderKind::Copilot) => format!("GitHub Copilot dijo que el modelo admite hasta {}.", cloud_tokens_label(m)),
+            (Some(m), k) => format!("{shown} admite hasta {} (lo dice {}).", cloud_tokens_label(m), k.label()),
+            (None, ProviderKind::Copilot) if server_ctx(&setup).is_none() => "Preguntando a GitHub Copilot cuánto admite el modelo con su orden /context (no usa el modelo ni gasta créditos)…".to_string(),
+            (None, ProviderKind::Copilot) => format!("GitHub Copilot no dijo cuánto admite el modelo: los niveles se calculan sobre {unknown} y se ajustarán cuando lo diga al responder."),
+            (None, k) if asks_server(k) && server_ctx(&setup).is_none() => format!("Preguntando a {} cuánto admite el modelo…", k.label()),
+            (None, k) => format!("{} no dice cuánto admite este modelo: los niveles se calculan sobre {unknown}.", k.label()),
+        };
+        let info_row = |k: &'static str, v: String, faint: bool| {
+            div().flex().gap(t.space_3).child(div().w(px(76.)).flex_none().text_color(t.text_faint).child(k)).child(div().flex_1().min_w_0().text_color(if faint { t.text_faint } else { t.text_secondary }).child(v))
+        };
+        let info = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_1)
+            .pt(t.space_2_5)
+            .border_t_1()
+            .border_color(t.border_subtle)
+            .text_size(t.text_xs)
+            .child(info_row("Le cabe", CLOUD_LEVEL_TEXT[cur_i].fits.into(), false))
+            .child(info_row("Coste", cost, false))
+            .child(info_row("Detalle", detail, true));
+        let info = fade_in(info, replay_id(format!("quill-ctx-info-{}", c.id), cur_i), t);
+        let note = div().text_size(t.text_xs).text_color(t.text_faint).child("Los proveedores no publican niveles recomendados: Folio los calcula sobre el máximo de cada modelo (1/8, 1/4, 1/2 y todo).");
+        card = card.child(slider).child(info).child(note);
         Some(card.into_any_element())
     }
 }
@@ -866,6 +1110,8 @@ pub(crate) struct CtxTip {
     local: bool,
     busy: bool,
     history: bool,
+    /// What this conversation sent and received (`settings_usage.rs`; mockup `consumo.html`, frame 2).
+    usage: super::usage::Tally,
 }
 
 /// «12.400».
@@ -946,6 +1192,28 @@ impl Render for CtxTip {
                 }
             })
         });
+        // «Esta conversación: N tokens enviados · M recibidos» (only once something was counted)
+        let kind = super::settings_usage::shown_kind(self.meter.provider);
+        let usage = super::settings_usage::meter_line(&self.usage, kind).map(|line| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .mt(t.space_1)
+                .pt(t.space_2)
+                .border_t_1()
+                .border_color(t.border_subtle)
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(t.space_2)
+                        .text_color(t.text_secondary)
+                        .child(div().pt(px(2.)).child(Icon::new(if kind.is_cloud() { IconName::Cloud } else { IconName::ShieldCheck }).size(t.icon_xs).color(t.text_faint)))
+                        .child(div().flex_1().min_w_0().child(line)),
+                )
+                .child(div().text_color(t.text_faint).child(super::settings_usage::bill_note(kind)))
+        });
         let foot = div()
             .flex()
             .flex_col()
@@ -976,6 +1244,7 @@ impl Render for CtxTip {
             .child(div().text_color(t.text_faint).child(who))
             .child(div().pt(t.space_1).child(stack))
             .child(legend)
+            .children(usage)
             .child(foot)
             .into_any_element()
     }
@@ -1026,6 +1295,51 @@ mod tests {
         let l = setup(ProviderKind::LmStudio, "loaded", None);
         SERVER.lock().unwrap().get_or_insert_with(HashMap::new).insert(server_key(&l), (Instant::now(), ServerCtx { loaded: Some(12_000), max: Some(32_768) }));
         assert_eq!(context_tokens(&l), 12_000);
+    }
+
+    #[test]
+    fn cloud_models_use_their_level_within_what_they_take() {
+        assert_eq!(cloud_levels(1_000_000), [125_000, 250_000, 500_000, 1_000_000]);
+        assert_eq!(cloud_levels(200_000), [25_000, 50_000, 100_000, 200_000]);
+        assert_eq!(cloud_levels(131_072), [16_384, 32_768, 65_536, 131_072]);
+        assert_eq!(cloud_levels(32_000), [16_384, 16_384, 16_384, 32_000], "a small model: the floor repeats");
+        assert_eq!(cloud_levels(1_048_576), [131_072, 262_144, 524_288, 1_048_576]);
+        // nothing chosen: Normal, 32K for a model nobody describes (as before)
+        assert_eq!(context_tokens(&setup(ProviderKind::OpenAi, "gpt-x", None)), CLOUD_CONTEXT);
+        assert_eq!(context_tokens(&setup(ProviderKind::OpenAi, "gpt-x", Some(3))), 65_536);
+        assert_eq!(context_tokens(&setup(ProviderKind::OpenAi, "gpt-x", Some(4))), CLOUD_UNKNOWN_MAX as usize);
+        // a local level stored by mistake on a cloud connection: the default
+        assert_eq!(context_tokens(&setup(ProviderKind::OpenAi, "gpt-x", Some(8192))), CLOUD_CONTEXT);
+        // the provider said 1M / 200K
+        let big = setup(ProviderKind::Anthropic, "claude-big", Some(4));
+        SERVER.lock().unwrap().get_or_insert_with(HashMap::new).insert(server_key(&big), (Instant::now(), ServerCtx { loaded: None, max: Some(1_000_000) }));
+        assert_eq!(context_tokens(&big), 1_000_000);
+        let small = setup(ProviderKind::Mistral, "small", Some(2));
+        SERVER.lock().unwrap().get_or_insert_with(HashMap::new).insert(server_key(&small), (Instant::now(), ServerCtx { loaded: None, max: Some(200_000) }));
+        assert_eq!(context_tokens(&small), 50_000);
+        // Copilot: what its `usage_update` said
+        let cop = setup(ProviderKind::Copilot, "test-model-ctx", Some(4));
+        assert_eq!(context_tokens(&cop), CLOUD_UNKNOWN_MAX as usize, "before any answer");
+        folio_llm::acp::record_usage("test-model-ctx", &serde_json::json!({"sessionUpdate":"usage_update","used":1200,"size":264_000,"cost":{"amount":1.0,"currency":"credits"}}));
+        assert_eq!(context_tokens(&cop), 264_000);
+        assert_eq!(context_tokens(&setup(ProviderKind::Copilot, "test-model-ctx", None)), 66_000);
+        // the provider refuses a length it said it took: three quarters from then on, down to a floor
+        let shrink = setup(ProviderKind::Gemini, "shrinks", Some(4));
+        SERVER.lock().unwrap().get_or_insert_with(HashMap::new).insert(server_key(&shrink), (Instant::now(), ServerCtx { loaded: None, max: Some(1_000_000) }));
+        assert_eq!(context_tokens(&shrink), 1_000_000);
+        assert!(learn_too_long(&shrink, 1_000_000, None));
+        assert_eq!(context_tokens(&shrink), 750_000);
+        assert!(server_stale(&shrink), "the figure is asked again");
+        assert!(!learn_too_long(&shrink, 1_000_000, None), "not higher than what was learnt");
+        assert!(learn_too_long(&shrink, 750_000, None));
+        assert_eq!(context_tokens(&shrink), 562_500);
+        assert!(!learn_too_long(&shrink, 5000, None), "never under the floor");
+        // the error says the figure: 9/10 of it
+        assert!(learn_too_long(&shrink, 562_500, Some(400_000)));
+        assert_eq!(context_tokens(&shrink), 360_000);
+        assert_eq!(cloud_tokens_label(200_000), "200K");
+        assert_eq!(cloud_tokens_label(131_072), "128K");
+        assert_eq!(cloud_tokens_label(1_048_576), "1M");
     }
 
     #[test]

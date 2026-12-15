@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Folio: Quill, consumo (maqueta)</title>
+<style>
+:root{--bg-window:#111210;--bg:#181917;--chrome:#141513;--raised:#232421;--chip:#262724;--hover:#242522;--b:#2a2b27;--b-strong:#33342f;
+--t:#e9e8e1;--t2:#b3b2a8;--t3:#7d7c74;--ac:#a9c06a;--ac-soft:rgba(169,192,106,.12);--warn:#d6a756;--err:#d9776b;--e-out:cubic-bezier(.22,.8,.24,1)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg-window);color:var(--t);font:14px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:32px}
+h1{font:600 22px/1.2 Georgia,serif;margin:0 0 6px}
+.lead{color:var(--t2);max-width:980px;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,600px),1fr));gap:26px;max-width:1300px}
+.frame{background:var(--bg);border:1px solid var(--b);border-radius:14px;padding:20px 22px 22px;position:relative}
+.frame.wide{grid-column:1/-1}
+.frame h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);margin:0 0 4px;font-weight:600}
+.note{color:var(--t2);font-size:13px;margin:0 0 14px}
+.note b{color:var(--t)}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+svg.s{width:12px;height:12px}
+.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+button{font:inherit;color:inherit}
+.btns button,.b{background:var(--chip);color:var(--t);border:1px solid var(--b-strong);border-radius:8px;padding:5px 10px;cursor:pointer;font-size:12.5px;display:inline-flex;gap:6px;align-items:center;transition:border-color .15s,color .15s,background .15s}
+.btns button:hover,.b:hover{border-color:var(--ac);color:var(--ac)}
+.btns button.on{border-color:var(--ac);color:var(--ac);background:var(--ac-soft)}
+.mt{color:var(--t3)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+
+/* reduce-motion switch (simulates the system setting) */
+.rm{display:flex;gap:8px;align-items:center;margin:0 0 22px;color:var(--t2);font-size:13px}
+.sw{width:34px;height:20px;border-radius:99px;background:var(--b-strong);border:0;position:relative;cursor:pointer;transition:background .2s}
+.sw:after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--t);transition:transform .2s var(--e-out)}
+.sw[aria-checked=true]{background:#5d6b3a}.sw[aria-checked=true]:after{transform:translateX(14px)}
+body.rm-on *,body.rm-on *:before,body.rm-on *:after{transition:none!important;animation:none!important}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}}
+
+/* chat */
+.chat{display:flex;flex-direction:column;gap:12px;max-width:640px}
+.u{align-self:flex-end;background:#2b3020;border-radius:12px;padding:7px 12px;max-width:80%}
+.a{color:var(--t);max-width:95%}
+.meta{display:flex;align-items:center;gap:8px;margin-top:5px;font-size:11.5px;color:var(--t3);flex-wrap:wrap}
+.egr{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--b);border-radius:99px;padding:0 7px;color:var(--t3)}
+.egr.out{color:var(--t2)}
+.cost{color:var(--ac)}
+.cap{margin:10px 0 0;font-size:12px;color:var(--t3)}
+
+/* composer + meter card (as contexto.html) */
+.composer{border:1px solid var(--b-strong);border-radius:16px;background:#141513;padding:12px 14px 8px;color:var(--t3)}
+.bar{display:flex;gap:12px;margin-top:10px;align-items:center;color:var(--t2)}
+.sp{flex:1}
+.send{width:30px;height:30px;border-radius:10px;background:#5d6b3a;display:grid;place-items:center;color:#e9e8e1}
+.meter{position:relative;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;cursor:default}
+.meter:hover{background:var(--hover)}
+.meter svg.r{width:18px;height:18px;transform:rotate(-90deg)}
+.meter .trk{stroke:var(--b-strong);stroke-width:3;fill:none}
+.meter .val{stroke:var(--ac);stroke-width:3;fill:none;stroke-linecap:round}
+.tipc{position:absolute;bottom:40px;right:0;width:340px;background:var(--raised);border:1px solid var(--b-strong);border-radius:12px;padding:12px 14px;box-shadow:0 14px 40px rgba(0,0,0,.55);
+  font-size:12.5px;color:var(--t2);opacity:0;transform:translateY(6px);pointer-events:none;transition:opacity .18s var(--e-out),transform .18s var(--e-out);z-index:3}
+.meter:hover .tipc,.meter.pin .tipc{opacity:1;transform:none;pointer-events:auto}
+.tipc b{color:var(--t);font-size:13px}
+.stack{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:10px 0 8px;background:var(--b)}
+.stack i{display:block;height:100%}
+.leg{display:grid;grid-template-columns:10px 1fr auto;gap:4px 8px;align-items:center}
+.leg s{width:8px;height:8px;border-radius:2px;display:block}
+.leg span:nth-child(3n){color:var(--t3);text-align:right}
+.tipc .cons{margin-top:10px;padding-top:9px;border-top:1px solid var(--b);display:grid;gap:3px}
+.tipc .cons .row{display:flex;gap:8px;align-items:center;color:var(--t2)}
+.tipc .cons .row svg{color:var(--t3)}
+.tipc .cons .v{font-variant-numeric:tabular-nums;color:var(--t)}
+.tipc .cons .sub{color:var(--t3);font-size:11.5px}
+
+/* chat header total (frame 1) */
+.chwin{max-width:640px}
+.chd{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--b);padding:0 0 10px;margin-bottom:14px}
+.chd b{font-weight:600}
+.tot{position:relative;display:inline-flex;gap:4px;align-items:center;font-size:11.5px;color:var(--t3);font-variant-numeric:tabular-nums;border-radius:6px;padding:1px 5px}
+.tot{cursor:pointer;transition:background .15s,color .15s}
+.tot:hover,.tot:focus-visible{background:var(--hover);color:var(--t)}
+.tot:hover>span:first-child,.tot:focus-visible>span:first-child{text-decoration:underline;text-decoration-color:var(--b-strong);text-underline-offset:3px}
+.tipc .golink{display:flex;gap:5px;align-items:center;margin-top:8px;color:var(--ac);font-size:12px}
+.tipc .btnrow{display:flex;gap:6px;margin-top:10px;padding-top:9px;border-top:1px solid var(--b);align-items:center}
+.tipc .btnrow .b{font-size:12px;padding:3px 9px}
+.b.pri{background:var(--ac-soft);border-color:rgba(169,192,106,.45);color:var(--ac)}
+.b.pri:hover{background:rgba(169,192,106,.2)}
+.b[disabled]{opacity:.45;cursor:not-allowed}
+.b[disabled]:hover{border-color:var(--b-strong);color:var(--t);background:var(--chip)}
+.b.pri[disabled]:hover{border-color:rgba(169,192,106,.45);color:var(--ac);background:var(--ac-soft)}
+.prow{transition:background .3s var(--e-out),box-shadow .3s var(--e-out);border-radius:8px}
+.prow.hl{background:var(--ac-soft);box-shadow:0 0 0 6px var(--ac-soft)}
+.tot .c{color:var(--ac)}
+.tot .tipc{top:28px;bottom:auto;right:0;width:310px;transform:translateY(-6px)}
+.tot:hover .tipc,.tot:focus-visible .tipc{opacity:1;transform:none;pointer-events:auto}
+.tipc .kv{display:grid;grid-template-columns:1fr auto;gap:3px 12px;margin-top:8px}
+.tipc .kv .v{color:var(--t);font-variant-numeric:tabular-nums;text-align:right}
+.tipc .foot{margin-top:9px;padding-top:8px;border-top:1px solid var(--b);color:var(--t3);font-size:11.5px}
+.chwin .a{animation:fade .3s var(--e-out)}
+.sel2{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 0;align-items:center}
+.k.chg,.stop .chg{animation:fade .3s var(--e-out)}
+.cardnote{margin:10px 0 0;font-size:12.5px;color:var(--t3);max-width:760px}
+
+/* settings shell */
+.set{border:1px solid var(--b);border-radius:12px;background:#151614;padding:16px 18px}
+.set h3{margin:0 0 2px;font:600 16px Georgia,serif}
+.set .sub{color:var(--t3);font-size:12.5px;margin-bottom:14px}
+.prow{display:grid;grid-template-columns:150px 1fr auto;gap:6px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--b)}
+.prow .nm{display:flex;flex-direction:column;gap:2px}.prow .nm b{font-weight:600}.prow .nm span{font-size:11.5px;color:var(--t3)}
+.bars{display:grid;gap:6px}
+.brow{display:grid;grid-template-columns:62px 1fr 150px;gap:10px;align-items:center;font-size:12px;color:var(--t3)}
+.brow .n{text-align:right;color:var(--t2);font-variant-numeric:tabular-nums}
+.trkb{height:6px;border-radius:3px;background:var(--b);position:relative;overflow:hidden}
+.trkb i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--ac);width:0;transition:width .5s var(--e-out),background .3s}
+.trkb i.warn{background:var(--warn)}.trkb i.err{background:var(--err)}
+.trkb u{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--t2);opacity:.7}
+.acts{display:flex;flex-direction:column;gap:5px;align-items:stretch}
+.acts .b{font-size:12px;justify-content:center;white-space:nowrap}
+.pill{font-size:11px;border:1px solid var(--b-strong);border-radius:99px;padding:0 7px;color:var(--t2);margin-left:6px}
+.pill.free{color:var(--ac);border-color:rgba(169,192,106,.35)}
+.honest{display:flex;gap:8px;align-items:flex-start;margin-top:12px;color:var(--t2);font-size:12.5px;border:1px solid var(--b);border-radius:10px;padding:9px 12px;background:#141513}
+.honest svg{color:var(--t3);margin-top:2px}
+.warnline{color:var(--warn)}
+.lim{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--t2);grid-column:2/4}
+.lim .sw{flex:none}
+.num{width:92px;background:#141513;border:1px solid var(--b-strong);border-radius:7px;padding:3px 8px;color:var(--t);font:inherit;font-size:12.5px;text-align:right}
+.num:disabled{opacity:.4}
+
+/* toast */
+.stage{position:relative;min-height:150px;margin-top:14px}
+.toast{position:absolute;right:0;bottom:0;width:380px;background:var(--raised);border:1px solid var(--b-strong);border-left:3px solid var(--warn);border-radius:12px;padding:12px 14px;box-shadow:0 14px 40px rgba(0,0,0,.55);
+  opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .25s var(--e-out),transform .25s var(--e-out)}
+.toast.show{opacity:1;transform:none;pointer-events:auto}
+.toast b{display:flex;gap:8px;align-items:center}.toast b svg{color:var(--warn)}
+.toast p{margin:4px 0 8px;color:var(--t2);font-size:12.5px}
+.toast .tb{display:flex;gap:6px}
+.toast .tb .b{font-size:12px;padding:3px 9px}
+.toast .tm{height:2px;background:var(--b);border-radius:2px;margin-top:10px;overflow:hidden}
+.toast.show .tm i{display:block;height:100%;background:var(--warn);animation:cnt 12s linear forwards}
+@keyframes cnt{from{width:100%}to{width:0}}
+
+/* context slider (as contexto.html) */
+.ctxcard{max-width:760px;border:1px solid var(--b);border-radius:12px;background:#151614;padding:16px 18px}
+.ctxhd{display:flex;flex-direction:column;gap:2px;margin-bottom:18px}.ctxhd span{color:var(--t3);font-size:12.5px}
+.slider{position:relative;padding:0 12px}
+.track{height:4px;border-radius:2px;background:var(--b-strong);position:relative;margin:10px 0}
+.fill{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--ac);transition:width .3s var(--e-out)}
+.stops{position:relative;height:64px;margin-top:-21px}
+.stop{position:absolute;top:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;text-align:center;font-size:12.5px;color:var(--t2);background:none;border:0;padding:0}
+.stop .dot{width:16px;height:16px;border-radius:50%;background:#151614;border:2px solid var(--b-strong);transition:transform .2s var(--e-out),border-color .2s,background .2s}
+.stop.on .dot{border-color:var(--ac);background:var(--ac);transform:scale(1.15)}
+.stop.past .dot{border-color:var(--ac)}
+.stop.on{color:var(--t)}
+.stop.off{opacity:.4;cursor:not-allowed}
+.stop .rec{font-size:10.5px;color:var(--ac);border:1px solid rgba(169,192,106,.35);border-radius:99px;padding:0 6px}
+.stop .k{font-size:10.5px;color:var(--t3)}
+.ctxinfo{margin-top:16px;padding-top:12px;border-top:1px solid var(--b);display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:12.5px;color:var(--t2)}
+.ctxinfo span:nth-child(odd){color:var(--t3)}
+.ctxinfo .sw2{animation:fade .25s var(--e-out)}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+.tt{position:fixed;z-index:9;background:var(--raised);border:1px solid var(--b-strong);border-radius:8px;padding:6px 9px;font-size:12px;color:var(--t2);max-width:280px;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.5);opacity:0;transition:opacity .15s}
+.tt.show{opacity:1}
+.sel{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;align-items:center;color:var(--t3);font-size:12.5px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12 3.5 3.5 0 0 0 6 19z"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+<symbol id="i-ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></symbol>
+</defs></svg>
+
+<h1>Quill: cuánto consume</h1>
+<p class="lead">Lo que se sabe y lo que no. <b>Claves propias:</b> cada respuesta devuelve los tokens usados (entrada y salida); ninguna API da el saldo ni el gasto en dinero con una clave normal. Anthropic y OpenAI mandan además el límite por minuto que te queda, que no es dinero. Por eso Folio solo <b>cuenta tokens en este equipo</b> (su propia cuenta, no la factura del proveedor), y los enseña como <b>total de la conversación</b>, no respuesta a respuesta y manda a la consola del proveedor para el gasto real. <b>GitHub Copilot:</b> a veces informa de contexto y de un coste acumulado de la sesión (la moneda puede ser «créditos»), a veces no dice nada; la cuota de peticiones premium solo se ve en github.com. <b>Modelos locales:</b> gratis, solo tokens, sin coste. Nunca se muestra un saldo inventado.</p>
+<div class="rm"><button class="sw" id="rm" role="switch" aria-checked="false" aria-label="Simular Reducir movimiento"></button><span>Simular «Reducir movimiento» (el sistema lo activa solo): quita los desplazamientos, los fundidos y las barras animadas; el contenido y los estados siguen igual.</span></div>
+
+<div class="grid">
+
+<!-- 1 -->
+<div class="frame wide">
+  <h2>1 · Total de la conversación</h2>
+  <p class="note">Las respuestas <b>no llevan cifras</b>: solo conservan la pequeña etiqueta de adónde fue (equipo o proveedor). El total corrido de la conversación va, discreto, en la <b>cabecera del chat, a la derecha, junto al modelo</b>, como en Claude o Copilot: «12,4K tokens» con clave propia o modelo local; «12,4K tokens · 3 créditos» si Copilot informó de un coste; y, si Copilot no dice nada, solo un icono de información con el tooltip «GitHub Copilot no informa del consumo». Al pasar el ratón (o con el foco) sale la tarjeta con enviados y recibidos, el coste si lo hay y la aclaración de que es la cuenta de Folio, y acaba en «Ver consumo…». <b>Pulsar el total abre Ajustes › Quill › Consumo</b> (marco 3) con la fila de la conexión de esta conversación resaltada un momento; aquí, en la maqueta, salta hasta ese marco. El número <b>cuenta hacia arriba</b> cuando cambia; con «Reducir movimiento» salta directo.</p>
+  <div class="chwin">
+    <div class="chd"><b>Plan de lanzamiento</b><span class="sp"></span><span class="egr" id="hchip"></span>
+      <span class="tot" id="tot" tabindex="0" role="button"></span></div>
+    <div class="chat" id="chat1"></div>
+  </div>
+  <div class="sel2" role="group" aria-label="Caso de ejemplo"><span class="mt" style="font-size:12.5px">Caso:</span><span class="btns" style="margin:0" id="scsel"></span><span class="btns" style="margin:0 0 0 10px"><button onclick="addAnswer()"><svg class="i s"><use href="#i-plus"/></svg>Otra respuesta</button></span></div>
+  <p class="cap">La tarjeta aparece con fundido y un desplazamiento de 6 px; el número sube en 0,6 s. Nada de esto está en las respuestas.</p>
+</div>
+
+<!-- 2 -->
+<div class="frame">
+  <h2>2 · Medidor de contexto, modelo en la nube</h2>
+  <p class="note">La misma tarjeta de <b>contexto.html</b>. Aquí <b>100 % es el nivel de contexto configurado para esta conexión</b> (el de la tarjeta de Ajustes del marco 5), no el máximo del modelo. Con una línea más abajo: lo que se lleva enviado y recibido en <b>esta conversación</b>. Para Copilot, si no informa, la línea dice «Copilot no informa del consumo». En un modelo local diría «Esta conversación: N tokens · gratis».</p>
+  <div style="position:relative;margin-top:350px">
+  <div class="composer">Pregunta o pide lo que quieras a tu libreta…
+    <div class="bar"><svg class="i"><use href="#i-plus"/></svg><svg class="i"><use href="#i-at"/></svg><svg class="i"><use href="#i-mic"/></svg><span class="sp"></span>
+      <div class="meter pin" tabindex="0" aria-label="Contexto: 41.200 de 250K (nivel Normal)"><svg class="r" viewBox="0 0 20 20"><circle class="trk" cx="10" cy="10" r="8"/><circle class="val" cx="10" cy="10" r="8" stroke-dasharray="8.3 50.3"/></svg>
+        <div class="tipc">
+          <b>Contexto: 41.200 de 250K (nivel Normal)</b><div class="mt">claude-opus · Anthropic · 100 % = 250K, el nivel de esta conexión (el modelo admite 1M)</div>
+          <div class="stack"><i style="width:1.6%;background:#7d8fb3"></i><i style="width:7.2%;background:#a9c06a"></i><i style="width:7.7%;background:#c9a66b"></i></div>
+          <div class="leg"><s style="background:#7d8fb3"></s><span>Instrucciones y tu perfil</span><span>3.900</span><s style="background:#a9c06a"></s><span>Fuentes de la libreta</span><span>18.000</span><s style="background:#c9a66b"></s><span>Conversación</span><span>19.300</span><s></s><span class="mt">Libre para la respuesta</span><span>208.800</span></div>
+          <div class="cons">
+            <div class="row"><svg class="i s"><use href="#i-cloud"/></svg><span>Esta conversación: <span class="v">41.300</span> tokens enviados · <span class="v">2.150</span> recibidos</span></div>
+            <div class="sub">Cuenta de Folio en este equipo; no es la factura de Anthropic.</div>
+          </div>
+          <div class="btnrow"><button class="b" type="button">Ajustar contexto…</button><span id="cmpw" data-tip=""><button class="b pri" id="cmp" type="button">Compactar ahora</button></span></div>
+        </div>
+      </div>
+      <span class="send"><svg class="i"><use href="#i-up"/></svg></span></div>
+  </div></div>
+  <div class="sel2" role="group" aria-label="Estado del historial"><span class="mt" style="font-size:12.5px">Conversación:</span><span class="btns" style="margin:0" id="hsel"><button class="on" data-h="1">Con historial</button><button data-h="0">Recién empezada (sin historial)</button></span></div>
+  <p class="cap">Al pasar el ratón sobre el anillo (aquí fijada abierta): aparece con fundido y un desplazamiento de 6 px. «Compactar ahora» (como en contexto.html) resume lo más antiguo de la conversación para liberar contexto; sin historial que compactar queda apagado, con un tooltip que lo dice.</p>
+</div>
+
+<!-- 4 (frame order: 3 below) -->
+<div class="frame">
+  <h2>4 · Límite blando opcional y aviso</h2>
+  <p class="note">En cada conexión con clave, un interruptor «Avisarme al pasar de N tokens al mes». Es <b>solo un aviso</b>: Quill nunca se bloquea ni se detiene por él. Al cruzarlo (una vez por mes y conexión) sale este aviso al terminar la respuesta, sin cortarla.</p>
+  <div class="set" style="padding:12px 16px">
+    <div class="lim" style="grid-column:auto"><button class="sw" id="limsw" role="switch" aria-checked="true" aria-label="Avisarme al pasar de este número de tokens al mes"></button><span>Avisarme al pasar de</span><input class="num" id="limnum" value="2.000.000" aria-label="Tokens al mes" inputmode="numeric"><span>tokens al mes en la conexión <b style="color:var(--t)">Claude</b></span></div>
+    <div class="mt" style="font-size:12px;margin-top:8px">Este mes en Claude: <span id="lused" style="color:var(--t2)">1.730.000</span> tokens (cuenta de Folio).</div>
+  </div>
+  <div class="btns"><button onclick="bump()">Simular otra respuesta grande (+300.000)</button><button onclick="document.getElementById('toast').classList.remove('show')">Cerrar el aviso</button></div>
+  <div class="stage"><div class="toast" id="toast" role="status" aria-live="polite">
+    <b><svg class="i"><use href="#i-alert"/></svg>Has pasado de 2.000.000 tokens este mes en Claude</b>
+    <p>Es la cuenta de Folio en este equipo: puede no coincidir con la factura. Quill sigue funcionando con normalidad.</p>
+    <div class="tb"><button class="b" onclick="toast(0)">Entendido</button><button class="b" onclick="toast(0)">Subir el límite…</button><button class="b" onclick="toast(0)"><svg class="i s"><use href="#i-ext"/></svg>Ver gasto en Claude</button></div>
+    <div class="tm"><i></i></div></div></div>
+  <p class="cap">El aviso sube desde abajo con fundido y se va solo tras 12 s (la barra fina lo cuenta atrás); con «Reducir movimiento» aparece y desaparece sin moverse, y la barra de cuenta atrás se oculta del movimiento pero se cierra igual. No aparece si la libreta está bloqueada ni con la ventana en segundo plano (entonces espera en la barra de estado).</p>
+</div>
+
+<!-- 3 -->
+<div class="frame wide" id="f3">
+  <h2>3 · Ajustes › Quill › Consumo</h2>
+  <p class="note">Una sección nueva. <b>Una fila por conexión, no por proveedor</b>: si tienes dos claves de OpenAI salen dos filas, cada una con el nombre de su conexión («OpenAI (UE)», «OpenAI · Trabajo»), sus propias barras y su propio «Ver gasto en OpenAI». Tokens de hoy y de este mes con barra (la barra se escala al límite blando de la conexión si lo hay, y si no a la conexión con más uso). Debajo, la advertencia de qué es la cifra. Cada conexión con clave lleva «Ver gasto en …» (abre la consola del proveedor en el navegador); Copilot, «Ver uso en GitHub». Las barras crecen al entrar en la sección. Al llegar desde el total de la conversación, la fila de esa conexión se resalta un momento.</p>
+  <div class="set">
+    <h3>Consumo</h3>
+    <div class="sub">Tokens que Quill ha enviado y recibido, contados en este equipo.</div>
+    <div class="honest" style="margin:0 0 6px"><svg class="i"><use href="#i-info"/></svg><span><b style="color:var(--t)">Es la cuenta de Folio, no la factura del proveedor.</b> Se guarda solo en este equipo, dentro de la libreta, cifrada como ella. Ningún proveedor da el saldo ni el gasto en dinero con una clave normal, así que Folio no lo inventa: para el gasto real, usa el botón de cada conexión.</span></div>
+    <div id="prov"></div>
+    <div class="mt" style="font-size:12px;margin-top:10px" id="resetmsg">Cada conexión lleva su propia cuenta, aunque comparta proveedor con otra.</div>
+  </div>
+</div>
+
+<!-- 5 -->
+<div class="frame wide">
+  <h2>5 · Contexto en la nube (tarjeta de la conexión, Ajustes › Quill)</h2>
+  <p class="note">Gemela del nivel local de <b>contexto.html</b>: cuatro paradas con lo que significan en palabras. Los niveles <b>se calculan sobre el máximo del propio modelo</b>, tal como lo informa el proveedor: Ahorro = 1/8, Normal = 1/4, Amplio = 1/2, Máximo = todo, cada uno redondeado hacia abajo a un número redondo y nunca por debajo de 16K. Si dos paradas quedaran iguales, las más bajas salen apagadas con un tooltip que dice por qué. Por defecto y «Recomendado»: <b>Normal</b>. Elige un modelo para ver los casos.</p>
+  <div class="sel" role="group" aria-label="Modelo de ejemplo"><span>Modelo de ejemplo:</span>
+    <span class="btns" style="margin:0" id="msel"></span></div>
+  <div class="ctxcard">
+    <div class="ctxhd"><b>Contexto</b><span>Cuánto puede tener en cuenta a la vez: tus páginas, lo que adjuntes y la conversación. Más contexto cuesta más en cada pregunta.</span></div>
+    <div class="slider"><div class="track"><div class="fill" id="fill"></div></div><div class="stops" id="stops"></div></div>
+    <div class="ctxinfo" id="ctxinfo"></div>
+  </div>
+  <p class="cardnote">Los proveedores no publican niveles recomendados: Folio los calcula sobre el máximo de cada modelo.</p>
+  <div class="tt" id="tt" role="tooltip"></div>
+</div>
+
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const fmt=n=>n.toLocaleString('es-ES');
+$('#rm').onclick=function(){const on=this.getAttribute('aria-checked')!=='true';this.setAttribute('aria-checked',on);document.body.classList.toggle('rm-on',on)};
+const reduced=()=>document.body.classList.contains('rm-on')||matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fmtK=n=>n<1000?String(Math.round(n)):(n/1000).toFixed(1).replace('.',',')+'K';
+const fmtCr=c=>{const r=Math.round(c);return r+(r===1?' crédito':' créditos')};
+function countTo(el,from,to,f){if(reduced()||from===to){el.textContent=f(to);return}
+  const t0=performance.now(),d=600;(function step(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent=f(from+(to-from)*e);if(k<1)requestAnimationFrame(step)})(t0)}
+
+/* ---- frame 1 ---- */
+const SC=[
+ {lab:'Clave propia (Claude)',chip:'Anthropic',ic:'cloud',out:1,model:'claude-sonnet',s:10800,r:1600,per:[4210,186],prov:'Anthropic',conn:'Claude'},
+ {lab:'Modelo local',chip:'Local',ic:'shield',out:0,model:'Modelo local',s:9100,r:1400,per:[3980,142],free:1,prov:'Folio',conn:'Motor de Folio'},
+ {lab:'Copilot con coste',chip:'GitHub Copilot',ic:'cloud',out:1,model:'GitHub Copilot',s:10800,r:1600,per:[5030,210],cost:3,dc:0.6,prov:'GitHub',conn:'GitHub Copilot'},
+ {lab:'Copilot sin informar',chip:'GitHub Copilot',ic:'cloud',out:1,model:'GitHub Copilot',s:0,r:0,per:[0,0],none:1,prov:'GitHub',conn:'GitHub Copilot'}
+];
+let si=0,shown=null;
+const chipH=c=>`<span class="egr ${c.out?'out':''}"><svg class="i s"><use href="#i-${c.ic}"/></svg>${c.chip}</span>`;
+function answerHtml(c,t){return `<div><div class="a">${t}</div><div class="meta">${chipH(c)}</div></div>`}
+function drawTot(animate){
+  const c=SC[si],el=$('#tot'),tot=c.s+c.r;
+  $('#hchip').innerHTML=chipH(c)+'';
+  if(c.none){shown=null;el.innerHTML=`<svg class="i s" style="width:13px;height:13px"><use href="#i-info"/></svg><div class="tipc"><b>GitHub Copilot no informa del consumo</b><div class="foot" style="border:0;padding:0;margin-top:4px">Folio no inventa cifras: si Copilot no las manda, no hay nada que contar. La cuota de peticiones premium solo se ve en github.com.</div><div class="foot" style="margin-top:8px"><div class="golink" style="margin:0">Ver consumo…<svg class="i s"><use href="#i-arrow"/></svg></div></div></div>`;el.setAttribute('aria-label','GitHub Copilot no informa del consumo. Ver consumo');return}
+  el.setAttribute('aria-label','Total de la conversación: '+fmtK(tot)+' tokens. Ver consumo');
+  el.innerHTML=`<span id="tn"></span><span>tokens</span>${c.cost!=null?`<span class="c" id="tcw">· <span id="tcn"></span></span>`:''}<div class="tipc"><b>Total de esta conversación</b><div class="mt">${c.model} · ${c.prov}</div><div class="kv"><span>Enviados</span><span class="v">${fmt(c.s)}</span><span>Recibidos</span><span class="v">${fmt(c.r)}</span>${c.cost!=null?`<span>Coste según Copilot</span><span class="v" style="color:var(--ac)">${fmtCr(c.cost)}</span>`:''}${c.free?`<span>Coste</span><span class="v">gratis</span>`:''}</div><div class="foot">Cuenta de Folio en este equipo; no es la factura de ${c.prov==='Folio'?'nadie: todo ocurre en tu equipo':c.prov}.<div class="golink">Ver consumo…<svg class="i s"><use href="#i-arrow"/></svg></div></div></div>`;
+  const prev=animate&&shown?shown:{t:tot,c:c.cost};
+  countTo($('#tn'),prev.t,tot,fmtK);
+  if(c.cost!=null)countTo($('#tcn'),prev.c,c.cost,fmtCr);
+  shown={t:tot,c:c.cost};
+}
+function drawChat(){const c=SC[si];$('#chat1').innerHTML=`<div class="u">Resume el plan de lanzamiento.</div>`+answerHtml(c,'El lanzamiento de la v2 es el 3 de febrero; el riesgo principal es el proveedor de pagos [1].')}
+function drawSC(){$('#scsel').innerHTML=SC.map((c,i)=>`<button class="${i===si?'on':''}" onclick="si=${i};shown=null;drawSC();drawChat();drawTot(false)">${c.lab}</button>`).join('')}
+function addAnswer(){const c=SC[si];c.s+=c.per[0];c.r+=c.per[1];if(c.cost!=null)c.cost+=c.dc;
+  $('#chat1').insertAdjacentHTML('beforeend',`<div class="u">Y ahora, los riesgos con más detalle.</div>`+answerHtml(c,'Tres riesgos: el proveedor de pagos, la fecha de la tienda y la migración de datos [1][2].'));drawTot(true)}
+drawSC();drawChat();drawTot(false);
+$('#tot').onclick=()=>goConsumo(SC[si].conn);
+$('#tot').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();goConsumo(SC[si].conn)}};
+let hlT;
+function goConsumo(conn){
+  $('#f3').scrollIntoView({behavior:reduced()?'auto':'smooth',block:'start'});
+  document.querySelectorAll('.prow.hl').forEach(e=>e.classList.remove('hl'));
+  const row=document.querySelector('.prow[data-conn="'+conn+'"]');if(!row)return;
+  clearTimeout(hlT);setTimeout(()=>row.classList.add('hl'),reduced()?0:350);
+  hlT=setTimeout(()=>row.classList.remove('hl'),reduced()?2400:2400)}
+
+/* ---- frame 2 ---- */
+let hist=1;
+function drawCmp(){const b=$('#cmp'),w=$('#cmpw');b.disabled=!hist;b.setAttribute('aria-disabled',!hist);w.dataset.tip=hist?'':'No hay historial que compactar: la conversación acaba de empezar.'}
+document.querySelectorAll('#hsel button').forEach(b=>b.onclick=()=>{hist=+b.dataset.h;document.querySelectorAll('#hsel button').forEach(x=>x.classList.toggle('on',x===b));drawCmp()});
+$('#cmp').onclick=()=>{if(!hist)return;hist=0;document.querySelectorAll('#hsel button').forEach(x=>x.classList.toggle('on',x.dataset.h==='0'));drawCmp()};
+const cw=$('#cmpw');
+cw.onmouseenter=()=>{if(!cw.dataset.tip)return;const t=$('#tt'),r=cw.getBoundingClientRect();t.textContent=cw.dataset.tip;t.style.left=Math.max(8,r.left-120)+'px';t.style.top=(r.bottom+8)+'px';t.classList.add('show')};
+cw.onmouseleave=()=>$('#tt').classList.remove('show');
+drawCmp();
+
+/* ---- frame 3 ---- 
+const PROV=[
+ {n:'OpenAI (UE)',pv:'OpenAI',k:'cloud',d:128000,m:3100000,url:'la consola de OpenAI'},
+ {n:'OpenAI · Trabajo',pv:'OpenAI',k:'cloud',d:54000,m:940000,url:'la consola de OpenAI'},
+ {n:'Claude',pv:'Claude',sub:'Anthropic',k:'cloud',d:410000,m:1730000,url:'la consola de Anthropic',lim:2000000},
+ {n:'Gemini',pv:'Gemini',k:'cloud',d:0,m:240000,url:'Google AI Studio'},
+ {n:'Mistral',pv:'Mistral',k:'cloud',d:22000,m:610000,url:'la consola de Mistral'},
+ {n:'Meta',pv:'Meta',k:'cloud',d:0,m:0,url:'la consola de Meta'},
+ {n:'DeepSeek',pv:'DeepSeek',k:'cloud',d:9000,m:380000,url:'la consola de DeepSeek'},
+ {n:'GitHub Copilot',pv:'GitHub',k:'copilot',d:0,m:0,url:'github.com/settings/billing'},
+ {n:'Motor de Folio',k:'local',d:88000,m:2200000},
+ {n:'Ollama',k:'local',d:0,m:0}
+];
+let period='ok';
+function barPct(v,p){const mx=Math.max(...PROV.filter(x=>x.k==='cloud').map(x=>x.m),1);return Math.min(100,(v/(p.lim||mx*1.15))*100)}
+function drawProv(){
+  $('#prov').innerHTML=PROV.map((p,i)=>{
+    const loc=p.k==='local',cp=p.k==='copilot';
+    let body;
+    if(cp)body=`<div class="bars"><div class="brow"><span>Este mes</span><span style="color:var(--t2)">Copilot no informa del consumo</span><span class="n"></span></div><div class="mt" style="font-size:11.5px">Si lo informa en una sesión, se ve bajo la respuesta (coste acumulado, a veces en «créditos»). La cuota de peticiones premium solo está en GitHub.</div></div>`;
+    else body=`<div class="bars">`+[['Hoy',p.d],['Este mes',p.m]].map(([l,v],j)=>{
+      const pct=barPct(v,p),cls=p.lim&&j==1?(v>p.lim?'err':v>p.lim*.8?'warn':''):'';
+      return `<div class="brow"><span>${l}</span><div class="trkb"><i data-w="${pct}" class="${cls}"></i>${p.lim&&j==1?`<u style="right:0" title="Límite blando"></u>`:''}</div><span class="n">${fmt(v)} tokens${loc?' · gratis':''}</span></div>`}).join('')+`</div>`;
+    const acts=cp?`<button class="b"><svg class="i s"><use href="#i-ext"/></svg>Ver uso en GitHub</button>`
+      :loc?`<span class="mt" style="font-size:12px;text-align:center">Nada sale del equipo</span>`
+      :`<button class="b" onclick="openC('${p.url}')"><svg class="i s"><use href="#i-ext"/></svg>Ver gasto en ${p.pv}</button>`;
+    const nm=`<div class="nm"><b>${p.n}${loc?'<span class="pill free">Gratis</span>':''}</b><span>${cp?'Vía Copilot CLI':loc?'En este equipo':'Con tu clave'}</span></div>`;
+    const empty=!cp&&p.m===0&&p.d===0?`<div class="mt" style="font-size:12px">Sin uso contado todavía.</div>`:'';
+    return `<div class="prow" data-conn="${p.n}">${nm}${empty||body}<div class="acts">${acts}</div></div>`}).join('');
+  requestAnimationFrame(()=>requestAnimationFrame(()=>document.querySelectorAll('.trkb i').forEach(e=>e.style.width=e.dataset.w+'%')));
+}
+function openC(u){$('#resetmsg').textContent='Se abriría '+u+' en el navegador (lo que gastas de verdad, según el proveedor).'}
+drawProv();
+
+/* ---- frame 4 ---- */
+let used=1730000;
+const num=$('#limnum'),lsw=$('#limsw');
+lsw.onclick=()=>{const on=lsw.getAttribute('aria-checked')!=='true';lsw.setAttribute('aria-checked',on);num.disabled=!on};
+function toast(on){$('#toast').classList.toggle('show',!!on)}
+function bump(){const lim=+num.value.replace(/\./g,'')||0;const was=used;used+=300000;$('#lused').textContent=fmt(used);
+  const cl=PROV.find(x=>x.n==='Claude');cl.m=used;cl.lim=lim||0;drawProv();
+  if(lsw.getAttribute('aria-checked')==='true'&&was<=lim&&used>lim)toast(1)}
+
+/* ---- frame 5 ---- */
+const LV=[['Ahorro',8,'Unas cuantas páginas y una conversación normal.'],['Normal',4,'Un documento largo o una conversación larga.'],['Amplio',2,'Varios documentos largos a la vez.'],['Máximo',1,'Todo lo que admita el modelo.']];
+const MODELS=[
+ {n:'claude-opus',p:'Anthropic',max:1000000,says:1},
+ {n:'claude-sonnet',p:'Anthropic',max:200000,says:1},
+ {n:'gpt-4o',p:'OpenAI',max:0},
+ {n:'modelo-pequeño',p:'Mistral',max:128000,says:1},
+ {n:'modelo-mini',p:'Mistral',max:64000,says:1},
+ {n:'Copilot (sin respuestas aún)',p:'GitHub Copilot',max:0,cop:1},
+ {n:'Copilot (tras la primera respuesta)',p:'GitHub Copilot',max:400000,says:1,cop:1,ask:1}
+];
+const BASE=128000;
+const rdown=n=>{const st=n>=100000?5000:1000;return Math.floor(n/st)*st};
+const fmtM=n=>n>=1000000?(n/1000000)+'M':(n/1000)+'K';
+function levels(m){const mx=m.max||BASE;return LV.map(l=>Math.max(16000,l[1]===1?mx:rdown(mx/l[1])))}
+function offs(v){return v.map((x,i)=>v.slice(i+1).some(y=>y<=x))}
+let mi=0,cur=1,built=false,lastTxt=[];
+function drawM(){$('#msel').innerHTML=MODELS.map((m,i)=>`<button class="${i===mi?'on':''}" onclick="mi=${i};drawM();drawCtx()">${m.n}</button>`).join('')}
+function build(){
+  $('#stops').innerHTML=LV.map((l,i)=>`<button class="stop" style="left:${i/3*100}%" data-i="${i}"><span class="dot"></span><span>${l[0]}</span><span class="rec" style="display:none">Recomendado</span><span class="k"></span></button>`).join('');
+  document.querySelectorAll('.stop').forEach(s=>{
+    s.onclick=()=>{const i=+s.dataset.i;if(s.classList.contains('off'))return;cur=i;drawCtx()};
+    s.onmouseenter=()=>{if(!s.dataset.tip)return;const t=$('#tt'),r=s.getBoundingClientRect();t.textContent=s.dataset.tip;t.style.left=Math.max(8,r.left-60)+'px';t.style.top=(r.bottom+8)+'px';t.classList.add('show')};
+    s.onmouseleave=()=>$('#tt').classList.remove('show')});
+  built=true}
+function drawCtx(){
+  if(!built)build();
+  const m=MODELS[mi],v=levels(m),off=offs(v);
+  if(off[cur])cur=1;if(off[cur])cur=v.findIndex((x,i)=>!off[i]);
+  $('#fill').style.width=(cur/3*100)+'%';
+  document.querySelectorAll('.stop').forEach((s,i)=>{
+    s.classList.toggle('on',i===cur);s.classList.toggle('past',i<cur);s.classList.toggle('off',off[i]);
+    if(off[i])s.setAttribute('aria-disabled','true');else s.removeAttribute('aria-disabled');
+    s.dataset.tip=off[i]?`Con el máximo de ${m.n} (${fmtM(m.max||BASE)}) este nivel coincidiría con el siguiente: se muestra apagado.`:'';
+    s.querySelector('.rec').style.display=i===1?'':'none';
+    const k=s.querySelector('.k'),txt=fmtM(v[i])+' tokens';
+    if(k.textContent!==txt){k.textContent=txt;k.classList.remove('chg');void k.offsetWidth;k.classList.add('chg')}});
+  const tk=v[cur];let det;
+  if(m.cop&&!m.ask)det='Los niveles se ajustarán cuando GitHub Copilot diga cuánto admite el modelo (tras la primera respuesta); hasta entonces, sobre 128K.';
+  else if(m.says)det=`${m.n} admite hasta ${fmtM(m.max)} (lo dice ${m.p}).`;
+  else det=`${m.p} no dice cuánto admite este modelo: los niveles se calculan sobre 128K.`;
+  $('#ctxinfo').innerHTML=`<span>Le cabe</span><span class="sw2">${LV[cur][2]}</span><span>Coste</span><span class="sw2">Cada pregunta envía como mucho unos ${fmt(tk)} tokens; más contexto, más gasto por pregunta.</span><span>Detalle</span><span class="sw2" style="color:var(--t3)">${det}</span>`;
+}
+drawM();drawCtx();
+</script>
+</body>
+</html>
