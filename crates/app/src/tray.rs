@@ -775,11 +775,31 @@ mod other {
         });
     }
 
+    /// macOS: tells notify-rust which app sends the notices. Left to itself it looks the id up with
+    /// an AppleScript (`id of application "use_default"`), and macOS answers that with a
+    /// «Where is use_default?» app chooser before every first notice.
+    fn mac_sender() {
+        #[cfg(target_os = "macos")]
+        {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                let in_bundle = std::env::current_exe()
+                    .map(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"))
+                    .unwrap_or(false);
+                // Outside Folio.app (cargo run) the id is not registered: send as Finder, as the
+                // library did after the chooser.
+                let id = if in_bundle { folio_update::identity().bundle_id } else { "com.apple.Finder" };
+                let _ = notify_rust::set_application(id);
+            });
+        }
+    }
+
     /// A desktop notification (Notification Center on macOS, the freedesktop service on Linux), sent
     /// from its own thread: it can block for a moment.
     pub fn notify(title: &str, body: &str) {
         let (t, b) = (title.to_string(), body.to_string());
         std::thread::spawn(move || {
+            mac_sender();
             if let Err(e) = notify_rust::Notification::new().summary(&t).body(&b).appname(crate::theme::app_name()).show() {
                 eprintln!("[folio] notification not shown: {e}");
             }
@@ -793,6 +813,7 @@ mod other {
     pub fn notify_open(title: &str, body: &str) {
         let (t, b) = (title.to_string(), body.to_string());
         std::thread::spawn(move || {
+            mac_sender();
             let mut n = notify_rust::Notification::new();
             n.summary(&t).body(&b).appname(crate::theme::app_name());
             #[cfg(not(target_os = "macos"))]
