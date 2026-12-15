@@ -1,7 +1,11 @@
 //! The page header (the editor's first list row, `HEADER_UID`), Notion's pattern on the approved mockup:
 //! breadcrumb, cover band, icon, a quiet row of «Añadir …» actions that fades in on hover, the title,
-//! a one-line description and the properties line (typed properties, «Editada …», #tags) between two
-//! hairlines. The popovers that edit all this are in `page_header_pop.rs`; the data in `page_props.rs`.
+//! a one-line description and, only when the page has a property to show, the properties section as
+//! Notion lays it out: one row per property (icon and name in a fixed left column, the value on the
+//! right, «Vacío» when unset), hidden ones behind «N propiedades más», «Añadir propiedad» on hover,
+//! and the whole section foldable into «N propiedades» (`propsCollapsed`). «Última edición» is in the
+//! page's «…» menu. The popovers that edit all this are in `page_header_pop.rs`; the data in
+//! `page_props.rs`.
 //!
 //! What the header shows besides title and icon comes from the page's `extra` (read on the writer
 //! thread when the page opens: `load_header_meta`), and every change is written back through the
@@ -23,7 +27,7 @@ use serde_json::Value;
 use crate::editor::EditorEvent;
 use crate::page::{PageEvent, PageState, PageView, RowTarget};
 use crate::page_ext::ImgState;
-use crate::page_props::{Cover, HeaderMeta, Prop, PropType, edited_label};
+use crate::page_props::{Cover, HeaderMeta, Prop, PropType, Section, option_slot};
 use crate::theme::Theme;
 
 /// What the header's text editor is pointed at (the page's one `TextEditor`, as for the title).
@@ -57,9 +61,7 @@ pub(crate) enum HeaderPop {
     Rename(String),
     /// «Añadir propiedad»: the type menu.
     AddProp,
-    /// A new tag.
-    Tag,
-    /// The page's «…» menu (page options: «Ancho completo»).
+    /// The page's «…» menu: «Ancho completo», «Plegar / Mostrar propiedades», «Última edición».
     Options,
 }
 
@@ -68,9 +70,19 @@ pub(crate) struct HeaderUi {
     pub meta: HeaderMeta,
     /// The meta of the page shown has been read (until then the header shows only title and icon).
     pub loaded: bool,
-    /// Last edit of the page (Unix ms), for «Editada …».
+    /// Last edit of the page (Unix ms), for «Última edición» in the page menu.
     pub last_edit: Option<i64>,
     pub hover: bool,
+    /// The pointer is over the properties section («Añadir propiedad» shows).
+    pub props_hover: bool,
+    /// Pages whose hidden properties are expanded («N propiedades más»): this session only, not stored.
+    pub expanded: std::collections::HashSet<String>,
+    /// The properties section unfolded (`!propsCollapsed`), kept mounted while it folds.
+    pub fold: Presence,
+    /// The hidden properties shown, kept mounted while they leave.
+    pub more: Presence,
+    /// Re-measure the header once a fold / expand animation has settled.
+    pub props_task: Option<gpui::Task<()>>,
     pub cover_hover: bool,
     pub target: HeaderText,
     /// The description being typed (committed on Enter / blur, dropped on Escape).
@@ -111,6 +123,11 @@ impl HeaderUi {
             loaded: false,
             last_edit: None,
             hover: false,
+            props_hover: false,
+            expanded: Default::default(),
+            fold: Presence::new(true),
+            more: Presence::new(false),
+            props_task: None,
             cover_hover: false,
             target: HeaderText::Title,
             desc_draft: None,
@@ -201,6 +218,92 @@ pub(crate) fn status_tone(options: &[String], value: &str) -> Tone {
     }
 }
 
+/// Colour of a select / multi-select option: the databases' tints, picked by a stable hash of the
+/// name so an option has the same colour everywhere (Notion's coloured options).
+pub(crate) fn option_color(tk: &Tokens, name: &str) -> gpui::Hsla {
+    crate::database::ui::tint(tk, option_slot(name, 7))
+}
+
+/// Height of one property row (Notion's are about 34 px; Folio's rows are denser).
+pub(crate) const PROP_ROW_H: f32 = 30.;
+/// Width of the left column (icon and name).
+pub(crate) const PROP_NAME_W: f32 = 168.;
+/// Space under the section's last row, above its hairline.
+const PROPS_PAD_B: f32 = 6.;
+
+/// Height of a property's row with the value column `value_w` wide: one line, or the wrapped chips of
+/// a multi-select (about 7 px a character plus the chip's padding, 24 px a line).
+pub(crate) fn prop_row_height(p: &Prop, value_w: f32) -> f32 {
+    if p.ty != PropType::MultiSelect {
+        return PROP_ROW_H;
+    }
+    let avail = (value_w - 12.).max(60.);
+    let (mut lines, mut x) = (1usize, 0f32);
+    for v in p.values() {
+        let w = (v.chars().count() as f32 * 7. + 16.).min(220.) + 4.;
+        if x > 0. && x + w > avail {
+            lines += 1;
+            x = 0.;
+        }
+        x += w;
+    }
+    PROP_ROW_H.max(lines as f32 * 24. + 6.)
+}
+
+/// Height of the properties section (without the header gap) for the column `col_w` wide.
+pub(crate) fn props_section_height(meta: &HeaderMeta, expanded: bool, col_w: f32) -> f32 {
+    let value_w = col_w - PROP_NAME_W;
+    match meta.section(expanded) {
+        Section::None => 0.,
+        Section::Folded(_) => PROP_ROW_H + PROPS_PAD_B + 1.,
+        Section::Open { shown, hidden, expanded } => {
+            let rows = |ix: &[usize]| ix.iter().map(|&i| prop_row_height(&meta.props[i], value_w)).sum::<f32>();
+            let mut h = rows(&shown) + PROP_ROW_H; // + «Añadir propiedad»
+            if expanded {
+                h += rows(&hidden);
+            }
+            if !hidden.is_empty() {
+                h += PROP_ROW_H;
+            }
+            h + PROPS_PAD_B + 1.
+        }
+    }
+}
+
+/// «1 propiedad», «3 propiedades».
+pub(crate) fn props_count(n: usize) -> String {
+    if n == 1 { "1 propiedad".into() } else { format!("{n} propiedades") }
+}
+
+/// Show `el` while `p` is mounted, growing from nothing when it opens and shrinking away when it
+/// closes (height clipped, fading). Under «Reducir movimiento» only a short fade; the first state of
+/// a page (epoch 0) shows at once. `est` is the content's expected height (the clip stops once open).
+fn reveal(el: gpui::Div, id: &'static str, p: &Presence, tk: &Tokens, est: f32) -> Option<AnyElement> {
+    use gpui::AnimationExt as _;
+    if !p.mounted() {
+        return None;
+    }
+    if p.is_open() && p.epoch() == 0 {
+        return Some(el.into_any_element());
+    }
+    let open = p.is_open();
+    let still = tk.reduce_motion;
+    let ease = if open { folio_ui::motion::Ease::Out } else { folio_ui::motion::Ease::In };
+    let a = folio_ui::motion::anim(tk, tk.motion_base, ease);
+    Some(
+        el.overflow_hidden()
+            .with_animation(folio_ui::motion::replay_id(id, p.epoch()), a, move |e, v| {
+                let ph = if open { v } else { 1. - v };
+                if open && v >= 1. {
+                    return e.opacity(1.);
+                }
+                let e = e.opacity(ph);
+                if still { e } else { e.max_h(px(est * ph)) }
+            })
+            .into_any_element(),
+    )
+}
+
 /// Stop a press from reaching the page background (which would end editing or start a selection).
 fn stop_press<E: InteractiveElement>(el: E) -> E {
     el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -220,6 +323,8 @@ impl PageView {
         self.hdr.target = HeaderText::Title;
         self.hdr.hover = false;
         self.hdr.cover_hover = false;
+        self.hdr.props_hover = false;
+        self.hdr.props_task = None;
         self.load_header_meta(cx);
     }
 
@@ -248,6 +353,9 @@ impl PageView {
                     Ok(Ok((Some(meta), last))) => {
                         p.hdr.meta = HeaderMeta::from_extra(&meta.extra);
                         p.hdr.last_edit = last;
+                        // the page's own state at once (no fold / expand animation on opening)
+                        p.hdr.fold = Presence::new(!p.hdr.meta.props_collapsed);
+                        p.hdr.more = Presence::new(p.hdr.expanded.contains(&page));
                         let wide = p.hdr.meta.full_width;
                         p.set_full_width_now(wide, cx);
                         p.hdr.loaded = true;
@@ -288,11 +396,16 @@ impl PageView {
             h += 16. * 1.45 + 6.;
         }
         if self.hdr.loaded {
-            // one wrapped line of items, about 150 px each
-            let items = self.hdr.meta.props.len() + 2;
-            let per_line = (m.content_max_width / 150.).max(1.);
-            let lines = (items as f32 / per_line).ceil().max(1.);
-            h += 20. + lines * 26. + gap;
+            let list_w = self.hdr.list_w.get();
+            let col = if list_w > 0. {
+                m.content_max_width.min(list_w - 2. * m.content_pad_x)
+            } else {
+                m.content_max_width
+            };
+            let sec = props_section_height(&self.hdr.meta, self.hidden_expanded(), col);
+            if sec > 0. {
+                h += sec + gap;
+            }
         }
         h
     }
@@ -448,14 +561,56 @@ impl PageView {
         m
     }
 
+    /// Store the properties. Legacy `tags` (shown as «Etiquetas») move into them now: the properties
+    /// are written first and `tags` removed after (the writer runs jobs in order; if the second write
+    /// failed, reading merges both again, see `page_props`).
     pub(crate) fn save_props(&mut self, cx: &mut Context<Self>) {
         let v = self.hdr.meta.props_json();
         self.save_field("properties", v, cx);
+        if self.hdr.meta.legacy_tags {
+            self.hdr.meta.legacy_tags = false;
+            self.save_field("tags", None, cx);
+        }
     }
 
-    pub(crate) fn save_tags(&mut self, cx: &mut Context<Self>) {
-        let v = self.hdr.meta.tags_json();
-        self.save_field("tags", v, cx);
+    /// The hidden properties of the page shown are expanded (this session).
+    pub(crate) fn hidden_expanded(&self) -> bool {
+        self.page_id.as_ref().is_some_and(|p| self.hdr.expanded.contains(p))
+    }
+
+    /// Expand or collapse the hidden properties (animated; remembered for the session only).
+    pub(crate) fn set_hidden_expanded(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(page) = self.page_id.clone() else { return };
+        if on {
+            self.hdr.expanded.insert(page);
+        } else {
+            self.hdr.expanded.remove(&page);
+        }
+        let hold = folio_ui::tokens(cx).motion_base;
+        self.hdr.more.set(on, hold, cx);
+        self.props_settle(cx);
+    }
+
+    /// Fold the properties section into «N propiedades» or unfold it (stored in `propsCollapsed`).
+    pub(crate) fn set_props_collapsed(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.hdr.meta.props_collapsed == on {
+            return;
+        }
+        self.hdr.meta.props_collapsed = on;
+        let hold = folio_ui::tokens(cx).motion_base;
+        self.hdr.fold.set(!on, hold, cx);
+        self.save_field("propsCollapsed", on.then_some(Value::Bool(true)), cx);
+        self.props_settle(cx);
+    }
+
+    /// The header row follows the animation each frame; once it has settled it is measured again.
+    fn props_settle(&mut self, cx: &mut Context<Self>) {
+        self.header_changed(cx);
+        let settle = folio_ui::tokens(cx).motion_base + std::time::Duration::from_millis(80);
+        self.hdr.props_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(settle).await;
+            this.update(cx, |p, cx| p.header_changed(cx)).ok();
+        }));
     }
 
     pub(crate) fn set_cover(&mut self, cover: Option<Cover>, cx: &mut Context<Self>) {
@@ -464,11 +619,6 @@ impl PageView {
         }
         self.hdr.meta.cover = cover.clone();
         self.save_field("cover", cover.map(|c| c.to_json()), cx);
-    }
-
-    pub(crate) fn remove_tag(&mut self, tag: &str, cx: &mut Context<Self>) {
-        self.hdr.meta.tags.retain(|t| t != tag);
-        self.save_tags(cx);
     }
 
     pub(crate) fn update_prop(
@@ -768,7 +918,7 @@ impl PageView {
             .child(self.render_actions(weak, &tk))
             .child(title_box)
             .children(self.render_description(desc_editing, weak, &tk))
-            .children(self.hdr.loaded.then(|| self.render_props_line(weak, &tk)))
+            .children(self.render_props_section(weak, &tk))
             .into_any_element()
     }
 
@@ -808,6 +958,8 @@ impl PageView {
         let m = &self.hdr.meta;
         let row = div()
             .h(tk.control_sm)
+            .min_w_0()
+            .overflow_hidden()
             .flex()
             .items_center()
             .gap(tk.space_1)
@@ -845,7 +997,8 @@ impl PageView {
                     "Añadir propiedad",
                     Some(HeaderPop::AddProp),
                 ))
-            });
+            })
+            .children(self.hidden_only_action(weak, tk));
         // The page's options, at the right end of the row (Notion keeps them in the page's «…» menu).
         let w = weak.clone();
         let more = stop_press(
@@ -881,6 +1034,52 @@ impl PageView {
             d.opacity(v)
         })
         .into_any_element()
+    }
+
+    /// «N propiedades ocultas» in the hover row when every property is hidden (the section is not
+    /// shown, so this is the way to them): expands them, and unfolds a folded section.
+    fn hidden_only_action(&self, weak: &WeakEntity<Self>, tk: &Tokens) -> Option<AnyElement> {
+        if !self.hdr.loaded || self.hdr.more.mounted() {
+            return None;
+        }
+        let (shown, hidden) = self.hdr.meta.split();
+        if !shown.is_empty() || hidden.is_empty() {
+            return None;
+        }
+        // Short: it shares the row with the other «Añadir …» actions in the reading width.
+        let n = hidden.len();
+        let label = if n == 1 { "1 oculta".to_string() } else { format!("{n} ocultas") };
+        let tip = if n == 1 { "Mostrar 1 propiedad oculta".to_string() } else { format!("Mostrar {n} propiedades ocultas") };
+        let w = weak.clone();
+        Some(
+            stop_press(
+                div()
+                    .id("hdr-show-hidden")
+                    .h(tk.control_sm)
+                    .px(tk.space_2)
+                    .flex()
+                    .items_center()
+                    .gap(tk.space_1_5)
+                    .rounded(tk.radius_sm)
+                    .text_size(tk.text_sm)
+                    .text_color(tk.text_faint)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
+                    .child(Icon::new(IconName::EyeOff).size(tk.icon_sm).color(tk.text_faint))
+                    .child(SharedString::from(label)),
+            )
+            .tooltip(folio_ui::primitives::Tooltip::text(SharedString::from(tip)))
+            .on_click(move |_, _, cx| {
+                w.update(cx, |p, cx| {
+                    if p.hdr.meta.props_collapsed {
+                        p.set_props_collapsed(false, cx);
+                    }
+                    p.set_hidden_expanded(true, cx);
+                })
+                .ok();
+            })
+            .into_any_element(),
+        )
     }
 
     fn render_cover(&self, weak: &WeakEntity<Self>, tk: &Tokens) -> Option<AnyElement> {
@@ -1056,279 +1255,320 @@ impl PageView {
         )
     }
 
-    /// Properties, «Editada …» and tags, one wrapped line between two hairlines.
-    fn render_props_line(&self, weak: &WeakEntity<Self>, tk: &Tokens) -> AnyElement {
-        let clock = crate::clock::Clock::now();
-        let (this_year, _, _) = folio_store::queries::civil_from_days(clock.today());
-        let mut line = div()
+    /// The properties section (see the module doc); `None` when the page has nothing to show.
+    fn render_props_section(&self, weak: &WeakEntity<Self>, tk: &Tokens) -> Option<AnyElement> {
+        if !self.hdr.loaded {
+            return None;
+        }
+        let m = &self.hdr.meta;
+        let (shown, hidden) = m.split();
+        // While the hidden ones leave, the section stays (it may hold nothing else).
+        if shown.is_empty() && !self.hdr.more.mounted() {
+            return None;
+        }
+        let w = weak.clone();
+        let section = div()
             .id("page-props")
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(tk.space_5)
-            .gap_y(tk.space_2)
-            .py(tk.space_2_5)
-            .border_t_1()
+            .flex_col()
+            .pb(px(PROPS_PAD_B))
             .border_b_1()
             .border_color(tk.border_subtle)
-            .text_size(tk.text_meta)
-            .text_color(tk.text_faint);
-        for (i, p) in self.hdr.meta.props.iter().enumerate() {
-            let open = |pop: HeaderPop| {
-                let w = weak.clone();
-                move |e: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                    let at = point(e.position().x - px(8.), e.position().y + px(12.));
-                    w.update(cx, |p, cx| p.open_header_pop(pop.clone(), at, window, cx))
-                        .ok();
-                }
-            };
-            let name: SharedString = if p.name.trim().is_empty() {
-                "Sin nombre".into()
-            } else {
-                p.name.clone().into()
-            };
-            let name_el = stop_press(
+            .text_size(tk.text_sm)
+            .on_hover(move |on: &bool, _, cx| {
+                let on = *on;
+                w.update(cx, |p, cx| {
+                    if p.hdr.props_hover != on {
+                        p.hdr.props_hover = on;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            });
+        if !self.hdr.fold.mounted() {
+            // Folded: one muted line that unfolds on click.
+            let w = weak.clone();
+            let line = stop_press(
                 div()
-                    .id(("prop-name", i))
+                    .id("props-folded")
+                    .h(px(PROP_ROW_H))
+                    .px(tk.space_1_5)
+                    .mx(-tk.space_1_5)
                     .flex()
                     .items_center()
                     .gap(tk.space_1_5)
-                    .px(tk.space_1)
-                    .mx(-tk.space_1)
-                    .rounded(tk.radius_xs)
+                    .rounded(tk.radius_sm)
+                    .text_color(tk.text_faint)
                     .cursor_pointer()
                     .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
-                    .child(Icon::new(p.ty.icon()).size(tk.icon_sm).color(tk.text_faint))
-                    .child(name),
+                    .child(Icon::new(IconName::ChevronRight).size(tk.icon_sm).color(tk.text_faint))
+                    .child(SharedString::from(props_count(m.props.len()))),
             )
-            .on_click(open(HeaderPop::Name(p.id.clone())));
-            let shown = p.display(clock.offset_ms, this_year);
-            let value: AnyElement = match p.ty {
-                PropType::Checkbox => {
-                    let (w, id) = (weak.clone(), p.id.clone());
-                    let on = p.checked();
-                    stop_press(
-                        div()
-                            .id(("prop-check", i))
-                            .size(tk.icon_md)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(tk.radius_xs)
-                            .border_1()
-                            .border_color(if on { tk.accent } else { tk.border_strong })
-                            .when(on, |d| d.bg(tk.accent))
-                            .cursor_pointer()
-                            .children(on.then(|| {
-                                Icon::new(IconName::Check)
-                                    .size(tk.icon_xs)
-                                    .color(tk.on_accent)
-                            })),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let id = id.clone();
-                        w.update(cx, |p, cx| {
-                            p.update_prop(
-                                &id,
-                                |pr| {
-                                    pr.value = if pr.checked() {
-                                        Value::Null
-                                    } else {
-                                        Value::Bool(true)
-                                    }
-                                },
-                                cx,
-                            )
-                        })
-                        .ok();
-                    })
-                    .into_any_element()
-                }
-                _ => {
-                    let inner: AnyElement = match (&shown, p.ty) {
-                        (None, _) => div()
-                            .text_color(tk.text_faint)
-                            .child("Vacío")
-                            .into_any_element(),
-                        (Some(s), PropType::Status) => {
-                            StatusChip::new(SharedString::from(s.clone()))
-                                .tone(status_tone(&p.options, s))
-                                .into_any_element()
-                        }
-                        (Some(s), PropType::Select) => div()
-                            .px(tk.space_2)
-                            .py(tk.space_0_5)
-                            .rounded(tk.radius_sm)
-                            .bg(tk.chip)
-                            .text_size(tk.text_xs)
-                            .text_color(tk.text_secondary)
-                            .child(SharedString::from(s.clone()))
-                            .into_any_element(),
-                        (Some(s), PropType::Url) => div()
-                            .max_w(px(260.))
-                            .truncate()
-                            .text_color(tk.accent_text)
-                            .underline()
-                            .child(SharedString::from(s.clone()))
-                            .into_any_element(),
-                        (Some(s), _) => div()
-                            .max_w(px(320.))
-                            .truncate()
-                            .text_color(tk.text_secondary)
-                            .child(SharedString::from(s.clone()))
-                            .into_any_element(),
-                    };
-                    stop_press(
-                        div()
-                            .id(("prop-value", i))
-                            .flex()
-                            .items_center()
-                            .px(tk.space_1)
-                            .mx(-tk.space_1)
-                            .rounded(tk.radius_xs)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(tk.surface_hover))
-                            .child(inner),
-                    )
-                    .on_click(open(HeaderPop::Value(p.id.clone())))
-                    .into_any_element()
-                }
+            .on_click(move |_, _, cx| {
+                w.update(cx, |p, cx| p.set_props_collapsed(false, cx)).ok();
+            });
+            let line = folio_ui::motion::fade_in(
+                line,
+                folio_ui::motion::replay_id("props-folded-in", self.hdr.fold.epoch()),
+                tk,
+            );
+            return Some(section.child(line).into_any_element());
+        }
+        let list_w = self.hdr.list_w.get();
+        let value_w = 600f32.min(if list_w > 0. { list_w } else { 760. }) - PROP_NAME_W;
+        let rows_h = |ix: &[usize]| ix.iter().map(|&i| prop_row_height(&m.props[i], value_w)).sum::<f32>();
+
+        // The shown rows, the hidden ones (expanded), the «N propiedades más» toggle and «Añadir
+        // propiedad»: everything that folds.
+        let mut body = div().flex().flex_col();
+        for &i in &shown {
+            body = body.child(self.render_prop_row(i, false, weak, tk));
+        }
+        let mut more_rows = div().flex().flex_col();
+        for &i in &hidden {
+            more_rows = more_rows.child(self.render_prop_row(i, true, weak, tk));
+        }
+        body = body.children(reveal(more_rows, "props-more", &self.hdr.more, tk, rows_h(&hidden)));
+        if !hidden.is_empty() {
+            let open = self.hdr.more.is_open();
+            let w = weak.clone();
+            let label = if open {
+                format!("Ocultar {}", props_count(hidden.len()))
+            } else if hidden.len() == 1 {
+                "1 propiedad más".to_string()
+            } else {
+                format!("{} propiedades más", hidden.len())
             };
-            let open_link = (p.ty == PropType::Url)
-                .then(|| p.value.as_str().map(str::to_string))
-                .flatten()
-                .map(|url| {
-                    stop_press(
-                        div()
-                            .id(("prop-open", i))
-                            .rounded(tk.radius_xs)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(tk.surface_hover))
-                            .child(
-                                Icon::new(IconName::ExternalLink)
-                                    .size(tk.icon_xs)
-                                    .color(tk.text_faint),
-                            ),
-                    )
-                    .tooltip(folio_ui::primitives::Tooltip::text("Abrir enlace"))
-                    .on_click(move |_, _, cx| crate::kinds::open_url(cx, &url))
-                });
-            line = line.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(tk.space_1_5)
-                    .child(name_el)
-                    .child(value)
-                    .children(open_link),
+            let chevron = folio_ui::motion::tween_bool(
+                Icon::new(IconName::ChevronRight).size(tk.icon_sm).color(tk.text_faint),
+                "props-more-chevron",
+                tk,
+                open,
+                tk.motion_base,
+                0.,
+                |i, v| i.rotate(v * 0.25),
+            );
+            body = body.child(
+                stop_press(
+                    div()
+                        .id("props-more-toggle")
+                        .h(px(PROP_ROW_H))
+                        .px(tk.space_1_5)
+                        .mx(-tk.space_1_5)
+                        .flex()
+                        .items_center()
+                        .gap(tk.space_1_5)
+                        .rounded(tk.radius_sm)
+                        .text_color(tk.text_faint)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
+                        .child(chevron)
+                        .child(SharedString::from(label)),
+                )
+                .on_click(move |_, _, cx| {
+                    w.update(cx, |p, cx| p.set_hidden_expanded(!open, cx)).ok();
+                }),
             );
         }
-        // «Editada …»
-        let edited = self
-            .hdr
-            .last_edit
-            .map(|ms| edited_label(ms, clock.now_ms, clock.offset_ms));
-        line = line.child(
+        let w = weak.clone();
+        let add = stop_press(
             div()
+                .id("props-add")
+                .h(px(PROP_ROW_H))
+                .px(tk.space_1_5)
+                .mx(-tk.space_1_5)
                 .flex()
                 .items_center()
                 .gap(tk.space_1_5)
-                .child(
-                    Icon::new(IconName::Clock)
-                        .size(tk.icon_sm)
-                        .color(tk.text_faint),
-                )
-                .child("Editada")
-                .child(
-                    div()
-                        .text_color(tk.text_secondary)
-                        .child(SharedString::from(edited.unwrap_or_else(|| "—".into()))),
-                ),
-        );
-        // #tags
-        let mut tags = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(tk.space_1_5)
-            .child(
-                Icon::new(IconName::Tag)
-                    .size(tk.icon_sm)
-                    .color(tk.text_faint),
-            );
-        for (j, tag) in self.hdr.meta.tags.iter().enumerate() {
-            let (w, t2) = (weak.clone(), tag.clone());
-            let group: SharedString = format!("tag{j}").into();
-            tags = tags.child(
-                div()
-                    .id(("tag", j))
-                    .group(group.clone())
+                .rounded(tk.radius_sm)
+                .text_color(tk.text_faint)
+                .cursor_pointer()
+                .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
+                .child(Icon::new(IconName::Plus).size(tk.icon_sm).color(tk.text_faint))
+                .child("Añadir propiedad"),
+        )
+        .on_click(move |e, window, cx| {
+            let at = point(e.position().x - px(8.), e.position().y + px(12.));
+            w.update(cx, |p, cx| p.open_header_pop(HeaderPop::AddProp, at, window, cx)).ok();
+        });
+        // On hover only (Notion's pattern); its place is kept so nothing moves when it appears.
+        let show_add = self.hdr.props_hover
+            || matches!(self.hdr.pop, Some((HeaderPop::AddProp, _))) && self.hdr.presence.is_open();
+        body = body.child(folio_ui::motion::tween_bool(
+            add,
+            "props-add-fade",
+            tk,
+            show_add,
+            tk.motion_fast,
+            0.,
+            |d, v| d.opacity(v),
+        ));
+        let est = rows_h(&shown)
+            + if self.hdr.more.is_open() { rows_h(&hidden) } else { 0. }
+            + PROP_ROW_H * (1. + f32::from(u8::from(!hidden.is_empty())));
+        Some(section.children(reveal(body, "props-fold", &self.hdr.fold, tk, est)).into_any_element())
+    }
+
+    /// One property: icon and name on the left (opens its menu), the value on the right (edits it).
+    /// `muted`: a hidden property shown by «N propiedades más».
+    fn render_prop_row(&self, i: usize, muted: bool, weak: &WeakEntity<Self>, tk: &Tokens) -> AnyElement {
+        let p = &self.hdr.meta.props[i];
+        let clock = crate::clock::Clock::now();
+        let (this_year, _, _) = folio_store::queries::civil_from_days(clock.today());
+        let open = |pop: HeaderPop| {
+            let w = weak.clone();
+            move |e: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                let at = point(e.position().x - px(8.), e.position().y + px(12.));
+                w.update(cx, |p, cx| p.open_header_pop(pop.clone(), at, window, cx)).ok();
+            }
+        };
+        let name: SharedString = if p.name.trim().is_empty() { "Sin nombre".into() } else { p.name.clone().into() };
+        let name_el = stop_press(
+            div()
+                .id(("prop-name", i))
+                .w(px(PROP_NAME_W))
+                .flex_none()
+                .h(px(PROP_ROW_H))
+                .px(tk.space_1_5)
+                .flex()
+                .items_center()
+                .gap(tk.space_2)
+                .rounded(tk.radius_sm)
+                .text_color(tk.text_faint)
+                .cursor_pointer()
+                .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
+                .child(Icon::new(p.ty.icon()).size(tk.icon_sm).color(tk.text_faint))
+                .child(div().min_w_0().truncate().child(name)),
+        )
+        .on_click(open(HeaderPop::Name(p.id.clone())));
+        let shown = p.display(clock.offset_ms, this_year);
+        let vacio = || div().text_color(tk.text_faint).child("Vacío").into_any_element();
+        let value: AnyElement = match p.ty {
+            PropType::Checkbox => {
+                let (w, id) = (weak.clone(), p.id.clone());
+                let on = p.checked();
+                let bx = div()
+                    .size(tk.icon_md)
                     .flex()
                     .items_center()
-                    .gap(tk.space_0_5)
-                    .pl(tk.space_2)
-                    .pr(tk.space_1)
-                    .py(tk.space_0_5)
-                    .rounded(tk.radius_sm)
-                    .bg(tk.chip)
-                    .text_size(tk.text_xs)
-                    .text_color(tk.text_secondary)
-                    .child(SharedString::from(format!("#{tag}")))
-                    .child(
+                    .justify_center()
+                    .rounded(tk.radius_xs)
+                    .border_1()
+                    .border_color(if on { tk.accent } else { tk.border_strong })
+                    .when(on, |d| d.bg(tk.accent))
+                    .children(on.then(|| Icon::new(IconName::Check).size(tk.icon_xs).color(tk.on_accent)));
+                stop_press(
+                    div()
+                        .id(("prop-value", i))
+                        .flex_1()
+                        .min_w_0()
+                        .min_h(px(PROP_ROW_H))
+                        .px(tk.space_1_5)
+                        .flex()
+                        .items_center()
+                        .rounded(tk.radius_sm)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(tk.surface_hover))
+                        .child(bx),
+                )
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    w.update(cx, |p, cx| {
+                        p.update_prop(
+                            &id,
+                            |pr| pr.value = if pr.checked() { Value::Null } else { Value::Bool(true) },
+                            cx,
+                        )
+                    })
+                    .ok();
+                })
+                .into_any_element()
+            }
+            _ => {
+                let inner: AnyElement = match (&shown, p.ty) {
+                    (None, _) => vacio(),
+                    (Some(_), PropType::MultiSelect) => div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(tk.space_1)
+                        .py(px(3.))
+                        .children(p.values().into_iter().map(|v| {
+                            crate::database::ui::chip(tk, &v, option_color(tk, &v))
+                        }))
+                        .into_any_element(),
+                    (Some(s), PropType::Status) => StatusChip::new(SharedString::from(s.clone()))
+                        .tone(status_tone(&p.options, s))
+                        .into_any_element(),
+                    (Some(s), PropType::Select) => crate::database::ui::chip(tk, s, option_color(tk, s)),
+                    (Some(s), PropType::Url) => div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(tk.accent_text)
+                        .underline()
+                        .child(SharedString::from(s.clone()))
+                        .into_any_element(),
+                    (Some(s), _) => div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(tk.text)
+                        .child(SharedString::from(s.clone()))
+                        .into_any_element(),
+                };
+                let open_link = (p.ty == PropType::Url)
+                    .then(|| p.value.as_str().map(str::to_string))
+                    .flatten()
+                    .map(|url| {
                         stop_press(
                             div()
-                                .id(("tag-x", j))
+                                .id(("prop-open", i))
+                                .flex_none()
+                                .p(tk.space_0_5)
                                 .rounded(tk.radius_xs)
                                 .cursor_pointer()
-                                .opacity(0.45)
-                                .group_hover(group, |s| s.opacity(1.))
                                 .hover(|s| s.bg(tk.surface_raised_hover))
-                                .child(
-                                    Icon::new(IconName::X).size(tk.icon_xs).color(tk.text_faint),
-                                ),
+                                .child(Icon::new(IconName::ExternalLink).size(tk.icon_xs).color(tk.text_faint)),
                         )
-                        .tooltip(folio_ui::primitives::Tooltip::text("Quitar etiqueta"))
+                        .tooltip(folio_ui::primitives::Tooltip::text("Abrir enlace"))
                         .on_click(move |_, _, cx| {
-                            let t2 = t2.clone();
-                            w.update(cx, |p, cx| p.remove_tag(&t2, cx)).ok();
-                        }),
-                    ),
-            );
-        }
-        let empty = self.hdr.meta.tags.is_empty();
-        let w = weak.clone();
-        tags = tags.child(
-            stop_press(
-                div()
-                    .id("tag-add")
-                    .flex()
-                    .items_center()
-                    .gap(tk.space_1)
-                    .px(tk.space_1)
-                    .rounded(tk.radius_xs)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(tk.surface_hover).text_color(tk.text_secondary))
-                    .child(
-                        Icon::new(IconName::Plus)
-                            .size(tk.icon_xs)
-                            .color(tk.text_faint),
-                    )
-                    .when(empty, |d| d.child("Añadir etiqueta")),
-            )
-            // Only the bare «+» needs a tooltip, and never over its own popover.
-            .when(
-                !empty && !matches!(self.hdr.pop, Some((HeaderPop::Tag, _))),
-                |d| d.tooltip(folio_ui::primitives::Tooltip::text("Añadir etiqueta")),
-            )
-            .on_click(move |e, window, cx| {
-                let at = point(e.position().x - px(8.), e.position().y + px(12.));
-                w.update(cx, |p, cx| {
-                    p.open_header_pop(HeaderPop::Tag, at, window, cx)
-                })
-                .ok();
-            }),
-        );
-        line.child(tags).into_any_element()
+                            cx.stop_propagation();
+                            crate::kinds::open_url(cx, &url)
+                        })
+                    });
+                stop_press(
+                    div()
+                        .id(("prop-value", i))
+                        .flex_1()
+                        .min_w_0()
+                        .min_h(px(PROP_ROW_H))
+                        .px(tk.space_1_5)
+                        .flex()
+                        .items_center()
+                        .gap(tk.space_1_5)
+                        .rounded(tk.radius_sm)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(tk.surface_hover))
+                        .child(div().min_w_0().flex_1().flex().items_center().child(inner))
+                        .children(open_link),
+                )
+                .on_click(open(HeaderPop::Value(p.id.clone())))
+                .into_any_element()
+            }
+        };
+        let group: SharedString = format!("prop-row{i}").into();
+        div()
+            .id(("prop-row", i))
+            .group(group)
+            .flex()
+            .items_start()
+            .gap(tk.space_1)
+            .mx(-tk.space_1_5)
+            .rounded(tk.radius_sm)
+            .when(muted, |d| d.opacity(0.72))
+            .hover(|s| s.bg(tk.surface_hover.opacity(0.5)))
+            .child(name_el)
+            .child(value)
+            .into_any_element()
     }
 }
 
@@ -1389,6 +1629,46 @@ mod tests {
     }
 
     #[test]
+    fn section_height_follows_what_is_shown() {
+        use crate::page_props::{Prop, Visibility};
+        let prop = |id: &str, ty: PropType, value: serde_json::Value, visibility: Visibility| Prop {
+            id: id.into(),
+            name: id.into(),
+            ty,
+            value,
+            options: vec![],
+            visibility,
+        };
+        let mut m = HeaderMeta::default();
+        // a bare page: no section at all
+        assert_eq!(props_section_height(&m, false, 760.), 0.);
+        m.props = vec![
+            prop("a", PropType::Text, json!("x"), Visibility::Always),
+            prop("b", PropType::Number, json!(1), Visibility::Hidden),
+        ];
+        let pad = PROPS_PAD_B + 1.;
+        // one row, «1 propiedad más», «Añadir propiedad»
+        assert_eq!(props_section_height(&m, false, 760.), 3. * PROP_ROW_H + pad);
+        assert_eq!(props_section_height(&m, true, 760.), 4. * PROP_ROW_H + pad);
+        m.props_collapsed = true;
+        assert_eq!(props_section_height(&m, false, 760.), PROP_ROW_H + pad);
+        m.props_collapsed = false;
+        // only hidden: nothing until expanded
+        m.props.remove(0);
+        assert_eq!(props_section_height(&m, false, 760.), 0.);
+        assert_eq!(props_section_height(&m, true, 760.), 3. * PROP_ROW_H + pad);
+        // a multi-select with many options wraps in a narrow column
+        let many: Vec<String> = (0..12).map(|i| format!("opción {i}")).collect();
+        let ms = prop("m", PropType::MultiSelect, json!(many), Visibility::Always);
+        assert_eq!(prop_row_height(&ms, 1000.), PROP_ROW_H);
+        assert_eq!(prop_row_height(&ms, 300.), 4. * 24. + 6.);
+        assert!(prop_row_height(&ms, 300.) > prop_row_height(&ms, 1000.));
+        assert_eq!(prop_row_height(&prop("x", PropType::MultiSelect, json!(["a"]), Visibility::Always), 300.), PROP_ROW_H);
+        assert_eq!(props_count(1), "1 propiedad");
+        assert_eq!(props_count(3), "3 propiedades");
+    }
+
+    #[test]
     fn cover_presets_have_unique_ids() {
         let mut ids: Vec<&str> = COVER_PRESETS.iter().map(|(id, _)| *id).collect();
         ids.sort();
@@ -1397,8 +1677,10 @@ mod tests {
     }
 
     /// Test hook (does nothing unless `FOLIO_SEED_DIR` and `FOLIO_SEED_HEADER=1` are set): a notebook
-    /// «Cabeceras» whose page «Plan de migración a Rust» has an icon, a cover, a description, one property
-    /// of each type and tags (the shapes an imported notebook carries), and a bare page «Sin nada».
+    /// «Cabeceras» whose page «Plan de migración a Rust» has an icon, a cover, a description, properties
+    /// of every type (a multi-select, one «Ocultar siempre», one «Ocultar si está vacía» and empty) and
+    /// legacy `tags` (shown as «Etiquetas»); «Solo ocultas» has only hidden properties; «Plegada» has
+    /// its section folded; and a bare page «Sin nada».
     #[test]
     fn seed_header_data_dir() {
         let Ok(dir) = std::env::var("FOLIO_SEED_DIR") else {
@@ -1441,11 +1723,14 @@ mod tests {
             Some(json!([
                 {"id": "s", "name": "Estado", "type": "status", "value": "En curso", "options": folio_store::DEFAULT_STATUS},
                 {"id": "d", "name": "Entrega", "type": "date", "value": day * 86_400_000},
+                {"id": "m", "name": "Plataformas", "type": "multi_select", "value": ["Windows", "macOS", "Linux"], "options": ["Windows", "macOS", "Linux", "Web"]},
                 {"id": "n", "name": "Puntos", "type": "number", "value": 8},
                 {"id": "u", "name": "Repositorio", "type": "url", "value": "https://github.com/ejemplo/folio"},
                 {"id": "c", "name": "Revisada", "type": "checkbox", "value": true},
                 {"id": "e", "name": "Área", "type": "select", "value": "Producto", "options": ["Producto", "Ingeniería"]},
-                {"id": "t", "name": "Responsable", "type": "text"}
+                {"id": "t", "name": "Responsable", "type": "text"},
+                {"id": "h", "name": "Presupuesto", "type": "number", "value": 1200, "visibility": "hidden"},
+                {"id": "v", "name": "Revisor", "type": "text", "visibility": "hideEmpty"}
             ])),
         )
         .unwrap();
@@ -1483,6 +1768,27 @@ mod tests {
         if let Some(f) = first {
             st.delete_block(&pid, &f).unwrap();
         }
+        let only_hidden = st.create_page(None, "Solo ocultas").unwrap().id;
+        st.set_page_field(
+            &only_hidden,
+            "properties",
+            Some(json!([
+                {"id": "a", "name": "Cliente", "type": "text", "value": "ACME", "visibility": "hidden"},
+                {"id": "b", "name": "Prioridad", "type": "select", "visibility": "hideEmpty"}
+            ])),
+        )
+        .unwrap();
+        let folded = st.create_page(None, "Plegada").unwrap().id;
+        st.set_page_field(
+            &folded,
+            "properties",
+            Some(json!([
+                {"id": "a", "name": "Estado", "type": "status", "value": "Hecho"},
+                {"id": "b", "name": "Etiquetas", "type": "multi_select", "value": ["idea"]}
+            ])),
+        )
+        .unwrap();
+        st.set_page_field(&folded, "propsCollapsed", Some(json!(true))).unwrap();
         st.create_page(None, "Sin nada").unwrap();
         st.checkpoint().unwrap();
     }

@@ -1288,3 +1288,13 @@ icono de carpeta y búsqueda por comienzo de palabra («Vac» encuentra «Vacía
 emojis en vez de iconos, y emojis en color en Linux: copia de `cosmic-text` 0.19.0 en `vendor/` con
 `[patch]` que prueba las fuentes de emoji en color antes que «DejaVu Sans» (ver `vendor/cosmic-text/FOLIO.md`;
 la herramienta de licencias cuenta lo que hay en `vendor/` como de terceros). Probado en Linux bajo Xvfb.
+
+Tercera pasada (mismo día, acordada con el dueño: «que se parezca a Notion»): una página normal no muestra
+metadatos; «Última edición» va al final del menú «…»; las etiquetas son la propiedad «Etiquetas» (selección
+múltiple; las `tags` antiguas se migran sin perder nada); una fila por propiedad como en Notion; visibilidad
+por propiedad («Mostrar siempre», «Ocultar si está vacía», «Ocultar siempre») con «N propiedades más»;
+«Plegar propiedades» en el menú «…». Importar de Notion: las líneas «Nombre: valor» de las filas de una base
+de datos pasan a propiedades con su tipo (`crates/interop/src/notion_props.rs`; formato tomado de
+exportaciones reales de los activos de prueba de AppFlowy-Collab; el formato en español es supuesto, sin
+exportación real) y las etiquetas del front matter van a las de la página. Sin probar en la app: una
+importación de Notion real de punta a punta.

@@ -1,5 +1,6 @@
 //! The page header's popovers: emoji picker, cover gallery, a property's value editor (field,
-//! calendar, options), a property's name menu, «Añadir propiedad» and a new tag. One open at a time,
+//! calendar, options, several options for a multi-select), a property's name menu (with Notion's
+//! «Visibilidad»), «Añadir propiedad» and the page's «…» menu. One open at a time,
 //! kept in `HeaderUi::pop` with a `Presence` for the pop-in / leave animation.
 
 use folio_ui::overlays::{Menu, MenuItem, MenuLabel, MenuSeparator, Popover, floating_presence};
@@ -13,8 +14,8 @@ use serde_json::Value;
 use crate::emoji_pop::EmojiPopEvent;
 use crate::field::{FieldEvent, TextField};
 use crate::page::PageView;
-use crate::page_header::{COVER_PRESETS, HeaderPop, cover_fill, status_tone};
-use crate::page_props::{Cover, PropType, add_tags, new_prop, parse_input};
+use crate::page_header::{COVER_PRESETS, HeaderPop, cover_fill, option_color, status_tone};
+use crate::page_props::{Cover, PropType, Visibility, edited_label, new_prop, parse_input};
 
 impl PageView {
     /// Open a header popover at `at` (window coordinates).
@@ -68,12 +69,14 @@ impl PageView {
                         };
                         Some(("prop-field", ph.to_string(), p.edit_text()))
                     }
-                    PropType::Select | PropType::Status => {
+                    PropType::Select | PropType::Status | PropType::MultiSelect => {
                         let cur = p
                             .value
                             .as_str()
                             .and_then(|v| p.options.iter().position(|o| o == v));
-                        self.hdr.list_sel = cur.map(|c| c + 1).unwrap_or(0);
+                        // a multi-select starts on its first option (row 0 clears them all)
+                        let first = usize::from(p.ty == PropType::MultiSelect && !p.options.is_empty());
+                        self.hdr.list_sel = cur.map(|c| c + 1).unwrap_or(first);
                         Some((
                             "prop-option",
                             "Buscar o crear una opción".to_string(),
@@ -100,11 +103,6 @@ impl PageView {
                     p.name.clone(),
                 ))
             }
-            HeaderPop::Tag => Some((
-                "tag-new",
-                "Etiqueta (varias, con comas)".to_string(),
-                String::new(),
-            )),
             HeaderPop::Name(_) | HeaderPop::AddProp | HeaderPop::Cover | HeaderPop::Options => None,
         };
         if let Some((id, placeholder, text)) = field {
@@ -227,10 +225,17 @@ impl PageView {
         match ev {
             FieldEvent::Escape => self.close_header_pop(false, cx),
             FieldEvent::Changed => match pop {
-                HeaderPop::Value(_) => {
+                HeaderPop::Value(id) => {
                     // Typing highlights the first match, or «Añadir opción» when nothing matches
-                    // (row 0 is «Sin valor»): Enter must never clear the value by surprise.
-                    self.hdr.list_sel = usize::from(!text.trim().is_empty());
+                    // (row 0 is «Sin valor»): Enter must never clear the value by surprise. A
+                    // multi-select clears its search after each pick and keeps the row it picked
+                    // (never «Quitar todas», which Enter would run).
+                    let multi = self.hdr.meta.props.iter().any(|p| p.id == id && p.ty == PropType::MultiSelect);
+                    self.hdr.list_sel = if multi && text.trim().is_empty() {
+                        self.hdr.list_sel.max(1)
+                    } else {
+                        usize::from(!text.trim().is_empty())
+                    };
                     cx.notify();
                 }
                 _ => {}
@@ -267,18 +272,14 @@ impl PageView {
                     self.update_prop(&id, |p| p.name = name, cx);
                     self.close_header_pop(false, cx);
                 }
-                HeaderPop::Tag => {
-                    if add_tags(&mut self.hdr.meta.tags, &text) > 0 {
-                        self.save_tags(cx);
-                    }
-                    self.close_header_pop(false, cx);
-                }
                 _ => {}
             },
         }
     }
 
-    /// Row `row` of the options list: 0 is «Sin valor», then the shown options, then «Crear …».
+    /// Row `row` of the options list: 0 is «Sin valor» («Quitar todas» in a multi-select), then the
+    /// shown options, then «Crear …». A multi-select toggles the option and stays open (the search is
+    /// cleared), like Notion's.
     fn choose_option_row(
         &mut self,
         id: &str,
@@ -287,6 +288,24 @@ impl PageView {
         cx: &mut Context<Self>,
     ) {
         let (shown, create) = self.option_rows(cx);
+        let multi = self.hdr.meta.props.iter().any(|p| p.id == id && p.ty == PropType::MultiSelect);
+        if multi {
+            let picked = if row == 0 { None } else { shown.get(row - 1).cloned().or(create) };
+            match &picked {
+                None => self.update_prop(id, |p| p.value = Value::Null, cx),
+                Some(o) => self.update_prop(id, |p| p.toggle_value(o), cx),
+            }
+            if let Some((f, _)) = &self.hdr.field
+                && !f.read(cx).value().is_empty()
+            {
+                f.update(cx, |f, cx| f.set_value("", cx));
+                // the row toggled stays highlighted in the full list
+                let (all, _) = self.option_rows(cx);
+                self.hdr.list_sel = picked.and_then(|o| all.iter().position(|a| *a == o)).map(|i| i + 1).unwrap_or(row.min(all.len()));
+            }
+            cx.notify();
+            return;
+        }
         if row == 0 {
             self.update_prop(id, |p| p.value = Value::Null, cx);
         } else if let Some(o) = shown.get(row - 1) {
@@ -335,12 +354,23 @@ impl PageView {
                 cx.notify();
             }
             HeaderPop::Options => {
-                if key != "enter" {
-                    return;
+                let n = 1 + usize::from(!self.hdr.meta.props.is_empty());
+                match key {
+                    "up" => self.hdr.list_sel = self.hdr.list_sel.saturating_sub(1),
+                    "down" => self.hdr.list_sel = (self.hdr.list_sel + 1).min(n - 1),
+                    "enter" => {
+                        if self.hdr.list_sel == 0 {
+                            self.toggle_full_width(cx);
+                        } else {
+                            let on = !self.hdr.meta.props_collapsed;
+                            self.set_props_collapsed(on, cx);
+                        }
+                        self.close_header_pop(false, cx);
+                    }
+                    _ => return,
                 }
-                self.toggle_full_width(cx);
-                self.close_header_pop(false, cx);
                 cx.stop_propagation();
+                cx.notify();
             }
             HeaderPop::AddProp => {
                 let n = PropType::ALL.len();
@@ -372,6 +402,8 @@ impl PageView {
         let p = new_prop(ty, &self.hdr.meta.props, id.clone());
         self.hdr.meta.props.push(p);
         self.save_props(cx);
+        // the new property must be seen: a folded section opens
+        self.set_props_collapsed(false, cx);
         self.close_header_pop(false, cx);
         let pop = if ty == PropType::Checkbox {
             HeaderPop::Rename(id)
@@ -412,8 +444,8 @@ impl PageView {
         let body: AnyElement = match &pop {
             HeaderPop::Icon => self.hdr.emoji_pop.as_ref()?.0.clone().into_any_element(),
             HeaderPop::Cover => self.render_cover_pop(cx),
-            HeaderPop::Options => Menu::new()
-                .entry(
+            HeaderPop::Options => {
+                let mut menu = Menu::new().width(tk.menu_width + tk.space_6).entry(
                     MenuItem::new("Ancho completo")
                         .id("page-full-width")
                         .icon(IconName::Maximize2)
@@ -423,8 +455,31 @@ impl PageView {
                             this.toggle_full_width(cx);
                             this.close_header_pop(false, cx);
                         })),
-                )
-                .into_any_element(),
+                );
+                if !self.hdr.meta.props.is_empty() {
+                    let folded = self.hdr.meta.props_collapsed;
+                    menu = menu.entry(
+                        MenuItem::new(if folded { "Mostrar propiedades" } else { "Plegar propiedades" })
+                            .id("page-fold-props")
+                            .icon(if folded { IconName::ChevronDown } else { IconName::ChevronUp })
+                            .selected(self.hdr.list_sel == 1)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_props_collapsed(!folded, cx);
+                                this.close_header_pop(false, cx);
+                            })),
+                    );
+                }
+                // Notion's footer: when the page was last edited.
+                let clock = crate::clock::Clock::now();
+                let edited = self
+                    .hdr
+                    .last_edit
+                    .map(|ms| edited_label(ms, clock.now_ms, clock.offset_ms))
+                    .unwrap_or_else(|| "—".into());
+                menu.entry(MenuSeparator)
+                    .entry(MenuLabel::new(SharedString::from(format!("Última edición: {edited}"))))
+                    .into_any_element()
+            }
             HeaderPop::AddProp => {
                 let mut menu = Menu::new().entry(MenuLabel::new("Tipo de propiedad"));
                 for (i, ty) in PropType::ALL.into_iter().enumerate() {
@@ -469,6 +524,20 @@ impl PageView {
                             }
                         }),
                     ));
+                menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Visibilidad"));
+                for (i, vis) in Visibility::ALL.into_iter().enumerate() {
+                    let id = id.clone();
+                    menu = menu.entry(
+                        MenuItem::new(vis.label())
+                            .id(("propvis", i))
+                            .icon(vis.icon())
+                            .checked(p.visibility == vis)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.update_prop(&id, |p| p.visibility = vis, cx);
+                                this.close_header_pop(false, cx);
+                            })),
+                    );
+                }
                 menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Tipo"));
                 for (i, ty) in PropType::ALL.into_iter().enumerate() {
                     let id = id.clone();
@@ -499,20 +568,8 @@ impl PageView {
                 };
                 menu = menu
                     .entry(MenuSeparator)
-                    .entry(mv(
-                        "Mover a la izquierda",
-                        IconName::ArrowLeft,
-                        -1,
-                        ix > 0,
-                        cx,
-                    ))
-                    .entry(mv(
-                        "Mover a la derecha",
-                        IconName::ArrowRight,
-                        1,
-                        ix + 1 < n,
-                        cx,
-                    ))
+                    .entry(mv("Mover arriba", IconName::ArrowUp, -1, ix > 0, cx))
+                    .entry(mv("Mover abajo", IconName::ArrowDown, 1, ix + 1 < n, cx))
                     .entry(MenuSeparator)
                     .entry(
                         MenuItem::new("Eliminar propiedad")
@@ -528,12 +585,8 @@ impl PageView {
                     );
                 menu.into_any_element()
             }
-            HeaderPop::Rename(_) | HeaderPop::Tag => {
-                let label = if matches!(pop, HeaderPop::Tag) {
-                    "Etiqueta"
-                } else {
-                    "Renombrar propiedad"
-                };
+            HeaderPop::Rename(_) => {
+                let label = "Renombrar propiedad";
                 let field = self.hdr.field.as_ref().map(|(f, _)| f.clone())?;
                 Popover::new()
                     .width(tk.menu_width + tk.space_8)
@@ -545,7 +598,9 @@ impl PageView {
                 let p = self.hdr.meta.props.iter().find(|p| &p.id == id)?.clone();
                 match p.ty {
                     PropType::Date => self.render_date_pop(&p, cx),
-                    PropType::Select | PropType::Status => self.render_options_pop(&p, cx),
+                    PropType::Select | PropType::Status | PropType::MultiSelect => {
+                        self.render_options_pop(&p, cx)
+                    }
                     _ => {
                         let field = self.hdr.field.as_ref().map(|(f, _)| f.clone())?;
                         let hint = match p.ty {
@@ -769,6 +824,8 @@ impl PageView {
     ) -> AnyElement {
         let tk = tokens(cx).clone();
         let (shown, create) = self.option_rows(cx);
+        let multi = p.ty == PropType::MultiSelect;
+        let chosen = p.values();
         let cur = p.value.as_str().map(str::to_string);
         let id = p.id.clone();
         let row = |ix: usize, content: AnyElement, checked: bool, cx: &mut Context<Self>| {
@@ -799,9 +856,9 @@ impl PageView {
             div()
                 .text_size(tk.text_sm)
                 .text_color(tk.text_faint)
-                .child("Sin valor")
+                .child(if multi { "Quitar todas" } else { "Sin valor" })
                 .into_any_element(),
-            cur.is_none(),
+            !multi && cur.is_none(),
             cx,
         ));
         for (i, o) in shown.iter().enumerate() {
@@ -810,17 +867,9 @@ impl PageView {
                     .tone(status_tone(&p.options, o))
                     .into_any_element()
             } else {
-                div()
-                    .px(tk.space_2)
-                    .py(tk.space_0_5)
-                    .rounded(tk.radius_sm)
-                    .bg(tk.chip)
-                    .text_size(tk.text_xs)
-                    .text_color(tk.text_secondary)
-                    .child(SharedString::from(o.clone()))
-                    .into_any_element()
+                crate::database::ui::chip(&tk, o, option_color(&tk, o))
             };
-            let checked = cur.as_deref() == Some(o.as_str());
+            let checked = if multi { chosen.contains(o) } else { cur.as_deref() == Some(o.as_str()) };
             list = list.child(row(
                 i + 1,
                 div().flex().child(chip).into_any_element(),
@@ -845,9 +894,18 @@ impl PageView {
             list = list.child(row(shown.len() + 1, label, false, cx));
         }
         let field = self.hdr.field.as_ref().map(|(f, _)| f.clone());
+        // A multi-select shows what is chosen above the search, as Notion does.
+        let picked = (multi && !chosen.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(tk.space_1)
+                .children(chosen.iter().map(|v| crate::database::ui::chip(&tk, v, option_color(&tk, v))))
+        });
         Popover::new()
             .width(tk.menu_width + tk.space_8)
             .child(SectionLabel::new(SharedString::from(p.name.clone())))
+            .children(picked)
             .children(field.map(|f| div().w_full().child(f)))
             .child(
                 div()

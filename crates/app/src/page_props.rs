@@ -1,12 +1,18 @@
-//! The page header's data, without GPUI: description, cover, typed properties and tags as the page's
-//! `extra` JSON holds them (shapes in `folio_store::pagemeta`, the same as the previous Folio), plus
-//! parsing what the user types, formatting values for the properties line and «Editada …».
+//! The page header's data, without GPUI: description, cover and typed properties as the page's `extra`
+//! JSON holds them (shapes in `folio_store::pagemeta`, the same as the previous Folio plus Notion's
+//! multi-select and per-property visibility), plus parsing what the user types, formatting values for
+//! the properties section and «Última edición».
+//!
+//! Tags: the previous Folio (and notebooks made before properties had a multi-select) keep them in the
+//! page field `tags`. They are shown as one more property, «Etiquetas» (multi-select, id `tags`); the
+//! first time the properties are saved they move into `properties` and `tags` is removed
+//! (`HeaderMeta::legacy_tags`). Nothing is lost: if both exist (a save half done), they are merged.
 
 use serde_json::{Map, Value, json};
 
 use crate::clock::{DAY_MS, short_date};
 
-/// A property type of the previous Folio.
+/// A property type (the previous Folio's, plus Notion's multi-select).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PropType {
     Text,
@@ -16,15 +22,19 @@ pub enum PropType {
     Status,
     Url,
     Checkbox,
+    /// Notion's multi-select: the value is an array of option names.
+    MultiSelect,
 }
 
 impl PropType {
-    /// In the order of `folio_store::PROPERTY_TYPES` (the menu order).
-    pub const ALL: [PropType; 7] = [
+    /// The menu order (Notion's: multi-select right after select); every key is one of
+    /// `folio_store::PROPERTY_TYPES`.
+    pub const ALL: [PropType; 8] = [
         PropType::Text,
         PropType::Number,
         PropType::Date,
         PropType::Select,
+        PropType::MultiSelect,
         PropType::Status,
         PropType::Url,
         PropType::Checkbox,
@@ -39,6 +49,7 @@ impl PropType {
             PropType::Status => "status",
             PropType::Url => "url",
             PropType::Checkbox => "checkbox",
+            PropType::MultiSelect => "multi_select",
         }
     }
 
@@ -56,6 +67,7 @@ impl PropType {
             PropType::Status => "Estado",
             PropType::Url => "URL",
             PropType::Checkbox => "Casilla",
+            PropType::MultiSelect => "Selección múltiple",
         }
     }
 
@@ -69,6 +81,7 @@ impl PropType {
             PropType::Status => I::CircleCheck,
             PropType::Url => I::Link,
             PropType::Checkbox => I::SquareCheck,
+            PropType::MultiSelect => I::ListChecks,
         }
     }
 
@@ -78,9 +91,55 @@ impl PropType {
     }
 
     pub fn has_options(self) -> bool {
-        matches!(self, PropType::Select | PropType::Status)
+        matches!(self, PropType::Select | PropType::Status | PropType::MultiSelect)
     }
 }
+
+/// Notion's three choices for showing a property (stored as `visibility`; absent = `Always`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Visibility {
+    #[default]
+    Always,
+    HideEmpty,
+    Hidden,
+}
+
+impl Visibility {
+    pub const ALL: [Visibility; 3] = [Visibility::Always, Visibility::HideEmpty, Visibility::Hidden];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Visibility::Always => "always",
+            Visibility::HideEmpty => "hideEmpty",
+            Visibility::Hidden => "hidden",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Self {
+        Self::ALL.into_iter().find(|v| v.key() == s).unwrap_or_default()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Visibility::Always => "Mostrar siempre",
+            Visibility::HideEmpty => "Ocultar si está vacía",
+            Visibility::Hidden => "Ocultar siempre",
+        }
+    }
+
+    pub fn icon(self) -> folio_ui::IconName {
+        use folio_ui::IconName as I;
+        match self {
+            Visibility::Always => I::Eye,
+            Visibility::HideEmpty => I::Filter,
+            Visibility::Hidden => I::EyeOff,
+        }
+    }
+}
+
+/// Id and name of the property legacy `tags` become.
+pub const TAGS_ID: &str = "tags";
+pub const TAGS_NAME: &str = "Etiquetas";
 
 /// One property of the page.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,6 +150,7 @@ pub struct Prop {
     /// `Null` when unset.
     pub value: Value,
     pub options: Vec<String>,
+    pub visibility: Visibility,
 }
 
 impl Prop {
@@ -104,6 +164,9 @@ impl Prop {
         }
         if !self.options.is_empty() {
             o.insert("options".into(), json!(self.options));
+        }
+        if self.visibility != Visibility::Always {
+            o.insert("visibility".into(), Value::String(self.visibility.key().into()));
         }
         Value::Object(o)
     }
@@ -141,6 +204,17 @@ impl Prop {
                 .map(|s| s.to_string())
                 .collect();
         }
+        let mut value = o.get("value").cloned().unwrap_or(Value::Null);
+        if ty == PropType::MultiSelect {
+            // a single string (another app's shape) is one option; an empty list is no value
+            let items = multi_values(&value);
+            for v in &items {
+                if !options.contains(v) {
+                    options.push(v.clone());
+                }
+            }
+            value = if items.is_empty() { Value::Null } else { json!(items) };
+        }
         Some(Prop {
             id,
             name: o
@@ -149,9 +223,56 @@ impl Prop {
                 .unwrap_or("")
                 .to_string(),
             ty,
-            value: o.get("value").cloned().unwrap_or(Value::Null),
+            value,
             options,
+            visibility: o
+                .get("visibility")
+                .and_then(Value::as_str)
+                .map(Visibility::from_key)
+                .unwrap_or_default(),
         })
+    }
+
+    /// The options a multi-select has chosen (other types: the one value as text, if any).
+    pub fn values(&self) -> Vec<String> {
+        multi_values(&self.value)
+    }
+
+    /// No value: what «Ocultar si está vacía» hides and what shows as «Vacío». An unticked box
+    /// counts as empty (as in Notion).
+    pub fn is_empty(&self) -> bool {
+        match self.ty {
+            PropType::Checkbox => !self.checked(),
+            PropType::MultiSelect => self.values().is_empty(),
+            _ => self.display(0, 0).is_none(),
+        }
+    }
+
+    /// Shown in the section without expanding the hidden ones.
+    pub fn shown(&self) -> bool {
+        match self.visibility {
+            Visibility::Always => true,
+            Visibility::HideEmpty => !self.is_empty(),
+            Visibility::Hidden => false,
+        }
+    }
+
+    /// Add or remove `opt` from a multi-select (a new option is added to the list of options).
+    pub fn toggle_value(&mut self, opt: &str) {
+        let opt = opt.trim();
+        if opt.is_empty() {
+            return;
+        }
+        let mut items = self.values();
+        if let Some(i) = items.iter().position(|v| v == opt) {
+            items.remove(i);
+        } else {
+            items.push(opt.to_string());
+            if !self.options.iter().any(|o| o == opt) {
+                self.options.push(opt.to_string());
+            }
+        }
+        self.value = if items.is_empty() { Value::Null } else { json!(items) };
     }
 
     /// What the properties line shows for the value; `None` when it is unset (shown as «Vacío»).
@@ -159,6 +280,10 @@ impl Prop {
         match (self.ty, &self.value) {
             (_, Value::Null) => None,
             (PropType::Checkbox, v) => Some(if truthy(v) { "Sí" } else { "No" }.into()),
+            (PropType::MultiSelect, v) => {
+                let items = multi_values(v);
+                (!items.is_empty()).then(|| items.join(", "))
+            }
             (PropType::Number, v) => number_of(v).map(format_number),
             (PropType::Date, v) => {
                 let ms = v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))?;
@@ -209,6 +334,8 @@ impl Prop {
             .filter(|_| !matches!(self.ty, PropType::Date | PropType::Checkbox));
         let text = match self.ty {
             PropType::Url => self.value.as_str().map(str::to_string),
+            // a multi-select keeps its first option as a single value
+            PropType::MultiSelect if ty.has_options() => self.values().into_iter().next(),
             _ => text,
         };
         p.value = match ty {
@@ -222,6 +349,12 @@ impl Prop {
             }
             PropType::Date => Value::Null,
             PropType::Select | PropType::Status => text.map(Value::String).unwrap_or(Value::Null),
+            PropType::MultiSelect => match self.ty {
+                PropType::Select | PropType::Status | PropType::Text | PropType::Url => {
+                    text.map(|t| json!([t])).unwrap_or(Value::Null)
+                }
+                _ => Value::Null,
+            },
         };
         if ty.has_options() {
             if ty == PropType::Status && p.options.is_empty() {
@@ -230,10 +363,10 @@ impl Prop {
                     .map(|s| s.to_string())
                     .collect();
             }
-            if let Some(v) = p.value.as_str()
-                && !p.options.iter().any(|o| o == v)
-            {
-                p.options.push(v.to_string());
+            for v in multi_values(&p.value) {
+                if !p.options.contains(&v) {
+                    p.options.push(v);
+                }
             }
         }
         if ty == PropType::Checkbox && !p.checked() {
@@ -241,6 +374,44 @@ impl Prop {
         }
         p
     }
+}
+
+/// The items of a multi-select value: an array of strings (others' shapes: a single string is one
+/// item), trimmed, without blanks or duplicates.
+pub fn multi_values(v: &Value) -> Vec<String> {
+    let mut out = Vec::<String>::new();
+    let mut push = |s: &str| {
+        let s = s.trim();
+        if !s.is_empty() && !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+        }
+    };
+    match v {
+        Value::Array(a) => {
+            for x in a {
+                match x {
+                    Value::String(s) => push(s),
+                    Value::Number(n) => push(&n.to_string()),
+                    _ => {}
+                }
+            }
+        }
+        Value::String(s) => push(s),
+        _ => {}
+    }
+    out
+}
+
+/// Palette slot (0..`n`) of an option's colour: a stable hash of its name, so an option keeps its
+/// colour on every page and after a restart (Notion gives each option a colour; Folio derives it).
+pub fn option_slot(name: &str, n: usize) -> usize {
+    // FNV-1a: stable across runs and platforms (std's hasher is not).
+    let mut h: u32 = 0x811c_9dc5;
+    for b in name.trim().as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    (h % n.max(1) as u32) as usize
 }
 
 fn truthy(v: &Value) -> bool {
@@ -378,6 +549,7 @@ pub fn new_prop(ty: PropType, props: &[Prop], id: String) -> Prop {
         ty,
         value: Value::Null,
         options,
+        visibility: Visibility::Always,
     }
 }
 
@@ -386,21 +558,6 @@ pub fn normalize_tag(s: &str) -> Option<String> {
     let t = s.trim().trim_start_matches('#').trim();
     let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
     (!t.is_empty()).then_some(t)
-}
-
-/// Add the tags in `typed` (several separated by commas) to `tags`, skipping duplicates (case
-/// sensitive, like the previous Folio). Returns how many were added.
-pub fn add_tags(tags: &mut Vec<String>, typed: &str) -> usize {
-    let mut n = 0;
-    for part in typed.split(',') {
-        if let Some(t) = normalize_tag(part)
-            && !tags.contains(&t)
-        {
-            tags.push(t);
-            n += 1;
-        }
-    }
-    n
 }
 
 /// A cover: a preset colour/gradient id or an image (attachment path or http(s) URL).
@@ -424,9 +581,13 @@ impl Cover {
 pub struct HeaderMeta {
     pub description: Option<String>,
     pub cover: Option<Cover>,
+    /// The properties, including legacy `tags` as «Etiquetas» (see the module doc).
     pub props: Vec<Prop>,
-    pub tags: Vec<String>,
     pub full_width: bool,
+    /// `propsCollapsed`: the section is folded into one line.
+    pub props_collapsed: bool,
+    /// The page still has a `tags` field: it is removed when the properties are next saved.
+    pub legacy_tags: bool,
 }
 
 impl HeaderMeta {
@@ -450,7 +611,7 @@ impl HeaderMeta {
                 _ => None,
             }
         });
-        let props = extra
+        let mut props: Vec<Prop> = extra
             .get("properties")
             .and_then(Value::as_array)
             .map(|a| {
@@ -470,16 +631,41 @@ impl HeaderMeta {
                 }
             }
         }
+        let legacy_tags = extra.contains_key("tags");
+        if !tags.is_empty() {
+            merge_legacy_tags(&mut props, tags);
+        }
         Self {
             description,
             cover,
             props,
-            tags,
             full_width: extra
                 .get("fullWidth")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            props_collapsed: extra
+                .get("propsCollapsed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            legacy_tags,
         }
+    }
+
+    /// Indices of the properties shown without expanding, and of the hidden ones.
+    pub fn split(&self) -> (Vec<usize>, Vec<usize>) {
+        (0..self.props.len()).partition(|&i| self.props[i].shown())
+    }
+
+    /// What the properties section shows, given whether the hidden ones are expanded this session.
+    pub fn section(&self, expanded: bool) -> Section {
+        let (shown, hidden) = self.split();
+        if shown.is_empty() && !expanded {
+            return Section::None;
+        }
+        if self.props_collapsed {
+            return Section::Folded(self.props.len());
+        }
+        Section::Open { shown, hidden, expanded }
     }
 
     pub fn props_json(&self) -> Option<Value> {
@@ -487,21 +673,57 @@ impl HeaderMeta {
             .then(|| Value::Array(self.props.iter().map(Prop::to_json).collect()))
     }
 
-    pub fn tags_json(&self) -> Option<Value> {
-        (!self.tags.is_empty()).then(|| json!(self.tags))
-    }
 }
 
-/// «ahora mismo», «hace 5 min», «hoy, 09:42», «ayer, 18:03», «12 de marzo» (with the year when it is
-/// another one). `offset_ms` is the local offset from UTC.
+/// What the properties section of the header shows (`HeaderMeta::section`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Section {
+    /// Nothing at all (no property shown; the hidden ones are reached from the header's hover row).
+    None,
+    /// `propsCollapsed`: one muted line «N propiedades».
+    Folded(usize),
+    /// One row per shown property, then (`expanded`) the hidden ones, then «N propiedades más» /
+    /// «Ocultar N propiedades» when there are hidden ones, and «Añadir propiedad».
+    Open { shown: Vec<usize>, hidden: Vec<usize>, expanded: bool },
+}
+
+/// Put legacy tags into the «Etiquetas» multi-select: the property of id `tags` (or a multi-select
+/// named «Etiquetas») if there is one (a save half done), else a new one at the end.
+fn merge_legacy_tags(props: &mut Vec<Prop>, tags: Vec<String>) {
+    let at = props
+        .iter()
+        .position(|p| p.id == TAGS_ID && p.ty == PropType::MultiSelect)
+        .or_else(|| props.iter().position(|p| p.name == TAGS_NAME && p.ty == PropType::MultiSelect));
+    let ix = match at {
+        Some(i) => i,
+        None => {
+            let id = if props.iter().any(|p| p.id == TAGS_ID) { format!("{TAGS_ID}-1") } else { TAGS_ID.to_string() };
+            let name = if props.iter().any(|p| p.name == TAGS_NAME) {
+                (2..).map(|n| format!("{TAGS_NAME} {n}")).find(|n| !props.iter().any(|p| &p.name == n)).unwrap_or_default()
+            } else {
+                TAGS_NAME.to_string()
+            };
+            props.push(Prop { id, name, ty: PropType::MultiSelect, value: Value::Null, options: Vec::new(), visibility: Visibility::Always });
+            props.len() - 1
+        }
+    };
+    let p = &mut props[ix];
+    let mut items = p.values();
+    for t in tags {
+        if !items.contains(&t) {
+            items.push(t.clone());
+        }
+        if !p.options.contains(&t) {
+            p.options.push(t);
+        }
+    }
+    p.value = if items.is_empty() { Value::Null } else { json!(items) };
+}
+
+/// The date and time of the page's last edit for «Última edición: …» (the page menu's footer, as
+/// in Notion): «hoy, 09:42», «ayer, 18:03», «12 de marzo, 09:15» (with the year when it is another
+/// one). `offset_ms` is the local offset from UTC.
 pub fn edited_label(then_ms: i64, now_ms: i64, offset_ms: i64) -> String {
-    let ago = now_ms - then_ms;
-    if (0..60_000).contains(&ago) {
-        return "ahora mismo".into();
-    }
-    if (60_000..3_600_000).contains(&ago) {
-        return format!("hace {} min", ago / 60_000);
-    }
     let local = then_ms + offset_ms;
     let day = local.div_euclid(DAY_MS);
     let today = (now_ms + offset_ms).div_euclid(DAY_MS);
@@ -513,7 +735,7 @@ pub fn edited_label(then_ms: i64, now_ms: i64, offset_ms: i64) -> String {
         format!("ayer, {hm}")
     } else {
         let (year, _, _) = folio_store::queries::civil_from_days(today);
-        short_date(day, year)
+        format!("{}, {hm}", short_date(day, year))
     }
 }
 
@@ -571,12 +793,13 @@ mod tests {
         extra.insert("description".into(), json!("  Hola  "));
         extra.insert("cover".into(), json!({"kind": "color", "value": "musgo"}));
         let m = HeaderMeta::from_extra(&extra);
-        assert_eq!(m.props.len(), 4);
+        assert_eq!(m.props.len(), 5);
         assert_eq!(m.props[0].options, folio_store::DEFAULT_STATUS);
         assert_eq!(m.props[1].id, "7");
         assert_eq!(m.props[2].id, "prop2");
         assert_eq!(m.props[2].ty, PropType::Text);
-        assert_eq!(m.tags, ["rust", "diseño"]);
+        assert_eq!(m.props[4].values(), ["rust", "diseño"]);
+        assert_eq!(m.props[4].name, TAGS_NAME);
         assert_eq!(m.description.as_deref(), Some("Hola"));
         assert_eq!(m.cover, Some(Cover::Color("musgo".into())));
         assert_eq!(m.props[1].display(0, 2026).as_deref(), Some("3"));
@@ -599,6 +822,7 @@ mod tests {
             ty: PropType::Date,
             value: json!(day * DAY_MS - 3_600_000),
             options: vec![],
+            visibility: Visibility::Always,
         };
         // an hour before UTC midnight is already the 12th in UTC+1
         assert_eq!(p.display(3_600_000, 2026).as_deref(), Some("12 de marzo"));
@@ -617,6 +841,7 @@ mod tests {
             ty: PropType::Text,
             value: json!("12,5"),
             options: vec![],
+            visibility: Visibility::Always,
         };
         assert_eq!(t.with_type(PropType::Number).value, json!(12.5));
         let s = t.with_type(PropType::Select);
@@ -639,6 +864,7 @@ mod tests {
             ty: PropType::Url,
             value: json!("https://a.es"),
             options: vec![],
+            visibility: Visibility::Always,
         };
         assert_eq!(u.with_type(PropType::Text).value, json!("https://a.es"));
     }
@@ -662,17 +888,13 @@ mod tests {
             Some("mi etiqueta".into())
         );
         assert_eq!(normalize_tag(" # "), None);
-        let mut t = vec!["rust".to_string()];
-        assert_eq!(add_tags(&mut t, "rust, #diseño,, Rust"), 2);
-        assert_eq!(t, ["rust", "diseño", "Rust"]);
     }
 
     #[test]
     fn edited_label_reads_naturally() {
         let day = folio_store::queries::days_from_civil(2026, 12, 15);
         let now = day * DAY_MS + 10 * 3_600_000; // 10:00 UTC
-        assert_eq!(edited_label(now - 5_000, now, 0), "ahora mismo");
-        assert_eq!(edited_label(now - 5 * 60_000, now, 0), "hace 5 min");
+        assert_eq!(edited_label(now - 5_000, now, 0), "hoy, 09:59");
         assert_eq!(
             edited_label(
                 day * DAY_MS + 9 * 3_600_000 - 18 * 60_000 - 3_600_000,
@@ -682,10 +904,132 @@ mod tests {
             "hoy, 08:42"
         );
         assert_eq!(edited_label(now - DAY_MS, now, 0), "ayer, 10:00");
-        assert_eq!(edited_label(now - 5 * DAY_MS, now, 0), "10 de diciembre");
+        assert_eq!(edited_label(now - 5 * DAY_MS, now, 0), "10 de diciembre, 10:00");
         assert_eq!(
             edited_label(now - 400 * DAY_MS, now, 0),
-            "10 de noviembre de 2025"
+            "10 de noviembre de 2025, 10:00"
         );
+    }
+
+    fn prop(id: &str, ty: PropType, value: Value, vis: Visibility) -> Prop {
+        Prop { id: id.into(), name: id.into(), ty, value, options: vec![], visibility: vis }
+    }
+
+    #[test]
+    fn visibility_filters_and_the_section_follows() {
+        let mut m = HeaderMeta::default();
+        assert_eq!(m.section(false), Section::None);
+        m.props = vec![
+            prop("a", PropType::Text, json!("x"), Visibility::Always),
+            prop("b", PropType::Text, Value::Null, Visibility::Always),
+            prop("c", PropType::Text, Value::Null, Visibility::HideEmpty),
+            prop("d", PropType::Number, json!(3), Visibility::HideEmpty),
+            prop("e", PropType::Text, json!("x"), Visibility::Hidden),
+            prop("f", PropType::Checkbox, json!(false), Visibility::HideEmpty),
+            prop("g", PropType::MultiSelect, json!([]), Visibility::HideEmpty),
+        ];
+        // an empty «Mostrar siempre» is still shown (as «Vacío»)
+        assert_eq!(m.split(), (vec![0, 1, 3], vec![2, 4, 5, 6]));
+        assert_eq!(
+            m.section(false),
+            Section::Open { shown: vec![0, 1, 3], hidden: vec![2, 4, 5, 6], expanded: false }
+        );
+        m.props_collapsed = true;
+        assert_eq!(m.section(false), Section::Folded(7));
+        // only hidden ones: nothing, unless expanded this session
+        m.props_collapsed = false;
+        m.props.retain(|p| !p.shown());
+        assert_eq!(m.section(false), Section::None);
+        assert!(matches!(m.section(true), Section::Open { ref shown, expanded: true, .. } if shown.is_empty()));
+        // visibility round-trips; «always» is not written
+        let back = Prop::from_json(&m.props[1].to_json(), 0).unwrap();
+        assert_eq!(back.visibility, Visibility::Hidden);
+        assert!(prop("x", PropType::Text, Value::Null, Visibility::Always).to_json().get("visibility").is_none());
+        assert_eq!(Visibility::from_key("rara"), Visibility::Always);
+    }
+
+    #[test]
+    fn legacy_tags_become_the_etiquetas_property() {
+        let extra: Map<String, Value> = serde_json::from_value(json!({
+            "tags": ["#rust", "diseño", " rust "],
+            "properties": [{"id": "1", "name": "Etiquetas", "type": "text", "value": "otra"}]
+        }))
+        .unwrap();
+        let m = HeaderMeta::from_extra(&extra);
+        assert!(m.legacy_tags);
+        let t = &m.props[1];
+        // a text property already has the name: the tags get a free one, nothing is overwritten
+        assert_eq!((t.id.as_str(), t.name.as_str(), t.ty), (TAGS_ID, "Etiquetas 2", PropType::MultiSelect));
+        assert_eq!(t.values(), ["rust", "diseño"]);
+        assert_eq!(t.options, ["rust", "diseño"]);
+        // what is saved has them as a property; reading it back (with `tags` gone) gives the same
+        let saved: Map<String, Value> = serde_json::from_value(json!({"properties": m.props_json().unwrap()})).unwrap();
+        let again = HeaderMeta::from_extra(&saved);
+        assert!(!again.legacy_tags);
+        assert_eq!(again.props, m.props);
+        // a save half done (both there): merged into the same property, no duplicates, nothing lost
+        let mut both = saved.clone();
+        both.insert("tags".into(), json!(["rust", "nueva"]));
+        let merged = HeaderMeta::from_extra(&both);
+        assert_eq!(merged.props.len(), 2);
+        assert_eq!(merged.props[1].values(), ["rust", "diseño", "nueva"]);
+        // no tags field: nothing added
+        assert!(!HeaderMeta::from_extra(&Map::new()).legacy_tags);
+        assert!(HeaderMeta::from_extra(&Map::new()).props.is_empty());
+    }
+
+    #[test]
+    fn multi_select_toggles_and_converts() {
+        let mut p = new_prop(PropType::MultiSelect, &[], "m".into());
+        assert!(p.is_empty());
+        p.toggle_value(" uno ");
+        p.toggle_value("dos");
+        assert_eq!(p.value, json!(["uno", "dos"]));
+        assert_eq!(p.options, ["uno", "dos"]);
+        assert_eq!(p.display(0, 0).as_deref(), Some("uno, dos"));
+        p.toggle_value("uno");
+        assert_eq!(p.value, json!(["dos"]));
+        p.toggle_value("dos");
+        assert_eq!(p.value, Value::Null);
+        // options stay to be chosen again
+        assert_eq!(p.options, ["uno", "dos"]);
+        assert!(p.to_json().get("value").is_none());
+        // other shapes read leniently
+        let q = Prop::from_json(&json!({"id": "q", "name": "Q", "type": "multi_select", "value": "sola"}), 0).unwrap();
+        assert_eq!(q.value, json!(["sola"]));
+        assert_eq!(q.options, ["sola"]);
+        // conversions
+        let mut s = prop("s", PropType::Select, json!("a"), Visibility::Always);
+        s.options = vec!["a".into(), "b".into()];
+        let ms = s.with_type(PropType::MultiSelect);
+        assert_eq!((ms.value.clone(), ms.options.clone()), (json!(["a"]), vec!["a".to_string(), "b".to_string()]));
+        let mut two = ms.clone();
+        two.toggle_value("b");
+        assert_eq!(two.with_type(PropType::Select).value, json!("a"));
+        assert_eq!(two.with_type(PropType::Text).value, json!("a, b"));
+        assert_eq!(prop("n", PropType::Number, json!(3), Visibility::Always).with_type(PropType::MultiSelect).value, Value::Null);
+    }
+
+    #[test]
+    fn every_type_is_one_the_store_accepts() {
+        assert_eq!(PropType::ALL.len(), folio_store::PROPERTY_TYPES.len());
+        for t in PropType::ALL {
+            assert!(folio_store::PROPERTY_TYPES.contains(&t.key()), "{t:?}");
+            assert_eq!(PropType::from_key(t.key()), Some(t));
+        }
+        for v in Visibility::ALL {
+            assert!(folio_store::PROPERTY_VISIBILITY.contains(&v.key()));
+        }
+    }
+
+    #[test]
+    fn option_colours_are_stable_and_spread() {
+        assert_eq!(option_slot("rust", 7), option_slot("rust", 7));
+        assert_eq!(option_slot(" rust ", 7), option_slot("rust", 7));
+        let slots: std::collections::HashSet<usize> =
+            ["rust", "diseño", "producto", "urgente", "idea", "web", "móvil", "ventas"].iter().map(|o| option_slot(o, 7)).collect();
+        assert!(slots.len() >= 4, "{slots:?}");
+        assert!(slots.iter().all(|&s| s < 7));
+        assert_eq!(option_slot("x", 0), 0);
     }
 }
