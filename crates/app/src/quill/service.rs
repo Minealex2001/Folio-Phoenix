@@ -208,6 +208,10 @@ enum AskMsg {
     Host(super::host::HostMsg),
     /// The conversation was summarised to fit (`context.rs`): the summary and how many turns it now covers.
     Compacted { text: String, covers: usize, egress: Egress },
+    /// The provider said the question did not fit although Quill's estimate said it did (the model takes less than
+    /// it said, or the estimate fell short): the limit was learnt (`context::learn_too_long`) and the question is
+    /// asked again, compacting with the smaller context. The error, for when it cannot be asked again here.
+    Shrunk(LlmError),
 }
 
 /// The background indexer of one notebook.
@@ -907,6 +911,21 @@ impl QuillHub {
         if self.running.as_ref().map(|r| r.turn) != Some(turn) {
             return false; // cancelled
         }
+        let msg = match msg {
+            // asked again at once, in the conversation on screen and with nothing written yet; else a failure
+            AskMsg::Shrunk(e) => {
+                let here = self.chat.turns.iter().any(|t| t.id == turn && t.text.is_empty());
+                if !here {
+                    AskMsg::Failed(e)
+                } else {
+                    crate::diag::info("quill: asking again with the context learnt", &[("turn", turn.into())]);
+                    self.running = None;
+                    self.retry(turn, cx);
+                    return false;
+                }
+            }
+            m => m,
+        };
         let mut go_on = false;
         let was_bg = self.with_turn_chat(turn, |this| go_on = this.on_ask_msg_here(turn, msg, cx));
         if was_bg && !go_on {
@@ -1002,7 +1021,7 @@ impl QuillHub {
                 true
             }
             AskMsg::Host(_) => false,
-            AskMsg::Failed(e) => {
+            AskMsg::Shrunk(e) | AskMsg::Failed(e) => {
                 let provider = provider_now;
                 t.state = if e.kind == ErrorKind::Cancelled {
                     TurnState::Cancelled
@@ -1925,6 +1944,11 @@ fn ask_thread(
     crate::diag::info("quill: timings", &[("turn", turn.into()), ("first_token_ms", first.map(|f| f as u64).into()), ("model_ms", crate::diag::since(t0)), ("total_ms", crate::diag::since(t_all)), ("sources", sources.len().into()), ("vectors", embedder.is_some().into()), ("ok", res.is_ok().into())]);
     match res {
         Ok(a) => send(AskMsg::Done(a)),
+        // the model takes less than Quill thought: learn it and ask again (only while the limit keeps going down)
+        Err(e) if e.kind == ErrorKind::ContextTooLong && super::context::learn_too_long(&setup, context) => {
+            crate::diag::warn("quill: the model refused the length", &[("turn", turn.into()), ("provider", setup.kind.id().into()), ("context_tokens", context.into()), ("detail", e.detail.as_deref().map(crate::diag::text).into())]);
+            send(AskMsg::Shrunk(e));
+        }
         Err(e) => fail("request", e),
     }
 }

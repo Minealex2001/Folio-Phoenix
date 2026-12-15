@@ -107,6 +107,14 @@ pub fn has_levels(kind: ProviderKind) -> bool {
 /// maximum; what LM Studio says it loaded; 32K for cloud models. Debug test hook: `FOLIO_QUILL_FAKE_CONTEXT=<tokens>`
 /// for the fake provider (to reach a compaction in a few questions).
 pub fn context_tokens(setup: &ProviderSetup) -> usize {
+    let n = configured_tokens(setup);
+    match learnt(setup) {
+        Some(cap) => n.min(cap as usize),
+        None => n,
+    }
+}
+
+fn configured_tokens(setup: &ProviderSetup) -> usize {
     match setup.kind {
         ProviderKind::Embedded => {
             let spec = folio_llm::catalog::by_id(&setup.model);
@@ -130,6 +138,42 @@ pub fn context_tokens(setup: &ProviderSetup) -> usize {
             levels[cloud_level_index(setup.context)] as usize
         }
     }
+}
+
+// -- what the model refused (learnt while Folio runs) --------------------------------------------
+
+/// Limits learnt from a «too long» of the provider itself: what the model took is less than what it said (or than
+/// Quill's estimate). Kept until Folio closes; the provider is asked again for the model's figure at the same time.
+static LEARNT: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+/// Never learnt below this: a model that refuses even this much has another problem.
+const LEARN_FLOOR: u32 = 4096;
+
+fn learnt(setup: &ProviderSetup) -> Option<u32> {
+    LEARNT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(&server_key(setup)).copied()
+}
+
+/// The provider refused a question Quill sent within `used` tokens of context: from now on the model is used with
+/// three quarters of it, and its figure is asked again. `false` when it cannot go lower (the question then fails).
+pub fn learn_too_long(setup: &ProviderSetup, used: usize) -> bool {
+    let cap = (used as u64 * 3 / 4).min(u32::MAX as u64) as u32;
+    if cap < LEARN_FLOOR {
+        return false;
+    }
+    let key = server_key(setup);
+    let mut map = LEARNT.lock().unwrap_or_else(|e| e.into_inner());
+    let map = map.get_or_insert_with(HashMap::new);
+    if map.get(&key).is_some_and(|c| *c <= cap) {
+        return false;
+    }
+    map.insert(key.clone(), cap);
+    // the model's figure is asked again (kept meanwhile: the levels stay on it, under the limit learnt)
+    if let Some(e) = SERVER.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.get_mut(&key)) {
+        if let Some(old) = Instant::now().checked_sub(CLOUD_TTL + Duration::from_secs(1)) {
+            e.0 = old;
+        }
+    }
+    crate::diag::info("quill: context limit learnt", &[("provider", setup.kind.id().into()), ("tokens", (cap as u64).into())]);
+    true
 }
 
 // -- what local servers say (cached; read on background threads) ---------------------------------
@@ -1243,6 +1287,17 @@ mod tests {
         folio_llm::acp::record_usage("test-model-ctx", &serde_json::json!({"sessionUpdate":"usage_update","used":1200,"size":264_000,"cost":{"amount":1.0,"currency":"credits"}}));
         assert_eq!(context_tokens(&cop), 264_000);
         assert_eq!(context_tokens(&setup(ProviderKind::Copilot, "test-model-ctx", None)), 66_000);
+        // the provider refuses a length it said it took: three quarters from then on, down to a floor
+        let shrink = setup(ProviderKind::Gemini, "shrinks", Some(4));
+        SERVER.lock().unwrap().get_or_insert_with(HashMap::new).insert(server_key(&shrink), (Instant::now(), ServerCtx { loaded: None, max: Some(1_000_000) }));
+        assert_eq!(context_tokens(&shrink), 1_000_000);
+        assert!(learn_too_long(&shrink, 1_000_000));
+        assert_eq!(context_tokens(&shrink), 750_000);
+        assert!(server_stale(&shrink), "the figure is asked again");
+        assert!(!learn_too_long(&shrink, 1_000_000), "not higher than what was learnt");
+        assert!(learn_too_long(&shrink, 750_000));
+        assert_eq!(context_tokens(&shrink), 562_500);
+        assert!(!learn_too_long(&shrink, 5000), "never under the floor");
         assert_eq!(cloud_tokens_label(200_000), "200K");
         assert_eq!(cloud_tokens_label(131_072), "128K");
         assert_eq!(cloud_tokens_label(1_048_576), "1M");
