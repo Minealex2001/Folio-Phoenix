@@ -32,6 +32,7 @@ pub fn panel_column(open: bool, body: AnyElement, cx: &App) -> AnyElement {
 
 impl QuillHub {
     pub(crate) fn render_panel_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.take_focus(Surface::Panel, window, cx);
         let t = tokens(cx).clone();
         let bar = self.render_panel_bar(&t, cx);
         let body = if self.panel_history && self.nb.is_some() {
@@ -47,18 +48,22 @@ impl QuillHub {
         let chip = self.render_model_chip(Surface::Panel, cx);
         // «Consumo»: the conversation's total next to the model (settings_usage.rs); not over the conversation list
         let total = if self.panel_history { None } else { self.render_conv_total(Surface::Panel, t, cx) };
-        let mut bar = div().flex_none().flex().items_center().gap(t.space_0_5).h(px(40.)).px(t.space_2_5).border_b_1().border_color(t.border_subtle).child(chip).children(total).child(div().flex_1());
-        // memory: the brain opens Quill › Memoria
-        if self.nb.is_some() && !self.locked {
-            bar = bar.child(IconButton::new("quill-p-mem", IconName::Brain).sm().tooltip("Memoria de Quill").on_click(cx.listener(|this, _, _, cx| this.open_memory(None, cx))));
-        }
+        let head = self.look.head.clone();
+        let head = self.mascot_face(head, "quill-p-head", cx);
+        // Two lines: who it is and where it goes (the same buttons as the small chat), then this conversation.
+        let mut top = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(t.space_0_5)
+            .h(px(44.))
+            .pl(t.space_3)
+            .pr(t.space_2)
+            .child(head)
+            .child(div().pl(t.space_1_5).font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child("Quill"))
+            .child(div().flex_1());
         if ready {
-            if !self.panel_history {
-                if let Some(temp) = self.render_temp_toggle("quill-p-temp", t, cx) {
-                    bar = bar.child(div().mr(t.space_1).child(temp));
-                }
-            }
-            bar = bar
+            top = top
                 .child(
                     IconButton::new("quill-p-history", IconName::History).sm().selected(self.panel_history).tooltip("Conversaciones").on_click(cx.listener(|this, _, _, cx| {
                         this.panel_history = !this.panel_history;
@@ -71,13 +76,27 @@ impl QuillHub {
                 .child(IconButton::new("quill-p-new", IconName::Plus).sm().tooltip("Conversación nueva").on_click(cx.listener(|this, _, _, cx| {
                     this.panel_history = false;
                     this.new_chat(cx)
-                })));
+                })))
+                .child(div().w(px(1.)).h(t.icon_md).mx(t.space_1).bg(t.border));
         }
-        bar = bar.child(IconButton::new("quill-p-full", IconName::Maximize2).sm().tooltip("Seguir a pantalla completa").on_click(cx.listener(|this, _, _, cx| {
-            this.panel_history = false;
-            this.go_full(cx)
-        })));
-        bar.into_any_element()
+        let top = top
+            .child(IconButton::new("quill-p-corner", IconName::Minimize2).sm().tooltip("Encoger").on_click(cx.listener(|this, _, _, cx| this.go_corner(cx))))
+            .child(IconButton::new("quill-p-full", IconName::Maximize2).sm().tooltip("Pantalla completa").on_click(cx.listener(|this, _, _, cx| {
+                this.panel_history = false;
+                this.go_full(cx)
+            })))
+            .child(IconButton::new("quill-p-close", IconName::X).sm().tooltip("Cerrar").on_click(cx.listener(|this, _, _, cx| this.leave_all(cx))));
+        let mut line = div().flex_none().flex().items_center().gap(t.space_0_5).h(px(36.)).pb(t.space_1_5).px(t.space_2_5).child(chip).children(total).child(div().flex_1());
+        if ready && !self.panel_history {
+            if let Some(temp) = self.render_temp_toggle("quill-p-temp", t, cx) {
+                line = line.child(temp);
+            }
+        }
+        // memory: the brain opens Quill › Memoria
+        if self.nb.is_some() && !self.locked {
+            line = line.child(IconButton::new("quill-p-mem", IconName::Brain).sm().tooltip("Memoria de Quill").on_click(cx.listener(|this, _, _, cx| this.open_memory(None, cx))));
+        }
+        div().flex_none().flex().flex_col().border_b_1().border_color(t.border_subtle).child(top).child(line).into_any_element()
     }
 
     /// The stored conversations: search, rename, delete. `compact` in the panel.

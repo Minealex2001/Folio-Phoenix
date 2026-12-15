@@ -29,33 +29,30 @@ impl FolioApp {
                     self.quill_open_maybe_meeting(p, b, cx);
                     return;
                 }
-                // From the panel the conversation stays next to the page (current tab). From full screen the
-                // page opens where Ajustes › Reuniones › «Abrir las notas en» says (the same choice as a
-                // meeting's notes): «Pestaña nueva» keeps Quill's tab next to it; «La actual» puts the page
-                // in Quill's place.
-                // (Quill's tab is not a page tab: either way the page gets a tab of its own, never the one of
-                // the page shown before Quill.)
-                let from_full = self.screens.main == MainView::Quill;
-                if from_full {
-                    self.screens.quill_tab = crate::cal_meet::notes_dest(cx) == Dest::NewTab;
-                }
-                let dest = if from_full { Dest::NewTab } else { Dest::Current };
-                self.go_to(page_id, dest, block_id.clone(), false, cx);
+                self.quill_open_page_at(page_id, None, cx);
             }
             QuillEvent::OpenEvent { event_id } => self.quill_open_event(event_id.clone(), cx),
             QuillEvent::GoFull => {
                 // memory agent: «Abrir Quill › Memoria» from Ajustes; Ajustes would stay over the screen.
                 self.sec.settings = None;
                 self.show_main(MainView::Quill, cx);
+                self.quill.hub.update(cx, |h, cx| h.want_focus(super::service::Surface::Full, cx));
             }
+            QuillEvent::Pressed => self.quill_open(cx),
             QuillEvent::GoPanel => {
-                let page = self.current_page_id();
-                if page.is_some() {
-                    self.show_main(MainView::Page, cx);
-                } else if let Some(id) = self.rows.first().map(|r| r.id.clone()) {
-                    self.go_to(&id, Dest::Current, None, false, cx);
-                }
+                self.quill_leave_full(cx);
                 self.quill_show_tab(cx);
+                self.quill.hub.update(cx, |h, cx| h.want_focus(super::service::Surface::Panel, cx));
+            }
+            QuillEvent::GoCorner => {
+                self.quill_leave_full(cx);
+                self.quill_hide_tab(cx);
+                self.quill_tick(cx);
+                self.quill_open(cx);
+            }
+            QuillEvent::Leave => {
+                self.quill_leave_full(cx);
+                self.quill_hide_tab(cx);
             }
             QuillEvent::OpenSettings => {
                 self.open_settings(cx);
@@ -137,16 +134,78 @@ impl FolioApp {
     }
 
     fn quill_open_page_at(&mut self, page_id: &str, block_id: Option<String>, cx: &mut Context<Self>) {
+        // Next to the page the conversation stays where it is (current tab). From full size it moves to the
+        // side, so that what it cites can be read with it; the page then gets a tab of its own.
         let from_full = self.screens.main == MainView::Quill;
-        if from_full {
-            self.screens.quill_tab = crate::cal_meet::notes_dest(cx) == Dest::NewTab;
-        }
         let dest = if from_full { Dest::NewTab } else { Dest::Current };
         self.go_to(page_id, dest, block_id, false, cx);
+        if from_full {
+            self.quill_show_tab(cx);
+        }
+    }
+
+    /// Back from full size to what was shown before it.
+    fn quill_leave_full(&mut self, cx: &mut Context<Self>) {
+        if self.screens.main == MainView::Quill {
+            let back = self.screens.before_quill;
+            self.show_main(back, cx);
+        }
+    }
+
+    /// Close the side column if Quill is in it.
+    fn quill_hide_tab(&mut self, cx: &mut Context<Self>) {
+        if self.panel.is_open() && self.panel_tab == super::TAB_QUILL {
+            self.set_panel(false, cx);
+        }
+    }
+
+    /// Quill can be used here: a notebook open and unlocked, and the user has not turned it off.
+    pub(crate) fn quill_available(&self, cx: &gpui::App) -> bool {
+        let h = self.quill.hub.read(cx);
+        let turned_off = !h.prefs.enabled && h.prefs.provider.is_some();
+        h.nb.is_some() && !self.is_locked() && !turned_off
+    }
+
+    /// Open Quill from anywhere (its button, Ctrl+J, Ctrl+K): the small chat, or beside the page while one of
+    /// the page's panels is open (it takes its place) or the user hid the button.
+    pub(crate) fn quill_open(&mut self, cx: &mut Context<Self>) {
+        if !self.quill_available(cx) || self.screens.main == MainView::Quill {
+            return;
+        }
+        if !self.quill.hub.read(cx).look.corner_mounted() {
+            self.quill_show_tab(cx);
+        } else {
+            self.quill.hub.update(cx, |h, cx| h.open_corner_for(cx));
+        }
+        self.quill.hub.update(cx, |h, cx| h.want_focus(super::service::Surface::Panel, cx));
+    }
+
+    /// Ctrl+J: open Quill, or put it away if it is open.
+    pub(crate) fn quill_toggle(&mut self, cx: &mut Context<Self>) {
+        let beside = self.panel.is_open() && self.panel_tab == super::TAB_QUILL && self.side_panel_shown();
+        if self.screens.main == MainView::Quill || beside {
+            self.quill_leave_full(cx);
+            self.quill_hide_tab(cx);
+        } else if self.quill.hub.read(cx).corner_is_open() {
+            self.quill.hub.update(cx, |h, cx| h.close_corner(cx));
+        } else {
+            self.quill_open(cx);
+        }
+    }
+
+    /// «Preguntar a Quill» of the search.
+    pub(crate) fn quill_ask(&mut self, question: String, cx: &mut Context<Self>) {
+        self.quill_open(cx);
+        self.quill.hub.update(cx, |h, cx| {
+            if !question.is_empty() && h.prefs.configured() {
+                h.ask(question, super::service::Surface::Panel, cx);
+            }
+        });
     }
 
     /// Open the panel on the Quill tab.
     pub(crate) fn quill_show_tab(&mut self, cx: &mut Context<Self>) {
+        self.quill.hub.update(cx, |h, cx| h.close_corner(cx));
         if !self.panel.is_open() {
             self.set_panel(true, cx);
         }
@@ -202,16 +261,20 @@ impl FolioApp {
         // with a notebook open and unlocked, unless the user hid it (always or on this page) or turned Quill off.
         let corner = {
             let h = self.quill.hub.read(cx);
-            let panel_quill = self.panel.is_open() && self.panel_tab == super::TAB_QUILL && matches!(self.screens.main, MainView::Page | MainView::Preview);
+            let panel_quill = self.panel.is_open() && self.panel_tab == super::TAB_QUILL;
             let page_id = page.as_ref().map(|p| p.page_id.as_str());
-            let turned_off = !h.prefs.enabled && h.prefs.provider.is_some();
-            h.nb.is_some() && !locked && !full && !panel_quill && !turned_off && h.prefs.corner.shown_on(page_id)
+            self.quill_available(cx) && !full && !panel_quill && h.prefs.corner.shown_on(page_id)
         };
+        let inset = self.side_inset(cx);
+        let docked = self.page_chrome() && self.quill.hub.read(cx).prefs.corner.in_rail;
         let h = self.quill.hub.read(cx);
-        if h.open_page != page || h.recording != recording || h.locked != locked || h.full != full || h.look.corner_mounted() != corner {
+        if h.look.docked != docked || h.look.inset != inset ||
+            h.open_page != page || h.recording != recording || h.locked != locked || h.full != full || h.look.corner_mounted() != corner {
             self.quill.hub.update(cx, |h, cx| {
                 h.set_context(page, recording, locked, cx);
                 h.set_full(full, cx);
+                h.look.inset = inset;
+                h.look.docked = docked;
                 h.set_corner_shown(corner, cx);
             });
             // the corner sits in the chrome's bottom-right column

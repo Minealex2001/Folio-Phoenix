@@ -728,11 +728,10 @@ impl BoardView {
 
     // ------------------------------------------------------------------ rendering
 
-    fn pill(&self, t: &Tokens, id: impl Into<ElementId>, label: &str, on: bool) -> gpui::Stateful<gpui::Div> {
+    fn pill(&self, t: &Tokens, id: impl Into<ElementId>, label: &str, on: bool) -> folio_ui::Tap {
         let (bg, bd, fg) = if on { (t.accent_soft, t.accent_border, t.text_strong) } else { (gpui::transparent_black(), t.border, t.text_secondary) };
-        let hover = t.surface_hover;
-        div()
-            .id(id)
+        let (hover, strong) = (t.surface_hover, t.text_strong);
+        folio_ui::tap(id)
             .h(t.control_sm)
             .px(t.space_2_5)
             .flex()
@@ -747,7 +746,7 @@ impl BoardView {
             .text_size(t.text_meta)
             .whitespace_nowrap()
             .cursor_pointer()
-            .when(!on, move |d| d.hover(move |s| s.bg(hover).text_color(gpui::white())))
+            .when(!on, move |d| d.hover(move |s| s.bg(hover).text_color(strong)))
             .child(SharedString::from(label.to_string()))
     }
 
@@ -800,8 +799,7 @@ impl BoardView {
                     .on_click(open_at(MenuState::Options)),
             )
             .when(self.host == Host::Page, |d| d.child(
-                div()
-                    .id("kb-add-task")
+                folio_ui::tap("kb-add-task")
                     .h(t.control_sm)
                     .px(t.space_3)
                     .flex()
@@ -863,8 +861,7 @@ impl BoardView {
         if self.host == Host::Page {
             let (label, icon) = if full { ("Volver a la página", IconName::ArrowLeft) } else { ("Pantalla completa", IconName::Maximize2) };
             head = head.child(
-                div()
-                    .id("kb-full")
+                folio_ui::tap("kb-full")
                     .h(t.control_sm)
                     .px(t.space_2)
                     .flex()
@@ -1082,8 +1079,7 @@ impl BoardView {
         }
 
         let settled = self.settled.as_ref().filter(|(k, _)| *k == key).map(|(_, e)| *e);
-        let mut el = div()
-            .id(SharedString::from(format!("kcard-{lane}-{key}-{}", ghost as u8)))
+        let mut el = folio_ui::tap(SharedString::from(format!("kcard-{lane}-{key}-{}", ghost as u8)))
             .group(SharedString::from(format!("kg-{lane}-{key}")))
             .relative()
             .flex()
@@ -1304,8 +1300,7 @@ impl BoardView {
         };
         let menu_btn = {
             let id = key.clone();
-            div()
-                .id(SharedString::from(format!("kb-lane-menu-{key}")))
+            folio_ui::tap(SharedString::from(format!("kb-lane-menu-{key}")))
                 .size(t.control_sm)
                 .flex_none()
                 .flex()
@@ -1472,8 +1467,7 @@ impl BoardView {
                     .into_any_element(),
                 None => {
                     let id = key.clone();
-                    div()
-                        .id(SharedString::from(format!("kb-add-{key}")))
+                    folio_ui::tap(SharedString::from(format!("kb-add-{key}")))
                         .mx(t.space_2)
                         .mb(t.space_2)
                         .h(px(32.))

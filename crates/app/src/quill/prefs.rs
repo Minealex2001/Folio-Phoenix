@@ -218,13 +218,15 @@ pub struct QuillPrefs {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CornerPrefs {
     pub shown: bool,
+    /// Over a page the button rests at the foot of the side rail instead of floating.
+    pub in_rail: bool,
     /// Page ids (never titles).
     pub hidden_pages: Vec<String>,
 }
 
 impl Default for CornerPrefs {
     fn default() -> Self {
-        Self { shown: true, hidden_pages: Vec::new() }
+        Self { shown: true, in_rail: false, hidden_pages: Vec::new() }
     }
 }
 
@@ -234,11 +236,12 @@ impl CornerPrefs {
         let Some(v) = v else { return d };
         Self {
             shown: v.get("shown").and_then(Value::as_bool).unwrap_or(d.shown),
+            in_rail: v.get("inRail").and_then(Value::as_bool).unwrap_or(d.in_rail),
             hidden_pages: v.get("hiddenPages").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         }
     }
     fn to_json(&self) -> Value {
-        json!({ "shown": self.shown, "hiddenPages": self.hidden_pages })
+        json!({ "shown": self.shown, "inRail": self.in_rail, "hiddenPages": self.hidden_pages })
     }
     /// Shown on this page (`None`: no page open).
     pub fn shown_on(&self, page: Option<&str>) -> bool {
@@ -1074,6 +1077,10 @@ mod tests {
         // Quill in the corner: on by default; the pages where it was hidden are kept (ids only)
         assert!(d.corner.shown && d.corner.shown_on(Some("p1")));
         p.corner.hidden_pages.push("p1".into());
+        // it floats unless the user puts it in the rail, and that is remembered
+        assert!(!d.corner.in_rail);
+        p.corner.in_rail = true;
+        assert_eq!(CornerPrefs::from_json(Some(&p.corner.to_json())), p.corner);
         assert!(!p.corner.shown_on(Some("p1")) && p.corner.shown_on(Some("p2")) && p.corner.shown_on(None));
         let back = QuillPrefs::from_json(&p.to_json());
         assert_eq!(back, p);

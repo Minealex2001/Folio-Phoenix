@@ -106,6 +106,10 @@ pub struct Tokens {
     pub reduce_motion: bool,
     /// Hover and press feedback.
     pub motion_fast: Duration,
+    /// A control lighting up under the pointer.
+    pub motion_hover: Duration,
+    /// The same light going out: a little slower, so a pointer passing by leaves a soft trail.
+    pub motion_leave: Duration,
     /// Toggles, tabs, selection.
     pub motion_base: Duration,
     /// Panels, dialogs, popovers.
@@ -182,6 +186,10 @@ pub struct Tokens {
     pub status_dot: Pixels,    // 7
     /// 1.5 px border (unchecked checkbox in the mockup).
     pub border_thick: Pixels,
+    /// How far a control sinks while it is pressed.
+    pub press_depth: Pixels, // 1
+    pub slider_thumb: Pixels, // 16
+    pub slider_track: Pixels, // 4
 
     // --- Layout ---
     pub sidebar_width: Pixels,     // 256
@@ -297,6 +305,8 @@ impl Tokens {
             focus_ring_width: px(2.),
             reduce_motion: false,
             motion_fast: Duration::from_millis(90),
+            motion_hover: Duration::from_millis(120),
+            motion_leave: Duration::from_millis(200),
             motion_base: Duration::from_millis(160),
             motion_slow: Duration::from_millis(240),
             motion_slower: Duration::from_millis(400),
@@ -362,6 +372,9 @@ impl Tokens {
             progress_height: px(3.),
             status_dot: px(7.),
             border_thick: px(1.5),
+            press_depth: px(1.),
+            slider_thumb: px(16.),
+            slider_track: px(4.),
 
             sidebar_width: px(256.),
             side_panel_width: px(340.),

@@ -708,8 +708,7 @@ impl ConnectDialog {
 
         // Swatch: opens the palette.
         let sid = id.clone();
-        let swatch = div()
-            .id(SharedString::from(format!("cx-sw-{}", s.id)))
+        let swatch = folio_ui::tap(SharedString::from(format!("cx-sw-{}", s.id)))
             .flex_none()
             .size(px(28.))
             .rounded(t.radius_md)
@@ -936,10 +935,9 @@ impl ConnectDialog {
     }
 
     /// A round colour choice; the selected one wears a ring.
-    fn swatch_button(&self, id: SharedString, key: &str, on: bool, t: &Tokens) -> gpui::Stateful<gpui::Div> {
+    fn swatch_button(&self, id: SharedString, key: &str, on: bool, t: &Tokens) -> folio_ui::Tap {
         let c = cal_color(t, key);
-        div()
-            .id(id)
+        folio_ui::tap(id)
             .flex_none()
             .size(px(22.))
             .rounded(t.radius_full)

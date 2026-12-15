@@ -61,7 +61,7 @@ mod settings;
 mod settings_tasks;
 // «Consumo»: the conversation's total in the chat's header and Ajustes › Quill › Consumo.
 pub(crate) mod settings_usage;
-mod setup;
+pub(crate) mod setup;
 mod setup_copilot;
 mod temporary;
 pub mod prices;

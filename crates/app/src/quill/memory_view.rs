@@ -700,8 +700,7 @@ impl QuillHub {
             .text_size(t.text_sm)
             .text_color(t.text_muted)
             .child(
-                div()
-                    .id("quill-mem-crumb")
+                folio_ui::tap("quill-mem-crumb")
                     .flex()
                     .items_center()
                     .gap(t.space_1)
@@ -878,8 +877,7 @@ impl QuillHub {
                 continue; // «Importados», «A mano» and «Fijados» only once there is one
             }
             let on = self.mem.filter == f;
-            let mut p = div()
-                .id(SharedString::from(format!("quill-mem-f-{}", f.label())))
+            let mut p = folio_ui::tap(SharedString::from(format!("quill-mem-f-{}", f.label())))
                 .flex()
                 .items_center()
                 .gap(t.space_1_5)

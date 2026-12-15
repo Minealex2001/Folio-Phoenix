@@ -366,6 +366,9 @@ impl PageView {
 
     /// Ctrl+J and the toolbar button.
     pub(crate) fn on_quill_inline(&mut self, _: &QuillInline, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.selecting() && self.editing_ix().is_none() {
+            return cx.propagate(); // nothing to work on: the window opens the chat
+        }
         self.quill_invoke(window, cx);
     }
 
@@ -1195,8 +1198,7 @@ impl PageView {
             let w = weak.clone();
             let prompt = c.clone();
             chip_row = chip_row.child(
-                div()
-                    .id(("quill-chip", i))
+                folio_ui::tap(("quill-chip", i))
                     .px(t.space_2_5)
                     .py(px(3.))
                     .rounded(t.radius_full)
@@ -1526,8 +1528,7 @@ impl PageView {
             let w = weak.clone();
             if !m.page {
                 body = body.child(
-                    div()
-                        .id("quill-menu-back")
+                    folio_ui::tap("quill-menu-back")
                         .flex()
                         .items_center()
                         .gap(t.space_1_5)

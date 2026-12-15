@@ -260,7 +260,7 @@ impl FolioApp {
         cx.notify();
     }
 
-    /// The card in the bottom-right corner (None when there is nothing to show).
+    /// The card of the bottom-right stack, over Quill's button (`chrome.rs` places it; None when there is nothing to show).
     pub(crate) fn first_week_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let fw = &self.sec.first_week;
         if fw.gone || fw.items.is_empty() || fw.show_at.is_none_or(|t| Instant::now() < t) || self.sec.onboarding.is_some() {
@@ -297,8 +297,7 @@ impl FolioApp {
             .child(div().flex_1().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child(if finished { "Ya tienes lo básico" } else { "Primera semana" }))
             .child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("{done} de {total}")))
             .child(
-                div()
-                    .id("fw-close")
+                folio_ui::tap("fw-close")
                     .flex()
                     .items_center()
                     .justify_center()
@@ -331,14 +330,7 @@ impl FolioApp {
             .child(head)
             .child(bar)
             .child(list);
-        Some(
-            div()
-                .absolute()
-                .bottom(px(44.))
-                .right(t.space_4)
-                .child(slide_in(card, "fw-in", &t, Edge::Bottom, px(16.), t.motion_slower))
-                .into_any_element(),
-        )
+        Some(slide_in(card, "fw-in", &t, Edge::Bottom, px(16.), t.motion_slower).into_any_element())
     }
 }
 

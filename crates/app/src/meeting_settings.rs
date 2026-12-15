@@ -70,8 +70,7 @@ fn device_list(t: &folio_ui::Tokens, id: &'static str, cur: &str, list: &[String
     options.extend(list.iter().map(|d| (d.clone(), d.clone())));
     let rows = options.into_iter().enumerate().map(|(i, (value, label))| {
         let on = value == chosen;
-        div()
-            .id(SharedString::from(format!("{id}-{i}")))
+        folio_ui::tap(SharedString::from(format!("{id}-{i}")))
             .flex()
             .items_center()
             .gap(t.space_2)
@@ -341,8 +340,7 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
         let on = p.cal_auto_calendars.contains(&c.id);
         let id = c.id.clone();
         let dot = crate::calendar_view::cal_color(t, &c.color);
-        div()
-            .id(SharedString::from(format!("mc-cal-{}", c.id)))
+        folio_ui::tap(SharedString::from(format!("mc-cal-{}", c.id)))
             .flex()
             .items_center()
             .gap(t.space_1_5)

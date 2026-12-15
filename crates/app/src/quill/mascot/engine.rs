@@ -24,6 +24,8 @@ pub enum Mode {
     Listening,
     /// A while without use: eyes closed and «zZ».
     Sleeping,
+    /// A password is being written: eyes shut and the head turned away.
+    Shy,
 }
 
 /// A one-shot gesture on top of the mode.
@@ -355,7 +357,7 @@ impl Engine {
     }
 
     fn pose_blinks(&self) -> bool {
-        self.mode != Mode::Sleeping
+        !matches!(self.mode, Mode::Sleeping | Mode::Shy)
     }
 
     fn pose(&mut self, now: f64) -> Pose {
@@ -448,6 +450,15 @@ impl Engine {
                 p.blink = None;
                 p.zz = 1.;
             }
+            Mode::Shy => {
+                breath(&mut p, 4.2, 0.013);
+                p.clo = 1.;
+                p.look = false;
+                p.gx = -3.;
+                p.tilt = -7.;
+                p.leaf0 = 8.;
+                p.blink = None;
+            }
         }
         // one-shot gestures on top of the current mode
         if let Some((g, t0)) = self.shot {
@@ -537,6 +548,8 @@ impl Engine {
         let k = if p.soft { 60. } else { 260. };
         self.gx.tune(k, 1.);
         self.gy.tune(k, 1.);
+        // It dozes off slowly; from a password it looks away at once.
+        self.clo.tune(if self.mode == Mode::Shy { 160. } else { 30. }, 1.);
         let st = |s: &mut Spring, v: f32| if r { s.snap(v) } else { s.step(v, dt) };
         let y = st(&mut self.y, p.y);
         let sx = st(&mut self.sx, p.sx);
@@ -614,7 +627,8 @@ impl Engine {
             blink: b,
             eyes: clamp(eo, 0., 1.),
             happy: clamp(hap, 0., 1.),
-            closed: clamp(clo, 0., 1.),
+            // (happy while shut: one line for each eye, not two)
+            closed: clamp(clo * (1. - hap), 0., 1.),
             lines,
             zz,
             phones,
@@ -660,7 +674,7 @@ mod tests {
 
     #[test]
     fn reduced_motion_keeps_a_fixed_pose_but_blinks() {
-        for mode in [Mode::Idle, Mode::Thinking, Mode::Writing, Mode::Listening, Mode::Sleeping] {
+        for mode in [Mode::Idle, Mode::Thinking, Mode::Writing, Mode::Listening, Mode::Sleeping, Mode::Shy] {
             let mut e = Engine::new(0., 3);
             e.reduce = true;
             e.set_mode(mode, 0.);
@@ -744,6 +758,18 @@ mod tests {
             f = e.step(i as f64 / 60., 1. / 60., Some((0., -400.)));
         }
         assert!(f.gy < -2.5, "looks up: {}", f.gy);
+    }
+
+    #[test]
+    fn shy_shuts_the_eyes_and_looks_away() {
+        let mut e = Engine::new(0., 6);
+        e.set_mode(Mode::Shy, 0.);
+        let (t, f) = run(&mut e, 0., 2.);
+        assert!(f.closed > 0.95 && f.eyes < 0.05 && f.rot < -6., "{f:?}");
+        assert_eq!(f.zz[0].0 + f.zz[1].0, 0., "awake");
+        e.set_mode(Mode::Idle, t);
+        let (_, f) = run(&mut e, t, 2.);
+        assert!(f.closed < 0.05 && f.eyes > 0.95, "opens them again");
     }
 
     #[test]

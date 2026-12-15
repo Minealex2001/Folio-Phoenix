@@ -117,7 +117,7 @@ fn edge_glyph(s: &EdgeStyle) -> Glyph {
 }
 
 /// A square tool button (icon or glyph); the active one is tinted, and the tint fades in.
-fn tool_button(t: &Tokens, id: impl Into<ElementId>, icon: Result<IconName, Glyph>, tip: &'static str, active: bool, epoch: usize) -> gpui::Stateful<gpui::Div> {
+fn tool_button(t: &Tokens, id: impl Into<ElementId>, icon: Result<IconName, Glyph>, tip: &'static str, active: bool, epoch: usize) -> folio_ui::Tap {
     let fg = if active { t.accent } else { t.text_secondary };
     let face = match icon {
         Ok(i) => Icon::new(i).size(t.icon_md).color(fg).into_any_element(),
@@ -132,8 +132,7 @@ fn tool_button(t: &Tokens, id: impl Into<ElementId>, icon: Result<IconName, Glyp
             .bg(t.accent_soft)
             .with_animation(replay_id(format!("tool-on-{id:?}"), epoch), anim(t, t.motion_base, t.ease_out), |e, v| e.opacity(v))
     });
-    div()
-        .id(id)
+    folio_ui::tap(id)
         .relative()
         .size(px(34.))
         .flex()
@@ -167,9 +166,8 @@ fn sep(t: &Tokens) -> gpui::Div {
     div().w(px(1.)).h(px(20.)).mx(px(3.)).bg(t.border)
 }
 
-fn text_button(t: &Tokens, id: impl Into<ElementId>, icon: Option<IconName>, label: impl Into<SharedString>, on: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+fn text_button(t: &Tokens, id: impl Into<ElementId>, icon: Option<IconName>, label: impl Into<SharedString>, on: bool) -> folio_ui::Tap {
+    folio_ui::tap(id)
         .h(px(30.))
         .px(px(9.))
         .flex()
@@ -225,14 +223,13 @@ pub fn ink_swatches(t: &Tokens, marker: bool) -> Vec<(String, &'static str)> {
 }
 
 /// A colour to pick: `ink` colours (pen, connectors) show as they are drawn, adapted to the theme.
-fn swatch(t: &Tokens, pal: &Pal, id: impl Into<ElementId>, color: Option<&str>, tip: &'static str, on: bool, ink: bool) -> gpui::Stateful<gpui::Div> {
+fn swatch(t: &Tokens, pal: &Pal, id: impl Into<ElementId>, color: Option<&str>, tip: &'static str, on: bool, ink: bool) -> folio_ui::Tap {
     let fill = match color {
         Some(c) if ink => paint::ink(c, pal),
         Some(c) => paint::hex(c).unwrap_or(pal.node_fill),
         None => pal.node_fill,
     };
-    div()
-        .id(id)
+    folio_ui::tap(id)
         .size(px(24.))
         .flex_none()
         .rounded(t.radius_full)
@@ -482,8 +479,7 @@ impl CanvasView {
                 // Pictures have no fill.
                 let fillable = nodes.iter().any(|n| n.ty != NodeType::Image);
                 row = row.when(fillable, |row| row.child(
-                    div()
-                        .id("cv-fill")
+                    folio_ui::tap("cv-fill")
                         .h(px(30.))
                         .px(px(8.))
                         .flex()
@@ -569,8 +565,7 @@ impl CanvasView {
                     let on = s == cur;
                     let s2 = s.clone();
                     col = col.child(
-                        div()
-                            .id(("cv-sh", i))
+                        folio_ui::tap(("cv-sh", i))
                             .h(px(32.))
                             .px(px(8.))
                             .flex()
@@ -594,8 +589,7 @@ impl CanvasView {
                     let on = s == self.edge_style;
                     let s2 = s.clone();
                     col = col.child(
-                        div()
-                            .id(("cv-esp", i))
+                        folio_ui::tap(("cv-esp", i))
                             .h(px(32.))
                             .px(px(8.))
                             .flex()
@@ -618,8 +612,7 @@ impl CanvasView {
                 col = col.child(div().px(px(6.)).pb(px(4.)).text_size(t.text_xs).text_color(t.text_faint).child("Se añaden en el centro de la vista"));
                 for (i, tpl) in Template::ALL.into_iter().enumerate() {
                     col = col.child(
-                        div()
-                            .id(("cv-tp", i))
+                        folio_ui::tap(("cv-tp", i))
                             .h(px(34.))
                             .px(px(8.))
                             .flex()
@@ -641,8 +634,7 @@ impl CanvasView {
                 let mut col = card(240.).flex().flex_col().gap(px(2.));
                 for (i, (label, svg)) in [("Imagen PNG", false), ("Dibujo SVG", true)].into_iter().enumerate() {
                     col = col.child(
-                        div()
-                            .id(("cv-ex", i))
+                        folio_ui::tap(("cv-ex", i))
                             .h(px(34.))
                             .px(px(8.))
                             .flex()
@@ -676,8 +668,7 @@ impl CanvasView {
         let zoom = bar(t)
             .child(IconButton::new("cv-zout", IconName::Minus).tooltip("Alejar").on_click(cx.listener(|v, _, _, cx| v.zoom_by(0.8, cx))))
             .child(
-                div()
-                    .id("cv-zpct")
+                folio_ui::tap("cv-zpct")
                     .w(px(56.))
                     .h(px(28.))
                     .flex()
@@ -703,10 +694,12 @@ impl CanvasView {
         let history = bar(t)
             .child(IconButton::new("cv-undo", IconName::Undo2).disabled(!self.doc.can_undo() || self.read_only()).tooltip("Deshacer").on_click(cx.listener(|v, _, _, cx| v.undo(cx))))
             .child(IconButton::new("cv-redo", IconName::Redo2).disabled(!self.doc.can_redo() || self.read_only()).tooltip("Rehacer").on_click(cx.listener(|v, _, _, cx| v.redo(cx))));
+        // Quill's button floats over this corner: the bar stays at its left.
+        let quill = crate::quill::inline_view::hub(cx).map_or(0., |h| h.read(cx).look.button_width());
         div()
             .absolute()
             .left(px(14.))
-            .right(px(14.))
+            .right(px(14. + quill))
             .bottom(px(14.))
             .flex()
             .items_end()

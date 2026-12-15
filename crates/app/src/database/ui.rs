@@ -126,9 +126,8 @@ pub fn overlay(t: &Tokens, at: Point<Pixels>, epoch: usize, key: &str, content: 
 }
 
 /// A small flat button of the toolbar.
-pub fn tool(t: &Tokens, id: impl Into<gpui::ElementId>, icon: IconName, text: Option<String>, active: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+pub fn tool(t: &Tokens, id: impl Into<gpui::ElementId>, icon: IconName, text: Option<String>, active: bool) -> folio_ui::Tap {
+    folio_ui::tap(id)
         .flex_none()
         .h(t.control_sm)
         .px(t.space_2)

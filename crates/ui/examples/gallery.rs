@@ -177,6 +177,7 @@ impl Render for Gallery {
             ("Superficies", folio_ui::surfaces::gallery(window, cx)),
             ("Paneles y capas", folio_ui::overlays::gallery(window, cx)),
             ("Datos y multimedia", folio_ui::data::gallery(window, cx)),
+            ("Paisaje", folio_ui::hero::gallery(window, cx)),
             ("Formularios y ajustes", folio_ui::forms::gallery(window, cx)),
         ];
         // FOLIO_GALLERY_ONLY=<part of a section name>: show only that section (for screenshots).

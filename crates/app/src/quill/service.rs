@@ -35,8 +35,14 @@ pub enum QuillEvent {
     OpenEvent { event_id: String },
     /// Show the conversation full screen (the «Quill» entry).
     GoFull,
-    /// Back to the panel, next to the page.
+    /// Beside what was on screen, as a column.
     GoPanel,
+    /// The small chat of the corner.
+    GoCorner,
+    /// Put Quill away (from full size or the column).
+    Leave,
+    /// The corner's button was pressed.
+    Pressed,
     /// Ajustes › Quill.
     OpenSettings,
     /// A short message for the toasts.
@@ -605,6 +611,22 @@ impl QuillHub {
         cx.notify();
     }
 
+    /// «Encoger»: the small chat in the corner.
+    pub fn go_corner(&mut self, cx: &mut Context<Self>) {
+        self.chat.from_panel = false;
+        self.chat.pinned_page = None;
+        cx.emit(QuillEvent::GoCorner);
+        cx.notify();
+    }
+
+    /// Close Quill, whatever its size.
+    pub fn leave_all(&mut self, cx: &mut Context<Self>) {
+        self.chat.from_panel = false;
+        self.chat.pinned_page = None;
+        cx.emit(QuillEvent::Leave);
+        cx.notify();
+    }
+
     /// Quill opened from the menu (no page: a conversation of its own, unless it came from the panel).
     pub fn opened_from_menu(&mut self, cx: &mut Context<Self>) {
         if !self.chat.from_panel && self.chat.turns.is_empty() {
@@ -629,6 +651,10 @@ impl QuillHub {
                     self.cancel(cx);
                 } else if surface == Surface::Panel && self.corner_is_open() {
                     self.close_corner(cx);
+                } else if surface == Surface::Full {
+                    self.go_corner(cx);
+                } else {
+                    self.leave_all(cx);
                 }
             }
             FieldEvent::Changed => {

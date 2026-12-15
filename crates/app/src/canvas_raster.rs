@@ -25,6 +25,8 @@ use resvg::{tiny_skia, usvg};
 
 /// Inter, the app's font (SIL OFL 1.1), for text drawn turned.
 const INTER: &[u8] = include_bytes!("../../ui/assets/fonts/InterVariable.ttf");
+/// The serif of titles (SIL OFL 1.1), for the notebook of the first use (`onb_scene/notebook.rs`).
+const SERIF: &[u8] = include_bytes!("../../ui/assets/fonts/SourceSerif4Variable-Roman.ttf");
 /// Inter's ascent and descent as a share of the font size (hhea: 1984 / 494 of 2048 units).
 const ASCENT: f64 = 0.96875;
 const DESCENT: f64 = 0.241_210_937_5;
@@ -37,11 +39,12 @@ const MAX_IDLE_FRAMES: u64 = 240;
 const MAX_SOURCE: u32 = 2048;
 
 /// The fonts resvg uses: Inter first, then the system's (other scripts, emoji).
-fn fontdb() -> Arc<usvg::fontdb::Database> {
+pub(crate) fn fontdb() -> Arc<usvg::fontdb::Database> {
     static DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_font_data(INTER.to_vec());
+        db.load_font_data(SERIF.to_vec());
         db.load_system_fonts();
         let inter = db.faces().find(|f| f.families.iter().any(|(n, _)| n.starts_with("Inter"))).and_then(|f| f.families.first().map(|(n, _)| n.clone()));
         if let Some(name) = inter {

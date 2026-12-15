@@ -536,6 +536,7 @@ impl FolioApp {
             SettingsEvent::PanelOpen(open) => this.set_panel(*open, cx),
             SettingsEvent::Backup(a) => this.backup_action(a.clone(), cx),
             SettingsEvent::Update(a) => this.update_action(a.clone(), cx),
+            SettingsEvent::CustomiseHome => this.customise_home(cx),
             SettingsEvent::ReplayWelcome => {
                 this.sec.settings = None;
                 this.sec.settings_sub = None;
@@ -557,6 +558,8 @@ impl FolioApp {
     fn settings_changed(&mut self, mut s: crate::prefs::Settings, system: folio_ui::Appearance, cx: &mut Context<Self>) {
         // Ajustes holds a copy from when it opened; the tray notice may have been shown since.
         s.tray_notice_shown |= self.settings.tray_notice_shown;
+        // (and the head of Home is changed in Home)
+        s.home = self.settings.home.clone();
         self.apply_settings(s, system, cx);
         self.apply_lock_prefs(cx);
     }
@@ -644,10 +647,11 @@ impl FolioApp {
         let Some(data) = self.data_dir_for_menu() else { return };
         let autostart = crate::autostart::is_enabled(self.data_dir.as_deref());
         let settings = self.settings.clone();
-        let view = cx.new(|cx| Onboarding::new(mode, can_cancel, data, settings, autostart, cx));
+        let hub = self.quill.hub.clone();
+        let view = cx.new(|cx| Onboarding::new(mode, can_cancel, data, settings, autostart, hub, cx));
         if mode == Mode::Replay {
             let info = self.db.clone().filter(|_| !self.in_memory).and_then(|db| self.info_for_db(&db));
-            view.update(cx, |v, _| v.for_notebook(info));
+            view.update(cx, |v, cx| v.for_notebook(info, cx));
         }
         self.sec.onboarding_sub = Some(cx.subscribe(&view, |this, view, ev: &OnboardingEvent, cx| match ev {
             OnboardingEvent::Closed => {
@@ -674,6 +678,8 @@ impl FolioApp {
             OnboardingEvent::ImportOld { dirs, select } => this.open_import_old(dirs.clone(), select.clone(), cx),
             OnboardingEvent::Settings(s) => {
                 let system = view.read(cx).system;
+                // («Hazlo tuyo» chooses the head of Home too)
+                this.settings.home = s.home.clone();
                 this.settings_changed(s.clone(), system, cx);
             }
             OnboardingEvent::Autostart(on) => {
@@ -705,19 +711,23 @@ impl FolioApp {
     /// notebook-trash dialogs sit above Ajustes and the create flow, but under the unlock screen.
     pub(crate) fn security_overlays(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out: Vec<AnyElement> = Vec::new();
-        out.extend(self.first_week_card(cx));
         if let Some(v) = &self.sec.settings {
             out.push(v.clone().into_any_element());
         }
         if let Some(v) = &self.sec.dialog {
             out.push(v.clone().into_any_element());
         }
-        if let Some(v) = &self.sec.onboarding {
+        let handing = self.sec.onboarding.as_ref().is_some_and(|v| v.read(cx).is_handing_over());
+        if let Some(v) = self.sec.onboarding.as_ref().filter(|_| !handing) {
             out.push(v.clone().into_any_element());
         }
         out.extend(self.backup_overlays(cx));
         out.extend(self.impex_overlay());
         if let Some(v) = &self.sec.lock {
+            out.push(v.clone().into_any_element());
+        }
+        // The end of the first use leaves over what it opened.
+        if let Some(v) = self.sec.onboarding.as_ref().filter(|_| handing) {
             out.push(v.clone().into_any_element());
         }
         if let Some(v) = &self.sec.peek {

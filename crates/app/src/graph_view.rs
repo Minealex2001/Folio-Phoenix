@@ -386,8 +386,7 @@ impl GraphScreen {
                 if off { d.border_1().border_color(colour).m(px(1.)).size(t.space_2) } else { d.bg(colour) }
             };
             col = col.child(
-                div()
-                    .id(("gl-sec", si))
+                folio_ui::tap(("gl-sec", si))
                     .flex()
                     .items_center()
                     .gap(t.space_2_5)

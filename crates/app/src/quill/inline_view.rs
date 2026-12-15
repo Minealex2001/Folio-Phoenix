@@ -6,7 +6,7 @@ use folio_llm::{CancelToken, Egress, ProviderKind};
 use folio_ui::Icon;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Entity, Global, SharedString, WeakEntity, div, px};
+use gpui::{AnyElement, App, Entity, Global, SharedString, WeakEntity, px};
 
 pub(crate) use super::chat::Place;
 use super::chat::{EgressTip, cloud_who, egress_label};
@@ -199,8 +199,7 @@ pub fn egress_icon(id: impl Into<SharedString>, fin: &Finished, place: &Place, s
         (String::new(), None)
     };
     let tip = EgressTip::new(label, icon, color, title, lines, foot);
-    div()
-        .id(id.into())
+    folio_ui::tap(id.into())
         .flex()
         .items_center()
         .justify_center()

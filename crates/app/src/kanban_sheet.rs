@@ -147,9 +147,8 @@ const SHEET_MAX_W: f32 = 720.;
 const LABEL_W: f32 = 104.;
 const ROW_H: f32 = 34.;
 
-fn chip(t: &Tokens, id: SharedString, text: &str, on: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+fn chip(t: &Tokens, id: SharedString, text: &str, on: bool) -> folio_ui::Tap {
+    folio_ui::tap(id)
         .h(px(26.))
         .px(t.space_2_5)
         .flex()
@@ -676,8 +675,7 @@ impl BoardView {
             }
         };
         let icon_btn = |id: &'static str, icon: IconName| {
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .size(t.control_md)
                 .flex()
                 .items_center()
@@ -726,8 +724,7 @@ impl BoardView {
         let col = self.data.config.columns.get(col_ix);
         let status_ctl = {
             let tint = col.map_or(t.text_faint, |c| c.color.map_or(t.text_faint, |a| tint_color(t, kanban::Tint::Argb(a))));
-            div()
-                .id("kb-sheet-status")
+            folio_ui::tap("kb-sheet-status")
                 .h(px(30.))
                 .px(t.space_2_5)
                 .flex()
@@ -834,8 +831,7 @@ impl BoardView {
                     .text_color(t.text_secondary)
                     .child(SharedString::from(format!("#{tag}")))
                     .child(
-                        div()
-                            .id(("kb-tag-x", i))
+                        folio_ui::tap(("kb-tag-x", i))
                             .size(px(16.))
                             .flex()
                             .items_center()
@@ -942,8 +938,7 @@ impl BoardView {
             let (w1, w2, k1, k2) = (weak.clone(), weak.clone(), key.clone(), key.clone());
             let btn = |id: &'static str, icon: IconName, text: &'static str, danger: bool| {
                 let (fg, bd) = if danger { (t.danger_text, t.danger_border) } else { (t.text, t.border) };
-                div()
-                    .id(id)
+                folio_ui::tap(id)
                     .h(px(30.))
                     .px(t.space_3)
                     .flex()
@@ -1053,8 +1048,7 @@ impl BoardView {
                 }),
         );
         let mini = |id: SharedString, icon: IconName, enabled: bool| {
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .size(px(24.))
                 .flex_none()
                 .flex()
@@ -1211,8 +1205,7 @@ impl BoardView {
             let w = weak.clone();
             let (fg, ic) = if danger { (t.danger_text, t.danger) } else { (t.text, t.text_secondary) };
             let hover = if danger { t.danger_soft } else { t.surface_raised_hover };
-            div()
-                .id(id)
+            folio_ui::tap(id)
                 .h(t.tree_row)
                 .px(t.space_2)
                 .flex()
@@ -1331,8 +1324,7 @@ impl BoardView {
                 let limit = col.limit;
                 let step = |id: &'static str, icon: IconName, to: Option<u32>, col: String| {
                     let w = weak.clone();
-                    div()
-                        .id(id)
+                    folio_ui::tap(id)
                         .size(px(26.))
                         .flex()
                         .items_center()

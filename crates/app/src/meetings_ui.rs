@@ -117,7 +117,7 @@ pub fn mute_tooltip(mic: bool, muted: bool) -> &'static str {
 /// A recorded track while recording: its mute toggle with its own meter. Muted, the icon is crossed out,
 /// the pill turns warning-coloured and says «Silenciado» instead of moving bars. `compact` drops the
 /// word (tight places: the floating window). The caller adds the click and the tooltip.
-pub fn track_toggle(t: &Tokens, id: impl Into<ElementId>, mic: bool, level: f32, muted: bool, disabled: bool, compact: bool) -> gpui::Stateful<gpui::Div> {
+pub fn track_toggle(t: &Tokens, id: impl Into<ElementId>, mic: bool, level: f32, muted: bool, disabled: bool, compact: bool) -> folio_ui::Tap {
     let id: ElementId = id.into();
     let still = t.reduce_motion;
     let icon_color = if muted { t.warning } else { t.text_secondary };
@@ -138,8 +138,7 @@ pub fn track_toggle(t: &Tokens, id: impl Into<ElementId>, mic: bool, level: f32,
     };
     let (bg, border) = if muted { (t.warning_soft, t.warning_border) } else { (gpui::transparent_black(), t.border) };
     let hover = if muted { t.warning_soft } else { t.surface_hover };
-    div()
-        .id(id)
+    folio_ui::tap(id)
         .flex_none()
         .flex()
         .items_center()
@@ -232,8 +231,7 @@ pub fn bookmark_kind_chips(
     div().flex().flex_wrap().items_center().gap(t.space_1).children(crate::meeting::BookmarkType::ALL.into_iter().map(|k| {
         let on = k == current;
         let hover = if on { t.accent_soft } else { t.surface_hover };
-        div()
-            .id(SharedString::from(format!("{prefix}-{}", k.stored())))
+        folio_ui::tap(SharedString::from(format!("{prefix}-{}", k.stored())))
             .flex_none()
             .h(px(22.))
             .px(t.space_2)

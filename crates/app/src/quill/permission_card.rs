@@ -187,8 +187,7 @@ fn answers(id: &str, opts: &CardOpts, danger: bool, always_hint: &str, why: Opti
         move |_: &gpui::ClickEvent, w: &mut Window, cx: &mut App| f(d, w, cx)
     };
     let row = |sid: &str, icon: IconName, label: &str, hint: String, primary: bool, enabled: bool| {
-        let base = div()
-            .id(SharedString::from(format!("{id}-{sid}")))
+        let base = folio_ui::tap(SharedString::from(format!("{id}-{sid}")))
             .flex()
             .items_center()
             .gap(t.space_2)
@@ -394,8 +393,7 @@ pub fn resolved_line(id: &str, label: &str, place: &str, r: &Resolution, t: &Tok
     if link {
         if let Some(f) = on_settings {
             line = line.child(
-                div()
-                    .id(SharedString::from(format!("{id}-settings")))
+                folio_ui::tap(SharedString::from(format!("{id}-settings")))
                     .px(t.space_1)
                     .rounded(t.radius_sm)
                     .cursor_pointer()

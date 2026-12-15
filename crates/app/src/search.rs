@@ -55,6 +55,8 @@ mod tests {
 pub enum SearchEvent {
     Close,
     Command(Command),
+    /// «Preguntar a Quill» with what is typed (empty: just open it).
+    AskQuill(String),
     Open { page_id: String, block_id: Option<String> },
     /// Open the calendar on `day` with the detail card of the item `key`.
     OpenEvent { day: i64, key: String },
@@ -101,6 +103,10 @@ pub struct SearchView {
     selected: usize,
     message: Option<String>,
     generation: u64,
+    /// The generation the hits on screen belong to.
+    loaded: u64,
+    /// Offer «Preguntar a Quill» as the last entry.
+    quill: bool,
     leaving: bool,
     task: Option<Task<()>>,
     _sub: Subscription,
@@ -133,10 +139,18 @@ impl SearchView {
             selected: 0,
             message: None,
             generation: 0,
+            loaded: 0,
+            quill: false,
             leaving: false,
             task: None,
             _sub: sub,
         }
+    }
+
+    /// Offer «Preguntar a Quill» (Quill can be used in this notebook).
+    pub fn offer_quill(mut self, on: bool) -> Self {
+        self.quill = on;
+        self
     }
 
     /// Play the leave animation (the owner unmounts the view afterwards).
@@ -150,7 +164,7 @@ impl SearchView {
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let total = self.commands(cx).len() + self.hits.len() + self.events.len();
+        let total = self.commands(cx).len() + self.hits.len() + self.events.len() + usize::from(self.quill);
         if total == 0 {
             return;
         }
@@ -169,6 +183,9 @@ impl SearchView {
             cx.emit(SearchEvent::Open { page_id: h.page_id.clone(), block_id: h.block_id.clone() });
         } else if let Some(e) = self.events.get(at - self.hits.len()) {
             cx.emit(SearchEvent::OpenEvent { day: e.day, key: e.key.clone() });
+        } else if self.quill && self.loaded == self.generation {
+            // (not while the results are on their way: Enter was meant for them)
+            cx.emit(SearchEvent::AskQuill(self.editor.read(cx).text().trim().to_string()));
         }
     }
 
@@ -195,6 +212,7 @@ impl SearchView {
                 if this.generation != generation {
                     return;
                 }
+                this.loaded = generation;
                 match result {
                     Ok((hits, events)) => {
                         this.message = (hits.is_empty() && events.is_empty()).then(|| "Sin resultados".to_string());
@@ -292,6 +310,17 @@ impl Render for SearchView {
                 }
                 palette = palette.item(item);
             }
+        }
+        if self.quill {
+            let i = off + if empty_query { 0 } else { self.hits.len() + self.events.len() };
+            let typed = self.editor.read(cx).text().trim().to_string();
+            let label = if typed.is_empty() { "Preguntar a Quill".to_string() } else { format!("Preguntar a Quill: «{typed}»") };
+            palette = palette.item(
+                PaletteItem::new(IconName::Quill, SharedString::from(label))
+                    .detail("Quill")
+                    .selected(i == self.selected)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(SearchEvent::AskQuill(typed.clone())))),
+            );
         }
         let card = div()
             .id("search-card")

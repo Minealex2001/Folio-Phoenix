@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use folio_ui::sidebar_nav::NavLayout;
 use folio_ui::{Appearance, TitleFont, Tokens};
 use gpui::{App, Global, Hsla};
 use serde_json::{Value, json};
@@ -18,14 +19,15 @@ pub enum AppearancePref {
     Light,
 }
 
-/// Where the text format bar (Quill, bold, italic, code, link) lives in the editor.
+/// Where the text format bar (Quill, bold, italic, code, link) lives in the editor. Floating by default: the
+/// page then has no fixed toolbar, only its path and a menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormatBar {
     /// In the fixed toolbar at the top of the page.
     Top,
     /// Floating just above the selected text.
     Float,
-    /// In both places (default).
+    /// In both places.
     Both,
 }
 
@@ -58,8 +60,16 @@ impl FormatBar {
 
     /// The one in force (from the app's settings).
     pub fn current(cx: &gpui::App) -> Self {
-        cx.try_global::<PrefsGlobal>().map(|g| g.0.format_bar).unwrap_or(FormatBar::Both)
+        cx.try_global::<PrefsGlobal>().map(|g| g.0.format_bar).unwrap_or(FormatBar::Float)
     }
+}
+
+/// The two layouts of the sidebar's navigation, as offered in Ajustes and in the first use.
+pub const NAV_LAYOUTS: [(NavLayout, &str, &str); 2] = [(NavLayout::Row, "row", "Iconos"), (NavLayout::List, "list", "Lista")];
+
+/// The layout in force (from the app's settings).
+pub fn nav_layout(cx: &App) -> NavLayout {
+    cx.try_global::<PrefsGlobal>().map(|g| g.0.nav).unwrap_or_default()
 }
 
 /// The four accents offered (each is a semantic hue of the tokens, so it reads well in both looks).
@@ -141,8 +151,12 @@ pub struct Settings {
     /// Drive block: delete the original files from the disk once they are in the notebook (old app:
     /// `driveDeleteOriginalsOnUpload`, off by default).
     pub drive_delete_originals: bool,
-    /// Where the editor's format bar goes: at the top, floating over the selection, or both (default).
+    /// Where the editor's format bar goes: at the top, floating over the selection, or both.
     pub format_bar: FormatBar,
+    /// The sidebar's navigation: a row of icons (default) or a short list.
+    pub nav: NavLayout,
+    /// The head of Home: landscape, colours, motion or the user's picture.
+    pub home: crate::home_header::HomeHeaderPrefs,
 }
 
 /// The week starts the user can pick, as weekday numbers (Monday = 0).
@@ -152,7 +166,8 @@ pub const WEEK_STARTS: [(u32, &str); 3] = [(0, "Lunes"), (5, "Sábado"), (6, "Do
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct FirstRunMark {
     pub done: bool,
-    /// welcome, name, protection, password, key, look, device, extras.
+    /// welcome, import, name, protection, password, key, look, device, meet, quill (and «extras», the last two
+    /// before they had a step each).
     pub step: String,
     /// The notebook made by the flow, once it exists (id).
     pub notebook: Option<String>,
@@ -206,7 +221,9 @@ impl Default for Settings {
             week_start: 0,
             crash_reports: false,
             drive_delete_originals: false,
-            format_bar: FormatBar::Both,
+            format_bar: FormatBar::Float,
+            nav: NavLayout::Row,
+            home: Default::default(),
         }
     }
 }
@@ -233,7 +250,10 @@ impl Settings {
             "onboarding": self.first_run.as_ref().map(FirstRunMark::to_json),
             "crashReports": self.crash_reports,
             "driveDeleteOriginalsOnUpload": self.drive_delete_originals,
-            "formatBar": self.format_bar.key(),
+            // (a new name: every file from before has the old default «both» in `formatBar`, chosen or not)
+            "textBar": self.format_bar.key(),
+            "sidebarNav": NAV_LAYOUTS.iter().find(|(l, ..)| *l == self.nav).map(|(_, k, _)| *k),
+            "homeHeader": self.home.to_json(),
         })
     }
 
@@ -267,9 +287,15 @@ impl Settings {
         if let Some(n) = v.get("weekStart").and_then(Value::as_u64).map(|n| n as u32).filter(|n| WEEK_STARTS.iter().any(|(w, _)| w == n)) {
             s.week_start = n;
         }
-        if let Some(f) = v.get("formatBar").and_then(Value::as_str).and_then(|k| FormatBar::ALL.into_iter().find(|f| f.key() == k)) {
+        let bar = |key: &str| v.get(key).and_then(Value::as_str).and_then(|k| FormatBar::ALL.into_iter().find(|f| f.key() == k));
+        // In an older file only «top» says something: «both» was what everybody had.
+        if let Some(f) = bar("textBar").or_else(|| bar("formatBar").filter(|f| *f != FormatBar::Both)) {
             s.format_bar = f;
         }
+        if let Some((l, ..)) = v.get("sidebarNav").and_then(Value::as_str).and_then(|k| NAV_LAYOUTS.into_iter().find(|(_, key, _)| *key == k)) {
+            s.nav = l;
+        }
+        s.home = v.get("homeHeader").map(crate::home_header::HomeHeaderPrefs::from_json).unwrap_or_default();
         s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
         s
     }
@@ -390,15 +416,28 @@ mod tests {
     }
 
     #[test]
-    fn format_bar_round_trips_and_defaults_to_both() {
-        assert_eq!(Settings::default().format_bar, FormatBar::Both);
+    fn format_bar_round_trips_and_defaults_to_floating() {
+        assert_eq!(Settings::default().format_bar, FormatBar::Float);
         for f in FormatBar::ALL {
             let s = Settings { format_bar: f, ..Settings::default() };
             assert_eq!(Settings::from_json(&s.to_json()).format_bar, f);
         }
-        assert_eq!(Settings::from_json(&json!({"formatBar": "sideways"})).format_bar, FormatBar::Both);
+        assert_eq!(Settings::from_json(&json!({"textBar": "sideways"})).format_bar, FormatBar::Float);
+        // files from before: the old default does not count as a choice, the others do
+        assert_eq!(Settings::from_json(&json!({"formatBar": "both"})).format_bar, FormatBar::Float);
+        assert_eq!(Settings::from_json(&json!({"formatBar": "top"})).format_bar, FormatBar::Top);
         assert!(FormatBar::Top.top() && !FormatBar::Top.floating());
         assert!(!FormatBar::Float.top() && FormatBar::Float.floating());
+    }
+
+    #[test]
+    fn the_navigation_layout_round_trips_and_starts_as_a_row() {
+        assert_eq!(Settings::from_json(&json!({})).nav, NavLayout::Row);
+        assert_eq!(Settings::from_json(&json!({"sidebarNav": 3})).nav, NavLayout::Row);
+        for (nav, ..) in NAV_LAYOUTS {
+            let s = Settings { nav, ..Settings::default() };
+            assert_eq!(Settings::from_json(&s.to_json()), s);
+        }
     }
 
     #[test]

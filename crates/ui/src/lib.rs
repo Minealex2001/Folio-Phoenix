@@ -16,13 +16,16 @@ mod tokens;
 pub mod data;
 pub mod emoji;
 pub mod forms;
+pub mod hero;
 pub mod navigation;
+pub mod sidebar_nav;
 pub mod overlays;
 pub mod primitives;
 pub mod surfaces;
 
 pub use assets::{Assets, register_fonts};
 pub use icon::{Icon, IconName};
+pub use interact::{Tap, tap};
 pub use tokens::{Appearance, TitleFont, Tokens, init, mix, set_appearance, set_reduce_motion, tokens};
 
 /// The components most screens need, in one import: `use folio_ui::prelude::*;`.
@@ -44,6 +47,7 @@ pub mod prelude {
         Avatar, AvatarStack, Button, ButtonVariant, Checkbox, Chip, ControlSize, Counter, Divider, IconButton,
         InputShell, Kbd, Pill, ProgressBar, Radio, SectionLabel, StatusChip, StatusDot, Switch, Tone, Tooltip,
     };
+    pub use crate::sidebar_nav::{NavEntry, NavLayout, SidebarFooter, SidebarNav};
     pub use crate::surfaces::{
         Callout, Card, FeatureCard, ListRow, PageHeader, Property, PropertyBar, Quote, RichText, SectionHeading,
         TaskRow,

@@ -200,8 +200,7 @@ impl CaptureField {
         let dom_id = SharedString::from(format!("{}-chip-{key}", self.id));
         let remove_key = key.clone();
         let hover = t.surface_hover;
-        let chip = div()
-            .id(dom_id.clone())
+        let chip = folio_ui::tap(dom_id.clone())
             .flex()
             .flex_none()
             .items_center()

@@ -692,7 +692,7 @@ impl Render for LockView {
                                     .child(Icon::new(IconName::Clock).size(t.icon_sm).color(t.warning))
                                     .child(format!("Demasiados intentos. Inténtalo de nuevo en {secs} s.")),
                             )
-                            .child(ProgressBar::new(frac).tone(Tone::Warning)),
+                            .child(ProgressBar::new(frac).tone(Tone::Warning).animated("lock-progress")),
                     );
                 }
                 col = col

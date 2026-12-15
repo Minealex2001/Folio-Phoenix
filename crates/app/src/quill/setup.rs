@@ -98,6 +98,8 @@ pub struct Setup {
     pub test: Option<Result<String, String>>,
     // GitHub Copilot
     pub copilot: super::setup_copilot::CopilotState,
+    /// Inside the card of the first use: the provider and the way are picked there, and the name waits for Ajustes.
+    pub inline: bool,
     pub(crate) work: Option<Task<()>>,
     poll: Option<Task<()>>,
 }
@@ -226,6 +228,33 @@ impl QuillHub {
                 }
             }
             None => {}
+        }
+    }
+
+    /// Start over at `path` inside the first use's card (`onboarding/quill.rs`), with no dialog.
+    pub(crate) fn setup_inline(&mut self, path: Path, cx: &mut Context<Self>) {
+        self.close_setup(cx);
+        // Bumped from the old one: answers on their way to it are dropped.
+        let epoch = self.setup.epoch;
+        self.setup = Setup { inline: true, epoch, ..Setup::start(Some(path), &self.prefs, None) };
+        self.setup_name_reset(cx);
+        self.setup_enter(cx);
+        cx.notify();
+    }
+
+    /// «Usar…» would work now.
+    pub(crate) fn setup_ready(&self) -> bool {
+        self.setup_target().is_some() && self.setup_can_finish()
+    }
+
+    /// What the way picked in the first use's card needs: the same blocks as the dialog. The engine's is drawn there.
+    pub(crate) fn setup_inline_body(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        match self.setup.path {
+            Some(Path::Server) => self.setup_server_body(t, cx),
+            Some(Path::Key) => self.setup_key_body(t, cx),
+            Some(Path::Copilot) => self.setup_copilot_body(t, cx),
+            Some(Path::Fake) => self.setup_models_list(t, cx),
+            _ => div().into_any_element(),
         }
     }
 
@@ -961,6 +990,7 @@ impl QuillHub {
             col = col.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(t.space_2)
                     .child(Button::new("quill-setup-rescan", "Buscar de nuevo").sm().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_scan(cx))))
                     .child(Button::new("quill-setup-ollama", "Web de Ollama").sm().ghost().icon(IconName::ExternalLink).on_click(|_, _, cx| cx.open_url("https://ollama.com/download")))
@@ -995,7 +1025,7 @@ impl QuillHub {
             }
         }
         col = col.child(div().flex().child(Button::new("quill-setup-rescan", "Buscar de nuevo").sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_scan(cx)))));
-        if self.setup.server.is_some() {
+        if self.setup.server.is_some() && !self.setup.inline {
             col = col.child(self.setup_name_block(t, cx));
         }
         col.into_any_element()
@@ -1031,8 +1061,8 @@ impl QuillHub {
             }
             grid = grid.child(row);
         }
-        let editing = self.setup.editing.is_some();
-        let mut col = div().flex().flex_col().gap(t.space_3).when(!editing, |d| d.child(grid)).child(self.setup_region_block(kind, t, cx));
+        let picked = self.setup.editing.is_some() || self.setup.inline;
+        let mut col = div().flex().flex_col().gap(t.space_3).when(!picked, |d| d.child(grid)).child(self.setup_region_block(kind, t, cx));
         match self.setup.key_place {
             Some(place) => {
                 col = col.child(
@@ -1095,7 +1125,10 @@ impl QuillHub {
             }
         }
         // («Probar» answers under the model list, `setup_models_list`.)
-        col.child(self.setup_name_block(t, cx)).child(self.setup_advanced_block(kind, t, cx)).into_any_element()
+        if !self.setup.inline {
+            col = col.child(self.setup_name_block(t, cx));
+        }
+        col.child(self.setup_advanced_block(kind, t, cx)).into_any_element()
     }
 
     /// The region selector (providers with several) and what is true about where the provider processes.
@@ -1189,8 +1222,7 @@ impl QuillHub {
     /// «Avanzado» (folded): the server address, for a proxy or gateway that speaks the provider's API.
     fn setup_advanced_block(&mut self, kind: ProviderKind, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let open = self.setup.advanced;
-        let head = div()
-            .id("quill-setup-advanced")
+        let head = folio_ui::tap("quill-setup-advanced")
             .flex()
             .items_center()
             .gap(t.space_1)
@@ -1251,6 +1283,8 @@ impl QuillHub {
     /// The models to pick from: radio rows; with a key, also a tick per model for the chip.
     pub(crate) fn setup_models_list(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let multi = self.setup.path == Some(Path::Key);
+        // (in the narrow card of the first use the name comes first, with one word at most beside it)
+        let tight = self.setup.inline;
         let mut list = div().id("quill-setup-models").flex().flex_col().max_h(px(220.)).overflow_y_scroll().rounded(t.radius_md).border_1().border_color(t.border).bg(t.surface_sunken);
         let recommended = self.setup.recommended.clone();
         let header = |text: &'static str| {
@@ -1264,8 +1298,7 @@ impl QuillHub {
             let on = self.setup.model == m;
             let pick = m.clone();
             list = list.child(
-                div()
-                    .id(("quill-setup-model", i))
+                folio_ui::tap(("quill-setup-model", i))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -1287,9 +1320,9 @@ impl QuillHub {
                         )
                     })
                     .when(!multi, |d| d.child(Radio::new(("quill-setup-model-r", i), on)))
-                    .child(div().flex_1().min_w_0().text_color(if on { t.text_strong } else { t.text }).child(super::service::model_display(self.setup.kind().unwrap_or(ProviderKind::Fake), &m)))
-                    .children((multi && on).then(|| div().flex_none().text_size(t.text_2xs).text_color(t.accent_text).child("Se prueba y se usa")))
-                    .children(note.map(|n| div().flex_none().text_size(t.text_xs).text_color(t.text_muted).child(n)))
+                    .child(div().flex_1().min_w_0().truncate().text_color(if on { t.text_strong } else { t.text }).child(super::service::model_display(self.setup.kind().unwrap_or(ProviderKind::Fake), &m)))
+                    .children((multi && on && !(tight && note.is_some())).then(|| div().flex_none().text_size(t.text_2xs).text_color(t.accent_text).child("Se prueba y se usa")))
+                    .children(note.filter(|_| !(tight && i == 0)).map(|n| div().flex_none().text_size(t.text_xs).text_color(t.text_muted).child(n)))
                     .children((i == 0 && note.is_some()).then(|| StatusChip::new("Recomendado").tone(Tone::Accent).icon(IconName::Sparkles)))
                     .on_click(cx.listener(move |this, _, _, cx| this.setup_pick_model(pick.clone(), cx))),
             );
@@ -1305,7 +1338,7 @@ impl QuillHub {
             .into_any_element()
     }
 
-    fn test_line(&self, t: &folio_ui::Tokens) -> AnyElement {
+    pub(crate) fn test_line(&self, t: &folio_ui::Tokens) -> AnyElement {
         if self.setup.testing {
             return busy_line(t, &self.setup.test_step).into_any_element();
         }

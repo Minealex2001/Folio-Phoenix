@@ -40,6 +40,11 @@ impl QuillHub {
         None
     }
 
+    /// The sheet is waiting for an answer.
+    pub(crate) fn consent_open(&self) -> bool {
+        self.consent_presence.is_open()
+    }
+
     fn render_consent(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.consent_presence.mounted() {
             return None;
@@ -59,7 +64,8 @@ impl QuillHub {
         } else {
             super::service::provider_note(ask.kind, region).map(str::to_string)
         };
-        let nb = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
+        // (the first use sets Quill up before any notebook is open)
+        let nb = self.nb.as_ref().map(|n| format!("«{}»", n.name)).unwrap_or_else(|| "tu libreta".into());
         let item = |icon: IconName, title: String, detail: &str| {
             div()
                 .flex()
@@ -98,7 +104,7 @@ impl QuillHub {
             .border_1()
             .border_color(t.border_subtle)
             .child(item(IconName::MessageSquare, "Tu pregunta".into(), "Y las anteriores de la misma conversación, para que entienda el hilo."))
-            .child(item(IconName::FileText, format!("Unos pocos fragmentos de «{nb}»"), "Los párrafos que Quill encuentre sobre lo que preguntas, no la libreta entera."))
+            .child(item(IconName::FileText, format!("Unos pocos fragmentos de {nb}"), "Los párrafos que Quill encuentre sobre lo que preguntas, no la libreta entera."))
             .child(item(IconName::PanelRight, "Parte de las páginas que añadas".into(), "La página abierta y las que añadas a la conversación con «@» o con «+»."))
             // a provider that is never given pictures (DeepSeek, Copilot) does not get them
             .when(ask.kind.sees_images(), |d| d.child(item(IconName::Image, "Las imágenes que adjuntes".into(), "Solo con la pregunta a la que las adjuntas, reducidas de tamaño.")));

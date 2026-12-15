@@ -40,8 +40,7 @@ impl QuillHub {
         // The accent fill fades in under the label when switched on.
         let fill = div().absolute().inset_0().rounded(t.radius_full).bg(t.accent_soft).border_1().border_color(t.accent_border);
         let fill = tween_bool(fill, (id, 1usize), t, on, Duration::from_millis(160), 0., |e, v| e.opacity(v.clamp(0., 1.)));
-        let pill = div()
-            .id(id)
+        let pill = folio_ui::tap(id)
             .relative()
             .flex()
             .items_center()

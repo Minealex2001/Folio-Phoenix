@@ -6,8 +6,8 @@ use gpui::{
     ParentElement, Pixels, Render, RenderOnce, SharedString, Styled, Window, div, prelude::*, px, relative, transparent_black,
 };
 
-use crate::motion::{blend, pulse, tween, tween_bool};
-use crate::interact::{Feel, Handler, handler, interactive};
+use crate::interact::{Feel, Handler, Live, alive, focus_ring, handler, lively, replaced};
+use crate::motion::{Edge, fade, fade_color, glided, glided_bool, pulse, slide_in, tween};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
 type ClickHandler = Handler;
@@ -31,6 +31,8 @@ pub enum ControlSize {
     Field,
     /// `control_lg` high.
     Lg,
+    /// The one big button of a screen (44) and the fields of the first use.
+    Xl,
 }
 
 impl ControlSize {
@@ -41,19 +43,21 @@ impl ControlSize {
             ControlSize::Md => t.control_md,
             ControlSize::Field => t.control_field,
             ControlSize::Lg => t.control_lg,
+            ControlSize::Xl => t.control_lg + t.space_2,
         }
     }
     fn text(self, t: &Tokens) -> Pixels {
         match self {
             ControlSize::Sm => t.text_xs,
             ControlSize::Snug | ControlSize::Md | ControlSize::Field | ControlSize::Lg => t.text_md,
+            ControlSize::Xl => t.text_body,
         }
     }
     fn icon(self, t: &Tokens) -> Pixels {
         match self {
             ControlSize::Sm | ControlSize::Snug => t.icon_sm,
             ControlSize::Md | ControlSize::Field => t.icon_md,
-            ControlSize::Lg => t.icon_lg,
+            ControlSize::Lg | ControlSize::Xl => t.icon_lg,
         }
     }
     fn pad(self, t: &Tokens) -> Pixels {
@@ -61,6 +65,7 @@ impl ControlSize {
             ControlSize::Sm | ControlSize::Snug | ControlSize::Field => t.space_2_5,
             ControlSize::Md => t.space_3,
             ControlSize::Lg => t.space_4,
+            ControlSize::Xl => t.space_5,
         }
     }
 }
@@ -110,6 +115,10 @@ fn initial(name: &str) -> String {
 fn palette_index(name: &str, len: usize) -> usize {
     let h = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33).wrapping_add(b as u32));
     (h as usize) % len.max(1)
+}
+
+fn sub(id: &ElementId, name: &'static str) -> ElementId {
+    ElementId::from((id.clone(), SharedString::from(name)))
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +213,7 @@ pub struct Button {
     trailing_icon: Option<IconName>,
     brand: Option<Hsla>,
     disabled: bool,
+    busy: bool,
     tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
@@ -220,6 +230,7 @@ impl Button {
             trailing_icon: None,
             brand: None,
             disabled: false,
+            busy: false,
             tooltip: None,
             on_click: None,
         }
@@ -275,6 +286,11 @@ impl Button {
         self.disabled = disabled;
         self
     }
+    /// Its action is under way: the leading icon becomes a spinner and clicks are ignored.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
     /// Tooltip text shown on hover.
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
@@ -288,8 +304,8 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let look = match self.brand {
             Some(c) => {
                 let white = gpui::white();
@@ -312,8 +328,8 @@ impl RenderOnce for Button {
             hover_border: Some(look.hover_border),
             active_bg: Some(look.active_bg),
         };
-        let icon_color = look.fg;
-
+        let lead = if self.busy { Some(IconName::LoaderCircle) } else { self.icon };
+        let pop = replaced(sub(&self.id, "icon"), lead, t, window, cx);
         let el = div()
             .id(self.id)
             .flex()
@@ -323,7 +339,7 @@ impl RenderOnce for Button {
             .gap(t.space_1_5)
             .h(self.size.height(t))
             .px(self.size.pad(t))
-            .rounded(t.radius_sm)
+            .rounded(if self.size == ControlSize::Xl { t.radius_lg } else { t.radius_sm })
             .border_1()
             .border_color(look.border)
             .bg(look.bg)
@@ -331,10 +347,20 @@ impl RenderOnce for Button {
             .font_family(t.sans.clone())
             .text_size(self.size.text(t))
             .whitespace_nowrap();
-        interactive(el, t, self.disabled, self.on_click, feel)
-            .children(self.icon.map(|i| Icon::new(i).size(icon_size).color(icon_color)))
+        let (el, live) = if self.busy && !self.disabled {
+            (crate::interact::resting(el, t, window, cx), Live::default())
+        } else {
+            alive(el, t, self.disabled, self.on_click, feel, window, cx)
+        };
+        // Icons follow the label as it lights up.
+        let ink = fade(look.fg, look.hover_fg, live.hover);
+        let busy = self.busy;
+        el.children(lead.map(|i| {
+            let icon = Icon::new(i).size(icon_size).color(ink);
+            if busy { icon.spin(true).into_any_element() } else { lively(icon, i, Live { pop, ..live }) }
+        }))
             .child(self.label)
-            .children(self.trailing_icon.map(|i| Icon::new(i).size(icon_size).color(icon_color)))
+            .children(self.trailing_icon.map(|i| lively(Icon::new(i).size(icon_size).color(ink), i, live)))
             .when_some(self.tooltip, |d, text| d.tooltip(Tooltip::text(text)))
     }
 }
@@ -414,15 +440,17 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
-        let (bg, fg, hover_bg, active_bg) = if self.filled {
-            (t.accent, t.on_accent, mix(t.text_strong, t.accent, 0.14), mix(t.text_strong, t.accent, 0.26))
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
+        let (bg, fg, hover_fg, hover_bg, active_bg) = if self.filled {
+            (t.accent, t.on_accent, t.on_accent, mix(t.text_strong, t.accent, 0.14), mix(t.text_strong, t.accent, 0.26))
         } else if self.selected {
-            (t.accent_soft, t.accent, t.accent_soft, t.accent_highlight)
+            (t.accent_soft, t.accent, t.accent, t.accent_soft, t.accent_highlight)
         } else {
-            (transparent_black(), t.text_secondary, t.surface_hover, t.chip)
+            (transparent_black(), t.text_secondary, t.text_strong, t.surface_hover, t.chip)
         };
+        let pop = replaced(sub(&self.id, "icon"), Some(self.icon), t, window, cx);
+        let fg = fade_color(sub(&self.id, "ink"), t, fg, window, cx);
         let el = div()
             .id(self.id)
             .flex()
@@ -432,8 +460,9 @@ impl RenderOnce for IconButton {
             .size(self.size.height(t))
             .rounded(t.radius_sm)
             .bg(bg);
-        interactive(el, t, self.disabled, self.on_click, Feel::bg(hover_bg, active_bg))
-            .child(Icon::new(self.icon).size(self.size.icon(t)).color(fg).spin(self.spin))
+        let (el, live) = alive(el, t, self.disabled, self.on_click, Feel::bg(hover_bg, active_bg), window, cx);
+        let icon = Icon::new(self.icon).size(self.size.icon(t)).color(fade(fg, hover_fg, live.hover));
+        el.child(if self.spin { icon.spin(true).into_any_element() } else { lively(icon, self.icon, Live { pop, ..live }) })
             .when_some(self.tooltip, |d, text| d.tooltip(Tooltip::text(text)))
     }
 }
@@ -449,12 +478,18 @@ pub struct Chip {
     icon: Option<IconName>,
     selected: bool,
     solid: bool,
+    on_click: Option<(ElementId, ClickHandler)>,
 }
 
 impl Chip {
     /// A neutral chip.
     pub fn new(label: impl Into<SharedString>) -> Self {
-        Self { label: label.into(), icon: None, selected: false, solid: false }
+        Self { label: label.into(), icon: None, selected: false, solid: false, on_click: None }
+    }
+    /// Make it a choice that can be clicked; `id` must be unique among its siblings.
+    pub fn on_click(mut self, id: impl Into<ElementId>, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some((id.into(), handler(f)));
+        self
     }
     /// When selected, fill with the solid accent instead of the soft tint (for chips that sit
     /// on an accent-tinted surface, where the soft tint would not stand out).
@@ -475,14 +510,14 @@ impl Chip {
 }
 
 impl RenderOnce for Chip {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let (bg, fg) = match (self.selected, self.solid) {
             (true, true) => (t.accent, t.on_accent),
             (true, false) => (t.accent_soft, t.text_strong),
             _ => (t.chip, t.text_secondary),
         };
-        div()
+        let chip = div()
             .flex()
             .flex_none()
             .items_center()
@@ -494,9 +529,16 @@ impl RenderOnce for Chip {
             .text_color(fg)
             .font_family(t.sans.clone())
             .text_size(t.text_xs)
-            .whitespace_nowrap()
-            .children(self.icon.map(|i| Icon::new(i).size(t.icon_xs).color(fg)))
-            .child(self.label)
+            .whitespace_nowrap();
+        let icon = self.icon.map(|i| Icon::new(i).size(t.icon_xs).color(fg));
+        let Some((id, h)) = self.on_click else { return chip.children(icon).child(self.label).into_any_element() };
+        let feel = match (self.selected, self.solid) {
+            (true, true) => Feel::bg(mix(t.text_strong, t.accent, 0.14), mix(t.text_strong, t.accent, 0.26)),
+            (true, false) => Feel::bg(t.accent_highlight, t.accent_highlight),
+            _ => Feel { hover_fg: Some(t.text_strong), ..Feel::bg(mix(t.text_strong, t.chip, 0.08), mix(t.text_strong, t.chip, 0.14)) },
+        };
+        let (chip, _) = alive(chip.id(id), t, false, Some(h), feel, window, cx);
+        chip.children(icon).child(self.label).into_any_element()
     }
 }
 
@@ -556,12 +598,18 @@ impl RenderOnce for StatusChip {
 pub struct Counter {
     value: SharedString,
     accent: bool,
+    id: Option<ElementId>,
 }
 
 impl Counter {
     /// A neutral counter; accepts numbers or text.
     pub fn new(value: impl ToString) -> Self {
-        Self { value: value.to_string().into(), accent: false }
+        Self { value: value.to_string().into(), accent: false, id: None }
+    }
+    /// Roll to each new value (up when it grows, down when it shrinks); `id` must be unique among its siblings.
+    pub fn animated(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
     }
     /// Accent-filled look.
     pub fn accent(mut self, accent: bool) -> Self {
@@ -570,11 +618,26 @@ impl Counter {
     }
 }
 
+/// Whether a counter going from `old` to `new` rolls up (it grew, or it is not a number).
+fn rolls_up(old: &str, new: &str) -> bool {
+    match (old.parse::<f64>(), new.parse::<f64>()) {
+        (Ok(a), Ok(b)) => b >= a,
+        _ => true,
+    }
+}
+
+/// What an animated [`Counter`] remembers: its value, the one before, and how many times it has changed.
+struct Roll {
+    value: SharedString,
+    old: SharedString,
+    turn: usize,
+}
+
 impl RenderOnce for Counter {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let (bg, fg) = if self.accent { (t.accent, t.on_accent) } else { (t.chip, t.text_secondary) };
-        div()
+        let pill = div()
             .flex()
             .flex_none()
             .items_center()
@@ -586,8 +649,31 @@ impl RenderOnce for Counter {
             .bg(bg)
             .text_color(fg)
             .font_family(t.sans.clone())
-            .text_size(t.text_caption)
-            .child(self.value)
+            .text_size(t.text_caption);
+        let Some(id) = self.id else { return pill.child(self.value) };
+        let value = self.value;
+        let state = window.use_keyed_state(sub(&id, "roll"), cx, |_, _| Roll { value: value.clone(), old: value.clone(), turn: 0 });
+        if state.read(cx).value != value {
+            state.update(cx, |r, _| {
+                r.old = std::mem::replace(&mut r.value, value.clone());
+                r.turn += 1;
+            });
+        }
+        let (old, turn) = {
+            let r = state.read(cx);
+            (r.old.clone(), r.turn)
+        };
+        // The spring runs from one whole turn to the next; in between, the old value leaves and the new one enters.
+        let left = turn as f32 - glided(id, t, turn as f32, t.motion_slow, 0., window, cx);
+        if left <= 0. {
+            return pill.child(value);
+        }
+        let (left, h) = (left.min(1.), f32::from(t.icon_lg));
+        let way = if rolls_up(&old, &value) { 1. } else { -1. };
+        pill.relative()
+            .overflow_hidden()
+            .child(div().relative().top(px(way * h * left)).opacity(1. - left).child(value))
+            .child(div().absolute().inset_0().flex().items_center().justify_center().top(px(way * h * (left - 1.))).opacity(left).child(old))
     }
 }
 
@@ -659,38 +745,35 @@ impl Checkbox {
     }
 }
 
-impl RenderOnce for Checkbox {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
-        let (checked, disabled) = (self.checked, self.disabled);
-        let hover_border = t.text_faint;
-        let on_change = self.on_change;
-        let live = on_change.is_some() && !disabled;
-        let (surface, border, accent, on_accent) = (t.surface, t.border_strong, t.accent, t.on_accent);
-        let (icon_xs, size, radius, thick) = (t.icon_xs, t.checkbox_size, t.radius_xs, t.border_thick);
-        let boxed = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(size)
-            .rounded(radius)
-            .border(thick)
-            .when(!checked && live, move |d| d.hover(move |s| s.border_color(hover_border)));
-        let boxed = tween_bool(
-            boxed,
-            ElementId::from((self.id.clone(), SharedString::from("box"))),
-            t,
-            checked,
-            t.motion_base,
-            0.35,
-            move |d, v| {
-                d.bg(blend(surface, accent, v))
-                    .border_color(blend(border, accent, v))
-                    .child(Icon::new(IconName::Check).size(icon_xs).color(on_accent).scale(0.4 + 0.6 * v.max(0.)).opacity(v.clamp(0., 1.)))
-            },
-        );
+/// The box of a [`Checkbox`] (and of rows that hold one): the tick is drawn from left to right, the box gives
+/// under the finger and swells a little when it is ticked. `v` is the state, 0..=1 with a slight overshoot.
+pub(crate) fn tick_box(t: &Tokens, v: f32, live: Live) -> gpui::Div {
+    let full = t.checkbox_size;
+    let side = full * (1. - 0.1 * live.press + 0.35 * (v - 1.).max(0.));
+    let border = fade(t.border_strong, t.text_faint, live.hover);
+    let drawn = v.clamp(0., 1.);
+    // The tick keeps its place while the box around it changes size.
+    let tick = div().absolute().inset_0().flex().items_center().justify_center().child(
+        div().relative().flex_none().size(t.icon_xs).child(
+            div().absolute().top_0().left_0().h_full().w(t.icon_xs * drawn).overflow_hidden().child(Icon::new(IconName::Check).size(t.icon_xs).color(t.on_accent)),
+        ),
+    );
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(full)
+        .child(div().flex_none().size(side).rounded(t.radius_xs).border(t.border_thick).bg(fade(t.surface, t.accent, v)).border_color(fade(border, t.accent, v)))
+        .when(drawn > 0., |d| d.child(tick))
+}
 
+impl RenderOnce for Checkbox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
+        let (checked, disabled) = (self.checked, self.disabled);
+        let v = glided_bool(sub(&self.id, "box"), t, checked, t.motion_slow, 0.35, window, cx);
         let el = div()
             .id(self.id)
             .flex()
@@ -701,9 +784,17 @@ impl RenderOnce for Checkbox {
             .font_family(t.sans.clone())
             .text_size(t.text_md)
             .text_color(t.text);
-        let click = on_change.map(|f| handler(move |_, w, cx| f(!checked, w, cx)));
-        interactive(el, t, disabled, click, Feel::none()).child(boxed).children(self.label)
+        let click = self.on_change.map(|f| handler(move |_, w, cx| f(!checked, w, cx)));
+        let (el, live) = still_alive(el, t, disabled, click, window, cx);
+        el.child(tick_box(t, v, live)).children(self.label)
     }
+}
+
+/// [`alive`] for a control whose mark moves but whose body stays put (checkbox, switch, radio, slider cards):
+/// no colours of its own and no sinking.
+pub(crate) fn still_alive(el: gpui::Stateful<gpui::Div>, t: &Tokens, disabled: bool, on_click: Option<Handler>, window: &mut Window, cx: &mut App) -> (gpui::Stateful<gpui::Div>, Live) {
+    let (el, live) = alive(el, t, disabled, on_click, Feel::none(), window, cx);
+    (el.top(px(0.)), live)
 }
 
 /// An on/off switch. Stateless: pass `on` in, receive the new value.
@@ -738,36 +829,22 @@ impl Switch {
     }
 }
 
-impl RenderOnce for Switch {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
-        let (on, disabled) = (self.on, self.disabled);
-        let (chip, border, accent, on_accent, thumb_off) = (t.chip, t.border_strong, t.accent, t.on_accent, t.text_secondary);
-        let travel = t.switch_width - t.switch_thumb - (t.space_0_5 + px(1.)) * 2.;
-        let (thumb_size, radius) = (t.switch_thumb, t.radius_full);
-        let track = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .w(t.switch_width)
-            .h(t.switch_height)
-            .p(t.space_0_5)
-            .rounded(radius)
-            .border_1();
-        let track = tween_bool(
-            track,
-            ElementId::from((self.id.clone(), SharedString::from("track"))),
-            t,
-            on,
-            t.motion_base,
-            0.3,
-            move |d, v| {
-                d.bg(blend(chip, accent, v)).border_color(blend(border, accent, v)).child(
-                    div().ml(travel * v).size(thumb_size).rounded(radius).bg(blend(thumb_off, on_accent, v)),
-                )
-            },
-        );
+/// Left edge and width of a switch's thumb. `v` is the state (0..=1, overshooting), `press` how far it is held:
+/// it stretches while held and while it travels, and flattens against the end it runs into.
+fn thumb_shape(v: f32, press: f32, thumb: f32, travel: f32) -> (f32, f32) {
+    let on = v.clamp(0., 1.);
+    let stretch = 4. * press.max(0.) + 4. * (on * std::f32::consts::PI).sin() * (1. - press.clamp(0., 1.));
+    let over = (v - on).abs() * travel;
+    let w = (thumb + stretch - over).max(thumb * 0.7);
+    // Anchored to the end it is at, so it grows toward the middle.
+    (on * (travel + thumb - w), w)
+}
 
+impl RenderOnce for Switch {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
+        let (on, disabled) = (self.on, self.disabled);
+        let v = glided_bool(sub(&self.id, "track"), t, on, t.motion_slow, 0.28, window, cx);
         let el = div()
             .id(self.id)
             .flex()
@@ -779,7 +856,22 @@ impl RenderOnce for Switch {
             .text_size(t.text_md)
             .text_color(t.text);
         let click = self.on_change.map(|f| handler(move |_, w, cx| f(!on, w, cx)));
-        interactive(el, t, disabled, click, Feel::none()).child(track).children(self.label)
+        let (el, live) = still_alive(el, t, disabled, click, window, cx);
+        let travel = t.switch_width - t.switch_thumb - (t.space_0_5 + px(1.)) * 2.;
+        let (x, w) = thumb_shape(v, live.press, f32::from(t.switch_thumb), f32::from(travel));
+        let track = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .w(t.switch_width)
+            .h(t.switch_height)
+            .p(t.space_0_5)
+            .rounded(t.radius_full)
+            .border_1()
+            .bg(fade(fade(t.chip, t.accent, v), t.text_strong, 0.08 * live.hover))
+            .border_color(fade(fade(t.border_strong, t.text_faint, live.hover), t.accent, v))
+            .child(div().flex_none().ml(px(x)).w(px(w)).h(t.switch_thumb).rounded(t.radius_full).bg(fade(t.text_secondary, t.on_accent, v)));
+        el.child(track).children(self.label)
     }
 }
 
@@ -815,24 +907,26 @@ impl Radio {
     }
 }
 
-impl RenderOnce for Radio {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
-        let (selected, disabled) = (self.selected, self.disabled);
-        let hover_border = t.text_faint;
-        let circle = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(t.icon_md)
-            .rounded(t.radius_full)
-            .border_1()
-            .border_color(if selected { t.accent } else { t.border_strong })
-            .bg(t.surface)
-            .when(!selected && !disabled, move |d| d.hover(move |s| s.border_color(hover_border)))
-            .when(selected, |d| d.child(div().size(t.space_2).rounded(t.radius_full).bg(t.accent)));
+/// The circle of a [`Radio`] (and of the cards that hold one): the dot grows from its centre with a small bounce.
+pub(crate) fn radio_dot(t: &Tokens, side: Pixels, dot: Pixels, v: f32, live: Live) -> gpui::Div {
+    let ring = fade(t.border_strong, t.text_faint, live.hover);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(side)
+        .rounded(t.radius_full)
+        .border_1()
+        .border_color(fade(ring, t.accent, v))
+        .bg(t.surface)
+        .when(v > 0.02, |d| d.child(div().flex_none().size(dot * (v * (1. - 0.2 * live.press))).rounded(t.radius_full).bg(t.accent)))
+}
 
+impl RenderOnce for Radio {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
+        let v = glided_bool(sub(&self.id, "dot"), t, self.selected, t.motion_slow, 0.35, window, cx);
         let el = div()
             .id(self.id)
             .flex()
@@ -843,7 +937,8 @@ impl RenderOnce for Radio {
             .font_family(t.sans.clone())
             .text_size(t.text_md)
             .text_color(t.text);
-        interactive(el, t, disabled, self.on_select, Feel::none()).child(circle).children(self.label)
+        let (el, live) = still_alive(el, t, self.disabled, self.on_select, window, cx);
+        el.child(radio_dot(t, t.icon_md, t.space_2, v, live)).children(self.label)
     }
 }
 
@@ -860,7 +955,7 @@ fn avatar_side(t: &Tokens, size: ControlSize) -> (Pixels, Pixels) {
     match size {
         ControlSize::Sm => (t.icon_xl, t.text_2xs),
         ControlSize::Md | ControlSize::Snug => (t.control_md, t.text_sm),
-        ControlSize::Field | ControlSize::Lg => (t.control_lg, t.text_md),
+        ControlSize::Field | ControlSize::Lg | ControlSize::Xl => (t.control_lg, t.text_md),
     }
 }
 
@@ -1099,8 +1194,8 @@ impl Pill {
 }
 
 impl RenderOnce for Pill {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let (bg, border, fg, hover_bg) = match self.tone {
             Tone::Danger => (t.danger_soft, t.danger_border, t.danger_text, mix(t.danger, t.danger_soft, 0.2)),
             Tone::Neutral => (t.surface, t.border, t.text_secondary, t.surface_hover),
@@ -1125,7 +1220,8 @@ impl RenderOnce for Pill {
             .font_family(t.sans.clone())
             .text_size(t.text_xs)
             .whitespace_nowrap();
-        interactive(el, t, self.disabled, self.on_click, Feel { hover_bg: Some(hover_bg), ..Feel::none() })
+        alive(el, t, self.disabled, self.on_click, Feel::bg(hover_bg, mix(t.text_strong, hover_bg, 0.06)), window, cx)
+            .0
             .when(self.dot && self.leading.is_none(), |d| d.child(StatusDot::new(self.tone).pulsing(self.pulsing)))
             .children(self.leading)
             .child(self.label)
@@ -1341,8 +1437,9 @@ impl InputShell {
 }
 
 impl RenderOnce for InputShell {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
+        let lit = glided_bool(sub(&self.id, "focus"), t, self.focused, t.motion_base, 0., window, cx).clamp(0., 1.);
         let hover_border = t.border_strong;
         let text = if let Some(v) = self.value {
             Some((v, t.text))
@@ -1362,15 +1459,24 @@ impl RenderOnce for InputShell {
             .border_color(if self.invalid { t.danger } else if self.focused { t.accent } else { t.border })
             .bg(t.surface_sunken)
             .font_family(t.sans.clone())
-            .text_size(t.text_md)
-            .when(self.focused, |d| d.shadow(crate::interact::focus_ring(t)));
-        let feel = Feel { hover_border: Some(hover_border), ..Feel::none() };
-        let el = if self.on_click.is_some() || self.disabled {
-            interactive(el, t, self.disabled, self.on_click, feel)
+            .text_size(if self.size == ControlSize::Xl { t.text_body } else { t.text_md })
+            .when(lit > 0., |d| {
+                // The ring grows in with the colour.
+                let mut ring = focus_ring(t);
+                for s in &mut ring {
+                    s.color = s.color.opacity(lit);
+                    s.spread_radius = s.spread_radius * lit;
+                }
+                d.shadow(ring)
+            });
+        let feel = Feel { hover_border: (!self.focused && !self.invalid).then_some(hover_border), ..Feel::none() };
+        let (el, live) = if self.on_click.is_some() || self.disabled {
+            alive(el, t, self.disabled, self.on_click, feel, window, cx)
         } else {
-            el.hover(move |s| s.border_color(hover_border))
+            crate::interact::glow(el, t, feel, window, cx)
         };
-        el.children(self.icon.map(|i| Icon::new(i).size(t.icon_md).color(t.text_faint)))
+        let ink = fade(t.text_faint, t.text_secondary, lit.max(0.6 * live.hover));
+        el.children(self.icon.map(|i| Icon::new(i).size(t.icon_md).color(ink)))
             .child(match self.content {
                 Some(el) => div().flex_1().min_w_0().child(el),
                 None => div()
@@ -1417,7 +1523,7 @@ impl Render for Tooltip {
             return div().into_any_element();
         }
         let t = tokens(cx);
-        div()
+        let tip = div()
             .flex()
             .items_center()
             .gap(t.space_2)
@@ -1432,8 +1538,8 @@ impl Render for Tooltip {
             .font_family(t.sans.clone())
             .text_size(t.text_xs)
             .child(self.text.clone())
-            .children(self.kbd.clone().map(Kbd::new))
-            .into_any_element()
+            .children(self.kbd.clone().map(Kbd::new));
+        slide_in(tip, "tooltip-in", t, Edge::Top, px(3.), t.motion_base).into_any_element()
     }
 }
 
@@ -1460,6 +1566,12 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
     let checked = window.use_keyed_state("prim-gallery-check", cx, |_, _| true);
     let switched = window.use_keyed_state("prim-gallery-switch", cx, |_, _| true);
     let radio = window.use_keyed_state("prim-gallery-radio", cx, |_, _| 0usize);
+    let count = window.use_keyed_state("prim-gallery-count", cx, |_, _| 3i32);
+    let chip_on = window.use_keyed_state("prim-gallery-chip", cx, |_, _| false);
+    let busy = window.use_keyed_state("prim-gallery-busy", cx, |_, _| false);
+    let (count_now, chip_now, busy_now) = (*count.read(cx), *chip_on.read(cx), *busy.read(cx));
+    let (n1, n2, n3) = (count.clone(), count, chip_on);
+    let (b1, b2) = (busy.clone(), busy);
     let t = tokens(cx).clone();
     let t = &t;
 
@@ -1484,6 +1596,15 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         Button::new("ic3", "Abrir").outline().trailing_icon(IconName::ExternalLink).on_click(noop).into_any_element(),
         Button::new("ic4", "Más").ghost().sm().icon(IconName::Plus).trailing_icon(IconName::ChevronDown).on_click(noop).into_any_element(),
         Button::new("ic5", "Con ayuda").tooltip("Un tooltip de prueba").on_click(noop).into_any_element(),
+        Button::new("ic6", "Siguiente").trailing_icon(IconName::ChevronRight).on_click(noop).into_any_element(),
+        Button::new("ic7", if busy_now { "Trabajando…" } else { "Empezar" }).icon(IconName::RefreshCw).busy(busy_now).on_click(move |_, _, cx| b1.update(cx, |b, cx| {
+            *b = true;
+            cx.notify()
+        })).into_any_element(),
+        Button::new("ic8", "Parar").ghost().disabled(!busy_now).on_click(move |_, _, cx| b2.update(cx, |b, cx| {
+            *b = false;
+            cx.notify()
+        })).into_any_element(),
     ];
     let buttons_disabled: Vec<AnyElement> = variants
         .iter()
@@ -1512,6 +1633,20 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         StatusChip::new("Hecho").tone(Tone::Success).into_any_element(),
         Counter::new(3).into_any_element(),
         Counter::new(12).accent(true).into_any_element(),
+        Counter::new(count_now).animated("ct-live").into_any_element(),
+        Counter::new(count_now).accent(true).animated("ct-live-accent").into_any_element(),
+        Button::new("ct-up", "Sumar").sm().icon(IconName::Plus).on_click(move |_, _, cx| n1.update(cx, |n, cx| {
+            *n += 1;
+            cx.notify()
+        })).into_any_element(),
+        Button::new("ct-down", "Restar").sm().icon(IconName::Minus).on_click(move |_, _, cx| n2.update(cx, |n, cx| {
+            *n -= 1;
+            cx.notify()
+        })).into_any_element(),
+        Chip::new("Elegible (clic)").selected(chip_now).on_click("chip-live", move |_, _, cx| n3.update(cx, |n, cx| {
+            *n = !*n;
+            cx.notify()
+        })).into_any_element(),
         Kbd::new("Ctrl K").into_any_element(),
         Kbd::new("Ctrl Mayús P").into_any_element(),
     ];
@@ -1678,6 +1813,28 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thumb_stays_inside_the_track() {
+        let (thumb, travel) = (14., 12.);
+        for i in -20..=130 {
+            for p in [-0.2, 0., 0.5, 1.] {
+                let (x, w) = thumb_shape(i as f32 / 100., p, thumb, travel);
+                assert!(x >= 0. && x + w <= thumb + travel + 1e-3, "{i} {p}: {x} {w}");
+            }
+        }
+        assert_eq!(thumb_shape(0., 0., thumb, travel), (0., thumb));
+        let (x, w) = thumb_shape(1., 0., thumb, travel);
+        assert!((x - travel).abs() < 1e-3 && (w - thumb).abs() < 1e-3);
+        assert!(thumb_shape(0.5, 0., thumb, travel).1 > thumb);
+    }
+
+    #[test]
+    fn counters_roll_with_their_value() {
+        assert!(rolls_up("9", "10"));
+        assert!(!rolls_up("10", "9"));
+        assert!(rolls_up("99", "99+"));
+    }
 
     #[test]
     fn clamp_handles_edges() {

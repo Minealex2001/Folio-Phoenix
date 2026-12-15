@@ -1090,8 +1090,7 @@ impl MeetingPage {
 
     fn menu_item(&self, t: &folio_ui::Tokens, id: SharedString, label: &str, icon: Option<IconName>, on: impl Fn(&mut Self, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
         let hover = t.surface_hover;
-        div()
-            .id(id)
+        folio_ui::tap(id)
             .flex()
             .items_center()
             .gap(t.space_2)
@@ -1111,8 +1110,7 @@ impl MeetingPage {
     /// [`Self::menu_item`] whose action needs the window (to focus a field).
     fn menu_item_w(&self, t: &folio_ui::Tokens, id: SharedString, label: &str, icon: Option<IconName>, on: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) -> AnyElement {
         let hover = t.surface_hover;
-        div()
-            .id(id)
+        folio_ui::tap(id)
             .flex()
             .items_center()
             .gap(t.space_2)
@@ -1142,7 +1140,7 @@ impl MeetingPage {
                     .items_center()
                     .gap(t.space_2)
                     .child(div().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child(SharedString::from(title.to_string())))
-                    .children(count.map(|n| Counter::new(n.to_string()))),
+                    .children(count.map(|n| Counter::new(n.to_string()).animated("meet-count"))),
             )
             .children(right)
             .into_any_element()
@@ -1481,8 +1479,7 @@ impl MeetingPage {
         let hover = t.surface_hover;
         let chips = div().flex().flex_wrap().items_center().gap(t.space_2).children(ASK_CHIPS.iter().enumerate().map(|(i, q)| {
             let q = q.to_string();
-            div()
-                .id(SharedString::from(format!("ask-chip-{i}")))
+            folio_ui::tap(SharedString::from(format!("ask-chip-{i}")))
                 .flex_none()
                 .px(t.space_2_5)
                 .py(px(3.))
@@ -1550,8 +1547,7 @@ impl MeetingPage {
         let chip = |id: String, icon: IconName, label: String, on: bool, pop: Pop, cx: &mut Context<Self>| {
             let (bg, fg) = if on { (t.accent_soft, t.text_strong) } else { (t.chip, t.text_muted) };
             let hover = t.surface_hover;
-            div()
-                .id(SharedString::from(id))
+            folio_ui::tap(SharedString::from(id))
                 .flex()
                 .items_center()
                 .gap(t.space_1_5)
@@ -2487,7 +2483,7 @@ impl MeetingPage {
                     .disabled(!ready)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
             )
-            .child(div().w(px(88.)).child(folio_ui::forms::Slider::new("pb-volume", 0, 100, shown_vol).disabled(!ready).on_change(move |v, _, cx| {
+            .child(div().w(px(88.)).child(folio_ui::forms::Slider::new("pb-volume", 0, 100, shown_vol).value_label(|v| format!("{v} %").into()).disabled(!ready).on_change(move |v, _, cx| {
                 me.update(cx, |this, cx| this.set_volume(v as u8, cx));
             })));
         let speed = p.map(|p| p.speed()).unwrap_or(1.);
@@ -2621,7 +2617,7 @@ impl MeetingPage {
                             .gap(t.space_1)
                             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(if quill { t.text_muted } else { t.text_strong }).child(title))
                             .child(div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(detail)))
-                            .children((!quill).then(|| ProgressBar::new(if s.done { 1. } else { s.fraction.unwrap_or(0.) }).tone(Tone::Accent))),
+                            .children((!quill).then(|| ProgressBar::new(if s.done { 1. } else { s.fraction.unwrap_or(0.) }).tone(Tone::Accent).animated(("meet-step", i)))),
                     ),
             );
         }

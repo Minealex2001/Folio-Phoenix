@@ -1,16 +1,17 @@
 //! Navigation chrome: sidebar pieces, tabs, breadcrumb, toolbar, status bar and the
 //! account row. Everything is stateless; selection comes in as data, clicks go out
 //! through `on_click` callbacks. Colours, sizes and radii come from [`Tokens`] only,
-//! hover/focus/disabled handling from [`interactive`], small parts from the primitives.
+//! hover/focus/disabled handling from `crate::interact` (tree rows keep its instant version: a long tree is
+//! virtualised), small parts from the primitives.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
-use crate::interact::{Feel, Handler, handler, interactive};
-use crate::motion::{blend, tween_bool};
-use crate::primitives::{Avatar, AvatarStack, Button, ControlSize, Counter, Divider, IconButton, InputShell, Kbd, Pill, SectionLabel, Tone};
+use crate::interact::{Feel, Handler, alive, handler, interactive, lively};
+use crate::motion::{blend, fade_color, tween_bool};
+use crate::primitives::{Avatar, AvatarStack, Button, ControlSize, Counter, Divider, IconButton, InputShell, Kbd, Pill, Tone};
 use crate::{Icon, IconName, Tokens, mix, tokens};
 
 /// Hover tint for rows sitting on chrome, a step quieter than a selected row.
@@ -92,9 +93,8 @@ impl RenderOnce for SidebarShell {
             .flex_none()
             .flex()
             .flex_col()
-            .gap(t.space_3_5)
-            .px(t.space_3)
-            .py(t.space_3_5)
+            .gap(t.space_2)
+            .p(t.space_3)
             .bg(t.bg_chrome)
             .border_r_1()
             .border_color(t.border_subtle)
@@ -103,7 +103,7 @@ impl RenderOnce for SidebarShell {
             // (trash, preferences) always stays on screen instead of being pushed out.
             .when(!self.header.is_empty(), |d| {
                 d.child(
-                    column(t.space_3_5)
+                    column(t.space_2_5)
                         .id("sidebar-header")
                         .flex_shrink(1.)
                         .min_h_0()
@@ -185,23 +185,24 @@ impl RenderOnce for BrandRow {
 // Notebook switcher
 // ---------------------------------------------------------------------------
 
-/// Button showing the current notebook (accent tile, name, chevron).
+/// The sidebar's first row: the leaf (it tilts when hovered), the notebook's name in the title family and a
+/// chevron; opens the notebook menu.
 #[derive(IntoElement)]
 pub struct NotebookSwitcher {
     id: ElementId,
     name: SharedString,
-    icon: IconName,
+    encrypted: bool,
     on_click: Option<Handler>,
 }
 
 impl NotebookSwitcher {
-    /// Switcher for the notebook called `name`, with a lock tile.
+    /// Switcher for the notebook called `name`.
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), name: name.into(), icon: IconName::Lock, on_click: None }
+        Self { id: id.into(), name: name.into(), encrypted: false, on_click: None }
     }
-    /// Tile icon (a lock for encrypted notebooks, a book otherwise).
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = icon;
+    /// The notebook is encrypted: a small lock next to its name.
+    pub fn encrypted(mut self, encrypted: bool) -> Self {
+        self.encrypted = encrypted;
         self
     }
     /// Called when the switcher is clicked.
@@ -212,34 +213,23 @@ impl NotebookSwitcher {
 }
 
 impl RenderOnce for NotebookSwitcher {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let el = div()
             .id(self.id)
             .flex()
             .items_center()
             .gap(t.space_2)
             .h(t.control_lg)
-            .px(t.space_2_5)
-            .bg(t.surface_sunken)
-            .border_1()
-            .border_color(t.border)
+            .px(t.space_2)
             .rounded(t.radius_md)
-            .text_size(t.text_md)
-            .text_color(t.text);
-        interactive(el, t, false, self.on_click, Feel::neutral(t))
+            .text_color(t.text_strong);
+        let (el, live) = alive(el, t, false, self.on_click, Feel::neutral(t), window, cx);
+        el.child(lively(Icon::new(IconName::Leaf).size(t.icon_xl).color(t.accent), IconName::Leaf, live))
             .child(
-                div()
-                    .flex_none()
-                    .size(t.space_5)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(t.radius_xs)
-                    .bg(mix(t.accent, t.bg_chrome, 0.30))
-                    .child(Icon::new(self.icon).size(t.icon_xs).color(t.accent)),
+                div().flex_1().min_w_0().truncate().font_family(t.title_family()).text_size(t.text_xl).font_weight(FontWeight::SEMIBOLD).child(self.name),
             )
-            .child(div().flex_1().min_w_0().truncate().child(self.name))
+            .when(self.encrypted, |d| d.child(Icon::new(IconName::Lock).size(t.icon_xs).color(t.text_faint)))
             .child(Icon::new(IconName::ChevronDown).size(t.icon_sm).color(t.text_faint))
     }
 }
@@ -344,17 +334,15 @@ impl NavItem {
 }
 
 impl RenderOnce for NavItem {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let selected = self.selected;
-        let icon = if selected { t.accent } else { t.text_secondary };
+        let ink = fade_color(sub_id(&self.id, "ink"), t, if selected { t.accent } else { t.text_secondary }, window, cx);
         let feel = if selected {
             Feel::none()
         } else {
             Feel { hover_bg: Some(row_hover(t)), active_bg: Some(t.surface_hover), ..Feel::none() }
         };
-        let fill_id = sub_id(&self.id, "fill");
-        let (fill, quiet, strong) = (t.accent_soft, t.text_secondary, t.text_strong);
         let el = div()
             .id(self.id)
             .flex()
@@ -363,16 +351,15 @@ impl RenderOnce for NavItem {
             .h(t.nav_row)
             .px(t.space_2_5)
             .rounded(t.radius_sm)
-            .text_size(t.text_md);
-        let el = interactive(el, t, self.disabled, self.on_click, feel)
-            .child(Icon::new(self.icon).size(t.icon_md).color(icon))
+            .text_size(t.text_md)
+            .text_color(if selected { t.text_strong } else { t.text_secondary })
+            .when(selected, |d| d.bg(t.accent_soft));
+        let (el, live) = alive(el, t, self.disabled, self.on_click, feel, window, cx);
+        el.child(lively(Icon::new(self.icon).size(t.icon_md).color(ink), self.icon, live))
             .child(div().flex_1().min_w_0().truncate().child(self.label))
-            .when_some(self.counter, |d, c| d.child(Counter::new(c)))
+            .when_some(self.counter, |d, c| d.child(Counter::new(c).animated("nav-count")))
             .when(self.dot, |d| d.child(crate::primitives::StatusDot::new(crate::primitives::Tone::Danger).pulsing(true)))
-            .when_some(self.tooltip, |d, text| d.tooltip(crate::primitives::Tooltip::text(text)));
-        tween_bool(el, fill_id, t, selected, t.motion_base, 0., move |d, v| {
-            d.bg(blend(clear(fill), fill, v)).text_color(blend(quiet, strong, v))
-        })
+            .when_some(self.tooltip, |d, text| d.tooltip(crate::primitives::Tooltip::text(text)))
     }
 }
 
@@ -380,7 +367,7 @@ impl RenderOnce for NavItem {
 // Section header
 // ---------------------------------------------------------------------------
 
-/// Small uppercase label above a group of rows, with an optional "+" action.
+/// Small label above a group of rows, with an optional "+" action.
 #[derive(IntoElement)]
 pub struct SectionHeader {
     label: SharedString,
@@ -388,7 +375,7 @@ pub struct SectionHeader {
 }
 
 impl SectionHeader {
-    /// Header with the given label (rendered uppercase).
+    /// Header with the given label.
     pub fn new(label: impl Into<SharedString>) -> Self {
         Self { label: label.into(), action: None }
     }
@@ -407,9 +394,19 @@ impl SectionHeader {
 }
 
 impl RenderOnce for SectionHeader {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
-        let label = SectionLabel::new(self.label);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
+        let label = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .pl(t.space_2)
+            .pr(t.space_1)
+            .text_size(t.text_xs)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.text_faint)
+            .child(self.label);
         match self.action {
             Some((id, icon, h)) => {
                 let btn = div()
@@ -420,9 +417,9 @@ impl RenderOnce for SectionHeader {
                     .justify_center()
                     .size(t.icon_lg)
                     .rounded(t.radius_xs);
-                let btn = interactive(btn, t, false, Some(h), Feel::neutral(t))
-                    .child(Icon::new(icon).size(t.icon_sm).color(t.text_faint));
-                label.trailing(btn)
+                let (btn, live) = alive(btn, t, false, Some(h), Feel::neutral(t), window, cx);
+                let ink = blend(t.text_faint, t.text_strong, live.hover);
+                label.child(btn.child(lively(Icon::new(icon).size(t.icon_sm).color(ink), icon, live)))
             }
             None => label,
         }
@@ -455,6 +452,7 @@ pub struct TreeRow {
     depth: usize,
     disclosure: Disclosure,
     selected: bool,
+    marked: bool,
     drop_target: bool,
     dimmed: bool,
     actions: Option<AnyElement>,
@@ -476,6 +474,7 @@ impl TreeRow {
             depth: 0,
             disclosure: Disclosure::None,
             selected: false,
+            marked: false,
             drop_target: false,
             dimmed: false,
             actions: None,
@@ -531,6 +530,12 @@ impl TreeRow {
         self.selected = selected;
         self
     }
+    /// The list paints the selection behind the rows (a mark that glides between them): the selected row
+    /// only changes its text.
+    pub fn list_mark(mut self, on: bool) -> Self {
+        self.marked = on;
+        self
+    }
     /// Elements shown on the right only while the row is hovered (add, more...).
     pub fn actions(mut self, actions: impl IntoElement) -> Self {
         self.actions = Some(actions.into_any_element());
@@ -565,7 +570,7 @@ impl RenderOnce for TreeRow {
         let fill_id = sub_id(&self.id, "fill");
         let dim_id = sub_id(&self.id, "dim");
         let icon_id = sub_id(&self.id, "icon");
-        let (fill, quiet, strong) = (t.surface_hover, t.text_secondary, t.text_strong);
+        let (fill, quiet, strong) = (if self.marked { clear(t.surface_hover) } else { t.surface_hover }, t.text_secondary, t.text_strong);
 
         let slot = div().flex_none().w(t.icon_xs).h(t.tree_row).flex().items_center().justify_center();
         let slot = match self.disclosure {
@@ -616,7 +621,7 @@ impl RenderOnce for TreeRow {
                     .into_any_element(),
             ),
             (None, Some(icon)) => {
-                Some(Icon::new(icon).size(t.icon_sm).color(if selected { t.text_strong } else { t.text_muted }).into_any_element())
+                Some(Icon::new(icon).size(t.icon_sm).color(if selected { t.accent } else { t.text_muted }).into_any_element())
             }
             (None, None) => None,
         };
@@ -677,6 +682,7 @@ pub struct Tab {
     emoji: Option<SharedString>,
     active: bool,
     max_width: Option<Pixels>,
+    leaving: bool,
     on_click: Option<Handler>,
     on_close: Option<Handler>,
     on_aux: Option<Handler>,
@@ -685,7 +691,7 @@ pub struct Tab {
 impl Tab {
     /// Tab with a title.
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), title: title.into(), icon: None, emoji: None, active: false, max_width: None, on_click: None, on_close: None, on_aux: None }
+        Self { id: id.into(), title: title.into(), icon: None, emoji: None, active: false, max_width: None, leaving: false, on_click: None, on_close: None, on_aux: None }
     }
     /// Leading icon.
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -700,6 +706,11 @@ impl Tab {
     /// Mark this tab as the visible document.
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+    /// The tab was closed: play its way out (the owner drops it after `motion_base`).
+    pub fn leaving(mut self, leaving: bool) -> Self {
+        self.leaving = leaving;
         self
     }
     /// Upper bound for the tab width; longer titles are truncated.
@@ -725,12 +736,10 @@ impl Tab {
 }
 
 impl RenderOnce for Tab {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
-        let height = t.tab_strip_height - t.space_1_5;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let active = self.active;
-        let fill_id = sub_id(&self.id, "fill");
-        let (bg, border, strong, quiet) = (t.bg_content, t.border_subtle, t.text_strong, t.text_muted);
+        let ink = fade_color(sub_id(&self.id, "ink"), t, if active { t.accent } else { t.text_muted }, window, cx);
         let feel = if active {
             Feel::none()
         } else {
@@ -744,22 +753,22 @@ impl RenderOnce for Tab {
             .flex_shrink_1().min_w_0().overflow_hidden()
             .items_center()
             .gap(t.space_2)
-            .h(height)
-            .px(t.space_3)
-            .min_w_0()
-            .when_some(self.max_width, |d, w| d.max_w(w))
+            .h(t.control_snug)
+            .pl(t.space_2_5)
+            .pr(t.space_1_5)
             .text_size(t.text_sm)
-            .rounded_t(t.radius_md)
+            .rounded(t.radius_sm)
             .border_1()
-            .border_b_0()
-            // The active tab covers the strip's bottom border so it joins the page.
-            .when(active, |d| d.mb(px(-1.)).h(height + px(1.)))
+            .text_color(if active { t.text_strong } else { t.text_muted })
+            .when(active, |d| d.bg(t.bg_content).border_color(t.border))
             .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
         let close_id = sub_id(&self.id, "close");
-        let el = interactive(el, t, false, self.on_click, feel)
+        // The fill and border fade in when a tab becomes active.
+        let (el, _) = alive(el, t, false, self.on_click, feel, window, cx);
+        let el = el
             .when_some(self.emoji.clone(), |d, e| d.child(div().flex_none().text_size(t.text_sm).child(e)))
             .when_some(self.icon.filter(|_| self.emoji.is_none()), |d, icon| {
-                d.child(Icon::new(icon).size(t.icon_sm).color(if active { t.accent } else { t.text_muted }))
+                d.child(Icon::new(icon).size(t.icon_sm).color(ink))
             })
             .child(div().flex_1().min_w_0().truncate().child(self.title))
             .when_some(self.on_close, |d, h| {
@@ -773,13 +782,16 @@ impl RenderOnce for Tab {
                     .rounded(t.radius_xs)
                     .when(!active, |d| d.invisible().group_hover("tab", |s| s.visible()))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-                let close = interactive(close, t, false, Some(stop(h)), Feel::neutral(t))
-                    .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_faint));
-                d.child(close)
+                let (close, live) = alive(close, t, false, Some(stop(h)), Feel::bg(t.surface_raised_hover, t.chip), window, cx);
+                let ink = blend(t.text_faint, t.text_strong, live.hover);
+                d.child(close.child(lively(Icon::new(IconName::X).size(t.icon_xs).color(ink), IconName::X, live)))
             });
-        // The fill and border fade in when a tab becomes active.
-        tween_bool(el, fill_id, t, active, t.motion_base, 0., move |d, v| {
-            d.bg(blend(clear(bg), bg, v)).border_color(blend(clear(border), border, v)).text_color(blend(quiet, strong, v))
+        // It opens to its width when it appears and closes the same way (`leaving`).
+        let (leaving, still, max) = (self.leaving, t.reduce_motion, self.max_width.unwrap_or(t.sidebar_width));
+        let (id, dur, ease) = if leaving { (sub_id(&self.id, "out"), t.motion_base, t.ease_in) } else { (sub_id(&self.id, "in"), t.motion_slow, t.ease_out) };
+        div().flex().flex_shrink_1().min_w_0().overflow_hidden().child(el).with_animation(id, crate::motion::anim(t, dur, ease), move |d, v| {
+            let k = if leaving { 1. - v } else { v };
+            d.max_w(if still { max } else { max * k }).opacity(k)
         })
     }
 }
@@ -823,23 +835,22 @@ impl Default for TabStrip {
 impl RenderOnce for TabStrip {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
-        let height = t.tab_strip_height - t.space_1_5;
         div()
             .id("tab-strip")
             .flex()
-            .items_end()
+            .items_center()
             .gap(t.space_0_5)
             .h(t.tab_strip_height)
             .w_full()
             .flex_none()
-            .px(t.space_2_5)
+            .px(t.space_2)
             .bg(t.bg_chrome)
             .border_b_1()
             .border_color(t.border_subtle)
-            .child(div().min_w_0().flex().items_end().gap(t.space_0_5).children(self.tabs))
+            .child(div().min_w_0().flex().items_center().gap(t.space_0_5).children(self.tabs))
             .when_some(self.new_tab, |d, h| {
                 d.child(
-                    div().flex_none().h(height).flex().items_center().child(
+                    div().flex_none().flex().items_center().child(
                         IconButton::new("new-tab", IconName::Plus).sm().on_click(move |e, w, cx| h(e, w, cx)),
                     ),
                 )
@@ -884,8 +895,8 @@ impl Breadcrumb {
 }
 
 impl RenderOnce for Breadcrumb {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let last = self.segments.len().saturating_sub(1);
         let mut row = div()
             .id(self.id)
@@ -902,9 +913,9 @@ impl RenderOnce for Breadcrumb {
                 .id(("crumb", ix))
                 .flex_none()
                 .rounded(t.radius_xs)
-                .when(ix == last, |d| d.text_color(t.text_secondary));
+                .text_color(if ix == last { t.text_secondary } else { t.text_faint });
             let feel = Feel { hover_fg: Some(t.text_strong), ..Feel::none() };
-            row = row.child(interactive(base, t, false, seg.on_click, feel).child(seg.label));
+            row = row.child(alive(base, t, false, seg.on_click, feel, window, cx).0.child(seg.label));
         }
         row
     }
@@ -1105,18 +1116,19 @@ impl StatusItem {
 }
 
 impl RenderOnce for StatusItem {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens(cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &tokens(cx).clone();
         let base = div()
             .id(self.text.clone())
             .flex()
             .flex_none()
             .items_center()
             .gap(t.space_1_5)
-            .rounded(t.radius_xs);
-        let feel = Feel { hover_fg: Some(t.text_secondary), ..Feel::none() };
-        interactive(base, t, false, self.on_click, feel)
-            .when_some(self.color, |d, c| d.text_color(c))
+            .rounded(t.radius_xs)
+            .when_some(self.color, |d, c| d.text_color(c));
+        let feel = Feel { hover_fg: Some(self.color.map_or(t.text, |c| mix(t.text_strong, c, 0.3))), ..Feel::none() };
+        alive(base, t, false, self.on_click, feel, window, cx)
+            .0
             .when_some(self.icon, |d, icon| {
                 d.child(Icon::new(icon).size(t.icon_xs).color(self.color.unwrap_or(t.text_faint)).spin(self.spin))
             })
@@ -1320,23 +1332,16 @@ fn assembled_sidebar(t: &Tokens) -> impl IntoElement {
         TreeRow::new(id, label).depth(depth).icon(icon).disclosure(d).selected(sel).on_click(noop).on_toggle(noop)
     };
     SidebarShell::new()
-        .header(BrandRow::new("Folio"))
         .header(NotebookSwitcher::new("asm-notebook", "Libreta personal").on_click(noop))
         .header(SearchButton::new("asm-search", "Buscar o crear…").hint("Ctrl K").on_click(noop))
         .header(
-            div()
-                .flex()
-                .flex_col()
-                .gap(t.space_0_5)
-                .child(NavItem::new("asm-home", IconName::House, "Inicio").on_click(noop))
-                .child(NavItem::new("asm-notes", IconName::FileText, "Notas").selected(true).on_click(noop))
-                .child(NavItem::new("asm-tasks", IconName::CircleCheck, "Tareas").counter("3").on_click(noop))
-                .child(NavItem::new("asm-cal", IconName::Calendar, "Calendario").on_click(noop))
-                .child(NavItem::new("asm-meet", IconName::Video, "Reuniones").on_click(noop))
-                .child(NavItem::new("asm-quill", IconName::Quill, "Quill").on_click(noop)),
+            crate::sidebar_nav::SidebarNav::new("asm-nav", crate::sidebar_nav::NavLayout::Row)
+                .item(crate::sidebar_nav::NavEntry::new(IconName::House, "Inicio").on_click(noop))
+                .item(crate::sidebar_nav::NavEntry::new(IconName::CircleCheck, "Tareas").counter(Some("3")).on_click(noop))
+                .item(crate::sidebar_nav::NavEntry::new(IconName::Calendar, "Calendario").on_click(noop))
+                .item(crate::sidebar_nav::NavEntry::new(IconName::Video, "Reuniones").on_click(noop)),
         )
-        .header(SidebarSeparator)
-        .body(SectionHeader::new("Espacios").action("asm-new-space", noop))
+        .body(SectionHeader::new("Notas").action("asm-new-space", noop))
         .body(row("asm-t1", "Personal", 0, IconName::Folder, Disclosure::Expanded, false))
         .body(row("asm-t2", "Ideas", 1, IconName::FileText, Disclosure::None, false))
         .body(row("asm-t3", "Proyectos", 1, IconName::Folder, Disclosure::Expanded, false))
@@ -1360,7 +1365,7 @@ fn assembled_sidebar(t: &Tokens) -> impl IntoElement {
                 .text_color(t.text_faint)
                 .child("Reproductor (otro módulo)"),
         )
-        .footer(AccountRow::new("asm-account", "Mi cuenta").badge("320 de tinta").on_settings(noop))
+        .footer(crate::sidebar_nav::SidebarFooter::new(2).on_trash(noop).on_settings(noop))
 }
 
 fn assembled_main(t: &Tokens) -> impl IntoElement {
@@ -1398,6 +1403,16 @@ fn assembled_main(t: &Tokens) -> impl IntoElement {
         )
 }
 
+fn nav_demo(id: &'static str, layout: crate::sidebar_nav::NavLayout, active: Option<usize>) -> crate::sidebar_nav::SidebarNav {
+    use crate::sidebar_nav::{NavEntry, SidebarNav};
+    SidebarNav::new(id, layout)
+        .active(active)
+        .item(NavEntry::new(IconName::House, "Inicio").on_click(noop))
+        .item(NavEntry::new(IconName::CircleCheck, "Tareas").counter(Some("3")).on_click(noop))
+        .item(NavEntry::new(IconName::Calendar, "Calendario").on_click(noop))
+        .item(NavEntry::new(IconName::Video, "Reuniones").dot(true).on_click(noop))
+}
+
 /// Everything this module offers, laid out for the gallery.
 pub fn gallery(_window: &mut Window, cx: &mut App) -> AnyElement {
     let t = tokens(cx).clone();
@@ -1414,11 +1429,11 @@ pub fn gallery(_window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element(),
         labelled(
             t,
-            "NotebookSwitcher (normal, con libro)",
+            "NotebookSwitcher (normal, cifrada)",
             chrome_box(t)
                 .gap(t.space_2)
                 .child(NotebookSwitcher::new("g-nb1", "Libreta personal").on_click(noop))
-                .child(NotebookSwitcher::new("g-nb2", "Trabajo con un nombre de libreta muy largo").icon(IconName::BookOpen).on_click(noop)),
+                .child(NotebookSwitcher::new("g-nb2", "Trabajo con un nombre de libreta muy largo").encrypted(true).on_click(noop)),
         )
         .into_any_element(),
         labelled(
@@ -1441,6 +1456,9 @@ pub fn gallery(_window: &mut Window, cx: &mut App) -> AnyElement {
                 .child(NavItem::new("g-n4", IconName::Sparkles, "Quill").disabled(true)),
         )
         .into_any_element(),
+        labelled(t, "SidebarNav en fila (con y sin destino actual)", chrome_box(t).gap(t.space_2).child(nav_demo("g-nav1", crate::sidebar_nav::NavLayout::Row, Some(0))).child(nav_demo("g-nav2", crate::sidebar_nav::NavLayout::Row, None))).into_any_element(),
+        labelled(t, "SidebarNav en lista corta", chrome_box(t).child(nav_demo("g-nav3", crate::sidebar_nav::NavLayout::List, Some(2)))).into_any_element(),
+        labelled(t, "SidebarFooter", chrome_box(t).child(crate::sidebar_nav::SidebarFooter::new(3).on_trash(noop).on_settings(noop))).into_any_element(),
         labelled(
             t,
             "SectionHeader (con y sin acción)",

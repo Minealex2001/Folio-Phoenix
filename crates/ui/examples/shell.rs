@@ -21,7 +21,7 @@ const ACCENTS: [u32; 4] = [0xa9c06a, 0xd9a066, 0x8fb6d9, 0xb9a5e6];
 /// Below this window width the side panel collapses by itself.
 const PANEL_MIN_WINDOW: f32 = 1100.;
 
-/// One row of the "Espacios" tree.
+/// One row of the notes tree.
 struct Node {
     label: &'static str,
     depth: usize,
@@ -39,13 +39,11 @@ const TREE: [Node; 7] = [
     Node { label: "Universidad", depth: 0, folder: true, parent: None },
 ];
 
-const NAV: [(&str, IconName); 6] = [
+const NAV: [(&str, IconName); 4] = [
     ("Inicio", IconName::House),
-    ("Notas", IconName::FileText),
     ("Tareas", IconName::CircleCheck),
     ("Calendario", IconName::Calendar),
     ("Reuniones", IconName::Video),
-    ("Quill", IconName::Sparkles),
 ];
 
 const PANEL_TABS: [(&str, IconName); 4] = [
@@ -71,7 +69,7 @@ const DAILY: usize = usize::MAX;
 struct Shell {
     focus: FocusHandle,
     accent: usize,
-    nav: usize,
+    nav: Option<usize>,
     selected: usize,
     expanded: [bool; 7],
     tabs: Vec<TabRef>,
@@ -100,6 +98,7 @@ impl Shell {
 
     fn open_doc(&mut self, node: usize) {
         self.selected = node;
+        self.nav = None;
         match self.tabs.iter().position(|t| t.0 == node) {
             Some(i) => self.active_tab = i,
             None => {
@@ -171,22 +170,18 @@ impl Shell {
     }
 
     fn sidebar(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let nav = div().flex().flex_col().gap(t.space_0_5).children(NAV.iter().enumerate().map(|(i, (label, icon))| {
-            let item = NavItem::new(("nav", i), *icon, *label).selected(self.nav == i).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.nav = i;
-                    cx.notify();
-                },
-            ));
-            if i == 2 { item.counter("3") } else { item }
-        }));
+        let mut nav = SidebarNav::new("nav", NavLayout::Row).active(self.nav);
+        for (i, (label, icon)) in NAV.iter().enumerate() {
+            nav = nav.item(NavEntry::new(*icon, *label).counter((i == 1).then_some("3")).on_click(cx.listener(move |this, _, _, cx| {
+                this.nav = Some(i);
+                cx.notify();
+            })));
+        }
         let mut shell = SidebarShell::new()
-            .header(BrandRow::new("Folio"))
             .header(NotebookSwitcher::new("notebook", "Libreta personal"))
             .header(SearchButton::new("search", "Buscar o crear…").hint("Ctrl K"))
             .header(nav)
-            .header(SidebarSeparator)
-            .body(SectionHeader::new("Espacios").action("new-space", |_, _, _| {}));
+            .body(SectionHeader::new("Notas").action("new-space", |_, _, _| {}));
         for (i, n) in TREE.iter().enumerate().filter(|(i, _)| self.visible(*i)) {
             let disclosure = match (n.folder, self.expanded[i]) {
                 (false, _) => Disclosure::None,
@@ -197,7 +192,7 @@ impl Shell {
                 .depth(n.depth)
                 .icon(if n.folder { IconName::Folder } else { IconName::FileText })
                 .disclosure(disclosure)
-                .selected(self.selected == i && !n.folder)
+                .selected(self.nav.is_none() && self.selected == i && !n.folder)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if TREE[i].folder {
                         this.expanded[i] = !this.expanded[i];
@@ -602,7 +597,7 @@ fn main() {
                     Shell {
                         focus,
                         accent: 0,
-                        nav: 1,
+                        nav: None,
                         selected: 3,
                         expanded: [true, false, true, false, false, false, false],
                         tabs: vec![TabRef(3), TabRef(DAILY)],

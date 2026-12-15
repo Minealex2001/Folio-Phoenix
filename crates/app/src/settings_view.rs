@@ -54,6 +54,8 @@ pub enum SettingsEvent {
     Backup(crate::backups::BackupAction),
     /// Something of «Actualizaciones» (see `updates.rs`).
     Update(crate::updates::UpdateAction),
+    /// «Cabecera de Inicio»: Home with its «Personalizar» open (Ajustes closes itself).
+    CustomiseHome,
     /// «Volver a ver la bienvenida»: the three settings screens of the first use.
     ReplayWelcome,
     /// Ajustes is gone.
@@ -360,14 +362,30 @@ impl SettingsView {
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
             this.change(|s| s.title_font = if i == 0 { TitleFont::Serif } else { TitleFont::Sans }, cx)
         }));
+        let nav = Segmented::new(
+            "set-nav",
+            crate::prefs::NAV_LAYOUTS.iter().map(|(_, _, label)| ((*label).into(), None)).collect(),
+            crate::prefs::NAV_LAYOUTS.iter().position(|(l, ..)| *l == s.nav).unwrap_or(0),
+        )
+        .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| this.change(|s| s.nav = crate::prefs::NAV_LAYOUTS[i.min(1)].0, cx)));
         let motion = Switch::new("set-motion", s.reduce_motion)
             .on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| this.change(|s| s.reduce_motion = v, cx)));
+        let home = Button::new("set-home-header", "Personalizar…").outline().sm().disabled(!self.nb.has_notebook).on_click(cx.listener(|this, _, _, cx| {
+            cx.emit(SettingsEvent::CustomiseHome);
+            this.close(cx);
+        }));
         SettingsSection::new("Apariencia")
             .child(
                 SettingsGroup::new()
                     .row(SettingsRow::new("Tema").description(crate::wording::theme_setting_note()).control(theme))
                     .row(SettingsRow::new("Color de acento").description("Resalta la selección, los enlaces y los botones principales.").control(swatches))
                     .row(SettingsRow::new("Fuente de los títulos").description("Con serifa se parece a un libro; sin ella, a una app.").control(font))
+                    .row(
+                        SettingsRow::new("Navegación de la barra lateral")
+                            .description("Inicio, Tareas, Calendario y Reuniones: en una fila de iconos que enseña el nombre del que está abierto, o uno debajo de otro con su nombre.")
+                            .control(nav),
+                    )
+                    .row(SettingsRow::new("Cabecera de Inicio").description("El paisaje, sus colores y su movimiento, o una imagen tuya.").control(home))
                     .row(
                         SettingsRow::new("Reducir movimiento")
                             .description("Quita los deslizamientos y las animaciones; los cambios son inmediatos.")
@@ -436,7 +454,7 @@ impl SettingsView {
         let bar = Segmented::new(
             "set-format-bar",
             crate::prefs::FormatBar::ALL.iter().map(|f| (f.label().into(), None)).collect(),
-            crate::prefs::FormatBar::ALL.iter().position(|f| *f == self.settings.format_bar).unwrap_or(2),
+            crate::prefs::FormatBar::ALL.iter().position(|f| *f == self.settings.format_bar).unwrap_or(1),
         )
         .on_select(Self::bind(cx, |this: &mut Self, i: usize, cx| {
             this.change(|s| s.format_bar = crate::prefs::FormatBar::ALL[i.min(2)], cx)
@@ -451,7 +469,7 @@ impl SettingsView {
                     .row(SettingsRow::new("Panel lateral").description("Enlaces, esquema e historial de la página, a la derecha del texto.").control(sw))
                     .row(
                         SettingsRow::new("Barra de formato")
-                            .description("Quill, negrita, cursiva, código y enlace: en la barra de arriba, flotando sobre el texto seleccionado o en los dos sitios.")
+                            .description("Quill, negrita, cursiva, código y enlace: flotando sobre el texto seleccionado, en una barra fija arriba o en los dos sitios. Sin barra fija, la página enseña solo su ruta.")
                             .control(bar),
                     ),
             ))
@@ -533,6 +551,7 @@ impl SettingsView {
             let minutes = s.auto_lock_minutes;
             let slider = Slider::new("set-lock-min", 1, 60, minutes.unwrap_or(DEFAULT_AUTO_LOCK_MINUTES))
                 .scale(["1 min", "15", "30", "60 min"])
+                .value_label(|v| format!("{v} min").into())
                 .disabled(minutes.is_none())
                 .on_change(Self::bind(cx, |this: &mut Self, v: u32, cx| this.change(|s| s.auto_lock_minutes = Some(v), cx)));
             let never = Switch::new("set-lock-never", minutes.is_some()).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {

@@ -344,8 +344,7 @@ impl DriveView {
                 };
                 let hover = t.surface_hover;
                 list = list.child(
-                    div()
-                        .id(("dv-imp", i))
+                    folio_ui::tap(("dv-imp", i))
                         .h(px(34.))
                         .px(t.space_2)
                         .flex()
@@ -481,8 +480,7 @@ impl DriveView {
         let missing = self.is_missing(&id);
         let hover = t.surface_hover;
         let action = |key: &'static str, icon: IconName, label: &'static str| {
-            div()
-                .id(key)
+            folio_ui::tap(key)
                 .h(t.control_sm)
                 .px(t.space_2)
                 .flex()

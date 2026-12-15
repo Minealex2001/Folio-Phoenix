@@ -1,8 +1,7 @@
 //! The first use of this installation (moment A of `crates/ui/mockup/onboarding/NOTAS.md`): which
 //! moment to show, where to resume, the wording that changes with the operating system, and the
 //! old Folio's notebooks found on this computer. The screens themselves live in `onboarding.rs`
-//! (the notebook steps, shared with «Nueva libreta») and `first_run_ui.rs` (welcome, import,
-//! resume, «Hazlo tuyo», «En tu equipo», «Extras»).
+//! (the flow and its card) and `onboarding/` (a module per step).
 //!
 //! The decision is made by a mark per installation in `settings.json` (`prefs::FirstRunMark`),
 //! never by whether notebooks exist.
@@ -19,7 +18,7 @@ pub enum Resume {
     BeforeNotebook,
     /// Closed on the recovery key: it cannot be shown again, a new one is made.
     AtKey,
-    /// The notebook exists: the three settings screens are left.
+    /// The notebook exists: settings screens are left.
     AfterNotebook,
 }
 
@@ -67,7 +66,7 @@ pub fn resume_of(m: &FirstRunMark, notebook_exists: bool) -> Option<Resume> {
 
 // -- wording that depends on the operating system -------------------------------------------------
 
-pub use crate::wording::{autostart_detail, autostart_title, mic_permission, system_theme_note, tray_close_detail, tray_close_title};
+pub use crate::wording::{mic_permission, system_theme_note};
 
 /// What recording the computer's own audio needs.
 pub fn system_audio_note() -> &'static str {
@@ -139,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_done_mark_never_shows_the_first_use_again() {
-        let m = mark(true, "extras", Some("nb"), true);
+        let m = mark(true, "quill", Some("nb"), true);
         assert_eq!(decide(Some(&m), true, true), Start::Normal);
         // every notebook deleted: the short screen, not the first use
         assert_eq!(decide(Some(&m), false, false), Start::NewNotebook);
@@ -153,7 +152,7 @@ mod tests {
             assert_eq!(decide(Some(&mark(false, s, None, true)), false, false), Start::FirstRun(Some(Resume::BeforeNotebook)), "{s}");
         }
         assert_eq!(decide(Some(&mark(false, "key", Some("nb"), true)), true, true), Start::FirstRun(Some(Resume::AtKey)));
-        for s in ["look", "device", "extras"] {
+        for s in ["look", "device", "meet", "quill", "extras"] {
             assert_eq!(decide(Some(&mark(false, s, Some("nb"), true)), true, true), Start::FirstRun(Some(Resume::AfterNotebook)), "{s}");
         }
         // a plain notebook has no key step
@@ -167,11 +166,11 @@ mod tests {
     #[test]
     fn wording_names_the_right_system() {
         if cfg!(windows) {
-            assert!(autostart_title().ends_with("Windows"));
+            assert!(crate::wording::autostart_title().ends_with("Windows"));
         }
         if cfg!(target_os = "macos") {
-            assert!(tray_close_title().contains("barra de menús"));
-            assert!(autostart_title().ends_with("sesión"));
+            assert!(crate::wording::tray_close_title().contains("barra de menús"));
+            assert!(crate::wording::autostart_title().ends_with("sesión"));
         }
         assert!(!mic_permission().is_empty() && !system_audio_note().is_empty());
     }

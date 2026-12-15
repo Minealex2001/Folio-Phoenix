@@ -1,5 +1,5 @@
-//! «Quill» in the menu: the full-screen chat (mockup f-full). Conversations on the left (new, temporary,
-//! search, rename, delete), the conversation on the right in a reading column, and «Seguir en el panel».
+//! Quill at full size (mockup f-full), reached from its corner or the side column. Conversations on the left (new, temporary,
+//! search, rename, delete), the conversation on the right in a reading column, and the buttons to shrink it, put it beside or close it.
 
 use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::prelude::*;
@@ -10,6 +10,7 @@ use super::service::{QuillHub, Surface};
 
 impl QuillHub {
     pub(crate) fn render_full(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.take_focus(Surface::Full, window, cx);
         let t = tokens(cx).clone();
         let ready = self.nb.is_some() && !self.locked && self.prefs.configured();
         let mut left = div().w(px(264.)).flex_none().h_full().min_h_0().flex().flex_col().bg(t.bg_chrome).border_r_1().border_color(t.border_subtle);
@@ -48,7 +49,6 @@ impl QuillHub {
         } else {
             "Conversación nueva".to_string()
         };
-        let can_panel = self.open_page.is_some() || self.chat.pinned_page.is_some();
         let header = div()
             .flex_none()
             .flex()
@@ -63,15 +63,9 @@ impl QuillHub {
             .child(self.render_model_chip(Surface::Full, cx))
             // «Consumo»: the conversation's total, next to the model (settings_usage.rs)
             .children(if self.mem.shown { None } else { self.render_conv_total(Surface::Full, &t, cx) })
-            .child(
-                Button::new("quill-f-panel", "Seguir en el panel")
-                    .sm()
-                    .ghost()
-                    .icon(IconName::PanelRight)
-                    .disabled(!can_panel)
-                    .tooltip(if can_panel { "Vuelve al panel, junto a la página" } else { "Abre una página para seguir en el panel" })
-                    .on_click(cx.listener(|this, _, _, cx| this.go_panel(cx))),
-            );
+            .child(IconButton::new("quill-f-corner", IconName::Minimize2).sm().tooltip("Encoger").on_click(cx.listener(|this, _, _, cx| this.go_corner(cx))))
+            .child(IconButton::new("quill-f-panel", IconName::PanelRight).sm().tooltip("Poner al lado").on_click(cx.listener(|this, _, _, cx| this.go_panel(cx))))
+            .child(IconButton::new("quill-f-close", IconName::X).sm().tooltip("Cerrar").on_click(cx.listener(|this, _, _, cx| this.leave_all(cx))));
         // memory: Quill › Memoria takes the place of the conversation
         if self.mem.shown && self.nb.is_some() && !self.locked {
             let mem = fade_in(div().flex_1().min_w_0().h_full().flex().flex_col().child(self.render_memory(window, cx)), replay_id("quill-full-mem", self.mem.epoch), &t);
@@ -108,8 +102,7 @@ impl RenderOnce for NavRow {
     fn render(self, _window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
         let t = tokens(cx).clone();
         let f = self.f;
-        div()
-            .id(self.id)
+        folio_ui::tap(self.id)
             .flex()
             .items_center()
             .gap(t.space_2_5)
