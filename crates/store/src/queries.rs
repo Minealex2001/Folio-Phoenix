@@ -30,8 +30,8 @@ const DAY_MS: i64 = 86_400_000;
 const SQL_WHITESPACE: &str = "char(9,10,11,12,13,32,160,8232,8233,12288)";
 
 /// Ops that mean "the page's content or title changed".
-const EDIT_KINDS: &str =
-    "'block.text','block.update','block.insert','block.delete','block.move','page.create','page.rename','history.restore'";
+const EDIT_KINDS: &str = "'block.text','block.update','block.insert','block.delete','block.move','page.create','page.rename',\
+     'page.icon','page.field','history.restore'";
 
 // ---------------------------------------------------------------- dates
 
@@ -285,6 +285,21 @@ impl Store {
             Ok(RecentPage { page_id: r.get(0)?, title: r.get(1)?, emoji: r.get(2)?, last_edit_ms: r.get(3)? })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// When page `page_id` was last edited (Unix ms): its newest edit operation, or for an imported page
+    /// without history the `updatedAt` / `createdAt` of its v1 meta. `None` if nothing says.
+    pub fn page_last_edit_ms(&self, page_id: &str) -> Result<Option<i64>> {
+        use rusqlite::OptionalExtension;
+        let mut st = self.conn.prepare_cached(&format!(
+            "SELECT COALESCE(
+                      (SELECT o.ts FROM ops o WHERE o.page_id = p.id AND o.kind IN ({EDIT_KINDS})
+                        ORDER BY o.id DESC LIMIT 1),
+                      CAST(strftime('%s', COALESCE(json_extract(p.extra, '$.updatedAt'), json_extract(p.extra, '$.createdAt'))) AS INTEGER) * 1000
+                    )
+               FROM pages p WHERE p.id = ?1"
+        ))?;
+        Ok(st.query_row([page_id], |r| r.get::<_, Option<i64>>(0)).optional()?.flatten())
     }
 
     /// Live pages edited in `[from_ms, to_ms)`, newest first (the Home calendar's day filter).
@@ -670,6 +685,9 @@ mod tests {
         let titles: Vec<&str> = recent.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles, ["C", "B", "A"]);
         assert_eq!(s.recent_pages(2).unwrap().len(), 2);
+        assert_eq!(s.page_last_edit_ms(&c.id).unwrap(), Some(day + 23 * 3_600_000 + 1_800_000));
+        assert_eq!(s.page_last_edit_ms(&never.id).unwrap(), None);
+        assert_eq!(s.page_last_edit_ms("nope").unwrap(), None);
         s.trash_page(&b.id).unwrap();
         assert_eq!(s.recent_pages(10).unwrap().len(), 2);
 

@@ -18,7 +18,7 @@ mod menus;
 mod sheet;
 mod table;
 mod timeline;
-mod ui;
+pub(crate) mod ui;
 pub mod view;
 
 pub use media::DbHost;

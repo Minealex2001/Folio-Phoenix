@@ -10,10 +10,10 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 407 | 441 | 562 |
+| folio | 408 | 442 | 563 |
 | folio-meeting-worker | 65 | 64 | 62 |
 | folio-llm-worker | 29 | 27 | 27 |
-| total (sin repetir) | | | 636 crates |
+| total (sin repetir) | | | 637 crates |
 
 ## Licencias elegidas (crates)
 
@@ -31,10 +31,10 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ISC | 3 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 532 |
+| MIT | 533 |
 | MIT OR Apache-2.0 | 17 |
 | MPL-2.0 | 2 |
-| Unicode-3.0 | 24 |
+| Unicode-3.0 | 25 |
 | Unlicense | 3 |
 | Zlib | 4 |
 
@@ -181,6 +181,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ed25519 | 3.0.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/signatures |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | todos | folio | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek |
 | either | 1.19.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rayon-rs/either |
+| emojis | 0.9.1 | (MIT OR Apache-2.0) AND Unicode-3.0 | todos | folio | https://github.com/rossmacarthur/emojis |
 | encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | todos | folio | https://github.com/hsivonen/encoding_rs |
 | endi | 1.1.1 | MIT | linux | folio | https://github.com/zeenix/endi |
 | enumflags2 | 0.7.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/meithecatte/enumflags2 |

@@ -1329,11 +1329,17 @@ mod tests {
         // lower case, spaces and look-alike letters are accepted
         let sloppy = text.to_lowercase().replace('-', " ").replace('0', "o").replace('1', "l");
         assert!(h.unlock_recovery(&sloppy, &raw).is_ok());
-        // a typo is "malformed" (check byte), not "wrong"
-        let mut chars: Vec<char> = text.chars().collect();
-        chars[0] = if chars[0] == 'A' { 'B' } else { 'A' };
-        let typo: String = chars.into_iter().collect();
-        assert_eq!(h.unlock_recovery(&typo, &raw), Err(CryptoError::RecoveryKeyMalformed));
+        // a typo is "malformed" (check byte), not "wrong". The last character holds only check-byte bits
+        // (152 data bits + 8 check bits = 32 characters of 5), so a typo there always fails the check. A typo
+        // in the data part fails it too except 1 time in 256 (an 8-bit check): then it reads as "wrong"
+        // (never as a valid key), which is why that case is not asserted as "malformed".
+        let swap = |i: usize| {
+            let mut chars: Vec<char> = text.chars().collect();
+            chars[i] = if chars[i] == 'A' { 'B' } else { 'A' };
+            chars.into_iter().collect::<String>()
+        };
+        assert_eq!(h.unlock_recovery(&swap(text.len() - 1), &raw), Err(CryptoError::RecoveryKeyMalformed));
+        assert!(matches!(h.unlock_recovery(&swap(0), &raw), Err(CryptoError::RecoveryKeyMalformed | CryptoError::WrongRecoveryKey)));
         assert_eq!(h.unlock_recovery("ABCD", &raw), Err(CryptoError::RecoveryKeyMalformed));
         // a well-formed key of another notebook is "wrong"
         let mut other = Header::new(&random_dek(), "x", fast(), 0);

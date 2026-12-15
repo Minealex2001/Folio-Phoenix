@@ -375,9 +375,18 @@ pub fn export(store: &Store, opts: &ExportOptions, progress: &Progress) -> Resul
                     let mut rest = e.extra.clone();
                     rest.remove("createdAt");
                     rest.remove("updatedAt");
+                    // Tags as Obsidian and most Markdown tools read them; the importer takes them back.
+                    // (Pages imported before kept them in `frontMatter`: those are written as they were.)
+                    let has_tags = match rest.remove("tags") {
+                        Some(tags) => {
+                            fm.push(("tags".into(), tags));
+                            true
+                        }
+                        None => false,
+                    };
                     if let Some(Value::Object(fmx)) = rest.remove("frontMatter") {
                         for (k, v) in fmx {
-                            if !matches!(k.as_str(), "title" | "id" | "emoji" | "created" | "updated" | "order" | "folio") {
+                            if !matches!(k.as_str(), "title" | "id" | "emoji" | "created" | "updated" | "order" | "folio") && !(has_tags && k == "tags") {
                                 fm.push((k, v));
                             }
                         }

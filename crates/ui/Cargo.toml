@@ -7,6 +7,8 @@ publish = false
 [dependencies]
 gpui = "0.3.0"
 anyhow.workspace = true
+# Emoji data (names, groups) for the emoji picker. MIT OR Apache-2.0, plus Unicode-3.0 for the data.
+emojis = "0.9.1"
 
 [dev-dependencies]
 gpui_platform = "0.3.0"

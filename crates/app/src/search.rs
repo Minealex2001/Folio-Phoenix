@@ -36,6 +36,22 @@ fn commands_for(query: &str) -> Vec<(Command, &'static str, IconName)> {
     all.into_iter().filter(|(_, label, _)| q.is_empty() || crate::graph_model::fold(label).contains(&q)).collect()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn result_icons() {
+        let page = PageLook::default();
+        assert_eq!(hit_icon(false, &page), (IconName::FileText, None));
+        assert_eq!(hit_icon(true, &PageLook { folder: true, ..Default::default() }), (IconName::Type, None));
+        let folder = PageLook { folder: true, ..Default::default() };
+        assert_eq!(hit_icon(false, &folder), (IconName::Folder, None));
+        let e = PageLook { emoji: Some("🥘".into()), ..Default::default() };
+        assert_eq!(hit_icon(false, &e).1.as_deref(), Some("🥘"));
+    }
+}
+
 pub enum SearchEvent {
     Close,
     Command(Command),
@@ -49,12 +65,35 @@ struct Hit {
     block_id: Option<String>,
     title: String,
     snippet: String,
+    emoji: Option<SharedString>,
+    folder: bool,
+}
+
+/// What the palette shows of a page besides the hit: its shown title, its own icon and whether it is a
+/// folder (a folder opens in the tree).
+#[derive(Clone, Debug, Default)]
+pub struct PageLook {
+    pub title: String,
+    pub emoji: Option<SharedString>,
+    pub folder: bool,
+}
+
+/// The icon of a result row: a block hit shows the text icon; a page its emoji, else a folder or a page.
+pub(crate) fn hit_icon(block: bool, look: &PageLook) -> (IconName, Option<SharedString>) {
+    if block {
+        return (IconName::Type, None);
+    }
+    match (&look.emoji, look.folder) {
+        (Some(e), _) => (if look.folder { IconName::Folder } else { IconName::FileText }, Some(e.clone())),
+        (None, true) => (IconName::Folder, None),
+        (None, false) => (IconName::FileText, None),
+    }
 }
 
 pub struct SearchView {
     editor: Entity<TextEditor>,
     db: PathBuf,
-    titles: HashMap<String, String>,
+    titles: HashMap<String, PageLook>,
     hits: Vec<Hit>,
     events: Vec<EventHit>,
     /// Today's year, for dates in the event rows.
@@ -70,7 +109,7 @@ pub struct SearchView {
 impl EventEmitter<SearchEvent> for SearchView {}
 
 impl SearchView {
-    pub fn new(db: PathBuf, titles: HashMap<String, String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(db: PathBuf, titles: HashMap<String, PageLook>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextEditor::new(window, cx));
         editor.update(cx, |e, cx| {
             e.load(String::new(), 0..0, window, cx);
@@ -144,7 +183,8 @@ impl SearchView {
             let result = cx
                 .background_spawn(async move {
                     let s = open_reader(&db).map_err(|e| format!("{e:#}"))?;
-                    let pages = s.search(&query, MAX_HITS).map_err(|e| format!("{e:#}"))?;
+                    // Words being typed match the start of words («Vac» finds «Vacía»).
+                    let pages = s.search(&folio_store::search::as_you_type(&query), MAX_HITS).map_err(|e| format!("{e:#}"))?;
                     // A calendar that cannot be read only leaves the events out.
                     let events = crate::cal_home::search_events(&s, &query, &Clock::now(), &crate::cal_data::offset_at, crate::cal_home::MAX_EVENT_HITS)
                         .unwrap_or_default();
@@ -162,12 +202,16 @@ impl SearchView {
                         this.year = folio_store::queries::civil_from_days(Clock::now().today()).0;
                         this.hits = hits
                             .into_iter()
-                            .map(|h| Hit {
-                                title: this.titles.get(&h.page_id).cloned().unwrap_or_else(|| "Sin título".into()),
+                            .map(|h| {
+                                let look = this.titles.get(&h.page_id).cloned().unwrap_or_else(|| PageLook { title: "Sin título".into(), ..Default::default() });
+                                Hit {
+                                title: look.title,
+                                emoji: look.emoji,
+                                folder: look.folder,
                                 page_id: h.page_id,
                                 block_id: h.block_id,
                                 snippet: h.snippet,
-                            })
+                            }})
                             .collect();
                         this.selected = 0;
                     }
@@ -213,10 +257,10 @@ impl Render for SearchView {
             for (i, h) in self.hits.iter().enumerate() {
                 let i = i + off;
                 let (detail, hits) = if h.block_id.is_some() { folio_store::search::split_hits(&crate::composite_view::tidy_snippet(&h.snippet).unwrap_or_else(|| h.snippet.clone()).replace('\n', " ")) } else { (String::new(), Vec::new()) };
-                let mut item = PaletteItem::new(
-                    if h.block_id.is_some() { IconName::Type } else { IconName::FileText },
-                    SharedString::from(h.title.clone()),
-                )
+                let look = PageLook { title: String::new(), emoji: h.emoji.clone(), folder: h.folder };
+                let (icon, emoji) = hit_icon(h.block_id.is_some(), &look);
+                let mut item = PaletteItem::new(icon, SharedString::from(h.title.clone()))
+                .emoji(emoji)
                 .selected(i == self.selected)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.selected = i;
@@ -224,6 +268,8 @@ impl Render for SearchView {
                 }));
                 if !detail.is_empty() {
                     item = item.detail_hits(detail, hits);
+                } else if h.folder && h.block_id.is_none() {
+                    item = item.detail("Carpeta");
                 }
                 palette = palette.item(item);
             }

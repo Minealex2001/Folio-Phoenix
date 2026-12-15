@@ -390,7 +390,251 @@ fn obsidian_vault_wikilinks_and_front_matter() {
     let dia = snap.iter().find(|p| p.0.ends_with("Día 1")).unwrap();
     assert!(dia.1[0].1.contains("folio://open/<Índice>"), "{dia:#?}");
     let meta = s.page_tree().unwrap().into_iter().find(|e| e.meta.title == "Índice").unwrap().meta;
-    assert_eq!(meta.extra.get("frontMatter").and_then(|f| f.get("tags")), Some(&json!(["a", "b"])));
+    // Front-matter tags are the page's tags (not a leftover of the front matter)…
+    assert_eq!(meta.extra.get("tags"), Some(&json!(["a", "b"])));
+    assert!(meta.extra.get("frontMatter").and_then(|f| f.get("tags")).is_none(), "{:?}", meta.extra);
+    assert_eq!(meta.extra.get("frontMatter").and_then(|f| f.get("aliases")), Some(&json!(["inicio"])));
+    // … and come back from a Markdown export, as top-level `tags:` other tools read.
+    let out = dir.path().join("out");
+    export_to(&s, ExportFormat::Markdown, ExportScope::Notebook, &out, false);
+    let md = std::fs::read_to_string(walk(&out).into_iter().find(|p| p.to_string_lossy().ends_with("Índice.md")).unwrap()).unwrap();
+    assert!(md.contains("\ntags: [\"a\",\"b\"]\n"), "{md}");
+    let mut again = store(dir.path(), "o2.folio");
+    import_from(&mut again, vec![out], dir.path()).unwrap();
+    let meta = again.page_tree().unwrap().into_iter().find(|e| e.meta.title == "Índice").unwrap().meta;
+    assert_eq!(meta.extra.get("tags"), Some(&json!(["a", "b"])));
+    // Tags written as a string, with `#`, repeated.
+    let v2 = dir.path().join("v2");
+    std::fs::create_dir(&v2).unwrap();
+    std::fs::write(v2.join("n.md"), "---\ntags: \"#uno, dos tres\"\ntag: uno\n---\nx\n").unwrap();
+    let mut s3 = store(dir.path(), "o3.folio");
+    import_from(&mut s3, vec![v2], dir.path()).unwrap();
+    let meta = s3.page_tree().unwrap().into_iter().find(|e| e.meta.title == "n").unwrap().meta;
+    assert_eq!(meta.extra.get("tags"), Some(&json!(["uno", "dos", "tres"])));
+}
+
+fn walk(d: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(d).unwrap().flatten() {
+        if e.file_type().unwrap().is_dir() {
+            out.extend(walk(&e.path()));
+        } else {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+fn meta_of(s: &Store, title: &str) -> folio_core::PageMeta {
+    s.page_tree().unwrap().into_iter().find(|e| e.meta.title == title).unwrap_or_else(|| panic!("no page {title}")).meta
+}
+
+/// The page's properties as (name, type, value, options).
+fn props_of(s: &Store, title: &str) -> Vec<(String, String, Value, Value)> {
+    let m = meta_of(s, title);
+    m.extra
+        .get("properties")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|p| (p["name"].as_str().unwrap().to_string(), p["type"].as_str().unwrap().to_string(), p.get("value").cloned().unwrap_or(Value::Null), p.get("options").cloned().unwrap_or(Value::Null)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The day of a date property value (noon UTC of that day).
+fn day_ms(y: i64, m: i64, d: i64) -> Value {
+    json!(folio_core::database::value::days_from_civil(y, m, d) * 86_400_000 + 43_200_000)
+}
+
+fn texts(s: &Store, title: &str) -> Vec<(String, String)> {
+    s.load_blocks(&meta_of(s, title).id).unwrap().into_iter().map(|b| (b.kind, b.text)).collect()
+}
+
+#[test]
+fn notion_database_rows_get_properties_english_current_format() {
+    // As Notion exported a database in 2024 (compared with real exports in AppFlowy-Collab's test
+    // assets): an `Export-<uuid>/` folder, `Name <id>.csv` + `Name <id>_all.csv` whose columns can be
+    // in another order than the pages', and one page per row whose property lines follow the title,
+    // empty ones left out.
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = |n: u8| format!("{:032x}", n as u128 * 0x1111);
+    let top = "Export-861529d6-3958-4104-805e-d57706471426";
+    let db = format!("Tasks {}", id(1));
+    let proj = format!("Projects {}", id(2));
+    let csv = "\u{feff}Name,Assign,Date Created,Done,Due,Project,Status,Tags,Estimate\n\
+Audit button colors,Ivan Zhao,\"September 17, 2024 1:52 PM\",No,\"May 10, 2024 → May 26, 2024\",Website (Projects%20x/Website%20aa.md),Next Up,\"Improvement, Marketing\",3\n\
+Export logos,\"penny 🐧, Christina Lin\",\"September 17, 2024 1:52 PM\",Yes,\"November 7, 2022\",,Done,Marketing,0.5\n\
+Standardize typography,Ryo,\"September 18, 2024 9:00 AM\",No,,,Done,Branding,\n";
+    let row1 = "# Audit button colors\n\nAssign: Ivan Zhao\nStatus: Next Up\nTags: Improvement, Marketing\nDate Created: September 17, 2024 1:52 PM\nDue: May 10, 2024 → May 26, 2024\nProject: Website (../Projects%20x/Website%20aa.md)\nDone: No\nEstimate: 3\n\n# Description\n\nSome buttons use: the wrong blue.\n";
+    let row2 = "# Export logos\n\nAssign: penny 🐧, Christina Lin\nStatus: Done\nTags: Marketing\nDate Created: September 17, 2024 1:52 PM\nDue: November 7, 2022\nDone: Yes\nEstimate: 0.5\n";
+    let row3 = "# Standardize typography\n\nStatus: Done\n\nNotes: keep this paragraph.\n";
+    let z = d.join("notion-en.zip");
+    zip_with(
+        &z,
+        &[
+            (&format!("{top}/index.html"), b"<html></html>".as_slice()),
+            (&format!("{top}/{db}.csv"), csv.as_bytes()),
+            (&format!("{top}/{db}_all.csv"), csv.as_bytes()),
+            (&format!("{top}/{db}/Audit button colors {}.md", id(3)), row1.as_bytes()),
+            (&format!("{top}/{db}/Export logos {}.md", id(4)), row2.as_bytes()),
+            (&format!("{top}/{db}/Standardize typography {}.md", id(5)), row3.as_bytes()),
+            (&format!("{top}/{proj}.md"), b"# Projects\n".as_slice()),
+        ],
+    );
+    let mut s = store(d, "en.folio");
+    let r = import_from(&mut s, vec![z], d).unwrap();
+    assert!(r.notion && r.databases == 1);
+    let p = props_of(&s, "Audit button colors");
+    let names: Vec<&str> = p.iter().map(|x| x.0.as_str()).collect();
+    // The page's order, not the CSV's.
+    assert_eq!(names, ["Assign", "Status", "Tags", "Date Created", "Due", "Project", "Done", "Estimate"], "{p:#?}");
+    let ty = |n: &str| p.iter().find(|x| x.0 == n).unwrap().1.clone();
+    let val = |n: &str| p.iter().find(|x| x.0 == n).unwrap().2.clone();
+    assert_eq!(ty("Assign"), "text"); // a person
+    assert_eq!(val("Assign"), json!("Ivan Zhao"));
+    assert_eq!(ty("Status"), "status");
+    assert_eq!(val("Status"), json!("Next Up"));
+    assert_eq!(p[1].3, json!(["Next Up", "Done"]));
+    assert_eq!(ty("Tags"), "multi_select");
+    assert_eq!(val("Tags"), json!(["Improvement", "Marketing"]));
+    assert_eq!(p[2].3, json!(["Improvement", "Marketing", "Branding"]));
+    assert_eq!(ty("Date Created"), "date");
+    assert_eq!(val("Date Created"), day_ms(2024, 9, 17));
+    assert_eq!(ty("Due"), "date");
+    assert_eq!(val("Due"), day_ms(2024, 5, 10)); // a range keeps its start
+    assert_eq!(ty("Project"), "text"); // a relation: the title, without the link
+    assert_eq!(val("Project"), json!("Website"));
+    assert_eq!(ty("Done"), "checkbox");
+    assert_eq!(val("Done"), json!(false));
+    assert_eq!(ty("Estimate"), "number");
+    assert_eq!(val("Estimate"), json!(3));
+    // The property lines are gone from the body; the rest stays.
+    let body = texts(&s, "Audit button colors");
+    assert!(body.iter().all(|b| !b.1.contains("Assign") && !b.1.contains("Next Up")), "{body:#?}");
+    assert_eq!(body[0], ("h1".into(), "Description".into()));
+    assert!(body.iter().any(|b| b.1.contains("Some buttons use: the wrong blue.")));
+    // Every row has every column, with the same ids and options.
+    let p2 = props_of(&s, "Export logos");
+    assert_eq!(p2.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), names);
+    assert_eq!(p2[0].2, json!("penny 🐧, Christina Lin"));
+    assert_eq!(p2[1].3, p[1].3);
+    assert_eq!(p2[5].2, Value::Null); // no project
+    assert_eq!(p2[6].2, json!(true));
+    assert_eq!(p2[7].2, json!(0.5));
+    let ids = |t: &str| meta_of(&s, t).extra["properties"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect::<Vec<_>>();
+    assert_eq!(ids("Audit button colors"), ids("Export logos"));
+    let p3 = props_of(&s, "Standardize typography");
+    assert_eq!(p3.len(), names.len());
+    assert_eq!(p3[1].2, json!("Done"));
+    assert_eq!(texts(&s, "Standardize typography"), [("paragraph".to_string(), "Notes: keep this paragraph.".to_string())]);
+    // What could not be kept as Notion has it is in the report.
+    let notes = r.approximations.lines().join("\n");
+    for what in ["Relaciones", "Personas", "inicio", "hora"] {
+        assert!(notes.contains(what), "{what}: {notes}");
+    }
+    // The database block is still there, unchanged.
+    let dbmeta = meta_of(&s, "Tasks");
+    assert_eq!(s.load_blocks(&dbmeta.id).unwrap()[0].kind, "database");
+}
+
+#[test]
+fn notion_database_rows_get_properties_spanish_older_format() {
+    // A Spanish workspace, exported without `_all.csv` nor the `Export-…` folder (how exports were
+    // before Notion added them): month names in Spanish, Sí/No, «Estado», a day/month/year column.
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = |n: u8| format!("{:032x}", n as u128 * 0x2222);
+    let db = format!("Tareas {}", id(1));
+    let csv = "Nombre,Estado,Fecha,Etiquetas,Hecho,Entrega,Enlace,Responsable\n\
+Comprar pan,Hecho,12 de marzo de 2024,\"casa, compra\",Sí,25/03/2024,https://ejemplo.es/pan,Ana\n\
+Llamar a Luis,Pendiente,\"1 de abril de 2024 → 3 de abril de 2024\",compra,No,02/04/2024,,Ana\n\
+Pintar,En curso,,casa,No,,,Luis\n";
+    let row = "# Comprar pan\n\nEstado: Hecho\nFecha: 12 de marzo de 2024\nEtiquetas: casa, compra\nHecho: Sí\nEntrega: 25/03/2024\nEnlace: https://ejemplo.es/pan\nResponsable: Ana\n\nIntegral: si hay.\n";
+    let row2 = "# Llamar a Luis\n\nEstado: Pendiente\nFecha: 1 de abril de 2024 → 3 de abril de 2024\nEtiquetas: compra\nHecho: No\nEntrega: 02/04/2024\nResponsable: Ana\n";
+    let z = d.join("notion-es.zip");
+    zip_with(
+        &z,
+        &[
+            (&format!("{db}.csv"), csv.as_bytes()),
+            (&format!("{db}/Comprar pan {}.md", id(2)), row.as_bytes()),
+            (&format!("{db}/Llamar a Luis {}.md", id(3)), row2.as_bytes()),
+        ],
+    );
+    let mut s = store(d, "es.folio");
+    import_from(&mut s, vec![z], d).unwrap();
+    let p = props_of(&s, "Comprar pan");
+    let got: Vec<(&str, &str)> = p.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            ("Estado", "status"),
+            ("Fecha", "date"),
+            ("Etiquetas", "multi_select"),
+            ("Hecho", "checkbox"),
+            ("Entrega", "date"),
+            ("Enlace", "url"),
+            ("Responsable", "text"),
+        ],
+        "{p:#?}"
+    );
+    assert_eq!(p[0].2, json!("Hecho"));
+    assert_eq!(p[0].3, json!(["Hecho", "Pendiente", "En curso"]));
+    assert_eq!(p[1].2, day_ms(2024, 3, 12));
+    assert_eq!(p[2].2, json!(["casa", "compra"]));
+    assert_eq!(p[2].3, json!(["casa", "compra"]));
+    assert_eq!(p[3].2, json!(true));
+    assert_eq!(p[4].2, day_ms(2024, 3, 25));
+    assert_eq!(p[5].2, json!("https://ejemplo.es/pan"));
+    assert_eq!(texts(&s, "Comprar pan"), [("paragraph".to_string(), "Integral: si hay.".to_string())]);
+    let p2 = props_of(&s, "Llamar a Luis");
+    assert_eq!(p2[1].2, day_ms(2024, 4, 1));
+    assert_eq!(p2[3].2, json!(false));
+    assert_eq!(p2[4].2, day_ms(2024, 4, 2)); // day/month: the column has a day > 12
+    assert_eq!(p2[5].2, Value::Null);
+}
+
+#[test]
+fn notion_pages_without_a_database_and_ordinary_pages() {
+    // A Notion row page exported alone (no CSV): the block still becomes properties, typed from its
+    // values. An ordinary Notion page whose first paragraph has a colon keeps it, and so does any
+    // Markdown that is not a Notion export.
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let id = |n: u8| format!("{:032x}", n as u128 * 0x3333);
+    let z = d.join("notion-sueltas.zip");
+    zip_with(
+        &z,
+        &[
+            (&format!("Reunión {}.md", id(1)), "# Reunión\n\nFecha: 12 de marzo de 2024 10:00\nLugar: Sala 2\nHecha: Sí\n\nActa.\n".as_bytes()),
+            (&format!("Ideas {}.md", id(2)), "# Ideas\n\nNota: compra pan y leche\n\nMás cosas.\n".as_bytes()),
+            (&format!("Lista {}.md", id(3)), "# Lista\n\n- Uno: a\n- Dos: b\n".as_bytes()),
+        ],
+    );
+    let mut s = store(d, "sueltas.folio");
+    import_from(&mut s, vec![z], d).unwrap();
+    let p = props_of(&s, "Reunión");
+    let got: Vec<(&str, &str)> = p.iter().map(|x| (x.0.as_str(), x.1.as_str())).collect();
+    assert_eq!(got, [("Fecha", "date"), ("Lugar", "text"), ("Hecha", "checkbox")], "{p:#?}");
+    assert_eq!(p[0].2, day_ms(2024, 3, 12));
+    assert_eq!(p[1].2, json!("Sala 2"));
+    assert_eq!(texts(&s, "Reunión"), [("paragraph".to_string(), "Acta.".to_string())]);
+    // Untouched.
+    assert!(props_of(&s, "Ideas").is_empty());
+    assert_eq!(texts(&s, "Ideas")[0], ("paragraph".to_string(), "Nota: compra pan y leche".to_string()));
+    assert!(props_of(&s, "Lista").is_empty());
+    assert_eq!(texts(&s, "Lista").len(), 2);
+
+    // Not a Notion export: nothing is taken, even lines that look like properties.
+    let v = d.join("notas");
+    std::fs::create_dir(&v).unwrap();
+    std::fs::write(v.join("Diario.md"), "# Diario\n\nEstado: Hecho\nFecha: 12 de marzo de 2024\n\nHoy.\n").unwrap();
+    let mut s2 = store(d, "notas.folio");
+    import_from(&mut s2, vec![v], d).unwrap();
+    assert!(props_of(&s2, "Diario").is_empty());
+    assert!(texts(&s2, "Diario")[0].1.starts_with("Estado: Hecho"), "{:?}", texts(&s2, "Diario"));
 }
 
 #[test]

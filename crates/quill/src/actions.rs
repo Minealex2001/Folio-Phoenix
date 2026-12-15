@@ -1242,7 +1242,7 @@ mod tests {
 
     #[test]
     fn markdown_to_blocks() {
-        let md = "# Plan\n\nPrimera línea\nsegunda **línea**\n\n- uno\n  - dos\n- [ ] comprar\n- [x] hecho\n1. a\n2) b\n> cita\n---\n```rust\nfn x() {}\n```\n```mermaid\ngraph TD\n```";
+        let md = "# Plan\n\nPrimera línea\nsegunda **línea**\n\n- uno\n  - dos\n- [ ] comprar\n- [x] hecho\n1. a\n2) b\n> cita\n---\n```rust\nfn x() {}\n```\n```mermaid\ngraph TD\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n\ntras";
         let b = markdown_blocks(md);
         let k: Vec<(&str, &str, u32)> = b.iter().map(|b| (b.kind.as_str(), b.text.as_str(), b.depth)).collect();
         assert_eq!(
@@ -1260,6 +1260,8 @@ mod tests {
                 ("divider", "", 0),
                 ("code", "fn x() {}", 0),
                 ("mermaid", "graph TD", 0),
+                ("table", r#"{"v":1,"cols":2,"cells":["a","b","1","2"]}"#, 0),
+                ("paragraph", "tras", 0),
             ]
         );
         assert_eq!(b[4].checked, Some(false));
