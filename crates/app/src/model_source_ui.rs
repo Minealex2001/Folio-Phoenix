@@ -218,13 +218,13 @@ impl ModelSourceView {
     fn mirror_rows(&mut self, t: &folio_ui::Tokens, g: SettingsGroup, cx: &mut Context<Self>) -> SettingsGroup {
         let s = model_source::get();
         let ix = usize::from(s.use_mirror);
-        let seg = Segmented::new(self.id("ms-origin"), vec![("Hugging Face".into(), None), ("Réplica de tu organización".into(), None)], ix).on_select({
+        let seg = Segmented::new(self.id("ms-origin"), vec![("Hugging Face".into(), None), ("Réplica".into(), None)], ix).on_select({
             let me = cx.entity();
             move |ix, _, app| me.update(app, |this, cx| this.set_use_mirror(ix == 1, cx))
         });
         let mut g = g.row(
             SettingsRow::new("Descargar de")
-                .description("Los modelos de Quill y de las transcripciones vienen de Hugging Face. Si tu red no llega a Hugging Face, usa una réplica de tu organización (Artifactory, Nexus…) con las mismas rutas que huggingface.co. Venga de donde venga, Folio comprueba la huella SHA-256 de cada fichero con la del oficial. Los modelos de separar hablantes vienen de GitHub y no cambian.")
+                .description("Si tu red no llega a Hugging Face, usa la réplica de tu organización (Artifactory, Nexus…). Folio comprueba siempre la huella SHA-256 de cada fichero.")
                 .control(seg),
         );
         if s.use_mirror {
@@ -237,7 +237,7 @@ impl ModelSourceView {
                 (None, Probe::Idle) => None,
             };
             let mut row = SettingsRow::new("Dirección de la réplica")
-                .description("La que tu departamento de sistemas use para Hugging Face, por ejemplo https://artifactory.empresa/artifactory/api/huggingfaceml/huggingface. Folio no envía credenciales.")
+                .description("La que use tu organización para Hugging Face, con sus mismas rutas. Folio no envía credenciales.")
                 .control(div().flex().items_center().gap(t.space_2).child(div().w(gpui::px(320.)).child(self.field.clone())).child(probe_btn));
             if let Some(l) = line {
                 row = row.below(fade_in(div().child(l), replay_id(self.id("ms-probe-line"), self.epoch), t));
@@ -250,6 +250,7 @@ impl ModelSourceView {
 
 fn status_line(t: &folio_ui::Tokens, icon: IconName, color: gpui::Hsla, text: String) -> AnyElement {
     div()
+        .w_full()
         .flex()
         .items_start()
         .gap(t.space_1_5)
@@ -262,10 +263,11 @@ fn status_line(t: &folio_ui::Tokens, icon: IconName, color: gpui::Hsla, text: St
 
 fn result_line(t: &folio_ui::Tokens, icon: IconName, color: gpui::Hsla, text: String, close_id: SharedString, cx: &mut Context<ModelSourceView>) -> AnyElement {
     div()
+        .w_full()
         .flex()
         .items_center()
         .gap(t.space_2)
-        .child(div().flex_1().child(status_line(t, icon, color, text)))
+        .child(div().flex_1().min_w_0().child(status_line(t, icon, color, text)))
         .child(Button::new(close_id, "").sm().ghost().icon(IconName::X).tooltip("Quitar este aviso").on_click(cx.listener(|_, _, _, cx| {
             model_import::dismiss();
             cx.notify();
@@ -303,7 +305,7 @@ impl Render for ModelSourceView {
         }
         let mut g = self.mirror_rows(&t, SettingsGroup::new(), cx);
         let mut import = SettingsRow::new("Importar desde un fichero")
-            .description("Si ya tienes el fichero oficial de un modelo (un .gguf de Quill, un .bin de Whisper o los de separar hablantes, tal cual se descargan), Folio lo reconoce, comprueba su huella SHA-256 y lo copia a su carpeta. No necesita conexión y el fichero original no se toca.")
+            .description("El fichero oficial de un modelo (.gguf de Quill, .bin de Whisper…). Folio lo reconoce, comprueba su huella SHA-256 y lo copia; el original no se toca.")
             .control(self.import_control(&t, cx));
         if let Some(b) = self.import_below(&t, cx) {
             import = import.below(b);

@@ -52,7 +52,7 @@ pub fn identify(name: &str, len: u64) -> Result<Target, String> {
     if let Some(t) = all.iter().find(|t| t.file_name().eq_ignore_ascii_case(name)) {
         return Err(format!("Se llama como el fichero de {}, pero su tamaño no coincide: está incompleto o es otra versión.", t.name()));
     }
-    Err("Este fichero no es ninguno de los modelos que usa Folio. Hay que importar el fichero oficial tal cual se descarga (por ejemplo «ggml-small-q5_1.bin» o un «.gguf» del catálogo).".into())
+    Err("Este fichero no es ninguno de los modelos de Folio: hace falta el fichero oficial, tal cual se descarga.".into())
 }
 
 struct Job {

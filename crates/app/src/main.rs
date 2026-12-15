@@ -334,6 +334,11 @@ fn main() {
     if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
         crash::init(dir);
     }
+    // Where the public models live (Quill's engine, Whisper, «Origen de los modelos»), known from the start
+    // and not only once the meetings engine has been found.
+    if let Some(dir) = settings_dir.as_deref() {
+        meeting_models::init(dir);
+    }
     // A notebook opened by a newer Folio's format change is backed up first (folio_store calls this).
     folio_store::set_migration_backup_hook(backups::backup_before_migration);
     if let Some(p) = open_backup {

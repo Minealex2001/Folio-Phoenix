@@ -82,7 +82,7 @@ pub fn endpoint() -> Result<String, String> {
     if !s.use_mirror {
         return Ok(HF.to_string());
     }
-    normalize(&s.mirror).map_err(|e| format!("La réplica de modelos no está bien configurada: {e}"))
+    normalize(&s.mirror).map_err(|_| "Falta una dirección válida para la réplica de modelos (en «Origen de los modelos»).".to_string())
 }
 
 /// A download's error with, when it looks like the network (and not the disk or the checksum), where to go next.

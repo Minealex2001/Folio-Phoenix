@@ -844,7 +844,11 @@ impl QuillHub {
             col = col.child(div().text_size(t.text_sm).text_color(t.text_muted).child("Prueba con un servidor que ya tengas o con tu clave de un proveedor."));
             // «Solo en segundo plano»: the search model still runs on the processor.
             if let Some(e) = v.embedding.clone() {
+                let ready = engine_impl::model_ready(&e.id);
                 col = col.child(self.setup_embedding_block(t, &e, cx));
+                if !ready {
+                    col = col.child(crate::model_source_ui::compact(cx));
+                }
             }
             return col.into_any_element();
         };

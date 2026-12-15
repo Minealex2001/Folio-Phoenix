@@ -1256,3 +1256,36 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
 - Probado en Windows con `kdrive.ps1`: abrir cada sección, cambiar, cerrar pulsando la abierta, abrir desde
   cerrado y cerrar con la ✕. Sin probar: tema claro, «Reducir movimiento», teclado (Tab/Intro) y macOS y Linux
   («solo compila» en CI). «Apps» sigue sin existir: no se añade un icono hasta que tenga contenido.
+
+## Modelos sin Hugging Face: importar y réplica (2026-12-15)
+
+- Motivo: la red del trabajo del dueño bloquea Hugging Face, de donde salen los modelos de Quill y Whisper. No se
+  ayuda a saltarse el bloqueo; se añaden dos vías legítimas, compartidas por Quill y Reuniones.
+- **Importar desde un fichero** (`model_import.rs`; `folio_llm::download::import`,
+  `folio_meeting::models::import`): Folio reconoce el modelo por su tamaño entre todos los catálogos (una prueba
+  garantiza que no se repite), lo copia calculando el SHA-256 y solo lo deja si coincide con el oficial. El
+  original no se toca; cancelar no deja nada; un archivo de hablantes (`.tar.bz2`) se descomprime como al
+  descargar. Prueba con `FOLIO_TEST_PICK_MODEL=<fichero>` (debug).
+- **Réplica de la organización** (`model_source.rs`, `<carpeta de modelos>/origen.json`): «Hugging Face | Réplica»
+  y la dirección, con las mismas rutas que huggingface.co (`<réplica>/<repo>/resolve/<revisión>/<fichero>`, como un
+  repositorio remoto de Artifactory o Nexus). «Probar» pide el primer byte de Whisper Tiny. Si la réplica está
+  elegida y la dirección no vale, la descarga falla diciéndolo (nunca vuelve sola a Hugging Face). Los modelos de
+  hablantes siguen saliendo de GitHub. No envía credenciales.
+- Interfaz (`model_source_ui.rs`): sección «Origen de los modelos» en Ajustes › Reuniones y en Ajustes › Quill e IA
+  › Índice y motor; en el asistente de Quill, una línea plegable bajo la descarga. Un fallo de red al descargar
+  dice dónde ir. La carpeta de modelos se conoce desde el arranque (antes solo si estaba el motor de reuniones).
+- Mensaje de «Este equipo puede» sin «no cabe Gemma 4 12B, sí uno ligero»: solo el dato (dueño: «no necesita
+  explicación»). Y «hacen falta 16 GB (hay 16 GB)» ya no redondea hacia arriba.
+- Probado en Linux (Xvfb, a mano con xdotool): elegir Réplica y volver, dirección vacía (aviso en «Probar» y en la
+  descarga), «Probar» contra una réplica local, descarga por la réplica (rutas correctas, 404 explicado), importar
+  un fichero que no es modelo, uno del tamaño de Whisper Tiny con otra huella, el Whisper Tiny oficial (copiado
+  idéntico) y cancelar una copia de 7,2 GB a medias; la dirección se conserva al reiniciar. Sin ver: la línea
+  plegable del asistente (aquí no hay gráfica y Quill dice «no puede»), una réplica real con certificado de empresa
+  (ureq usa las raíces de webpki, no las del sistema: una CA interna fallaría; pendiente), Windows y macOS («solo
+  compila» hasta la CI).
+- Catálogo revisado el mismo día (pedido por el dueño): Gemma 4 12B, Qwen3.5 4B/0.8B y embeddinggemma-2 siguen
+  siendo lo último en su tamaño. Ha salido **Qwen4-35B-A3B** (2026-12-03, Apache-2.0), solo en ese tamaño: 33 GB en
+  Q4_K_M y en 3 ficheros, necesita `qwen4_moe` en llama.cpp (PR 33626, fusionado el 2026-12-03; b12977 es del día
+  4, sin comprobar que lo incluya) y repartir expertos entre gráfica y memoria. Candidato a sustituir a gpt-oss 20B
+  como «Grande»; pide descargas de varios ficheros y reglas de hardware nuevas. Sin empezar.
+

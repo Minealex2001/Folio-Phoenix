@@ -125,6 +125,12 @@ fn gb(mib: u64) -> String {
     if g >= 10.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB").replace('.', ",") }
 }
 
+/// Like [`gb`], but never rounded up: 15.6 GB is «15,6 GB», not «16 GB» (said next to a 16 GB minimum).
+fn gb_down(mib: u64) -> String {
+    let g = (mib as f64 / 1024.0 * 10.0).floor() / 10.0;
+    if g.fract() == 0.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB").replace('.', ",") }
+}
+
 pub fn recommend(m: &Machine) -> Recommendation {
     let vram = usable_vram_mib(m);
     let default = catalog::get(catalog::DEFAULT_CHAT);
@@ -154,7 +160,7 @@ pub fn recommend(m: &Machine) -> Recommendation {
             reason: format!("{no_gpu}: el procesador puede encargarse de la memoria y del índice, no del chat. Para chatear usa Ollama, LM Studio o una clave."),
         };
     }
-    Recommendation::Cannot { reason: format!("{no_gpu}; para usar el procesador hacen falta 16 GB de memoria (hay {}).", gb(m.ram_mib)) }
+    Recommendation::Cannot { reason: format!("{no_gpu}; para usar el procesador hacen falta 16 GB de memoria (hay {}).", gb_down(m.ram_mib)) }
 }
 
 // ------------------------------------------------------------------ context levels (Ajustes › Quill)
@@ -356,6 +362,8 @@ mod tests {
         let r = recommend(&pc(vec![], 8, true));
         assert_eq!(id(&r), "cannot");
         assert!(r.reason().contains("16 GB"), "{}", r.reason());
+        assert_eq!(gb_down(15_974), "15,5 GB", "never «hacen falta 16 GB (hay 16 GB)»");
+        assert_eq!(gb_down(8 * 1024), "8 GB");
         let r = recommend(&pc(vec![], 32, false));
         assert_eq!(id(&r), "cannot");
         assert!(r.reason().contains("AVX2"));
