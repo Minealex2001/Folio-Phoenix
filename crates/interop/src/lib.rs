@@ -22,6 +22,7 @@ pub mod import;
 mod inline;
 mod mdin;
 mod mdout;
+mod notion_props;
 pub mod names;
 mod pdf;
 mod table;
