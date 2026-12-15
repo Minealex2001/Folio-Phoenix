@@ -186,8 +186,8 @@ impl Store {
     pub fn restore_trashed_page(&mut self, page_id: &str) -> Result<TrashRestore> {
         let r = self.restore_trashed_page_inner(page_id);
         match &r {
-            Ok(t) => folio_log::info("almacen: página restaurada de la papelera", &[("pagina", folio_log::text(page_id)), ("paginas", t.ids.len().into()), ("a_la_raiz", t.to_root.into())]),
-            Err(e) => folio_log::warn("almacen: no se pudo restaurar de la papelera", &[("pagina", folio_log::text(page_id)), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
+            Ok(t) => folio_log::info("trash: page restored", &[("page", folio_log::text(page_id)), ("pages", t.ids.len().into()), ("to_root", t.to_root.into())]),
+            Err(e) => folio_log::warn("trash: could not restore page", &[("page", folio_log::text(page_id)), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
         }
         r
     }
@@ -223,8 +223,8 @@ impl Store {
     pub fn purge_trashed_page(&mut self, page_id: &str) -> Result<PurgeReport> {
         let r = self.purge_trashed_page_inner(page_id);
         match &r {
-            Ok(p) => folio_log::info("almacen: página borrada para siempre", &[("pagina", folio_log::text(page_id)), ("paginas", p.pages.into()), ("bloques", p.blocks.into()), ("versiones", p.snapshots.into())]),
-            Err(e) => folio_log::warn("almacen: no se pudo borrar la página de la papelera", &[("pagina", folio_log::text(page_id)), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
+            Ok(p) => folio_log::info("trash: page deleted permanently", &[("page", folio_log::text(page_id)), ("pages", p.pages.into()), ("blocks", p.blocks.into()), ("versions", p.snapshots.into())]),
+            Err(e) => folio_log::warn("trash: could not delete page", &[("page", folio_log::text(page_id)), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
         }
         r
     }
@@ -248,8 +248,8 @@ impl Store {
     pub fn empty_trash(&mut self) -> Result<PurgeReport> {
         let r = self.empty_trash_inner();
         match &r {
-            Ok(p) => folio_log::info("almacen: papelera vaciada", &[("paginas", p.pages.into()), ("bloques", p.blocks.into()), ("versiones", p.snapshots.into())]),
-            Err(e) => folio_log::warn("almacen: no se pudo vaciar la papelera", &[("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
+            Ok(p) => folio_log::info("trash: emptied", &[("pages", p.pages.into()), ("blocks", p.blocks.into()), ("versions", p.snapshots.into())]),
+            Err(e) => folio_log::warn("trash: could not empty", &[("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
         }
         r
     }

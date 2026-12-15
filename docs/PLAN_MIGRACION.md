@@ -1399,8 +1399,10 @@ importación de Notion real de punta a punta.
 - Crate nuevo `crates/log` (`folio-log`; la app lo reexporta como `crate::diag`), usado por llm, quill, mcp,
   meeting, store, interop, update y secrets. Texto técnico (`text`, `err`, `err_chain`) limpiado: carpeta
   personal, usuario, nombres registrados, comillas, claves y tokens (`sk-`, `AIza`, `Bearer`, `key=`…) y
-  correos. Nivel Debug con «Registro detallado» (Ajustes › General) o `FOLIO_LOG=debug`; líneas repetidas
-  agrupadas; 5 ficheros de 2 MB; puente del crate `log` (gpui, wgpu, reqwest…); informe de fallo con 150 líneas.
+  correos. Siempre detallado, Debug incluido, sin opción de apagarlo (dueño, 2026-12-15); líneas repetidas
+  agrupadas; 5 ficheros de 4 MB (20 MB); puente del crate `log` (gpui, wgpu, reqwest…); informe de fallo con 150 líneas.
+- El registro va en inglés (eventos, campos y palabras fijas), decidido por el dueño para seguir el estándar; la
+  interfaz sigue en español.
 - `LlmError::detail`: estado HTTP y texto del servidor, solo para el registro. Todas las peticiones a modelos
   pasan por `folio_llm::logged` (inicio, fin, fallo).
 - Procesos hijos con su stderr en el registro: worker de reuniones (y el log de carga de whisper.cpp), worker

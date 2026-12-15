@@ -145,12 +145,12 @@ impl Running {
     pub fn start(dir: &Path, spec: &Spec, reaper: &Reaper, sink: &Sink) -> Result<Self, (ErrKind, String)> {
         let exe = exe(dir);
         if !exe.is_file() {
-            return Err((ErrKind::ServerMissing, "Falta llama-server".into()));
+            return Err((ErrKind::ServerMissing, "llama-server is missing".into()));
         }
         if !spec.model.is_file() {
-            return Err((ErrKind::ModelMissing, "No existe el fichero del modelo".into()));
+            return Err((ErrKind::ModelMissing, "model file does not exist".into()));
         }
-        let port = free_port().map_err(|e| (ErrKind::Spawn, format!("Sin puerto libre: {e}")))?;
+        let port = free_port().map_err(|e| (ErrKind::Spawn, format!("no free port: {e}")))?;
         let key = random_key();
         let mut c = Command::new(&exe);
         c.args(spec.args(port)).current_dir(dir);
@@ -159,7 +159,7 @@ impl Running {
         c.env("LLAMA_API_KEY", &key);
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
         reaper.prepare(&mut c);
-        let mut child = c.spawn().map_err(|e| (ErrKind::Spawn, format!("No se pudo iniciar llama-server: {}", e.kind())))?;
+        let mut child = c.spawn().map_err(|e| (ErrKind::Spawn, format!("could not start llama-server: {}", e.kind())))?;
         let guard = reaper.adopt(&child);
         let class = Arc::new(AtomicU8::new(0));
         if let Some(err) = child.stderr.take() {
@@ -191,10 +191,10 @@ impl Running {
             other => {
                 self.exit = Some(match other {
                     Ok(Some(st)) => match st.code() {
-                        Some(c) => format!("código {c}"),
-                        None => format!("terminó por señal ({st})"),
+                        Some(c) => format!("code {c}"),
+                        None => format!("ended by signal ({st})"),
                     },
-                    _ => "no se pudo leer el estado de salida".into(),
+                    _ => "could not read the exit status".into(),
                 });
                 // let the log thread read the last lines
                 std::thread::sleep(Duration::from_millis(50));
@@ -309,7 +309,7 @@ fn watch_log(err: impl Read, class: &AtomicU8, sink: &Sink, slot: Slot) {
         }
     }
     if dropped > 0 {
-        sink(Some(slot), LogLevel::Debug, format!("salida de llama-server: {dropped} líneas no reenviadas (verbosas o con posible texto)"));
+        sink(Some(slot), LogLevel::Debug, format!("llama-server output: {dropped} lines not forwarded (verbose or possibly containing text)"));
     }
 }
 

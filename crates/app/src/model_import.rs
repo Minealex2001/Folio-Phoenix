@@ -88,13 +88,13 @@ pub fn start(src: PathBuf) {
     let target = match target {
         Ok(t) => t,
         Err(e) => {
-            crate::diag::warn("modelos: el fichero a importar no se reconoce", &[("origen", (&src).into()), ("motivo", crate::diag::text(&e))]);
+            crate::diag::warn("models: file to import not recognised", &[("source", (&src).into()), ("reason", crate::diag::text(&e))]);
             *lock(&LAST) = Some(Err(e));
             return;
         }
     };
     let Some(models) = crate::meeting_models::dir() else {
-        crate::diag::warn("modelos: no hay carpeta de modelos para importar", &[]);
+        crate::diag::warn("models: no models dir to import into", &[]);
         *lock(&LAST) = Some(Err("No se sabe dónde guardar los modelos.".into()));
         return;
     };
@@ -103,7 +103,7 @@ pub fn start(src: PathBuf) {
         Target::Llm(m) => crate::quill::engine_impl::pause_if(m.id),
         Target::Meeting(m) => crate::meeting_models::pause_if(m),
     }
-    crate::diag::info("modelos: importar desde un fichero", &[("modelo", crate::diag::text(target.name())), ("bytes", target.bytes().into()), ("origen", (&src).into())]);
+    crate::diag::info("models: import from a file", &[("model", crate::diag::text(target.name())), ("bytes", target.bytes().into()), ("source", (&src).into())]);
     let (done, cancel, end) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)));
     let (d2, c2, e2) = (done.clone(), cancel.clone(), end.clone());
     *lock(&LAST) = None;
@@ -124,9 +124,9 @@ fn run(target: Target, models: &Path, src: &Path, done: &AtomicU64, cancel: &Ato
             let started = std::time::Instant::now();
             let r = folio_meeting::models::import(models, m, src, done, cancel);
             match &r {
-                Ok(true) => crate::diag::info("modelos: importación de modelo de reuniones hecha", &[("modelo", crate::diag::text(m.name)), ("ms", started.elapsed().into())]),
-                Ok(false) => crate::diag::info("modelos: importación de modelo de reuniones cancelada", &[("modelo", crate::diag::text(m.name))]),
-                Err(e) => crate::diag::warn("modelos: importación de modelo de reuniones fallida", &[("modelo", crate::diag::text(m.name)), ("origen", src.into()), ("error", crate::diag::text(e)), ("ms", started.elapsed().into())]),
+                Ok(true) => crate::diag::info("models: meetings model import done", &[("model", crate::diag::text(m.name)), ("ms", started.elapsed().into())]),
+                Ok(false) => crate::diag::info("models: meetings model import cancelled", &[("model", crate::diag::text(m.name))]),
+                Err(e) => crate::diag::warn("models: meetings model import failed", &[("model", crate::diag::text(m.name)), ("source", src.into()), ("error", crate::diag::text(e)), ("ms", started.elapsed().into())]),
             }
             r
         }

@@ -693,8 +693,8 @@ impl Store {
     pub fn restore_snapshot_at(&mut self, id: i64, now: i64) -> Result<RestoreReport> {
         let r = self.restore_snapshot_inner(id, now);
         match &r {
-            Ok(x) => folio_log::info("almacen: versión restaurada", &[("version", id.into()), ("insertados", x.inserted.into()), ("actualizados", x.updated.into()), ("borrados", x.deleted.into())]),
-            Err(e) => folio_log::warn("almacen: no se pudo restaurar la versión", &[("version", id.into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
+            Ok(x) => folio_log::info("history: version restored", &[("version", id.into()), ("inserted", x.inserted.into()), ("updated", x.updated.into()), ("deleted", x.deleted.into())]),
+            Err(e) => folio_log::warn("history: could not restore version", &[("version", id.into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
         }
         r
     }

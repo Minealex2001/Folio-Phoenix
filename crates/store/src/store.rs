@@ -251,18 +251,24 @@ impl Store {
         let actor = opts.actor.clone();
         match Self::open_inner_impl(path, opts, create, key) {
             Ok(s) => {
-                if folio_log::enabled(folio_log::Level::Info) {
-                    let (pages, blocks) = s.counts().map(|c| (Some(c.pages), Some(c.blocks))).unwrap_or((None, None));
-                    folio_log::info(
-                        "almacen: libreta abierta",
+                // Readers are opened all the time (each background read, the index, the learner): only debug and
+                // without counting, unless opening was slow. The app's and the writer's connections are info.
+                let reader = actor.contains("reader");
+                let slow = t0.elapsed() >= std::time::Duration::from_millis(500);
+                let level = if reader && !slow { folio_log::Level::Debug } else { folio_log::Level::Info };
+                if folio_log::enabled(level) {
+                    let (pages, blocks) = if reader { (None, None) } else { s.counts().map(|c| (Some(c.pages), Some(c.blocks))).unwrap_or((None, None)) };
+                    folio_log::log(
+                        level,
+                        "store: notebook opened",
                         &[
-                            ("ruta", path.into()),
-                            ("cifrada", encrypted.into()),
-                            ("nueva", create.into()),
+                            ("path", path.into()),
+                            ("encrypted", encrypted.into()),
+                            ("new", create.into()),
                             ("actor", folio_log::text(&actor)),
-                            ("formato", schema::stored_version(&s.conn).ok().into()),
-                            ("paginas", pages.into()),
-                            ("bloques", blocks.into()),
+                            ("format", schema::stored_version(&s.conn).ok().into()),
+                            ("pages", pages.into()),
+                            ("blocks", blocks.into()),
                             ("ms", folio_log::since(t0)),
                         ],
                     );
@@ -271,11 +277,11 @@ impl Store {
             }
             Err(e) => {
                 folio_log::error(
-                    "almacen: no se pudo abrir la libreta",
+                    "store: could not open notebook",
                     &[
-                        ("ruta", path.into()),
-                        ("cifrada", encrypted.into()),
-                        ("nueva", create.into()),
+                        ("path", path.into()),
+                        ("encrypted", encrypted.into()),
+                        ("new", create.into()),
                         ("actor", folio_log::text(&actor)),
                         ("sqlite", sqlite_code(&e)),
                         ("error", folio_log::err(&e)),
@@ -320,9 +326,9 @@ impl Store {
             if from > 0 && from < to {
                 if let Some(hook) = MIGRATION_BACKUP.get() {
                     // No copy, no migration: the notebook stays as it was and the open fails.
-                    folio_log::info("almacen: copia antes de migrar", &[("ruta", path.into()), ("de", from.into()), ("a", to.into())]);
+                    folio_log::info("store: backup before migration", &[("path", path.into()), ("from", from.into()), ("to", to.into())]);
                     hook(path, key, from, to).map_err(|e| {
-                        folio_log::error("almacen: la copia previa a la migración falló; no se migra", &[("de", from.into()), ("a", to.into()), ("error", folio_log::err(&e))]);
+                        folio_log::error("store: pre-migration backup failed; not migrating", &[("from", from.into()), ("to", to.into()), ("error", folio_log::err(&e))]);
                         e
                     }).context("backup before changing the notebook format")?;
                 }

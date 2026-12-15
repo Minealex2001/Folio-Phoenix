@@ -526,7 +526,7 @@ impl Onboarding {
                     let c = opener::create_notebook(&data, &name, icon, password.as_ref().map(|p| p.as_str()), true)?;
                     // The first use opens on «Empieza aquí» (B keeps the empty first page of always).
                     if starter && let Err(e) = crate::first_week::seed(&c.info.db, encrypted) {
-                        crate::diag::warn("libreta: no se pudo escribir la página «Empieza aquí»", &[("error", crate::diag::err(&e))]);
+                        crate::diag::warn("notebook: could not write the “Start here” page", &[("error", crate::diag::err(&e))]);
                     }
                     anyhow::Ok((c.info, c.recovery.map(|k| k.to_text())))
                 })

@@ -5,14 +5,16 @@
 //!
 //! # How to write a useful entry
 //!
-//! `folio_log::warn("quill: fallo", &[("proveedor", "gemini".into()), ("estado", 429u16.into()), ("detalle", folio_log::text(&body))])`
+//! `folio_log::warn("quill: request failed", &[("provider", "gemini".into()), ("status", 429u16.into()), ("detail", folio_log::text(&body))])`
 //!
-//! * The event is `"<área>: <qué pasó>"`, known at compile time: `quill:`, `reuniones:`, `libreta:`,
-//!   `calendario:`, `copias:`, `actualizar:`, `mcp:`, `sistema:`…
+//! * **The log is in English** (event names, field names, fixed words), like most software logs; the app's
+//!   interface stays in Spanish. The event is `"<area>: <what happened>"`, known at compile time: `quill:`,
+//!   `llm:`, `engine:`, `mcp:`, `meetings:`, `worker:`, `notebook:`, `store:`, `backups:`, `import:`,
+//!   `export:`, `calendar:`, `accounts:`, `update:`, `system:`, `tray:`, `unlock:`, `keyring:`…
 //! * A failure says **why**: the error ([`err`]), the HTTP status, the exit code, the model, the sizes, how
-//!   long it took ([`ms`] / [`since`]). «Falló» alone does not help anyone.
+//!   long it took ([`ms`] / [`since`]). «failed» alone does not help anyone.
 //! * Starts and ends of long work (a download, a sync, a transcription, a request) are `info` with what was
-//!   asked and how it ended; the steps in between are `debug` (written only with «Registro detallado»).
+//!   asked and how it ended; the steps in between are `debug` (always written: there is no switch).
 //!
 //! # Privacy by construction
 //!
@@ -21,8 +23,8 @@
 //!   never what the user wrote or said: no page title, block, chat question or answer, memory, prompt,
 //!   transcript or event title. Those stay out of the log; log their size instead.
 //! * every line, and every free text that does reach a crash report (a panic message, a backtrace), goes
-//!   through [`scrub`]: the home folder becomes `~`, the user name `<usuario>`, the names of notebooks and
-//!   pages the app registered with [`forget`] become `«privado»`, and whatever was quoted (`"…"`, how Rust
+//!   through [`scrub`]: the home folder becomes `~`, the user name `<user>`, the names of notebooks and
+//!   pages the app registered with [`forget`] become `«private»`, and whatever was quoted (`"…"`, how Rust
 //!   prints a string value) is replaced by `"…"`. Technical texts are also cut to [`MAX_TEXT`] characters.
 //!
 //! Lines carry UTC times so the panic hook never asks the system for the time zone.
@@ -32,13 +34,12 @@ use std::fmt::Display;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// One log file grows to this size; then it becomes `folio.log.1` (and `.1` becomes `.2`…).
-pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
-/// `folio.log`, `folio.log.1` … `folio.log.4`.
+pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// `folio.log`, `folio.log.1` … `folio.log.4`: 20 MB in all.
 pub const FILES: usize = 5;
 pub const FILE_NAME: &str = "folio.log";
 /// A technical text longer than this is cut (a server's error page, a long backtrace line).
@@ -49,8 +50,7 @@ pub enum Level {
     Error,
     Warn,
     Info,
-    /// Written only while [`verbose`] is on (Ajustes › General › «Registro detallado», debug builds,
-    /// `FOLIO_LOG=debug`).
+    /// The steps in between; always written, like the rest.
     Debug,
 }
 
@@ -192,7 +192,7 @@ const SECRET_PREFIXES: &[&str] = &["sk-", "sk_", "pk_", "rk_", "AIza", "ghp_", "
 /// Query parameters and headers that carry a secret: their value goes.
 const SECRET_NAMES: &[&str] = &["key", "api_key", "apikey", "api-key", "token", "access_token", "refresh_token", "id_token", "code", "client_secret", "password", "secret", "authorization", "bearer", "x-api-key", "x-goog-api-key", "sig", "signature"];
 
-/// `s` with every key, token or password-looking value replaced by `«clave»`: known prefixes (`sk-…`,
+/// `s` with every key, token or password-looking value replaced by `«secret»`: known prefixes (`sk-…`,
 /// `AIza…`, `ghp_…`, JWTs), values of `key=`/`token=`/`Bearer …`, and any long run of letters and digits
 /// mixed (a key without a known shape). UUIDs (page ids) and SHA hashes stay: they are not secrets.
 pub fn redact_secrets(s: &str) -> String {
@@ -218,14 +218,14 @@ pub fn redact_secrets(s: &str) -> String {
         if let Some((name, value)) = tok.split_once('=').filter(|(n, v)| !v.is_empty() && SECRET_NAMES.iter().any(|k| n.trim_start_matches(['?', '&']).eq_ignore_ascii_case(k))) {
             debug_assert!(!value.is_empty());
             out.push_str(name);
-            out.push_str("=«clave»");
+            out.push_str("=«secret»");
         } else if secret_next || looks_secret(tok) {
-            out.push_str("«clave»");
+            out.push_str("«secret»");
         } else if let Some(at) = email_at(tok) {
             // An address inside a token (`/calendars/ana@x.com/`, `mailto:ana@x.com`): only it goes.
             let (a, b) = at;
             out.push_str(&tok[..a]);
-            out.push_str("«correo»");
+            out.push_str("«email»");
             out.push_str(&tok[b..]);
         } else {
             out.push_str(tok);
@@ -314,10 +314,10 @@ impl Scrubber {
         let mut names: Vec<&String> = private.iter().filter(|n| n.chars().count() >= MIN_PRIVATE).collect();
         names.sort_by_key(|n| std::cmp::Reverse(n.len()));
         for n in names {
-            s = replace_all(&s, n, "«privado»", true);
+            s = replace_all(&s, n, "«private»", true);
         }
         if let Some(u) = &self.user {
-            s = replace_word(&s, u, "<usuario>", self.ignore_case);
+            s = replace_word(&s, u, "<user>", self.ignore_case);
         }
         s
     }
@@ -452,29 +452,13 @@ pub fn scrub(text: &str) -> String {
     scrubber().scrub(text, &BTreeSet::new())
 }
 
-// ------------------------------------------------------------------------------------------- verbose
+// -------------------------------------------------------------------------------------------- levels
 
-fn verbose_flag() -> &'static AtomicBool {
-    static V: OnceLock<AtomicBool> = OnceLock::new();
-    V.get_or_init(|| {
-        let env = std::env::var("FOLIO_LOG").map(|v| v.eq_ignore_ascii_case("debug")).unwrap_or(false);
-        AtomicBool::new(env || cfg!(debug_assertions))
-    })
-}
-
-/// Turn the `debug` entries on or off (Ajustes › General › «Registro detallado»). `FOLIO_LOG=debug` and
-/// debug builds start with them on.
-pub fn set_verbose(on: bool) {
-    verbose_flag().store(on || std::env::var("FOLIO_LOG").map(|v| v.eq_ignore_ascii_case("debug")).unwrap_or(false), Ordering::Relaxed);
-}
-
-pub fn verbose() -> bool {
-    verbose_flag().load(Ordering::Relaxed)
-}
-
-/// Whether an entry of `level` would be written: skip building costly fields when it would not.
-pub fn enabled(level: Level) -> bool {
-    level != Level::Debug || verbose()
+/// Whether an entry of `level` would be written. Every level is always written (decided by the owner on
+/// 2026-12-15: the detailed log is the only one, with no switch to turn it off); kept so callers that build
+/// costly fields have one place to ask.
+pub fn enabled(_level: Level) -> bool {
+    true
 }
 
 // ------------------------------------------------------------------------------------------ the file
@@ -516,8 +500,8 @@ impl LogFile {
         if self.repeats > 0 {
             let n = self.repeats;
             self.repeats = 0;
-            let veces = if n == 1 { "vez" } else { "veces" };
-            self.write_line(&format!("{} INFO  (la línea anterior se repitió {n} {veces} más)", utc_stamp(now)));
+            let times = if n == 1 { "time" } else { "times" };
+            self.write_line(&format!("{} INFO  (previous line repeated {n} more {times})", utc_stamp(now)));
         }
     }
 
@@ -749,11 +733,11 @@ impl log::Log for Bridge {
         if !enabled(level) {
             return;
         }
-        let mut fields = vec![("origen", text(r.target())), ("detalle", text(r.args().to_string()))];
+        let mut fields = vec![("target", text(r.target())), ("detail", text(r.args().to_string()))];
         if let (Some(file), Some(line)) = (r.file(), r.line()) {
-            fields.push(("en", text(format!("{file}:{line}"))));
+            fields.push(("at", text(format!("{file}:{line}"))));
         }
-        log(level, "biblioteca", &fields);
+        log(level, "library", &fields);
     }
     fn flush(&self) {}
 }
@@ -780,7 +764,7 @@ mod tests {
     fn the_home_folder_and_the_user_name_never_reach_a_line() {
         let s = Scrubber { home: Some("/home/maria".into()), user: Some("maria".into()), ignore_case: false };
         let out = s.scrub("open /home/maria/.local/share/Folio2/notebooks/x.db as maria, mariana stays", &BTreeSet::new());
-        assert_eq!(out, "open ~/.local/share/Folio2/notebooks/x.db as <usuario>, mariana stays");
+        assert_eq!(out, "open ~/.local/share/Folio2/notebooks/x.db as <user>, mariana stays");
         let w = Scrubber { home: Some(r"C:\Users\Maria".into()), user: Some("Maria".into()), ignore_case: true };
         let out = w.scrub(r"at c:\users\maria\AppData\Local\Folio2 and C:/Users/Maria/x and MARIA", &BTreeSet::new());
         assert!(!out.to_lowercase().contains("maria"), "{out}");
@@ -792,7 +776,7 @@ mod tests {
         let s = Scrubber { home: None, user: None, ignore_case: false };
         let private = names(&["Diario íntimo", "Proyecto Alfa", "Proyecto Alfa 2"]);
         let out = s.scrub("saving Proyecto Alfa 2 then diario ÍNTIMO; also proyecto alfa", &private);
-        assert_eq!(out, "saving «privado» then «privado»; also «privado»");
+        assert_eq!(out, "saving «private» then «private»; also «private»");
         let out = s.scrub(r#"called `Result::unwrap()` on an `Err` value: Custom { kind: Other, error: "mi contraseña es \"x\" 1234" }"#, &private);
         assert_eq!(out, r#"called `Result::unwrap()` on an `Err` value: Custom { kind: Other, error: "…" }"#);
         assert_eq!(s.scrub("cut \"value without end\nnext line", &private), "cut \"…\nnext line");
@@ -805,23 +789,23 @@ mod tests {
         forget(["Libreta secreta"]);
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/home/x"));
         let p = home.join("Documentos").join("Libreta secreta.foliobackup");
-        let line = format_line(Level::Info, "copia hecha", &[("bytes", 120usize.into()), ("cifrada", true.into()), ("ruta", p.as_path().into()), ("tipo", "auto".into())]);
-        assert!(line.starts_with("INFO  copia hecha bytes=120 cifrada=true ruta="), "{line}");
+        let line = format_line(Level::Info, "backups: done", &[("bytes", 120usize.into()), ("encrypted", true.into()), ("path", p.as_path().into()), ("kind", "auto".into())]);
+        assert!(line.starts_with("INFO  backups: done bytes=120 encrypted=true path="), "{line}");
         assert!(!line.contains("Libreta secreta"), "{line}");
         if dirs::home_dir().is_some() {
             assert!(!line.contains(&*home.to_string_lossy()), "{line}");
             assert!(line.contains("~"), "{line}");
         }
-        assert!(line.ends_with("tipo=auto"));
+        assert!(line.ends_with("kind=auto"));
     }
 
     #[test]
     fn technical_texts_are_scrubbed_bracketed_and_cut() {
         forget(["Plan secreto"]);
         let e = std::io::Error::other("no se pudo abrir Plan secreto.db: \"clave 1234\"\nsegunda línea");
-        let line = format_line(Level::Warn, "libreta: abrir", &[("error", err(&e)), ("estado", 429u16.into()), ("tiempo_ms", ms(Duration::from_millis(1500)))]);
-        assert!(line.contains("error=«no se pudo abrir «privado».db: \"…\" ⏎ segunda línea»"), "{line}");
-        assert!(line.contains("estado=429 tiempo_ms=1500"), "{line}");
+        let line = format_line(Level::Warn, "notebook: open", &[("error", err(&e)), ("status", 429u16.into()), ("ms", ms(Duration::from_millis(1500)))]);
+        assert!(line.contains("error=«no se pudo abrir «private».db: \"…\" ⏎ segunda línea»"), "{line}");
+        assert!(line.contains("status=429 ms=1500"), "{line}");
         let long = "x".repeat(MAX_TEXT * 2);
         let l = format_line(Level::Info, "t", &[("d", text(&long))]);
         assert!(l.chars().count() < MAX_TEXT + 40, "{}", l.len());
@@ -841,11 +825,11 @@ mod tests {
             (format!("token=ghp_{}&x=1", body(12)), "ghp_".to_string()),
             (format!("clave sin forma {} y nada más", body(11)), body(3)),
         ];
-        assert_eq!(redact_secrets("PROPFIND /dav/calendars/ana.garcia@empresa.es/trabajo/ 404"), "PROPFIND /dav/calendars/«correo»/trabajo/ 404");
+        assert_eq!(redact_secrets("PROPFIND /dav/calendars/ana.garcia@empresa.es/trabajo/ 404"), "PROPFIND /dav/calendars/«email»/trabajo/ 404");
         for (input, secret) in cases {
             let out = redact_secrets(&input);
             assert!(!out.contains(&secret), "{input} -> {out}");
-            assert!(out.contains("«clave»"), "{input} -> {out}");
+            assert!(out.contains("«secret»"), "{input} -> {out}");
         }
         // Ids, hashes, models, paths and ordinary words stay.
         for keep in [
@@ -883,16 +867,16 @@ mod tests {
         let d = tempfile::TempDir::new().unwrap();
         let mut f = LogFile::open(d.path()).unwrap();
         for i in 0..5 {
-            f.write_entry(1000 + i, "WARN  calendario: sincronizar estado=500");
+            f.write_entry(1000 + i, "WARN  calendar: sync status=500");
         }
-        f.write_entry(2000, "INFO  otra");
+        f.write_entry(2000, "INFO  other");
         // Far apart, the same line is written again.
-        f.write_entry(2000 + REPEAT_WINDOW_MS + 1, "INFO  otra");
+        f.write_entry(2000 + REPEAT_WINDOW_MS + 1, "INFO  other");
         let s = std::fs::read_to_string(d.path().join(FILE_NAME)).unwrap();
         let lines: Vec<&str> = s.lines().collect();
         assert_eq!(lines.len(), 4, "{s}");
-        assert!(lines[1].ends_with("(la línea anterior se repitió 4 veces más)"), "{s}");
-        assert!(lines[2].ends_with("INFO  otra") && lines[3].ends_with("INFO  otra"));
+        assert!(lines[1].ends_with("(previous line repeated 4 more times)"), "{s}");
+        assert!(lines[2].ends_with("INFO  other") && lines[3].ends_with("INFO  other"));
     }
 
     #[test]

@@ -424,8 +424,8 @@ fn ask(provider: &dyn ChatProvider, system: &str, user: String, cancel: &CancelT
     if let Err(e) = &done {
         if e.kind != ErrorKind::Cancelled {
             folio_log::warn(
-                "quill: reunión: la petición al modelo falló",
-                &[("proveedor", provider.kind().id().into()), ("modelo", folio_log::text(provider.model())), ("enviado_chars", user_chars.into()), ("tipo", folio_log::text(format!("{:?}", e.kind))), ("mensaje", folio_log::text(&e.message)), ("detalle", e.detail.as_deref().map(folio_log::text).into()), ("tiempo_ms", folio_log::since(t))],
+                "quill: meeting: model request failed",
+                &[("provider", provider.kind().id().into()), ("model", folio_log::text(provider.model())), ("sent_chars", user_chars.into()), ("kind", folio_log::text(format!("{:?}", e.kind))), ("message", folio_log::text(&e.message)), ("detail", e.detail.as_deref().map(folio_log::text).into()), ("ms", folio_log::since(t))],
             );
         }
     }
@@ -434,8 +434,8 @@ fn ask(provider: &dyn ChatProvider, system: &str, user: String, cancel: &CancelT
         return Err(LlmError::cancelled());
     }
     folio_log::debug(
-        "quill: reunión: respuesta del modelo",
-        &[("proveedor", provider.kind().id().into()), ("modelo", folio_log::text(provider.model())), ("enviado_chars", user_chars.into()), ("recibido_chars", raw.chars().count().into()), ("cortada_por_longitud", done.truncated.into()), ("tiempo_ms", folio_log::since(t))],
+        "quill: meeting: model answer",
+        &[("provider", provider.kind().id().into()), ("model", folio_log::text(provider.model())), ("sent_chars", user_chars.into()), ("received_chars", raw.chars().count().into()), ("cut_by_length", done.truncated.into()), ("ms", folio_log::since(t))],
     );
     Ok(raw)
 }
@@ -516,19 +516,19 @@ pub fn summarize(
 
     let t_all = std::time::Instant::now();
     folio_log::info(
-        "quill: reunión: resumiendo",
-        &[("proveedor", provider.kind().id().into()), ("modelo", folio_log::text(provider.model())), ("lineas", input.lines.len().into()), ("transcripcion_chars", body_len.into()), ("contexto_chars", context_chars.into()), ("cabe_en_una_peticion", fits.into()), ("asistentes", input.attendees.len().into()), ("marcadores", input.bookmarks.len().into())],
+        "quill: meeting: summarizing",
+        &[("provider", provider.kind().id().into()), ("model", folio_log::text(provider.model())), ("lines", input.lines.len().into()), ("transcript_chars", body_len.into()), ("context_chars", context_chars.into()), ("fits_one_request", fits.into()), ("attendees", input.attendees.len().into()), ("bookmarks", input.bookmarks.len().into())],
     );
     if fits {
         progress(0, 1);
         let raw = ask(provider, SYSTEM, data_message(&head, "Transcripción", &lines.join("\n")), cancel)?;
         return match parse_answer(&raw, &check) {
             Some(out) => {
-                folio_log::info("quill: reunión: resumen hecho", &[("peticiones", 1usize.into()), ("puntos", out.key_points.len().into()), ("decisiones", out.decisions.len().into()), ("acciones", out.actions.len().into()), ("hablantes_propuestos", out.speakers.len().into()), ("tiempo_ms", folio_log::since(t_all))]);
+                folio_log::info("quill: meeting: summary done", &[("requests", 1usize.into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers_proposed", out.speakers.len().into()), ("ms", folio_log::since(t_all))]);
                 Ok(out)
             }
             None => {
-                folio_log::warn("quill: reunión: la respuesta del modelo no se puede leer", &[("motivo", folio_log::text(unreadable_why(&raw))), ("modelo", folio_log::text(provider.model()))]);
+                folio_log::warn("quill: meeting: model answer is unreadable", &[("reason", folio_log::text(unreadable_why(&raw))), ("model", folio_log::text(provider.model()))]);
                 Err(unreadable())
             }
         };
@@ -548,11 +548,11 @@ pub fn summarize(
         // A part the model garbled is skipped: the others still tell the story.
         match parse_answer(&raw, &check) {
             Some(r) => results.push(r),
-            None => folio_log::warn("quill: reunión: una parte del resumen no se puede leer, se salta", &[("parte", (i + 1).into()), ("de", n.into()), ("motivo", folio_log::text(unreadable_why(&raw)))]),
+            None => folio_log::warn("quill: meeting: a part of the summary is unreadable, skipping it", &[("part", (i + 1).into()), ("of", n.into()), ("reason", folio_log::text(unreadable_why(&raw)))]),
         }
     }
     if results.is_empty() {
-        folio_log::warn("quill: reunión: ninguna parte del resumen se pudo leer", &[("partes", n.into()), ("modelo", folio_log::text(provider.model()))]);
+        folio_log::warn("quill: meeting: no part of the summary could be read", &[("parts", n.into()), ("model", folio_log::text(provider.model()))]);
         return Err(unreadable());
     }
     if cancel.is_cancelled() {
@@ -566,10 +566,10 @@ pub fn summarize(
     let raw = ask(provider, REDUCE_SYSTEM, data_message(&header(input, context_chars / 2), "Resultados parciales", body.trim_end()), cancel)?;
     let merged = parse_answer(&raw, &check);
     if merged.is_none() {
-        folio_log::warn("quill: reunión: la fusión de las partes no se puede leer, se unen sin el modelo", &[("motivo", folio_log::text(unreadable_why(&raw))), ("partes_leidas", results.len().into())]);
+        folio_log::warn("quill: meeting: merge of the parts is unreadable, merging without the model", &[("reason", folio_log::text(unreadable_why(&raw))), ("parts_read", results.len().into())]);
     }
     let out = merged.unwrap_or_else(|| merge_local(results));
-    folio_log::info("quill: reunión: resumen hecho", &[("peticiones", (n + 1).into()), ("puntos", out.key_points.len().into()), ("decisiones", out.decisions.len().into()), ("acciones", out.actions.len().into()), ("hablantes_propuestos", out.speakers.len().into()), ("tiempo_ms", folio_log::since(t_all))]);
+    folio_log::info("quill: meeting: summary done", &[("requests", (n + 1).into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers_proposed", out.speakers.len().into()), ("ms", folio_log::since(t_all))]);
     Ok(out)
 }
 

@@ -436,7 +436,7 @@ impl FolioApp {
         let Some((dir, p)) = self.bk.prefs.as_mut() else { return };
         f(p);
         if let Err(e) = p.save(dir) {
-            crate::diag::warn("copias: no se pudieron guardar los ajustes de copias", &[("libreta", dir.as_path().into()), ("error", crate::diag::err(&e))]);
+            crate::diag::warn("backups: could not save backup settings", &[("notebook", dir.as_path().into()), ("error", crate::diag::err(&e))]);
         }
         self.refresh_backup_folder_state();
         self.push_backup_pane(cx);
@@ -518,7 +518,7 @@ impl FolioApp {
                 }
                 // The CI smoke tests look for this line on stderr (no path: logs may be shared).
                 eprintln!("[folio] restore flow opened for a backup file");
-                crate::diag::info("copias: se abre el flujo de restaurar para un fichero de copia", &[("fichero", first.as_path().into())]);
+                crate::diag::info("backups: opening the restore flow for a backup file", &[("file", first.as_path().into())]);
                 self.start_restore(first, cx);
             }
         }
@@ -549,7 +549,7 @@ impl FolioApp {
                 match marker {
                     Ok(m) if is_due(&prefs, crate::keys::now_ms(), m) => this.start_backup(t, true, cx),
                     Ok(_) => {}
-                    Err(e) => crate::diag::warn("copias: no se pudo comprobar si hace falta copia", &[("error", crate::diag::err(&e))]),
+                    Err(e) => crate::diag::warn("backups: could not check whether a backup is due", &[("error", crate::diag::err(&e))]),
                 }
             })
             .ok();
@@ -581,7 +581,7 @@ impl FolioApp {
             self.backup_failed(&t.dir, format!("La carpeta {} no está disponible (¿un disco desconectado?).", folder.display()), auto, cx);
             return;
         }
-        crate::diag::info("copias: empieza la copia", &[("tipo", if auto { "automática" } else { "manual" }.into()), ("cifrada", t.dek.is_some().into()), ("carpeta", folder.as_path().into()), ("se_guardan", prefs.keep.into())]);
+        crate::diag::info("backups: backup started", &[("kind", if auto { "auto" } else { "manual" }.into()), ("encrypted", t.dek.is_some().into()), ("dir", folder.as_path().into()), ("keep", prefs.keep.into())]);
         let prog = Arc::new(Prog::default());
         let cancel = Arc::new(AtomicBool::new(false));
         let (p2, c2, keep) = (prog.clone(), cancel.clone(), prefs.keep as usize);
@@ -601,7 +601,7 @@ impl FolioApp {
                     let done = backup::create_backup(&src, &folder, crate::keys::now_ms(), &stamp, &|ph, d, tot| p2.set(ph, d, tot), &c2)?;
                     // Only now, with the new one verified, the oldest go.
                     if let Err(e) = backup::prune_backups(&folder, &t.id, keep) {
-                        crate::diag::warn("copias: no se pudieron borrar las copias antiguas", &[("carpeta", folder.as_path().into()), ("se_guardan", keep.into()), ("error", crate::diag::err(&e))]);
+                        crate::diag::warn("backups: could not delete old backups", &[("dir", folder.as_path().into()), ("keep", keep.into()), ("error", crate::diag::err(&e))]);
                     }
                     anyhow::Ok(done)
                 })
@@ -610,7 +610,7 @@ impl FolioApp {
                 this.bk.job = None;
                 match res {
                     Ok(done) => {
-                        crate::diag::info("copias: copia hecha", &[("tipo", if auto { "automática" } else { "manual" }.into()), ("ruta", done.path.as_path().into()), ("bytes", done.size.into()), ("ms", crate::diag::since(t0))]);
+                        crate::diag::info("backups: backup done", &[("kind", if auto { "auto" } else { "manual" }.into()), ("path", done.path.as_path().into()), ("bytes", done.size.into()), ("ms", crate::diag::since(t0))]);
                         let last = LastBackup { ms: done.manifest.created_ms, size: done.size, path: done.path.clone(), marker: done.manifest.change_marker };
                         this.record_backup(&dir, |p| {
                             p.last = Some(last);
@@ -621,11 +621,11 @@ impl FolioApp {
                         }
                     }
                     Err(e) if matches!(e.downcast_ref::<BackupError>(), Some(BackupError::Cancelled)) => {
-                        crate::diag::info("copias: copia cancelada por la persona", &[("tipo", if auto { "automática" } else { "manual" }.into()), ("ms", crate::diag::since(t0))]);
+                        crate::diag::info("backups: backup cancelled by the user", &[("kind", if auto { "auto" } else { "manual" }.into()), ("ms", crate::diag::since(t0))]);
                         this.toast_info("Copia cancelada. No se ha guardado nada.", cx);
                     }
                     Err(e) => {
-                        crate::diag::error("copias: la copia falló", &[("tipo", if auto { "automática" } else { "manual" }.into()), ("causa", crate::diag::err(&e)), ("ms", crate::diag::since(t0))]);
+                        crate::diag::error("backups: backup failed", &[("kind", if auto { "auto" } else { "manual" }.into()), ("cause", crate::diag::err(&e)), ("ms", crate::diag::since(t0))]);
                         this.backup_failed(&dir, explain(&e), auto, cx)
                     }
                 }
@@ -641,7 +641,7 @@ impl FolioApp {
     }
 
     fn backup_failed(&mut self, dir: &Path, message: String, auto: bool, cx: &mut Context<Self>) {
-        crate::diag::warn("copias: aviso de copia fallida registrado en la libreta", &[("automática", auto.into()), ("mensaje", crate::diag::text(&message))]);
+        crate::diag::warn("backups: failed-backup notice recorded in the notebook", &[("automatic", auto.into()), ("message", crate::diag::text(&message))]);
         let now = crate::keys::now_ms();
         self.record_backup(dir, |p| p.last_error = Some((now, message.clone(), auto)), cx);
         if !auto {
@@ -766,7 +766,7 @@ impl FolioApp {
                         return;
                     }
                     Err(e) => {
-                        crate::diag::warn("copias: el fichero de copia no es válido", &[("causa", crate::diag::err(&e))]);
+                        crate::diag::warn("backups: backup file is not valid", &[("cause", crate::diag::err(&e))]);
                         RestoreStep::Failed(explain(&e))
                     }
                 };
@@ -798,7 +798,7 @@ impl FolioApp {
                 flow.task = None;
                 flow.step = match res {
                     Ok(info) => {
-                        crate::diag::info("copias: copia restaurada como libreta nueva", &[("libreta", info.db.as_path().into()), ("cifrada", encrypted.into()), ("ms", crate::diag::since(t0))]);
+                        crate::diag::info("backups: backup restored as a new notebook", &[("notebook", info.db.as_path().into()), ("encrypted", encrypted.into()), ("ms", crate::diag::since(t0))]);
                         RestoreStep::Done { info, encrypted }
                     }
                     Err(e) if matches!(e.downcast_ref::<BackupError>(), Some(BackupError::Cancelled)) => {
@@ -806,7 +806,7 @@ impl FolioApp {
                         return;
                     }
                     Err(e) => {
-                        crate::diag::error("copias: no se pudo restaurar la copia", &[("causa", crate::diag::err(&e)), ("ms", crate::diag::since(t0))]);
+                        crate::diag::error("backups: could not restore backup", &[("cause", crate::diag::err(&e)), ("ms", crate::diag::since(t0))]);
                         RestoreStep::Failed(explain(&e))
                     }
                 };
@@ -958,7 +958,7 @@ pub fn restore_as_new_notebook(data: &Path, file: &Path, name: &str, progress: b
         Err(e) => {
             // Only ever the folder this call just created inside our own data dir.
             if let Err(r) = std::fs::remove_dir_all(&info.dir) {
-                crate::diag::warn("copias: no se pudo limpiar la carpeta de una restauración fallida", &[("carpeta", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
+                crate::diag::warn("backups: could not clean up the folder of a failed restore", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
             }
             Err(e)
         }

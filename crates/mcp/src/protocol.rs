@@ -175,14 +175,14 @@ pub(crate) fn handle_post(shared: &Shared, head: &Head, body: &[u8]) -> Outcome 
     for (code, message) in errors {
         // Our own messages (Parse error, Unknown tool: x, Header mismatch…): technical, never the user's text.
         folio_log::warn(
-            "mcp: error JSON-RPC devuelto al cliente",
+            "mcp: JSON-RPC error returned to client",
             &[
-                ("metodo", folio_log::text(&out.method)),
-                ("codigo_rpc", code.into()),
-                ("mensaje", folio_log::text(&message)),
-                ("estado_http", out.status.into()),
-                ("cliente_mcp_version_protocolo", head.header("mcp-protocol-version").map(folio_log::text).into()),
-                ("cuerpo_bytes", body.len().into()),
+                ("method", folio_log::text(&out.method)),
+                ("rpc_code", code.into()),
+                ("message", folio_log::text(&message)),
+                ("status", out.status.into()),
+                ("client_protocol_version", head.header("mcp-protocol-version").map(folio_log::text).into()),
+                ("body_bytes", body.len().into()),
             ],
         );
     }
@@ -284,8 +284,8 @@ fn approve(shared: &Shared, client: &ClientInfo) -> bool {
     let level = if ok { folio_log::Level::Debug } else { folio_log::Level::Info };
     folio_log::log(
         level,
-        if ok { "mcp: cliente aprobado" } else { "mcp: cliente no aprobado" },
-        &[("cliente", folio_log::text(&client.name)), ("cliente_version", client.version.as_deref().map(folio_log::text).into()), ("via", client.via.as_deref().map(folio_log::text).into()), ("protocolo", folio_log::text(&client.protocol_version)), ("espera_ms", folio_log::since(t))],
+        if ok { "mcp: client approved" } else { "mcp: client not approved" },
+        &[("client", folio_log::text(&client.name)), ("client_version", client.version.as_deref().map(folio_log::text).into()), ("via", client.via.as_deref().map(folio_log::text).into()), ("protocol", folio_log::text(&client.protocol_version)), ("wait_ms", folio_log::since(t))],
     );
     ok
 }
@@ -326,18 +326,18 @@ fn call_tool(shared: &Shared, client: &ClientInfo, msg: &Msg) -> Result<(Value, 
     let r = shared.host.call_tool(client, name, args);
     // Arguments and result can hold notebook text: only their sizes.
     let fields = [
-        ("herramienta", folio_log::text(name)),
-        ("cliente", folio_log::text(&client.name)),
-        ("cliente_version", client.version.as_deref().map(folio_log::text).into()),
+        ("tool", folio_log::text(name)),
+        ("client", folio_log::text(&client.name)),
+        ("client_version", client.version.as_deref().map(folio_log::text).into()),
         ("ok", (!r.is_error).into()),
         ("args_bytes", args_bytes.into()),
         ("resultado_chars", r.text.chars().count().into()),
-        ("tiempo_ms", folio_log::since(t)),
+        ("ms", folio_log::since(t)),
     ];
     if r.is_error {
-        folio_log::info("mcp: herramienta de Folio terminada con error", &fields);
+        folio_log::info("mcp: Folio tool finished with error", &fields);
     } else {
-        folio_log::info("mcp: herramienta de Folio llamada", &fields);
+        folio_log::info("mcp: Folio tool called", &fields);
     }
     Ok((json!({ "content": [{ "type": "text", "text": r.text }], "isError": r.is_error }), name.to_string()))
 }
@@ -529,8 +529,8 @@ fn initialize(shared: &Shared, msg: &Msg) -> Outcome {
     }
     let mut o = Outcome::new(200, Some(success(id, result)), method);
     folio_log::info(
-        "mcp: cliente conectado",
-        &[("cliente", folio_log::text(&client.name)), ("cliente_version", client.version.as_deref().map(folio_log::text).into()), ("via", client.via.as_deref().map(folio_log::text).into()), ("version_protocolo", folio_log::text(version)), ("version_pedida", folio_log::text(requested)), ("sondeo", probe.into())],
+        "mcp: client connected",
+        &[("client", folio_log::text(&client.name)), ("client_version", client.version.as_deref().map(folio_log::text).into()), ("via", client.via.as_deref().map(folio_log::text).into()), ("protocol_version", folio_log::text(version)), ("requested_version", folio_log::text(requested)), ("probe", probe.into())],
     );
     o.session_id = Some(shared.sessions.create(client, !probe));
     o

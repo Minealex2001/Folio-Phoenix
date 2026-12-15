@@ -267,7 +267,7 @@ pub fn save(path: &std::path::Path, info: &SheetInfo<'_>, key_text: &str) -> Res
     let bytes = render(info, key_text)?;
     std::fs::write(path, bytes).map_err(|e| {
         // Only the system's error and the folder: never the key on the sheet.
-        crate::diag::warn("llavero: no se pudo guardar la hoja de la clave de recuperación", &[("ruta", path.into()), ("error", crate::diag::err(&e))]);
+        crate::diag::warn("keyring: could not save the recovery key sheet", &[("path", path.into()), ("error", crate::diag::err(&e))]);
         format!("no se pudo guardar el PDF: {e}")
     })
 }

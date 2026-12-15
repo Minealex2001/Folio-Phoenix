@@ -707,7 +707,7 @@ impl CalAccountDialog {
         let lb = match crate::ms_oauth::Loopback::bind() {
             Ok(lb) => lb,
             Err(e) => {
-                crate::diag::error("cuentas: no se pudo abrir el puerto local para el inicio de sesión", &[("error", crate::diag::err(&e))]);
+                crate::diag::error("accounts: could not open the local port for sign-in", &[("error", crate::diag::err(&e))]);
                 self.error = Some(format!("No se pudo preparar el inicio de sesión: {e}"));
                 self.error_epoch += 1;
                 cx.notify();
@@ -723,7 +723,7 @@ impl CalAccountDialog {
         let pkce = crate::ms_oauth::Pkce::new();
         let state = crate::ms_oauth::random_state();
         let url = crate::ms_oauth::authorize_url(&redirect, &state, &pkce.challenge, hint.as_deref());
-        crate::diag::info("cuentas: se abre el navegador para iniciar sesión en Microsoft", &[("renovando_sesion", reauth_flag.into())]);
+        crate::diag::info("accounts: opening the browser to sign in to Microsoft", &[("reauthenticating", reauth_flag.into())]);
         crate::kinds::open_url(cx, &url);
         self.ms_url = Some(url);
         let stop = Arc::new(AtomicBool::new(false));
@@ -758,9 +758,9 @@ impl CalAccountDialog {
                 }
                 this.ms_stop = None;
                 match &res {
-                    Ok(None) => crate::diag::info("cuentas: sesión de Microsoft renovada", &[]),
-                    Ok(Some((f, _, _))) => crate::diag::info("cuentas: sesión de Microsoft iniciada", &[("calendarios", f.calendars.len().into())]),
-                    Err(e) => crate::diag::debug("cuentas: el flujo de Microsoft terminó sin sesión", &[("resultado", crate::diag::text(format!("{e:?}")))]),
+                    Ok(None) => crate::diag::info("accounts: Microsoft session renewed", &[]),
+                    Ok(Some((f, _, _))) => crate::diag::info("accounts: Microsoft session started", &[("calendars", f.calendars.len().into())]),
+                    Err(e) => crate::diag::debug("accounts: the Microsoft flow ended without a session", &[("result", crate::diag::text(format!("{e:?}")))]),
                 }
                 match res {
                     Ok(None) => this.reauth_done(cx),

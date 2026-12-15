@@ -190,23 +190,23 @@ pub(crate) struct Who {
 impl Who {
     fn base(&self, kind: ErrorKind, message: String, what: &str, why: Option<&str>) -> LlmError {
         let detail = match why {
-            Some(w) => format!("{what} ({}, modelo {}): {w}", self.label, self.model),
-            None => format!("{what} ({}, modelo {})", self.label, self.model),
+            Some(w) => format!("{what} ({}, model {}): {w}", self.label, self.model),
+            None => format!("{what} ({}, model {})", self.label, self.model),
         };
         LlmError::new(kind, message).with_detail(detail)
     }
     pub fn timed_out_by(&self, why: &dyn std::fmt::Display) -> LlmError {
-        self.base(ErrorKind::Network, format!("{} no respondió a tiempo.", self.label), "sin respuesta a tiempo", Some(&why.to_string()))
+        self.base(ErrorKind::Network, format!("{} no respondió a tiempo.", self.label), "timed out", Some(&why.to_string()))
     }
     pub fn cut_by(&self, why: &dyn std::fmt::Display) -> LlmError {
-        self.base(ErrorKind::Network, format!("Se cortó la conexión con {} antes de terminar la respuesta.", self.label), "conexión cortada antes del final", Some(&why.to_string()))
+        self.base(ErrorKind::Network, format!("Se cortó la conexión con {} antes de terminar la respuesta.", self.label), "connection cut before the end", Some(&why.to_string()))
     }
     pub fn garbled(&self) -> LlmError {
-        self.base(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label), "respuesta con forma inesperada", None)
+        self.base(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label), "unexpected response shape", None)
     }
     /// A body or event that did not parse: `why` is the JSON error (position and kind, never the text).
     pub fn garbled_by(&self, why: &dyn std::fmt::Display) -> LlmError {
-        self.base(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label), "respuesta que no es JSON válido", Some(&why.to_string()))
+        self.base(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label), "response is not valid JSON", Some(&why.to_string()))
     }
 
     /// Classifies an HTTP failure. `body` is only inspected, never copied into the message (it may echo the key,
@@ -251,7 +251,7 @@ impl Who {
         } else {
             (ErrorKind::BadRequest, format!("{} rechazó la petición (HTTP {status}).", self.label))
         };
-        LlmError::new(kind, message).with_detail(format!("HTTP {status} de {} (modelo {}): {}", self.label, self.model, error_text(body)))
+        LlmError::new(kind, message).with_detail(format!("HTTP {status} from {} (model {}): {}", self.label, self.model, error_text(body)))
     }
 
     /// An `error` object sent inside a 200 stream (Anthropic's `event: error`, OpenAI-compatible servers'
@@ -289,7 +289,7 @@ pub(crate) fn tools_rejected(lower: &str) -> bool {
     pub fn transport(&self, e: &ureq::Error) -> LlmError {
         match e {
             ureq::Error::Timeout(_) => self.timed_out_by(e),
-            _ => self.base(ErrorKind::Network, format!("No se pudo conectar con {}.", self.label), "no se pudo conectar", Some(&e.to_string())),
+            _ => self.base(ErrorKind::Network, format!("No se pudo conectar con {}.", self.label), "could not connect", Some(&e.to_string())),
         }
     }
 }
@@ -479,7 +479,7 @@ pub(crate) fn run_stream(
         let _ = tx.send(Msg::Done(result));
     });
     if spawned.is_err() {
-        return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición.").with_detail("no se pudo crear el hilo de la petición"));
+        return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición.").with_detail("could not create the request thread"));
     }
 
     let mut ttft_ms = None;
@@ -506,7 +506,7 @@ pub(crate) fn run_stream(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 agent.shutdown();
-                return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada.").with_detail("el hilo de la petición terminó sin resultado (pánico?)"));
+                return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada.").with_detail("the request thread ended without a result (panic?)"));
             }
         }
     }

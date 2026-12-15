@@ -88,7 +88,7 @@ pub fn resolve_page(store: &Store, name: &str, trashed: bool) -> Result<QuillPag
         Ok(Some(_)) => return Err(format!("La página {name} está en la papelera.")),
         Ok(None) => {}
         Err(e) => {
-            folio_log::warn("quill: lecturas: no se pudo leer una página", &[("error", folio_log::text(format!("{e:?}")))]);
+            folio_log::warn("quill: reads: could not read a page", &[("error", folio_log::text(format!("{e:?}")))]);
             return Err("No se pudo leer la libreta.".into());
         }
     }
@@ -97,7 +97,7 @@ pub fn resolve_page(store: &Store, name: &str, trashed: bool) -> Result<QuillPag
         Ok(v) if v.len() > 1 => Err("Hay varias páginas con ese título: usa su id (búscalo con buscar o listar_paginas).".into()),
         Ok(_) => Err("No existe esa página. Búscala con buscar o listar_paginas para tener su id.".into()),
         Err(e) => {
-            folio_log::warn("quill: lecturas: no se pudo buscar una página por título", &[("error", folio_log::text(format!("{e:?}")))]);
+            folio_log::warn("quill: reads: could not search a page by title", &[("error", folio_log::text(format!("{e:?}")))]);
             Err("No se pudo leer la libreta.".into())
         }
     }
@@ -411,9 +411,24 @@ fn listar_eventos(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadC
 
 /// The error mapper that keeps the cause: the model (or the user) reads the Spanish `what`, the log gets the real
 /// error (a database error: technical, never notebook text).
+/// The operation as a log word (the Spanish `what` is for the reader of the answer).
+fn log_op(what: &str) -> &'static str {
+    match what {
+        "No se pudo mover la página." | "No se pudo mover." => "move_page",
+        "No se pudo mover a la papelera." => "trash_page",
+        "No se pudo borrar la página." => "delete_page",
+        "No se pudo vaciar la papelera." => "empty_trash",
+        "No se pudo buscar en la libreta." => "search",
+        "No se pudo leer la página." => "read_page",
+        "No se pudo leer la libreta." => "read_notebook",
+        "No se pudieron leer las tareas." => "read_tasks",
+        "No se pudo leer la memoria." => "read_memory",
+        _ => "other",
+    }
+}
 fn failed<E: std::fmt::Debug>(what: &'static str) -> impl FnOnce(E) -> String {
     move |e| {
-        folio_log::warn("quill: lecturas: error de la libreta", &[("operacion", what.into()), ("error", folio_log::text(format!("{e:?}")))]);
+        folio_log::warn("quill: reads: notebook error", &[("op", log_op(what).into()), ("error", folio_log::text(format!("{e:?}")))]);
         what.to_string()
     }
 }
@@ -428,7 +443,7 @@ fn recordar(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) ->
         Ok(v) => Some(v),
         Err(err) => {
             if err.kind != folio_llm::ErrorKind::Cancelled {
-                folio_log::warn("quill: lecturas: el modelo de embeddings falló al recordar, se busca por texto", &[("tipo", folio_log::text(format!("{:?}", err.kind))), ("mensaje", folio_log::text(&err.message)), ("detalle", err.detail.as_deref().map(folio_log::text).into())]);
+                folio_log::warn("quill: reads: embedding model failed while recalling, searching by text", &[("kind", folio_log::text(format!("{:?}", err.kind))), ("message", folio_log::text(&err.message)), ("detail", err.detail.as_deref().map(folio_log::text).into())]);
             }
             None
         }

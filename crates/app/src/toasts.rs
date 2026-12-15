@@ -53,7 +53,7 @@ impl FolioApp {
             // The text may name a page or a calendar: the log gets where in the code it was raised and
             // how long it was, so the entry before it (the real cause) can be found.
             let at = std::panic::Location::caller();
-            crate::diag::warn("sistema: aviso de error mostrado al usuario", &[("en", crate::diag::text(format!("{}:{}", at.file(), at.line()))), ("caracteres", message.chars().count().into())]);
+            crate::diag::warn("toast: error notice shown to the user", &[("at", crate::diag::text(format!("{}:{}", at.file(), at.line()))), ("chars", message.chars().count().into())]);
         }
         let show = if action.is_some() { SHOW_ACTION } else { SHOW_PLAIN };
         let action = action.map(|(l, f)| (SharedString::from(l.to_string()), f));

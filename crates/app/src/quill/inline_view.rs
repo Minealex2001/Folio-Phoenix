@@ -127,7 +127,7 @@ pub fn start(req: Request, cx: &mut App) -> Result<Started, Blocked> {
         .name("folio-quill-inline".into())
         .spawn(move || super::inline::run(db, setup, engine, req, job, tx))
         .ok();
-    crate::diag::debug("quill: editor: hilo de la petición lanzado", &[]);
+    crate::diag::debug("quill: editor: request thread spawned", &[]);
     Ok(Started { rx, cancel, place: Place { region, via } })
 }
 

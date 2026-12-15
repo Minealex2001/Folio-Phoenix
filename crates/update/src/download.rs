@@ -87,20 +87,20 @@ impl Fetcher {
             }
             let t0 = std::time::Instant::now();
             let resp = req.call().map_err(|e| {
-                folio_log::warn("actualizar: la petición no llegó", &[("host", host_of(&url)), ("rango_desde", range_from.into()), ("tiempo_ms", folio_log::since(t0)), ("error", folio_log::err(&e))]);
+                folio_log::warn("update: request failed", &[("host", host_of(&url)), ("range_from", range_from.into()), ("ms", folio_log::since(t0)), ("error", folio_log::err(&e))]);
                 UpdateError::Network(e.to_string())
             })?;
             let status = resp.status().as_u16();
-            folio_log::debug("actualizar: respuesta", &[("host", host_of(&url)), ("estado", status.into()), ("tiempo_ms", folio_log::since(t0))]);
+            folio_log::debug("update: response", &[("host", host_of(&url)), ("status", status.into()), ("ms", folio_log::since(t0))]);
             match status {
                 200..=299 | 416 => return Ok(resp),
                 301 | 302 | 303 | 307 | 308 => {
                     let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).ok_or(UpdateError::Http(status))?;
                     url = resolve(&url, loc).ok_or_else(|| UpdateError::ForbiddenUrl(loc.into()))?;
-                    folio_log::debug("actualizar: redirección", &[("estado", status.into()), ("a_host", host_of(&url))]);
+                    folio_log::debug("update: redirect", &[("status", status.into()), ("to_host", host_of(&url))]);
                 }
                 _ => {
-                    folio_log::warn("actualizar: el servidor respondió con error", &[("host", host_of(&url)), ("estado", status.into())]);
+                    folio_log::warn("update: server answered with an error", &[("host", host_of(&url)), ("status", status.into())]);
                     return Err(UpdateError::Http(status));
                 }
             }
@@ -127,12 +127,12 @@ impl Fetcher {
         let partial = partial_path(dest);
         let t0 = std::time::Instant::now();
         let already = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
-        folio_log::info("actualizar: empieza la descarga", &[("host", host_of(&asset.url)), ("bytes_totales", asset.size.into()), ("bytes_ya_bajados", already.into())]);
+        folio_log::info("update: download starting", &[("host", host_of(&asset.url)), ("total_bytes", asset.size.into()), ("already_bytes", already.into())]);
         let r = self.download_inner(asset, dest, &partial, progress, cancel);
         match &r {
-            Ok(v) => folio_log::info("actualizar: descarga terminada y verificada", &[("bytes", v.size.into()), ("sha256", folio_log::text(&v.sha256)), ("tiempo_ms", folio_log::since(t0))]),
-            Err(UpdateError::Cancelled) => folio_log::info("actualizar: descarga cancelada", &[("tiempo_ms", folio_log::since(t0))]),
-            Err(e) => folio_log::warn("actualizar: la descarga falló", &[("host", host_of(&asset.url)), ("error", folio_log::err(e)), ("tiempo_ms", folio_log::since(t0))]),
+            Ok(v) => folio_log::info("update: download finished and verified", &[("bytes", v.size.into()), ("sha256", folio_log::text(&v.sha256)), ("ms", folio_log::since(t0))]),
+            Err(UpdateError::Cancelled) => folio_log::info("update: download cancelled", &[("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::warn("update: download failed", &[("host", host_of(&asset.url)), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
         }
         match &r {
             // Keep what arrived for a later resume; drop anything proven wrong.
@@ -221,7 +221,7 @@ impl Fetcher {
         }
         let got = hex(&hasher.finalize());
         if got != asset.sha256 {
-            folio_log::error("actualizar: la descarga no coincide con el SHA-256 firmado", &[("esperado", folio_log::text(&asset.sha256)), ("obtenido", folio_log::text(&got)), ("bytes", have.into())]);
+            folio_log::error("update: download does not match the signed SHA-256", &[("expected", folio_log::text(&asset.sha256)), ("got", folio_log::text(&got)), ("bytes", have.into())]);
             return Err(UpdateError::HashMismatch);
         }
         fs::rename(partial, dest)?;

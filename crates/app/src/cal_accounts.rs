@@ -44,25 +44,25 @@ pub fn provider_word(p: &str) -> &'static str {
         "icloud" => "icloud",
         "microsoft" => "microsoft",
         "google" => "google",
-        "system" | "syscal" => "sistema",
-        _ if crate::syscal::is_system(p) => "sistema",
-        _ => "otro",
+        "system" | "syscal" => "system",
+        _ if crate::syscal::is_system(p) => "system",
+        _ => "other",
     }
 }
 
 /// A fetch error's class as a fixed word.
 pub fn kind_word(k: FetchErrorKind) -> crate::diag::Value {
     match k {
-        FetchErrorKind::Offline => "sin conexión",
-        FetchErrorKind::NotFound => "no existe",
-        FetchErrorKind::Auth => "acceso denegado",
-        FetchErrorKind::BadData => "datos no válidos",
-        FetchErrorKind::Config => "configuración",
-        FetchErrorKind::Other => "otro",
-        FetchErrorKind::AuthExpired => "sesión caducada",
-        FetchErrorKind::Conflict => "conflicto",
-        FetchErrorKind::Throttled { .. } => "limitado por el servidor",
-        FetchErrorKind::SyncTokenInvalid => "marca de sincronización no válida",
+        FetchErrorKind::Offline => "offline",
+        FetchErrorKind::NotFound => "not found",
+        FetchErrorKind::Auth => "access denied",
+        FetchErrorKind::BadData => "bad data",
+        FetchErrorKind::Config => "config",
+        FetchErrorKind::Other => "other",
+        FetchErrorKind::AuthExpired => "session expired",
+        FetchErrorKind::Conflict => "conflict",
+        FetchErrorKind::Throttled { .. } => "throttled by the server",
+        FetchErrorKind::SyncTokenInvalid => "invalid sync token",
     }
     .into()
 }
@@ -98,7 +98,7 @@ impl UreqClient {
 impl HttpClient for UreqClient {
     fn send(&self, req: HttpRequest) -> Result<HttpResponse, FetchError> {
         if !crate::attach::is_http_url(&req.url) {
-            crate::diag::warn("cuentas: dirección rechazada (no es http ni https)", &[]);
+            crate::diag::warn("accounts: address rejected (not http or https)", &[]);
             return Err(FetchError::new(FetchErrorKind::Config, "Solo se admiten direcciones http y https"));
         }
         let t0 = std::time::Instant::now();
@@ -110,8 +110,8 @@ impl HttpClient for UreqClient {
         let r = b.body(req.body).map_err(|_| FetchError::new(FetchErrorKind::Config, "La dirección no es válida"))?;
         let mut resp = self.agent.run(r).map_err(|e| {
             use ureq::Error as E;
-            let detail = if matches!(e, E::BadUri(_)) { crate::diag::text("dirección no válida") } else { crate::diag::err(&e) };
-            crate::diag::warn("cuentas: la petición HTTP no llegó", &[("metodo", crate::diag::text(&method)), ("host", host.clone()), ("error", detail), ("tiempo_ms", crate::diag::since(t0))]);
+            let detail = if matches!(e, E::BadUri(_)) { crate::diag::text("invalid address") } else { crate::diag::err(&e) };
+            crate::diag::warn("accounts: HTTP request failed", &[("method", crate::diag::text(&method)), ("host", host.clone()), ("error", detail), ("ms", crate::diag::since(t0))]);
             match e {
                 E::Timeout(_) => FetchError::new(FetchErrorKind::Offline, "El servidor no respondió a tiempo"),
                 E::BadUri(_) => FetchError::new(FetchErrorKind::Config, "La dirección no es válida"),
@@ -127,15 +127,15 @@ impl HttpClient for UreqClient {
             .limit(HTTP_MAX)
             .read_to_vec()
             .map_err(|e| {
-                crate::diag::warn("cuentas: la respuesta HTTP se cortó o es demasiado grande", &[("metodo", crate::diag::text(&method)), ("host", host.clone()), ("estado", status.into()), ("error", crate::diag::err(&e))]);
+                crate::diag::warn("accounts: HTTP response cut off or too large", &[("method", crate::diag::text(&method)), ("host", host.clone()), ("status", status.into()), ("error", crate::diag::err(&e))]);
                 FetchError::new(FetchErrorKind::Offline, "La respuesta del servidor se cortó o es demasiado grande")
             })?;
         if status >= 400 {
             // The server's own words about the failure (never a calendar: those answer 2xx).
             let said = String::from_utf8_lossy(&body[..body.len().min(600)]).into_owned();
-            crate::diag::warn("cuentas: el servidor respondió con error", &[("metodo", crate::diag::text(&method)), ("host", host), ("estado", status.into()), ("bytes", body.len().into()), ("tiempo_ms", crate::diag::since(t0)), ("texto_del_servidor", crate::diag::text(said))]);
+            crate::diag::warn("accounts: server answered with an error", &[("method", crate::diag::text(&method)), ("host", host), ("status", status.into()), ("bytes", body.len().into()), ("ms", crate::diag::since(t0)), ("server_text", crate::diag::text(said))]);
         } else {
-            crate::diag::debug("cuentas: petición HTTP", &[("metodo", crate::diag::text(&method)), ("host", host), ("estado", status.into()), ("bytes", body.len().into()), ("tiempo_ms", crate::diag::since(t0))]);
+            crate::diag::debug("accounts: HTTP request", &[("method", crate::diag::text(&method)), ("host", host), ("status", status.into()), ("bytes", body.len().into()), ("ms", crate::diag::since(t0))]);
         }
         Ok(HttpResponse { status, headers, body })
     }
@@ -302,9 +302,9 @@ pub fn sign_in_system(reg: &Registry) -> Result<Found, FetchError> {
     let p = reg.get(crate::syscal::PROVIDER).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
     let draft = Account { id: format!("acc_{}", crate::ids::uuid_v4()), provider: crate::syscal::PROVIDER.into(), display: String::new(), config: json!({}) };
     let cred = Credentials::new("", "");
-    let account = p.discover(&draft, &cred).map_err(|e| log_sign_in("sistema", &e))?;
-    let calendars = p.list_calendars(&account, &cred).map_err(|e| log_sign_in("sistema", &e))?;
-    crate::diag::info("calendario: cuenta del sistema comprobada", &[("calendarios", calendars.len().into())]);
+    let account = p.discover(&draft, &cred).map_err(|e| log_sign_in("system", &e))?;
+    let calendars = p.list_calendars(&account, &cred).map_err(|e| log_sign_in("system", &e))?;
+    crate::diag::info("calendar: system account checked", &[("calendars", calendars.len().into())]);
     Ok(Found { account, calendars, password: Zeroizing::new(String::new()) })
 }
 
@@ -320,10 +320,10 @@ pub fn sign_in(reg: &Registry, provider: &str, server: &str, user: &str, passwor
     let cred = Credentials::new(user.trim(), password.as_str());
     let t0 = std::time::Instant::now();
     let word = provider_word(provider);
-    crate::diag::info("cuentas: iniciando sesión", &[("tipo", word.into()), ("host", host_of(server)), ("con_direccion", (!server.trim().is_empty()).into())]);
+    crate::diag::info("accounts: signing in", &[("kind", word.into()), ("host", host_of(server)), ("with_address", (!server.trim().is_empty()).into())]);
     let account = p.discover(&draft, &cred).map_err(|e| log_sign_in(word, &e))?;
     let calendars = p.list_calendars(&account, &cred).map_err(|e| log_sign_in(word, &e))?;
-    crate::diag::info("cuentas: sesión iniciada", &[("tipo", word.into()), ("calendarios", calendars.len().into()), ("tiempo_ms", crate::diag::since(t0))]);
+    crate::diag::info("accounts: signed in", &[("kind", word.into()), ("calendars", calendars.len().into()), ("ms", crate::diag::since(t0))]);
     Ok(Found { account, calendars, password })
 }
 
@@ -337,7 +337,7 @@ pub fn sign_in_oauth(reg: &Registry, provider: &str, tokens: crate::ms_oauth::To
     let word = provider_word(provider);
     let account = p.discover(&draft, &cred).map_err(|e| log_sign_in(word, &e))?;
     let calendars = p.list_calendars(&account, &cred).map_err(|e| log_sign_in(word, &e))?;
-    crate::diag::info("cuentas: sesión iniciada con el navegador", &[("tipo", word.into()), ("calendarios", calendars.len().into())]);
+    crate::diag::info("accounts: signed in with the browser", &[("kind", word.into()), ("calendars", calendars.len().into())]);
     crate::ms_oauth::remember_access(&account.id, &tokens);
     Ok(Found { account, calendars, password: refresh })
 }
@@ -350,7 +350,7 @@ pub fn reauth_oauth(reg: &Registry, writer: &WriterHandle, db: &Path, account: &
     crate::ms_oauth::forget_access(&found.account.id);
     let (was, now) = (account_user(account), account_user(&found.account));
     if !was.eq_ignore_ascii_case(&now) {
-        crate::diag::warn("cuentas: se inició sesión con otra cuenta distinta de la que se renovaba", &[("tipo", provider_word(&account.provider).into())]);
+        crate::diag::warn("accounts: signed in with a different account than the one being renewed", &[("kind", provider_word(&account.provider).into())]);
         return Err(FetchError::new(FetchErrorKind::Config, format!("Has iniciado sesión como {now}. Esta cuenta es {was}: vuelve a intentarlo con ella.")));
     }
     update_secret(writer, db, account, &found.password).map_err(other)?;
@@ -359,7 +359,7 @@ pub fn reauth_oauth(reg: &Registry, writer: &WriterHandle, db: &Path, account: &
 }
 
 fn log_sign_in(word: &'static str, e: &FetchError) -> FetchError {
-    crate::diag::warn("cuentas: no se pudo iniciar sesión", &[("tipo", word.into()), ("clase", kind_word(e.kind)), ("error", crate::diag::text(&e.message))]);
+    crate::diag::warn("accounts: could not sign in", &[("kind", word.into()), ("class", kind_word(e.kind)), ("error", crate::diag::text(&e.message))]);
     e.clone()
 }
 
@@ -390,7 +390,7 @@ pub fn save_account(
     let secret = has_secret(&found.account.provider);
     let store = acct_secrets::store_for(place, db, writer);
     if secret && let Err(e) = store.put(&key, found.password.as_bytes()) {
-        crate::diag::error("cuentas: no se pudo guardar el acceso de la cuenta", &[("tipo", provider_word(&found.account.provider).into()), ("lugar", crate::diag::text(acct_secrets::place_key(place))), ("error", crate::diag::err(&e))]);
+        crate::diag::error("accounts: could not save the account access", &[("kind", provider_word(&found.account.provider).into()), ("place", crate::diag::text(acct_secrets::place_key(place))), ("error", crate::diag::err(&e))]);
         return Err(anyhow!("{e}"));
     }
     let every = default_interval(&found.account.provider);
@@ -424,13 +424,13 @@ pub fn save_account(
         .map_err(|_| anyhow!("la libreta no respondió"))
         .and_then(|r| r.map_err(|e| anyhow!(e)));
     if let Err(e) = r {
-        crate::diag::error("cuentas: no se pudo guardar la cuenta en la libreta", &[("tipo", provider_word(&found_provider).into()), ("error", crate::diag::err(&e))]);
+        crate::diag::error("accounts: could not save the account in the notebook", &[("kind", provider_word(&found_provider).into()), ("error", crate::diag::err(&e))]);
         if secret {
             let _ = store.delete(&key);
         }
         return Err(e);
     }
-    crate::diag::info("cuentas: cuenta guardada", &[("tipo", provider_word(&found_provider).into()), ("cuenta", crate::diag::text(&id)), ("calendarios", n_sources.into()), ("secreto_en", crate::diag::text(if secret { acct_secrets::place_key(place) } else { "-" }))]);
+    crate::diag::info("accounts: account saved", &[("kind", provider_word(&found_provider).into()), ("account", crate::diag::text(&id)), ("calendars", n_sources.into()), ("secret_in", crate::diag::text(if secret { acct_secrets::place_key(place) } else { "-" }))]);
     Ok(id)
 }
 
@@ -438,10 +438,10 @@ pub fn save_account(
 pub fn update_secret(writer: &WriterHandle, db: &Path, account: &Account, password: &str) -> Result<()> {
     let key = folio_secrets::account_key(&notebook_id(db), &account.id);
     acct_secrets::store_for(account_place(account), db, writer).put(&key, password.as_bytes()).map_err(|e| {
-        crate::diag::error("cuentas: no se pudo guardar el nuevo acceso", &[("tipo", provider_word(&account.provider).into()), ("error", crate::diag::err(&e))]);
+        crate::diag::error("accounts: could not save the new access", &[("kind", provider_word(&account.provider).into()), ("error", crate::diag::err(&e))]);
         anyhow!("{e}")
     })?;
-    crate::diag::info("cuentas: acceso renovado, la cuenta vuelve a estar bien", &[("tipo", provider_word(&account.provider).into()), ("cuenta", crate::diag::text(&account.id))]);
+    crate::diag::info("accounts: access renewed, the account is fine again", &[("kind", provider_word(&account.provider).into()), ("account", crate::diag::text(&account.id))]);
     let id = account.id.clone();
     run(writer, move |s| s.cal_set_account_status(&id, AccountStatus::Ok, None))
 }
@@ -450,14 +450,14 @@ pub fn update_secret(writer: &WriterHandle, db: &Path, account: &Account, passwo
 /// deleted on the server.
 pub fn delete_account(writer: &WriterHandle, db: &Path, account: &Account) -> Result<()> {
     let id = account.id.clone();
-    run(writer, move |s| s.cal_delete_account(&id)).inspect_err(|e| crate::diag::warn("cuentas: no se pudo borrar la cuenta", &[("cuenta", crate::diag::text(&account.id)), ("error", crate::diag::err(e))]))?;
+    run(writer, move |s| s.cal_delete_account(&id)).inspect_err(|e| crate::diag::warn("accounts: could not delete the account", &[("account", crate::diag::text(&account.id)), ("error", crate::diag::err(e))]))?;
     if has_secret(&account.provider) {
         let key = folio_secrets::account_key(&notebook_id(db), &account.id);
         if let Err(e) = acct_secrets::store_for(account_place(account), db, writer).delete(&key) {
-            crate::diag::warn("cuentas: no se pudo borrar el acceso guardado", &[("cuenta", crate::diag::text(&account.id)), ("error", crate::diag::err(&e))]);
+            crate::diag::warn("accounts: could not delete the saved access", &[("account", crate::diag::text(&account.id)), ("error", crate::diag::err(&e))]);
         }
     }
-    crate::diag::info("cuentas: cuenta olvidada en esta libreta", &[("tipo", provider_word(&account.provider).into()), ("cuenta", crate::diag::text(&account.id))]);
+    crate::diag::info("accounts: account forgotten in this notebook", &[("kind", provider_word(&account.provider).into()), ("account", crate::diag::text(&account.id))]);
     crate::ms_oauth::forget_access(&account.id);
     Ok(())
 }
@@ -485,11 +485,11 @@ pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Resul
     let secret = match store.get(&key) {
         Ok(Some(v)) => Zeroizing::new(String::from_utf8_lossy(&v).into_owned()),
         Ok(None) => {
-            crate::diag::warn("cuentas: no hay acceso guardado (hay que volver a iniciar sesión)", &[("tipo", provider_word(&account.provider).into()), ("cuenta", crate::diag::text(&account.id)), ("lugar", crate::diag::text(acct_secrets::place_key(account_place(account))))]);
+            crate::diag::warn("accounts: no saved access (sign in again)", &[("kind", provider_word(&account.provider).into()), ("account", crate::diag::text(&account.id)), ("place", crate::diag::text(acct_secrets::place_key(account_place(account))))]);
             return Ok(None);
         }
         Err(e) => {
-            crate::diag::error("cuentas: no se pudo leer el acceso guardado", &[("tipo", provider_word(&account.provider).into()), ("lugar", crate::diag::text(acct_secrets::place_key(account_place(account)))), ("error", crate::diag::err(&e))]);
+            crate::diag::error("accounts: could not read the saved access", &[("kind", provider_word(&account.provider).into()), ("place", crate::diag::text(acct_secrets::place_key(account_place(account)))), ("error", crate::diag::err(&e))]);
             return Err(FetchError::new(FetchErrorKind::Other, format!("No se pudo leer el acceso guardado: {e}")));
         }
     };
@@ -507,7 +507,7 @@ pub fn credentials(db: &Path, writer: &WriterHandle, account: &Account) -> Resul
         && r.as_str() != secret.as_str()
     {
         store.put(&key, r.as_bytes()).map_err(|e| {
-            crate::diag::error("cuentas: no se pudo guardar el nuevo token de renovación", &[("error", crate::diag::err(&e))]);
+            crate::diag::error("accounts: could not save the new refresh token", &[("error", crate::diag::err(&e))]);
             FetchError::new(FetchErrorKind::Other, format!("No se pudo guardar el acceso: {e}"))
         })?;
     }
@@ -600,24 +600,24 @@ pub fn sync_source(reg: &Registry, writer: &WriterHandle, db: &Path, source: &So
     let oauth = is_oauth(&source.provider);
     let word = provider_word(&source.provider);
     let t0 = std::time::Instant::now();
-    crate::diag::info("calendario: empieza la sincronización", &[("tipo", word.into()), ("fuente", crate::diag::text(&source.id)), ("intervalo_min", source.interval_min.into()), ("ultimo_ok_hace_s", source.last_ok_ms.map(|t| (now_ms - t) / 1000).into())]);
+    crate::diag::info("calendar: sync starting", &[("kind", word.into()), ("source", crate::diag::text(&source.id)), ("interval_min", source.interval_min.into()), ("last_ok_ago_s", source.last_ok_ms.map(|t| (now_ms - t) / 1000).into())]);
     let mut r = sync_inner(reg, writer, db, source, !oauth);
     if oauth && matches!(&r, Err(e) if e.kind == FetchErrorKind::AuthExpired) {
         // An access token refused before its time (revoked, clock skew): once more with a new one
         // before asking the user to sign in again.
-        crate::diag::info("calendario: acceso rechazado antes de tiempo, se reintenta con uno nuevo", &[("tipo", word.into()), ("intento", 2.into())]);
+        crate::diag::info("calendar: access rejected early, retrying with a new one", &[("kind", word.into()), ("attempt", 2.into())]);
         r = sync_inner(reg, writer, db, source, true);
     }
     match &r {
         Ok(o) => crate::diag::info(
-            "calendario: sincronización terminada",
-            &[("tipo", word.into()), ("fuente", crate::diag::text(&source.id)), ("enviados", o.sent.into()), ("conflictos", o.conflicts.into()), ("avisos_de_lectura", o.warnings.len().into()), ("tiempo_ms", crate::diag::since(t0))],
+            "calendar: sync finished",
+            &[("kind", word.into()), ("source", crate::diag::text(&source.id)), ("sent", o.sent.into()), ("conflicts", o.conflicts.into()), ("read_warnings", o.warnings.len().into()), ("ms", crate::diag::since(t0))],
         ),
         Err(e) => {
             let retry = if let FetchErrorKind::Throttled { retry_after_s } = e.kind { retry_after_s } else { None };
             crate::diag::warn(
-                "calendario: la sincronización falló",
-                &[("tipo", word.into()), ("fuente", crate::diag::text(&source.id)), ("clase", kind_word(e.kind)), ("error", crate::diag::text(&e.message)), ("reintentar_tras_s", retry.into()), ("tiempo_ms", crate::diag::since(t0))],
+                "calendar: sync failed",
+                &[("kind", word.into()), ("source", crate::diag::text(&source.id)), ("class", kind_word(e.kind)), ("error", crate::diag::text(&e.message)), ("retry_after_s", retry.into()), ("ms", crate::diag::since(t0))],
             );
         }
     }
@@ -663,7 +663,7 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source,
     let p = reg.get(&account.provider).ok_or_else(|| FetchError::new(FetchErrorKind::Config, "Este tipo de cuenta no está disponible"))?;
     let system = crate::syscal::is_system(&account.provider);
     let reauth = |msg: &str| {
-        crate::diag::warn("calendario: la cuenta necesita volver a iniciar sesión o permiso", &[("tipo", provider_word(&account.provider).into()), ("cuenta", crate::diag::text(&account.id)), ("ultimo_intento", last_try.into()), ("motivo", crate::diag::text(msg))]);
+        crate::diag::warn("calendar: the account needs to sign in again or get permission", &[("kind", provider_word(&account.provider).into()), ("account", crate::diag::text(&account.id)), ("last_try", last_try.into()), ("reason", crate::diag::text(msg))]);
         if system {
             // The system's permission was taken away (or never given): it comes back from the
             // system's settings, not from a new sign-in. The calendar keeps the error (its kind says
@@ -688,7 +688,7 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source,
     // 1. What changed here.
     let pending = reader.cal_outbox(Some(&source.id)).map_err(other)?;
     drop(reader);
-    crate::diag::debug("calendario: cambios locales por enviar", &[("fuente", crate::diag::text(&source.id)), ("n", pending.len().into()), ("sync_previo", link.sync_state.0.is_some().into())]);
+    crate::diag::debug("calendar: local changes to send", &[("source", crate::diag::text(&source.id)), ("n", pending.len().into()), ("had_sync_token", link.sync_state.0.is_some().into())]);
     for entry in pending {
         match p.write(&account, &link.remote_id, &entry.op, &cred) {
             Ok(w) => {
@@ -696,13 +696,13 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source,
                 run(writer, move |s| s.cal_outbox_done(&entry, &w)).map_err(other)?;
             }
             Err(e) if e.kind == FetchErrorKind::Conflict => {
-                crate::diag::warn("calendario: conflicto al enviar un cambio (gana el servidor, el cambio local queda aparte)", &[("fuente", crate::diag::text(&source.id)), ("error", crate::diag::text(&e.message))]);
+                crate::diag::warn("calendar: conflict sending a change (the server wins, the local change is kept aside)", &[("source", crate::diag::text(&source.id)), ("error", crate::diag::text(&e.message))]);
                 out.conflicts += 1;
                 run(writer, move |s| s.cal_outbox_conflict(&entry)).map_err(other)?;
             }
             Err(e) if matches!(e.kind, FetchErrorKind::AuthExpired | FetchErrorKind::Auth) => return Err(reauth(&e.message)),
             Err(e) => {
-                crate::diag::warn("calendario: no se pudo enviar un cambio local", &[("fuente", crate::diag::text(&source.id)), ("clase", kind_word(e.kind)), ("error", crate::diag::text(&e.message))]);
+                crate::diag::warn("calendar: could not send a local change", &[("source", crate::diag::text(&source.id)), ("class", kind_word(e.kind)), ("error", crate::diag::text(&e.message))]);
                 let msg = e.message.clone();
                 run(writer, move |s| s.cal_outbox_failed(&entry, &msg)).map_err(other)?;
                 // Offline or throttled: stop here and try again at the next sync.
@@ -713,7 +713,7 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source,
     // 2. What changed on the server.
     let delta = match p.sync(&account, &link.remote_id, &link.sync_state, &cred) {
         Err(e) if e.kind == FetchErrorKind::SyncTokenInvalid => {
-            crate::diag::info("calendario: la marca de sincronización ya no vale, se vuelve a leer todo", &[("fuente", crate::diag::text(&source.id))]);
+            crate::diag::info("calendar: sync token no longer valid, reading everything again", &[("source", crate::diag::text(&source.id))]);
             p.sync(&account, &link.remote_id, &SyncState(None), &cred)
         }
         r => r,
@@ -730,10 +730,10 @@ fn sync_inner(reg: &Registry, writer: &WriterHandle, db: &Path, source: &Source,
         delta.next != link.sync_state,
     );
     let id = source.id.clone();
-    let applied = run(writer, move |s| s.cal_apply_delta(&id, &delta)).map_err(other).inspect_err(|e| crate::diag::error("calendario: no se pudo guardar lo recibido del servidor", &[("fuente", crate::diag::text(&source.id)), ("error", crate::diag::text(&e.message))]))?;
+    let applied = run(writer, move |s| s.cal_apply_delta(&id, &delta)).map_err(other).inspect_err(|e| crate::diag::error("calendar: could not save what the server sent", &[("source", crate::diag::text(&source.id)), ("error", crate::diag::text(&e.message))]))?;
     crate::diag::info(
-        "calendario: cambios del servidor aplicados",
-        &[("fuente", crate::diag::text(&source.id)), ("nuevos_o_cambiados", n_up.into()), ("borrados", n_rm.into()), ("lectura_completa", full.into()), ("marca_de_sync_cambiada", token_changed.into()), ("conflictos", applied.conflicts.len().into())],
+        "calendar: server changes applied",
+        &[("source", crate::diag::text(&source.id)), ("new_or_changed", n_up.into()), ("deleted", n_rm.into()), ("full_read", full.into()), ("sync_token_changed", token_changed.into()), ("conflicts", applied.conflicts.len().into())],
     );
     out.conflicts += applied.conflicts.len();
     if stored.status == AccountStatus::Error {

@@ -170,11 +170,11 @@ impl QuillHub {
         self.setup.work = Some(cx.spawn(async move |this, cx| {
             let res = run_blocking(move || match folio_llm::acp::find_cli() {
                 None => {
-                    crate::diag::warn("quill: GitHub Copilot CLI no encontrado", &[("variable_FOLIO_COPILOT_CLI", std::env::var_os("FOLIO_COPILOT_CLI").is_some().into())]);
+                    crate::diag::warn("quill: GitHub Copilot CLI not found", &[("env_FOLIO_COPILOT_CLI", std::env::var_os("FOLIO_COPILOT_CLI").is_some().into())]);
                     Err(None)
                 }
                 Some(cli) => {
-                    crate::diag::info("quill: comprobar GitHub Copilot", &[("cli", (&cli).into()), ("versión", folio_llm::acp::cli_version(&cli).map(|v| crate::diag::text(v)).into()), ("enterprise", (!host.is_empty()).into())]);
+                    crate::diag::info("quill: check GitHub Copilot", &[("cli", (&cli).into()), ("version", folio_llm::acp::cli_version(&cli).map(|v| crate::diag::text(v)).into()), ("enterprise", (!host.is_empty()).into())]);
                     backend::list_models(ProviderKind::Copilot, &host, None).map_err(Some)
                 }
             })
@@ -197,7 +197,7 @@ impl QuillHub {
                     Err(None) => Step::Missing,
                     Err(Some(e)) if e.kind == ErrorKind::Auth => Step::SignedOut,
                     Err(Some(e)) => {
-                        crate::diag::warn("quill: GitHub Copilot no está listo", &[("tipo", "copilot".into()), ("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+                        crate::diag::warn("quill: GitHub Copilot not ready", &[("kind", "copilot".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
                         Step::Failed(e.message)
                     }
                 };
@@ -220,7 +220,7 @@ impl QuillHub {
         let mut child = match folio_llm::acp::start_login(&cli, &self.setup.copilot.host) {
             Ok(c) => c,
             Err(e) => {
-                crate::diag::warn("quill: no se pudo abrir el inicio de sesión de Copilot", &[("error", crate::diag::err(&e))]);
+                crate::diag::warn("quill: could not open Copilot login", &[("error", crate::diag::err(&e))]);
                 self.setup.copilot.note = Some("No se pudo abrir el inicio de sesión de Copilot.".into());
                 cx.notify();
                 return;
@@ -246,12 +246,12 @@ impl QuillHub {
                     Ok(mut g) => match g.as_mut() {
                         Some(c) => match c.try_wait() {
                             Ok(Some(st)) => {
-                                crate::diag::info("quill: terminó el inicio de sesión de Copilot", &[("ok", st.success().into()), ("salida", st.code().into())]);
+                                crate::diag::info("quill: Copilot login ended", &[("ok", st.success().into()), ("exit", st.code().into())]);
                                 Some(st.success())
                             }
                             Ok(None) => None,
                             Err(e) => {
-                                crate::diag::warn("quill: no se pudo leer el estado del inicio de sesión de Copilot", &[("error", crate::diag::err(&e))]);
+                                crate::diag::warn("quill: could not read Copilot login status", &[("error", crate::diag::err(&e))]);
                                 Some(false)
                             }
                         },

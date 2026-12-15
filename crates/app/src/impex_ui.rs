@@ -446,7 +446,7 @@ impl ImpexView {
                             Ok(rep) => Ok((rep, Some(info.id))),
                             Err(e) => {
                                 if let Err(r) = std::fs::remove_dir_all(&info.dir) {
-                                    crate::diag::warn("importar: no se pudo borrar la libreta a medio hacer", &[("carpeta", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
+                                    crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
                                 }
                                 Err(e)
                             }
@@ -635,12 +635,12 @@ impl ImpexView {
                 match folio_store::oldvault::unlock_old_vault(&old, &pw) {
                     Ok(k) => Some(k),
                     Err(OldVaultError::WrongPassword) => {
-                        crate::diag::info("importar: contraseña incorrecta para la libreta antigua", &[]);
+                        crate::diag::info("import: wrong password for the old-app notebook", &[]);
                         let _ = tx.send(OldOutcome::Wrong);
                         return;
                     }
                     Err(e) => {
-                        crate::diag::error("importar: no se pudo abrir la libreta antigua", &[("error", crate::diag::err(&e))]);
+                        crate::diag::error("import: could not open the old-app notebook", &[("error", crate::diag::err(&e))]);
                         let _ = tx.send(OldOutcome::Done(Err(e.to_string())));
                         return;
                     }

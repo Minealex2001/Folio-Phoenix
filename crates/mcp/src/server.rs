@@ -45,12 +45,12 @@ impl McpServer {
     /// Binds `127.0.0.1:<config.port>` and starts serving on background threads.
     pub fn start(config: McpConfig, host: Arc<dyn McpHost>) -> Result<McpServer, StartError> {
         if config.token.len() < 32 || !config.token.bytes().all(|b| b.is_ascii_graphic()) {
-            folio_log::warn("mcp: el servidor no arrancó: la clave de acceso no es válida", &[("longitud", config.token.len().into())]);
+            folio_log::warn("mcp: server did not start: invalid access key", &[("length", config.token.len().into())]);
             return Err(StartError::InvalidToken);
         }
         let want = SocketAddrV4::new(Ipv4Addr::LOCALHOST, config.port);
         let listener = TcpListener::bind(want).map_err(|e| {
-            folio_log::warn("mcp: el servidor no pudo abrir su puerto", &[("puerto", config.port.into()), ("error_io", folio_log::text(format!("{:?}: {e}", e.kind())))]);
+            folio_log::warn("mcp: server could not open its port", &[("port", config.port.into()), ("io_error", folio_log::text(format!("{:?}: {e}", e.kind())))]);
             match e.kind() {
                 ErrorKind::AddrInUse => StartError::PortInUse(config.port),
                 // Windows: WSAEACCES for ports in an excluded range (Hyper-V, WinNAT); Unix: privileged ports.
@@ -76,14 +76,14 @@ impl McpServer {
             .spawn(move || accept_loop(listener, s))
             .map_err(StartError::Io)?;
         folio_log::info(
-            "mcp: servidor de Folio en marcha",
+            "mcp: Folio server running",
             &[
-                ("transporte", "http en bucle local".into()),
-                ("direccion", folio_log::text(addr.to_string())),
-                ("puerto_pedido", want.port().into()),
-                ("origenes_permitidos", shared.config.allowed_origins.len().into()),
-                ("versiones_modernas", folio_log::text(crate::MODERN_VERSIONS.join(","))),
-                ("versiones_antiguas", folio_log::text(crate::LEGACY_VERSIONS.join(","))),
+                ("transport", "http on loopback".into()),
+                ("address", folio_log::text(addr.to_string())),
+                ("port_requested", want.port().into()),
+                ("allowed_origins", shared.config.allowed_origins.len().into()),
+                ("modern_versions", folio_log::text(crate::MODERN_VERSIONS.join(","))),
+                ("old_versions", folio_log::text(crate::LEGACY_VERSIONS.join(","))),
             ],
         );
         Ok(McpServer { shared, addr, accept: Some(accept) })
@@ -109,7 +109,7 @@ impl McpServer {
     /// call finish on their own thread; their answers are discarded. Idempotent.
     pub fn stop(&mut self) {
         let Some(handle) = self.accept.take() else { return };
-        folio_log::info("mcp: servidor de Folio parándose", &[("direccion", folio_log::text(self.addr.to_string())), ("conexiones_abiertas", self.shared.active.load(Ordering::SeqCst).into())]);
+        folio_log::info("mcp: Folio server stopping", &[("address", folio_log::text(self.addr.to_string())), ("open_connections", self.shared.active.load(Ordering::SeqCst).into())]);
         self.shared.stopping.store(true, Ordering::SeqCst);
         // Wake the blocking accept with a throwaway connection.
         let woke = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1)).is_ok();
@@ -137,7 +137,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         let mut stream = match stream {
             Ok(s) => s,
             Err(e) => {
-                folio_log::warn("mcp: error al aceptar una conexión", &[("error_io", folio_log::text(format!("{:?}: {e}", e.kind())))]);
+                folio_log::warn("mcp: error accepting a connection", &[("io_error", folio_log::text(format!("{:?}: {e}", e.kind())))]);
                 continue;
             }
         };
@@ -145,7 +145,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
         let _ = stream.set_nodelay(true);
         if shared.active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
-            folio_log::warn("mcp: demasiadas conexiones, se rechaza una (503)", &[("limite", MAX_CONNECTIONS.into())]);
+            folio_log::warn("mcp: too many connections, one rejected (503)", &[("limit", MAX_CONNECTIONS.into())]);
             let _ = http::write_response(&mut stream, &Response::empty(503).closing());
             continue;
         }
@@ -161,7 +161,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
             s.active.fetch_sub(1, Ordering::SeqCst);
         });
         if let Err(e) = &spawned {
-            folio_log::error("mcp: no se pudo lanzar el hilo de una conexión", &[("error_io", folio_log::err(e))]);
+            folio_log::error("mcp: could not spawn a connection thread", &[("io_error", folio_log::err(e))]);
             shared.conns.lock().unwrap().remove(&id);
             shared.active.fetch_sub(1, Ordering::SeqCst);
         }
@@ -180,12 +180,12 @@ fn serve_connection(stream: TcpStream, shared: &Shared) {
             Ok(h) => h,
             Err(HeadError::Closed) => return,
             Err(HeadError::TooLarge) => {
-                folio_log::warn("mcp: petición rechazada", &[("estado_http", 431u16.into()), ("motivo", "cabecera demasiado grande".into())]);
+                folio_log::warn("mcp: request rejected", &[("status", 431u16.into()), ("reason", "header too large".into())]);
                 let _ = http::write_response(&mut writer, &Response::empty(431).closing());
                 return;
             }
             Err(HeadError::Malformed) => {
-                folio_log::warn("mcp: petición rechazada", &[("estado_http", 400u16.into()), ("motivo", "cabecera mal formada".into())]);
+                folio_log::warn("mcp: request rejected", &[("status", 400u16.into()), ("reason", "malformed header".into())]);
                 let _ = http::write_response(&mut writer, &Response::empty(400).closing());
                 return;
             }
@@ -205,16 +205,16 @@ fn serve_connection(stream: TcpStream, shared: &Shared) {
             // Which check refused it: the status and the method say it; the host or the origin are not secrets
             // of the user (they are what a client or a web page sent to a loopback port).
             folio_log::warn(
-                "mcp: petición rechazada",
+                "mcp: request rejected",
                 &[
-                    ("estado_http", resp.status.into()),
-                    ("metodo_http", folio_log::text(&head.method)),
-                    ("ruta", folio_log::text(&head.path)),
-                    ("metodo_rpc", folio_log::text(&method)),
-                    ("tiene_origen", head.header("origin").is_some().into()),
-                    ("origen_permitido", head.header("origin").map(|o| origin_allowed(shared, o)).into()),
-                    ("tiene_clave", head.header("authorization").is_some().into()),
-                    ("tiempo_ms", started.elapsed().into()),
+                    ("status", resp.status.into()),
+                    ("http_method", folio_log::text(&head.method)),
+                    ("path", folio_log::text(&head.path)),
+                    ("rpc_method", folio_log::text(&method)),
+                    ("has_origin", head.header("origin").is_some().into()),
+                    ("origin_allowed", head.header("origin").map(|o| origin_allowed(shared, o)).into()),
+                    ("has_key", head.header("authorization").is_some().into()),
+                    ("ms", started.elapsed().into()),
                 ],
             );
         }

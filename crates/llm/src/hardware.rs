@@ -136,23 +136,23 @@ fn gb_down(mib: u64) -> String {
 pub fn recommend(m: &Machine) -> Recommendation {
     let r = recommend_for(m);
     let (verdict, model) = match &r {
-        Recommendation::Recommended { model, .. } => ("recomendado", Some(model.id)),
-        Recommendation::Light { model, .. } => ("ligero", Some(model.id)),
-        Recommendation::BackgroundOnly { model, .. } => ("solo_segundo_plano", Some(model.id)),
-        Recommendation::Cannot { .. } => ("no_puede", None),
+        Recommendation::Recommended { model, .. } => ("recommended", Some(model.id)),
+        Recommendation::Light { model, .. } => ("light", Some(model.id)),
+        Recommendation::BackgroundOnly { model, .. } => ("background_only", Some(model.id)),
+        Recommendation::Cannot { .. } => ("cannot", None),
     };
     let gpus: Vec<String> = m.devices.iter().filter(|d| d.id != "CPU").map(|d| format!("{} {} ({} MiB, {} libres)", d.id, d.name, d.total_mib, d.free_mib)).collect();
     folio_log::info(
-        "llm: equipo y modelo recomendado",
+        "llm: machine and recommended model",
         &[
             ("ram_mib", m.ram_mib.into()),
-            ("vram_útil_mib", usable_vram_mib(m).into()),
-            ("gpu", folio_log::text(if gpus.is_empty() { "ninguna".to_string() } else { gpus.join("; ") })),
-            ("memoria_unificada", m.unified_memory.into()),
+            ("usable_vram_mib", usable_vram_mib(m).into()),
+            ("gpu", folio_log::text(if gpus.is_empty() { "none".to_string() } else { gpus.join("; ") })),
+            ("unified_memory", m.unified_memory.into()),
             ("avx2", m.avx2.into()),
-            ("núcleos", std::thread::available_parallelism().map(|n| n.get()).ok().into()),
-            ("veredicto", verdict.into()),
-            ("modelo", model.map(folio_log::text).into()),
+            ("cores", std::thread::available_parallelism().map(|n| n.get()).ok().into()),
+            ("verdict", verdict.into()),
+            ("model", model.map(folio_log::text).into()),
         ],
     );
     r

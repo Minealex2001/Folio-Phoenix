@@ -807,7 +807,7 @@ impl DriveView {
                             _ => Err("no es un archivo de la libreta".to_string()),
                         };
                         if let Err(e) = &r {
-                            crate::diag::warn("drive: no se pudo guardar un fichero", &[("error", crate::diag::text(e))]);
+                            crate::diag::warn("drive: could not save a file", &[("error", crate::diag::text(e))]);
                         }
                         if r.is_ok() { ok += 1 } else { failed += 1 }
                     }
@@ -816,7 +816,7 @@ impl DriveView {
                 .await;
             this.update(cx, |t, cx| {
                 let (ok, failed, dir) = result;
-                crate::diag::info("drive: ficheros guardados fuera de la libreta", &[("guardados", ok.into()), ("fallidos", failed.into()), ("carpeta", dir.as_path().into())]);
+                crate::diag::info("drive: files saved outside the notebook", &[("saved", ok.into()), ("failed", failed.into()), ("dir", dir.as_path().into())]);
                 let place = dir.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
                 let msg = if failed == 0 {
                     if n == 1 { format!("Copia guardada en «{place}»") } else { format!("{ok} copias guardadas en «{place}»") }
@@ -970,12 +970,12 @@ impl DriveView {
                 .await;
             this.update(cx, |t, cx| match result {
                 Ok(p) => {
-                    crate::diag::info("drive: fichero guardado fuera de la libreta", &[("destino", p.as_path().into())]);
+                    crate::diag::info("drive: file saved outside the notebook", &[("dest", p.as_path().into())]);
                     let shown = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
                     t.say(format!("Copia guardada: {shown}"), None, cx);
                 }
                 Err(e) => {
-                    crate::diag::warn("drive: no se pudo guardar el fichero fuera de la libreta", &[("error", crate::diag::text(&e))]);
+                    crate::diag::warn("drive: could not save the file outside the notebook", &[("error", crate::diag::text(&e))]);
                     t.say("No se pudo guardar la copia", None, cx);
                 }
             })

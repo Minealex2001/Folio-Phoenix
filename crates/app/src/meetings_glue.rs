@@ -415,14 +415,14 @@ impl FolioApp {
                                         s.remove_attachment_ref(&h, &page_id, &block_id)
                                     });
                                     if let Err(e) = r {
-                                        crate::diag::warn("reuniones: no se pudo liberar el audio antiguo", &[("error", crate::diag::err(&e))]);
+                                        crate::diag::warn("meetings: could not free old audio", &[("error", crate::diag::err(&e))]);
                                     }
                                 })
                                 .detach();
                             }
                         }
                     }
-                    Err(e) => crate::diag::warn("reuniones: no se pudieron cargar las reuniones", &[("error", crate::diag::err(&e))]),
+                    Err(e) => crate::diag::warn("meetings: could not load meetings", &[("error", crate::diag::err(&e))]),
                 }
             })
             .ok();
@@ -600,7 +600,7 @@ impl FolioApp {
         let page_id = self.meet.page.read(cx).page_id().to_string();
         let (Some(db), Some(writer)) = (self.db.clone(), self.writer.clone()) else { return };
         let title = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
-        crate::diag::info("reuniones: recortando el audio", &[("pagina", crate::diag::text(&page_id)), ("desde_ms", from_ms.into()), ("hasta_ms", to_ms.into())]);
+        crate::diag::info("meetings: trimming audio", &[("page", crate::diag::text(&page_id)), ("from_ms", from_ms.into()), ("to_ms", to_ms.into())]);
         let t0 = std::time::Instant::now();
         cx.spawn(async move |this, cx| {
             let p2 = page_id.clone();
@@ -643,7 +643,7 @@ impl FolioApp {
                 .await;
             this.update(cx, |this, cx| match r {
                 Ok((b, url, len)) => {
-                    crate::diag::info("reuniones: audio recortado", &[("pagina", crate::diag::text(&page_id)), ("ms_resultantes", len.into()), ("ms", crate::diag::since(t0))]);
+                    crate::diag::info("meetings: audio trimmed", &[("page", crate::diag::text(&page_id)), ("result_ms", len.into()), ("ms", crate::diag::since(t0))]);
                     this.meet_write_block(&page_id, b.clone(), cx);
                     if this.meet.page.read(cx).page_id() == page_id {
                         this.meet.page.update(cx, |p, cx| p.set_meeting(&page_id, &title, b, Clock::now(), cx));
@@ -652,7 +652,7 @@ impl FolioApp {
                     this.toast(format!("Audio recortado: se queda {}.", meeting::clock(len)), folio_ui::overlays::ToastTone::Success, None, cx);
                 }
                 Err(e) => {
-                    crate::diag::warn("reuniones: no se pudo recortar el audio", &[("pagina", crate::diag::text(&page_id)), ("error", crate::diag::err(&e))]);
+                    crate::diag::warn("meetings: could not trim the audio", &[("page", crate::diag::text(&page_id)), ("error", crate::diag::err(&e))]);
                     this.toast(format!("No se pudo recortar el audio: {e:#}"), folio_ui::overlays::ToastTone::Danger, None, cx);
                 }
             })
@@ -694,12 +694,12 @@ impl FolioApp {
                 .await;
             this.update(cx, |this, cx| match r {
                 Ok(()) => {
-                    crate::diag::info("reuniones: audio exportado", &[("ruta", dest.as_path().into())]);
+                    crate::diag::info("meetings: audio exported", &[("path", dest.as_path().into())]);
                     let file = dest.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                     this.toast(format!("Audio guardado como «{file}»."), folio_ui::overlays::ToastTone::Success, None, cx);
                 }
                 Err(e) => {
-                    crate::diag::warn("reuniones: no se pudo exportar el audio", &[("ruta", dest.as_path().into()), ("error", crate::diag::err(&e))]);
+                    crate::diag::warn("meetings: could not export the audio", &[("path", dest.as_path().into()), ("error", crate::diag::err(&e))]);
                     this.toast(format!("No se pudo guardar el audio: {e:#}"), folio_ui::overlays::ToastTone::Danger, None, cx);
                 }
             })
@@ -773,8 +773,8 @@ impl FolioApp {
             let Some(dest) = dest else { return };
             let r = cx.background_spawn(async move { std::fs::write(&dest, markdown).map(|_| dest) }).await;
             match r {
-                Ok(p) => crate::diag::info("reuniones: transcripción exportada", &[("ruta", p.as_path().into())]),
-                Err(e) => crate::diag::warn("reuniones: no se pudo exportar la transcripción", &[("error", crate::diag::err(&e))]),
+                Ok(p) => crate::diag::info("meetings: transcript exported", &[("path", p.as_path().into())]),
+                Err(e) => crate::diag::warn("meetings: could not export the transcript", &[("error", crate::diag::err(&e))]),
             }
         })
         .detach();
@@ -864,7 +864,7 @@ impl FolioApp {
                 match rows {
                     Ok(v) => s.pages = Some(v.into_iter().map(|p| PagePick { id: p.id, title: p.title, edited_ms: p.edited_ms, has_meeting: p.has_meeting }).collect()),
                     Err(e) => {
-                        crate::diag::warn("reuniones: no se pudieron listar las páginas", &[("error", crate::diag::err(&e))]);
+                        crate::diag::warn("meetings: could not list pages", &[("error", crate::diag::err(&e))]);
                         s.pages = Some(Vec::new());
                     }
                 }
@@ -1022,11 +1022,11 @@ impl FolioApp {
         // the recording takes the devices (if it fails, the sheet's next tick opens the monitor again)
         self.meet.engine.set_monitor(None);
         crate::diag::info(
-            "reuniones: iniciando",
-            &[("micro", cfg.mic.into()), ("sistema", cfg.system.into()), ("idioma", cfg.language.clone().map(crate::diag::text).into()), ("transcripcion_en_vivo", cfg.live_transcript.into()), ("hablantes_esperados", cfg.expected_speakers.into()), ("desde_calendario", event.is_some().into())],
+            "meetings: starting",
+            &[("mic", cfg.mic.into()), ("system_audio", cfg.system.into()), ("language", cfg.language.clone().map(crate::diag::text).into()), ("live_transcript", cfg.live_transcript.into()), ("expected_speakers", cfg.expected_speakers.into()), ("from_calendar", event.is_some().into())],
         );
         if let Err(e) = self.meet.engine.start(&cfg) {
-            crate::diag::warn("reuniones: no se pudo iniciar", &[("error", crate::diag::text(format!("{e:?}")))]);
+            crate::diag::warn("meetings: could not start", &[("error", crate::diag::text(format!("{e:?}")))]);
             return Err(e);
         }
         let started = now_ms();
@@ -1050,7 +1050,7 @@ impl FolioApp {
                 .await;
             this.update(cx, |this, cx| match made {
                 Ok((page_id, block_id)) => {
-                    crate::diag::info("reuniones: grabando", &[("pagina", crate::diag::text(&page_id)), ("bloque", crate::diag::text(&block_id))]);
+                    crate::diag::info("meetings: recording", &[("page", crate::diag::text(&page_id)), ("block", crate::diag::text(&block_id))]);
                     // kept in the recording's journal: a crash is recovered into this page
                     let notebook = this.notebook_id.clone().unwrap_or_default();
                     this.meet.engine.set_meta(serde_json::json!({ "pageId": page_id, "blockId": block_id, "notebook": notebook, "startedMs": started }));
@@ -1072,7 +1072,7 @@ impl FolioApp {
                     this.meet_sync_views(cx);
                 }
                 Err(e) => {
-                    crate::diag::error("reuniones: no se pudo crear la página de la reunión", &[("error", crate::diag::text(&e))]);
+                    crate::diag::error("meetings: could not create the meeting page", &[("error", crate::diag::text(&e))]);
                     this.meet.engine.stop();
                     this.sidebar_message = Some((format!("No se pudo crear la reunión: {e}").into(), true));
                     cx.notify();
@@ -1233,7 +1233,7 @@ impl FolioApp {
         let hold = tokens(cx).motion_base;
         self.meet.del_presence.set(false, hold, cx);
         let (Some(d), Some(writer)) = (self.meet.del.clone(), self.writer.clone()) else { return };
-        crate::diag::info("reuniones: borrando", &[("pagina", crate::diag::text(&d.page_id)), ("solo_audio", d.audio_only.into()), ("pagina_entera", d.whole_page.into())]);
+        crate::diag::info("meetings: deleting", &[("page", crate::diag::text(&d.page_id)), ("audio_only", d.audio_only.into()), ("whole_page", d.whole_page.into())]);
         if d.audio_only {
             if self.meet_remove_audio(&d.page_id, d.block.clone(), cx).is_none() {
                 return;
@@ -1264,11 +1264,11 @@ impl FolioApp {
                         }
                     }
                     Ok(Err(e)) => {
-                        crate::diag::warn("reuniones: no se pudo borrar la página de la reunión", &[("error", crate::diag::err(&e))]);
+                        crate::diag::warn("meetings: could not delete the meeting page", &[("error", crate::diag::err(&e))]);
                         this.toast(format!("No se pudo borrar la reunión: {e}"), folio_ui::overlays::ToastTone::Danger, None, cx)
                     }
                     Err(_) => {
-                        crate::diag::warn("reuniones: tiempo agotado al borrar la página de la reunión", &[("espera_s", 20.into())]);
+                        crate::diag::warn("meetings: timed out deleting the meeting page", &[("wait_s", 20.into())]);
                         this.toast("No se pudo borrar la reunión: tiempo agotado", folio_ui::overlays::ToastTone::Danger, None, cx)
                     }
                 })
@@ -1286,7 +1286,7 @@ impl FolioApp {
             let snap = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| {
                 if !matches!(snap, Ok(Ok(_))) {
-                    crate::diag::warn("reuniones: no se pudo guardar la versión previa al borrado", &[("resultado", crate::diag::text(format!("{:?}", snap.as_ref().map(|r| r.as_ref().map(|_| ()).map_err(|e| e.to_string())))))]);
+                    crate::diag::warn("meetings: could not save the pre-delete version", &[("result", crate::diag::text(format!("{:?}", snap.as_ref().map(|r| r.as_ref().map(|_| ()).map_err(|e| e.to_string())))))]);
                     this.toast("No se pudo guardar una versión de la página antes de borrar: la reunión no se ha borrado.", folio_ui::overlays::ToastTone::Danger, None, cx);
                     return;
                 }
@@ -1331,7 +1331,7 @@ impl FolioApp {
                 s.remove_attachment_ref(&h, &page_id, &block_id)
             });
             if r.is_err() {
-                crate::diag::warn("meeting_audio_release_failed", &[]);
+                crate::diag::warn("meetings: audio release failed", &[]);
             }
         })
         .detach();
@@ -1381,12 +1381,12 @@ impl FolioApp {
         let Some(l) = self.meet.live.as_mut() else { return };
         match c {
             LiveCmd::Pause if l.phase == Phase::Recording => {
-                crate::diag::info("reuniones: pausa", &[("ms", self.meet.engine.elapsed_ms().into())]);
+                crate::diag::info("meetings: paused", &[("ms", self.meet.engine.elapsed_ms().into())]);
                 self.meet.engine.pause();
                 l.phase = Phase::Paused;
             }
             LiveCmd::Resume if l.phase == Phase::Paused => {
-                crate::diag::info("reuniones: reanudada", &[("ms", self.meet.engine.elapsed_ms().into())]);
+                crate::diag::info("meetings: resumed", &[("ms", self.meet.engine.elapsed_ms().into())]);
                 self.meet.engine.resume();
                 l.phase = Phase::Recording;
             }
@@ -1419,12 +1419,12 @@ impl FolioApp {
             }
             LiveCmd::Dismiss(a) => l.dismiss_alert(a),
             LiveCmd::Mute { mic, on } if l.is_active() && (if mic { l.mic_on } else { l.system_on }) => {
-                crate::diag::info("reuniones: pista silenciada o no", &[("pista", if mic { "micro" } else { "sistema" }.into()), ("silenciada", on.into())]);
+                crate::diag::info("meetings: track mute changed", &[("track", if mic { "mic" } else { "system_audio" }.into()), ("muted", on.into())]);
                 self.meet.engine.set_muted(mic, on);
                 l.set_muted(mic, on);
             }
             LiveCmd::Stop if l.is_active() => {
-                crate::diag::info("reuniones: detenida por el usuario", &[("ms", self.meet.engine.elapsed_ms().into()), ("marcadores", l.bookmarks.len().into())]);
+                crate::diag::info("meetings: stopped by the user", &[("ms", self.meet.engine.elapsed_ms().into()), ("bookmarks", l.bookmarks.len().into())]);
                 self.meet.engine.stop();
                 l.phase = Phase::Processing;
             }
@@ -1515,14 +1515,14 @@ impl FolioApp {
         let bookmarks = l.bookmarks.clone();
         let title = l.title.clone();
         let model = self.meet.engine.model_name().unwrap_or_default();
-        crate::diag::info("reuniones: guardando el resultado", &[("pagina", crate::diag::text(&page_id)), ("lineas", segs.len().into()), ("marcadores", bookmarks.len().into()), ("ms", dur.into()), ("con_audio", audio.is_some().into()), ("modelo", crate::diag::text(&model))]);
+        crate::diag::info("meetings: saving the result", &[("page", crate::diag::text(&page_id)), ("lines", segs.len().into()), ("bookmarks", bookmarks.len().into()), ("ms", dur.into()), ("with_audio", audio.is_some().into()), ("model", crate::diag::text(&model))]);
         cx.spawn(async move |this, cx| {
             let (p2, b2) = (page_id.clone(), block_id.clone());
             let block = cx
                 .background_spawn(async move { open_reader(&db).and_then(|s| s.load_blocks(&p2)).ok().and_then(|bs| bs.into_iter().find(|b| b.id == b2)) })
                 .await;
             let Some(mut b) = block else {
-                crate::diag::error("reuniones: el bloque de la reunión ya no está al guardar", &[("pagina", crate::diag::text(&page_id)), ("bloque", crate::diag::text(&block_id)), ("lineas", segs.len().into())]);
+                crate::diag::error("meetings: meeting block is gone at save time", &[("page", crate::diag::text(&page_id)), ("block", crate::diag::text(&block_id)), ("lines", segs.len().into())]);
                 return;
             };
             meeting::store_recording(&mut b, &segs, started, dur, &model);
@@ -1547,7 +1547,7 @@ impl FolioApp {
                         b.extra.insert("url".into(), url.into());
                         stored_ok = true;
                     }
-                    Err(e) => crate::diag::error("reuniones: no se pudo guardar el audio en la libreta", &[("error", crate::diag::err(&e)), ("ms_audio", dur.into())]),
+                    Err(e) => crate::diag::error("meetings: could not save the audio in the notebook", &[("error", crate::diag::err(&e)), ("audio_ms", dur.into())]),
                 }
             }
             this.update(cx, |this, cx| {
@@ -1580,7 +1580,7 @@ impl FolioApp {
 
     fn meet_failed(&mut self, cx: &mut Context<Self>) {
         if let Some(e) = self.meet.live.as_ref().and_then(|l| l.failed.clone()) {
-            crate::diag::error("reuniones: la grabación terminó con error", &[("error", crate::diag::text(format!("{e:?}")))]);
+            crate::diag::error("meetings: recording ended with an error", &[("error", crate::diag::text(format!("{e:?}")))]);
             self.meet.problems.push(e);
         }
         cx.notify();
@@ -2341,9 +2341,9 @@ impl FolioApp {
             return;
         }
         self.meet.engine.set_choice(crate::meeting_prefs::choice(cx));
-        crate::diag::info("reuniones: recuperando una grabación interrumpida", &[("sesion", crate::diag::text(id)), ("guardado_ms", r.kept_ms.into()), ("pagina_conocida", r.page_id.is_some().into())]);
+        crate::diag::info("meetings: recovering an interrupted recording", &[("session", crate::diag::text(id)), ("kept_ms", r.kept_ms.into()), ("known_page", r.page_id.is_some().into())]);
         if let Err(e) = self.meet.engine.recover(id) {
-            crate::diag::warn("reuniones: no se pudo recuperar", &[("sesion", crate::diag::text(id)), ("error", crate::diag::text(format!("{e:?}")))]);
+            crate::diag::warn("meetings: recovery failed", &[("session", crate::diag::text(id)), ("error", crate::diag::text(format!("{e:?}")))]);
             self.meet.problems.push(e);
             cx.notify();
             return;

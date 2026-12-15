@@ -138,8 +138,8 @@ pub fn show_if_hidden(cx: &mut App) {
 fn run(c: Cmd, cx: &mut App) {
     let Some(main) = cx.try_global::<Shell>().map(|s| s.main) else { return };
     crate::diag::info(
-        "bandeja: acción del menú o del icono",
-        &[("accion", match c { Cmd::Show => "mostrar", Cmd::Search => "buscar", Cmd::NewMeeting => "nueva reunión", Cmd::Lock => "bloquear", Cmd::StopRecording => "detener grabación", Cmd::Quit => "salir" }.into())],
+        "tray: menu or icon action",
+        &[("action", match c { Cmd::Show => "show", Cmd::Search => "search", Cmd::NewMeeting => "new meeting", Cmd::Lock => "lock", Cmd::StopRecording => "stop recording", Cmd::Quit => "quit" }.into())],
     );
     match c {
         Cmd::Show => show_main(cx),
@@ -169,7 +169,7 @@ pub fn should_close(cx: &mut App) -> bool {
     }
     let (hwnd, main, prefs) = (s.hwnd, s.main.into(), cx.global::<PrefsGlobal>().0.clone());
     if prefs.close_to_tray && tray::SUPPORTED {
-        crate::diag::info("sistema: se cierra la ventana a la bandeja", &[("aviso_ya_mostrado", prefs.tray_notice_shown.into())]);
+        crate::diag::info("tray: closing the window to the tray", &[("notice_already_shown", prefs.tray_notice_shown.into())]);
         tray::window::hide(hwnd, main, cx);
         if !prefs.tray_notice_shown {
             let (title, body) = crate::wording::tray_notice();
@@ -188,7 +188,7 @@ pub fn should_close(cx: &mut App) -> bool {
         }
         return false;
     }
-    crate::diag::info("sistema: se cierra la ventana (el ajuste «cerrar a la bandeja» está apagado o no hay bandeja)", &[]);
+    crate::diag::info("tray: closing the window (the close-to-tray setting is off or there is no tray)", &[]);
     cx.defer(request_quit);
     false
 }
@@ -197,7 +197,7 @@ pub fn should_close(cx: &mut App) -> bool {
 pub fn visibility_changed(vis: WindowVisibility, cx: &mut App) {
     let Some((hwnd, main)) = cx.try_global::<Shell>().map(|s| (s.hwnd, s.main.into())) else { return };
     if vis == WindowVisibility::Hidden && tray::window::is_minimized(hwnd) && cx.global::<PrefsGlobal>().0.minimize_to_tray {
-        crate::diag::debug("sistema: se minimiza a la bandeja", &[]);
+        crate::diag::debug("tray: minimizing to the tray", &[]);
         tray::window::hide(hwnd, main, cx);
     }
 }
@@ -218,7 +218,7 @@ pub fn request_quit(cx: &mut App) {
         quit_now(cx);
         return;
     }
-    crate::diag::info("sistema: salir pedido con una reunión en marcha, se pregunta", &[("grabando", recording.into())]);
+    crate::diag::info("shutdown: quit requested with a meeting in progress, asking", &[("recording", recording.into())]);
     cx.global_mut::<Shell>().asking = true;
     let text = if recording {
         "Hay una grabación de reunión en curso.\n\n¿Detenerla, guardar la reunión y salir de Folio?"
@@ -230,7 +230,7 @@ pub fn request_quit(cx: &mut App) {
     cx.spawn(async move |cx| {
         let yes = answer.await.unwrap_or(false);
         cx.update(|cx| cx.global_mut::<Shell>().asking = false);
-        crate::diag::info("sistema: respuesta a «¿salir con la reunión en marcha?»", &[("salir", yes.into())]);
+        crate::diag::info("shutdown: answer to the quit-with-meeting question", &[("quit", yes.into())]);
         if !yes {
             return;
         }
@@ -257,7 +257,7 @@ pub fn request_quit(cx: &mut App) {
 
 /// Quit at once (no question, never to the tray): also when an update takes over.
 pub(crate) fn quit_now(cx: &mut App) {
-    crate::diag::info("sistema: Folio se cierra", &[]);
+    crate::diag::info("shutdown: Folio is quitting", &[]);
     if cx.has_global::<Shell>() {
         cx.global_mut::<Shell>().quitting = true;
     }

@@ -158,15 +158,15 @@ fn err(out: &Out, slot: Option<Slot>, kind: ErrKind, message: impl Into<String>)
 
 fn message(kind: ErrKind) -> &'static str {
     match kind {
-        ErrKind::ServerMissing => "Falta llama-server",
-        ErrKind::ModelMissing => "No existe el fichero del modelo",
-        ErrKind::OutOfMemory => "Sin memoria suficiente para el modelo",
-        ErrKind::BadModel => "El modelo no se pudo leer",
-        ErrKind::Gpu => "Error de la tarjeta gráfica",
-        ErrKind::Timeout => "El modelo no estuvo listo a tiempo",
-        ErrKind::Exited => "llama-server terminó",
-        ErrKind::Spawn => "No se pudo iniciar llama-server",
-        ErrKind::BadCommand => "Orden no válida",
+        ErrKind::ServerMissing => "llama-server is missing",
+        ErrKind::ModelMissing => "model file does not exist",
+        ErrKind::OutOfMemory => "not enough memory for the model",
+        ErrKind::BadModel => "model could not be read",
+        ErrKind::Gpu => "graphics card error",
+        ErrKind::Timeout => "model not ready in time",
+        ErrKind::Exited => "llama-server ended",
+        ErrKind::Spawn => "could not start llama-server",
+        ErrKind::BadCommand => "invalid command",
     }
 }
 
@@ -207,8 +207,8 @@ fn main() {
         // which llama-server this is, once, without holding up the first load
         let (o, out) = (opts.clone(), out.clone());
         let _ = std::thread::Builder::new().name("llama-version".into()).spawn(move || {
-            let text = server::version(&o.dir).unwrap_or_else(|| "no se pudo leer".into());
-            note(&out, None, LogLevel::Info, format!("llama-server {text}; carpeta {}; worker {VERSION} (protocolo {PROTOCOL})", o.dir.display()));
+            let text = server::version(&o.dir).unwrap_or_else(|| "unreadable".into());
+            note(&out, None, LogLevel::Info, format!("llama-server {text}; dir {}; worker {VERSION} (protocol {PROTOCOL})", o.dir.display()));
         });
     }
     let mut slots: HashMap<Slot, Slotted> = HashMap::new();
@@ -249,7 +249,7 @@ fn handle(cmd: Cmd, opts: &Arc<Opts>, reaper: &sys::Reaper, slots: &mut HashMap<
             }
             // another model in the slot: free its memory first
             if slots.remove(&slot).is_some() {
-                note(out, Some(slot), LogLevel::Info, "llama-server anterior detenido para cargar otro modelo u otra configuración");
+                note(out, Some(slot), LogLevel::Info, "previous llama-server stopped to load another model or configuration");
             }
             let timeout = Duration::from_secs(timeout_secs.unwrap_or(300).max(1));
             match Running::start(&opts.dir, &spec, reaper, &sink(out)) {
@@ -259,7 +259,7 @@ fn handle(cmd: Cmd, opts: &Arc<Opts>, reaper: &sys::Reaper, slots: &mut HashMap<
                         Some(slot),
                         LogLevel::Info,
                         format!(
-                            "llama-server arrancado: pid {} puerto {} modelo {} contexto {} capas_gpu {} hilos {} razonamiento {:?} visión {} espera_máx {}s",
+                            "llama-server started: pid {} port {} model {} context {} gpu_layers {} threads {} reasoning {:?} vision {} max_wait {}s",
                             run.pid(),
                             run.port,
                             file_name(&spec.model),
@@ -274,14 +274,14 @@ fn handle(cmd: Cmd, opts: &Arc<Opts>, reaper: &sys::Reaper, slots: &mut HashMap<
                     slots.insert(slot, Slotted::Loading { run, spec, timeout, idle, retries: 0 });
                 }
                 Err((kind, m)) => {
-                    note(out, Some(slot), LogLevel::Warn, format!("llama-server no arrancó ({kind:?}): {m}"));
+                    note(out, Some(slot), LogLevel::Warn, format!("llama-server did not start ({kind:?}): {m}"));
                     err(out, Some(slot), kind, m)
                 }
             }
         }
         Cmd::Unload { slot } => {
             if slots.remove(&slot).is_some() {
-                note(out, Some(slot), LogLevel::Info, "llama-server detenido a petición de Folio");
+                note(out, Some(slot), LogLevel::Info, "llama-server stopped at Folio's request");
                 emit(out, &Ev::Unloaded { slot, reason: Reason::Asked });
             }
         }
@@ -310,7 +310,7 @@ fn tick(opts: &Opts, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, o
                         out,
                         Some(slot),
                         LogLevel::Warn,
-                        format!("llama-server terminó al cargar: {} tras {:.1}s, clasificado como {kind:?}, puerto ocupado {}", run.exit.as_deref().unwrap_or("?"), run.started.elapsed().as_secs_f64(), run.port_clash()),
+                        format!("llama-server ended while loading: {} after {:.1}s, classified as {kind:?}, port busy {}", run.exit.as_deref().unwrap_or("?"), run.started.elapsed().as_secs_f64(), run.port_clash()),
                     );
                     if run.port_clash() && retries < 2 {
                         // the free port was taken between choosing it and llama-server binding it
@@ -331,7 +331,7 @@ fn tick(opts: &Opts, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, o
                     emit(out, &Ev::Loaded { slot, base_url: run.base_url(), api_key: run.key.clone(), secs, pid: run.pid() });
                     Some(Slotted::Loaded { run, spec, last: Instant::now(), idle })
                 } else if run.started.elapsed() > timeout {
-                    note(out, Some(slot), LogLevel::Warn, format!("llama-server no estuvo listo en {}s (pid {}); se detiene", timeout.as_secs(), run.pid()));
+                    note(out, Some(slot), LogLevel::Warn, format!("llama-server not ready in {}s (pid {}); stopping", timeout.as_secs(), run.pid()));
                     err(out, Some(slot), ErrKind::Timeout, message(ErrKind::Timeout));
                     None
                 } else {
@@ -340,12 +340,12 @@ fn tick(opts: &Opts, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, o
             }
             Slotted::Loaded { mut run, spec, last, idle } => {
                 if let Some(kind) = run.exited() {
-                    note(out, Some(slot), LogLevel::Warn, format!("llama-server se cerró con el modelo cargado: {} (clasificado {kind:?})", run.exit.as_deref().unwrap_or("?")));
+                    note(out, Some(slot), LogLevel::Warn, format!("llama-server closed with the model loaded: {} (classified {kind:?})", run.exit.as_deref().unwrap_or("?")));
                     err(out, Some(slot), kind, message(kind));
                     emit(out, &Ev::Unloaded { slot, reason: Reason::Crashed });
                     None
                 } else if last.elapsed() > idle {
-                    note(out, Some(slot), LogLevel::Info, format!("llama-server se descarga por inactividad ({}s): pid {}", idle.as_secs(), run.pid()));
+                    note(out, Some(slot), LogLevel::Info, format!("llama-server unloaded for inactivity ({}s): pid {}", idle.as_secs(), run.pid()));
                     drop(run);
                     emit(out, &Ev::Unloaded { slot, reason: Reason::Idle });
                     None

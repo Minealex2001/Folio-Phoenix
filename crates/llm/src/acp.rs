@@ -143,9 +143,9 @@ pub fn start_login(cli: &Path, host: &str) -> std::io::Result<Child> {
     }
     let started = Instant::now();
     let mut child = command(cli, &args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().inspect_err(|e| {
-        folio_log::warn("llm: no se pudo iniciar el inicio de sesión de Copilot", &[("cli", cli.into()), ("error", folio_log::err(e))]);
+        folio_log::warn("llm: could not start Copilot login", &[("cli", cli.into()), ("error", folio_log::err(e))]);
     })?;
-    folio_log::info("llm: inicio de sesión de Copilot iniciado", &[("pid", child.id().into()), ("cli", cli.into()), ("enterprise", (!host.is_empty()).into()), ("tiempo_ms", folio_log::since(started))]);
+    folio_log::info("llm: Copilot login started", &[("pid", child.id().into()), ("cli", cli.into()), ("enterprise", (!host.is_empty()).into()), ("ms", folio_log::since(started))]);
     // stderr is read (a full pipe would stop the CLI) and only error lines are kept: it can show the device code
     if let Some(err) = child.stderr.take() {
         let pid = child.id();
@@ -153,7 +153,7 @@ pub fn start_login(cli: &Path, host: &str) -> std::io::Result<Child> {
             for line in BufReader::new(err).lines().map_while(Result::ok) {
                 let lower = line.to_ascii_lowercase();
                 if !lower.contains("code") && !lower.contains("http") && ["error", "fail", "denied", "expired", "timeout"].iter().any(|k| lower.contains(k)) {
-                    folio_log::warn("llm: stderr del inicio de sesión de Copilot", &[("pid", pid.into()), ("texto", folio_log::text(line.trim().chars().take(200).collect::<String>()))]);
+                    folio_log::warn("llm: Copilot login stderr", &[("pid", pid.into()), ("text", folio_log::text(line.trim().chars().take(200).collect::<String>()))]);
                 }
             }
         });
@@ -450,7 +450,7 @@ fn spawn_retrying(cmd: &mut Command) -> std::io::Result<std::process::Child> {
 
 impl Session {
     fn start(cli: &Path, args: &[String], host: Option<&str>, timeout: Duration) -> Result<Self, LlmError> {
-        let cwd = tempfile::Builder::new().prefix("folio-copilot-").tempdir().map_err(|e| LlmError::new(ErrorKind::Engine, "No se pudo preparar una carpeta temporal para Copilot.").with_detail(format!("carpeta temporal: {e}")))?;
+        let cwd = tempfile::Builder::new().prefix("folio-copilot-").tempdir().map_err(|e| LlmError::new(ErrorKind::Engine, "No se pudo preparar una carpeta temporal para Copilot.").with_detail(format!("temp dir: {e}")))?;
         let mut cmd = command(cli, args);
         if let Some(h) = host {
             // the user's GitHub Enterprise Cloud (data residency), for this process only
@@ -461,15 +461,15 @@ impl Session {
         let started = Instant::now();
         let mut child = spawn_retrying(&mut cmd)
             .map_err(|e| {
-                folio_log::warn("llm: no se pudo iniciar GitHub Copilot CLI", &[("cli", cli.into()), ("error", folio_log::err(&e))]);
+                folio_log::warn("llm: could not start GitHub Copilot CLI", &[("cli", cli.into()), ("error", folio_log::err(&e))]);
                 match e.kind() {
-                    std::io::ErrorKind::NotFound => LlmError::new(ErrorKind::Engine, NOT_INSTALLED).with_detail(format!("al iniciar {}: {e}", cli.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
-                    _ => LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail(format!("al iniciar el CLI: {e}")),
+                    std::io::ErrorKind::NotFound => LlmError::new(ErrorKind::Engine, NOT_INSTALLED).with_detail(format!("starting {}: {e}", cli.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
+                    _ => LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail(format!("starting the CLI: {e}")),
                 }
             })?;
         folio_log::info(
             "llm: GitHub Copilot CLI iniciado",
-            &[("pid", child.id().into()), ("cli", cli.into()), ("argumentos", folio_log::text(args.join(" "))), ("host_enterprise", host.is_some().into()), ("tiempo_ms", folio_log::since(started))],
+            &[("pid", child.id().into()), ("cli", cli.into()), ("args", folio_log::text(args.join(" "))), ("enterprise_host", host.is_some().into()), ("ms", folio_log::since(started))],
         );
         if let Some(err) = child.stderr.take() {
             let pid = child.id();
@@ -479,18 +479,18 @@ impl Session {
                     match copilot_stderr_line(&line) {
                         Some(level_warn) if sent < 80 => {
                             sent += 1;
-                            let f = [("pid", pid.into()), ("texto", folio_log::text(line.trim().chars().take(240).collect::<String>()))];
-                            if level_warn { folio_log::warn("llm: stderr de GitHub Copilot CLI", &f) } else { folio_log::debug("llm: stderr de GitHub Copilot CLI", &f) }
+                            let f = [("pid", pid.into()), ("text", folio_log::text(line.trim().chars().take(240).collect::<String>()))];
+                            if level_warn { folio_log::warn("llm: GitHub Copilot CLI stderr", &f) } else { folio_log::debug("llm: GitHub Copilot CLI stderr", &f) }
                         }
                         _ => dropped += 1,
                     }
                 }
                 if dropped > 0 {
-                    folio_log::debug("llm: stderr de GitHub Copilot CLI, líneas no registradas", &[("pid", pid.into()), ("líneas", dropped.into())]);
+                    folio_log::debug("llm: GitHub Copilot CLI stderr, lines not logged", &[("pid", pid.into()), ("lines", dropped.into())]);
                 }
             });
         }
-        let stdout = child.stdout.take().ok_or_else(|| LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail("el proceso no tiene stdout"))?;
+        let stdout = child.stdout.take().ok_or_else(|| LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail("process has no stdout"))?;
         let stdin = child.stdin.take();
         let (tx, lines) = channel();
         std::thread::Builder::new()
@@ -503,7 +503,7 @@ impl Session {
                     }
                 }
             })
-            .map_err(|e| LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail(format!("no se pudo crear el hilo lector: {e}")))?;
+            .map_err(|e| LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail(format!("could not create reader thread: {e}")))?;
         let mut s = Self { child, stdin, lines, next_id: 0, timeout, cwd, tools: None, titles: HashMap::new() };
         let cancel = CancelToken::new();
         let init = json!({
@@ -514,8 +514,8 @@ impl Session {
         let hs = Instant::now();
         let r = s.call("initialize", init, &cancel, None, &mut |_| {})?;
         folio_log::debug(
-            "llm: GitHub Copilot, apretón de manos hecho",
-            &[("protocolo_agente", r.get("protocolVersion").and_then(Value::as_u64).into()), ("agente", r.pointer("/agentInfo/name").and_then(Value::as_str).map(folio_log::text).into()), ("versión_agente", r.pointer("/agentInfo/version").and_then(Value::as_str).map(folio_log::text).into()), ("tiempo_ms", folio_log::since(hs))],
+            "llm: GitHub Copilot handshake done",
+            &[("agent_protocol", r.get("protocolVersion").and_then(Value::as_u64).into()), ("agent", r.pointer("/agentInfo/name").and_then(Value::as_str).map(folio_log::text).into()), ("agent_version", r.pointer("/agentInfo/version").and_then(Value::as_str).map(folio_log::text).into()), ("ms", folio_log::since(hs))],
         );
         Ok(s)
     }
@@ -524,11 +524,11 @@ impl Session {
     fn gone(&mut self, what: &str) -> LlmError {
         std::thread::sleep(Duration::from_millis(50));
         let exit = match self.child.try_wait() {
-            Ok(Some(st)) => format!("el CLI terminó ({})", st.code().map(|c| format!("código {c}")).unwrap_or_else(|| "sin código, por señal".into())),
-            Ok(None) => "el CLI sigue en marcha".to_string(),
-            Err(e) => format!("estado del CLI desconocido: {e}"),
+            Ok(Some(st)) => format!("CLI ended ({})", st.code().map(|c| format!("code {c}")).unwrap_or_else(|| "no code, by signal".into())),
+            Ok(None) => "CLI still running".to_string(),
+            Err(e) => format!("CLI status unknown: {e}"),
         };
-        folio_log::warn("llm: GitHub Copilot CLI se cerró", &[("pid", self.child.id().into()), ("situación", folio_log::text(what)), ("proceso", folio_log::text(&exit))]);
+        folio_log::warn("llm: GitHub Copilot CLI closed", &[("pid", self.child.id().into()), ("situation", folio_log::text(what)), ("process", folio_log::text(&exit))]);
         LlmError::new(ErrorKind::Engine, "GitHub Copilot CLI se cerró sin responder.").with_detail(format!("{what}; {exit}"))
     }
 
@@ -539,7 +539,7 @@ impl Session {
     /// A new session in the empty folder, with these MCP servers (none: only questions).
     fn open(&mut self, cancel: &CancelToken, servers: Vec<Value>) -> Result<String, LlmError> {
         let r = self.call("session/new", json!({ "cwd": self.cwd_str(), "mcpServers": servers }), cancel, None, &mut |_| {})?;
-        r.get("sessionId").and_then(Value::as_str).map(str::to_string).ok_or_else(|| garbled("session/new sin sessionId"))
+        r.get("sessionId").and_then(Value::as_str).map(str::to_string).ok_or_else(|| garbled("session/new without sessionId"))
     }
 
     fn send(&mut self, v: &Value) -> Result<(), LlmError> {
@@ -577,8 +577,8 @@ impl Session {
                 Ok(l) => l,
                 Err(RecvTimeoutError::Timeout) => {
                     if idle.elapsed() > self.timeout {
-                        folio_log::warn("llm: GitHub Copilot no responde", &[("pid", self.child.id().into()), ("método", folio_log::text(method)), ("espera_s", self.timeout.as_secs().into())]);
-                        return Err(LlmError::new(ErrorKind::Network, "GitHub Copilot tardó demasiado en responder.").with_detail(format!("sin mensajes del CLI en {} s esperando la respuesta a {method}", self.timeout.as_secs())));
+                        folio_log::warn("llm: GitHub Copilot not responding", &[("pid", self.child.id().into()), ("method", folio_log::text(method)), ("wait_s", self.timeout.as_secs().into())]);
+                        return Err(LlmError::new(ErrorKind::Network, "GitHub Copilot tardó demasiado en responder.").with_detail(format!("no CLI messages in {} s waiting for the reply to {method}", self.timeout.as_secs())));
                     }
                     continue;
                 }
@@ -609,7 +609,7 @@ impl Session {
                 (Some(rid), None) if rid.as_u64() == Some(id) => {
                     if let Some(e) = msg.get("error") {
                         let err = rpc_error(e, method);
-                        folio_log::warn("llm: GitHub Copilot devolvió un error JSON-RPC", &[("método", folio_log::text(method)), ("detalle", folio_log::text(err.detail.as_deref().unwrap_or(""))), ("tipo", crate::engine::kind_word(err.kind).into())]);
+                        folio_log::warn("llm: GitHub Copilot returned a JSON-RPC error", &[("method", folio_log::text(method)), ("detail", folio_log::text(err.detail.as_deref().unwrap_or(""))), ("kind", crate::engine::kind_word(err.kind).into())]);
                         return Err(err);
                     }
                     return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
@@ -703,14 +703,14 @@ impl Drop for Session {
         let until = Instant::now() + Duration::from_millis(500);
         while Instant::now() < until {
             if let Ok(Some(st)) = self.child.try_wait() {
-                folio_log::debug("llm: GitHub Copilot CLI terminado", &[("pid", self.child.id().into()), ("salida", st.code().into())]);
+                folio_log::debug("llm: GitHub Copilot CLI ended", &[("pid", self.child.id().into()), ("exit", st.code().into())]);
                 return;
             }
             std::thread::sleep(Duration::from_millis(25));
         }
         let _ = self.child.kill();
         let st = self.child.wait();
-        folio_log::debug("llm: GitHub Copilot CLI terminado a la fuerza", &[("pid", self.child.id().into()), ("salida", st.ok().and_then(|s| s.code()).into())]);
+        folio_log::debug("llm: GitHub Copilot CLI killed", &[("pid", self.child.id().into()), ("exit", st.ok().and_then(|s| s.code()).into())]);
     }
 }
 
@@ -739,7 +739,7 @@ fn copilot_stderr_line(line: &str) -> Option<bool> {
 fn rpc_error(e: &Value, method: &str) -> LlmError {
     let code = e.get("code").and_then(Value::as_i64).unwrap_or(0);
     let raw = e.get("message").and_then(Value::as_str).unwrap_or("");
-    let detail = format!("{method}: código JSON-RPC {code}: {raw}");
+    let detail = format!("{method}: JSON-RPC code {code}: {raw}");
     let msg = raw.to_lowercase();
     rpc_kind(code, &msg).with_detail(detail)
 }

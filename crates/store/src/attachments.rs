@@ -373,8 +373,8 @@ fn register(
 /// One line per attachment stored or refused: size, MIME type, hash, never the name.
 fn log_attachment(origin: &'static str, bytes: u64, r: &Result<AttachmentInfo>) {
     match r {
-        Ok(i) => folio_log::info("almacen: adjunto guardado", &[("origen", origin.into()), ("bytes", bytes.into()), ("mime", folio_log::text(&i.mime)), ("hash", folio_log::text(&i.hash))]),
-        Err(e) => folio_log::warn("almacen: no se pudo guardar el adjunto", &[("origen", origin.into()), ("bytes", bytes.into()), ("error", folio_log::err(e))]),
+        Ok(i) => folio_log::info("store: attachment saved", &[("source", origin.into()), ("bytes", bytes.into()), ("mime", folio_log::text(&i.mime)), ("hash", folio_log::text(&i.hash))]),
+        Err(e) => folio_log::warn("store: could not save attachment", &[("source", origin.into()), ("bytes", bytes.into()), ("error", folio_log::err(e))]),
     }
 }
 
@@ -645,7 +645,7 @@ impl Store {
         let dir = self.attachments_dir();
         let mut rep = GcReport::default();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate).inspect_err(|e| {
-            folio_log::warn("almacen: la limpieza de adjuntos no pudo empezar", &[("error", folio_log::err(e))]);
+            folio_log::warn("store: attachment cleanup could not start", &[("error", folio_log::err(e))]);
         })?;
         let doomed: Vec<(String, i64)> = {
             let mut st = tx.prepare(
@@ -692,7 +692,7 @@ impl Store {
             }
         }
         if rep.removed + rep.stray_files_removed > 0 {
-            folio_log::info("almacen: limpieza de adjuntos", &[("borrados", rep.removed.into()), ("liberado_bytes", rep.freed_bytes.into()), ("sueltos", rep.stray_files_removed.into()), ("en_espera", rep.kept_in_grace.into())]);
+            folio_log::info("store: attachment cleanup", &[("deleted", rep.removed.into()), ("freed_bytes", rep.freed_bytes.into()), ("stray_files", rep.stray_files_removed.into()), ("in_grace", rep.kept_in_grace.into())]);
         }
         Ok(rep)
     }
@@ -735,9 +735,9 @@ impl Store {
             }
         }
         if rep.missing.is_empty() && rep.corrupt.is_empty() {
-            folio_log::debug("almacen: adjuntos verificados", &[("comprobados", rep.checked.into()), ("bytes", rep.bytes_hashed.into()), ("sueltos", rep.stray_files.len().into())]);
+            folio_log::debug("store: attachments verified", &[("checked", rep.checked.into()), ("bytes", rep.bytes_hashed.into()), ("stray_files", rep.stray_files.len().into())]);
         } else {
-            folio_log::error("almacen: adjuntos dañados o ausentes", &[("comprobados", rep.checked.into()), ("ausentes", rep.missing.len().into()), ("corruptos", rep.corrupt.len().into()), ("sueltos", rep.stray_files.len().into())]);
+            folio_log::error("store: damaged or missing attachments", &[("checked", rep.checked.into()), ("missing", rep.missing.len().into()), ("corrupt", rep.corrupt.len().into()), ("stray_files", rep.stray_files.len().into())]);
         }
         Ok(rep)
     }

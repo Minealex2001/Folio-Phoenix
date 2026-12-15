@@ -532,12 +532,12 @@ impl Store {
     /// A cancel returns [`Cancelled`] (pages rolled back); the caller removes the new notebook.
     pub fn import_old_vault(&mut self, v: &OldVault, key: Option<&OldKey>, progress: OldProgress) -> Result<ImportReport> {
         let t0 = Instant::now();
-        folio_log::info("importar: libreta de la app antigua", &[("origen", v.dir.as_path().into()), ("cifrada", v.encrypted.into()), ("formato", folio_log::text(format!("{:?}", v.format)))]);
+        folio_log::info("import: old-app notebook", &[("source", v.dir.as_path().into()), ("encrypted", v.encrypted.into()), ("format", folio_log::text(format!("{:?}", v.format)))]);
         let r = self.import_old_vault_inner(v, key, progress);
         match &r {
-            Ok(rep) => folio_log::info("importar: libreta de la app antigua terminada", &[("paginas", rep.pages.into()), ("bloques", rep.blocks.into()), ("ms", folio_log::since(t0))]),
-            Err(e) if e.downcast_ref::<Cancelled>().is_some() => folio_log::info("importar: cancelada", &[("ms", folio_log::since(t0))]),
-            Err(e) => folio_log::error("importar: falló la libreta de la app antigua", &[("origen", v.dir.as_path().into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+            Ok(rep) => folio_log::info("import: old-app notebook finished", &[("pages", rep.pages.into()), ("blocks", rep.blocks.into()), ("ms", folio_log::since(t0))]),
+            Err(e) if e.downcast_ref::<Cancelled>().is_some() => folio_log::info("import: cancelled", &[("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::error("import: old-app notebook failed", &[("source", v.dir.as_path().into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
         }
         r
     }

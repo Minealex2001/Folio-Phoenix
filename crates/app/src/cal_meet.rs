@@ -640,7 +640,7 @@ impl FolioApp {
                 }
                 match res {
                     Ok(look) => this.cal_meet_looked(look, after, clock.now_ms, cx),
-                    Err(e) => crate::diag::warn("calendario: no se pudieron mirar las reuniones del calendario", &[("error", crate::diag::err(&e))]),
+                    Err(e) => crate::diag::warn("calendar: could not check the calendar meetings", &[("error", crate::diag::err(&e))]),
                 }
             });
         }));
@@ -685,8 +685,8 @@ impl FolioApp {
                 continue;
             }
             crate::diag::info(
-                "calendario: reunión del calendario, acción",
-                &[("accion", match act { Act::Notice { .. } => "aviso", Act::Prepare => "preparar nota", Act::Record => "grabar sin preguntar" }.into()), ("tipo", crate::cal_accounts::provider_word(&u.ev.provider).into())],
+                "calendar: calendar meeting, action",
+                &[("action", match act { Act::Notice { .. } => "notice", Act::Prepare => "prepare note", Act::Record => "record without asking" }.into()), ("kind", crate::cal_accounts::provider_word(&u.ev.provider).into())],
             );
             match act {
                 Act::Notice { lead } => self.cal_meet_notice(&u, lead, cx),
@@ -736,7 +736,7 @@ impl FolioApp {
             self.cal_meet_begin(ev.clone(), note, false, cx).is_ok()
         };
         if !started {
-            crate::diag::warn("calendario: no se pudo grabar sin preguntar", &[("tipo", crate::cal_accounts::provider_word(&ev.provider).into()), ("ocupado", self.meet.busy().into())]);
+            crate::diag::warn("calendar: could not record without asking", &[("kind", crate::cal_accounts::provider_word(&ev.provider).into()), ("busy", self.meet.busy().into())]);
         }
         if started {
             self.toast(format!("Grabando «{}» sin preguntar", ev.title_text()), folio_ui::overlays::ToastTone::Neutral, Some(("Detener", std::rc::Rc::new(|app: &mut FolioApp, cx: &mut Context<FolioApp>| app.meet_live_cmd(crate::meeting_page::LiveCmd::Stop, cx)))), cx);
@@ -800,7 +800,7 @@ impl FolioApp {
                     return;
                 }
                 Err(e) => {
-                    crate::diag::warn("calendario: no se pudo empezar a grabar el evento", &[("tipo", crate::cal_accounts::provider_word(&ev.provider).into()), ("error", crate::diag::text(format!("{e:?}")))]);
+                    crate::diag::warn("calendar: could not start recording the event", &[("kind", crate::cal_accounts::provider_word(&ev.provider).into()), ("error", crate::diag::text(format!("{e:?}")))]);
                 }
             }
         }

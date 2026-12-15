@@ -158,7 +158,7 @@ impl Tally {
 /// Log what a conversion could not carry over: kind and count (never the examples, they are page or file names).
 pub(crate) fn log_tally(event: &'static str, t: &Tally) {
     for (what, n, _) in &t.0 {
-        folio_log::info(event, &[("tipo", folio_log::text(what)), ("cantidad", (*n).into())]);
+        folio_log::info(event, &[("kind", folio_log::text(what)), ("count", (*n).into())]);
     }
 }
 

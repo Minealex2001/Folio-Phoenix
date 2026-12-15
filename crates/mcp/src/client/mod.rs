@@ -202,13 +202,13 @@ pub struct McpError {
 /// A word for the log.
 pub(crate) fn kind_word(k: &ErrorKind) -> &'static str {
     match k {
-        ErrorKind::Spawn => "arranque",
-        ErrorKind::Transport => "transporte",
-        ErrorKind::Timeout => "tiempo_agotado",
-        ErrorKind::Cancelled => "cancelado",
-        ErrorKind::Auth => "autenticacion",
-        ErrorKind::Protocol => "protocolo",
-        ErrorKind::Unsupported => "no_soportado",
+        ErrorKind::Spawn => "spawn",
+        ErrorKind::Transport => "transport",
+        ErrorKind::Timeout => "timeout",
+        ErrorKind::Cancelled => "cancelled",
+        ErrorKind::Auth => "auth",
+        ErrorKind::Protocol => "protocol",
+        ErrorKind::Unsupported => "unsupported",
         ErrorKind::Rpc(_) => "rpc",
     }
 }
@@ -216,20 +216,20 @@ pub(crate) fn kind_word(k: &ErrorKind) -> &'static str {
 /// An error as log fields: its kind, the JSON-RPC code, the HTTP status and what the server said, which is a
 /// technical text (the server's own error message, cut), not Folio's Spanish one.
 pub(crate) fn error_fields(e: &McpError) -> Vec<(&'static str, folio_log::Value)> {
-    let mut v: Vec<(&'static str, folio_log::Value)> = vec![("tipo", kind_word(&e.kind).into()), ("mensaje", folio_log::text(&e.message))];
+    let mut v: Vec<(&'static str, folio_log::Value)> = vec![("kind", kind_word(&e.kind).into()), ("message", folio_log::text(&e.message))];
     if let ErrorKind::Rpc(code) = e.kind {
-        v.push(("codigo_rpc", code.into()));
+        v.push(("rpc_code", code.into()));
     } else if let Some(c) = e.rpc_code() {
-        v.push(("codigo_rpc", c.into()));
+        v.push(("rpc_code", c.into()));
     }
     if let Some(s) = e.status {
-        v.push(("estado_http", s.into()));
+        v.push(("status", s.into()));
     }
     if let Some(m) = e.rpc.as_ref().and_then(|r| r.get("message")).and_then(Value::as_str) {
-        v.push(("rpc_mensaje", folio_log::text(m)));
+        v.push(("rpc_message", folio_log::text(m)));
     }
     if let Some(c) = &e.challenge {
-        v.push(("desafio", folio_log::text(format!("{c:?}").chars().take(200).collect::<String>())));
+        v.push(("challenge", folio_log::text(format!("{c:?}").chars().take(200).collect::<String>())));
     }
     v
 }
@@ -453,13 +453,13 @@ impl McpClient {
     pub fn connect(spec: ServerSpec, opts: ClientOptions, cancel: &dyn Fn() -> bool) -> Result<McpClient, McpError> {
         let t = std::time::Instant::now();
         let (transport, place) = place_of(&spec);
-        folio_log::info("mcp: conectando con un servidor externo", &[("transporte", transport.into()), ("destino", folio_log::text(&place)), ("era_conocida", opts.era_hint.map(Era::id).into())]);
+        folio_log::info("mcp: connecting to an external server", &[("transport", transport.into()), ("dest", folio_log::text(&place)), ("known_era", opts.era_hint.map(Era::id).into())]);
         let wire = match open_wire(&spec, &opts) {
             Ok(w) => w,
             Err(e) => {
-                let mut f = vec![("transporte", transport.into()), ("destino", folio_log::text(&place)), ("fase", "abrir".into()), ("tiempo_ms", folio_log::since(t))];
+                let mut f = vec![("transport", transport.into()), ("dest", folio_log::text(&place)), ("phase", "open".into()), ("ms", folio_log::since(t))];
                 f.extend(error_fields(&e));
-                folio_log::warn("mcp: no se pudo conectar con el servidor externo", &f);
+                folio_log::warn("mcp: could not connect to the external server", &f);
                 return Err(e);
             }
         };
@@ -474,25 +474,25 @@ impl McpClient {
             header_params: Mutex::new(HashMap::new()),
         };
         if let Err(e) = c.agree(cancel) {
-            let mut f = vec![("transporte", transport.into()), ("destino", folio_log::text(&place)), ("fase", "negociar".into()), ("tiempo_ms", folio_log::since(t))];
+            let mut f = vec![("transport", transport.into()), ("dest", folio_log::text(&place)), ("phase", "negotiate".into()), ("ms", folio_log::since(t))];
             f.extend(error_fields(&e));
             if e.kind == ErrorKind::Cancelled {
-                folio_log::info("mcp: conexión cancelada", &f);
+                folio_log::info("mcp: connection cancelled", &f);
             } else {
-                folio_log::warn("mcp: no se pudo negociar con el servidor externo", &f);
+                folio_log::warn("mcp: could not negotiate with the external server", &f);
             }
             return Err(e);
         }
         folio_log::info(
-            "mcp: conectado con el servidor externo",
+            "mcp: connected to external server",
             &[
-                ("transporte", transport.into()),
-                ("destino", folio_log::text(&place)),
+                ("transport", transport.into()),
+                ("dest", folio_log::text(&place)),
                 ("era", c.era.id().into()),
-                ("version_protocolo", folio_log::text(&c.version)),
-                ("servidor", folio_log::text(&c.info.name)),
-                ("servidor_version", c.info.version.as_deref().map(folio_log::text).into()),
-                ("tiempo_ms", folio_log::since(t)),
+                ("protocol_version", folio_log::text(&c.version)),
+                ("server", folio_log::text(&c.info.name)),
+                ("server_version", c.info.version.as_deref().map(folio_log::text).into()),
+                ("ms", folio_log::since(t)),
             ],
         );
         Ok(c)
@@ -529,7 +529,7 @@ impl McpClient {
                 Ok(()) => return Ok(()),
                 Err(e) if matches!(e.kind, ErrorKind::Cancelled | ErrorKind::Auth | ErrorKind::Spawn) => return Err(e),
                 Err(e) => {
-                    folio_log::debug("mcp: la pista de era antigua falló, se vuelve a sondear", &[("tipo", kind_word(&e.kind).into())]);
+                    folio_log::debug("mcp: old-era hint failed, probing again", &[("kind", kind_word(&e.kind).into())]);
                     self.respawn_if_dead()?
                 }
             }
@@ -538,7 +538,7 @@ impl McpClient {
             Ok(()) => Ok(()),
             Err(Probe::Fatal(e)) => Err(e),
             Err(Probe::Legacy) => {
-                folio_log::debug("mcp: el servidor no habla la versión moderna, se usa initialize", &[]);
+                folio_log::debug("mcp: server does not speak the modern version, using initialize", &[]);
                 self.respawn_if_dead()?;
                 self.initialize(cancel)
             }
@@ -548,7 +548,7 @@ impl McpClient {
     fn respawn_if_dead(&mut self) -> Result<(), McpError> {
         let dead = !self.wire.lock().unwrap_or_else(|p| p.into_inner()).alive();
         if dead {
-            folio_log::info("mcp: el proceso del servidor murió durante la negociación, se arranca otra vez", &[]);
+            folio_log::info("mcp: server process died during negotiation, restarting it", &[]);
             *self.wire.lock().unwrap_or_else(|p| p.into_inner()) = open_wire(&self.spec, &self.opts)?;
         }
         Ok(())
@@ -655,11 +655,11 @@ impl McpClient {
         let (_, place) = place_of(&self.spec);
         let r = self.list_tools_inner(cancel);
         match &r {
-            Ok(tools) => folio_log::info("mcp: herramientas del servidor externo listadas", &[("destino", folio_log::text(&place)), ("herramientas", tools.len().into()), ("tiempo_ms", folio_log::since(t))]),
+            Ok(tools) => folio_log::info("mcp: external server tools listed", &[("dest", folio_log::text(&place)), ("tools", tools.len().into()), ("ms", folio_log::since(t))]),
             Err(e) => {
-                let mut f = vec![("destino", folio_log::text(&place)), ("tiempo_ms", folio_log::since(t))];
+                let mut f = vec![("dest", folio_log::text(&place)), ("ms", folio_log::since(t))];
                 f.extend(error_fields(e));
-                folio_log::warn("mcp: no se pudo listar las herramientas del servidor externo", &f);
+                folio_log::warn("mcp: could not list the external server tools", &f);
             }
         }
         r
@@ -707,23 +707,23 @@ impl McpClient {
         // Only the size of the arguments: they can hold what the user asked.
         let args_bytes = args.to_string().len();
         let r = self.call_tool_inner(name, args, cancel);
-        let mut f: Vec<(&'static str, folio_log::Value)> = vec![("destino", folio_log::text(&place)), ("herramienta", folio_log::text(name)), ("args_bytes", args_bytes.into()), ("tiempo_ms", folio_log::since(t))];
+        let mut f: Vec<(&'static str, folio_log::Value)> = vec![("dest", folio_log::text(&place)), ("tool", folio_log::text(name)), ("args_bytes", args_bytes.into()), ("ms", folio_log::since(t))];
         match &r {
             Ok(res) => {
                 f.push(("ok", (!res.is_error).into()));
-                f.push(("partes", res.content.len().into()));
+                f.push(("parts", res.content.len().into()));
                 f.push(("chars_texto", res.content.iter().map(|c| if let Content::Text(t) = c { t.chars().count() } else { 0 }).sum::<usize>().into()));
                 if res.is_error {
                     // The tool ran and failed: what it says may hold data, so its text is not logged.
-                    folio_log::warn("mcp: la herramienta externa devolvió un error", &f);
+                    folio_log::warn("mcp: external tool returned an error", &f);
                 } else {
-                    folio_log::info("mcp: herramienta externa llamada", &f);
+                    folio_log::info("mcp: external tool called", &f);
                 }
             }
-            Err(e) if e.kind == ErrorKind::Cancelled => folio_log::info("mcp: llamada a herramienta externa cancelada", &f),
+            Err(e) if e.kind == ErrorKind::Cancelled => folio_log::info("mcp: external tool call cancelled", &f),
             Err(e) => {
                 f.extend(error_fields(e));
-                folio_log::warn("mcp: la llamada a la herramienta externa falló", &f);
+                folio_log::warn("mcp: external tool call failed", &f);
             }
         }
         r

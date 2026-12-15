@@ -251,7 +251,7 @@ impl ChatProvider for OllamaNative {
             let _ = tx.send(Msg::Done(result));
         });
         if spawned.is_err() {
-            return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición.").with_detail("no se pudo crear el hilo de la petición"));
+            return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición.").with_detail("could not create the request thread"));
         }
         let mut ttft_ms = None;
         loop {
@@ -277,7 +277,7 @@ impl ChatProvider for OllamaNative {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     agent.shutdown();
-                    return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada.").with_detail("el hilo de la petición terminó sin resultado (pánico?)"));
+                    return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada.").with_detail("the request thread ended without a result (panic?)"));
                 }
             }
         }

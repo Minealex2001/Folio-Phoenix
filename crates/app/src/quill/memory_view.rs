@@ -280,7 +280,7 @@ pub fn memory_for(db: &Path, embedder: Option<&dyn Embedder>, question: &str, te
         Ok(v) => Some(v),
         Err(err) => {
             if err.kind != folio_llm::ErrorKind::Cancelled {
-                crate::diag::warn("quill: memoria: el modelo de embeddings falló, se elige por texto", &[("mensaje", crate::diag::text(&err.message)), ("detalle", err.detail.as_deref().map(crate::diag::text).into())]);
+                crate::diag::warn("quill: memory: embedding model failed, choosing by text", &[("message", crate::diag::text(&err.message)), ("detail", err.detail.as_deref().map(crate::diag::text).into())]);
             }
             None
         }
@@ -288,7 +288,7 @@ pub fn memory_for(db: &Path, embedder: Option<&dyn Embedder>, question: &str, te
     match open_reader(db).and_then(|s| folio_quill::memory::select(&s, qv.as_ref(), question, budget_chars)) {
         Ok(v) => v,
         Err(e) => {
-            crate::diag::warn("quill: memoria: no se pudo elegir la memoria para la pregunta", &[("error", crate::diag::err(&e))]);
+            crate::diag::warn("quill: memory: could not pick the memory for the question", &[("error", crate::diag::err(&e))]);
             Default::default()
         }
     }
@@ -318,7 +318,7 @@ impl QuillHub {
     }
 
     fn mem_fail(&mut self, what: &str, e: anyhow::Error, cx: &mut Context<Self>) {
-        crate::diag::warn("quill: memoria: una operación de la pantalla falló", &[("operacion", crate::diag::text(what)), ("error", crate::diag::err(&e))]);
+        crate::diag::warn("quill: memory: a screen operation failed", &[("op", match what { "corregir el recuerdo" => "edit", "fijar el recuerdo" => "pin", "borrar el recuerdo" => "delete", "recuperar el recuerdo" => "restore", "añadir el recuerdo" => "add", _ => "other" }.into()), ("error", crate::diag::err(&e))]);
         cx.emit(QuillEvent::Toast { message: format!("No se pudo {what}."), error: true });
         self.memory_reload(cx);
     }
@@ -347,7 +347,7 @@ impl QuillHub {
                         this.mem.list = list;
                         this.mem.counts = counts;
                     }
-                    Err(e) => crate::diag::warn("quill: memoria: no se pudo leer la lista", &[("error", crate::diag::err(&e))]),
+                    Err(e) => crate::diag::warn("quill: memory: could not read the list", &[("error", crate::diag::err(&e))]),
                 }
                 this.mem.loaded = true;
                 cx.notify();

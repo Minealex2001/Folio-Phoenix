@@ -270,16 +270,16 @@ pub fn export(store: &Store, opts: &ExportOptions, progress: &Progress) -> Resul
         ExportScope::PageTree(_) => "página con subpáginas",
         ExportScope::Notebook => "libreta",
     };
-    folio_log::info("exportar: empieza", &[("formato", folio_log::text(opts.format.exporter_id())), ("alcance", scope.into()), ("zip", opts.zip.into()), ("destino", opts.dest.as_path().into())]);
+    folio_log::info("export: started", &[("format", folio_log::text(opts.format.exporter_id())), ("scope", scope.into()), ("zip", opts.zip.into()), ("dest", opts.dest.as_path().into())]);
     let r = export_inner(store, opts, progress);
     match &r {
         Ok(rep) => {
-            folio_log::info("exportar: terminada", &[("formato", folio_log::text(opts.format.exporter_id())), ("paginas", rep.pages.into()), ("bloques", rep.blocks.into()), ("adjuntos", rep.attachments.into()), ("bytes", rep.bytes.into()), ("salida", rep.output.as_path().into()), ("ms", folio_log::since(t0))]);
-            crate::log_tally("exportar: aproximado al convertir", &rep.approximations);
-            crate::log_tally("exportar: omitido", &rep.skipped);
+            folio_log::info("export: finished", &[("format", folio_log::text(opts.format.exporter_id())), ("pages", rep.pages.into()), ("blocks", rep.blocks.into()), ("attachments", rep.attachments.into()), ("bytes", rep.bytes.into()), ("output", rep.output.as_path().into()), ("ms", folio_log::since(t0))]);
+            crate::log_tally("export: approximated in conversion", &rep.approximations);
+            crate::log_tally("export: skipped", &rep.skipped);
         }
-        Err(e) if e.is::<crate::Cancelled>() => folio_log::info("exportar: cancelada", &[("ms", folio_log::since(t0))]),
-        Err(e) => folio_log::error("exportar: falló", &[("formato", folio_log::text(opts.format.exporter_id())), ("destino", opts.dest.as_path().into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+        Err(e) if e.is::<crate::Cancelled>() => folio_log::info("export: cancelled", &[("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::error("export: failed", &[("format", folio_log::text(opts.format.exporter_id())), ("dest", opts.dest.as_path().into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
     }
     r
 }

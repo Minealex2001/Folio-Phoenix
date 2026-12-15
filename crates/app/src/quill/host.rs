@@ -222,9 +222,9 @@ pub fn external_refused(tool: &str, server: &str, once: bool) -> String {
 /// A card's answer as a log word.
 fn decision_word(d: Decision) -> &'static str {
     match d {
-        Decision::AllowAlways => "siempre",
-        Decision::AllowOnce => "una_vez",
-        Decision::Never => "nunca",
+        Decision::AllowAlways => "always",
+        Decision::AllowOnce => "once",
+        Decision::Never => "never",
         Decision::No => "no",
     }
 }
@@ -277,7 +277,7 @@ impl ChatHost {
         let store = match crate::opener::open_reader(&self.db) {
             Ok(s) => s,
             Err(e) => {
-                crate::diag::warn("quill: lectura: no se pudo abrir la libreta", &[("herramienta", crate::diag::text(&call.name)), ("error", crate::diag::err(&e))]);
+                crate::diag::warn("quill: read: could not open the notebook", &[("tool", crate::diag::text(&call.name)), ("error", crate::diag::err(&e))]);
                 return ToolOutcome::error("No se pudo leer la libreta.");
             }
         };
@@ -316,7 +316,7 @@ impl ChatHost {
             let store = match crate::opener::open_reader(&self.db) {
                 Ok(s) => s,
                 Err(e) => {
-                    crate::diag::warn("quill: acción: no se pudo abrir la libreta para leer", &[("accion", action.id().into()), ("error", crate::diag::err(&e))]);
+                    crate::diag::warn("quill: action: could not open the notebook to read", &[("action", action.id().into()), ("error", crate::diag::err(&e))]);
                     return ToolOutcome::error("No se pudo leer la libreta.");
                 }
             };
@@ -324,7 +324,7 @@ impl ChatHost {
                 Ok(p) => p,
                 Err(e) => {
                     // The reason is Spanish text for the model and may name a page: only its size goes to the log.
-                    crate::diag::info("quill: acción no planificable", &[("accion", action.id().into()), ("herramienta", crate::diag::text(&call.name)), ("motivo_chars", e.chars().count().into())]);
+                    crate::diag::info("quill: action cannot be planned", &[("action", action.id().into()), ("tool", crate::diag::text(&call.name)), ("reason_chars", e.chars().count().into())]);
                     return ToolOutcome::error(e);
                 }
             }
@@ -332,26 +332,26 @@ impl ChatHost {
         let rule = self.rules.get(&action).copied().unwrap_or_default();
         let permission = match gate(rule, action, taint) {
             Gate::Refuse(m) => {
-                crate::diag::info("quill: acción rechazada por la regla", &[("accion", action.id().into()), ("regla", "nunca".into()), ("tras_reunion", taint.meeting_text.into()), ("tras_otra_app", taint.external.into())]);
+                crate::diag::info("quill: action denied by rule", &[("action", action.id().into()), ("rule", "never".into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into())]);
                 self.send(HostMsg::Refused { call_id: call.id.clone(), action });
                 return ToolOutcome::error(m);
             }
             Gate::Apply(p) => {
-                crate::diag::debug("quill: acción permitida por la regla", &[("accion", action.id().into()), ("regla", "siempre".into())]);
+                crate::diag::debug("quill: action allowed by rule", &[("action", action.id().into()), ("rule", "always".into())]);
                 self.send(HostMsg::Auto { call_id: call.id.clone(), action });
                 p
             }
             Gate::Ask { can_always, tainted } => {
                 let (reply, rx) = channel();
                 let from_app = taint.external && !taint.meeting_text;
-                crate::diag::info("quill: permiso pedido", &[("accion", action.id().into()), ("regla", match rule { Rule::Always => "siempre", Rule::Never => "nunca", _ => "preguntar" }.into()), ("tras_reunion", taint.meeting_text.into()), ("tras_otra_app", taint.external.into()), ("puede_siempre", can_always.into())]);
+                crate::diag::info("quill: permission requested", &[("action", action.id().into()), ("rule", match rule { Rule::Always => "always", Rule::Never => "never", _ => "ask" }.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("can_always", can_always.into())]);
                 self.send(HostMsg::Ask(PermAsk { call_id: call.id.clone(), plan: plan.clone(), tainted, from_app, can_always, reply }));
                 let asked = std::time::Instant::now();
                 let d = self.wait(&rx);
                 let (keep, res) = after_decision(action, d, tainted);
                 crate::diag::info(
-                    "quill: permiso respondido",
-                    &[("accion", action.id().into()), ("respuesta", decision_word(d).into()), ("regla_guardada", keep.map(|r| match r { Rule::Always => "siempre", Rule::Never => "nunca", _ => "preguntar" }).into()), ("esperó_ms", crate::diag::since(asked)), ("detenida", self.cancel.is_cancelled().into())],
+                    "quill: permission answered",
+                    &[("action", action.id().into()), ("answer", decision_word(d).into()), ("rule_saved", keep.map(|r| match r { Rule::Always => "always", Rule::Never => "never", _ => "ask" }).into()), ("waited_ms", crate::diag::since(asked)), ("stopped", self.cancel.is_cancelled().into())],
                 );
                 if let Some(r) = keep {
                     self.rules.insert(action, r);
@@ -388,7 +388,7 @@ impl ChatHost {
         });
         match rx.recv_timeout(APPLY_TIMEOUT) {
             Ok(Ok((id, a))) => {
-                crate::diag::info("quill: cambio aplicado", &[("accion", action.id().into()), ("permiso", permission.into()), ("cambio", id.into()), ("pagina", a.page_id.as_deref().map(crate::diag::text).into()), ("instantanea", a.snapshot_id.into()), ("se_puede_deshacer", (undoable && !a.undo.is_none()).into()), ("tiempo_ms", crate::diag::since(applying))]);
+                crate::diag::info("quill: change applied", &[("action", action.id().into()), ("permission", permission.into()), ("change", id.into()), ("page", a.page_id.as_deref().map(crate::diag::text).into()), ("snapshot", a.snapshot_id.into()), ("can_undo", (undoable && !a.undo.is_none()).into()), ("ms", crate::diag::since(applying))]);
                 self.send(HostMsg::Applied(AppliedMsg {
                     change_id: id,
                     call_id: call.id.clone(),
@@ -407,11 +407,11 @@ impl ChatHost {
                 out
             }
             Ok(Err(e)) => {
-                crate::diag::warn("quill: el cambio falló al aplicarse", &[("accion", action.id().into()), ("permiso", permission.into()), ("error", crate::diag::err(&e)), ("tiempo_ms", crate::diag::since(applying))]);
+                crate::diag::warn("quill: change failed to apply", &[("action", action.id().into()), ("permission", permission.into()), ("error", crate::diag::err(&e)), ("ms", crate::diag::since(applying))]);
                 ToolOutcome::error(format!("No se pudo hacer el cambio: {e}"))
             }
             Err(e) => {
-                crate::diag::error("quill: el cambio no terminó a tiempo", &[("accion", action.id().into()), ("espera_ms", APPLY_TIMEOUT.into()), ("error", crate::diag::err(&e))]);
+                crate::diag::error("quill: change timed out", &[("action", action.id().into()), ("wait_ms", APPLY_TIMEOUT.into()), ("error", crate::diag::err(&e))]);
                 ToolOutcome::error("Folio no pudo hacer el cambio a tiempo. Vuelve a intentarlo.")
             }
         }
@@ -438,15 +438,15 @@ impl ChatHost {
             });
             return match rx.recv_timeout(APPLY_TIMEOUT) {
                 Ok(Ok(Some(text))) => {
-                    crate::diag::info("quill: recuerdo olvidado desde el chat", &[("recuerdo", id.into())]);
+                    crate::diag::info("quill: memory forgotten from the chat", &[("memory", id.into())]);
                     self.send(HostMsg::Memory(MemoryMsg::Forgot { id, text: text.clone() }));
                     ToolOutcome::ok(format!("Olvidado: «{text}»."))
                 }
                 Ok(Ok(None)) => ToolOutcome::error("No hay ningún recuerdo con ese id."),
                 other => {
                     match other {
-                        Ok(Err(e)) => crate::diag::warn("quill: no se pudo olvidar el recuerdo", &[("recuerdo", id.into()), ("error", crate::diag::err(&e))]),
-                        Err(e) => crate::diag::warn("quill: no se pudo olvidar el recuerdo", &[("recuerdo", id.into()), ("error", crate::diag::err(&e))]),
+                        Ok(Err(e)) => crate::diag::warn("quill: could not forget the memory", &[("memory", id.into()), ("error", crate::diag::err(&e))]),
+                        Err(e) => crate::diag::warn("quill: could not forget the memory", &[("memory", id.into()), ("error", crate::diag::err(&e))]),
                         Ok(Ok(_)) => {}
                     }
                     ToolOutcome::error("No se pudo cambiar la memoria.")
@@ -510,7 +510,7 @@ impl ChatHost {
         });
         match rx.recv_timeout(APPLY_TIMEOUT) {
             Ok(Ok((id, replaced))) => {
-                crate::diag::info("quill: memoria desde el chat", &[("recuerdo", id.into()), ("sustituye", replaced.is_some().into()), ("clase", class.id().into()), ("chars", text.chars().count().into()), ("con_vector", with_vec.into())]);
+                crate::diag::info("quill: memory from the chat", &[("memory", id.into()), ("replaces", replaced.is_some().into()), ("class", class.id().into()), ("chars", text.chars().count().into()), ("with_vector", with_vec.into())]);
                 let note = match &replaced {
                     Some(old) => format!("Guardado (recuerdo {id}), en lugar de «{old}»."),
                     None => format!("Guardado (recuerdo {id})."),
@@ -520,8 +520,8 @@ impl ChatHost {
             }
             other => {
                 match other {
-                    Ok(Err(e)) => crate::diag::warn("quill: no se pudo guardar el recuerdo del chat", &[("error", crate::diag::err(&e))]),
-                    Err(e) => crate::diag::warn("quill: no se pudo guardar el recuerdo del chat", &[("error", crate::diag::err(&e)), ("espera_ms", APPLY_TIMEOUT.into())]),
+                    Ok(Err(e)) => crate::diag::warn("quill: could not save the chat memory", &[("error", crate::diag::err(&e))]),
+                    Err(e) => crate::diag::warn("quill: could not save the chat memory", &[("error", crate::diag::err(&e)), ("wait_ms", APPLY_TIMEOUT.into())]),
                     Ok(Ok(_)) => {}
                 }
                 ToolOutcome::error("No se pudo guardar en la memoria.")
@@ -584,12 +584,12 @@ impl ChatHost {
         let res = super::ext_mcp::call(&target.server, &target.tool.name, call.arguments.clone(), &self.cancel);
         match &res {
             Ok(r) => crate::diag::info(
-                "quill: herramienta externa usada",
-                &[("servidor", crate::diag::text(&target.server.id)), ("herramienta", crate::diag::text(&target.tool.name)), ("ok", (!r.is_error).into()), ("tiempo_ms", crate::diag::since(started)), ("args_bytes", call.arguments.to_string().len().into())],
+                "quill: external tool used",
+                &[("server", crate::diag::text(&target.server.id)), ("tool", crate::diag::text(&target.tool.name)), ("ok", (!r.is_error).into()), ("ms", crate::diag::since(started)), ("args_bytes", call.arguments.to_string().len().into())],
             ),
             Err(e) => crate::diag::warn(
-                "quill: herramienta externa falló",
-                &[("servidor", crate::diag::text(&target.server.id)), ("herramienta", crate::diag::text(&target.tool.name)), ("tiempo_ms", crate::diag::since(started)), ("error", crate::diag::text(super::ext_mcp::error_text(e)))],
+                "quill: external tool failed",
+                &[("server", crate::diag::text(&target.server.id)), ("tool", crate::diag::text(&target.tool.name)), ("ms", crate::diag::since(started)), ("error", crate::diag::text(super::ext_mcp::error_text(e)))],
             ),
         }
         match res {
@@ -610,22 +610,22 @@ impl ToolHost for ChatHost {
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome {
         let started = std::time::Instant::now();
         let kind = if folio_quill::external::is_external(&call.name) {
-            "externa"
+            "external"
         } else if tools::is_memory_write(&call.name) {
-            "memoria"
+            "memory"
         } else if tools::find(&call.name).and_then(|t| t.action).is_some() {
-            "cambio"
+            "change"
         } else {
-            "lectura"
+            "read"
         };
         // Arguments can hold what the user asked: only their size and whether they parsed.
         crate::diag::debug(
-            "quill: herramienta pedida por el modelo",
-            &[("herramienta", crate::diag::text(&call.name)), ("tipo", kind.into()), ("args_bytes", call.arguments.to_string().len().into()), ("json_valido", call.valid_json.into()), ("tras_reunion", taint.meeting_text.into()), ("tras_otra_app", taint.external.into())],
+            "quill: tool requested by the model",
+            &[("tool", crate::diag::text(&call.name)), ("kind", kind.into()), ("args_bytes", call.arguments.to_string().len().into()), ("valid_json", call.valid_json.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into())],
         );
-        let out = if kind == "externa" {
+        let out = if kind == "external" {
             self.external_call(call, taint)
-        } else if kind == "memoria" {
+        } else if kind == "memory" {
             self.memory(call, taint)
         } else {
             match tools::find(&call.name).and_then(|t| t.action) {
@@ -634,17 +634,17 @@ impl ToolHost for ChatHost {
             }
         };
         let fields: [(&'static str, crate::diag::Value); 6] = [
-            ("herramienta", crate::diag::text(&call.name)),
-            ("tipo", kind.into()),
+            ("tool", crate::diag::text(&call.name)),
+            ("kind", kind.into()),
             ("ok", out.ok.into()),
-            ("resultado_bytes", out.content.len().into()),
-            ("fuentes", out.sources.len().into()),
-            ("tiempo_ms", crate::diag::since(started)),
+            ("result_bytes", out.content.len().into()),
+            ("sources", out.sources.len().into()),
+            ("ms", crate::diag::since(started)),
         ];
         if out.ok {
-            crate::diag::debug("quill: herramienta terminada", &fields);
+            crate::diag::debug("quill: tool finished", &fields);
         } else {
-            crate::diag::info("quill: herramienta terminada con error", &fields);
+            crate::diag::info("quill: tool finished with error", &fields);
         }
         out
     }

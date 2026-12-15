@@ -57,17 +57,17 @@ impl ChatProvider for Logged {
         let chars: usize = req.messages.iter().map(|m| m.content.chars().count() + m.tool_calls.iter().map(|c| c.raw.chars().count()).sum::<usize>()).sum();
         let images: usize = req.messages.iter().map(|m| m.images.len()).sum();
         folio_log::debug(
-            "llm: petición",
+            "llm: request",
             &[
-                ("proveedor", self.kind.id().into()),
-                ("modelo", folio_log::text(self.inner.model())),
+                ("provider", self.kind.id().into()),
+                ("model", folio_log::text(self.inner.model())),
                 ("host", folio_log::text(&self.host)),
-                ("mensajes", req.messages.len().into()),
-                ("caracteres", chars.into()),
-                ("imágenes", images.into()),
-                ("herramientas", req.tools.len().into()),
+                ("messages", req.messages.len().into()),
+                ("chars", chars.into()),
+                ("images", images.into()),
+                ("tools", req.tools.len().into()),
                 ("max_tokens", req.max_tokens.into()),
-                ("contexto", req.context_tokens.into()),
+                ("context", req.context_tokens.into()),
                 ("streaming", true.into()),
             ],
         );
@@ -88,37 +88,37 @@ impl ChatProvider for Logged {
                     "stop"
                 };
                 folio_log::info(
-                    "llm: respuesta completa",
+                    "llm: response complete",
                     &[
-                        ("proveedor", self.kind.id().into()),
-                        ("modelo", folio_log::text(self.inner.model())),
-                        ("motivo", reason.into()),
-                        ("tokens_entrada", done.usage.map(|u| u.prompt_tokens).into()),
-                        ("tokens_salida", done.usage.map(|u| u.completion_tokens).into()),
-                        ("caracteres_respuesta", answer_chars.into()),
-                        ("llamadas", done.tool_calls.len().into()),
-                        ("primer_token_ms", done.ttft_ms.into()),
-                        ("duración_ms", folio_log::since(started)),
+                        ("provider", self.kind.id().into()),
+                        ("model", folio_log::text(self.inner.model())),
+                        ("reason", reason.into()),
+                        ("tokens_in", done.usage.map(|u| u.prompt_tokens).into()),
+                        ("tokens_out", done.usage.map(|u| u.completion_tokens).into()),
+                        ("answer_chars", answer_chars.into()),
+                        ("calls", done.tool_calls.len().into()),
+                        ("first_token_ms", done.ttft_ms.into()),
+                        ("ms", folio_log::since(started)),
                     ],
                 );
             }
             Err(e) if e.kind == ErrorKind::Cancelled => {
-                folio_log::info("llm: petición cancelada", &[("proveedor", self.kind.id().into()), ("modelo", folio_log::text(self.inner.model())), ("caracteres_respuesta", answer_chars.into()), ("duración_ms", folio_log::since(started))]);
+                folio_log::info("llm: request cancelled", &[("provider", self.kind.id().into()), ("model", folio_log::text(self.inner.model())), ("answer_chars", answer_chars.into()), ("ms", folio_log::since(started))]);
             }
             Err(e) => {
                 folio_log::warn(
-                    "llm: petición fallida",
+                    "llm: request failed",
                     &[
-                        ("proveedor", self.kind.id().into()),
-                        ("modelo", folio_log::text(self.inner.model())),
+                        ("provider", self.kind.id().into()),
+                        ("model", folio_log::text(self.inner.model())),
                         ("host", folio_log::text(&self.host)),
-                        ("tipo", crate::engine::kind_word(e.kind).into()),
-                        ("detalle", why(e)),
-                        ("mensajes", req.messages.len().into()),
-                        ("caracteres", chars.into()),
-                        ("herramientas", req.tools.len().into()),
-                        ("caracteres_respuesta", answer_chars.into()),
-                        ("duración_ms", folio_log::since(started)),
+                        ("kind", crate::engine::kind_word(e.kind).into()),
+                        ("detail", why(e)),
+                        ("messages", req.messages.len().into()),
+                        ("chars", chars.into()),
+                        ("tools", req.tools.len().into()),
+                        ("answer_chars", answer_chars.into()),
+                        ("ms", folio_log::since(started)),
                     ],
                 );
             }
@@ -130,8 +130,8 @@ impl ChatProvider for Logged {
         let started = Instant::now();
         let r = self.inner.list_models();
         match &r {
-            Ok(v) => folio_log::debug("llm: lista de modelos", &[("proveedor", self.kind.id().into()), ("host", folio_log::text(&self.host)), ("modelos", v.len().into()), ("duración_ms", folio_log::since(started))]),
-            Err(e) => folio_log::warn("llm: no se pudo pedir la lista de modelos", &[("proveedor", self.kind.id().into()), ("host", folio_log::text(&self.host)), ("tipo", crate::engine::kind_word(e.kind).into()), ("detalle", why(e)), ("duración_ms", folio_log::since(started))]),
+            Ok(v) => folio_log::debug("llm: model list", &[("provider", self.kind.id().into()), ("host", folio_log::text(&self.host)), ("models", v.len().into()), ("ms", folio_log::since(started))]),
+            Err(e) => folio_log::warn("llm: could not fetch model list", &[("provider", self.kind.id().into()), ("host", folio_log::text(&self.host)), ("kind", crate::engine::kind_word(e.kind).into()), ("detail", why(e)), ("ms", folio_log::since(started))]),
         }
         r
     }

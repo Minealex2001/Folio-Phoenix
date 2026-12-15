@@ -102,7 +102,7 @@ impl EngineHandle {
     /// `step`: «Preparando el modelo por primera vez…» the very first time on this computer).
     pub fn chat_provider(&self, model: &str, ctx: u32, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
         let held = self.lock().held;
-        let engine = self.engine().inspect_err(|e| crate::diag::warn("quill: no hay motor local", &[("modelo", crate::diag::text(model)), ("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]))?;
+        let engine = self.engine().inspect_err(|e| crate::diag::warn("quill: no local engine", &[("model", crate::diag::text(model)), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]))?;
         // Another level while something still answers with the loaded one: keep the loaded one for now.
         let ctx = {
             let g = self.lock();
@@ -111,7 +111,7 @@ impl EngineHandle {
                 _ => ctx,
             }
         };
-        let chat = super::engine_impl::chat(&engine, model, ctx).inspect_err(|e| crate::diag::warn("quill: no se pudo preparar el modelo local", &[("modelo", crate::diag::text(model)), ("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]))?;
+        let chat = super::engine_impl::chat(&engine, model, ctx).inspect_err(|e| crate::diag::warn("quill: could not prepare local model", &[("model", crate::diag::text(model)), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]))?;
         let reload = engine.endpoint(Slot::Chat).is_some() && self.lock().loaded.as_ref().is_some_and(|(m, c)| m == model && *c != ctx);
         if engine.endpoint(Slot::Chat).is_none() || reload {
             // A meeting records: its transcription comes first. Load only if the GPU still has room for both.
@@ -120,9 +120,9 @@ impl EngineHandle {
                 let room = engine.status(Duration::from_secs(15)).ok().map(|s| folio_llm::hardware::usable_vram_mib(&folio_llm::hardware::Machine::from_status(&s)));
                 let need = super::engine_impl::model_path(model).map(|(m, _)| m.bytes).unwrap_or(u64::MAX);
                 let fits = room.is_some_and(|r| fits_while_recording(r, need));
-                crate::diag::info("quill: grabando, ¿cabe el modelo?", &[("libre_mib", room.unwrap_or(0).into()), ("cabe", fits.into())]);
+                crate::diag::info("quill: recording, does the model fit?", &[("free_mib", room.unwrap_or(0).into()), ("fits", fits.into())]);
                 if !fits {
-                    crate::diag::info("quill: el modelo no se carga mientras se graba", &[("modelo", crate::diag::text(model)), ("necesita_bytes", need.into()), ("libre_mib", room.into())]);
+                    crate::diag::info("quill: model not loaded while recording", &[("model", crate::diag::text(model)), ("need_bytes", need.into()), ("free_mib", room.into())]);
                     return Err(engine_error("Se está grabando una reunión y la tarjeta gráfica no tiene memoria libre para la transcripción y el modelo a la vez. Quill podrá responder al terminar la grabación."));
                 }
             }
@@ -133,13 +133,13 @@ impl EngineHandle {
             match chat.warm_up(cancel) {
                 Ok(_) => {
                     super::engine_impl::mark_warmed(model);
-                    crate::diag::info("quill: motor cargado", &[("primera_vez", first.into()), ("ms", (t0.elapsed().as_millis() as u64).into())]);
+                    crate::diag::info("quill: engine loaded", &[("first_time", first.into()), ("ms", (t0.elapsed().as_millis() as u64).into())]);
                 }
                 Err(e) => {
                     let mut g = self.lock();
                     g.status = if e.kind == ErrorKind::Cancelled { EngineStatus::Off } else { EngineStatus::Failed(e.message.clone()) };
                     if e.kind != ErrorKind::Cancelled {
-                        crate::diag::warn("quill: el motor no arrancó", &[("modelo", crate::diag::text(model)), ("contexto", ctx.into()), ("tipo", "motor".into()), ("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", t0.elapsed().into())]);
+                        crate::diag::warn("quill: engine did not start", &[("model", crate::diag::text(model)), ("context", ctx.into()), ("kind", "engine".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", t0.elapsed().into())]);
                     }
                     return Err(e);
                 }
@@ -210,7 +210,7 @@ impl EngineHandle {
         if let Some(e) = engine {
             e.unload(Slot::Chat);
             e.unload(Slot::Embed);
-            crate::diag::info("quill: motor descargado", &[("worker_pid", e.worker_pid().into())]);
+            crate::diag::info("quill: engine unloaded", &[("worker_pid", e.worker_pid().into())]);
         }
     }
 }

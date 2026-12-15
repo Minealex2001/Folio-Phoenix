@@ -739,7 +739,7 @@ impl Onboarding {
                 if mm::state(m) != ModelState::Ready
                     && let Err(e) = mm::delete(m)
                 {
-                    crate::diag::warn("modelos: no se pudo borrar el modelo a medias", &[("error", crate::diag::err(&e))]);
+                    crate::diag::warn("models: could not delete the half-downloaded model", &[("error", crate::diag::err(&e))]);
                 }
             }
         });

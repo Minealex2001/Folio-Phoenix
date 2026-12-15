@@ -267,7 +267,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut MeetingPrefs)) {
     if let Some(d) = &dir
         && let Err(e) = prefs.save(d)
     {
-        crate::diag::warn("reuniones: no se pudieron guardar los ajustes de reuniones", &[("ruta", d.as_path().into()), ("error", crate::diag::err(&e))]);
+        crate::diag::warn("meetings: could not save meeting settings", &[("path", d.as_path().into()), ("error", crate::diag::err(&e))]);
     }
     cx.set_global(MeetingPrefsGlobal { prefs, dir });
     cx.refresh_windows();

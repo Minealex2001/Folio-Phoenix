@@ -161,8 +161,8 @@ pub fn ensure_registered() {
         return;
     }
     match sys::write(&values) {
-        Ok(()) => crate::diag::info("sistema: la extensión de copias se asocia a Folio", &[("extension", crate::diag::text(&ext)), ("programa", exe.as_path().into())]),
-        Err(e) => crate::diag::warn("sistema: no se pudo asociar la extensión de copias", &[("extension", crate::diag::text(&ext)), ("programa", exe.as_path().into()), ("error", crate::diag::err(&e))]),
+        Ok(()) => crate::diag::info("system: backup extension associated with Folio", &[("extension", crate::diag::text(&ext)), ("program", exe.as_path().into())]),
+        Err(e) => crate::diag::warn("system: could not associate the backup extension", &[("extension", crate::diag::text(&ext)), ("program", exe.as_path().into()), ("error", crate::diag::err(&e))]),
     }
 }
 

@@ -225,7 +225,7 @@ impl Slot {
         } else if self.lost_at.is_some() && now >= self.retry_at {
             self.retry_at = now + Duration::from_secs(2);
             if let Ok(l) = open(&sel, self.loopback) {
-                out.push((ProblemKind::Recovered, format!("{} vuelve a grabar", l.name)));
+                out.push((ProblemKind::Recovered, format!("{} is recording again", l.name)));
                 self.lane = Some(l);
                 self.lost_at = None;
             }

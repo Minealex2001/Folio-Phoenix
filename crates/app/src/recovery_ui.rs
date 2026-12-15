@@ -108,7 +108,7 @@ pub fn save_pdf<V: 'static>(
             (None, Some(rx)) => match rx.await {
                 Ok(Ok(p)) => p,
                 Ok(Err(e)) => {
-                    crate::diag::warn("llavero: no se pudo abrir el cuadro de guardado de la hoja de recuperación", &[("error", crate::diag::err(&e))]);
+                    crate::diag::warn("keyring: could not open the save dialog for the recovery sheet", &[("error", crate::diag::err(&e))]);
                     this.update(cx, |v, cx| done(v, Err(format!("no se pudo abrir el cuadro de guardado: {e}")), cx)).ok();
                     return;
                 }

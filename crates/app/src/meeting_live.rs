@@ -195,7 +195,7 @@ impl Live {
         }
         if self.talk_score >= TALK_ON {
             if !self.talking_muted {
-                crate::diag::info("reuniones: se habla con el micrófono silenciado", &[("nivel", muted_mic.into()), ("ms", self.elapsed_ms.into())]);
+                crate::diag::info("meetings: speaking while the mic is muted", &[("level", muted_mic.into()), ("ms", self.elapsed_ms.into())]);
             }
             self.talking_muted = true;
         } else if self.talk_score == 0 && self.talking_muted {
@@ -204,12 +204,12 @@ impl Live {
         }
         if self.system_on && !self.system_muted && system == 0. {
             if self.silent_since.is_none() {
-                crate::diag::debug("reuniones: el audio del sistema no tiene señal", &[("ms", self.elapsed_ms.into())]);
+                crate::diag::debug("meetings: system audio has no signal", &[("ms", self.elapsed_ms.into())]);
             }
             self.silent_since.get_or_insert(self.elapsed_ms);
         } else if system > 0. {
             if let Some(since) = self.silent_since.take() {
-                crate::diag::info("reuniones: el audio del sistema vuelve a tener señal", &[("silencio_ms", (self.elapsed_ms - since).into()), ("nivel", system.into())]);
+                crate::diag::info("meetings: system audio has signal again", &[("silence_ms", (self.elapsed_ms - since).into()), ("level", system.into())]);
             }
             self.silent_since = None;
             self.dismissed.retain(|a| *a != Alert::NoSystemAudio);
@@ -247,7 +247,7 @@ impl Live {
             }
             EngineEvent::Progress { step, fraction, detail } => {
                 if self.phase != Phase::Processing {
-                    crate::diag::info("reuniones: procesando al terminar", &[("paso", crate::diag::text(format!("{step:?}"))), ("lineas_en_vivo", self.segments.len().into())]);
+                    crate::diag::info("meetings: processing after stop", &[("step", crate::diag::text(format!("{step:?}"))), ("live_lines", self.segments.len().into())]);
                 }
                 self.phase = Phase::Processing;
                 for s in &mut self.steps {

@@ -195,11 +195,11 @@ impl Updater {
     /// Fetch and verify the indexes of the channel followed and decide (network; blocking).
     pub fn check(&self, now_ms: i64) -> Result<Decision> {
         let t0 = std::time::Instant::now();
-        folio_log::info("actualizar: comprobando", &[("canal", folio_log::text(self.channel().label())), ("version_instalada", folio_log::text(self.installed.to_string())), ("indice_host", download::host_of(&self.base_url))]);
+        folio_log::info("update: checking", &[("channel", folio_log::text(self.channel().label())), ("installed_version", folio_log::text(self.installed.to_string())), ("index_host", download::host_of(&self.base_url))]);
         let r = self.check_inner(now_ms);
         match &r {
-            Ok(d) => folio_log::info("actualizar: comprobación hecha", &[("resultado", folio_log::text(decision_word(d))), ("tiempo_ms", folio_log::since(t0))]),
-            Err(e) => folio_log::warn("actualizar: la comprobación falló", &[("error", folio_log::err(e)), ("tiempo_ms", folio_log::since(t0))]),
+            Ok(d) => folio_log::info("update: check done", &[("result", folio_log::text(decision_word(d))), ("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::warn("update: check failed", &[("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
         }
         self.update_state(|s| s.last_check_ms = Some(now_ms));
         self.record(r)
@@ -217,7 +217,7 @@ impl Updater {
             match self.fetch_index(ch, keys) {
                 Ok(i) => indexes.push(i),
                 // A channel with nothing published yet (Estable during early access).
-                Err(UpdateError::Http(404)) => folio_log::debug("actualizar: ese canal no tiene nada publicado", &[("canal", folio_log::text(ch.label()))]),
+                Err(UpdateError::Http(404)) => folio_log::debug("update: that channel has nothing published", &[("channel", folio_log::text(ch.label()))]),
                 Err(e) => last_err = Some(e),
             }
         }
@@ -234,21 +234,21 @@ impl Updater {
         let bytes = self.fetcher.get_small(&url, MAX_SIGNED_LEN as u64)?;
         let idx = match index::verify(&bytes, keys) {
             Ok(i) => {
-                folio_log::debug("actualizar: firma del índice verificada", &[("canal", folio_log::text(ch.label())), ("bytes", bytes.len().into())]);
+                folio_log::debug("update: index signature verified", &[("channel", folio_log::text(ch.label())), ("bytes", bytes.len().into())]);
                 i
             }
             Err(e) => {
-                folio_log::error("actualizar: el índice no pasa la verificación", &[("canal", folio_log::text(ch.label())), ("bytes", bytes.len().into()), ("motivo", folio_log::err(&e))]);
+                folio_log::error("update: index failed verification", &[("channel", folio_log::text(ch.label())), ("bytes", bytes.len().into()), ("reason", folio_log::err(&e))]);
                 return Err(e);
             }
         };
         if idx.channel != ch {
-            folio_log::warn("actualizar: el índice es de otro canal", &[("pedido", folio_log::text(ch.label())), ("recibido", folio_log::text(idx.channel.label()))]);
+            folio_log::warn("update: index is for another channel", &[("asked", folio_log::text(ch.label())), ("got", folio_log::text(idx.channel.label()))]);
             return Err(UpdateError::WrongChannel { asked: ch.label(), got: idx.channel.label() });
         }
         let fresh = self.update_state(|s| s.accept_index_time(ch, idx.published_ms));
         if !fresh {
-            folio_log::warn("actualizar: el índice es más antiguo que uno ya aceptado", &[("canal", folio_log::text(ch.label()))]);
+            folio_log::warn("update: index is older than one already accepted", &[("channel", folio_log::text(ch.label()))]);
             return Err(UpdateError::StaleIndex);
         }
         Ok(idx)
@@ -275,7 +275,7 @@ impl Updater {
             Phase::Downloading { target, .. } => target.clone(),
             _ => return None,
         };
-        folio_log::info("actualizar: se reanuda una descarga cortada", &[("version", folio_log::text(&target.version))]);
+        folio_log::info("update: resuming an interrupted download", &[("version", folio_log::text(&target.version))]);
         Some(self.download_target(target, progress, cancel))
     }
 
@@ -315,7 +315,7 @@ impl Updater {
         match download::reverify(&file, target.asset.size, &target.asset.sha256) {
             Ok(v) => Some((target, v)),
             Err(e) => {
-                folio_log::warn("actualizar: el fichero descargado ya no es el verificado, se descarta", &[("error", folio_log::err(&e))]);
+                folio_log::warn("update: downloaded file is no longer the verified one, discarding it", &[("error", folio_log::err(&e))]);
                 self.update_state(|s| {
                     s.phase = Phase::Idle;
                     s.last_error = Some(e.to_string());
@@ -346,13 +346,13 @@ impl Updater {
         cancel: &AtomicBool,
     ) -> Result<Applied> {
         let t0 = std::time::Instant::now();
-        folio_log::info("actualizar: se aplica la actualización", &[("libretas_a_copiar", notebooks.len().into())]);
+        folio_log::info("update: applying", &[("notebooks_to_back_up", notebooks.len().into())]);
         let r = self.apply_inner(busy, notebooks, backups_root, now_ms, stamp, progress, cancel);
         match &r {
-            Ok(Applied::QuitNow) => folio_log::info("actualizar: entregada al instalador, Folio se cierra", &[("tiempo_ms", folio_log::since(t0))]),
-            Ok(Applied::SideInstalled(_)) => folio_log::info("actualizar: la otra instalación se instaló aparte", &[("tiempo_ms", folio_log::since(t0))]),
-            Err(UpdateError::Cancelled) => folio_log::info("actualizar: aplicar cancelado", &[("tiempo_ms", folio_log::since(t0))]),
-            Err(e) => folio_log::error("actualizar: no se pudo aplicar", &[("error", folio_log::err(e)), ("tiempo_ms", folio_log::since(t0))]),
+            Ok(Applied::QuitNow) => folio_log::info("update: handed to the installer, Folio quits", &[("ms", folio_log::since(t0))]),
+            Ok(Applied::SideInstalled(_)) => folio_log::info("update: the other install was installed side by side", &[("ms", folio_log::since(t0))]),
+            Err(UpdateError::Cancelled) => folio_log::info("update: apply cancelled", &[("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::error("update: could not apply", &[("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
         }
         if let Err(e) = &r {
             let msg = e.to_string();
@@ -388,7 +388,7 @@ impl Updater {
             return Err(UpdateError::NotInstalled(why.clone()));
         }
         let (target, file) = self.ready().ok_or_else(|| UpdateError::Apply("no hay ninguna actualización descargada".into()))?;
-        folio_log::info("actualizar: instalando", &[("version", folio_log::text(&target.version)), ("canal", folio_log::text(target.channel.label())), ("aparte", target.side_install.into()), ("copia_previa", (!target.side_install && gate::needs_backup(target.notebook_format)).into())]);
+        folio_log::info("update: installing", &[("version", folio_log::text(&target.version)), ("channel", folio_log::text(target.channel.label())), ("side_by_side", target.side_install.into()), ("pre_backup", (!target.side_install && gate::needs_backup(target.notebook_format)).into())]);
         if !target.side_install && gate::needs_backup(target.notebook_format) {
             let folder = gate::backup_folder(backups_root, &target.version);
             let p = |done: usize, of: usize| progress(ApplyStep::BackingUp { done, of });
@@ -409,11 +409,11 @@ impl Updater {
 
 fn decision_word(d: &Decision) -> String {
     match d {
-        Decision::UpToDate => "al día".into(),
-        Decision::NothingPublished => "nada publicado".into(),
-        Decision::Available(o) => format!("disponible {}", o.version),
-        Decision::WaitForChannel { .. } => "espera a que el canal alcance la versión".into(),
-        Decision::NoAssetForPlatform { version } => format!("{version} sin instalador para este sistema"),
+        Decision::UpToDate => "up to date".into(),
+        Decision::NothingPublished => "nothing published".into(),
+        Decision::Available(o) => format!("available {}", o.version),
+        Decision::WaitForChannel { .. } => "waiting for the channel to reach the version".into(),
+        Decision::NoAssetForPlatform { version } => format!("{version} has no installer for this system"),
     }
 }
 

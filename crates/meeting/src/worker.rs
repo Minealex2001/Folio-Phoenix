@@ -110,7 +110,7 @@ pub fn serve(input: impl BufRead, emit: Emit, backend: Backend) {
         let cmd = match serde_json::from_str::<Command>(&line) {
             Ok(c) => c,
             Err(e) => {
-                emit(Event::Log { message: format!("orden no válida: {e}") });
+                emit(Event::Log { message: format!("invalid command: {e}") });
                 continue;
             }
         };

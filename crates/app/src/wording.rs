@@ -557,9 +557,8 @@ mod tests {
         assert!(bad.is_empty(), "use crate::wording for these texts:\n{}", bad.join("\n"));
     }
 
-    /// Not UI text: names the system itself reads, and the name of the system's calendar store, a fixed
-    /// word for the log.
-    const ALLOWED: &[&str] = &[r"Software\Microsoft\Windows\CurrentVersion\Run", "almacén de citas de Windows"];
+    /// Not UI text: names the system itself reads.
+    const ALLOWED: &[&str] = &[r"Software\Microsoft\Windows\CurrentVersion\Run"];
 
     /// An entry of Folio's log (`"<área>: <qué pasa>"`, see `folio-log`): for whoever reads the log, not
     /// UI text.

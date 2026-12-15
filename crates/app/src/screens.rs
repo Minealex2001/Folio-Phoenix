@@ -300,7 +300,7 @@ impl FolioApp {
                 }
                 match result {
                     Ok(o) => this.apply_overview(o, clock, cx),
-                    Err(e) => crate::diag::warn("libreta: no se pudieron cargar los datos de Inicio y Tareas", &[("error", crate::diag::err(&e))]),
+                    Err(e) => crate::diag::warn("notebook: could not load the Home and Tasks data", &[("error", crate::diag::err(&e))]),
                 }
             })
             .ok();

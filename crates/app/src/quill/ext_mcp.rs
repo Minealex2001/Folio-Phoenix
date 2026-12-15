@@ -382,7 +382,7 @@ pub fn prune() {
         ids.into_iter().filter_map(|k| p.remove(&k)).collect()
     };
     if !old.is_empty() {
-        crate::diag::info("mcp: conexiones externas inactivas cerradas", &[("conexiones", old.len().into()), ("inactividad_s", IDLE.as_secs().into())]);
+        crate::diag::info("mcp: idle external connections closed", &[("connections", old.len().into()), ("idle_s", IDLE.as_secs().into())]);
     }
     drop(old); // outside the lock: a local program may take a moment to stop
 }
@@ -391,7 +391,7 @@ pub fn prune() {
 pub fn forget(id: &str) {
     let e = lock(pool()).remove(id);
     if e.is_some() {
-        crate::diag::debug("mcp: conexión externa cerrada", &[("servidor", crate::diag::text(id))]);
+        crate::diag::debug("mcp: external connection closed", &[("server", crate::diag::text(id))]);
     }
     drop(e);
 }
@@ -405,7 +405,7 @@ pub fn client(server: &ExtServer, cancel: &dyn Fn() -> bool) -> Result<Arc<McpCl
         return Ok(e.client.clone());
     }
     forget(&server.id);
-    crate::diag::debug("mcp: abriendo una conexión externa", &[("servidor", crate::diag::text(&server.id)), ("transporte", if server.is_remote() { "remoto" } else { "local" }.into()), ("oauth", server.uses_oauth().into())]);
+    crate::diag::debug("mcp: opening an external connection", &[("server", crate::diag::text(&server.id)), ("transport", if server.is_remote() { "remote" } else { "local" }.into()), ("oauth", server.uses_oauth().into())]);
     let c = Arc::new(McpClient::connect(spec_of(server), options(server), cancel)?);
     lock(pool()).insert(server.id.clone(), Entry { key, client: c.clone(), used: Instant::now() });
     Ok(c)
@@ -427,7 +427,7 @@ pub fn probe(server: &ExtServer, cancel: &dyn Fn() -> bool) -> Result<Probe, Mcp
     s.era = None;
     let c = client(&s, cancel)?;
     let tools = c.list_tools(cancel)?;
-    crate::diag::info("mcp: prueba de servidor externa hecha", &[("servidor", crate::diag::text(&server.id)), ("era", c.era().id().into()), ("herramientas", tools.len().into())]);
+    crate::diag::info("mcp: external server test done", &[("server", crate::diag::text(&server.id)), ("era", c.era().id().into()), ("tools", tools.len().into())]);
     Ok(Probe { era: c.era(), version: c.version().to_string(), server_name: c.server_info().name.clone(), tools })
 }
 
@@ -437,7 +437,7 @@ pub fn call(server: &ExtServer, tool: &str, args: Value, cancel: &CancelToken) -
     let c = client(server, &stop)?;
     match c.call_tool(tool, args.clone(), &stop) {
         Err(e) if e.kind == ErrorKind::Transport => {
-            crate::diag::info("mcp: la conexión externa se había roto, se abre otra y se repite la llamada", &[("servidor", crate::diag::text(&server.id)), ("herramienta", crate::diag::text(tool)), ("mensaje", crate::diag::text(&e.message))]);
+            crate::diag::info("mcp: external connection was broken, opening another and retrying the call", &[("server", crate::diag::text(&server.id)), ("tool", crate::diag::text(tool)), ("message", crate::diag::text(&e.message))]);
             forget(&server.id);
             client(server, &stop)?.call_tool(tool, args, &stop)
         }

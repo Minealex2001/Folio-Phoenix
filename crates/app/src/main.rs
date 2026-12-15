@@ -350,34 +350,32 @@ fn main() {
     // The log, the clean-exit marker and the panic hook belong to the one Folio of this data folder.
     if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
         crash::init(dir);
-        diag::set_verbose(prefs::Settings::load(dir).verbose_log);
         // Warnings of gpui, wgpu, reqwest… reach the log (scrubbed like the rest).
         diag::install_log_bridge();
         diag::info(
-            "sistema",
+            "system: environment",
             &[
                 ("os", std::env::consts::OS.into()),
-                ("arquitectura", std::env::consts::ARCH.into()),
-                ("datos", dir.into()),
-                ("segundo_plano", background.into()),
-                ("detallado", diag::verbose().into()),
+                ("arch", std::env::consts::ARCH.into()),
+                ("data", dir.into()),
+                ("background", background.into()),
             ],
         );
         // The switches only (their values may be paths or notebook names).
         let flags: Vec<String> = std::env::args().skip(1).filter(|a| a.starts_with("--")).collect();
         diag::info(
-            "sistema: arranque",
+            "startup: details",
             &[
                 ("version", env!("CARGO_PKG_VERSION").into()),
-                ("depuracion", cfg!(debug_assertions).into()),
-                ("opciones", diag::text(flags.join(" "))),
-                ("abre_copia", open_backup.is_some().into()),
-                ("origen", match startup.source {
-                    Source::Stress(_) => "prueba de carga en memoria",
-                    Source::Import(_) | Source::ImportName(_) => "importar",
-                    Source::Synthetic { .. } => "libreta sintética",
-                    Source::Notebook(_) => "libreta elegida",
-                    Source::MostRecent => "la más reciente",
+                ("debug", cfg!(debug_assertions).into()),
+                ("flags", diag::text(flags.join(" "))),
+                ("opens_backup", open_backup.is_some().into()),
+                ("origin", match startup.source {
+                    Source::Stress(_) => "in-memory stress test",
+                    Source::Import(_) | Source::ImportName(_) => "import",
+                    Source::Synthetic { .. } => "synthetic notebook",
+                    Source::Notebook(_) => "chosen notebook",
+                    Source::MostRecent => "most recent",
                 }.into()),
             ],
         );
@@ -405,7 +403,7 @@ fn main() {
         cx.set_global(prefs::PrefsGlobal(settings));
         {
             let theme = cx.global::<theme::Theme>();
-            diag::info("sistema: tipografías", &[("titulos", diag::text(theme.heading.to_string())), ("texto", diag::text(theme.sans.to_string())), ("mono", diag::text(theme.mono.to_string()))]);
+            diag::info("startup: fonts", &[("headings", diag::text(theme.heading.to_string())), ("text", diag::text(theme.sans.to_string())), ("mono", diag::text(theme.mono.to_string()))]);
         }
         editor::bind_keys(cx);
         page::bind_keys(cx);
@@ -464,11 +462,11 @@ fn main() {
         let tray_class = instance_key.as_deref().map(instance::tray_class);
         cx.spawn(async move |cx| match opened.await {
             Err(e) => {
-                diag::error("sistema: no se pudo abrir la ventana principal (¿GPU o controlador de gráficos?)", &[("error", diag::err(&e)), ("desde_inicio_ms", since_start())]);
+                diag::error("startup: could not open the main window (GPU or graphics driver?)", &[("error", diag::err(&e)), ("since_start_ms", since_start())]);
                 cx.update(|cx| cx.quit());
             }
             Ok(main) => cx.update(|cx| {
-                diag::info("sistema: ventana abierta", &[("desde_inicio_ms", since_start())]);
+                diag::info("startup: window open", &[("since_start_ms", since_start())]);
                 let hwnd = main.update(cx, |_, window, _| shell::hwnd_of(window)).unwrap_or(0);
                 // The tray window carries the instance's class name, so a second start can find it.
                 let rx = tray::create(tray_class.as_deref().unwrap_or("Folio.Tray"));
@@ -500,7 +498,7 @@ fn main() {
         .detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
-                diag::info("sistema: salida, se cerró la última ventana", &[("desde_inicio_ms", since_start())]);
+                diag::info("shutdown: the last window was closed", &[("since_start_ms", since_start())]);
                 // Everything queued is written before the process goes away.
                 if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                     g.shutdown();
@@ -511,7 +509,7 @@ fn main() {
         })
         .detach();
         cx.on_app_quit(|cx| {
-            diag::info("sistema: salida, la aplicación termina", &[("desde_inicio_ms", since_start())]);
+            diag::info("shutdown: the application is ending", &[("since_start_ms", since_start())]);
             tray::remove();
             if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                 g.shutdown();

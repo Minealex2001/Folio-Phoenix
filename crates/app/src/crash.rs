@@ -146,7 +146,7 @@ pub fn set_gpu(specs: Option<gpui::GpuSpecs>) {
         s.driver_info,
         if s.is_software_emulated { " (por software)" } else { "" }
     );
-    diag::info("gpu", &[("software", s.is_software_emulated.into())]);
+    diag::info("gpu: backend", &[("software", s.is_software_emulated.into())]);
     if let Ok(mut g) = gpu().lock() {
         *g = diag::scrub(text.trim());
     }
@@ -175,7 +175,7 @@ pub fn init(data: &Path) -> Startup {
     if let Some(prev_ms) = previous {
         out.previous_unclean = true;
         let panics = reports_since(data, prev_ms).into_iter().filter(|r| r.kind == Kind::Panic).collect::<Vec<_>>();
-        diag::warn("arranque tras un cierre inesperado", &[("con_fallo", (!panics.is_empty()).into())]);
+        diag::warn("crash: start after an unexpected exit", &[("with_panic", (!panics.is_empty()).into())]);
         if panics.is_empty() {
             let text = compose(&facts, &current_gpu(), Kind::Unclean, prev_ms, None, &diag::tail(TAIL_LINES));
             let _ = write_report(data, Kind::Unclean, now, &text);
@@ -186,7 +186,7 @@ pub fn init(data: &Path) -> Startup {
     prune(data);
     let _ = std::fs::create_dir_all(&logs);
     let _ = std::fs::write(logs.join(SESSION_FILE), json!({"inicio": now, "version": facts.version}).to_string());
-    diag::info("inicio", &[("version", env!("CARGO_PKG_VERSION").into()), ("edicion", facts.edition.into()), ("canal", facts.channel.into())]);
+    diag::info("startup: session", &[("version", env!("CARGO_PKG_VERSION").into()), ("edition", facts.edition.into()), ("channel", facts.channel.into())]);
     let _ = state().set(State { data: data.to_path_buf(), facts });
     if let Ok(mut p) = pending().lock() {
         *p = out.offer.clone();
@@ -234,14 +234,14 @@ pub fn set_channel(label: &'static str) {
 /// The run ends normally: remove the marker.
 pub fn clean_exit() {
     let Some(s) = state().get() else { return };
-    diag::info("salida limpia", &[]);
+    diag::info("shutdown: clean exit", &[]);
     let _ = std::fs::remove_file(logs_dir(&s.data).join(SESSION_FILE));
 }
 
 /// The meeting worker stopped by itself during a session (`times` in the last two minutes).
 pub fn worker_crashed(times: usize, gpu_backend: Option<String>) {
     let Some(s) = state().get() else { return };
-    diag::error("el motor de reuniones se cerró", &[("veces", times.into()), ("gpu", gpu_backend.is_some().into())]);
+    diag::error("crash: meetings engine closed", &[("times", times.into()), ("gpu", gpu_backend.is_some().into())]);
     let extra = format!("Veces en dos minutos: {times}\nMotor de reuniones: {}", gpu_backend.as_deref().unwrap_or("CPU"));
     let text = compose(&facts(), &current_gpu(), Kind::Worker, diag::now_ms(), Some(&extra), &diag::tail(TAIL_LINES));
     let _ = write_live(&s.data, Kind::Worker, "worker", &text);
@@ -250,7 +250,7 @@ pub fn worker_crashed(times: usize, gpu_backend: Option<String>) {
 /// An error Folio survives (`what`: a fixed sentence; `detail`: the error text, scrubbed like the rest).
 pub fn record_error(what: &'static str, detail: &str) {
     let Some(s) = state().get() else { return };
-    diag::error("error", &[("que", what.into())]);
+    diag::error("crash: survivable error", &[("what", what.into())]);
     let detail = diag::scrub(detail);
     let extra = format!("Qué falló: {what}\nDetalle: {detail}");
     let text = compose(&facts(), &current_gpu(), Kind::Error, diag::now_ms(), Some(&extra), &diag::tail(TAIL_LINES));
@@ -278,7 +278,7 @@ fn write_live(data: &Path, kind: Kind, signature: &str, text: &str) -> Option<Pa
     let Ok(mut l) = live().try_lock() else { return None };
     let sig = format!("{}|{signature}", kind.key());
     if l.seen.contains(&sig) {
-        diag::log_now(Level::Warn, "error repetido, sin informe nuevo", &[]);
+        diag::log_now(Level::Warn, "crash: repeated error, no new report", &[]);
         return None;
     }
     if l.seen.len() >= MAX_LIVE {
@@ -334,12 +334,12 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
         .unwrap_or_else(|| "(sin mensaje)".into());
     let location = info.location().map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column())).unwrap_or_default();
     let backtrace = trim_backtrace(&std::backtrace::Backtrace::force_capture().to_string());
-    diag::log_now(Level::Error, "fallo interno", &[("hilo_escritor", (thread_name == "folio-writer").into())]);
+    diag::log_now(Level::Error, "crash: internal failure", &[("writer_thread", (thread_name == "folio-writer").into())]);
     // What the notebook writer still has queued is written now, before the process goes away. Not from
     // the writer's own thread: it would wait for itself.
     if thread_name != "folio-writer" {
         let ok = crate::writer::emergency_flush(std::time::Duration::from_secs(5));
-        diag::log_now(Level::Info, "cambios pendientes escritos", &[("ok", ok.into())]);
+        diag::log_now(Level::Info, "crash: pending changes written", &[("ok", ok.into())]);
     }
     let Some(s) = state().get() else { return };
     let extra = format!("Hilo: {thread_name}\nMensaje: {message}\nLugar: {location}\n\nTraza:\n{backtrace}");
@@ -347,7 +347,7 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
     // The same panic again (a retried change, a loop) leaves no second report.
     let signature = diag::scrub(&format!("{message}|{location}"));
     if let Some(p) = write_live(&s.data, Kind::Panic, &signature, &text) {
-        diag::log_now(diag::Level::Error, "sistema: informe de fallo escrito", &[("ruta", p.as_path().into())]);
+        diag::log_now(diag::Level::Error, "crash: report written", &[("path", p.as_path().into())]);
     }
 }
 

@@ -96,17 +96,17 @@ impl KeyringRaw {
         let r = with_timeout(self.timeout, move || {
             let store = slot.get()?;
             let entry = Entry::new_in_store(&store, &service, &key).map_err(|e| {
-                folio_log::warn("llavero: no se pudo crear la entrada", &[("servicio", folio_log::text(&service)), ("detalle", system_detail(&e))]);
+                folio_log::warn("keyring: could not create entry", &[("service", folio_log::text(&service)), ("detail", system_detail(&e))]);
                 map_err(e)
             })?;
             f(entry).map_err(|e| {
-                folio_log::warn("llavero: la operación del sistema falló", &[("servicio", folio_log::text(&service)), ("detalle", system_detail(&e))]);
+                folio_log::warn("keyring: system operation failed", &[("service", folio_log::text(&service)), ("detail", system_detail(&e))]);
                 map_err(e)
             })
         });
         match &r {
-            Ok(_) => folio_log::debug("llavero: operación hecha", &[("servicio", folio_log::text(&log_service)), ("tipo", folio_log::text(&area)), ("ms", folio_log::since(t0))]),
-            Err(e) => folio_log::warn("llavero: operación fallida", &[("servicio", folio_log::text(&log_service)), ("tipo", folio_log::text(&area)), ("clase", folio_log::Value::Word(match e.kind { SecretErrorKind::Unavailable => "no disponible", SecretErrorKind::NotAllowed => "sin permiso", SecretErrorKind::TooLarge => "demasiado grande", SecretErrorKind::Other => "otro" })), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+            Ok(_) => folio_log::debug("keyring: operation done", &[("service", folio_log::text(&log_service)), ("kind", folio_log::text(&area)), ("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::warn("keyring: operation failed", &[("service", folio_log::text(&log_service)), ("kind", folio_log::text(&area)), ("class", folio_log::Value::Word(match e.kind { SecretErrorKind::Unavailable => "unavailable", SecretErrorKind::NotAllowed => "not allowed", SecretErrorKind::TooLarge => "too large", SecretErrorKind::Other => "other" })), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
         }
         r
     }
@@ -179,8 +179,8 @@ impl SystemKeyring {
         });
         let _ = probe.delete(&key);
         match &r {
-            Ok(()) => folio_log::info("llavero: el llavero del sistema funciona", &[("servicio", folio_log::text(&self.service))]),
-            Err(e) => folio_log::warn("llavero: el llavero del sistema no está disponible", &[("servicio", folio_log::text(&self.service)), ("error", folio_log::err(e))]),
+            Ok(()) => folio_log::info("keyring: system keyring works", &[("service", folio_log::text(&self.service))]),
+            Err(e) => folio_log::warn("keyring: system keyring unavailable", &[("service", folio_log::text(&self.service)), ("error", folio_log::err(e))]),
         }
         r
     }

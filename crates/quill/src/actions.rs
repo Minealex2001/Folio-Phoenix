@@ -243,14 +243,29 @@ fn short(s: &str) -> String {
 }
 
 fn db_err<T: std::fmt::Debug>(e: T) -> String {
-    folio_log::warn("quill: acciones: error de la libreta", &[("operacion", "leer o escribir".into()), ("error", folio_log::text(format!("{e:?}")))]);
+    folio_log::warn("quill: actions: notebook error", &[("op", "read_write".into()), ("error", folio_log::text(format!("{e:?}")))]);
     "No se pudo leer o escribir la libreta.".into()
 }
 /// The error mapper that keeps the cause: the model (or the user) reads the Spanish `what`, the log gets the real
 /// error (a database error: technical, never notebook text).
+/// The operation as a log word (the Spanish `what` is for the reader of the answer).
+fn log_op(what: &str) -> &'static str {
+    match what {
+        "No se pudo mover la página." | "No se pudo mover." => "move_page",
+        "No se pudo mover a la papelera." => "trash_page",
+        "No se pudo borrar la página." => "delete_page",
+        "No se pudo vaciar la papelera." => "empty_trash",
+        "No se pudo buscar en la libreta." => "search",
+        "No se pudo leer la página." => "read_page",
+        "No se pudo leer la libreta." => "read_notebook",
+        "No se pudieron leer las tareas." => "read_tasks",
+        "No se pudo leer la memoria." => "read_memory",
+        _ => "other",
+    }
+}
 fn failed<E: std::fmt::Debug>(what: &'static str) -> impl FnOnce(E) -> String {
     move |e| {
-        folio_log::warn("quill: acciones: error de la libreta", &[("operacion", what.into()), ("error", folio_log::text(format!("{e:?}")))]);
+        folio_log::warn("quill: actions: notebook error", &[("op", log_op(what).into()), ("error", folio_log::text(format!("{e:?}")))]);
         what.to_string()
     }
 }
@@ -813,7 +828,7 @@ fn insert_run(store: &mut Store, page_id: &str, after: Option<&str>, blocks: &[B
                 prev = Some(ins.id);
             }
             Err(e) => {
-                folio_log::warn("quill: acciones: no se pudo insertar un bloque, se deshace lo añadido", &[("pagina", folio_log::text(page_id)), ("hechos", done.len().into()), ("pedidos", blocks.len().into()), ("error", folio_log::text(format!("{e:?}")))]);
+                folio_log::warn("quill: actions: could not insert a block, undoing what was added", &[("page", folio_log::text(page_id)), ("done", done.len().into()), ("requested", blocks.len().into()), ("error", folio_log::text(format!("{e:?}")))]);
                 for p in done.iter().rev() {
                     let _ = store.delete_block(page_id, &p.block.id);
                 }
@@ -854,7 +869,7 @@ fn reinsert(store: &mut Store, page_id: &str, blocks: &[PlacedBlock]) -> Result<
             (prev, next)
         };
         if let Err(e) = store.insert_block(page_id, prev.as_deref(), next.as_deref(), &p.block) {
-            folio_log::warn("quill: acciones: no se pudo volver a poner un bloque", &[("pagina", folio_log::text(page_id)), ("repuestos", done.len().into()), ("error", folio_log::text(format!("{e:?}")))]);
+            folio_log::warn("quill: actions: could not put a block back", &[("page", folio_log::text(page_id)), ("restored", done.len().into()), ("error", folio_log::text(format!("{e:?}")))]);
             for id in done.iter().rev() {
                 let _ = store.delete_block(page_id, id);
             }
@@ -877,7 +892,7 @@ fn set_block(store: &mut Store, page_id: &str, b: &Block) -> Result<(), String> 
         Ok(true) => Ok(()),
         Ok(false) => Err("Ese bloque ya no existe.".into()),
         Err(e) => {
-            folio_log::warn("quill: acciones: no se pudo cambiar un bloque", &[("pagina", folio_log::text(page_id)), ("bloque", folio_log::text(&b.id)), ("error", folio_log::text(format!("{e:?}")))]);
+            folio_log::warn("quill: actions: could not change a block", &[("page", folio_log::text(page_id)), ("block", folio_log::text(&b.id)), ("error", folio_log::text(format!("{e:?}")))]);
             Err("No se pudo cambiar el bloque.".into())
         }
     }

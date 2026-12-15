@@ -191,7 +191,7 @@ impl FolioApp {
             let d = db.clone();
             cx.background_spawn(async move {
                 if let Err(e) = hide(&d) {
-                    crate::diag::warn("libreta: no se pudo ocultar «Primera semana»", &[("error", crate::diag::err(&e))]);
+                    crate::diag::warn("notebook: could not hide “First week”", &[("error", crate::diag::err(&e))]);
                 }
             })
             .detach();
@@ -237,7 +237,7 @@ impl FolioApp {
                     }
                     Ok(_) => fw.gone = true,
                     Err(e) => {
-                        crate::diag::warn("libreta: error al leer «Primera semana»", &[("error", crate::diag::err(&e))]);
+                        crate::diag::warn("notebook: error reading “First week”", &[("error", crate::diag::err(&e))]);
                         fw.gone = true;
                     }
                 }
@@ -252,7 +252,7 @@ impl FolioApp {
         if let Some(db) = fw.db.clone() {
             cx.background_spawn(async move {
                 if let Err(e) = hide(&db) {
-                    crate::diag::warn("libreta: no se pudo ocultar «Primera semana»", &[("error", crate::diag::err(&e))]);
+                    crate::diag::warn("notebook: could not hide “First week”", &[("error", crate::diag::err(&e))]);
                 }
             })
             .detach();

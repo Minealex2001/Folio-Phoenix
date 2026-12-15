@@ -150,7 +150,7 @@ impl IntegrationsView {
         if let Some(c) = &self.ctx {
             if let Err(e) = crate::cal_accounts::delete_account(&c.writer, &c.db, &p.stored.account) {
                 let _ = e;
-                crate::diag::warn("cuenta de calendario no olvidada", &[]);
+                crate::diag::warn("accounts: calendar account not forgotten", &[]);
             }
             cx.emit(IntegrationsEvent::Changed);
         }

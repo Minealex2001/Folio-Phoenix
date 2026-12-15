@@ -342,26 +342,26 @@ pub fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request
     };
     // What it is about, in sizes only: the text is the user's.
     crate::diag::info(
-        "quill: editor: petición",
+        "quill: editor: request",
         &[
-            ("accion", action_word.into()),
-            ("modo", match req.action().mode() { Mode::Replace => "reemplazar", Mode::Below => "debajo", Mode::At => "en_su_sitio", Mode::Bilingual => "bilingue" }.into()),
-            ("proveedor", setup.kind.id().into()),
-            ("modelo", crate::diag::text(&setup.model)),
-            ("pagina_chars", req.page_text.chars().count().into()),
-            ("seleccion_chars", req.target.chars().count().into()),
-            ("bloques", req.items.len().into()),
-            ("ajuste", req.adjust.is_some().into()),
+            ("action", action_word.into()),
+            ("mode", match req.action().mode() { Mode::Replace => "replace", Mode::Below => "below", Mode::At => "in_place", Mode::Bilingual => "bilingual" }.into()),
+            ("provider", setup.kind.id().into()),
+            ("model", crate::diag::text(&setup.model)),
+            ("page_chars", req.page_text.chars().count().into()),
+            ("selection_chars", req.target.chars().count().into()),
+            ("blocks", req.items.len().into()),
+            ("setting", req.adjust.is_some().into()),
         ],
     );
     let (kind_log, model_log) = (setup.kind, setup.model.clone());
     let send = |m: Msg| {
         match &m {
-            Msg::Done(f) => crate::diag::info("quill: editor: propuesta terminada", &[("accion", action_word.into()), ("proveedor", f.provider.id().into()), ("modelo", crate::diag::text(&f.model)), ("fuentes", f.passages.into()), ("cortada_por_longitud", f.truncated.into()), ("tiempo_ms", crate::diag::since(t0))]),
-            Msg::Failed(e) if e.kind == ErrorKind::Cancelled => crate::diag::info("quill: editor: petición cancelada", &[("accion", action_word.into()), ("tiempo_ms", crate::diag::since(t0))]),
+            Msg::Done(f) => crate::diag::info("quill: editor: proposal finished", &[("action", action_word.into()), ("provider", f.provider.id().into()), ("model", crate::diag::text(&f.model)), ("sources", f.passages.into()), ("cut_by_length", f.truncated.into()), ("ms", crate::diag::since(t0))]),
+            Msg::Failed(e) if e.kind == ErrorKind::Cancelled => crate::diag::info("quill: editor: request cancelled", &[("action", action_word.into()), ("ms", crate::diag::since(t0))]),
             Msg::Failed(e) => crate::diag::warn(
-                "quill: editor: la petición falló",
-                &[("accion", action_word.into()), ("tipo", super::service::error_word(e.kind).into()), ("proveedor", kind_log.id().into()), ("modelo", crate::diag::text(&model_log)), ("mensaje", crate::diag::text(&e.message)), ("detalle", e.detail.as_deref().map(crate::diag::text).into()), ("tiempo_ms", crate::diag::since(t0))],
+                "quill: editor: request failed",
+                &[("action", action_word.into()), ("kind", super::service::error_word(e.kind).into()), ("provider", kind_log.id().into()), ("model", crate::diag::text(&model_log)), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into()), ("ms", crate::diag::since(t0))],
             ),
             _ => {}
         }
@@ -390,7 +390,7 @@ pub fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request
                 }
             }
             Err(e) if e.kind == ErrorKind::Cancelled => return send(Msg::Failed(e)),
-            Err(e) => crate::diag::warn("quill: editor: no se pudo buscar en la libreta, se sigue solo con la página", &[("tipo", super::service::error_word(e.kind).into()), ("mensaje", crate::diag::text(&e.message)), ("detalle", e.detail.as_deref().map(crate::diag::text).into())]), // without the notebook: the page is enough to try
+            Err(e) => crate::diag::warn("quill: editor: could not search the notebook, continuing with the page only", &[("kind", super::service::error_word(e.kind).into()), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into())]), // without the notebook: the page is enough to try
         }
     }
     if cancel.is_cancelled() {

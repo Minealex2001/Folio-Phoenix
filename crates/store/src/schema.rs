@@ -530,7 +530,7 @@ pub(crate) fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> R
     let cur: i64 =
         conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |r| r.get(0))?;
     if cur > migrations.len() as i64 {
-        folio_log::error("almacen: la libreta es de una versión más nueva", &[("formato_libreta", cur.into()), ("formato_soportado", migrations.len().into())]);
+        folio_log::error("store: notebook is from a newer version", &[("notebook_format", cur.into()), ("supported_format", migrations.len().into())]);
         bail!("database schema version {cur} is newer than this build supports ({})", migrations.len());
     }
     for (i, m) in migrations.iter().enumerate().skip(cur as usize) {
@@ -546,9 +546,9 @@ pub(crate) fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> R
             Ok(())
         })();
         match step {
-            Ok(()) => folio_log::info("almacen: migración aplicada", &[("de", (i as i64).into()), ("a", (i as i64 + 1).into()), ("nombre", folio_log::text(m.name)), ("ms", folio_log::since(t0))]),
+            Ok(()) => folio_log::info("store: migration applied", &[("from", (i as i64).into()), ("to", (i as i64 + 1).into()), ("name", folio_log::text(m.name)), ("ms", folio_log::since(t0))]),
             Err(e) => {
-                folio_log::error("almacen: migración fallida (se deshace)", &[("de", (i as i64).into()), ("a", (i as i64 + 1).into()), ("nombre", folio_log::text(m.name)), ("error", folio_log::err(&e)), ("ms", folio_log::since(t0))]);
+                folio_log::error("store: migration failed (rolled back)", &[("from", (i as i64).into()), ("to", (i as i64 + 1).into()), ("name", folio_log::text(m.name)), ("error", folio_log::err(&e)), ("ms", folio_log::since(t0))]);
                 return Err(e);
             }
         }

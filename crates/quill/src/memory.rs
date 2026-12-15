@@ -419,8 +419,8 @@ pub fn extract_tagged(
     let t = std::time::Instant::now();
     let mut raw = String::new();
     folio_log::debug(
-        "quill: memoria: pidiendo recuerdos al modelo",
-        &[("fuente", source_kind.id().into()), ("proveedor", provider.kind().id().into()), ("modelo", folio_log::text(provider.model())), ("trozo_chars", source_text.chars().count().into()), ("recuerdos_mostrados", existing_similar.len().into())],
+        "quill: memory: asking the model for memories",
+        &[("source", source_kind.id().into()), ("provider", provider.kind().id().into()), ("model", folio_log::text(provider.model())), ("chunk_chars", source_text.chars().count().into()), ("memories_shown", existing_similar.len().into())],
     );
     provider.chat(&req, cancel, &mut |e| {
         if let ChatEvent::Token(t) = e {
@@ -434,30 +434,30 @@ pub fn extract_tagged(
     // What came back, never its text: its size and how it parsed (kind and position of the JSON errors).
     let bad: Vec<String> = stats.bad_json.iter().take(5).map(|(c, l, col)| format!("{c}@{l}:{col}")).collect();
     let fields = [
-        ("fuente", source_kind.id().into()),
-        ("modelo", folio_log::text(provider.model())),
-        ("respuesta_chars", raw.chars().count().into()),
-        ("objetos_json", stats.objects.into()),
-        ("operaciones", ops.len().into()),
-        ("descartados", stats.objects.saturating_sub(ops.len()).into()),
-        ("json_erroneos", stats.bad_json.len().into()),
-        ("errores_json", folio_log::text(bad.join(" "))),
-        ("llave_sin_cerrar", stats.unclosed.into()),
-        ("tiempo_ms", folio_log::since(t)),
+        ("source", source_kind.id().into()),
+        ("model", folio_log::text(provider.model())),
+        ("answer_chars", raw.chars().count().into()),
+        ("json_objects", stats.objects.into()),
+        ("ops", ops.len().into()),
+        ("discarded", stats.objects.saturating_sub(ops.len()).into()),
+        ("bad_json", stats.bad_json.len().into()),
+        ("json_errors", folio_log::text(bad.join(" "))),
+        ("unclosed_brace", stats.unclosed.into()),
+        ("ms", folio_log::since(t)),
     ];
     if ops.is_empty() && !raw.trim().is_empty() && stats.objects == 0 {
         // The model answered but nothing in it was a JSON object: a model that did not follow the format (or a
         // cut answer). Nothing to learn is the normal case only for an empty list `[]`.
         let empty_list = raw.trim().trim_matches('`').trim().trim_start_matches("json").trim() == "[]";
         if empty_list {
-            folio_log::debug("quill: memoria: el modelo no propone recuerdos", &fields);
+            folio_log::debug("quill: memory: model proposes no memories", &fields);
         } else {
-            folio_log::warn("quill: memoria: la respuesta del modelo no tiene ningún objeto JSON", &fields);
+            folio_log::warn("quill: memory: model answer has no JSON object", &fields);
         }
     } else if !stats.bad_json.is_empty() || stats.unclosed {
-        folio_log::warn("quill: memoria: parte de la respuesta del modelo no es JSON válido", &fields);
+        folio_log::warn("quill: memory: part of the model answer is not valid JSON", &fields);
     } else {
-        folio_log::debug("quill: memoria: respuesta del modelo interpretada", &fields);
+        folio_log::debug("quill: memory: model answer parsed", &fields);
     }
     Ok(ops)
 }
@@ -783,7 +783,7 @@ pub fn learn<A: StoreAccess + ?Sized>(
         let (k, i, h) = (kind.clone(), id.clone(), hash.clone());
         if access.with_store(Box::new(move |s| Ok(s.quill_learnt_get(&k, &i)?.as_deref() == Some(h.as_str())))).map_err(store_err)? {
             rep.already_learnt = true;
-            folio_log::debug("quill: memoria: la fuente no ha cambiado, se salta", &[("fuente", source.kind.id().into()), ("id", folio_log::text(&source.id)), ("texto_chars", source.text.chars().count().into())]);
+            folio_log::debug("quill: memory: source unchanged, skipping", &[("source", source.kind.id().into()), ("id", folio_log::text(&source.id)), ("text_chars", source.text.chars().count().into())]);
             return Ok(rep);
         }
     }
@@ -799,15 +799,15 @@ pub fn learn<A: StoreAccess + ?Sized>(
     let user_said = source.kind == MemorySourceKind::Chat;
     let all_pieces = pieces(&source.text);
     folio_log::info(
-        "quill: memoria: aprendiendo de una fuente",
+        "quill: memory: learning from a source",
         &[
-            ("fuente", source.kind.id().into()),
+            ("source", source.kind.id().into()),
             ("id", folio_log::text(&source.id)),
-            ("texto_chars", source.text.chars().count().into()),
-            ("trozos", all_pieces.len().into()),
-            ("proveedor", folio_log::text(&provider_id)),
-            ("modelo", folio_log::text(&model_id)),
-            ("vectores", embedder.map(|e| e.model_id().to_string()).as_deref().map(folio_log::text).into()),
+            ("text_chars", source.text.chars().count().into()),
+            ("chunks", all_pieces.len().into()),
+            ("provider", folio_log::text(&provider_id)),
+            ("model", folio_log::text(&model_id)),
+            ("vectors", embedder.map(|e| e.model_id().to_string()).as_deref().map(folio_log::text).into()),
         ],
     );
     let mut asked = 0usize;
@@ -824,7 +824,7 @@ pub fn learn<A: StoreAccess + ?Sized>(
         let ops = match extract_tagged(provider, &piece, source.kind, &dates, &similar, cancel) {
             Ok(o) => o,
             Err(e) => {
-                folio_log::debug("quill: memoria: falló la petición de un trozo", &[("fuente", source.kind.id().into()), ("id", folio_log::text(&source.id)), ("trozo", asked.into()), ("tipo", folio_log::text(format!("{:?}", e.kind)))]);
+                folio_log::debug("quill: memory: request for a chunk failed", &[("source", source.kind.id().into()), ("id", folio_log::text(&source.id)), ("chunk", asked.into()), ("kind", folio_log::text(format!("{:?}", e.kind)))]);
                 return Err(e);
             }
         };
@@ -919,16 +919,16 @@ pub fn learn<A: StoreAccess + ?Sized>(
     let (k, i, h) = (kind, id, hash);
     access.with_store(Box::new(move |s| s.quill_learnt_set(&k, &i, &h))).map_err(store_err)?;
     folio_log::info(
-        "quill: memoria: fuente aprendida",
+        "quill: memory: source learned",
         &[
-            ("fuente", source.kind.id().into()),
+            ("source", source.kind.id().into()),
             ("id", folio_log::text(&source.id)),
-            ("trozos_consultados", asked.into()),
-            ("recuerdos_nuevos", rep.added.len().into()),
-            ("recuerdos_actualizados", rep.updated.len().into()),
-            ("duplicados_descartados", rep.duplicates.into()),
-            ("rechazados", rep.refused.into()),
-            ("tiempo_ms", folio_log::since(t_learn)),
+            ("chunks_asked", asked.into()),
+            ("memories_new", rep.added.len().into()),
+            ("memories_updated", rep.updated.len().into()),
+            ("duplicates_dropped", rep.duplicates.into()),
+            ("refused", rep.refused.into()),
+            ("ms", folio_log::since(t_learn)),
         ],
     );
     Ok(rep)

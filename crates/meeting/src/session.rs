@@ -160,11 +160,11 @@ impl Core {
                 // never lose or block a recording over this: any failure (or panic) keeps "Otros"
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.separate(load, keep, duration_ms, segs))) {
                     Ok(Ok(l)) => {
-                        (self.emit)(Event::Log { message: format!("hablantes: {} en {} ms", count_speakers(&l), t0.elapsed().as_millis()) });
+                        (self.emit)(Event::Log { message: format!("speakers: {} in {} ms", count_speakers(&l), t0.elapsed().as_millis()) });
                         lines = l;
                     }
-                    Ok(Err(e)) => (self.emit)(Event::Log { message: format!("hablantes: {e}; se queda «Otros»") }),
-                    Err(_) => (self.emit)(Event::Log { message: "hablantes: fallo interno; se queda «Otros»".into() }),
+                    Ok(Err(e)) => (self.emit)(Event::Log { message: format!("speakers: {e}; falling back to \"Others\"") }),
+                    Err(_) => (self.emit)(Event::Log { message: "speakers: internal failure; falling back to \"Others\"".into() }),
                 }
             }
             None => (self.emit)(Event::Progress { step: Step::Speakers, done: 0, total: 1 }),
@@ -203,7 +203,7 @@ impl Core {
         let (turns, stats) = speakers::diarize(d.as_mut(), duration_ms, speakers::BLOCK_MS, expected, &speakers::Tuning::default(), &mut |a, b| read_track(&dir, segs, Lane::System, a, b), &mut |f| step((f * 80.0) as u32))?;
         drop(d);
         // numbers only (privacy): how the voices were grouped, to judge real calls without hearing them
-        (self.emit)(Event::Log { message: format!("hablantes: {stats}") });
+        (self.emit)(Event::Log { message: format!("speakers: {stats}") });
         if turns.is_empty() {
             return Err("no se encontraron voces en la pista del sistema".into());
         }
@@ -595,7 +595,7 @@ pub fn recover(dir: &Path, loader: Loader, language: Option<String>, model_name:
     let mut core = Core { dir: dir.to_path_buf(), journal, emit: emit.clone(), language, model_name, queue: Queue::start(loader, tx), results: rx, lines: st.texts.iter().filter(|l| !l.text.is_empty()).cloned().collect(), last_text: Default::default(), finals_sent: 0, finals_done: 0, diar: None };
     // a crash during speaker separation is not repeated: the recording is finished without it
     if st.speakers_tried && st.finished.is_none() && speakers.is_some() {
-        emit(Event::Log { message: "hablantes: se omiten (el intento anterior no terminó)".into() });
+        emit(Event::Log { message: "speakers: skipped (the previous attempt did not finish)".into() });
     } else {
         core.diar = speakers;
     }

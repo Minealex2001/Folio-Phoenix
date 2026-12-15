@@ -73,21 +73,21 @@ fn port_of(base_url: &str) -> Option<u16> {
 
 fn log_load_failed(slot: Slot, e: &LlmError, asked: Instant) {
     let level = if e.kind == ErrorKind::Cancelled { folio_log::info } else { folio_log::warn };
-    level("motor: no se pudo cargar el modelo", &[("ranura", slot_word(slot).into()), ("tipo", kind_word(e.kind).into()), ("detalle", folio_log::text(e.detail.as_deref().unwrap_or(&e.message))), ("espera_ms", folio_log::since(asked))]);
+    level("engine: could not load model", &[("slot", slot_word(slot).into()), ("kind", kind_word(e.kind).into()), ("detail", folio_log::text(e.detail.as_deref().unwrap_or(&e.message))), ("wait_ms", folio_log::since(asked))]);
 }
 
 pub(crate) fn kind_word(k: ErrorKind) -> &'static str {
     match k {
         ErrorKind::Auth => "auth",
         ErrorKind::RateLimit => "rate_limit",
-        ErrorKind::Network => "red",
-        ErrorKind::ModelNotFound => "modelo_no_encontrado",
-        ErrorKind::ContextTooLong => "contexto",
-        ErrorKind::Server => "servidor",
-        ErrorKind::BadRequest => "petición_rechazada",
-        ErrorKind::Cancelled => "cancelado",
-        ErrorKind::Engine => "motor",
-        ErrorKind::ToolsUnsupported => "sin_herramientas",
+        ErrorKind::Network => "network",
+        ErrorKind::ModelNotFound => "model_not_found",
+        ErrorKind::ContextTooLong => "context",
+        ErrorKind::Server => "server",
+        ErrorKind::BadRequest => "bad_request",
+        ErrorKind::Cancelled => "cancelled",
+        ErrorKind::Engine => "engine",
+        ErrorKind::ToolsUnsupported => "tools_unsupported",
     }
 }
 
@@ -345,14 +345,14 @@ fn stop_proc(p: Proc) {
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(3) {
         if let Ok(Some(st)) = child.try_wait() {
-            folio_log::info("motor: worker detenido", &[("pid", pid.into()), ("salida", st.code().into()), ("tiempo_ms", folio_log::since(t))]);
+            folio_log::info("engine: worker stopped", &[("pid", pid.into()), ("exit", st.code().into()), ("ms", folio_log::since(t))]);
             return;
         }
         std::thread::sleep(Duration::from_millis(20));
     }
     let killed = child.kill();
     let st = child.wait();
-    folio_log::warn("motor: worker sin cerrar en 3 s, terminado a la fuerza", &[("pid", pid.into()), ("kill_ok", killed.is_ok().into()), ("salida", st.ok().and_then(|s| s.code()).into())]);
+    folio_log::warn("engine: worker did not exit in 3 s, killed", &[("pid", pid.into()), ("kill_ok", killed.is_ok().into()), ("exit", st.ok().and_then(|s| s.code()).into())]);
 }
 
 /// The engine. Cheap to clone (shared); the worker stops when the last clone is dropped.
@@ -406,19 +406,19 @@ impl Engine {
         }
         let started = Instant::now();
         let mut child = c.spawn().map_err(|e| {
-            folio_log::warn("motor: no se pudo iniciar el worker", &[("worker", (&self.0.paths.worker).into()), ("error", folio_log::err(&e))]);
+            folio_log::warn("engine: could not start worker", &[("worker", (&self.0.paths.worker).into()), ("error", folio_log::err(&e))]);
             engine_err("No se pudo iniciar el motor de Folio.")
         })?;
         folio_log::info(
-            "motor: worker iniciado",
-            &[("pid", child.id().into()), ("worker", (&self.0.paths.worker).into()), ("llama", (&self.0.paths.llama_dir).into()), ("inactividad_s", self.0.idle_secs.into()), ("tiempo_ms", folio_log::since(started))],
+            "engine: worker started",
+            &[("pid", child.id().into()), ("worker", (&self.0.paths.worker).into()), ("llama", (&self.0.paths.llama_dir).into()), ("idle_s", self.0.idle_secs.into()), ("ms", folio_log::since(started))],
         );
         if let Some(err) = child.stderr.take() {
             let pid = child.id();
             let _ = std::thread::Builder::new().name("folio-llm-worker-stderr".into()).spawn(move || {
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
                     if !line.trim().is_empty() {
-                        folio_log::warn("motor: stderr del worker", &[("pid", pid.into()), ("texto", folio_log::text(line))]);
+                        folio_log::warn("engine: worker stderr", &[("pid", pid.into()), ("text", folio_log::text(line))]);
                     }
                 }
             });
@@ -453,7 +453,7 @@ impl Engine {
                 Some(p) => match p.child.try_wait() {
                     Ok(None) => false,
                     other => {
-                        folio_log::warn("motor: el worker había terminado", &[("pid", p.child.id().into()), ("salida", other.ok().flatten().and_then(|s| s.code()).into())]);
+                        folio_log::warn("engine: worker had already ended", &[("pid", p.child.id().into()), ("exit", other.ok().flatten().and_then(|s| s.code()).into())]);
                         true
                     }
                 },
@@ -504,7 +504,7 @@ impl Engine {
                     let mut ep = ep.clone();
                     ep.load_secs = 0.0;
                     drop(st);
-                    folio_log::debug("motor: modelo ya cargado", &[("ranura", slot_word(slot).into()), ("pid", ep.pid.into())]);
+                    folio_log::debug("engine: model already loaded", &[("slot", slot_word(slot).into()), ("pid", ep.pid.into())]);
                     self.touch(slot);
                     return Ok(ep);
                 }
@@ -512,26 +512,26 @@ impl Engine {
                 Some(SlotState::Loading { model: m, key: k }) if *m == model && *k == key && st.alive => {}
                 other => {
                     let replaced = match other {
-                        Some(SlotState::Ready { .. }) => "otro modelo o configuración cargados",
-                        Some(SlotState::Loading { .. }) => "otra carga en curso",
-                        Some(SlotState::Failed(_)) => "tras un fallo",
-                        None => "ninguno cargado",
+                        Some(SlotState::Ready { .. }) => "another model or settings loaded",
+                        Some(SlotState::Loading { .. }) => "another load in progress",
+                        Some(SlotState::Failed(_)) => "after a failure",
+                        None => "none loaded",
                     };
                     st.slots.insert(slot, SlotState::Loading { model: model.clone(), key });
                     drop(st);
                     folio_log::info(
-                        "motor: cargar modelo",
+                        "engine: loading model",
                         &[
-                            ("ranura", slot_word(slot).into()),
-                            ("modelo", folio_log::text(model_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
-                            ("tamaño_mib", std::fs::metadata(model_path).map(|m| m.len() / (1024 * 1024)).ok().into()),
-                            ("contexto", opts.ctx.into()),
-                            ("capas_gpu", opts.gpu_layers.into()),
-                            ("hilos", opts.threads.into()),
-                            ("razonamiento", opts.reasoning.into()),
-                            ("visión", opts.mmproj.is_some().into()),
-                            ("espera_máx_s", opts.timeout.as_secs().into()),
-                            ("antes", replaced.into()),
+                            ("slot", slot_word(slot).into()),
+                            ("model", folio_log::text(model_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
+                            ("size_mib", std::fs::metadata(model_path).map(|m| m.len() / (1024 * 1024)).ok().into()),
+                            ("context", opts.ctx.into()),
+                            ("gpu_layers", opts.gpu_layers.into()),
+                            ("threads", opts.threads.into()),
+                            ("reasoning", opts.reasoning.into()),
+                            ("vision", opts.mmproj.is_some().into()),
+                            ("max_wait_s", opts.timeout.as_secs().into()),
+                            ("replaced", replaced.into()),
                         ],
                     );
                     let cmd = Cmd::Load {
@@ -561,7 +561,7 @@ impl Engine {
             match st.slots.get(&slot) {
                 Some(SlotState::Ready { ep, model: m, key: k }) => {
                     if *m == model && *k == key {
-                        folio_log::info("motor: modelo listo", &[("ranura", slot_word(slot).into()), ("pid", ep.pid.into()), ("puerto", port_of(&ep.base_url).into()), ("arranque_s", ep.load_secs.into()), ("espera_ms", folio_log::since(asked))]);
+                        folio_log::info("engine: model ready", &[("slot", slot_word(slot).into()), ("pid", ep.pid.into()), ("port", port_of(&ep.base_url).into()), ("start_s", ep.load_secs.into()), ("wait_ms", folio_log::since(asked))]);
                         return Ok(ep.clone());
                     }
                     return Err(other());
@@ -579,7 +579,7 @@ impl Engine {
                     return Err(e);
                 }
                 None => {
-                    let e = engine_err("El motor de Folio se detuvo al cargar el modelo.").with_detail("la ranura desapareció mientras se cargaba (descarga pedida o worker reiniciado)");
+                    let e = engine_err("El motor de Folio se detuvo al cargar el modelo.").with_detail("slot vanished while loading (unload requested or worker restarted)");
                     drop(st);
                     log_load_failed(slot, &e, asked);
                     return Err(e);
@@ -589,7 +589,7 @@ impl Engine {
             if cancelled || Instant::now() > deadline {
                 drop(st);
                 self.unload(slot);
-                let e = if cancelled { LlmError::cancelled() } else { engine_err(error_message("timeout")).with_detail(format!("sin respuesta del worker en {} s", asked.elapsed().as_secs())) };
+                let e = if cancelled { LlmError::cancelled() } else { engine_err(error_message("timeout")).with_detail(format!("no reply from worker in {} s", asked.elapsed().as_secs())) };
                 log_load_failed(slot, &e, asked);
                 return Err(e);
             }
@@ -656,26 +656,26 @@ impl Engine {
         }
         let started = Instant::now();
         let out = c.output().map_err(|e| {
-            folio_log::warn("motor: no se pudo ejecutar el worker para el estado", &[("worker", (&paths.worker).into()), ("error", folio_log::err(&e))]);
+            folio_log::warn("engine: could not run worker for status", &[("worker", (&paths.worker).into()), ("error", folio_log::err(&e))]);
             engine_err("No se pudo iniciar el motor de Folio.")
         })?;
         let text = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         let line = text.lines().find(|l| l.contains("\"status\"")).ok_or_else(|| {
-            folio_log::warn("motor: el worker no dio su estado", &[("salida", out.status.code().into()), ("stderr", folio_log::text(stderr.trim())), ("tiempo_ms", folio_log::since(started))]);
+            folio_log::warn("engine: worker gave no status", &[("exit", out.status.code().into()), ("stderr", folio_log::text(stderr.trim())), ("ms", folio_log::since(started))]);
             engine_err("El motor de Folio no respondió.")
         })?;
         match serde_json::from_str::<Ev>(line) {
             Ok(Ev::Status(s)) => {
                 folio_log::debug(
-                    "motor: estado del worker",
-                    &[("servidor_encontrado", s.server_found.into()), ("servidor_ok", s.server_ok.into()), ("dispositivos", s.devices.len().into()), ("ram_mib", s.ram_mib.into()), ("tiempo_ms", folio_log::since(started))],
+                    "engine: worker status",
+                    &[("server_found", s.server_found.into()), ("server_ok", s.server_ok.into()), ("devices", s.devices.len().into()), ("ram_mib", s.ram_mib.into()), ("ms", folio_log::since(started))],
                 );
                 Ok(s)
             }
             Ok(_) => Err(engine_err("El motor de Folio respondió algo que no se entiende.")),
             Err(e) => {
-                folio_log::warn("motor: estado del worker ilegible", &[("error", folio_log::err(&e))]);
+                folio_log::warn("engine: unreadable worker status", &[("error", folio_log::err(&e))]);
                 Err(engine_err("El motor de Folio respondió algo que no se entiende."))
             }
         }
@@ -726,18 +726,18 @@ fn read_events(out: std::process::ChildStdout, weak: Weak<Inner>, generation: u6
                 if protocol != PROTOCOL {
                     for s in st.slots.values_mut() {
                         if matches!(s, SlotState::Loading { .. }) {
-                            *s = SlotState::Failed(engine_err("El motor de Folio es de otra versión. Vuelve a instalar Folio.").with_detail(format!("protocolo del worker {protocol}, esperado {PROTOCOL}")));
+                            *s = SlotState::Failed(engine_err("El motor de Folio es de otra versión. Vuelve a instalar Folio.").with_detail(format!("worker protocol {protocol}, expected {PROTOCOL}")));
                         }
                     }
                 }
             }
             Ev::Log { slot, level, text } => {
                 let slot = slot.map(slot_word);
-                let fields = [("slot", slot.into()), ("texto", folio_log::text(text))];
+                let fields = [("slot", slot.into()), ("text", folio_log::text(text))];
                 match level.as_str() {
-                    "warn" => folio_log::warn("motor: llama-server", &fields),
-                    "info" => folio_log::info("motor: llama-server", &fields),
-                    _ => folio_log::debug("motor: llama-server", &fields),
+                    "warn" => folio_log::warn("engine: llama-server", &fields),
+                    "info" => folio_log::info("engine: llama-server", &fields),
+                    _ => folio_log::debug("engine: llama-server", &fields),
                 }
             }
             Ev::Loaded { slot, base_url, api_key, secs, pid } => {
@@ -754,16 +754,16 @@ fn read_events(out: std::process::ChildStdout, weak: Weak<Inner>, generation: u6
                 }
             }
             Ev::Unloaded { slot, reason } => {
-                folio_log::info("motor: modelo descargado", &[("ranura", slot_word(slot).into()), ("motivo", folio_log::text(reason))]);
+                folio_log::info("engine: model unloaded", &[("slot", slot_word(slot).into()), ("reason", folio_log::text(reason))]);
                 if matches!(st.slots.get(&slot), Some(SlotState::Ready { .. })) {
                     st.slots.remove(&slot);
                 }
             }
             Ev::Error { slot, kind, message } => {
-                folio_log::warn("motor: el worker informa de un error", &[("ranura", slot.map(slot_word).into()), ("tipo", folio_log::text(&kind)), ("mensaje", folio_log::text(&message))]);
+                folio_log::warn("engine: worker reported an error", &[("slot", slot.map(slot_word).into()), ("kind", folio_log::text(&kind)), ("message", folio_log::text(&message))]);
                 let Some(slot) = slot else { continue };
                 if matches!(st.slots.get(&slot), Some(SlotState::Loading { .. })) {
-                    st.slots.insert(slot, SlotState::Failed(engine_err(error_message(&kind)).with_detail(format!("el worker informó {kind}: {message}"))));
+                    st.slots.insert(slot, SlotState::Failed(engine_err(error_message(&kind)).with_detail(format!("worker reported {kind}: {message}"))));
                 }
             }
             Ev::Status(s) => {
@@ -779,11 +779,11 @@ fn read_events(out: std::process::ChildStdout, weak: Weak<Inner>, generation: u6
         let mut st = inner.st.lock().unwrap_or_else(|e| e.into_inner());
         if st.generation == generation {
             let loading = st.slots.values().filter(|s| matches!(s, SlotState::Loading { .. })).count();
-            folio_log::info("motor: terminó la salida del worker", &[("pid", worker_pid.into()), ("cargas_en_curso", loading.into())]);
+            folio_log::info("engine: worker output ended", &[("pid", worker_pid.into()), ("loads_in_progress", loading.into())]);
             st.alive = false;
             for s in st.slots.values_mut() {
                 if matches!(s, SlotState::Loading { .. }) {
-                    *s = SlotState::Failed(engine_err("El motor de Folio se cerró al cargar el modelo.").with_detail("el worker terminó (salida cerrada) mientras cargaba"));
+                    *s = SlotState::Failed(engine_err("El motor de Folio se cerró al cargar el modelo.").with_detail("worker ended (output closed) while loading"));
                 }
             }
             st.slots.retain(|_, s| matches!(s, SlotState::Failed(_)));
@@ -918,9 +918,9 @@ impl EngineEmbedder {
             .header("Authorization", &format!("Bearer {}", ep.api_key.as_str()))
             .header("Content-Type", "application/json")
             .send(body.to_string());
-        let mut resp = resp.map_err(|e| LlmError::new(ErrorKind::Network, "El motor de Folio no responde.").with_detail(format!("embeddings, petición: {e}")))?;
+        let mut resp = resp.map_err(|e| LlmError::new(ErrorKind::Network, "El motor de Folio no responde.").with_detail(format!("embeddings, request: {e}")))?;
         let code = resp.status().as_u16();
-        let text = resp.body_mut().read_to_string().map_err(|e| LlmError::new(ErrorKind::Network, "El motor de Folio no responde.").with_detail(format!("embeddings, lectura de la respuesta (HTTP {code}): {e}")))?;
+        let text = resp.body_mut().read_to_string().map_err(|e| LlmError::new(ErrorKind::Network, "El motor de Folio no responde.").with_detail(format!("embeddings, reading the response (HTTP {code}): {e}")))?;
         if code != 200 {
             let low = text.to_ascii_lowercase();
             let why = format!("embeddings: HTTP {code}: {}", crate::sse::error_text(&text));
@@ -934,7 +934,7 @@ impl EngineEmbedder {
             }
             .with_detail(why));
         }
-        let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| LlmError::new(ErrorKind::Server, "El modelo de búsqueda respondió algo que no se entiende.").with_detail(format!("embeddings: JSON no válido: {e}")))?;
+        let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| LlmError::new(ErrorKind::Server, "El modelo de búsqueda respondió algo que no se entiende.").with_detail(format!("embeddings: invalid JSON: {e}")))?;
         let mut rows: Vec<(usize, Vec<f32>)> = v["data"]
             .as_array()
             .into_iter()
@@ -948,7 +948,7 @@ impl EngineEmbedder {
         rows.sort_by_key(|(i, _)| *i);
         if rows.len() != texts.len() || rows.iter().enumerate().any(|(n, (i, v))| *i != n || v.len() != self.info.dim) {
             let dims: Vec<usize> = rows.iter().take(3).map(|(_, v)| v.len()).collect();
-            return Err(LlmError::new(ErrorKind::Server, "El modelo de búsqueda devolvió vectores que no encajan.").with_detail(format!("embeddings: {} vectores para {} textos, dimensión esperada {}, vistas {dims:?}", rows.len(), texts.len(), self.info.dim)));
+            return Err(LlmError::new(ErrorKind::Server, "El modelo de búsqueda devolvió vectores que no encajan.").with_detail(format!("embeddings: {} vectors for {} texts, expected dimension {}, seen {dims:?}", rows.len(), texts.len(), self.info.dim)));
         }
         Ok(rows
             .into_iter()
@@ -978,11 +978,11 @@ impl Embedder for EngineEmbedder {
         let r = self.embed_all(texts, query, cancel, &mut out, &opts);
         let chars: usize = texts.iter().map(|t| t.chars().count()).sum();
         match &r {
-            Ok(()) => folio_log::debug("llm: embeddings", &[("modelo", folio_log::text(self.spec.id)), ("textos", texts.len().into()), ("caracteres", chars.into()), ("consulta", query.into()), ("tiempo_ms", folio_log::since(started))]),
-            Err(e) if e.kind == ErrorKind::Cancelled => folio_log::debug("llm: embeddings cancelados", &[("textos", texts.len().into())]),
+            Ok(()) => folio_log::debug("llm: embeddings", &[("model", folio_log::text(self.spec.id)), ("texts", texts.len().into()), ("chars", chars.into()), ("query", query.into()), ("ms", folio_log::since(started))]),
+            Err(e) if e.kind == ErrorKind::Cancelled => folio_log::debug("llm: embeddings cancelled", &[("texts", texts.len().into())]),
             Err(e) => folio_log::warn(
                 "llm: embeddings fallidos",
-                &[("modelo", folio_log::text(self.spec.id)), ("textos", texts.len().into()), ("caracteres", chars.into()), ("tipo", kind_word(e.kind).into()), ("detalle", folio_log::text(e.detail.as_deref().unwrap_or(&e.message))), ("tiempo_ms", folio_log::since(started))],
+                &[("model", folio_log::text(self.spec.id)), ("texts", texts.len().into()), ("chars", chars.into()), ("kind", kind_word(e.kind).into()), ("detail", folio_log::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", folio_log::since(started))],
             ),
         }
         r.map(|()| out)
@@ -1006,7 +1006,7 @@ impl EngineEmbedder {
                     }
                     // unloaded (idle) or crashed between the check and the request: load it again, once
                     Err(e) if e.kind == ErrorKind::Network && !retried => {
-                        folio_log::debug("llm: embeddings, reintento tras recargar el motor", &[("detalle", folio_log::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+                        folio_log::debug("llm: embeddings, retry after reloading the engine", &[("detail", folio_log::text(e.detail.as_deref().unwrap_or(&e.message)))]);
                         retried = true;
                         self.engine.unload(Slot::Embed);
                     }

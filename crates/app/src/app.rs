@@ -103,7 +103,7 @@ impl WriterGlobal {
             let ok = w.shutdown(Duration::from_secs(15));
             crate::trace!("writer shutdown: ok={ok} in {:?}", t0.elapsed());
             if !ok {
-                crate::diag::error("almacen: el escritor no terminó a tiempo al cerrar (puede haber cambios sin guardar)", &[("espera_s", 15.into()), ("tiempo_ms", crate::diag::since(t0))]);
+                crate::diag::error("writer: did not finish in time on close (there may be unsaved changes)", &[("wait_s", 15.into()), ("ms", crate::diag::since(t0))]);
             }
         }
     }
@@ -487,10 +487,10 @@ impl FolioApp {
             crate::crash::mark_seen(&d, &report.id);
         }
         if !self.settings.crash_reports {
-            crate::diag::info("informe de fallo guardado sin ofrecer", &[]);
+            crate::diag::info("crash: report saved without offering", &[]);
             return;
         }
-        crate::diag::info("informe de fallo ofrecido", &[]);
+        crate::diag::info("crash: report offered", &[]);
         self.show_crash_report(report, false, cx);
     }
 
@@ -505,10 +505,10 @@ impl FolioApp {
             }
         }
         if !self.settings.crash_reports {
-            crate::diag::info("informe de error guardado sin ofrecer (Informes de fallo apagado)", &[("cuantos", live.len().into())]);
+            crate::diag::info("crash: error report saved without offering (crash reports off)", &[("count", live.len().into())]);
             return;
         }
-        crate::diag::info("informe de error ofrecido", &[("cuantos", live.len().into())]);
+        crate::diag::info("crash: error report offered", &[("count", live.len().into())]);
         let message = if live.len() == 1 {
             "Folio ha tenido un error, pero sigue abierto.".to_string()
         } else {
@@ -627,13 +627,13 @@ impl FolioApp {
     pub(crate) fn notebook_opened(&mut self, opened: Result<OpenedNotebook, String>, cx: &mut Context<Self>) {
         match opened {
             Err(e) => {
-                crate::diag::error("libreta: no se pudo abrir (lo ve el usuario en la barra lateral)", &[("error", crate::diag::text(&e))]);
+                crate::diag::error("notebook: could not open (the user sees it in the sidebar)", &[("error", crate::diag::text(&e))]);
                 self.sidebar_message = Some((e.clone().into(), true));
                 self.bk.open_error = Some(e.clone());
                 self.page.update(cx, |p, cx| p.set_error(e, cx));
             }
             Ok(n) => {
-                crate::diag::info("libreta: tiempos de apertura", &[("paginas", n.tree.len().into()), ("arbol_ms", n.tree_elapsed.into()), ("total_ms", n.elapsed.into()), ("desde_inicio_ms", crate::since_start()), ("db", n.info.db.as_path().into())]);
+                crate::diag::info("notebook: open timings", &[("pages", n.tree.len().into()), ("tree_ms", n.tree_elapsed.into()), ("total_ms", n.elapsed.into()), ("since_start_ms", crate::since_start()), ("db", n.info.db.as_path().into())]);
                 self.notebook_name = n.info.name.clone().into();
                 self.notebook_id = Some(n.info.id.clone());
                 if self.settings_dir.is_none() {
@@ -1232,7 +1232,7 @@ impl FolioApp {
         if let Some(dir) = &self.settings_dir
             && let Err(e) = self.settings.save(dir)
         {
-            crate::diag::error("sistema: no se pudieron guardar los ajustes", &[("error", crate::diag::err(&e))]);
+            crate::diag::error("settings: could not save the settings", &[("error", crate::diag::err(&e))]);
         }
         cx.notify();
     }
@@ -1244,7 +1244,7 @@ impl FolioApp {
         if let Some(dir) = &self.settings_dir
             && let Err(e) = s.save(dir)
         {
-            crate::diag::error("sistema: no se pudieron guardar los ajustes", &[("error", crate::diag::err(&e))]);
+            crate::diag::error("settings: could not save the settings", &[("error", crate::diag::err(&e))]);
         }
         let week_start = s.week_start;
         self.settings = s;

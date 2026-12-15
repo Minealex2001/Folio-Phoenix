@@ -36,8 +36,8 @@ impl Store {
         let t0 = std::time::Instant::now();
         let r = self.insert_pages_inner(pages, cancelled);
         match &r {
-            Ok(n) => folio_log::info("importar: páginas insertadas", &[("paginas", (*n).into()), ("pedidas", pages.len().into()), ("ms", folio_log::since(t0))]),
-            Err(e) => folio_log::warn("importar: no se insertaron las páginas (se deshace)", &[("pedidas", pages.len().into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+            Ok(n) => folio_log::info("import: pages inserted", &[("pages", (*n).into()), ("requested", pages.len().into()), ("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::warn("import: pages not inserted (rolled back)", &[("requested", pages.len().into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
         }
         r
     }

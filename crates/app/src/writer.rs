@@ -348,9 +348,9 @@ impl WriterHandle {
         let t0 = Instant::now();
         let ok = rx.recv_timeout(timeout).is_ok();
         if ok {
-            crate::diag::debug("escritura: escritor detenido", &[("ms", crate::diag::since(t0))]);
+            crate::diag::debug("writer: stopped", &[("ms", crate::diag::since(t0))]);
         } else {
-            crate::diag::error("escritura: el escritor no terminó a tiempo; puede haber cambios sin guardar", &[("espera_ms", crate::diag::ms(timeout))]);
+            crate::diag::error("writer: did not finish in time; there may be unsaved changes", &[("wait_ms", crate::diag::ms(timeout))]);
         }
         if ok && let Some(j) = self.inner.join.lock().unwrap().take() {
             let _ = j.join();
@@ -511,8 +511,8 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                     runner.on_stop(&mut store, wall_ms());
                     if let Some(s) = latency_stats(&sh) {
                         crate::diag::info(
-                            "escritura: parada, resumen de guardados",
-                            &[("guardados", s.n.into()), ("min_ms", s.min_ms.into()), ("mediana_ms", s.median_ms.into()), ("p99_ms", s.p99_ms.into()), ("max_ms", s.max_ms.into())],
+                            "writer: stopped, save summary",
+                            &[("saved", s.n.into()), ("min_ms", s.min_ms.into()), ("median_ms", s.median_ms.into()), ("p99_ms", s.p99_ms.into()), ("max_ms", s.max_ms.into())],
                         );
                     }
                     let _ = reply.send(());
@@ -647,9 +647,9 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
         // The job wraps its own panics and sends its own reply; this is a last resort.
         let ok = catch_unwind(AssertUnwindSafe(|| run(store))).is_ok();
         if !ok {
-            crate::diag::error("escritura: un trabajo de la cola entró en pánico", &[("trabajo", name.into())]);
+            crate::diag::error("writer: a queued job panicked", &[("job", name.into())]);
         } else if t0.elapsed() > Duration::from_millis(200) {
-            crate::diag::info("escritura: trabajo lento", &[("trabajo", name.into()), ("ms", crate::diag::since(t0))]);
+            crate::diag::info("writer: slow job", &[("job", name.into()), ("ms", crate::diag::since(t0))]);
         }
         crate::trace!("writer: job {name} took {:.2} ms ({})", t0.elapsed().as_secs_f64() * 1000.0, if ok { "ok" } else { "PANIC" });
         sh.done.fetch_add(1, Ordering::SeqCst);
@@ -677,7 +677,7 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
         }
         if let Err(msg) = &r {
             let (what, page, _) = describe(&it.kind);
-            crate::diag::warn("escritura: fallo al guardar, se reintenta", &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into()), ("intento", attempt.into()), ("error", crate::diag::text(msg))]);
+            crate::diag::warn("writer: save failed, retrying", &[("op", what.into()), ("page", page.as_deref().map(folio_log::text).into()), ("attempt", attempt.into()), ("error", crate::diag::text(msg))]);
         }
         std::thread::sleep(opts.retry_delay);
     };
@@ -686,26 +686,26 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
             if matches!(done, Done::Missed) {
                 sh.misses.fetch_add(1, Ordering::SeqCst);
                 let (what, page, _) = describe(&it.kind);
-                crate::diag::warn("escritura: un cambio apuntaba a una fila que ya no existe", &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into())]);
+                crate::diag::warn("writer: a change pointed to a row that no longer exists", &[("op", what.into()), ("page", page.as_deref().map(folio_log::text).into())]);
             }
             sh.latencies_us.lock().unwrap().push(took.as_micros().min(u32::MAX as u128) as u32);
             let waited = it.first.elapsed();
             if took > Duration::from_millis(200) || waited > Duration::from_secs(5) {
                 let (what, page, size) = describe(&it.kind);
                 crate::diag::info(
-                    "escritura: guardado lento",
-                    &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into()), ("caracteres", size.into()), ("ms", crate::diag::ms(took)), ("espera_total_ms", crate::diag::ms(waited)), ("intentos", attempt.into())],
+                    "writer: slow save",
+                    &[("op", what.into()), ("page", page.as_deref().map(folio_log::text).into()), ("chars", size.into()), ("ms", crate::diag::ms(took)), ("total_wait_ms", crate::diag::ms(waited)), ("attempts", attempt.into())],
                 );
             } else if attempt > 1 {
                 let (what, page, _) = describe(&it.kind);
-                crate::diag::info("escritura: guardado tras reintentar", &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into()), ("intentos", attempt.into())]);
+                crate::diag::info("writer: saved after retrying", &[("op", what.into()), ("page", page.as_deref().map(folio_log::text).into()), ("attempts", attempt.into())]);
             }
         }
         Err(msg) => {
             let (what, page, size) = describe(&it.kind);
             crate::diag::error(
-                "escritura: cambio descartado tras agotar los intentos",
-                &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into()), ("caracteres", size.into()), ("intentos", attempt.into()), ("errores_acumulados", sh.errors.load(Ordering::SeqCst).into()), ("error", crate::diag::text(msg))],
+                "writer: change dropped after running out of attempts",
+                &[("op", what.into()), ("page", page.as_deref().map(folio_log::text).into()), ("chars", size.into()), ("attempts", attempt.into()), ("accumulated_errors", sh.errors.load(Ordering::SeqCst).into()), ("error", crate::diag::text(msg))],
             );
             // A panic already left its own report (the hook); anything else is reported here.
             if !msg.starts_with("internal error") {

@@ -329,7 +329,7 @@ fn options(size: u64) -> zip::write::SimpleFileOptions {
 pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp: &str, progress: Progress, cancel: &AtomicBool) -> Result<BackupDone> {
     let t0 = std::time::Instant::now();
     let encrypted = crypto::detect(src.db) != crypto::NotebookKind::Plain;
-    folio_log::info("copias: empieza la copia", &[("libreta", src.db.into()), ("destino", out_dir.into()), ("cifrada", encrypted.into()), ("sellada", (encrypted && src.dek.is_none()).into())]);
+    folio_log::info("backups: backup started", &[("notebook", src.db.into()), ("dest", out_dir.into()), ("encrypted", encrypted.into()), ("sealed", (encrypted && src.dek.is_none()).into())]);
     // An encrypted notebook without its key (closed and locked) is copied sealed: see `snapshot_sealed`.
     let sealed = encrypted && src.dek.is_none();
     if !out_dir.is_dir() {
@@ -404,15 +404,15 @@ pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp:
     let _ = fs::remove_file(sfx(&snap, "-journal"));
     match &r {
         Ok(d) => folio_log::info(
-            "copias: copia terminada y verificada",
-            &[("ruta", d.path.as_path().into()), ("bytes", d.size.into()), ("ficheros", d.manifest.files.len().into()), ("adjuntos", d.manifest.files.len().saturating_sub(if d.manifest.encrypted { 2 } else { 1 }).into()), ("ms", folio_log::since(t0))],
+            "backups: backup finished and verified",
+            &[("path", d.path.as_path().into()), ("bytes", d.size.into()), ("files", d.manifest.files.len().into()), ("attachments", d.manifest.files.len().saturating_sub(if d.manifest.encrypted { 2 } else { 1 }).into()), ("ms", folio_log::since(t0))],
         ),
         Err(e) => {
             let cancelled = e.downcast_ref::<BackupError>().is_some_and(|b| matches!(b, BackupError::Cancelled));
             if cancelled {
-                folio_log::info("copias: copia cancelada", &[("destino", out_dir.into()), ("ms", folio_log::since(t0))]);
+                folio_log::info("backups: backup cancelled", &[("dest", out_dir.into()), ("ms", folio_log::since(t0))]);
             } else {
-                folio_log::error("copias: la copia falló", &[("libreta", src.db.into()), ("destino", out_dir.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]);
+                folio_log::error("backups: backup failed", &[("notebook", src.db.into()), ("dest", out_dir.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]);
             }
         }
     }
@@ -494,8 +494,8 @@ pub fn verify_file(path: &Path, progress: Progress, cancel: &AtomicBool) -> Resu
     let t0 = std::time::Instant::now();
     let r = verify_file_inner(path, progress, cancel);
     match &r {
-        Ok(m) => folio_log::debug("copias: copia verificada", &[("ruta", path.into()), ("ficheros", m.files.len().into()), ("bytes", m.total_bytes().into()), ("ms", folio_log::since(t0))]),
-        Err(e) => folio_log::warn("copias: la copia no pasa la verificación", &[("ruta", path.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+        Ok(m) => folio_log::debug("backups: backup verified", &[("path", path.into()), ("files", m.files.len().into()), ("bytes", m.total_bytes().into()), ("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::warn("backups: backup failed verification", &[("path", path.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
     }
     r
 }
@@ -555,13 +555,13 @@ pub fn prune_backups(dir: &Path, notebook_id: &str, keep: usize) -> Result<Vec<P
     let mut removed = Vec::new();
     for b in list_backups(dir, Some(notebook_id)).into_iter().skip(keep) {
         fs::remove_file(&b.path).with_context(|| format!("removing {}", b.path.display())).inspect_err(|e| {
-            folio_log::warn("copias: no se pudo borrar una copia antigua", &[("ruta", b.path.as_path().into()), ("error", folio_log::err(e))]);
+            folio_log::warn("backups: could not delete an old backup", &[("path", b.path.as_path().into()), ("error", folio_log::err(e))]);
         })?;
-        folio_log::debug("copias: copia antigua borrada", &[("ruta", b.path.as_path().into()), ("bytes", b.size.into())]);
+        folio_log::debug("backups: old backup deleted", &[("path", b.path.as_path().into()), ("bytes", b.size.into())]);
         removed.push(b.path);
     }
     if !removed.is_empty() {
-        folio_log::info("copias: poda", &[("borradas", removed.len().into()), ("se_guardan", keep.into())]);
+        folio_log::info("backups: pruned", &[("deleted", removed.len().into()), ("keep", keep.into())]);
     }
     Ok(removed)
 }
@@ -572,11 +572,11 @@ pub fn prune_backups(dir: &Path, notebook_id: &str, keep: usize) -> Result<Vec<P
 /// may exist yet). Validates first; on error everything written here is removed.
 pub fn restore_backup(path: &Path, dest_db: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
     let t0 = std::time::Instant::now();
-    folio_log::info("copias: restaurando", &[("copia", path.into()), ("destino", dest_db.into())]);
+    folio_log::info("backups: restoring", &[("backup", path.into()), ("dest", dest_db.into())]);
     let r = restore_backup_inner(path, dest_db, progress, cancel);
     match &r {
-        Ok(m) => folio_log::info("copias: restauración terminada", &[("destino", dest_db.into()), ("cifrada", m.encrypted.into()), ("ficheros", m.files.len().into()), ("bytes", m.total_bytes().into()), ("ms", folio_log::since(t0))]),
-        Err(e) => folio_log::error("copias: la restauración falló (se borra lo escrito)", &[("copia", path.into()), ("destino", dest_db.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+        Ok(m) => folio_log::info("backups: restore finished", &[("dest", dest_db.into()), ("encrypted", m.encrypted.into()), ("files", m.files.len().into()), ("bytes", m.total_bytes().into()), ("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::error("backups: restore failed (written files removed)", &[("backup", path.into()), ("dest", dest_db.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
     }
     r
 }
@@ -733,19 +733,26 @@ mod tests {
         fs::create_dir_all(&out).unwrap();
         // a writer keeps adding page+block pairs, one transaction each, during the backup
         let stop = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writer = {
-            let (db, dek, stop) = (db.clone(), dek.clone(), stop.clone());
+            let (db, dek, stop, started) = (db.clone(), dek.clone(), stop.clone(), started.clone());
             std::thread::spawn(move || {
                 let mut s = open(&db, dek.as_ref());
                 let mut n = 0;
                 while !stop.load(Ordering::Relaxed) {
                     s.create_page(None, &format!("w{n}")).unwrap();
                     n += 1;
+                    started.store(n, Ordering::Relaxed);
                 }
                 n
             })
         };
-        std::thread::sleep(Duration::from_millis(50));
+        // the backup has to start while the writer is really writing (opening an encrypted notebook can take
+        // longer than a fixed sleep, and then the backup finished before the first write)
+        let t = std::time::Instant::now();
+        while started.load(Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let done = create_backup(&src(&db, dek.as_ref()), &out, 1_700_000_000_000, "2026-12-10 14-30-00", &none, &AtomicBool::new(false)).unwrap();
         stop.store(true, Ordering::Relaxed);
         let written = writer.join().unwrap();

@@ -166,7 +166,7 @@ impl Render for CrashDialog {
 /// Put a report on the clipboard (debug builds skip it with `FOLIO_TEST_NO_CLIPBOARD`, as the rest of Folio).
 fn copy_text(text: &str, cx: &mut App) {
     if cfg!(debug_assertions) && std::env::var_os("FOLIO_TEST_NO_CLIPBOARD").is_some() {
-        crate::diag::debug("sistema: informe copiado (prueba, sin tocar el portapapeles)", &[("bytes", text.len().into())]);
+        crate::diag::debug("crash: report copied (test, clipboard untouched)", &[("bytes", text.len().into())]);
         return;
     }
     cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
@@ -224,7 +224,7 @@ impl SettingsView {
         let on = self.settings.crash_reports;
         let switch = Switch::new("set-crash-reports", on).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
             this.change(|s| s.crash_reports = v, cx);
-            crate::diag::info("informes de fallo", &[("activados", v.into())]);
+            crate::diag::info("crash: reports setting changed", &[("enabled", v.into())]);
         }));
         let Some(data) = crash::data_dir() else {
             return SettingsSection::new("Registro e informes de fallo")
@@ -305,15 +305,6 @@ impl SettingsView {
                         SettingsRow::new("Último informe")
                             .description(latest_desc)
                             .control(div().flex().gap(t.space_2).child(save).child(copy)),
-                    )
-                    .row(
-                        SettingsRow::new("Registro detallado")
-                            .description("Guarda también los pasos intermedios de cada tarea. Úsalo para encontrar un fallo; ocupa más.")
-                            .control(Switch::new("set-log-verbose", self.settings.verbose_log).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
-                                this.change(|s| s.verbose_log = v, cx);
-                                crate::diag::set_verbose(v);
-                                crate::diag::info("registro detallado", &[("activado", v.into())]);
-                            }))),
                     )
                     .row(SettingsRow::new("Borrar registros").description("Vacía el registro y borra todos los informes guardados.").control(clear)),
             )

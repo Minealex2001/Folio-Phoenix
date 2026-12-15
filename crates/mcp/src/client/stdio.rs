@@ -72,8 +72,8 @@ impl StdioWire {
         let started = Instant::now();
         let mut child = spawn_retrying(&mut cmd).map_err(|e| {
             folio_log::warn(
-                "mcp: no se pudo arrancar el servidor",
-                &[("programa", folio_log::text(&program)), ("argumentos", args.len().into()), ("variables", env.len().into()), ("cwd", cwd.is_some().into()), ("error_io", folio_log::text(format!("{:?}: {e}", e.kind())))],
+                "mcp: could not start the server",
+                &[("program", folio_log::text(&program)), ("args", args.len().into()), ("variables", env.len().into()), ("cwd", cwd.is_some().into()), ("io_error", folio_log::text(format!("{:?}: {e}", e.kind())))],
             );
             e
         }).map_err(|e| match e.kind() {
@@ -84,7 +84,7 @@ impl StdioWire {
         let stdout = child.stdout.take().ok_or_else(|| McpError::new(ErrorKind::Spawn, "No se pudo leer la salida del servidor."))?;
         let stdin = child.stdin.take();
         let pid = child.id();
-        folio_log::info("mcp: servidor arrancado", &[("programa", folio_log::text(&program)), ("pid", pid.into()), ("argumentos", args.len().into()), ("variables", env.len().into()), ("cwd", cwd.is_some().into()), ("tiempo_ms", folio_log::since(started))]);
+        folio_log::info("mcp: server started", &[("program", folio_log::text(&program)), ("pid", pid.into()), ("args", args.len().into()), ("variables", env.len().into()), ("cwd", cwd.is_some().into()), ("ms", folio_log::since(started))]);
         if let Some(stderr) = child.stderr.take() {
             let prog = program.clone();
             let name: String = format!("mcp-stderr-{}", program.chars().take(24).collect::<String>());
@@ -108,21 +108,21 @@ impl StdioWire {
                     if *count > cap {
                         if !muted {
                             muted = true;
-                            folio_log::info("mcp: se dejan de registrar las líneas de stderr de este servidor", &[("programa", folio_log::text(&prog)), ("pid", pid.into())]);
+                            folio_log::info("mcp: no longer logging stderr lines of this server", &[("program", folio_log::text(&prog)), ("pid", pid.into())]);
                         }
                         continue;
                     }
-                    let fields = [("programa", folio_log::text(&prog)), ("pid", pid.into()), ("linea", folio_log::text(&line))];
+                    let fields = [("program", folio_log::text(&prog)), ("pid", pid.into()), ("line", folio_log::text(&line))];
                     if is_err {
-                        folio_log::warn("mcp: stderr del servidor", &fields);
+                        folio_log::warn("mcp: server stderr", &fields);
                     } else {
-                        folio_log::debug("mcp: stderr del servidor", &fields);
+                        folio_log::debug("mcp: server stderr", &fields);
                     }
                 }
-                folio_log::debug("mcp: el servidor cerró su stderr", &[("programa", folio_log::text(&prog)), ("pid", pid.into()), ("lineas", (plain + errors).into())]);
+                folio_log::debug("mcp: server closed its stderr", &[("program", folio_log::text(&prog)), ("pid", pid.into()), ("lines", (plain + errors).into())]);
             });
             if spawned.is_err() {
-                folio_log::warn("mcp: no se pudo leer el stderr del servidor", &[("programa", folio_log::text(&program)), ("pid", pid.into())]);
+                folio_log::warn("mcp: could not read the server stderr", &[("program", folio_log::text(&program)), ("pid", pid.into())]);
             }
         }
         let (tx, lines) = channel();
@@ -136,17 +136,17 @@ impl StdioWire {
                     buf.clear();
                     match r.read_until(b'\n', &mut buf) {
                         Ok(0) => {
-                            folio_log::debug("mcp: el servidor cerró su salida", &[("programa", folio_log::text(&prog_out)), ("pid", pid.into())]);
+                            folio_log::debug("mcp: server closed its output", &[("program", folio_log::text(&prog_out)), ("pid", pid.into())]);
                             break;
                         }
                         Err(e) => {
-                            folio_log::warn("mcp: error leyendo la salida del servidor", &[("programa", folio_log::text(&prog_out)), ("pid", pid.into()), ("error", folio_log::err(&e))]);
+                            folio_log::warn("mcp: error reading server output", &[("program", folio_log::text(&prog_out)), ("pid", pid.into()), ("error", folio_log::err(&e))]);
                             break;
                         }
                         Ok(_) => {}
                     }
                     if buf.len() > MAX_LINE {
-                        folio_log::warn("mcp: línea del servidor demasiado larga, descartada", &[("programa", folio_log::text(&prog_out)), ("bytes", buf.len().into())]);
+                        folio_log::warn("mcp: server line too long, dropped", &[("program", folio_log::text(&prog_out)), ("bytes", buf.len().into())]);
                         continue;
                     }
                     let line = String::from_utf8_lossy(&buf).trim().to_string();
@@ -222,11 +222,11 @@ impl Wire for StdioWire {
             Ok(None) => true,
             Ok(Some(st)) => {
                 let (code, signal) = exit_fields(&st);
-                folio_log::warn("mcp: el proceso del servidor ya había salido", &[("programa", folio_log::text(&self.program)), ("pid", self.child.id().into()), ("codigo", code), ("señal", signal)]);
+                folio_log::warn("mcp: server process had already exited", &[("program", folio_log::text(&self.program)), ("pid", self.child.id().into()), ("code", code), ("signal", signal)]);
                 false
             }
             Err(e) => {
-                folio_log::warn("mcp: no se pudo comprobar el proceso del servidor", &[("programa", folio_log::text(&self.program)), ("error", folio_log::err(&e))]);
+                folio_log::warn("mcp: could not check the server process", &[("program", folio_log::text(&self.program)), ("error", folio_log::err(&e))]);
                 false
             }
         }
@@ -241,7 +241,7 @@ impl Drop for StdioWire {
         while Instant::now() < until {
             if let Ok(Some(st)) = self.child.try_wait() {
                 let (code, signal) = exit_fields(&st);
-                folio_log::debug("mcp: servidor parado al cerrar su entrada", &[("programa", folio_log::text(&self.program)), ("pid", pid.into()), ("codigo", code), ("señal", signal)]);
+                folio_log::debug("mcp: server stopped by closing its input", &[("program", folio_log::text(&self.program)), ("pid", pid.into()), ("code", code), ("signal", signal)]);
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -249,8 +249,8 @@ impl Drop for StdioWire {
         let killed = self.child.kill();
         let st = self.child.wait();
         folio_log::info(
-            "mcp: servidor terminado a la fuerza",
-            &[("programa", folio_log::text(&self.program)), ("pid", pid.into()), ("kill_ok", killed.is_ok().into()), ("codigo", st.as_ref().ok().and_then(|s| s.code()).into())],
+            "mcp: server killed",
+            &[("program", folio_log::text(&self.program)), ("pid", pid.into()), ("kill_ok", killed.is_ok().into()), ("code", st.as_ref().ok().and_then(|s| s.code()).into())],
         );
     }
 }

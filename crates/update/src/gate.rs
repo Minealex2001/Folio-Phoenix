@@ -51,11 +51,11 @@ pub fn backup_all(
         let noop = |_: Phase, _: u64, _: u64| {};
         match backup::create_backup(&src, out_dir, now_ms, stamp, &noop, cancel) {
             Ok(done) => {
-                folio_log::info("actualizar: copia previa hecha", &[("libreta", folio_log::text(nb.id)), ("n", (i + 1).into()), ("de", notebooks.len().into())]);
+                folio_log::info("update: pre-update backup done", &[("notebook", folio_log::text(nb.id)), ("n", (i + 1).into()), ("of", notebooks.len().into())]);
                 made.push(done.path)
             }
             Err(e) => {
-                folio_log::error("actualizar: falló la copia previa, no se instala nada", &[("libreta", folio_log::text(nb.id)), ("error", folio_log::err(&e))]);
+                folio_log::error("update: pre-update backup failed, nothing is installed", &[("notebook", folio_log::text(nb.id)), ("error", folio_log::err(&e))]);
                 return Err(UpdateError::BackupFailed { notebook: nb.name.to_string(), reason: e.to_string() });
             }
         }

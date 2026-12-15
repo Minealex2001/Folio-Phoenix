@@ -744,7 +744,7 @@ impl PageView {
             let result = cx.background_spawn(async move { attach::store_incoming(&w, incoming).map_err(|e| format!("{e:#}")) }).await;
             this.update_in(cx, |p, window, cx| match result {
                 Ok((stored, loaded)) => p.place_image(stored, loaded, &writer, page, window, cx),
-                Err(e) => crate::diag::warn("adjuntos: no se pudo añadir la imagen a la página", &[("error", crate::diag::text(&e))]),
+                Err(e) => crate::diag::warn("attachments: could not add the image to the page", &[("error", crate::diag::text(&e))]),
             })
             .ok();
         })

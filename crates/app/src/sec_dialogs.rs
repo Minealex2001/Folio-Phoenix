@@ -204,9 +204,9 @@ impl SecDialog {
             DialogKind::RecoveryAfterEncrypt => "crear la clave de recuperación tras cifrar",
         };
         match e.downcast_ref::<CryptoError>() {
-            Some(CryptoError::WrongPassword) => crate::diag::info("desbloqueo: contraseña actual incorrecta en un diálogo", &[("operacion", op.into())]),
-            Some(CryptoError::LockedOut { retry_after_ms }) => crate::diag::warn("desbloqueo: bloqueado por intentos en un diálogo", &[("operacion", op.into()), ("espera_ms", (*retry_after_ms).into())]),
-            _ => crate::diag::error("desbloqueo: falló una operación de seguridad", &[("operacion", op.into()), ("error", crate::diag::err(e))]),
+            Some(CryptoError::WrongPassword) => crate::diag::info("unlock: wrong current password in a dialog", &[("op", op.into())]),
+            Some(CryptoError::LockedOut { retry_after_ms }) => crate::diag::warn("unlock: locked out after attempts in a dialog", &[("op", op.into()), ("wait_ms", (*retry_after_ms).into())]),
+            _ => crate::diag::error("unlock: a security operation failed", &[("op", op.into()), ("error", crate::diag::err(e))]),
         }
         match e.downcast_ref::<CryptoError>() {
             Some(CryptoError::WrongPassword) => {
@@ -240,7 +240,7 @@ impl SecDialog {
                         this.busy = false;
                         match res {
                             Ok(()) => {
-                                crate::diag::info("desbloqueo: contraseña cambiada", &[]);
+                                crate::diag::info("unlock: password changed", &[]);
                                 this.wipe(cx);
                                 this.phase = Phase::Done;
                                 cx.emit(DialogEvent::Changed);
@@ -340,7 +340,7 @@ impl SecDialog {
                 keys::end_conversion();
                 match res {
                     Ok(()) => {
-                        crate::diag::info("libreta: conversión de cifrado terminada", &[("operacion", if kind == DialogKind::Encrypt { "cifrar" } else { "quitar contraseña" }.into())]);
+                        crate::diag::info("notebook: encryption conversion finished", &[("op", if kind == DialogKind::Encrypt { "encrypt" } else { "remove password" }.into())]);
                         this.phase = Phase::Done
                     }
                     Err(e) => {
@@ -365,7 +365,7 @@ impl SecDialog {
                 match res {
                     Ok(t) => this.show_key(t, cx),
                     Err(e) => {
-                        crate::diag::error("desbloqueo: no se pudo crear la clave de recuperación", &[("error", crate::diag::err(&e))]);
+                        crate::diag::error("unlock: could not create the recovery key", &[("error", crate::diag::err(&e))]);
                         this.phase = Phase::Form;
                         this.error = Some(format!("No se pudo crear la clave: {e:#}").into());
                         this.kind = DialogKind::NewRecoveryKey;

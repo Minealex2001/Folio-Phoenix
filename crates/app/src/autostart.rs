@@ -52,23 +52,23 @@ pub fn is_enabled(data_dir: Option<&Path>) -> bool {
 /// Write or remove the value. Returns what the registry says afterwards.
 pub fn set_enabled(on: bool, data_dir: Option<&Path>) -> bool {
     let name = value_name();
-    crate::diag::info("sistema: arranque con la sesión", &[("accion", if on { "activar" } else { "desactivar" }.into())]);
+    crate::diag::info("autostart: change requested", &[("action", if on { "enable" } else { "disable" }.into())]);
     if on {
         if let Some(cmd) = expected(data_dir)
             && let Err(e) = write(&name, &cmd)
         {
-            crate::diag::error("sistema: no se pudo activar el arranque con la sesión", &[("error", crate::diag::err(&e))]);
+            crate::diag::error("autostart: could not enable", &[("error", crate::diag::err(&e))]);
         }
     } else if read(&name).is_some() {
         // Only our own entry is removed; a value of the same name pointing elsewhere is left alone.
         if expected(data_dir).is_some_and(|e| read(&name).is_some_and(|v| is_ours(&v, &e)))
             && let Err(e) = delete(&name)
         {
-            crate::diag::error("sistema: no se pudo desactivar el arranque con la sesión", &[("error", crate::diag::err(&e))]);
+            crate::diag::error("autostart: could not disable", &[("error", crate::diag::err(&e))]);
         }
     }
     let now = is_enabled(data_dir);
-    crate::diag::info("sistema: arranque con la sesión, estado final", &[("activado", now.into()), ("pedido", on.into())]);
+    crate::diag::info("autostart: final state", &[("enabled", now.into()), ("requested", on.into())]);
     now
 }
 

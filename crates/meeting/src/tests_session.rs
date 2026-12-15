@@ -409,7 +409,7 @@ fn speakers_are_named_and_a_line_with_two_voices_is_cut() {
     let Event::Finished { lines, .. } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!("{:?}", h.seen) };
     // the log says how the voices were grouped, in numbers only
     let log: Vec<&String> = h.seen.iter().filter_map(|e| if let Event::Log { message } = e { Some(message) } else { None }).collect();
-    assert!(log.iter().any(|m| m.starts_with("hablantes: bloques 1 · grupos 2 → hablantes 2 (previstos 2)")), "{log:?}");
+    assert!(log.iter().any(|m| m.starts_with("speakers: blocks 1 · groups 2 → speakers 2 (expected 2)")), "{log:?}");
     let got: Vec<(i64, &str)> = lines.iter().map(|l| (l.start_ms / 100, l.who())).collect();
     assert_eq!(got.iter().map(|g| g.1).collect::<Vec<_>>(), vec!["Hablante 1", "Hablante 2", "Tú", "Hablante 2", "Hablante 1"], "{lines:?}");
     // the cut falls where the voice changes, and each piece has its own (re-transcribed) text

@@ -75,8 +75,8 @@ pub fn create(data: &Path, name: &str) -> std::io::Result<NotebookInfo> {
     crate::diag::forget([name]);
     let id = crate::ids::uuid_v4();
     let dir = notebooks_dir(data).join(&id);
-    fs::create_dir_all(&dir).inspect_err(|e| crate::diag::error("libreta: no se pudo crear la carpeta de la libreta", &[("carpeta", dir.as_path().into()), ("error", crate::diag::err(e))]))?;
-    crate::diag::info("libreta: carpeta creada", &[("id", crate::diag::text(&id))]);
+    fs::create_dir_all(&dir).inspect_err(|e| crate::diag::error("notebook: could not create the notebook folder", &[("dir", dir.as_path().into()), ("error", crate::diag::err(e))]))?;
+    crate::diag::info("notebook: folder created", &[("id", crate::diag::text(&id))]);
     let now = now_ms();
     write_meta(&dir, name, now, now)?;
     Ok(NotebookInfo { db: dir.join("notebook.db"), dir, id, name: name.to_string(), last_opened_ms: now })
@@ -145,8 +145,8 @@ pub fn move_to_trash(data: &Path, id: &str, now_ms: u64) -> std::io::Result<()> 
         })
     })();
     match &r {
-        Ok(()) => crate::diag::info("libreta: movida a la papelera", &[("id", crate::diag::text(id))]),
-        Err(e) => crate::diag::error("libreta: no se pudo mover a la papelera", &[("id", crate::diag::text(id)), ("error", crate::diag::err(e))]),
+        Ok(()) => crate::diag::info("notebook: moved to the trash", &[("id", crate::diag::text(id))]),
+        Err(e) => crate::diag::error("notebook: could not move to the trash", &[("id", crate::diag::text(id)), ("error", crate::diag::err(e))]),
     }
     r
 }
@@ -184,11 +184,11 @@ pub fn restore_from_trash(data: &Path, id: &str) -> std::io::Result<()> {
     }
     let r = fs::create_dir_all(notebooks_dir(data)).and_then(|_| fs::rename(&from, &to));
     if let Err(e) = &r {
-        crate::diag::error("libreta: no se pudo sacar de la papelera", &[("id", crate::diag::text(id)), ("error", crate::diag::err(e))]);
+        crate::diag::error("notebook: could not take out of the trash", &[("id", crate::diag::text(id)), ("error", crate::diag::err(e))]);
         return r;
     }
     let _ = fs::remove_file(to.join("trashed.json"));
-    crate::diag::info("libreta: restaurada de la papelera", &[("id", crate::diag::text(id))]);
+    crate::diag::info("notebook: restored from the trash", &[("id", crate::diag::text(id))]);
     Ok(())
 }
 
@@ -203,8 +203,8 @@ pub fn purge(data: &Path, id: &str) -> std::io::Result<()> {
     }
     let r = fs::remove_dir_all(&dir);
     match &r {
-        Ok(()) => crate::diag::info("libreta: borrada para siempre de la papelera", &[("id", crate::diag::text(id))]),
-        Err(e) => crate::diag::error("libreta: no se pudo borrar de la papelera", &[("id", crate::diag::text(id)), ("carpeta", dir.as_path().into()), ("error", crate::diag::err(e))]),
+        Ok(()) => crate::diag::info("notebook: deleted permanently from the trash", &[("id", crate::diag::text(id))]),
+        Err(e) => crate::diag::error("notebook: could not delete from the trash", &[("id", crate::diag::text(id)), ("dir", dir.as_path().into()), ("error", crate::diag::err(e))]),
     }
     r
 }
@@ -217,7 +217,7 @@ pub fn purge_expired(data: &Path, now_ms: u64) -> Vec<String> {
         .filter_map(|t| match purge(data, &t.id) {
             Ok(()) => Some(t.id),
             Err(e) => {
-                crate::diag::warn("libreta: no se pudo borrar una libreta caducada de la papelera", &[("id", crate::diag::text(&t.id)), ("error", crate::diag::err(&e))]);
+                crate::diag::warn("notebook: could not delete an expired notebook from the trash", &[("id", crate::diag::text(&t.id)), ("error", crate::diag::err(&e))]);
                 None
             }
         })

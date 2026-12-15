@@ -362,7 +362,7 @@ impl FolioApp {
         };
         let names: Vec<String> = users.iter().map(|u| format!("{}#{}", if u.exe.is_empty() { "?" } else { &u.exe }, u.pid)).collect();
         if names != self.calls.last_users {
-            crate::diag::debug("reuniones: programas con el micrófono abierto", &[("cantidad", users.len().into()), ("programas", crate::diag::text(names.join(" ")))]);
+            crate::diag::debug("calls: programs with the mic open", &[("count", users.len().into()), ("programs", crate::diag::text(names.join(" ")))]);
             self.calls.last_users = names;
         }
         let now = Clock::now().now_ms;
@@ -378,8 +378,8 @@ impl FolioApp {
     fn call_set_unavailable(&mut self, why: Option<String>, cx: &mut Context<Self>) {
         if self.calls.unavailable != why {
             match &why {
-                Some(w) => crate::diag::warn("reuniones: la detección de llamadas no está disponible", &[("error", crate::diag::text(w))]),
-                None => crate::diag::info("reuniones: la detección de llamadas vuelve a estar disponible", &[]),
+                Some(w) => crate::diag::warn("calls: call detection unavailable", &[("error", crate::diag::text(w))]),
+                None => crate::diag::info("calls: call detection available again", &[]),
             }
             self.calls.unavailable = why.clone();
             cx.set_global(CallAvailability(why));
@@ -402,7 +402,7 @@ impl FolioApp {
             Some(e) => format!("Durante «{}». ¿Quieres grabarla?", e.title_text()),
             None => "¿Quieres grabarla?".to_string(),
         };
-        crate::diag::info("reuniones: llamada detectada, se ofrece grabarla", &[("servicio", crate::diag::text(&service)), ("pid", key.1.into()), ("con_evento_de_calendario", event.is_some().into())]);
+        crate::diag::info("calls: call detected, offering to record it", &[("service", crate::diag::text(&service)), ("pid", key.1.into()), ("with_calendar_event", event.is_some().into())]);
         crate::tray::notify_open(&format!("Folio detecta una llamada en {service}"), &body);
         let hold = tokens(cx).motion_base;
         let mut presence = Presence::new(false);
@@ -424,7 +424,7 @@ impl FolioApp {
     fn call_record(&mut self, cx: &mut Context<Self>) {
         let Some(c) = &self.calls.card else { return };
         let (event, service) = (c.event.clone(), c.service.clone());
-        crate::diag::info("reuniones: el usuario graba la llamada detectada", &[("servicio", crate::diag::text(&service)), ("con_evento", event.is_some().into())]);
+        crate::diag::info("calls: user records the detected call", &[("service", crate::diag::text(&service)), ("with_event", event.is_some().into())]);
         self.call_close(cx);
         if let Some(ev) = event {
             self.cal_meet_record(ev, false, cx);
@@ -453,7 +453,7 @@ impl FolioApp {
                     );
                     return;
                 }
-                Err(e) => crate::diag::warn("reuniones: no se pudo empezar a grabar la llamada", &[("error", crate::diag::text(format!("{e:?}")))]),
+                Err(e) => crate::diag::warn("calls: could not start recording the call", &[("error", crate::diag::text(format!("{e:?}")))]),
             }
         }
         // no model or device yet: the usual sheet, with the name
@@ -463,7 +463,7 @@ impl FolioApp {
 
     /// «Ahora no»: not asked again for this call.
     fn call_not_now(&mut self, cx: &mut Context<Self>) {
-        crate::diag::debug("reuniones: llamada detectada descartada (ahora no)", &[]);
+        crate::diag::debug("calls: detected call dismissed (not now)", &[]);
         self.call_close(cx);
         self.toast_info("Vale. No se vuelve a preguntar por esta llamada.", cx);
     }

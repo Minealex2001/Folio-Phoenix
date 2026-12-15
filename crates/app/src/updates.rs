@@ -341,12 +341,12 @@ impl UpdateGlue {
         if let Some(u) = &updater {
             crate::crash::set_channel(u.channel().label());
             crate::diag::info(
-                "actualizar: actualizador listo",
+                "update: updater ready",
                 &[
                     ("app", crate::diag::text(u.identity().display_name)),
                     ("version", crate::diag::text(u.installed().to_string())),
-                    ("canal", crate::diag::text(u.channel().label())),
-                    ("no_puede_actualizar", crate::diag::text(u.blocker().map(|b| b.to_string()).unwrap_or_else(|| "-".into()))),
+                    ("channel", crate::diag::text(u.channel().label())),
+                    ("cannot_update", crate::diag::text(u.blocker().map(|b| b.to_string()).unwrap_or_else(|| "-".into()))),
                 ],
             );
         }
@@ -398,7 +398,7 @@ fn test_updater_with(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Optio
     let base = var("FOLIO_UPDATE_TEST_BASE")?;
     let key = var("FOLIO_UPDATE_TEST_KEY").and_then(|k| PublicKey::from_base64(&k));
     if key.is_none() {
-        crate::diag::warn("actualizar: FOLIO_UPDATE_TEST_BASE necesita un FOLIO_UPDATE_TEST_KEY válido (clave pública en base64)", &[]);
+        crate::diag::warn("update: FOLIO_UPDATE_TEST_BASE needs a valid FOLIO_UPDATE_TEST_KEY (base64 public key)", &[]);
     }
     let installed = var("FOLIO_UPDATE_TEST_VERSION").and_then(|v| Version::parse(&v)).unwrap_or_else(current_version);
     let edition = if var("FOLIO_UPDATE_TEST_EDITION").is_some_and(|e| e.eq_ignore_ascii_case("nightly")) { Edition::Nightly } else { Edition::Main };
@@ -406,7 +406,7 @@ fn test_updater_with(data: &Path, env: &dyn Fn(&str) -> Option<String>) -> Optio
         Some(p) => InstallKind::AppImage { path: PathBuf::from(p) },
         None => folio_update::apply::detect_install(),
     };
-    crate::diag::info("actualizar: actualizador de prueba", &[("base", crate::diag::text(&base)), ("instalada", crate::diag::text(installed.to_string())), ("edicion", crate::diag::text(format!("{edition:?}")))]);
+    crate::diag::info("update: test updater", &[("base", crate::diag::text(&base)), ("installed", crate::diag::text(installed.to_string())), ("edition", crate::diag::text(format!("{edition:?}")))]);
     Some(Updater::with(
         data,
         folio_update::channel::identity_of(edition),
@@ -475,7 +475,7 @@ impl FolioApp {
     pub(crate) fn update_started(&mut self, cx: &mut Context<Self>) {
         let Some(u) = self.updater() else { return };
         if let Some((_, to)) = u.state().just_updated {
-            crate::diag::info("actualizar: Folio se ha actualizado", &[("a_version", crate::diag::text(&to))]);
+            crate::diag::info("update: Folio has been updated", &[("to_version", crate::diag::text(&to))]);
             self.toast_info(format!("Folio se ha actualizado a {to}."), cx);
             self.upd.just_updated = Some(to);
             u.dismiss_just_updated();
@@ -504,7 +504,7 @@ impl FolioApp {
         }
         let idle = self.upd.checking.is_none() && self.upd.download.is_none() && self.upd.apply.is_none();
         if first && idle && matches!(u.state().phase, Phase::Downloading { .. }) {
-            crate::diag::info("actualizar: se reanuda la descarga pendiente", &[]);
+            crate::diag::info("update: resuming the pending download", &[]);
             self.update_download(None, cx);
             return;
         }
@@ -642,7 +642,7 @@ impl FolioApp {
                 match r {
                     Ok(d) => {
                         if let Decision::Available(o) = &d {
-                            crate::diag::info("actualizar: hay una versión nueva", &[("version", crate::diag::text(o.version.to_string())), ("aparte", o.side_install.into()), ("bytes", o.asset.size.into())]);
+                            crate::diag::info("update: a new version is available", &[("version", crate::diag::text(o.version.to_string())), ("side_by_side", o.side_install.into()), ("bytes", o.asset.size.into())]);
                         }
                         let st = u.state();
                         let auto = match &d {
@@ -658,7 +658,7 @@ impl FolioApp {
                         }
                     }
                     Err(e) => {
-                        crate::diag::warn("actualizar: la comprobación falló (lo ve el usuario en Ajustes)", &[("error", crate::diag::err(&e))]);
+                        crate::diag::warn("update: check failed (the user sees it in Settings)", &[("error", crate::diag::err(&e))]);
                         this.upd.decision = None;
                     }
                 }
@@ -700,7 +700,7 @@ impl FolioApp {
             this.update(cx, |this, cx| {
                 this.upd.download = None;
                 match r {
-                    Some(Ok(v)) => crate::diag::info("actualizar: descarga lista para instalar", &[("bytes", v.size.into())]),
+                    Some(Ok(v)) => crate::diag::info("update: download ready to install", &[("bytes", v.size.into())]),
                     // The engine already logged the cause.
                     Some(Err(UpdateError::Cancelled)) | Some(Err(_)) | None => {}
                 }
@@ -777,17 +777,17 @@ impl FolioApp {
                     Ok(Applied::QuitNow) => {
                         // The new version takes over (the installer or the relaunch helper starts it):
                         // quit for real, never to the tray. Queued writes are flushed on quit.
-                        crate::diag::info("sistema: se sale para que la actualización se instale", &[]);
+                        crate::diag::info("update: quitting so the update installs", &[]);
                         cx.defer(crate::shell::quit_now);
                     }
                     Ok(Applied::SideInstalled(_)) => {
-                        crate::diag::info("actualizar: la otra instalación quedó aparte", &[]);
+                        crate::diag::info("update: the other install was left side by side", &[]);
                         this.toast_info(format!("{side_name} se ha instalado aparte y se ha abierto. Esta copia sigue igual."), cx);
                     }
                     Err(UpdateError::Cancelled) => this.toast_info("Actualización cancelada. No se ha instalado nada.", cx),
                     Err(e) => {
                         // The engine logged the cause; this is what the person was told.
-                        crate::diag::warn("actualizar: aviso de error al aplicar mostrado al usuario", &[("error", crate::diag::err(&e))]);
+                        crate::diag::warn("update: apply error notice shown to the user", &[("error", crate::diag::err(&e))]);
                         this.toast_error(e.to_string(), cx);
                     }
                 }

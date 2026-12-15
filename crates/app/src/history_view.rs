@@ -201,7 +201,7 @@ impl HistoryPanel {
                         this.compute_summaries(cx);
                     }
                     Err(e) => {
-                        crate::diag::error("historial: no se pudo leer el historial de la página", &[("error", crate::diag::text(&e))]);
+                        crate::diag::error("history: could not read the page history", &[("error", crate::diag::text(&e))]);
                         this.error = Some(e)
                     }
                 }
@@ -308,11 +308,11 @@ impl HistoryPanel {
                         this.refresh(cx);
                     }
                     Ok(Err(e)) => {
-                        crate::diag::warn("historial: no se pudo guardar la versión", &[("error", crate::diag::text(&e))]);
+                        crate::diag::warn("history: could not save the version", &[("error", crate::diag::text(&e))]);
                         cx.emit(HistoryEvent::Failed(format!("No se pudo guardar la versión: {e}")))
                     }
                     Err(_) => {
-                        crate::diag::error("historial: el escritor no respondió al guardar una versión (30 s)", &[]);
+                        crate::diag::error("history: the writer did not respond while saving a version (30 s)", &[]);
                         cx.emit(HistoryEvent::Failed("No se pudo guardar la versión: tiempo agotado".into()))
                     }
                 }
@@ -338,11 +338,11 @@ impl HistoryPanel {
                 match r {
                     Ok(Ok(_)) => after(this, cx),
                     Ok(Err(e)) => {
-                        crate::diag::warn("historial: falló una acción", &[("accion", name.into()), ("error", crate::diag::text(&e))]);
+                        crate::diag::warn("history: an action failed", &[("action", name.into()), ("error", crate::diag::text(&e))]);
                         cx.emit(HistoryEvent::Failed(format!("{what}: {e}")))
                     }
                     Err(_) => {
-                        crate::diag::error("historial: el escritor no respondió (30 s)", &[("accion", name.into())]);
+                        crate::diag::error("history: the writer did not respond (30 s)", &[("action", name.into())]);
                         cx.emit(HistoryEvent::Failed(format!("{what}: tiempo agotado")))
                     }
                 }
@@ -737,7 +737,7 @@ impl PreviewView {
                         this.data = Some(Rc::new(d));
                     }
                     Err(e) => {
-                        crate::diag::warn("historial: no se pudo calcular la vista previa de una versión", &[("error", crate::diag::text(&e))]);
+                        crate::diag::warn("history: could not compute a version preview", &[("error", crate::diag::text(&e))]);
                         this.error = Some(e)
                     }
                 }

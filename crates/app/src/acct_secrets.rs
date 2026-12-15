@@ -62,7 +62,7 @@ pub fn probe_keyring() -> KeyringState {
                     SecretErrorKind::NotAllowed => "not allowed",
                     _ => "other",
                 };
-                crate::diag::info("no system keyring", &[("why", crate::diag::Value::Word(why))]);
+                crate::diag::info("keyring: no system keyring", &[("why", crate::diag::Value::Word(why))]);
                 KeyringState::Missing
             }
         }

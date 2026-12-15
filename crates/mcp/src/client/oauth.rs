@@ -143,12 +143,12 @@ fn get_json(url: &str) -> Result<(u16, Value), McpError> {
         .header("MCP-Protocol-Version", crate::MODERN_VERSIONS[0])
         .call()
         .map_err(|e| {
-            folio_log::warn("mcp: oauth: no se pudo conectar (GET)", &[("host", host_for_log(url)), ("error", folio_log::err(&e))]);
+            folio_log::warn("mcp: oauth: could not connect (GET)", &[("host", host_for_log(url)), ("error", folio_log::err(&e))]);
             McpError::new(ErrorKind::Transport, "No se pudo conectar con el servidor de inicio de sesión.")
         })?;
     let status = resp.status().as_u16();
     let v = resp.into_body().with_config().limit(1024 * 1024).read_to_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    folio_log::debug("mcp: oauth: GET", &[("host", host_for_log(url)), ("estado_http", status.into()), ("json", (!v.is_null()).into())]);
+    folio_log::debug("mcp: oauth: GET", &[("host", host_for_log(url)), ("status", status.into()), ("json", (!v.is_null()).into())]);
     Ok((status, v))
 }
 
@@ -160,12 +160,12 @@ fn post(url: &str, ctype: &str, body: String, basic: Option<(&str, &str)>) -> Re
         req = req.header("Authorization", &format!("Basic {b}"));
     }
     let resp = req.send(body.into_bytes()).map_err(|e| {
-        folio_log::warn("mcp: oauth: no se pudo conectar (POST)", &[("host", host_for_log(url)), ("error", folio_log::err(&e))]);
+        folio_log::warn("mcp: oauth: could not connect (POST)", &[("host", host_for_log(url)), ("error", folio_log::err(&e))]);
         McpError::new(ErrorKind::Transport, "No se pudo conectar con el servidor de inicio de sesión.")
     })?;
     let status = resp.status().as_u16();
     let v = resp.into_body().with_config().limit(1024 * 1024).read_to_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    folio_log::debug("mcp: oauth: POST", &[("host", host_for_log(url)), ("estado_http", status.into()), ("json", (!v.is_null()).into())]);
+    folio_log::debug("mcp: oauth: POST", &[("host", host_for_log(url)), ("status", status.into()), ("json", (!v.is_null()).into())]);
     Ok((status, v))
 }
 
@@ -443,8 +443,8 @@ fn token_call<'a>(token_endpoint: &str, reg: &'a ClientReg, mut pairs: Vec<(&'a 
     }
     let code = v.get("error").and_then(Value::as_str).unwrap_or("");
     folio_log::warn(
-        "mcp: oauth: el servidor de inicio de sesión rechazó la petición de tokens",
-        &[("host", host_for_log(token_endpoint)), ("estado_http", status.into()), ("error_oauth", folio_log::text(code)), ("concesion", pairs.iter().find(|(k, _)| *k == "grant_type").map(|(_, v)| folio_log::text(*v)).into()), ("metodo_cliente", folio_log::text(&reg.auth_method))],
+        "mcp: oauth: sign-in server rejected the token request",
+        &[("host", host_for_log(token_endpoint)), ("status", status.into()), ("oauth_error", folio_log::text(code)), ("grant", pairs.iter().find(|(k, _)| *k == "grant_type").map(|(_, v)| folio_log::text(*v)).into()), ("client_method", folio_log::text(&reg.auth_method))],
     );
     Err(match code {
         "invalid_grant" => McpError::new(ErrorKind::Auth, "La sesión del servidor MCP caducó: inicia sesión otra vez."),
@@ -548,16 +548,16 @@ impl TokenSource for OAuthTokens {
             // nothing to refresh with: the server's 401 will ask for a new sign-in
             return Ok(if force { None } else { s.access.clone() });
         };
-        folio_log::debug("mcp: oauth: renovando la sesión", &[("host", host_for_log(&s.token_endpoint)), ("forzado", force.into())]);
+        folio_log::debug("mcp: oauth: refreshing the session", &[("host", host_for_log(&s.token_endpoint)), ("forced", force.into())]);
         match refresh(&s.token_endpoint, &s.client, &rt, &s.resource) {
             Ok(t) => {
-                folio_log::debug("mcp: oauth: sesión renovada", &[("host", host_for_log(&s.token_endpoint)), ("caduca_en_s", t.expires_at_ms.map(|e| (e - now_ms()) / 1000).into())]);
+                folio_log::debug("mcp: oauth: session refreshed", &[("host", host_for_log(&s.token_endpoint)), ("expires_in_s", t.expires_at_ms.map(|e| (e - now_ms()) / 1000).into())]);
                 s.apply(t);
                 (self.on_change)(Some(s));
                 Ok(s.access.clone())
             }
             Err(e) if e.kind == ErrorKind::Auth => {
-                folio_log::info("mcp: oauth: la sesión terminó y se olvida (hay que iniciar sesión otra vez)", &[("host", host_for_log(&s.token_endpoint))]);
+                folio_log::info("mcp: oauth: session ended and is forgotten (sign in again)", &[("host", host_for_log(&s.token_endpoint))]);
                 // the session is over: forget it
                 *st = None;
                 (self.on_change)(None);
@@ -753,19 +753,19 @@ pub fn begin(mcp_url: &str, challenge: Option<&Challenge>, client_name: &str, pr
         }
     };
     let t = std::time::Instant::now();
-    folio_log::info("mcp: oauth: se empieza el inicio de sesión", &[("host", host_for_log(mcp_url)), ("con_desafio", challenge.is_some().into()), ("client_id_dado", preset.as_ref().is_some_and(|p| !p.client_id.is_empty()).into())]);
-    let d = discover(mcp_url, challenge).inspect_err(|e| folio_log::warn("mcp: oauth: no se encontró el servidor de inicio de sesión", &[("host", host_for_log(mcp_url)), ("mensaje", folio_log::text(&e.message))]))?;
+    folio_log::info("mcp: oauth: sign-in started", &[("host", host_for_log(mcp_url)), ("with_challenge", challenge.is_some().into()), ("client_id_given", preset.as_ref().is_some_and(|p| !p.client_id.is_empty()).into())]);
+    let d = discover(mcp_url, challenge).inspect_err(|e| folio_log::warn("mcp: oauth: sign-in server not found", &[("host", host_for_log(mcp_url)), ("message", folio_log::text(&e.message))]))?;
     if !d.server.s256 {
-        folio_log::warn("mcp: oauth: el servidor no admite PKCE S256", &[("emisor", host_for_log(&d.server.issuer))]);
+        folio_log::warn("mcp: oauth: server does not support PKCE S256", &[("issuer", host_for_log(&d.server.issuer))]);
         return Err(McpError::new(ErrorKind::Auth, "El servidor de inicio de sesión no admite PKCE (S256), que Folio exige por seguridad."));
     }
     let lb = Loopback::bind().map_err(|_| McpError::new(ErrorKind::Transport, "No se pudo preparar la vuelta del navegador."))?;
     let redirect = lb.redirect_uri();
     let reg = match preset.filter(|p| !p.client_id.is_empty()) {
         Some(p) => p,
-        None => register(&d.server, &redirect, client_name).inspect_err(|e| folio_log::warn("mcp: oauth: no se pudo registrar Folio como cliente", &[("emisor", host_for_log(&d.server.issuer)), ("mensaje", folio_log::text(&e.message))]))?,
+        None => register(&d.server, &redirect, client_name).inspect_err(|e| folio_log::warn("mcp: oauth: could not register Folio as a client", &[("issuer", host_for_log(&d.server.issuer)), ("message", folio_log::text(&e.message))]))?,
     };
-    folio_log::info("mcp: oauth: listo para abrir el navegador", &[("emisor", host_for_log(&d.server.issuer)), ("metodo_cliente", folio_log::text(&reg.auth_method)), ("tiempo_ms", folio_log::since(t))]);
+    folio_log::info("mcp: oauth: ready to open the browser", &[("issuer", host_for_log(&d.server.issuer)), ("client_method", folio_log::text(&reg.auth_method)), ("ms", folio_log::since(t))]);
     let pkce = Pkce::new();
     let state = random_b64(16);
     let url = authorize_url(&d, &reg.client_id, &redirect, &state, &pkce.challenge);
@@ -777,10 +777,10 @@ impl Pending {
     pub fn finish(self, stop: &dyn Fn() -> bool, limit: Duration) -> Result<StoredAuth, McpError> {
         let waited = std::time::Instant::now();
         let code = self.lb.wait(&self.state, &self.d.server.issuer, self.d.server.iss_parameter_supported, stop, limit).inspect_err(|e| {
-            folio_log::warn("mcp: oauth: el navegador no devolvió un código", &[("tipo", folio_log::text(format!("{:?}", e.kind))), ("mensaje", folio_log::text(&e.message)), ("espera_ms", folio_log::since(waited))]);
+            folio_log::warn("mcp: oauth: browser returned no code", &[("kind", folio_log::text(format!("{:?}", e.kind))), ("message", folio_log::text(&e.message)), ("wait_ms", folio_log::since(waited))]);
         })?;
         let t = exchange_code(&self.d, &self.reg, &code, &self.pkce.verifier, &self.redirect)?;
-        folio_log::info("mcp: oauth: sesión iniciada", &[("emisor", host_for_log(&self.d.server.issuer)), ("con_renovacion", t.refresh.is_some().into()), ("espera_ms", folio_log::since(waited))]);
+        folio_log::info("mcp: oauth: signed in", &[("issuer", host_for_log(&self.d.server.issuer)), ("with_refresh", t.refresh.is_some().into()), ("wait_ms", folio_log::since(waited))]);
         let mut s = StoredAuth {
             issuer: self.d.server.issuer.clone(),
             token_endpoint: self.d.server.token_endpoint.clone(),

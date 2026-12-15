@@ -320,11 +320,11 @@ impl StreamParser for GeminiParser {
                 done(self.finish.as_deref() == Some("MAX_TOKENS"), self.calls, self.usage)
             }
             Some("MALFORMED_FUNCTION_CALL") if self.calls.is_empty() => {
-                Err(LlmError::new(ErrorKind::Server, "Gemini preparó una llamada a una herramienta mal formada.").with_detail("finishReason MALFORMED_FUNCTION_CALL sin llamadas válidas"))
+                Err(LlmError::new(ErrorKind::Server, "Gemini preparó una llamada a una herramienta mal formada.").with_detail("finishReason MALFORMED_FUNCTION_CALL with no valid calls"))
             }
             // SAFETY, RECITATION, BLOCKLIST, PROHIBITED_CONTENT, SPII, OTHER…
             Some(_) if !self.any_text && self.calls.is_empty() => {
-                Err(LlmError::new(ErrorKind::BadRequest, "Gemini no quiso responder a esta pregunta.").with_detail(format!("finishReason {} sin texto ni llamadas", self.finish.as_deref().unwrap_or("-"))))
+                Err(LlmError::new(ErrorKind::BadRequest, "Gemini no quiso responder a esta pregunta.").with_detail(format!("finishReason {} with no text or calls", self.finish.as_deref().unwrap_or("-"))))
             }
             Some(_) => done(false, self.calls, self.usage),
         }

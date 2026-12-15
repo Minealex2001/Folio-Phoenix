@@ -167,7 +167,7 @@ pub fn purge_temp(dir: &Path, max_age: Duration) {
         if old {
             let p = e.path();
             if let Err(e) = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) } {
-                crate::diag::debug("adjuntos: no se pudo borrar una copia temporal antigua", &[("ruta", p.as_path().into()), ("error", crate::diag::err(&e))]);
+                crate::diag::debug("attachments: could not delete an old temporary copy", &[("path", p.as_path().into()), ("error", crate::diag::err(&e))]);
             }
         }
     }
@@ -182,11 +182,11 @@ pub fn on_writer<T: Send + 'static>(
     let rx = writer.run_job_now("attachment", f);
     rx.recv_timeout(WAIT)
         .map_err(|_| {
-            crate::diag::error("adjuntos: el almacén no respondió a tiempo", &[("espera_ms", crate::diag::ms(WAIT))]);
+            crate::diag::error("attachments: the store did not respond in time", &[("wait_ms", crate::diag::ms(WAIT))]);
             anyhow!("timed out talking to the store")
         })?
         .map_err(|e| {
-            crate::diag::warn("adjuntos: el almacén devolvió un error", &[("error", crate::diag::text(&e))]);
+            crate::diag::warn("attachments: the store returned an error", &[("error", crate::diag::text(&e))]);
             anyhow!(e)
         })
 }
@@ -202,7 +202,7 @@ pub fn fetch(source: &Source, writer: Option<&WriterHandle>) -> Result<Loaded> {
             Source::Remote(_) => "remota",
             Source::Empty => "vacía",
         };
-        crate::diag::warn("imagen: no se pudo cargar la imagen de un bloque", &[("origen", kind.into()), ("error", crate::diag::err(e))]);
+        crate::diag::warn("image: could not load a block image", &[("source", kind.into()), ("error", crate::diag::err(e))]);
     }
     r
 }
@@ -279,7 +279,7 @@ fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Dur
             ureq::Error::StatusCode(c) => Some(*c),
             _ => None,
         });
-        crate::diag::warn("imagen: no se pudo traer una imagen remota", &[("host", crate::diag::text(host_of(url.trim()))), ("estado_http", status.into()), ("error", crate::diag::err(e)), ("ms", crate::diag::since(t0))]);
+        crate::diag::warn("image: could not fetch a remote image", &[("host", crate::diag::text(host_of(url.trim()))), ("http_status", status.into()), ("error", crate::diag::err(e)), ("ms", crate::diag::since(t0))]);
     }
     r
 }
@@ -297,7 +297,7 @@ fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Du
         && let Ok(bytes) = std::fs::read(p)
         && let Ok(l) = loaded_from_bytes(bytes)
     {
-        crate::diag::debug("imagen: imagen remota desde la caché", &[("host", crate::diag::text(host_of(url))), ("bytes", meta.len().into())]);
+        crate::diag::debug("image: remote image from cache", &[("host", crate::diag::text(host_of(url))), ("bytes", meta.len().into())]);
         return Ok(l);
     }
     let agent = ureq::Agent::new_with_config(
@@ -319,7 +319,7 @@ fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Du
         .read_to_vec()
         .map_err(|e| anyhow!("download failed or the picture is too large: {e}"))?;
     let loaded = loaded_from_bytes(bytes.clone())?;
-    crate::diag::debug("imagen: imagen remota descargada", &[("host", crate::diag::text(host_of(url))), ("bytes", bytes.len().into()), ("ms", crate::diag::since(t0))]);
+    crate::diag::debug("image: remote image downloaded", &[("host", crate::diag::text(host_of(url))), ("bytes", bytes.len().into()), ("ms", crate::diag::since(t0))]);
     if let Some(p) = cached {
         // Best effort: a cache that cannot be written only costs a download next time.
         if let Some(dir) = p.parent()
@@ -369,7 +369,7 @@ pub fn store_incoming(writer: &WriterHandle, incoming: Incoming) -> Result<(Stor
 pub fn record_ref(writer: &WriterHandle, hash: String, page_id: String, block_id: String) {
     let _ = writer.run_job_now("attachment-ref", move |s| {
         s.add_attachment_ref(&hash, &page_id, &block_id).map(|_| ()).inspect_err(|e| {
-            crate::diag::warn("adjuntos: no se pudo anotar el uso de un adjunto", &[("pagina", crate::diag::text(&page_id)), ("bloque", crate::diag::text(&block_id)), ("error", crate::diag::err(e))]);
+            crate::diag::warn("attachments: could not record the use of an attachment", &[("page", crate::diag::text(&page_id)), ("block", crate::diag::text(&block_id)), ("error", crate::diag::err(e))]);
         })
     });
 }
