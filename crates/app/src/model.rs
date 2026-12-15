@@ -94,6 +94,41 @@ impl Kind {
     pub fn same_family(&self, other: &Kind) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
     }
+
+    /// Like `same_family`, but kinds we do not render natively compare by name.
+    pub fn same_choice(&self, other: &Kind) -> bool {
+        match (self, other) {
+            (Kind::Other(a), Kind::Other(b)) => a == b,
+            _ => self.same_family(other),
+        }
+    }
+
+    /// Kinds whose whole content is their `source` text, so "Convertir en" can turn one into
+    /// another without losing anything: text, code, table, equation and Mermaid.
+    pub fn is_convertible(&self) -> bool {
+        self.is_text()
+            || matches!(self, Kind::Code { .. } | Kind::Table)
+            || matches!(self, Kind::Other(n) if &**n == "equation" || &**n == "mermaid")
+    }
+}
+
+/// The `source` of a `from` block rewritten for a `to` block: a table leaves as Markdown pipe
+/// text, and text becomes a table by reading it as one (a pasted Markdown table keeps its cells).
+pub fn convert_source(from: &Kind, to: &Kind, src: &str) -> String {
+    use crate::table::Style;
+    match (matches!(from, Kind::Table), matches!(to, Kind::Table)) {
+        (true, false) => {
+            let mut t = Table::parse(src);
+            t.style = Style::Pipe { lead: true, trail: true, spaced: true, crlf: false, final_newline: false };
+            t.encode()
+        }
+        (false, true) => {
+            let mut t = Table::parse(src.trim());
+            t.style = Style::json();
+            t.encode()
+        }
+        _ => src.to_string(),
+    }
 }
 
 /// Displayed text of a block plus its formatted runs (see `DocBlock::inline`).
@@ -437,5 +472,21 @@ mod tests {
         assert!(Kind::Code { language: None }.is_editable());
         assert!(!Kind::Code { language: None }.is_text());
         assert!(!Kind::Image.is_editable());
+    }
+
+    #[test]
+    fn convert_source_moves_tables_to_and_from_text() {
+        let md = "| a | b |\n| --- | --- |\n| 1 | 2 |\n";
+        let json = convert_source(&Kind::Paragraph, &Kind::Table, md);
+        let t = Table::parse(&json);
+        assert!(json.trim_start().starts_with('{'));
+        assert_eq!(t.rows, vec![vec!["a".to_string(), "b".into()], vec!["1".into(), "2".into()]]);
+        assert!(t.header);
+        let back = convert_source(&Kind::Table, &Kind::Code { language: None }, &json);
+        assert_eq!(back, "| a | b |\n| --- | --- |\n| 1 | 2 |");
+        let mermaid = Kind::Other("mermaid".into());
+        assert_eq!(convert_source(&Kind::Code { language: None }, &mermaid, "graph TD; A-->B"), "graph TD; A-->B");
+        assert!(mermaid.is_convertible() && !Kind::Image.is_convertible());
+        assert!(!mermaid.same_choice(&Kind::Other("equation".into())));
     }
 }

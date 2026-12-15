@@ -53,6 +53,8 @@ pub enum MenuKind {
     CodeLanguage,
     /// Right click on a block's grip.
     Block,
+    /// "Convertir en" of the block menu.
+    Convert,
     /// The date / priority / status popover of a task block.
     Task,
     /// The "Apariencia" popover of a text block.
@@ -558,26 +560,13 @@ impl PageView {
                         })),
                     );
                 }
-                // "Convertir en": every text block (of the selection, or this one).
-                let cur = &self.doc.blocks[ix].kind;
-                if group || cur.is_text() {
-                    menu = menu.entry(MenuSeparator).entry(MenuLabel::new("Convertir en"));
-                    for choice in crate::page::BlockChoice::ALL {
-                        let kind = choice.kind();
-                        let on = !group && cur.same_family(&kind);
-                        menu = menu.entry(
-                            folio_ui::overlays::MenuItem::new(choice.menu_label()).checked(on).on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.close_block_menu(cx);
-                                    if group {
-                                        this.convert_selection(choice.kind(), window, cx);
-                                    } else {
-                                        this.set_block_kind(uid, choice, window, cx);
-                                    }
-                                },
-                            )),
-                        );
-                    }
+                // "Convertir en": the text blocks of the selection, or this block if its content is text.
+                if group || self.doc.blocks[ix].kind.is_convertible() {
+                    menu = menu.entry(
+                        folio_ui::overlays::MenuItem::new("Convertir en").icon(IconName::RefreshCw).on_click(cx.listener(
+                            move |this, _, _, cx| this.open_block_menu(uid, MenuKind::Convert, pos, cx),
+                        )),
+                    );
                 }
                 menu = self.composite_menu_entries(menu, uid, group, cx);
                 menu = menu.entry(MenuSeparator).entry(
@@ -592,6 +581,32 @@ impl PageView {
                         },
                     )),
                 );
+            }
+            MenuKind::Convert => {
+                // A selection converts its text blocks one by one, so it only offers the text kinds;
+                // a single block can also become code, a table, an equation or a diagram.
+                let group = self.uid_in_selection(uid);
+                let cur = self.doc.blocks[ix].kind.clone();
+                menu = menu.entry(MenuLabel::new("Convertir en"));
+                for choice in crate::page::BlockChoice::ALL {
+                    let kind = choice.kind();
+                    if group && !kind.is_text() {
+                        continue;
+                    }
+                    let on = !group && cur.same_choice(&kind);
+                    menu = menu.entry(
+                        folio_ui::overlays::MenuItem::new(choice.menu_label()).icon(choice.icon()).checked(on).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.close_block_menu(cx);
+                                if group {
+                                    this.convert_selection(choice.kind(), window, cx);
+                                } else {
+                                    this.set_block_kind(uid, choice, window, cx);
+                                }
+                            }),
+                        ),
+                    );
+                }
             }
             MenuKind::CodeLanguage => {
                 let cur = self.doc.blocks[ix].code_language().to_string();
