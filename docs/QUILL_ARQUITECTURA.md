@@ -408,8 +408,15 @@ Pedido por el dueño: usar en Quill su licencia de Copilot (también la de la em
   - CLI que no está: `Engine`, con la tarjeta «No se pudo usar GitHub Copilot» y el botón «Revisar Copilot».
   - Cancelar envía `session/cancel` y, si no acaba en 2 s, mata el proceso.
 - **Asistente** (`setup_copilot.rs`, camino «GitHub Copilot»):
-  - Busca el CLI: `FOLIO_COPILOT_CLI`, después el `PATH` y las carpetas habituales (macOS da a las apps un `PATH`
-    corto; `copilot.cmd` de npm en Windows va por `cmd /C`).
+  - Busca el CLI: `FOLIO_COPILOT_CLI`, después el `PATH` del shell de inicio del usuario (`$SHELL -i -l -c`, una
+    vez, 3 s como mucho; solo macOS y Linux), el `PATH` de Folio y las carpetas habituales (`copilot.cmd` de npm en
+    Windows va por `cmd /C`).
+  - El CLI arranca con ese `PATH` y su propia carpeta delante. Motivo (2026-12-15, visto por el dueño en su Mac):
+    abierta desde el Dock, Folio recibe un `PATH` corto sin Homebrew ni nvm; el Copilot CLI de npm es un script
+    `#!/usr/bin/env node` (Node 22+) y salía al momento con código 127 («se cerró sin responder»), también con
+    github.com, aunque en el terminal funcionaba. Si aun así acaba antes de responder, el aviso dice por qué
+    (falta Node.js, CLI demasiado antiguo) a partir del código de salida y de las últimas líneas de stderr, que
+    van al registro.
   - Pide los modelos, y eso dice también si hay sesión.
   - «Iniciar sesión» lanza `copilot login --web-flow`: abre el navegador y Folio ofrece el enlace que imprime
     el CLI por si no se abre.
