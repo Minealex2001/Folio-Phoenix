@@ -200,7 +200,10 @@ impl HistoryPanel {
                             .collect();
                         this.compute_summaries(cx);
                     }
-                    Err(e) => this.error = Some(e),
+                    Err(e) => {
+                        crate::diag::error("history: could not read the page history", &[("error", crate::diag::text(&e))]);
+                        this.error = Some(e)
+                    }
                 }
                 cx.notify();
             })
@@ -304,8 +307,14 @@ impl HistoryPanel {
                         cx.emit(HistoryEvent::Notice("Versión guardada".into()));
                         this.refresh(cx);
                     }
-                    Ok(Err(e)) => cx.emit(HistoryEvent::Failed(format!("No se pudo guardar la versión: {e}"))),
-                    Err(_) => cx.emit(HistoryEvent::Failed("No se pudo guardar la versión: tiempo agotado".into())),
+                    Ok(Err(e)) => {
+                        crate::diag::warn("history: could not save the version", &[("error", crate::diag::text(&e))]);
+                        cx.emit(HistoryEvent::Failed(format!("No se pudo guardar la versión: {e}")))
+                    }
+                    Err(_) => {
+                        crate::diag::error("history: the writer did not respond while saving a version (30 s)", &[]);
+                        cx.emit(HistoryEvent::Failed("No se pudo guardar la versión: tiempo agotado".into()))
+                    }
                 }
                 cx.notify();
             })
@@ -328,8 +337,14 @@ impl HistoryPanel {
             this.update(cx, |this, cx| {
                 match r {
                     Ok(Ok(_)) => after(this, cx),
-                    Ok(Err(e)) => cx.emit(HistoryEvent::Failed(format!("{what}: {e}"))),
-                    Err(_) => cx.emit(HistoryEvent::Failed(format!("{what}: tiempo agotado"))),
+                    Ok(Err(e)) => {
+                        crate::diag::warn("history: an action failed", &[("action", name.into()), ("error", crate::diag::text(&e))]);
+                        cx.emit(HistoryEvent::Failed(format!("{what}: {e}")))
+                    }
+                    Err(_) => {
+                        crate::diag::error("history: the writer did not respond (30 s)", &[("action", name.into())]);
+                        cx.emit(HistoryEvent::Failed(format!("{what}: tiempo agotado")))
+                    }
                 }
                 this.refresh(cx);
                 cx.notify();
@@ -721,7 +736,10 @@ impl PreviewView {
                         this.diff_list = ListState::new(d.vs_current.docs.len(), ListAlignment::Top, px(600.));
                         this.data = Some(Rc::new(d));
                     }
-                    Err(e) => this.error = Some(e),
+                    Err(e) => {
+                        crate::diag::warn("history: could not compute a version preview", &[("error", crate::diag::text(&e))]);
+                        this.error = Some(e)
+                    }
                 }
                 cx.notify();
             })

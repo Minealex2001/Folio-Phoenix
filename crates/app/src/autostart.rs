@@ -52,21 +52,24 @@ pub fn is_enabled(data_dir: Option<&Path>) -> bool {
 /// Write or remove the value. Returns what the registry says afterwards.
 pub fn set_enabled(on: bool, data_dir: Option<&Path>) -> bool {
     let name = value_name();
+    crate::diag::info("autostart: change requested", &[("action", if on { "enable" } else { "disable" }.into())]);
     if on {
         if let Some(cmd) = expected(data_dir)
             && let Err(e) = write(&name, &cmd)
         {
-            eprintln!("[folio] could not turn on autostart: {e}");
+            crate::diag::error("autostart: could not enable", &[("error", crate::diag::err(&e))]);
         }
     } else if read(&name).is_some() {
         // Only our own entry is removed; a value of the same name pointing elsewhere is left alone.
         if expected(data_dir).is_some_and(|e| read(&name).is_some_and(|v| is_ours(&v, &e)))
             && let Err(e) = delete(&name)
         {
-            eprintln!("[folio] could not turn off autostart: {e}");
+            crate::diag::error("autostart: could not disable", &[("error", crate::diag::err(&e))]);
         }
     }
-    is_enabled(data_dir)
+    let now = is_enabled(data_dir);
+    crate::diag::info("autostart: final state", &[("enabled", now.into()), ("requested", on.into())]);
+    now
 }
 
 #[cfg(windows)]

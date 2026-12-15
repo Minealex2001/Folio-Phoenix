@@ -327,7 +327,9 @@ fn options(size: u64) -> zip::write::SimpleFileOptions {
 
 /// Make a backup of `src` in `out_dir` (which must exist). `stamp` goes into the file name.
 pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp: &str, progress: Progress, cancel: &AtomicBool) -> Result<BackupDone> {
+    let t0 = std::time::Instant::now();
     let encrypted = crypto::detect(src.db) != crypto::NotebookKind::Plain;
+    folio_log::info("backups: backup started", &[("notebook", src.db.into()), ("dest", out_dir.into()), ("encrypted", encrypted.into()), ("sealed", (encrypted && src.dek.is_none()).into())]);
     // An encrypted notebook without its key (closed and locked) is copied sealed: see `snapshot_sealed`.
     let sealed = encrypted && src.dek.is_none();
     if !out_dir.is_dir() {
@@ -400,6 +402,20 @@ pub fn create_backup(src: &BackupSource, out_dir: &Path, created_ms: i64, stamp:
     }
     let _ = fs::remove_file(&snap);
     let _ = fs::remove_file(sfx(&snap, "-journal"));
+    match &r {
+        Ok(d) => folio_log::info(
+            "backups: backup finished and verified",
+            &[("path", d.path.as_path().into()), ("bytes", d.size.into()), ("files", d.manifest.files.len().into()), ("attachments", d.manifest.files.len().saturating_sub(if d.manifest.encrypted { 2 } else { 1 }).into()), ("ms", folio_log::since(t0))],
+        ),
+        Err(e) => {
+            let cancelled = e.downcast_ref::<BackupError>().is_some_and(|b| matches!(b, BackupError::Cancelled));
+            if cancelled {
+                folio_log::info("backups: backup cancelled", &[("dest", out_dir.into()), ("ms", folio_log::since(t0))]);
+            } else {
+                folio_log::error("backups: backup failed", &[("notebook", src.db.into()), ("dest", out_dir.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]);
+            }
+        }
+    }
     r
 }
 
@@ -475,6 +491,16 @@ fn check_layout(z: &mut zip::ZipArchive<File>, m: &Manifest) -> Result<()> {
 
 /// Read the whole file back: layout, sizes and SHA-256 of every entry, the key header decodes.
 pub fn verify_file(path: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
+    let t0 = std::time::Instant::now();
+    let r = verify_file_inner(path, progress, cancel);
+    match &r {
+        Ok(m) => folio_log::debug("backups: backup verified", &[("path", path.into()), ("files", m.files.len().into()), ("bytes", m.total_bytes().into()), ("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::warn("backups: backup failed verification", &[("path", path.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+    }
+    r
+}
+
+fn verify_file_inner(path: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
     let mut z = open_archive(path)?;
     let m = manifest_of(&mut z)?;
     check_layout(&mut z, &m)?;
@@ -528,8 +554,14 @@ pub fn prune_backups(dir: &Path, notebook_id: &str, keep: usize) -> Result<Vec<P
     let keep = keep.max(1);
     let mut removed = Vec::new();
     for b in list_backups(dir, Some(notebook_id)).into_iter().skip(keep) {
-        fs::remove_file(&b.path).with_context(|| format!("removing {}", b.path.display()))?;
+        fs::remove_file(&b.path).with_context(|| format!("removing {}", b.path.display())).inspect_err(|e| {
+            folio_log::warn("backups: could not delete an old backup", &[("path", b.path.as_path().into()), ("error", folio_log::err(e))]);
+        })?;
+        folio_log::debug("backups: old backup deleted", &[("path", b.path.as_path().into()), ("bytes", b.size.into())]);
         removed.push(b.path);
+    }
+    if !removed.is_empty() {
+        folio_log::info("backups: pruned", &[("deleted", removed.len().into()), ("keep", keep.into())]);
     }
     Ok(removed)
 }
@@ -539,6 +571,17 @@ pub fn prune_backups(dir: &Path, notebook_id: &str, keep: usize) -> Result<Vec<P
 /// Restore the backup at `path` as the notebook `dest_db` (its folder exists; nothing of the notebook
 /// may exist yet). Validates first; on error everything written here is removed.
 pub fn restore_backup(path: &Path, dest_db: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
+    let t0 = std::time::Instant::now();
+    folio_log::info("backups: restoring", &[("backup", path.into()), ("dest", dest_db.into())]);
+    let r = restore_backup_inner(path, dest_db, progress, cancel);
+    match &r {
+        Ok(m) => folio_log::info("backups: restore finished", &[("dest", dest_db.into()), ("encrypted", m.encrypted.into()), ("files", m.files.len().into()), ("bytes", m.total_bytes().into()), ("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::error("backups: restore failed (written files removed)", &[("backup", path.into()), ("dest", dest_db.into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+    }
+    r
+}
+
+fn restore_backup_inner(path: &Path, dest_db: &Path, progress: Progress, cancel: &AtomicBool) -> Result<Manifest> {
     let keys_path = header_path_for(dest_db);
     let att_dir = attachments_dir_for(dest_db);
     if dest_db.exists() || keys_path.exists() || att_dir.exists() {
@@ -690,19 +733,26 @@ mod tests {
         fs::create_dir_all(&out).unwrap();
         // a writer keeps adding page+block pairs, one transaction each, during the backup
         let stop = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writer = {
-            let (db, dek, stop) = (db.clone(), dek.clone(), stop.clone());
+            let (db, dek, stop, started) = (db.clone(), dek.clone(), stop.clone(), started.clone());
             std::thread::spawn(move || {
                 let mut s = open(&db, dek.as_ref());
                 let mut n = 0;
                 while !stop.load(Ordering::Relaxed) {
                     s.create_page(None, &format!("w{n}")).unwrap();
                     n += 1;
+                    started.store(n, Ordering::Relaxed);
                 }
                 n
             })
         };
-        std::thread::sleep(Duration::from_millis(50));
+        // the backup has to start while the writer is really writing (opening an encrypted notebook can take
+        // longer than a fixed sleep, and then the backup finished before the first write)
+        let t = std::time::Instant::now();
+        while started.load(Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let done = create_backup(&src(&db, dek.as_ref()), &out, 1_700_000_000_000, "2026-12-10 14-30-00", &none, &AtomicBool::new(false)).unwrap();
         stop.store(true, Ordering::Relaxed);
         let written = writer.join().unwrap();

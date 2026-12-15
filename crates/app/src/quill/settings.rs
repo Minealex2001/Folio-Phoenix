@@ -98,7 +98,7 @@ impl QuillHub {
                         let r = rules[i];
                         hub.update(cx, |this, cx| {
                             this.change_prefs(|p| p.set_rule(a, r), cx);
-                            crate::diag::info("quill: regla", &[("accion", a.id().into()), ("regla", super::changes::rule_label(r).into())]);
+                            crate::diag::info("quill: rule", &[("action", a.id().into()), ("rule", super::changes::rule_label(r).into())]);
                         })
                     }),
                 )

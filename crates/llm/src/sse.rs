@@ -188,17 +188,25 @@ pub(crate) struct Who {
 }
 
 impl Who {
-    pub fn connect_failed(&self) -> LlmError {
-        LlmError::new(ErrorKind::Network, format!("No se pudo conectar con {}.", self.label))
+    fn base(&self, kind: ErrorKind, message: String, what: &str, why: Option<&str>) -> LlmError {
+        let detail = match why {
+            Some(w) => format!("{what} ({}, model {}): {w}", self.label, self.model),
+            None => format!("{what} ({}, model {})", self.label, self.model),
+        };
+        LlmError::new(kind, message).with_detail(detail)
     }
-    pub fn timed_out(&self) -> LlmError {
-        LlmError::new(ErrorKind::Network, format!("{} no respondió a tiempo.", self.label))
+    pub fn timed_out_by(&self, why: &dyn std::fmt::Display) -> LlmError {
+        self.base(ErrorKind::Network, format!("{} no respondió a tiempo.", self.label), "timed out", Some(&why.to_string()))
     }
-    pub fn cut(&self) -> LlmError {
-        LlmError::new(ErrorKind::Network, format!("Se cortó la conexión con {} antes de terminar la respuesta.", self.label))
+    pub fn cut_by(&self, why: &dyn std::fmt::Display) -> LlmError {
+        self.base(ErrorKind::Network, format!("Se cortó la conexión con {} antes de terminar la respuesta.", self.label), "connection cut before the end", Some(&why.to_string()))
     }
     pub fn garbled(&self) -> LlmError {
-        LlmError::new(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label))
+        self.base(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label), "unexpected response shape", None)
+    }
+    /// A body or event that did not parse: `why` is the JSON error (position and kind, never the text).
+    pub fn garbled_by(&self, why: &dyn std::fmt::Display) -> LlmError {
+        self.base(ErrorKind::Server, format!("{} devolvió una respuesta que no se entiende.", self.label), "response is not valid JSON", Some(&why.to_string()))
     }
 
     /// Classifies an HTTP failure. `body` is only inspected, never copied into the message (it may echo the key,
@@ -243,7 +251,7 @@ impl Who {
         } else {
             (ErrorKind::BadRequest, format!("{} rechazó la petición (HTTP {status}).", self.label))
         };
-        LlmError::new(kind, message)
+        LlmError::new(kind, message).with_detail(format!("HTTP {status} from {} (model {}): {}", self.label, self.model, error_text(body)))
     }
 
     /// An `error` object sent inside a 200 stream (Anthropic's `event: error`, OpenAI-compatible servers'
@@ -280,10 +288,29 @@ pub(crate) fn tools_rejected(lower: &str) -> bool {
 /// Maps a ureq failure before the response arrived.
     pub fn transport(&self, e: &ureq::Error) -> LlmError {
         match e {
-            ureq::Error::Timeout(_) => self.timed_out(),
-            _ => self.connect_failed(),
+            ureq::Error::Timeout(_) => self.timed_out_by(e),
+            _ => self.base(ErrorKind::Network, format!("No se pudo conectar con {}.", self.label), "could not connect", Some(&e.to_string())),
         }
     }
+}
+
+/// The useful part of an error body for the log: the `message` of a JSON error object when there is one
+/// (`{"error": {"message": …}}`, `{"error": "…"}`, `{"message": …}`), otherwise the body itself. The log
+/// scrubs it and removes anything that looks like a key (OpenAI echoes part of a wrong key).
+pub(crate) fn error_text(body: &str) -> String {
+    let v: Option<serde_json::Value> = serde_json::from_str(body.trim()).ok();
+    let v = v.as_ref().map(|v| if let Some(a) = v.as_array() { a.first().unwrap_or(v) } else { v });
+    let from_json = v.and_then(|v| {
+        let e = v.get("error").unwrap_or(v);
+        e.get("message").and_then(|m| m.as_str()).or_else(|| e.as_str()).map(|m| {
+            let code = e.get("code").or_else(|| e.get("type")).or_else(|| e.get("status")).map(|c| c.to_string().trim_matches('"').to_string());
+            match code {
+                Some(c) if !c.is_empty() && c != "null" => format!("{c}: {m}"),
+                _ => m.to_string(),
+            }
+        })
+    });
+    from_json.unwrap_or_else(|| body.trim().chars().take(400).collect())
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -347,8 +374,8 @@ pub(crate) fn get_json(
         .with_config()
         .limit(16 * 1024 * 1024)
         .read_to_string()
-        .map_err(|e| if matches!(e, ureq::Error::Timeout(_)) { who.timed_out() } else { who.cut() })?;
-    serde_json::from_str(&text).map_err(|_| who.garbled())
+        .map_err(|e| if matches!(e, ureq::Error::Timeout(_)) { who.timed_out_by(&e) } else { who.cut_by(&e) })?;
+    serde_json::from_str(&text).map_err(|e| who.garbled_by(&e))
 }
 
 /// What a provider's stream parser says after each event.
@@ -452,7 +479,7 @@ pub(crate) fn run_stream(
         let _ = tx.send(Msg::Done(result));
     });
     if spawned.is_err() {
-        return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición."));
+        return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición.").with_detail("could not create the request thread"));
     }
 
     let mut ttft_ms = None;
@@ -479,7 +506,7 @@ pub(crate) fn run_stream(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 agent.shutdown();
-                return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada."));
+                return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada.").with_detail("the request thread ended without a result (panic?)"));
             }
         }
     }
@@ -534,7 +561,7 @@ fn stream_on_helper(
                 if cancel.is_cancelled() {
                     return Err(LlmError::cancelled());
                 }
-                return Err(if e.kind() == io::ErrorKind::TimedOut || is_timeout(&e) { who.timed_out() } else { who.cut() });
+                return Err(if e.kind() == io::ErrorKind::TimedOut || is_timeout(&e) { who.timed_out_by(&e) } else { who.cut_by(&e) });
             }
         }
     }

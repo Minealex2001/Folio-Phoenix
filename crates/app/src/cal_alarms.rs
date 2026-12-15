@@ -235,8 +235,15 @@ pub fn read(db: &Path, from: i64, to: i64) -> Result<Read> {
 /// Notify what is due, once each.
 fn fire(a: &mut Alarms, due: Vec<Due>) {
     for d in due {
-        if a.fired.insert(d.key.clone()) && crate::notified::first(&format!("alarm:{}", d.key), Clock::now().now_ms) {
-            crate::tray::notify(&d.title, &d.body);
+        let now = Clock::now().now_ms;
+        if a.fired.insert(d.key.clone()) {
+            if crate::notified::first(&format!("alarm:{}", d.key), now) {
+                // Nothing of the event (title, place) is logged: when it was due and how late it came.
+                crate::diag::info("calendar: reminder fired", &[("due_utc_ms", d.at_ms.into()), ("late_s", ((now - d.at_ms) / 1000).into())]);
+                crate::tray::notify(&d.title, &d.body);
+            } else {
+                crate::diag::debug("calendar: reminder already fired before the restart, not repeated", &[("due_utc_ms", d.at_ms.into())]);
+            }
         }
     }
 }
@@ -302,7 +309,7 @@ impl FolioApp {
                         a.checked_ms = clock.now_ms;
                         fire(a, due);
                     }
-                    Err(e) => eprintln!("[folio] event reminders: {e:#}"),
+                    Err(e) => crate::diag::warn("calendar: could not read the event reminders", &[("error", crate::diag::err(&e))]),
                 }
             });
         }));

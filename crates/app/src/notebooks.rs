@@ -71,9 +71,12 @@ pub fn list(data: &Path) -> Vec<NotebookInfo> {
 
 /// Make the folder of a new notebook (the database itself is created by the caller).
 pub fn create(data: &Path, name: &str) -> std::io::Result<NotebookInfo> {
+    // The name never reaches the log, not even in the line that says this notebook was made.
+    crate::diag::forget([name]);
     let id = crate::ids::uuid_v4();
     let dir = notebooks_dir(data).join(&id);
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(&dir).inspect_err(|e| crate::diag::error("notebook: could not create the notebook folder", &[("dir", dir.as_path().into()), ("error", crate::diag::err(e))]))?;
+    crate::diag::info("notebook: folder created", &[("id", crate::diag::text(&id))]);
     let now = now_ms();
     write_meta(&dir, name, now, now)?;
     Ok(NotebookInfo { db: dir.join("notebook.db"), dir, id, name: name.to_string(), last_opened_ms: now })
@@ -131,14 +134,21 @@ pub fn move_to_trash(data: &Path, id: &str, now_ms: u64) -> std::io::Result<()> 
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such notebook"));
     }
     let to = trash_dir(data).join(id);
-    fs::create_dir_all(trash_dir(data))?;
-    if to.exists() {
-        fs::remove_dir_all(&to)?;
+    let r = (|| {
+        fs::create_dir_all(trash_dir(data))?;
+        if to.exists() {
+            fs::remove_dir_all(&to)?;
+        }
+        fs::write(from.join("trashed.json"), json!({"trashedMs": now_ms}).to_string())?;
+        fs::rename(&from, &to).inspect_err(|_| {
+            let _ = fs::remove_file(from.join("trashed.json"));
+        })
+    })();
+    match &r {
+        Ok(()) => crate::diag::info("notebook: moved to the trash", &[("id", crate::diag::text(id))]),
+        Err(e) => crate::diag::error("notebook: could not move to the trash", &[("id", crate::diag::text(id)), ("error", crate::diag::err(e))]),
     }
-    fs::write(from.join("trashed.json"), json!({"trashedMs": now_ms}).to_string())?;
-    fs::rename(&from, &to).inspect_err(|_| {
-        let _ = fs::remove_file(from.join("trashed.json"));
-    })
+    r
 }
 
 /// The notebooks in the trash, most recently deleted first.
@@ -154,6 +164,7 @@ pub fn list_trash(data: &Path) -> Vec<TrashedNotebook> {
             let name = read("notebook.json").and_then(|m| m.get("name").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| id.clone());
             let trashed_ms = read("trashed.json").and_then(|m| m.get("trashedMs").and_then(Value::as_u64)).unwrap_or(0);
             let encrypted = folio_store::crypto::detect(&dir.join("notebook.db")) != folio_store::NotebookKind::Plain;
+            crate::diag::forget([&name]);
             TrashedNotebook { id, dir, name, trashed_ms, encrypted }
         })
         .collect();
@@ -171,9 +182,13 @@ pub fn restore_from_trash(data: &Path, id: &str) -> std::io::Result<()> {
     if to.exists() {
         return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a notebook with that id exists"));
     }
-    fs::create_dir_all(notebooks_dir(data))?;
-    fs::rename(&from, &to)?;
+    let r = fs::create_dir_all(notebooks_dir(data)).and_then(|_| fs::rename(&from, &to));
+    if let Err(e) = &r {
+        crate::diag::error("notebook: could not take out of the trash", &[("id", crate::diag::text(id)), ("error", crate::diag::err(e))]);
+        return r;
+    }
     let _ = fs::remove_file(to.join("trashed.json"));
+    crate::diag::info("notebook: restored from the trash", &[("id", crate::diag::text(id))]);
     Ok(())
 }
 
@@ -183,7 +198,15 @@ pub fn purge(data: &Path, id: &str) -> std::io::Result<()> {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad id"));
     }
     let dir = trash_dir(data).join(id);
-    if dir.is_dir() { fs::remove_dir_all(dir) } else { Ok(()) }
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let r = fs::remove_dir_all(&dir);
+    match &r {
+        Ok(()) => crate::diag::info("notebook: deleted permanently from the trash", &[("id", crate::diag::text(id))]),
+        Err(e) => crate::diag::error("notebook: could not delete from the trash", &[("id", crate::diag::text(id)), ("dir", dir.as_path().into()), ("error", crate::diag::err(e))]),
+    }
+    r
 }
 
 /// Remove what has been in the trash for more than [`TRASH_DAYS`]. Returns the ids removed.
@@ -194,7 +217,7 @@ pub fn purge_expired(data: &Path, now_ms: u64) -> Vec<String> {
         .filter_map(|t| match purge(data, &t.id) {
             Ok(()) => Some(t.id),
             Err(e) => {
-                eprintln!("[folio] could not remove the expired notebook {}: {e}", t.dir.display());
+                crate::diag::warn("notebook: could not delete an expired notebook from the trash", &[("id", crate::diag::text(&t.id)), ("error", crate::diag::err(&e))]);
                 None
             }
         })

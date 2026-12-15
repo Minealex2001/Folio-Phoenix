@@ -329,7 +329,42 @@ pub struct Finished {
 
 /// Run `req` (blocking: on its own thread). `db`: the notebook, for the passages a free request may need.
 pub fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request, cancel: CancelToken, tx: UnboundedSender<Msg>) {
+    let t0 = std::time::Instant::now();
+    let action_word = match req.action() {
+        Action::Improve => "mejorar",
+        Action::Shorter => "acortar",
+        Action::Translate(_) => "traducir",
+        Action::Tasks => "tareas",
+        Action::Explain => "explicar",
+        Action::Custom(_) => "libre",
+        Action::Write(_) => "escribir",
+        Action::TranslatePage(_) => "traducir_pagina",
+    };
+    // What it is about, in sizes only: the text is the user's.
+    crate::diag::info(
+        "quill: editor: request",
+        &[
+            ("action", action_word.into()),
+            ("mode", match req.action().mode() { Mode::Replace => "replace", Mode::Below => "below", Mode::At => "in_place", Mode::Bilingual => "bilingual" }.into()),
+            ("provider", setup.kind.id().into()),
+            ("model", crate::diag::text(&setup.model)),
+            ("page_chars", req.page_text.chars().count().into()),
+            ("selection_chars", req.target.chars().count().into()),
+            ("blocks", req.items.len().into()),
+            ("setting", req.adjust.is_some().into()),
+        ],
+    );
+    let (kind_log, model_log) = (setup.kind, setup.model.clone());
     let send = |m: Msg| {
+        match &m {
+            Msg::Done(f) => crate::diag::info("quill: editor: proposal finished", &[("action", action_word.into()), ("provider", f.provider.id().into()), ("model", crate::diag::text(&f.model)), ("sources", f.passages.into()), ("cut_by_length", f.truncated.into()), ("ms", crate::diag::since(t0))]),
+            Msg::Failed(e) if e.kind == ErrorKind::Cancelled => crate::diag::info("quill: editor: request cancelled", &[("action", action_word.into()), ("ms", crate::diag::since(t0))]),
+            Msg::Failed(e) => crate::diag::warn(
+                "quill: editor: request failed",
+                &[("action", action_word.into()), ("kind", super::service::error_word(e.kind).into()), ("provider", kind_log.id().into()), ("model", crate::diag::text(&model_log)), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into()), ("ms", crate::diag::since(t0))],
+            ),
+            _ => {}
+        }
         let _ = tx.unbounded_send(m);
     };
     send(Msg::Step(if setup.kind == ProviderKind::Embedded { "Preparando el modelo…".into() } else { "Leyendo la página…".into() }));
@@ -355,7 +390,7 @@ pub fn run(db: PathBuf, setup: ProviderSetup, engine: EngineHandle, req: Request
                 }
             }
             Err(e) if e.kind == ErrorKind::Cancelled => return send(Msg::Failed(e)),
-            Err(_) => {} // without the notebook: the page is enough to try
+            Err(e) => crate::diag::warn("quill: editor: could not search the notebook, continuing with the page only", &[("kind", super::service::error_word(e.kind).into()), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into())]), // without the notebook: the page is enough to try
         }
     }
     if cancel.is_cancelled() {

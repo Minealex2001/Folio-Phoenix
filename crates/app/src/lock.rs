@@ -156,6 +156,21 @@ pub enum OpenOutcome {
     Failed(String),
 }
 
+/// Log why an unlock attempt failed: the kind of failure only, never anything about what was typed.
+fn log_unlock_failure(via: &'static str, e: &anyhow::Error) {
+    let (kind, detail): (&'static str, Option<folio_log::Value>) = match e.downcast_ref::<CryptoError>() {
+        Some(CryptoError::WrongPassword) => ("wrong password", None),
+        Some(CryptoError::WrongRecoveryKey) => ("wrong recovery key", None),
+        Some(CryptoError::RecoveryKeyMalformed) => ("malformed recovery key", None),
+        Some(CryptoError::WrongKey) => ("wrong system key", None),
+        Some(CryptoError::LockedOut { retry_after_ms }) => ("locked out", Some((*retry_after_ms).into())),
+        Some(CryptoError::HeaderMissing) => ("key file missing", None),
+        Some(_) => ("other crypto error", Some(crate::diag::err(e))),
+        None => ("error", Some(crate::diag::err(e))),
+    };
+    crate::diag::warn("unlock: could not open notebook", &[("via", via.into()), ("reason", kind.into()), ("detail", detail.into())]);
+}
+
 /// `open_notebook` with panics and the two expected "errors" turned into [`OpenOutcome`]s.
 pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
     match catch_unwind(AssertUnwindSafe(|| opener::open_notebook(startup))) {
@@ -169,10 +184,14 @@ pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
                 // Should not happen (the opener checks first), but never show it as a failure.
                 Err(OpenOutcome::Failed("La libreta está bloqueada.".into()))
             } else {
+                crate::diag::error("notebook: could not open", &[("error", crate::diag::err(&e))]);
                 Err(OpenOutcome::Failed(format!("{e:#}")))
             }
         }
-        Err(_) => Err(OpenOutcome::Failed("internal error while opening the notebook".into())),
+        Err(_) => {
+            crate::diag::error("notebook: panic while opening", &[]);
+            Err(OpenOutcome::Failed("internal error while opening the notebook".into()))
+        }
     }
 }
 
@@ -328,6 +347,14 @@ impl LockView {
         for f in [&self.pw, &self.rec] {
             f.update(cx, |f, cx| f.set_disabled(false, cx));
         }
+        match &res {
+            Ok(()) => crate::diag::info("unlock: notebook unlocked", &[("via", "system".into())]),
+            Err(e) => match e.downcast_ref::<QuickError>() {
+                Some(QuickError::Cancelled) => crate::diag::info("unlock: cancelled by the user", &[("via", "system".into())]),
+                Some(_) => crate::diag::warn("unlock: quick unlock failed", &[("cause", crate::diag::err(e))]),
+                None => log_unlock_failure("system", e),
+            },
+        }
         match res {
             Ok(()) => cx.emit(LockEvent::Unlocked),
             Err(e) => {
@@ -480,8 +507,14 @@ impl LockView {
             this.update(cx, |this, cx| {
                 this.busy = false;
                 match res {
-                    Ok(()) => cx.emit(LockEvent::Unlocked),
-                    Err(e) => this.error = Some(format!("No se pudo guardar la contraseña nueva: {e:#}").into()),
+                    Ok(()) => {
+                        crate::diag::info("unlock: new password saved after the recovery key", &[]);
+                        cx.emit(LockEvent::Unlocked)
+                    }
+                    Err(e) => {
+                        crate::diag::error("unlock: could not save the new password", &[("error", crate::diag::err(&e))]);
+                        this.error = Some(format!("No se pudo guardar la contraseña nueva: {e:#}").into())
+                    }
                 }
                 cx.notify();
             })
@@ -502,6 +535,10 @@ impl LockView {
         self.busy = false;
         for f in [&self.pw, &self.rec] {
             f.update(cx, |f, cx| f.set_disabled(false, cx));
+        }
+        match &res {
+            Ok(()) => crate::diag::info("unlock: notebook unlocked", &[("via", if recovery { "recovery key" } else { "password" }.into())]),
+            Err(e) => log_unlock_failure(if recovery { "recovery key" } else { "password" }, e),
         }
         match res {
             Ok(()) if recovery => {

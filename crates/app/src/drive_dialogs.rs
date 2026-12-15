@@ -154,7 +154,7 @@ impl DriveView {
                     match found {
                         Ok(items) => dlg.items = items,
                         Err(e) => {
-                            crate::trace!("drive: could not list the notebook files: {e}");
+                            crate::diag::warn("drive: could not list the notebook files", &[("error", crate::diag::text(&e))]);
                             dlg.error = Some("No se pudieron leer los archivos de la libreta.".into());
                         }
                     }

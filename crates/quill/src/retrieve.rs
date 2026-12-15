@@ -74,7 +74,13 @@ pub fn retrieve(
         Some(e) => match query_vector(e, question, cancel) {
             Ok(v) => Some(v),
             Err(e) if e.kind == folio_llm::ErrorKind::Cancelled => return Err(anyhow!(e)),
-            Err(_) => None,
+            Err(e) => {
+                folio_log::warn(
+                    "quill: retrieve: embedding model failed, searching by text only",
+                    &[("kind", folio_log::text(format!("{:?}", e.kind))), ("message", folio_log::text(&e.message)), ("detail", e.detail.as_deref().map(folio_log::text).into())],
+                );
+                None
+            }
         },
         None => None,
     };
@@ -264,14 +270,36 @@ pub fn retrieve_pages(
     cancel: &CancelToken,
 ) -> Result<Vec<Source>> {
     cancelled(cancel)?;
+    let t_search = std::time::Instant::now();
     let lexical = store.quill_search(question, opts.candidates)?;
     cancelled(cancel)?;
+    let cached = cache.is_some();
     let vector = match (qv, cache) {
         (Some(qv), Some(c)) => c.top(store, qv, opts.candidates)?,
         (Some(qv), None) => vector_top(store, qv, opts.candidates)?,
         (None, _) => Vec::new(),
     };
     cancelled(cancel)?;
+    if folio_log::enabled(folio_log::Level::Debug) {
+        // Scores only: never the question or the passages.
+        let bm25: Vec<f64> = lexical.iter().map(|h| h.bm25).collect();
+        folio_log::debug(
+            "quill: retrieve: candidates",
+            &[
+                ("text", lexical.len().into()),
+                ("text_bm25_best", bm25.iter().copied().fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.min(x)))).into()),
+                ("text_bm25_worst", bm25.iter().copied().fold(None, |a: Option<f64>, x| Some(a.map_or(x, |a| a.max(x)))).into()),
+                ("vectors", vector.len().into()),
+                ("cosine_max", vector.first().map(|v| v.1).into()),
+                ("cosine_min", vector.last().map(|v| v.1).into()),
+                ("with_question_vector", qv.is_some().into()),
+                ("vector_model", qv.map(|q| folio_log::text(&q.model)).into()),
+                ("vector_cache", cached.into()),
+                ("question_chars", question.chars().count().into()),
+                ("ms", folio_log::since(t_search)),
+            ],
+        );
+    }
     let score = rrf(&[lexical.iter().map(|h| h.row.id).collect(), vector.iter().map(|(id, _)| *id).collect()]);
 
     let mut rows: HashMap<i64, QuillChunkRow> = lexical.into_iter().map(|h| (h.row.id, h.row)).collect();
@@ -345,6 +373,10 @@ pub fn retrieve_pages(
         s.n = i as u32 + 1;
     }
     date_sources(store, &mut out);
+    folio_log::debug(
+        "quill: retrieve: sources chosen",
+        &[("sources", out.len().into()), ("from_open_page", out.iter().filter(|s| s.from_open_page).count().into()), ("attached", out.iter().filter(|s| s.attached).count().into()), ("chars", used.into()), ("budget_chars", opts.budget_chars.into()), ("max_sources", opts.max_sources.into())],
+    );
     Ok(out)
 }
 

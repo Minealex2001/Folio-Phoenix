@@ -447,7 +447,9 @@ impl QuillHub {
     pub(crate) fn answer_card(&mut self, turn: u64, call_id: &str, d: Decision, cx: &mut Context<Self>) {
         if let Some(a) = self.acts_of(turn) {
             if a.answer(call_id, d) {
-                crate::diag::info("quill: permiso", &[("respuesta", match d { Decision::AllowAlways => "siempre", Decision::AllowOnce => "una_vez", Decision::Never => "nunca", Decision::No => "no" }.into())]);
+                crate::diag::info("quill: permission: card button", &[("turn", turn.into()), ("answer", match d { Decision::AllowAlways => "always", Decision::AllowOnce => "once", Decision::Never => "never", Decision::No => "no" }.into())]);
+            } else {
+                crate::diag::debug("quill: permission: the card was no longer waiting for an answer", &[("turn", turn.into())]);
             }
         }
         cx.notify();
@@ -474,20 +476,38 @@ impl QuillHub {
             c.busy = true;
         }
         let appearance = super::host::appearance_now(cx);
+        let t_undo = std::time::Instant::now();
+        let asked = ids.len();
+        crate::diag::info(if redo { "quill: redoing changes" } else { "quill: undoing changes" }, &[("turn", turn.into()), ("changes", asked.into()), ("ids", crate::diag::text(ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")))]);
         let rx = nb.writer.run_job("quill-undo", move |s| {
             let mut out = Vec::new();
             for id in ids {
                 let res = (|| -> Result<UndoOutcome, String> {
-                    let row = s.quill_change(id).map_err(|_| "No se pudo leer el cambio.".to_string())?.ok_or("Ese cambio ya no está.")?;
-                    let u = actions::Undo::from_json(&row.undo).ok_or("No se sabe deshacer ese cambio.")?;
+                    let row = s.quill_change(id).map_err(|e| {
+                        crate::diag::warn("quill: undo: could not read the change", &[("change", id.into()), ("error", crate::diag::err(&e))]);
+                        "No se pudo leer el cambio.".to_string()
+                    })?.ok_or("Ese cambio ya no está.")?;
+                    let u = actions::Undo::from_json(&row.undo).ok_or_else(|| {
+                        crate::diag::warn("quill: undo: the undo record is not understood", &[("change", id.into()), ("action", crate::diag::text(&row.action)), ("bytes", row.undo.to_string().len().into())]);
+                        "No se sabe deshacer ese cambio."
+                    })?;
                     let ctx = UndoCtx { snapshot_id: row.snapshot_id, appearance };
-                    let o = if redo { actions::redo(s, &u, &ctx)? } else { actions::undo(s, &u, &ctx)? };
+                    let o = if redo { actions::redo(s, &u, &ctx) } else { actions::undo(s, &u, &ctx) }.inspect_err(|e| {
+                        // the message is Spanish for the user and may name a page: its size only
+                        crate::diag::warn(if redo { "quill: could not redo a change" } else { "quill: could not undo a change" }, &[("change", id.into()), ("action", crate::diag::text(&row.action)), ("message_chars", e.chars().count().into())]);
+                    })?;
                     if let UndoOutcome::Conflict { snapshot_id, .. } = &o {
                         // kept, so reopening the conversation explains it again with «Ver historial»
-                        s.quill_change_set_conflict(id, *snapshot_id).map_err(|_| "No se pudo guardar el estado.".to_string())?;
+                        s.quill_change_set_conflict(id, *snapshot_id).map_err(|e| {
+                            crate::diag::warn("quill: undo: could not save the conflict", &[("change", id.into()), ("error", crate::diag::err(&e))]);
+                            "No se pudo guardar el estado.".to_string()
+                        })?;
                     }
                     if matches!(o, UndoOutcome::Done { .. } | UndoOutcome::Appearance(_)) {
-                        s.quill_change_set_state(id, if redo { CHANGE_APPLIED } else { CHANGE_UNDONE }).map_err(|_| "No se pudo guardar el estado.".to_string())?;
+                        s.quill_change_set_state(id, if redo { CHANGE_APPLIED } else { CHANGE_UNDONE }).map_err(|e| {
+                            crate::diag::warn("quill: undo: could not save the change state", &[("change", id.into()), ("error", crate::diag::err(&e))]);
+                            "No se pudo guardar el estado.".to_string()
+                        })?;
                     }
                     Ok(o)
                 })();
@@ -500,7 +520,12 @@ impl QuillHub {
             this.update(cx, |this, cx| {
                 let results = match r {
                     Ok(Ok(v)) => v,
-                    _ => {
+                    other => {
+                        match other {
+                            Ok(Err(e)) => crate::diag::error("quill: undo job failed", &[("redo", redo.into()), ("error", crate::diag::err(&e))]),
+                            Err(e) => crate::diag::error("quill: undo job timed out", &[("redo", redo.into()), ("error", crate::diag::err(&e))]),
+                            Ok(Ok(_)) => {}
+                        }
                         cx.emit(QuillEvent::Toast { message: if redo { "No se pudo rehacer.".into() } else { "No se pudo deshacer.".into() }, error: true });
                         if let Some(a) = this.acts_of(turn) {
                             a.changes.iter_mut().for_each(|c| c.busy = false);
@@ -526,7 +551,18 @@ impl QuillHub {
                 for (page_id, tree_changed) in reload {
                     cx.emit(QuillEvent::Changed { page_id, tree_changed });
                 }
-                crate::diag::info(if redo { "quill: rehecho" } else { "quill: deshecho" }, &[("cambios", results.len().into())]);
+                let word = |r: &Result<UndoOutcome, String>| match r {
+                    Ok(UndoOutcome::Done { .. }) => "done",
+                    Ok(UndoOutcome::Appearance(_)) => "appearance",
+                    Ok(UndoOutcome::Conflict { .. }) => "conflict",
+                    Ok(UndoOutcome::NotUndoable) => "cannot",
+                    Err(_) => "error",
+                };
+                let count = |w: &str| results.iter().filter(|(_, r)| word(r) == w).count();
+                crate::diag::info(
+                    if redo { "quill: redone" } else { "quill: undone" },
+                    &[("changes", results.len().into()), ("done", (count("done") + count("appearance")).into()), ("conflicts", count("conflict").into()), ("cannot", count("cannot").into()), ("errors", count("error").into()), ("ms", crate::diag::since(t_undo))],
+                );
                 cx.notify();
             })
             .ok();

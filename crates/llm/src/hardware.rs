@@ -131,7 +131,34 @@ fn gb_down(mib: u64) -> String {
     if g.fract() == 0.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB").replace('.', ",") }
 }
 
+/// The recommendation for this machine; one `info` line says what was seen and what was chosen (equal lines
+/// repeated by a settings refresh are folded by the log).
 pub fn recommend(m: &Machine) -> Recommendation {
+    let r = recommend_for(m);
+    let (verdict, model) = match &r {
+        Recommendation::Recommended { model, .. } => ("recommended", Some(model.id)),
+        Recommendation::Light { model, .. } => ("light", Some(model.id)),
+        Recommendation::BackgroundOnly { model, .. } => ("background_only", Some(model.id)),
+        Recommendation::Cannot { .. } => ("cannot", None),
+    };
+    let gpus: Vec<String> = m.devices.iter().filter(|d| d.id != "CPU").map(|d| format!("{} {} ({} MiB, {} libres)", d.id, d.name, d.total_mib, d.free_mib)).collect();
+    folio_log::info(
+        "llm: machine and recommended model",
+        &[
+            ("ram_mib", m.ram_mib.into()),
+            ("usable_vram_mib", usable_vram_mib(m).into()),
+            ("gpu", folio_log::text(if gpus.is_empty() { "none".to_string() } else { gpus.join("; ") })),
+            ("unified_memory", m.unified_memory.into()),
+            ("avx2", m.avx2.into()),
+            ("cores", std::thread::available_parallelism().map(|n| n.get()).ok().into()),
+            ("verdict", verdict.into()),
+            ("model", model.map(folio_log::text).into()),
+        ],
+    );
+    r
+}
+
+fn recommend_for(m: &Machine) -> Recommendation {
     let vram = usable_vram_mib(m);
     let default = catalog::get(catalog::DEFAULT_CHAT);
     let light = catalog::get(catalog::LIGHT_CHAT);

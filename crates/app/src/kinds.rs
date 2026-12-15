@@ -194,13 +194,14 @@ fn debug_external() -> bool {
 pub fn open_url(cx: &App, url: &str) {
     let url = url.trim();
     if !attach::is_http_url(url) {
-        eprintln!("[folio] not opening {url:?}: only http and https addresses are opened");
+        crate::diag::warn("system: not opening the address (only http and https are opened)", &[("scheme", crate::diag::text(url.split_once(':').map(|(s, _)| s).unwrap_or("?").chars().take(12).collect::<String>()))]);
         return;
     }
     if debug_external() {
         eprintln!("[folio] external open_url: {url}");
         return;
     }
+    crate::diag::debug("system: opening an address in the browser", &[("host", crate::cal_accounts::host_of(url))]);
     cx.open_url(url);
 }
 
@@ -210,6 +211,7 @@ pub fn open_path(cx: &App, path: &Path) {
         eprintln!("[folio] external open_with_system: {}", path.display());
         return;
     }
+    crate::diag::debug("system: opening a file with the system app", &[("extension", path.extension().map(|e| crate::diag::text(e.to_string_lossy())).into())]);
     cx.open_with_system(path);
 }
 
@@ -312,7 +314,7 @@ impl PageView {
                         .await;
                     this.update(cx, |_, cx| match result {
                         Ok(path) => open_path(cx, &path),
-                        Err(e) => eprintln!("[folio] could not open the file: {e}"),
+                        Err(e) => crate::diag::warn("attachments: could not open the attached file", &[("error", crate::diag::text(&e))]),
                     })
                     .ok();
                 })
@@ -351,8 +353,8 @@ impl PageView {
                 })
                 .await;
             this.update(cx, |_, _| match result {
-                Ok(p) => eprintln!("[folio] file saved to {}", p.display()),
-                Err(e) => eprintln!("[folio] could not save the file: {e}"),
+                Ok(p) => crate::diag::info("attachments: file saved", &[("path", p.as_path().into())]),
+                Err(e) => crate::diag::warn("attachments: could not save the file", &[("error", crate::diag::text(&e))]),
             })
             .ok();
         })
@@ -376,7 +378,7 @@ impl PageView {
                 }
                 let (stored, info) = match result {
                     Ok(v) => v,
-                    Err(e) => return eprintln!("[folio] could not add the file: {e}"),
+                    Err(e) => return crate::diag::warn("attachments: could not add the file to the page", &[("error", crate::diag::text(&e))]),
                 };
                 p.ext.k.files.borrow_mut().insert(stored.path.clone(), FileState::Ready(info.clone()));
                 let new_id = Rc::new(RefCell::new(String::new()));

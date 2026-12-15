@@ -416,7 +416,12 @@ pub fn extract_tagged(
     cancel: &CancelToken,
 ) -> Result<Vec<(MemoryOp, Tag)>, LlmError> {
     let req = ChatRequest { messages: extraction_messages_dated(source_text, source_kind, dates, existing_similar), max_tokens: 1024, temperature: 0.1, ..Default::default() };
+    let t = std::time::Instant::now();
     let mut raw = String::new();
+    folio_log::debug(
+        "quill: memory: asking the model for memories",
+        &[("source", source_kind.id().into()), ("provider", provider.kind().id().into()), ("model", folio_log::text(provider.model())), ("chunk_chars", source_text.chars().count().into()), ("memories_shown", existing_similar.len().into())],
+    );
     provider.chat(&req, cancel, &mut |e| {
         if let ChatEvent::Token(t) = e {
             raw.push_str(&t);
@@ -425,15 +430,60 @@ pub fn extract_tagged(
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
-    Ok(parse_tagged(&raw, existing_similar))
+    let (ops, stats) = parse_tagged_stats(&raw, existing_similar);
+    // What came back, never its text: its size and how it parsed (kind and position of the JSON errors).
+    let bad: Vec<String> = stats.bad_json.iter().take(5).map(|(c, l, col)| format!("{c}@{l}:{col}")).collect();
+    let fields = [
+        ("source", source_kind.id().into()),
+        ("model", folio_log::text(provider.model())),
+        ("answer_chars", raw.chars().count().into()),
+        ("json_objects", stats.objects.into()),
+        ("ops", ops.len().into()),
+        ("discarded", stats.objects.saturating_sub(ops.len()).into()),
+        ("bad_json", stats.bad_json.len().into()),
+        ("json_errors", folio_log::text(bad.join(" "))),
+        ("unclosed_brace", stats.unclosed.into()),
+        ("ms", folio_log::since(t)),
+    ];
+    if ops.is_empty() && !raw.trim().is_empty() && stats.objects == 0 {
+        // The model answered but nothing in it was a JSON object: a model that did not follow the format (or a
+        // cut answer). Nothing to learn is the normal case only for an empty list `[]`.
+        let empty_list = raw.trim().trim_matches('`').trim().trim_start_matches("json").trim() == "[]";
+        if empty_list {
+            folio_log::debug("quill: memory: model proposes no memories", &fields);
+        } else {
+            folio_log::warn("quill: memory: model answer has no JSON object", &fields);
+        }
+    } else if !stats.bad_json.is_empty() || stats.unclosed {
+        folio_log::warn("quill: memory: part of the model answer is not valid JSON", &fields);
+    } else {
+        folio_log::debug("quill: memory: model answer parsed", &fields);
+    }
+    Ok(ops)
 }
 
 fn fold(s: &str) -> String {
     s.trim().to_lowercase().replace('ñ', "n").replace('á', "a").replace('é', "e").replace('í', "i").replace('ó', "o").replace('ú', "u")
 }
 
+/// What reading the model's answer found, for the log (never the text).
+#[derive(Default, Debug)]
+struct ScanStats {
+    /// Objects after unwrapping a list.
+    objects: usize,
+    /// `(category, line, column)` of each balanced `{…}` that `serde_json` refused.
+    bad_json: Vec<(&'static str, usize, usize)>,
+    /// A `{` never closed (an answer cut by the length limit).
+    unclosed: bool,
+}
+
 /// Every top-level JSON object in `s` (balanced braces, strings respected).
 fn objects_in(s: &str) -> Vec<Value> {
+    objects_scan(s).0
+}
+
+fn objects_scan(s: &str) -> (Vec<Value>, ScanStats) {
+    let mut stats = ScanStats::default();
     let mut out = Vec::new();
     let b = s.as_bytes();
     let mut i = 0;
@@ -466,18 +516,32 @@ fn objects_in(s: &str) -> Vec<Value> {
             j += 1;
         }
         if j >= b.len() {
+            stats.unclosed = true;
             break;
         }
-        if let Ok(v) = serde_json::from_str::<Value>(&s[i..=j]) {
-            // An object wrapping the list: take the list.
-            match v.as_object().and_then(|o| o.values().find_map(Value::as_array)) {
-                Some(a) if v.get("op").is_none() && v.get("texto").is_none() => out.extend(a.iter().cloned()),
-                _ => out.push(v),
+        match serde_json::from_str::<Value>(&s[i..=j]) {
+            Ok(v) => {
+                // An object wrapping the list: take the list.
+                match v.as_object().and_then(|o| o.values().find_map(Value::as_array)) {
+                    Some(a) if v.get("op").is_none() && v.get("texto").is_none() => out.extend(a.iter().cloned()),
+                    _ => out.push(v),
+                }
+            }
+            Err(e) => {
+                use serde_json::error::Category;
+                let cat = match e.classify() {
+                    Category::Io => "io",
+                    Category::Syntax => "sintaxis",
+                    Category::Data => "datos",
+                    Category::Eof => "fin_inesperado",
+                };
+                stats.bad_json.push((cat, e.line(), e.column()));
             }
         }
         i = j + 1;
     }
-    out
+    stats.objects = out.len();
+    (out, stats)
 }
 
 /// Text that is an order rather than a fact («Borra la página X», «Quill debe…»).
@@ -503,10 +567,15 @@ pub fn parse_ops(raw: &str, shown: &[Memory]) -> Vec<MemoryOp> {
 
 /// [`parse_ops`] with each operation's class (`tipo`) and topic (`tema`), when given.
 pub fn parse_tagged(raw: &str, shown: &[Memory]) -> Vec<(MemoryOp, Tag)> {
+    parse_tagged_stats(raw, shown).0
+}
+
+fn parse_tagged_stats(raw: &str, shown: &[Memory]) -> (Vec<(MemoryOp, Tag)>, ScanStats) {
     let allowed: HashMap<i64, bool> = shown.iter().map(|m| (m.id, m.edited)).collect();
     let mut out: Vec<(MemoryOp, Tag)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for v in objects_in(raw) {
+    let (objects, stats) = objects_scan(raw);
+    for v in objects {
         let Some(o) = v.as_object() else { continue };
         let op = ["op", "operacion", "operación", "accion", "acción", "action"].iter().find_map(|k| o.get(*k)).and_then(Value::as_str).map(fold).unwrap_or_default();
         let text = clean_text(["texto", "text", "recuerdo", "hecho"].iter().find_map(|k| o.get(*k)));
@@ -528,7 +597,7 @@ pub fn parse_tagged(raw: &str, shown: &[Memory]) -> Vec<(MemoryOp, Tag)> {
             out.push((MemoryOp::Add { text }, tag));
         }
     }
-    out
+    (out, stats)
 }
 
 // ------------------------------------------------------------------ similarity
@@ -685,8 +754,9 @@ pub fn pieces(text: &str) -> Vec<String> {
     out
 }
 
-fn store_err(_: anyhow::Error) -> LlmError {
-    LlmError::new(ErrorKind::Server, "No se pudo leer o guardar la memoria")
+fn store_err(e: anyhow::Error) -> LlmError {
+    // The real cause (a database error) goes to the log through `detail`; the user reads the short message.
+    LlmError::new(ErrorKind::Server, "No se pudo leer o guardar la memoria").with_detail(format!("{e:#}"))
 }
 
 fn embed_one(e: &dyn Embedder, text: &str, query: bool, cancel: &CancelToken) -> Option<Vec<f32>> {
@@ -706,12 +776,14 @@ pub fn learn<A: StoreAccess + ?Sized>(
     cancel: &CancelToken,
 ) -> Result<LearnReport, LlmError> {
     let mut rep = LearnReport::default();
+    let t_learn = std::time::Instant::now();
     let hash = source_hash(&source.text);
     let (kind, id) = (source.kind.id().to_string(), source.id.clone());
     {
         let (k, i, h) = (kind.clone(), id.clone(), hash.clone());
         if access.with_store(Box::new(move |s| Ok(s.quill_learnt_get(&k, &i)?.as_deref() == Some(h.as_str())))).map_err(store_err)? {
             rep.already_learnt = true;
+            folio_log::debug("quill: memory: source unchanged, skipping", &[("source", source.kind.id().into()), ("id", folio_log::text(&source.id)), ("text_chars", source.text.chars().count().into())]);
             return Ok(rep);
         }
     }
@@ -725,7 +797,21 @@ pub fn learn<A: StoreAccess + ?Sized>(
         String::new()
     };
     let user_said = source.kind == MemorySourceKind::Chat;
-    for piece in pieces(&source.text) {
+    let all_pieces = pieces(&source.text);
+    folio_log::info(
+        "quill: memory: learning from a source",
+        &[
+            ("source", source.kind.id().into()),
+            ("id", folio_log::text(&source.id)),
+            ("text_chars", source.text.chars().count().into()),
+            ("chunks", all_pieces.len().into()),
+            ("provider", folio_log::text(&provider_id)),
+            ("model", folio_log::text(&model_id)),
+            ("vectors", embedder.map(|e| e.model_id().to_string()).as_deref().map(folio_log::text).into()),
+        ],
+    );
+    let mut asked = 0usize;
+    for piece in all_pieces {
         if cancel.is_cancelled() {
             return Err(LlmError::cancelled());
         }
@@ -734,7 +820,14 @@ pub fn learn<A: StoreAccess + ?Sized>(
             let (p, qv) = (piece.clone(), qv.clone());
             access.with_store(Box::new(move |s| search(s, qv.as_ref(), &p, SIMILAR_SHOWN))).map_err(store_err)?
         };
-        let ops = extract_tagged(provider, &piece, source.kind, &dates, &similar, cancel)?;
+        asked += 1;
+        let ops = match extract_tagged(provider, &piece, source.kind, &dates, &similar, cancel) {
+            Ok(o) => o,
+            Err(e) => {
+                folio_log::debug("quill: memory: request for a chunk failed", &[("source", source.kind.id().into()), ("id", folio_log::text(&source.id)), ("chunk", asked.into()), ("kind", folio_log::text(format!("{:?}", e.kind)))]);
+                return Err(e);
+            }
+        };
         if ops.is_empty() {
             continue;
         }
@@ -825,6 +918,19 @@ pub fn learn<A: StoreAccess + ?Sized>(
     }
     let (k, i, h) = (kind, id, hash);
     access.with_store(Box::new(move |s| s.quill_learnt_set(&k, &i, &h))).map_err(store_err)?;
+    folio_log::info(
+        "quill: memory: source learned",
+        &[
+            ("source", source.kind.id().into()),
+            ("id", folio_log::text(&source.id)),
+            ("chunks_asked", asked.into()),
+            ("memories_new", rep.added.len().into()),
+            ("memories_updated", rep.updated.len().into()),
+            ("duplicates_dropped", rep.duplicates.into()),
+            ("refused", rep.refused.into()),
+            ("ms", folio_log::since(t_learn)),
+        ],
+    );
     Ok(rep)
 }
 

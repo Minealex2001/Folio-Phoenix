@@ -168,15 +168,18 @@ impl QuillHub {
             return false;
         }
         if !self.prefs.configured() {
+            crate::diag::info("quill: meeting: not summarizing, Quill has no provider (opening settings)", &[("part", part.task().id().into())]);
             self.open_setup(None, cx);
             return false;
         }
         let task = part.task();
         let (Some(kind), Some(setup)) = (super::learn::task_kind(&self.prefs, task), ProviderSetup::for_task(&self.prefs, task)) else {
+            crate::diag::info("quill: meeting: task is disabled or has no model", &[("part", task.id().into())]);
             cx.emit(QuillEvent::Toast { message: format!("«{}» está desactivado en Ajustes › Quill.", task.label()), error: false });
             return false;
         };
         if needs_consent(kind) && !self.prefs.has_consent(kind) {
+            crate::diag::info("quill: meeting: asking for consent before sending to the cloud", &[("provider", kind.id().into()), ("part", task.id().into())]);
             let url = (setup.kind != ProviderKind::Fake).then(|| setup.base_url.clone());
             self.ask_consent_to(kind, url, AfterConsent::Summarize { page_id, block_id, title, names: part == MeetPart::Names }, cx);
             return false;
@@ -186,17 +189,41 @@ impl QuillHub {
         let engine = self.engine.handle();
         let (c2, p2, b2, t2) = (cancel.clone(), page_id.clone(), block_id.clone(), title.clone());
         let url = setup.base_url.clone();
+        let (model_log, task_id) = (setup.model.clone(), task.id());
+        let model_start = model_log.clone();
         std::thread::Builder::new()
             .name("folio-quill-meeting".into())
             .spawn(move || {
+                let t0 = std::time::Instant::now();
                 let r = run(&nb.writer, &p2, &b2, &t2, &setup, &engine, &c2, &tx);
+                match &r {
+                    Ok((out, egress)) => crate::diag::info(
+                        "quill: meeting: finished",
+                        &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("provider", setup.kind.id().into()), ("model", crate::diag::text(&model_log)), ("left_device", egress.left_machine().into()), ("points", out.key_points.len().into()), ("decisions", out.decisions.len().into()), ("actions", out.actions.len().into()), ("speakers", out.speakers.len().into()), ("ms", crate::diag::since(t0))],
+                    ),
+                    Err(e) if e.kind == ErrorKind::Cancelled => crate::diag::info("quill: meeting: cancelled", &[("part", task_id.into()), ("block", crate::diag::text(&b2)), ("ms", crate::diag::since(t0))]),
+                    Err(e) => crate::diag::warn(
+                        "quill: meeting: failed",
+                        &[
+                            ("part", task_id.into()),
+                            ("block", crate::diag::text(&b2)),
+                            ("page", crate::diag::text(&p2)),
+                            ("kind", super::service::error_word(e.kind).into()),
+                            ("provider", setup.kind.id().into()),
+                            ("model", crate::diag::text(&model_log)),
+                            ("message", crate::diag::text(&e.message)),
+                            ("detail", e.detail.as_deref().map(crate::diag::text).into()),
+                            ("ms", crate::diag::since(t0)),
+                        ],
+                    ),
+                }
                 let _ = tx.unbounded_send(match r {
                     Ok((out, egress)) => Msg::Done(out, egress),
                     Err(e) => Msg::Failed(e),
                 });
             })
             .ok();
-        crate::diag::info("quill: resumen de reunión", &[("proveedor", kind.id().into()), ("parte", task.id().into())]);
+        crate::diag::info("quill: meeting: starting", &[("provider", kind.id().into()), ("part", task_id.into()), ("page", crate::diag::text(&page_id)), ("block", crate::diag::text(&block_id)), ("model", crate::diag::text(&model_start))]);
         let (p3, b3) = (page_id.clone(), block_id.clone());
         let task = cx.spawn(async move |this, cx| {
             while let Some(msg) = rx.next().await {
@@ -237,11 +264,11 @@ impl QuillHub {
                 if e.kind == ErrorKind::Cancelled || part == MeetPart::Names {
                     self.meet_jobs.remove(&key);
                     if e.kind != ErrorKind::Cancelled {
-                        crate::diag::warn("quill: fallo al buscar los nombres", &[("tipo", super::service::error_word(e.kind).into())]);
+                        crate::diag::debug("quill: meeting: reporting the speaker names failure", &[("kind", super::service::error_word(e.kind).into())]);
                         cx.emit(QuillEvent::Toast { message: format!("Quill no pudo buscar los nombres: {}", if e.message.trim().is_empty() { "error del proveedor." } else { e.message.trim() }), error: true });
                     }
                 } else {
-                    crate::diag::warn("quill: fallo al resumir una reunión", &[("tipo", super::service::error_word(e.kind).into())]);
+                    crate::diag::debug("quill: meeting: showing the summary failure", &[("kind", super::service::error_word(e.kind).into())]);
                     job.view = MeetJobView::Failed(if e.message.trim().is_empty() { "Quill no pudo escribir el resumen.".into() } else { e.message.clone() });
                 }
                 cx.notify();
@@ -264,6 +291,7 @@ fn run(
     tx: &UnboundedSender<Msg>,
 ) -> Result<(SummaryOut, Egress), LlmError> {
     let input = read_input(writer, page_id, block_id, page_title)?;
+    crate::diag::debug("quill: meeting: read from the notebook", &[("block", crate::diag::text(block_id)), ("lines", input.lines.len().into()), ("attendees", input.attendees.len().into()), ("bookmarks", input.bookmarks.len().into()), ("notes_chars", input.prep_notes.chars().count().into())]);
     if input.lines.is_empty() {
         return Err(LlmError::new(ErrorKind::Server, "Esta reunión no tiene transcripción: no hay nada que resumir."));
     }
@@ -294,12 +322,18 @@ fn read_input(writer: &crate::writer::WriterHandle, page_id: &str, block_id: &st
     });
     match rx.recv_timeout(Duration::from_secs(30)) {
         Ok(Ok(Some((m, people)))) => Ok(input_for(&m, page_title, people, Clock::now())),
-        Ok(Ok(None)) => Err(LlmError::new(ErrorKind::Server, "La reunión ya no está en la libreta.")),
+        Ok(Ok(None)) => {
+            crate::diag::info("quill: meeting is no longer in the notebook (or is not a meeting)", &[("phase", "read_meeting".into())]);
+            Err(LlmError::new(ErrorKind::Server, "La reunión ya no está en la libreta."))
+        }
         Ok(Err(e)) => {
-            eprintln!("[folio] quill: could not read the meeting: {e}");
+            crate::diag::warn("quill: could not read the meeting from the notebook", &[("phase", "read_meeting".into()), ("error", crate::diag::err(&e))]);
             Err(LlmError::new(ErrorKind::Server, "No se pudo leer la reunión."))
         }
-        Err(_) => Err(LlmError::new(ErrorKind::Server, "La libreta no respondió a tiempo.")),
+        Err(e) => {
+            crate::diag::warn("quill: notebook did not answer in time reading the meeting", &[("phase", "read_meeting".into()), ("wait_s", 30u64.into()), ("error", crate::diag::err(&e))]);
+            Err(LlmError::new(ErrorKind::Server, "La libreta no respondió a tiempo."))
+        }
     }
 }
 

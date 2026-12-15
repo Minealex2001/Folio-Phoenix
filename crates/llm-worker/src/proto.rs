@@ -156,9 +156,22 @@ pub struct Status {
     pub slots: Vec<SlotStatus>,
 }
 
+/// Level of a `log` event (Folio writes it to its own log with that level).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 pub enum Ev {
+    /// A technical line for Folio's log: the lifecycle of a llama-server (start, exit code) and the lines of
+    /// its own log that are safe to keep (`server::safe_line`). Never a prompt or an answer. Older Folio
+    /// versions ignore the event (no protocol bump).
+    Log { slot: Option<Slot>, level: LogLevel, text: String },
     Hello { version: String, protocol: u32, server_found: bool },
     Loaded { slot: Slot, base_url: String, api_key: String, secs: f64, pid: u32 },
     Unloaded { slot: Slot, reason: Reason },

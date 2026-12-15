@@ -169,6 +169,18 @@ impl Store {
     /// returns [`Cancelled`]; attachments are imported after the pages' commit).
     pub fn import_v1_with(&mut self, repo: &Path, progress: PageProgress) -> Result<ImportReport> {
         let t0 = Instant::now();
+        folio_log::info("import: old-app notebook import started", &[("source", repo.into())]);
+        let r = self.import_v1_inner(repo, progress);
+        match &r {
+            Ok(rep) => folio_log::info("import: old-app notebook imported", &[("pages", rep.pages.into()), ("blocks", rep.blocks.into()), ("pages_without_blocks", rep.pages_load_failed.into()), ("duplicate_ids", rep.duplicate_or_empty_block_ids.into()), ("ms", folio_log::since(t0))]),
+            Err(e) if e.downcast_ref::<Cancelled>().is_some() => folio_log::info("import: import cancelled", &[("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::error("import: old-app notebook import failed", &[("source", repo.into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+        }
+        r
+    }
+
+    fn import_v1_inner(&mut self, repo: &Path, progress: PageProgress) -> Result<ImportReport> {
+        let t0 = Instant::now();
         let src = RepoSource { repo, vault: Vault::open(repo)? };
         let mut rep = self.import_from(&src, progress)?;
         rep.left_behind = left_behind_in_repo(repo);
@@ -187,7 +199,10 @@ impl Store {
                 rep.attachments = Some(r.clone());
                 Some(format!("{r:?}"))
             }
-            Err(e) => Some(format!("error: {e:#}")),
+            Err(e) => {
+                folio_log::warn("import: old-app attachments failed (pages already imported)", &[("source", repo.into()), ("error", folio_log::err(&e))]);
+                Some(format!("error: {e:#}"))
+            }
         };
         if let Some(sm) = summary {
             let _ = self.kv_set("v1_attachment_import", sm.as_bytes());

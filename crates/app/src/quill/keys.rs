@@ -86,25 +86,44 @@ fn put(name: &str, key: &str) -> Result<KeyPlace, String> {
     let place = if keyring_ok() {
         match s.keyring.put(name, key.as_bytes()) {
             Ok(()) => KeyPlace::Keyring,
-            Err(_) => {
-                s.session.put(name, key.as_bytes()).map_err(|_| "No se pudo guardar la clave.".to_string())?;
+            Err(e) => {
+                crate::diag::warn("keyring: could not save key, kept in session only", &[("entry", crate::diag::text(name_kind(name))), ("error", crate::diag::err(&e))]);
+                s.session.put(name, key.as_bytes()).map_err(|e| {
+                    crate::diag::warn("keyring: could not save in session either", &[("error", crate::diag::err(&e))]);
+                    "No se pudo guardar la clave.".to_string()
+                })?;
                 KeyPlace::Session
             }
         }
     } else {
-        s.session.put(name, key.as_bytes()).map_err(|_| "No se pudo guardar la clave.".to_string())?;
+        crate::diag::debug("keyring: no system keyring, key kept in session only", &[("entry", crate::diag::text(name_kind(name)))]);
+        s.session.put(name, key.as_bytes()).map_err(|e| {
+            crate::diag::warn("keyring: could not save key in session", &[("error", crate::diag::err(&e))]);
+            "No se pudo guardar la clave.".to_string()
+        })?;
         KeyPlace::Session
     };
     // Only one copy: a key saved in the keyring replaces a session one.
     if place == KeyPlace::Keyring {
-        let _ = s.session.delete(name);
+        let _ = s.session.delete(name); // memory only: nothing to report
     }
     Ok(place)
 }
 
+/// The kind of an entry name for the log (`quill/connection`, `quill/provider`, `quill/mcp-server`…): never the id.
+fn name_kind(name: &str) -> String {
+    name.rsplit_once('/').map(|(k, _)| k).unwrap_or("-").to_string()
+}
+
 fn read(name: &str) -> Option<(Zeroizing<String>, KeyPlace)> {
     let s = shared();
-    let from = |st: &dyn SecretStore| st.get(name).ok().flatten().and_then(|b| String::from_utf8(b.to_vec()).ok()).map(Zeroizing::new);
+    let from = |st: &dyn SecretStore| match st.get(name) {
+        Ok(v) => v.and_then(|b| String::from_utf8(b.to_vec()).ok()).map(Zeroizing::new),
+        Err(e) => {
+            crate::diag::warn("keyring: could not read a key", &[("entry", crate::diag::text(name_kind(name))), ("error", crate::diag::err(&e))]);
+            None
+        }
+    };
     if let Some(k) = from(s.session.as_ref()) {
         return Some((k, KeyPlace::Session));
     }
@@ -118,9 +137,11 @@ fn read(name: &str) -> Option<(Zeroizing<String>, KeyPlace)> {
 
 fn erase(name: &str) {
     let s = shared();
-    let _ = s.session.delete(name);
-    if keyring_ok() {
-        let _ = s.keyring.delete(name);
+    let _ = s.session.delete(name); // memory only: nothing to report
+    if keyring_ok()
+        && let Err(e) = s.keyring.delete(name)
+    {
+        crate::diag::warn("keyring: could not delete a key", &[("entry", crate::diag::text(name_kind(name))), ("error", crate::diag::err(&e))]);
     }
 }
 
@@ -152,7 +173,7 @@ pub fn save(r: &KeyRef, key: &str) -> Result<KeyPlace, String> {
         erase(&legacy_entry(r.kind));
     }
     remember(&r.id, Some(place));
-    crate::diag::info("quill: clave guardada", &[("proveedor", crate::diag::Value::Word(r.kind.id()))]);
+    crate::diag::info("quill: key saved", &[("provider", crate::diag::Value::Word(r.kind.id())), ("place", match place { KeyPlace::Keyring => "keyring", KeyPlace::Session => "session" }.into())]);
     Ok(place)
 }
 
@@ -176,10 +197,13 @@ pub fn load(r: &KeyRef) -> Option<Zeroizing<String>> {
             let place = match put(&entry(&r.id), &k) {
                 Ok(p) => {
                     erase(&old);
-                    crate::diag::info("quill: clave movida a su conexión", &[("proveedor", crate::diag::Value::Word(r.kind.id()))]);
+                    crate::diag::info("quill: key moved to its connection", &[("provider", crate::diag::Value::Word(r.kind.id()))]);
                     p
                 }
-                Err(_) => place,
+                Err(e) => {
+                    crate::diag::warn("quill: could not move key to its connection", &[("provider", crate::diag::Value::Word(r.kind.id())), ("error", crate::diag::text(&e))]);
+                    place
+                }
             };
             remember(&r.id, Some(place));
             return Some(k);
@@ -198,7 +222,7 @@ pub fn delete(r: &KeyRef) {
         erase(&legacy_entry(r.kind));
     }
     remember(&r.id, None);
-    crate::diag::info("quill: clave quitada", &[("proveedor", crate::diag::Value::Word(r.kind.id()))]);
+    crate::diag::info("quill: key removed", &[("provider", crate::diag::Value::Word(r.kind.id()))]);
 }
 
 /// Read which connections have a key (blocking; fills [`known`]).

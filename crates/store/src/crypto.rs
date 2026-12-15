@@ -1191,6 +1191,7 @@ impl LockoutStore {
         let mut st = self.load();
         let wait = policy.remaining_ms(&st, now_ms);
         if wait > 0 {
+            folio_log::warn("store: unlock rejected after failed attempts", &[("wait_ms", wait.into()), ("failures", st.failures.into())]);
             return Err(CryptoError::LockedOut { retry_after_ms: wait }.into());
         }
         match f() {

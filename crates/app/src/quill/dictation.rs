@@ -99,6 +99,7 @@ impl QuillHub {
 
     fn dictation_start(&mut self, surface: Surface, cx: &mut Context<Self>) {
         if let Some(why) = unavailable(self) {
+            crate::diag::debug("dictation: unavailable", &[("reason", crate::diag::text(&why))]);
             self.compose.notice = Some(format!("{why}."));
             cx.notify();
             return;
@@ -115,8 +116,9 @@ impl QuillHub {
         let language = Some(crate::meeting_prefs::get(cx).language).filter(|l| !l.is_empty() && l != "auto");
         let cfg = StartConfig { title: "Dictado".into(), language, mic: true, system: false, live_transcript: false, expected_speakers: None };
         match engine.start(&cfg) {
-            Ok(()) => {}
+            Ok(()) => crate::diag::info("dictation: listening", &[("language", cfg.language.clone().map(crate::diag::text).into()), ("max_s", MAX_SECS.into())]),
             Err(EngineError::ModelMissing { name, size_mb }) => {
+                crate::diag::info("dictation: transcription model missing", &[("model", crate::diag::text(&name)), ("mb", size_mb.into())]);
                 let (m, st) = engine.model_state();
                 self.compose.notice = Some(match st {
                     crate::meeting_models::ModelState::Downloading(..) | crate::meeting_models::ModelState::Verifying => {
@@ -131,6 +133,7 @@ impl QuillHub {
                 return;
             }
             Err(e) => {
+                crate::diag::warn("dictation: could not start", &[("error", crate::diag::text(format!("{e:?}")))]);
                 self.compose.notice = Some(dictation_error(&e));
                 cx.notify();
                 return;
@@ -167,6 +170,7 @@ impl QuillHub {
     }
 
     fn dictation_stop(&mut self, cx: &mut Context<Self>) {
+        crate::diag::debug("dictation: listening stopped", &[]);
         if let Some(e) = self.dictation.engine.as_mut() {
             e.stop();
         }
@@ -226,6 +230,10 @@ impl QuillHub {
         }
         cx.notify();
         let Some(res) = done else { return true };
+        match &res {
+            Ok(text) => crate::diag::info("dictation: transcribed", &[("chars", text.chars().count().into())]),
+            Err(_) => crate::diag::warn("dictation: transcription failed", &[]),
+        }
         // nothing of the audio stays
         if let Some(mut e) = self.dictation.engine.take() {
             e.release();

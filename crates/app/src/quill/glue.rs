@@ -232,7 +232,7 @@ impl FolioApp {
                 Ok(Some((day, key))) => this.open_calendar_at(day, key, cx),
                 Ok(None) => this.toast_error("Ese evento ya no está en el calendario.", cx),
                 Err(e) => {
-                    eprintln!("[folio] quill: could not open the event: {e:#}");
+                    crate::diag::warn("quill: could not open the cited event", &[("error", crate::diag::err(&e))]);
                     this.toast_error("No se pudo abrir el evento.", cx);
                 }
             })

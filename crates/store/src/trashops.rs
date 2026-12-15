@@ -184,6 +184,15 @@ impl Store {
     /// It returns to its old parent if that page is alive, otherwise it goes to the
     /// root (the report says which).
     pub fn restore_trashed_page(&mut self, page_id: &str) -> Result<TrashRestore> {
+        let r = self.restore_trashed_page_inner(page_id);
+        match &r {
+            Ok(t) => folio_log::info("trash: page restored", &[("page", folio_log::text(page_id)), ("pages", t.ids.len().into()), ("to_root", t.to_root.into())]),
+            Err(e) => folio_log::warn("trash: could not restore page", &[("page", folio_log::text(page_id)), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
+        }
+        r
+    }
+
+    fn restore_trashed_page_inner(&mut self, page_id: &str) -> Result<TrashRestore> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (rows, children) = read_rows(&tx)?;
@@ -212,6 +221,15 @@ impl Store {
     /// Delete a trashed page and the pages trashed with it for good (blocks,
     /// attachment references, snapshots). Refuses pages that are not in the trash.
     pub fn purge_trashed_page(&mut self, page_id: &str) -> Result<PurgeReport> {
+        let r = self.purge_trashed_page_inner(page_id);
+        match &r {
+            Ok(p) => folio_log::info("trash: page deleted permanently", &[("page", folio_log::text(page_id)), ("pages", p.pages.into()), ("blocks", p.blocks.into()), ("versions", p.snapshots.into())]),
+            Err(e) => folio_log::warn("trash: could not delete page", &[("page", folio_log::text(page_id)), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
+        }
+        r
+    }
+
+    fn purge_trashed_page_inner(&mut self, page_id: &str) -> Result<PurgeReport> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (rows, children) = read_rows(&tx)?;
@@ -228,6 +246,15 @@ impl Store {
 
     /// Delete everything in the trash for good.
     pub fn empty_trash(&mut self) -> Result<PurgeReport> {
+        let r = self.empty_trash_inner();
+        match &r {
+            Ok(p) => folio_log::info("trash: emptied", &[("pages", p.pages.into()), ("blocks", p.blocks.into()), ("versions", p.snapshots.into())]),
+            Err(e) => folio_log::warn("trash: could not empty", &[("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
+        }
+        r
+    }
+
+    fn empty_trash_inner(&mut self) -> Result<PurgeReport> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ids: Vec<String> = {

@@ -286,6 +286,10 @@ pub fn delete_source(writer: &WriterHandle, id: String) -> Result<()> {
 /// attempt time always). Blocking. The cached copy stays when the fetch fails.
 pub fn refresh_source(registry: &Registry, writer: &WriterHandle, source: &Source, now_ms: i64) -> Result<Option<String>, FetchError> {
     let id = source.id.clone();
+    let t0 = std::time::Instant::now();
+    let host = crate::cal_accounts::host_of(source.config.get("url").and_then(Value::as_str).unwrap_or(""));
+    let provider: &'static str = crate::cal_accounts::provider_word(&source.provider);
+    crate::diag::info("calendar: syncing a subscription", &[("kind", provider.into()), ("source", crate::diag::text(&source.id)), ("host", host.clone())]);
     let outcome = match registry.get(&source.provider) {
         Some(p) => p.fetch(source),
         None => Err(FetchError::new(FetchErrorKind::Config, format!("Este tipo de calendario no está disponible ({})", source.provider))),
@@ -293,14 +297,25 @@ pub fn refresh_source(registry: &Registry, writer: &WriterHandle, source: &Sourc
     match outcome {
         Ok(f) => {
             let (items, name) = (f.items, f.name.filter(|n| !n.trim().is_empty()));
-            run(writer, move |s| {
+            let (n_items, n_warn) = (items.len(), f.warnings.len());
+            // A warning may quote an event title (the log scrubs quotes, but only the technical ones are kept).
+            if let Some(w) = f.warnings.iter().find(|w| !w.contains('"')) {
+                crate::diag::debug("calendar: warning reading the ICS", &[("source", crate::diag::text(&source.id)), ("warning", crate::diag::text(w))]);
+            }
+            let r = run(writer, move |s| {
                 s.cal_replace_items(&id, &items)?;
                 s.cal_set_source_status(&id, now_ms, Some(now_ms), None)
             })
             .map(|_| name)
-            .map_err(|e| FetchError::new(FetchErrorKind::Other, format!("{e:#}")))
+            .map_err(|e| FetchError::new(FetchErrorKind::Other, format!("{e:#}")));
+            match &r {
+                Ok(_) => crate::diag::info("calendar: subscription up to date", &[("kind", provider.into()), ("host", host), ("events", n_items.into()), ("read_warnings", n_warn.into()), ("ms", crate::diag::since(t0))]),
+                Err(e) => crate::diag::warn("calendar: could not save the subscription", &[("kind", provider.into()), ("error", crate::diag::text(&e.message))]),
+            }
+            r
         }
         Err(e) => {
+            crate::diag::warn("calendar: subscription failed", &[("kind", provider.into()), ("source", crate::diag::text(&source.id)), ("host", host), ("class", crate::cal_accounts::kind_word(e.kind)), ("error", crate::diag::text(&e.message)), ("ms", crate::diag::since(t0))]);
             let packed = m::pack_error(e.kind, &e.message);
             let _ = run(writer, move |s| s.cal_set_source_status(&id, now_ms, None, Some(&packed)));
             Err(e)
@@ -487,8 +502,18 @@ impl HttpGet for UreqGet {
                 .user_agent("Folio")
                 .build(),
         );
-        let resp = agent.get(url).header("Accept", "text/calendar, text/plain, */*").call().map_err(map_ureq)?;
+        let t0 = std::time::Instant::now();
+        let resp = agent.get(url).header("Accept", "text/calendar, text/plain, */*").call().map_err(|e| {
+            let (estado, detalle) = match &e {
+                ureq::Error::StatusCode(c) => (Some(*c), crate::diag::text("respuesta con error")),
+                ureq::Error::BadUri(_) => (None, crate::diag::text("dirección no válida")),
+                other => (None, crate::diag::err(other)),
+            };
+            crate::diag::warn("calendar: subscription download failed", &[("host", crate::cal_accounts::host_of(url)), ("status", estado.into()), ("detail", detalle), ("ms", crate::diag::since(t0))]);
+            map_ureq(e)
+        })?;
         if resp.body().content_length().is_some_and(|n| n > self.max) {
+            crate::diag::warn("calendar: subscription file is too large", &[("host", crate::cal_accounts::host_of(url)), ("announced_bytes", resp.body().content_length().into()), ("limit", self.max.into())]);
             return Err(FetchError::new(FetchErrorKind::BadData, "El archivo es demasiado grande para ser un calendario"));
         }
         let bytes = resp
@@ -496,7 +521,11 @@ impl HttpGet for UreqGet {
             .with_config()
             .limit(self.max)
             .read_to_vec()
-            .map_err(|e| FetchError::new(FetchErrorKind::BadData, format!("No se pudo leer el archivo (¿demasiado grande?): {e}")))?;
+            .map_err(|e| {
+                crate::diag::warn("calendar: could not read the subscription response", &[("host", crate::cal_accounts::host_of(url)), ("error", crate::diag::err(&e))]);
+                FetchError::new(FetchErrorKind::BadData, format!("No se pudo leer el archivo (¿demasiado grande?): {e}"))
+            })?;
+        crate::diag::debug("calendar: subscription downloaded", &[("host", crate::cal_accounts::host_of(url)), ("bytes", bytes.len().into()), ("ms", crate::diag::since(t0))]);
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 }

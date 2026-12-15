@@ -221,10 +221,10 @@ impl QuillHub {
             return;
         }
         self.conns.task_epoch += 1;
-        crate::diag::info("quill: modelo por función", &[("tarea", task.id().into()), ("eleccion", match &choice {
+        crate::diag::info("quill: model per task", &[("task", task.id().into()), ("choice", match &choice {
             TaskChoice::SameAsChat => "chat",
             TaskChoice::Off => "off",
-            TaskChoice::Use(_) => "modelo",
+            TaskChoice::Use(_) => "model",
         }
         .into())]);
         cx.notify();

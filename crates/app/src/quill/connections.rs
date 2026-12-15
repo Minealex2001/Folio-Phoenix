@@ -190,7 +190,7 @@ impl QuillHub {
         if ok {
             self.conns.active_epoch += 1;
             let name = self.prefs.active_connection().map(|c| c.display_name()).unwrap_or_default();
-            crate::diag::info("quill: modelo cambiado", &[("proveedor", self.prefs.provider.map(|k| k.id()).unwrap_or("none").into())]);
+            crate::diag::info("quill: model changed", &[("provider", self.prefs.provider.map(|k| k.id()).unwrap_or("none").into())]);
             cx.emit(QuillEvent::Toast { message: format!("Las próximas preguntas usan {} · {name}.", super::service::model_display(self.prefs.provider.unwrap_or(ProviderKind::Fake), model)), error: false });
         }
         cx.notify();
@@ -258,7 +258,7 @@ impl QuillHub {
             std::thread::spawn(move || super::keys::delete(&r));
         }
         self.conns.servers.remove(&c.id);
-        crate::diag::info("quill: conexión eliminada", &[("proveedor", c.kind.id().into())]);
+        crate::diag::info("quill: connection removed", &[("provider", c.kind.id().into())]);
         let name = c.display_name();
         let mut p = Presence::new(true);
         p.set(false, hold, cx);

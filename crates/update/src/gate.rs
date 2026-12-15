@@ -50,8 +50,14 @@ pub fn backup_all(
         let src = backup::BackupSource { db: nb.db, dek: nb.dek, notebook_id: nb.id, notebook_name: nb.name, app_version };
         let noop = |_: Phase, _: u64, _: u64| {};
         match backup::create_backup(&src, out_dir, now_ms, stamp, &noop, cancel) {
-            Ok(done) => made.push(done.path),
-            Err(e) => return Err(UpdateError::BackupFailed { notebook: nb.name.to_string(), reason: e.to_string() }),
+            Ok(done) => {
+                folio_log::info("update: pre-update backup done", &[("notebook", folio_log::text(nb.id)), ("n", (i + 1).into()), ("of", notebooks.len().into())]);
+                made.push(done.path)
+            }
+            Err(e) => {
+                folio_log::error("update: pre-update backup failed, nothing is installed", &[("notebook", folio_log::text(nb.id)), ("error", folio_log::err(&e))]);
+                return Err(UpdateError::BackupFailed { notebook: nb.name.to_string(), reason: e.to_string() });
+            }
         }
     }
     progress(notebooks.len(), notebooks.len());

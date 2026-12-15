@@ -436,7 +436,7 @@ impl FolioApp {
         let Some((dir, p)) = self.bk.prefs.as_mut() else { return };
         f(p);
         if let Err(e) = p.save(dir) {
-            eprintln!("[folio] could not save the backup settings: {e}");
+            crate::diag::warn("backups: could not save backup settings", &[("notebook", dir.as_path().into()), ("error", crate::diag::err(&e))]);
         }
         self.refresh_backup_folder_state();
         self.push_backup_pane(cx);
@@ -516,8 +516,9 @@ impl FolioApp {
                 for f in files {
                     crate::file_assoc::queue_open(f);
                 }
-                // The CI smoke tests look for this line (no path: logs may be shared).
+                // The CI smoke tests look for this line on stderr (no path: logs may be shared).
                 eprintln!("[folio] restore flow opened for a backup file");
+                crate::diag::info("backups: opening the restore flow for a backup file", &[("file", first.as_path().into())]);
                 self.start_restore(first, cx);
             }
         }
@@ -548,7 +549,7 @@ impl FolioApp {
                 match marker {
                     Ok(m) if is_due(&prefs, crate::keys::now_ms(), m) => this.start_backup(t, true, cx),
                     Ok(_) => {}
-                    Err(e) => eprintln!("[folio] backup check failed: {e:#}"),
+                    Err(e) => crate::diag::warn("backups: could not check whether a backup is due", &[("error", crate::diag::err(&e))]),
                 }
             })
             .ok();
@@ -580,6 +581,7 @@ impl FolioApp {
             self.backup_failed(&t.dir, format!("La carpeta {} no está disponible (¿un disco desconectado?).", folder.display()), auto, cx);
             return;
         }
+        crate::diag::info("backups: backup started", &[("kind", if auto { "auto" } else { "manual" }.into()), ("encrypted", t.dek.is_some().into()), ("dir", folder.as_path().into()), ("keep", prefs.keep.into())]);
         let prog = Arc::new(Prog::default());
         let cancel = Arc::new(AtomicBool::new(false));
         let (p2, c2, keep) = (prog.clone(), cancel.clone(), prefs.keep as usize);
@@ -599,7 +601,7 @@ impl FolioApp {
                     let done = backup::create_backup(&src, &folder, crate::keys::now_ms(), &stamp, &|ph, d, tot| p2.set(ph, d, tot), &c2)?;
                     // Only now, with the new one verified, the oldest go.
                     if let Err(e) = backup::prune_backups(&folder, &t.id, keep) {
-                        eprintln!("[folio] could not remove old backups: {e:#}");
+                        crate::diag::warn("backups: could not delete old backups", &[("dir", folder.as_path().into()), ("keep", keep.into()), ("error", crate::diag::err(&e))]);
                     }
                     anyhow::Ok(done)
                 })
@@ -608,7 +610,7 @@ impl FolioApp {
                 this.bk.job = None;
                 match res {
                     Ok(done) => {
-                        eprintln!("[folio] backup written: {} ({} bytes) in {:.1} s", done.path.display(), done.size, t0.elapsed().as_secs_f64());
+                        crate::diag::info("backups: backup done", &[("kind", if auto { "auto" } else { "manual" }.into()), ("path", done.path.as_path().into()), ("bytes", done.size.into()), ("ms", crate::diag::since(t0))]);
                         let last = LastBackup { ms: done.manifest.created_ms, size: done.size, path: done.path.clone(), marker: done.manifest.change_marker };
                         this.record_backup(&dir, |p| {
                             p.last = Some(last);
@@ -619,9 +621,13 @@ impl FolioApp {
                         }
                     }
                     Err(e) if matches!(e.downcast_ref::<BackupError>(), Some(BackupError::Cancelled)) => {
+                        crate::diag::info("backups: backup cancelled by the user", &[("kind", if auto { "auto" } else { "manual" }.into()), ("ms", crate::diag::since(t0))]);
                         this.toast_info("Copia cancelada. No se ha guardado nada.", cx);
                     }
-                    Err(e) => this.backup_failed(&dir, explain(&e), auto, cx),
+                    Err(e) => {
+                        crate::diag::error("backups: backup failed", &[("kind", if auto { "auto" } else { "manual" }.into()), ("cause", crate::diag::err(&e)), ("ms", crate::diag::since(t0))]);
+                        this.backup_failed(&dir, explain(&e), auto, cx)
+                    }
                 }
                 this.refresh_backup_list(cx);
                 this.push_backup_pane(cx);
@@ -635,7 +641,7 @@ impl FolioApp {
     }
 
     fn backup_failed(&mut self, dir: &Path, message: String, auto: bool, cx: &mut Context<Self>) {
-        eprintln!("[folio] backup failed: {message}");
+        crate::diag::warn("backups: failed-backup notice recorded in the notebook", &[("automatic", auto.into()), ("message", crate::diag::text(&message))]);
         let now = crate::keys::now_ms();
         self.record_backup(dir, |p| p.last_error = Some((now, message.clone(), auto)), cx);
         if !auto {
@@ -759,7 +765,10 @@ impl FolioApp {
                         this.close_restore(cx);
                         return;
                     }
-                    Err(e) => RestoreStep::Failed(explain(&e)),
+                    Err(e) => {
+                        crate::diag::warn("backups: backup file is not valid", &[("cause", crate::diag::err(&e))]);
+                        RestoreStep::Failed(explain(&e))
+                    }
                 };
                 flow.task = None;
                 cx.notify();
@@ -789,14 +798,17 @@ impl FolioApp {
                 flow.task = None;
                 flow.step = match res {
                     Ok(info) => {
-                        eprintln!("[folio] backup restored as {} in {:.1} s", info.db.display(), t0.elapsed().as_secs_f64());
+                        crate::diag::info("backups: backup restored as a new notebook", &[("notebook", info.db.as_path().into()), ("encrypted", encrypted.into()), ("ms", crate::diag::since(t0))]);
                         RestoreStep::Done { info, encrypted }
                     }
                     Err(e) if matches!(e.downcast_ref::<BackupError>(), Some(BackupError::Cancelled)) => {
                         this.close_restore(cx);
                         return;
                     }
-                    Err(e) => RestoreStep::Failed(explain(&e)),
+                    Err(e) => {
+                        crate::diag::error("backups: could not restore backup", &[("cause", crate::diag::err(&e)), ("ms", crate::diag::since(t0))]);
+                        RestoreStep::Failed(explain(&e))
+                    }
                 };
                 cx.notify();
             })
@@ -945,7 +957,9 @@ pub fn restore_as_new_notebook(data: &Path, file: &Path, name: &str, progress: b
         Ok(()) => Ok(info),
         Err(e) => {
             // Only ever the folder this call just created inside our own data dir.
-            let _ = std::fs::remove_dir_all(&info.dir);
+            if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+                crate::diag::warn("backups: could not clean up the folder of a failed restore", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
+            }
             Err(e)
         }
     }

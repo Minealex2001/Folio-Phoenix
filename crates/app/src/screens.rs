@@ -300,7 +300,7 @@ impl FolioApp {
                 }
                 match result {
                     Ok(o) => this.apply_overview(o, clock, cx),
-                    Err(e) => eprintln!("[folio] could not load Home/Tasks data: {e}"),
+                    Err(e) => crate::diag::warn("notebook: could not load the Home and Tasks data", &[("error", crate::diag::err(&e))]),
                 }
             })
             .ok();

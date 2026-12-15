@@ -806,7 +806,7 @@ impl QuillHub {
         if let Some(st) = stopped {
             self.store_turn(r.turn, st, cx);
         }
-        crate::diag::info("quill: respuesta detenida", &[]);
+        crate::diag::info("quill: answer stopped by the user", &[("turn", r.turn.into()), ("chars_received", self.chat.turns.iter().find(|t| t.id == r.turn).map(|t| t.text.chars().count()).unwrap_or(0).into())]);
         cx.notify();
     }
 
@@ -856,6 +856,28 @@ impl QuillHub {
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
+        crate::diag::info(
+            "quill: question",
+            &[
+                ("turn", turn.into()),
+                ("chat", self.chat.conv_id.as_deref().map(crate::diag::text).into()),
+                ("provider", kind.id().into()),
+                ("model", crate::diag::text(&setup.model)),
+                ("task", task.id().into()),
+                ("question_chars", question.chars().count().into()),
+                ("history_turns", past.history.len().into()),
+                ("summary", past.summary.is_some().into()),
+                ("turns_summarized", past.covers.into()),
+                ("attached_pages", attached.len().into()),
+                ("images", images.len().into()),
+                ("image_bytes", images.iter().map(|i| i.data.len()).sum::<usize>().into()),
+                ("open_page", open.is_some().into()),
+                ("temporary", self.chat.temporary.into()),
+                ("vectors", embed.into()),
+                ("copilot_with_tools", host.copilot_tools.is_some().into()),
+                ("external_tools", host.external.servers.len().into()),
+            ],
+        );
         let cancel = CancelToken::new();
         let (tx, mut rx) = unbounded::<AskMsg>();
         let job_cancel = cancel.clone();
@@ -863,9 +885,10 @@ impl QuillHub {
         let vcache = self.vcache.clone();
         std::thread::Builder::new()
             .name("folio-quill-ask".into())
-            .spawn(move || ask_thread(nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx))
-            .ok();
-        crate::diag::info("quill: pregunta", &[("proveedor", kind.id().into()), ("tarea", task.id().into()), ("contexto", self.context_page(surface).is_some().into())]);
+            .spawn(move || ask_thread(turn, task.id(), nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx))
+            .is_err()
+            .then(|| crate::diag::error("quill: could not spawn the question thread", &[("turn", turn.into())]));
+        
         let task = cx.spawn(async move |this, cx| {
             while let Some(msg) = rx.next().await {
                 let go_on = this.update(cx, |this, cx| this.on_ask_msg(turn, msg, cx)).unwrap_or(false);
@@ -952,7 +975,19 @@ impl QuillHub {
                     model: a.model.clone(),
                     truncated: a.truncated,
                 };
-                crate::diag::info("quill: respuesta", &[("citas", a.citations.len().into()), ("no_lo_se", a.unknown.into()), ("salio", a.egress.left_machine().into())]);
+                crate::diag::info(
+                    "quill: answer",
+                    &[
+                        ("turn", turn.into()),
+                        ("provider", a.provider.id().into()),
+                        ("model", crate::diag::text(&a.model)),
+                        ("chars", a.text.chars().count().into()),
+                        ("citations", a.citations.len().into()),
+                        ("dont_know", a.unknown.into()),
+                        ("cut_by_length", a.truncated.into()),
+                        ("left_device", a.egress.left_machine().into()),
+                    ],
+                );
                 let mut stored = StoredTurn::from_answer(&t.question, &a, t.sent.clone());
                 stored.acts = t.acts.clone();
                 stored.images = t.images.clone();
@@ -974,7 +1009,7 @@ impl QuillHub {
                 } else {
                     TurnState::Failed { kind: e.kind, message: if e.kind == ErrorKind::ContextTooLong { super::context::too_long_message(&e.message, &t.question) } else { e.message.clone() }, provider }
                 };
-                crate::diag::warn("quill: fallo", &[("tipo", error_word(e.kind).into())]);
+                crate::diag::debug("quill: turn finished with failure", &[("turn", turn.into()), ("kind", error_word(e.kind).into())]);
                 finished = Some(e.kind != ErrorKind::Cancelled);
                 // the question was stored when it was sent: the answer is kept as failed (or stopped)
                 to_store = Some(match &t.state {
@@ -1070,7 +1105,7 @@ impl QuillHub {
                     this.load_convs(cx);
                 }
                 Err(e) => {
-                    eprintln!("[folio] quill: could not store the question: {e:#}");
+                    crate::diag::error("quill: could not save the question in the notebook", &[("phase", "save".into()), ("error", crate::diag::err(&e))]);
                     cx.emit(QuillEvent::Toast { message: "No se pudo guardar la conversación en la libreta.".into(), error: true });
                 }
             })
@@ -1110,7 +1145,7 @@ impl QuillHub {
                     this.load_convs(cx);
                 }
                 Err(e) => {
-                    eprintln!("[folio] quill: could not store the turn: {e:#}");
+                    crate::diag::error("quill: could not save the answer in the notebook", &[("phase", "save".into()), ("turn", turn.into()), ("error", crate::diag::err(&e))]);
                     cx.emit(QuillEvent::Toast { message: "No se pudo guardar la conversación en la libreta.".into(), error: true });
                 }
             })
@@ -1127,7 +1162,7 @@ impl QuillHub {
             this.update(cx, |this, cx| {
                 match res {
                     Ok(list) => this.convs = list,
-                    Err(e) => eprintln!("[folio] quill: could not list conversations: {e:#}"),
+                    Err(e) => crate::diag::warn("quill: could not list the chats", &[("error", crate::diag::err(&e))]),
                 }
                 this.convs_loaded = true;
                 cx.notify();
@@ -1366,6 +1401,7 @@ impl QuillHub {
         self.consent_presence.set(false, hold, cx);
         let Some(ask) = self.consent.clone() else { return };
         if !accepted {
+            crate::diag::info("quill: consent declined, nothing sent", &[("provider", ask.kind.id().into())]);
             if let AfterConsent::Ask(q, surface) = &ask.then {
                 // The question goes back to the composer: nothing was sent.
                 let q = q.clone();
@@ -1380,7 +1416,7 @@ impl QuillHub {
                 p.consent.push(id);
             }
         }, cx);
-        crate::diag::info("quill: consentimiento aceptado", &[("proveedor", ask.kind.id().into())]);
+        crate::diag::info("quill: consent accepted", &[("provider", ask.kind.id().into())]);
         match ask.then {
             AfterConsent::Ask(q, surface) => {
                 // The question waited in the composer: it goes now, so the composer empties.
@@ -1403,7 +1439,7 @@ impl QuillHub {
     pub fn revoke_consent(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         let id = kind.id().to_string();
         self.change_prefs(|p| p.consent.retain(|c| *c != id), cx);
-        crate::diag::info("quill: consentimiento retirado", &[("proveedor", kind.id().into())]);
+        crate::diag::info("quill: consent withdrawn", &[("provider", kind.id().into())]);
     }
 
     pub(crate) fn close_sheets(&mut self, cx: &mut Context<Self>) {
@@ -1694,6 +1730,8 @@ struct Past {
 /// The question's thread: retrieve, start the model if needed, stream the answer.
 #[allow(clippy::too_many_arguments)]
 fn ask_thread(
+    turn: u64,
+    task: &'static str,
     db: PathBuf,
     vcache: Arc<std::sync::Mutex<folio_quill::retrieve::VectorCache>>,
     question: String,
@@ -1708,10 +1746,31 @@ fn ask_thread(
     cancel: CancelToken,
     tx: UnboundedSender<AskMsg>,
 ) {
+    let t_all = std::time::Instant::now();
     let send = |m: AskMsg| {
         let _ = tx.unbounded_send(m);
     };
-    let fail = |e: LlmError| {
+    // Every failure says in which phase it happened and what the provider said (`detail` is technical: HTTP
+    // status and server text, scrubbed by the log).
+    let fail = |phase: &'static str, e: LlmError| {
+        if e.kind == ErrorKind::Cancelled {
+            crate::diag::info("quill: question cancelled", &[("turn", turn.into()), ("phase", phase.into()), ("ms", crate::diag::since(t_all))]);
+        } else {
+            crate::diag::warn(
+                "quill: question failed",
+                &[
+                    ("turn", turn.into()),
+                    ("phase", phase.into()),
+                    ("kind", error_word(e.kind).into()),
+                    ("provider", setup.kind.id().into()),
+                    ("model", crate::diag::text(&setup.model)),
+                    ("task", task.into()),
+                    ("message", crate::diag::text(&e.message)),
+                    ("detail", e.detail.as_deref().map(crate::diag::text).into()),
+                    ("ms", crate::diag::since(t_all)),
+                ],
+            );
+        }
         let _ = tx.unbounded_send(AskMsg::Failed(e));
     };
     // The provider first: a missing key or a stopped server is said before reading anything.
@@ -1735,26 +1794,30 @@ fn ask_thread(
         Err(e) => {
             drop(htx);
             let _ = pump.join();
-            return fail(e);
+            return fail("provider", e);
         }
     };
+    crate::diag::debug("quill: provider ready", &[("turn", turn.into()), ("provider", provider.kind().id().into()), ("model", crate::diag::text(&setup.model)), ("ms", crate::diag::since(t_all))]);
     if cancel.is_cancelled() {
-        return fail(LlmError::cancelled());
+        return fail("provider", LlmError::cancelled());
     }
     send(AskMsg::Step("Buscando en la libreta…".into()));
     let embedder = if embed { engine.embedder() } else { None };
+    let t_retrieve = std::time::Instant::now();
     let mut sources = match backend::retrieve(&db, embedder.as_deref(), &vcache, &question, open.as_ref(), &attached, &setup, &cancel) {
         Ok(s) => s,
-        Err(e) => return fail(e),
+        Err(e) => return fail("retrieve", e),
     };
+    crate::diag::debug("quill: sources retrieved", &[("turn", turn.into()), ("sources", sources.len().into()), ("with_vectors", embedder.is_some().into()), ("ms", crate::diag::since(t_retrieve))]);
     // memory: the profile (always, in the system prompt), then pinned memories and the closest to the question
     // (none in a temporary chat)
     let budget = super::memory_view::memory_budget(backend::context_tokens(&setup));
     let memory = super::memory_view::memory_for(&db, embedder.as_deref(), &question, host.temporary, budget, &cancel);
+    crate::diag::debug("quill: memory for the question", &[("turn", turn.into()), ("source_memories", memory.sources.len().into()), ("profile", memory.profile.len().into()), ("budget_tokens", budget.into())]);
     sources.extend(memory.sources);
     folio_quill::renumber(&mut sources);
     if cancel.is_cancelled() {
-        return fail(LlmError::cancelled());
+        return fail("retrieve", LlmError::cancelled());
     }
     // what fits in the model's context: sources give way to the conversation; a conversation too long is summarised
     // (oldest turns first, with the same model); when not even that fits, the question is not sent
@@ -1767,23 +1830,50 @@ fn ask_thread(
         need = super::context::need_for(context, &question, &sources, images.len(), kind, &memory.profile, summary.as_deref(), &history, false);
     }
     let mut compacted = 0;
-    match need.plan() {
-        folio_quill::budget::Plan::TooBig { .. } => {
+    let plan = need.plan();
+    crate::diag::info(
+        "quill: prompt built",
+        &[
+            ("turn", turn.into()),
+            ("model_context_tokens", context.into()),
+            ("reply_reserve_tokens", need.reserve.into()),
+            ("fixed_tokens", need.fixed.into()),
+            ("sources_tokens", need.sources.iter().sum::<usize>().into()),
+            ("summary_tokens", need.summary.into()),
+            ("history_tokens", need.turns.iter().sum::<usize>().into()),
+            ("prompt_estimated_tokens", (need.fixed + need.summary + need.sources.iter().sum::<usize>() + need.turns.iter().sum::<usize>()).into()),
+            ("candidate_sources", sources.len().into()),
+            ("tools", tools.into()),
+            ("plan", match &plan {
+                folio_quill::budget::Plan::Fits { .. } => "fits",
+                folio_quill::budget::Plan::Compact { .. } => "compact",
+                folio_quill::budget::Plan::TooBig { .. } => "too_big",
+            }
+            .into()),
+        ],
+    );
+    match plan {
+        folio_quill::budget::Plan::TooBig { over } => {
             let model = model_display(setup.kind, &setup.model);
             let pages = attached.len() + usize::from(open.is_some());
-            return fail(LlmError::new(ErrorKind::ContextTooLong, folio_quill::budget::too_big_message(&model, images.len(), pages)));
+            let e = LlmError::new(ErrorKind::ContextTooLong, folio_quill::budget::too_big_message(&model, images.len(), pages))
+                .with_detail(format!("estimado: sobran {over} tokens sobre un contexto de {context} ({} de instrucciones, pregunta e imágenes, {} imágenes)", need.fixed, images.len()));
+            return fail("prompt", e);
         }
         folio_quill::budget::Plan::Compact { fold, sources: keep } => {
             send(AskMsg::Step(super::context::COMPACTING.into()));
             let fold = fold.min(titled.len());
+            let t_compact = std::time::Instant::now();
+            crate::diag::info("quill: compacting the chat", &[("turn", turn.into()), ("turns_to_summarize", fold.into()), ("already_summarized", covers.into()), ("has_summary", summary.is_some().into()), ("provider", provider.kind().id().into())]);
             match folio_quill::budget::summarize(provider.as_ref(), summary.as_deref(), &titled[..fold], Some(context as u32), &cancel) {
                 Ok(text) => {
+                    crate::diag::info("quill: chat compacted", &[("turn", turn.into()), ("summary_chars", text.chars().count().into()), ("turns", fold.into()), ("ms", crate::diag::since(t_compact))]);
                     send(AskMsg::Compacted { text: text.clone(), covers: covers + fold, egress: provider.egress() });
                     summary = Some(text);
                     history.drain(..fold);
                     compacted = fold;
                 }
-                Err(e) => return fail(e),
+                Err(e) => return fail("compact", e),
             }
             sources.truncate(keep);
         }
@@ -1820,18 +1910,22 @@ fn ask_thread(
     };
     let ev_tx = htx;
     let mut on_event = |ev: folio_quill::agent::AgentEvent| {
+        if let folio_quill::agent::AgentEvent::Round(n) = &ev {
+            crate::diag::debug("quill: new model round", &[("turn", turn.into()), ("round", (*n).into()), ("ms", crate::diag::since(t_all))]);
+        }
         let _ = ev_tx.unbounded_send(super::host::HostMsg::Event(ev));
     };
+    crate::diag::debug("quill: request to the model", &[("turn", turn.into()), ("sources_sent", sources.len().into()), ("tools", tools.into()), ("external_agent", agent_tools.into()), ("external_tools", ext_specs.len().into()), ("ms", crate::diag::since(t_all))]);
     let res = backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, &mut chat_host, &cancel, &mut on_token, &mut on_event);
     drop(chat_host);
     drop(ev_tx);
     // Copilot with tools keeps senders in its callbacks: the pump only ends once the provider is gone too
     drop(provider);
     let _ = pump.join();
-    crate::diag::info("quill: tiempos", &[("primer_token_ms", (first.unwrap_or(0) as u64).into()), ("total_ms", (t0.elapsed().as_millis() as u64).into()), ("fuentes", sources.len().into()), ("vectores", embedder.is_some().into())]);
+    crate::diag::info("quill: timings", &[("turn", turn.into()), ("first_token_ms", first.map(|f| f as u64).into()), ("model_ms", crate::diag::since(t0)), ("total_ms", crate::diag::since(t_all)), ("sources", sources.len().into()), ("vectors", embedder.is_some().into()), ("ok", res.is_ok().into())]);
     match res {
         Ok(a) => send(AskMsg::Done(a)),
-        Err(e) => fail(e),
+        Err(e) => fail("request", e),
     }
 }
 

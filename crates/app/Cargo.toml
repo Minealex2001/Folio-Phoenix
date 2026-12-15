@@ -10,6 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 folio-core.workspace = true
+# The log (re-exported as `crate::diag`).
+folio-log.workspace = true
 folio-store = { path = "../store" }
 folio-ui = { path = "../ui" }
 # The tray / menu-bar icon is the app icon (assets/icon/folio.svg), rendered at the size the system asks.

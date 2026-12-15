@@ -359,7 +359,7 @@ mod win {
             CreateWindowExW(0, class_w.as_ptr(), title.as_ptr(), WS_OVERLAPPED, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null())
         };
         if hwnd.is_null() {
-            eprintln!("[folio] could not create the tray window");
+            crate::diag::error("tray: could not create the tray window", &[("windows_code", unsafe { windows_sys::Win32::Foundation::GetLastError() }.into())]);
             return None;
         }
         HWND_.with(|c| c.set(hwnd as isize));
@@ -367,7 +367,9 @@ mod win {
         TX.with(|t| *t.borrow_mut() = Some(tx));
         if !add_icon(hwnd) {
             // Explorer may not be up yet (autostart); `TaskbarCreated` adds it when it is.
-            eprintln!("[folio] the tray icon could not be added yet");
+            crate::diag::warn("tray: the icon could not be added yet (Explorer may not be ready); retrying when it signals", &[]);
+        } else {
+            crate::diag::info("tray: icon created", &[]);
         }
         Some(rx)
     }
@@ -395,6 +397,7 @@ mod win {
     pub fn notify(title: &str, text: &str) {
         let h = hwnd();
         if h.is_null() {
+            crate::diag::warn("tray: system notification not shown, there is no tray window", &[]);
             return;
         }
         let mut d = data(h);
@@ -403,7 +406,12 @@ mod win {
         copy(&mut d.szInfoTitle, title);
         copy(&mut d.szInfo, text);
         // SAFETY: our own icon.
-        unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+        let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+        if ok == 0 {
+            crate::diag::warn("tray: Windows did not accept the notification (is the icon missing from the tray?)", &[("windows_code", unsafe { windows_sys::Win32::Foundation::GetLastError() }.into())]);
+        } else {
+            crate::diag::debug("tray: notification sent to Windows", &[("title_chars", title.chars().count().into()), ("text_chars", text.chars().count().into())]);
+        }
     }
 
     /// Like [`notify`]: a click on the balloon brings Folio to the front (`NIN_BALLOONUSERCLICK`).
@@ -647,7 +655,7 @@ pub mod window {
         fn with<R>(f: impl FnOnce(&X) -> Option<R>) -> Option<R> {
             X11.with(|c| {
                 c.get_or_init(|| {
-                    let (conn, screen) = x11rb::connect(None).map_err(|e| eprintln!("[folio] X11 connection for the tray: {e}")).ok()?;
+                    let (conn, screen) = x11rb::connect(None).map_err(|e| crate::diag::warn("tray: could not connect to X11 (hide to the tray)", &[("error", crate::diag::err(&e))])).ok()?;
                     let root = conn.setup().roots.get(screen)?.root;
                     let wm_state = conn.intern_atom(false, b"WM_STATE").ok()?.reply().ok()?.atom;
                     Some(X { conn, root, wm_state })
@@ -755,8 +763,9 @@ mod other {
             Ok(t) => {
                 ICON.with(|c| *c.borrow_mut() = Some(t));
                 SHOWN.with(|c| c.set(Some(s)));
+                crate::diag::info("tray: icon created", &[]);
             }
-            Err(e) => eprintln!("[folio] no tray icon: {e}"),
+            Err(e) => crate::diag::error("tray: could not create the tray icon", &[("error", crate::diag::text(&e))]),
         }
         Some(rx)
     }
@@ -801,7 +810,7 @@ mod other {
         std::thread::spawn(move || {
             mac_sender();
             if let Err(e) = notify_rust::Notification::new().summary(&t).body(&b).appname(crate::theme::app_name()).show() {
-                eprintln!("[folio] notification not shown: {e}");
+                crate::diag::warn("tray: the system did not show the notification", &[("error", crate::diag::err(&e))]);
             }
         });
     }
@@ -827,7 +836,7 @@ mod other {
                 }),
                 #[cfg(target_os = "macos")]
                 Ok(_) => {}
-                Err(e) => eprintln!("[folio] notification not shown: {e}"),
+                Err(e) => crate::diag::warn("tray: the system did not show the notification", &[("error", crate::diag::err(&e))]),
             }
         });
     }

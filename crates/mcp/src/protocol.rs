@@ -163,7 +163,38 @@ impl<'a> Msg<'a> {
     }
 }
 
+/// Handles one POST and logs what a person reading the log needs: JSON-RPC errors with their code, the era, and
+/// (in `call_tool`, `initialize`, `approve`) the client and the tool. Never a request body or a result.
 pub(crate) fn handle_post(shared: &Shared, head: &Head, body: &[u8]) -> Outcome {
+    let out = handle_post_inner(shared, head, body);
+    let errors: Vec<(i64, String)> = match &out.body {
+        Some(Value::Array(items)) => items.iter().filter_map(rpc_error_of).collect(),
+        Some(v) => rpc_error_of(v).into_iter().collect(),
+        None => Vec::new(),
+    };
+    for (code, message) in errors {
+        // Our own messages (Parse error, Unknown tool: x, Header mismatch…): technical, never the user's text.
+        folio_log::warn(
+            "mcp: JSON-RPC error returned to client",
+            &[
+                ("method", folio_log::text(&out.method)),
+                ("rpc_code", code.into()),
+                ("message", folio_log::text(&message)),
+                ("status", out.status.into()),
+                ("client_protocol_version", head.header("mcp-protocol-version").map(folio_log::text).into()),
+                ("body_bytes", body.len().into()),
+            ],
+        );
+    }
+    out
+}
+
+fn rpc_error_of(v: &Value) -> Option<(i64, String)> {
+    let e = v.get("error")?;
+    Some((e.get("code").and_then(Value::as_i64).unwrap_or(0), e.get("message").and_then(Value::as_str).unwrap_or("").to_string()))
+}
+
+fn handle_post_inner(shared: &Shared, head: &Head, body: &[u8]) -> Outcome {
     let value: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(_) => return Outcome::new(400, Some(error(None, PARSE_ERROR, "Parse error", None)), "-"),
@@ -247,7 +278,16 @@ fn approve(shared: &Shared, client: &ClientInfo) -> bool {
         gates.entry(client.name.clone()).or_insert_with(|| Arc::new(Mutex::new(()))).clone()
     };
     let _turn = gate.lock().unwrap_or_else(|p| p.into_inner());
-    shared.host.approve_client(client)
+    let t = Instant::now();
+    let ok = shared.host.approve_client(client);
+    // The wait can be the user answering a card, so the time says whether he was asked.
+    let level = if ok { folio_log::Level::Debug } else { folio_log::Level::Info };
+    folio_log::log(
+        level,
+        if ok { "mcp: client approved" } else { "mcp: client not approved" },
+        &[("client", folio_log::text(&client.name)), ("client_version", client.version.as_deref().map(folio_log::text).into()), ("via", client.via.as_deref().map(folio_log::text).into()), ("protocol", folio_log::text(&client.protocol_version)), ("wait_ms", folio_log::since(t))],
+    );
+    ok
 }
 
 fn denied_message(client: &ClientInfo) -> String {
@@ -281,7 +321,24 @@ fn call_tool(shared: &Shared, client: &ClientInfo, msg: &Msg) -> Result<(Value, 
     if !shared.host.list_tools(client).iter().any(|t| t.name == name) {
         return Err((INVALID_PARAMS, format!("Unknown tool: {name}")));
     }
+    let args_bytes = args.to_string().len();
+    let t = Instant::now();
     let r = shared.host.call_tool(client, name, args);
+    // Arguments and result can hold notebook text: only their sizes.
+    let fields = [
+        ("tool", folio_log::text(name)),
+        ("client", folio_log::text(&client.name)),
+        ("client_version", client.version.as_deref().map(folio_log::text).into()),
+        ("ok", (!r.is_error).into()),
+        ("args_bytes", args_bytes.into()),
+        ("resultado_chars", r.text.chars().count().into()),
+        ("ms", folio_log::since(t)),
+    ];
+    if r.is_error {
+        folio_log::info("mcp: Folio tool finished with error", &fields);
+    } else {
+        folio_log::info("mcp: Folio tool called", &fields);
+    }
     Ok((json!({ "content": [{ "type": "text", "text": r.text }], "isError": r.is_error }), name.to_string()))
 }
 
@@ -471,6 +528,10 @@ fn initialize(shared: &Shared, msg: &Msg) -> Outcome {
         result["instructions"] = json!(i);
     }
     let mut o = Outcome::new(200, Some(success(id, result)), method);
+    folio_log::info(
+        "mcp: client connected",
+        &[("client", folio_log::text(&client.name)), ("client_version", client.version.as_deref().map(folio_log::text).into()), ("via", client.via.as_deref().map(folio_log::text).into()), ("protocol_version", folio_log::text(version)), ("requested_version", folio_log::text(requested)), ("probe", probe.into())],
+    );
     o.session_id = Some(shared.sessions.create(client, !probe));
     o
 }

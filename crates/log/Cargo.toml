@@ -1,0 +1,15 @@
+[package]
+name = "folio-log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Folio's own log: levels, private data removed by construction, size cap. Used by every crate."
+
+[dependencies]
+dirs = "6"
+# The facade most libraries log through (gpui, wgpu, reqwest, rustls…): their warnings reach Folio's log.
+log = { version = "0.4", features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3"

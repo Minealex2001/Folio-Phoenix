@@ -135,7 +135,7 @@ impl NdjsonParser {
         if line.is_empty() {
             return Ok(());
         }
-        let v: Value = serde_json::from_str(line).map_err(|_| self.who.garbled())?;
+        let v: Value = serde_json::from_str(line).map_err(|e| self.who.garbled_by(&e))?;
         if let Some(err) = v.get("error") {
             let err = if err.is_string() { json!({ "message": err }) } else { err.clone() };
             // No status in a stream line: judge it by its text (context, tools, model...); anything else is the server's.
@@ -203,7 +203,7 @@ fn stream_on_helper(
         }
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
-            Ok(0) => return Err(who.cut()),
+            Ok(0) => return Err(who.cut_by(&"el servidor cerró el flujo sin marca de fin")),
             Ok(_) => parser.line(&String::from_utf8_lossy(&buf), emit)?,
             Err(e) => {
                 if cancel.is_cancelled() {
@@ -211,7 +211,7 @@ fn stream_on_helper(
                 }
                 let timeout = e.kind() == io::ErrorKind::TimedOut
                     || e.get_ref().and_then(|i| i.downcast_ref::<ureq::Error>()).is_some_and(|u| matches!(u, ureq::Error::Timeout(_)));
-                return Err(if timeout { who.timed_out() } else { who.cut() });
+                return Err(if timeout { who.timed_out_by(&e) } else { who.cut_by(&e) });
             }
         }
     }
@@ -251,7 +251,7 @@ impl ChatProvider for OllamaNative {
             let _ = tx.send(Msg::Done(result));
         });
         if spawned.is_err() {
-            return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición."));
+            return Err(LlmError::new(ErrorKind::Server, "No se pudo empezar la petición.").with_detail("could not create the request thread"));
         }
         let mut ttft_ms = None;
         loop {
@@ -277,7 +277,7 @@ impl ChatProvider for OllamaNative {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     agent.shutdown();
-                    return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada."));
+                    return Err(LlmError::new(ErrorKind::Server, "La petición terminó de forma inesperada.").with_detail("the request thread ended without a result (panic?)"));
                 }
             }
         }
@@ -308,8 +308,8 @@ pub fn model_context_max(cfg: &ProviderConfig) -> Result<Option<u32>, LlmError> 
         .with_config()
         .limit(16 * 1024 * 1024)
         .read_to_string()
-        .map_err(|e| if matches!(e, ureq::Error::Timeout(_)) { who.timed_out() } else { who.cut() })?;
-    let v: Value = serde_json::from_str(&text).map_err(|_| who.garbled())?;
+        .map_err(|e| if matches!(e, ureq::Error::Timeout(_)) { who.timed_out_by(&e) } else { who.cut_by(&e) })?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| who.garbled_by(&e))?;
     let info = v.get("model_info");
     let arch = info.and_then(|i| i.get("general.architecture")).and_then(|a| a.as_str());
     Ok(arch.and_then(|a| sse::as_u32(info.and_then(|i| i.get(format!("{a}.context_length"))))))

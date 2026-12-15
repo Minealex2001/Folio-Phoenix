@@ -166,7 +166,7 @@ impl Render for CrashDialog {
 /// Put a report on the clipboard (debug builds skip it with `FOLIO_TEST_NO_CLIPBOARD`, as the rest of Folio).
 fn copy_text(text: &str, cx: &mut App) {
     if cfg!(debug_assertions) && std::env::var_os("FOLIO_TEST_NO_CLIPBOARD").is_some() {
-        eprintln!("[folio] crash report copied ({} bytes)", text.len());
+        crate::diag::debug("crash: report copied (test, clipboard untouched)", &[("bytes", text.len().into())]);
         return;
     }
     cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
@@ -224,7 +224,7 @@ impl SettingsView {
         let on = self.settings.crash_reports;
         let switch = Switch::new("set-crash-reports", on).on_change(Self::bind(cx, |this: &mut Self, v: bool, cx| {
             this.change(|s| s.crash_reports = v, cx);
-            crate::diag::info("informes de fallo", &[("activados", v.into())]);
+            crate::diag::info("crash: reports setting changed", &[("enabled", v.into())]);
         }));
         let Some(data) = crash::data_dir() else {
             return SettingsSection::new("Registro e informes de fallo")

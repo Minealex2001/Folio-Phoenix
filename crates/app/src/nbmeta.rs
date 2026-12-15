@@ -15,7 +15,9 @@ const FILE: &str = "icon.txt";
 /// Remember the icon of the notebook in `dir` (ignored if it is not one of [`ICONS`]).
 pub fn set_icon(dir: &Path, icon: &str) {
     if ICONS.contains(&icon) {
-        let _ = std::fs::write(dir.join(FILE), icon);
+        if let Err(e) = std::fs::write(dir.join(FILE), icon) {
+            crate::diag::warn("notebook: could not save the notebook icon", &[("dir", dir.into()), ("error", crate::diag::err(&e))]);
+        }
     }
 }
 

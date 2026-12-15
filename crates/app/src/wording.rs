@@ -514,7 +514,7 @@ mod tests {
 
     /// Fails when a text in the app's sources names the tray, Windows, its Explorer or Ctrl directly
     /// instead of asking this module. Only string literals are read (comments and identifiers may say
-    /// anything); `#[cfg(test)]` modules, diagnostics for the log (`eprintln!`) and Windows-only system
+    /// anything); `#[cfg(test)]` modules, diagnostics for the log (`eprintln!` and the `"area: event"` names of `folio-log`) and Windows-only system
     /// names (registry paths, window classes) are not UI text.
     #[test]
     fn no_ui_text_hard_codes_a_system() {
@@ -541,7 +541,7 @@ mod tests {
             let src = std::fs::read_to_string(&f).unwrap();
             for (line_no, lit) in string_literals(&src) {
                 let line = src.lines().nth(line_no - 1).unwrap_or("");
-                if line.contains("eprintln!") || ALLOWED.iter().any(|a| lit == *a) {
+                if line.contains("eprintln!") || is_log_event(&lit) || ALLOWED.iter().any(|a| lit == *a) {
                     continue;
                 }
                 let lower = lit.to_lowercase();
@@ -559,6 +559,12 @@ mod tests {
 
     /// Not UI text: names the system itself reads.
     const ALLOWED: &[&str] = &[r"Software\Microsoft\Windows\CurrentVersion\Run"];
+
+    /// An entry of Folio's log (`"<área>: <qué pasa>"`, see `folio-log`): for whoever reads the log, not
+    /// UI text.
+    fn is_log_event(lit: &str) -> bool {
+        lit.split_once(": ").is_some_and(|(area, _)| !area.is_empty() && area.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+    }
 
     /// The string literals of a Rust source (normal and raw), with the line each starts on, outside
     /// comments and outside `#[cfg(test)]` modules.

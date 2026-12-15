@@ -144,7 +144,10 @@ fn create_notebook_impl(
         Err(e) => {
             // Only ever remove the folder this call just created inside our own data dir.
             crate::keys::forget(&info.db);
-            let _ = std::fs::remove_dir_all(&info.dir);
+            crate::diag::error("notebook: could not create notebook; removing what was made", &[("encrypted", password.is_some().into()), ("error", crate::diag::err(&e))]);
+            if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+                crate::diag::warn("notebook: could not delete the half-made notebook folder", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
+            }
             Err(e)
         }
     }
@@ -178,19 +181,15 @@ fn import_into_new_notebook(data: &Path, repo: &Path, name_hint: Option<String>)
         let mut store = new_store(&info.db)?;
         let rep = store.import_v1(repo)?;
         store.checkpoint()?;
-        eprintln!(
-            "[folio] imported: {} pages, {} blocks in {:.0} ms ({} pages failed to load, {} blocks with empty/duplicate ids)",
-            rep.pages,
-            rep.blocks,
-            rep.elapsed.as_secs_f64() * 1000.0,
-            rep.pages_load_failed,
-            rep.duplicate_or_empty_block_ids
-        );
+        crate::diag::info("import: notebook imported into a new notebook", &[("pages", rep.pages.into()), ("blocks", rep.blocks.into()), ("ms", crate::diag::ms(rep.elapsed)), ("pages_not_loaded", rep.pages_load_failed.into()), ("empty_or_duplicate_ids", rep.duplicate_or_empty_block_ids.into())]);
         Ok(())
     })();
     if let Err(e) = result {
+        crate::diag::error("import: import failed; removing the half-made notebook", &[("source", repo.into()), ("error", crate::diag::err(&e))]);
         // Only ever remove the folder this call just created inside our own data dir.
-        let _ = std::fs::remove_dir_all(&info.dir);
+        if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+            crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
+        }
         return Err(e);
     }
     Ok(info)
@@ -222,6 +221,7 @@ pub fn import_old_notebook_with(
     paths::guard_not_old_app_data(data).map_err(|e| anyhow!(e))?;
     std::fs::create_dir_all(data)?;
     let info = notebooks::create(data, &old.label())?;
+    let encrypting = new_password.is_some();
     let result = (|| -> Result<folio_store::ImportReport> {
         let opts = StoreOptions { synchronous: Synchronous::Normal, actor: "folio-app".into(), cache_kib: 64 * 1024 };
         let mut store = match new_password {
@@ -241,7 +241,14 @@ pub fn import_old_notebook_with(
         Err(e) => {
             // Only ever remove the folder this call just created inside our own data dir.
             crate::keys::forget(&info.db);
-            let _ = std::fs::remove_dir_all(&info.dir);
+            if e.downcast_ref::<folio_store::Cancelled>().is_some() {
+                crate::diag::info("import: migration cancelled; removing the half-made notebook", &[]);
+            } else {
+                crate::diag::error("import: old-app notebook migration failed; removing the half-made notebook", &[("new_encrypted", encrypting.into()), ("error", crate::diag::err(&e))]);
+            }
+            if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+                crate::diag::warn("import: could not delete the half-made notebook", &[("dir", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
+            }
             Err(e)
         }
     }
@@ -269,12 +276,7 @@ fn synthetic_notebook(data: &Path, pages: usize, blocks_per_page: usize, huge: O
         let mut store = new_store(&info.db)?;
         let rep = store.import_v1(&repo)?;
         store.checkpoint()?;
-        eprintln!(
-            "[folio] synthetic notebook: {} pages, {} blocks in {:.0} ms",
-            rep.pages,
-            rep.blocks,
-            t0.elapsed().as_secs_f64() * 1000.0
-        );
+        crate::diag::info("notebook: synthetic notebook created", &[("pages", rep.pages.into()), ("blocks", rep.blocks.into()), ("ms", crate::diag::since(t0))]);
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&tmp);
@@ -304,10 +306,11 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     std::fs::create_dir_all(&data).with_context(|| format!("creating {}", data.display()))?;
     // Deleted notebooks older than 30 days go for good (the app starts, or switches notebook).
     for id in notebooks::purge_expired(&data, notebooks::now_ms()) {
-        eprintln!("[folio] removed the notebook {id} from the trash (more than {} days)", notebooks::TRASH_DAYS);
+        crate::diag::info("notebook: expired notebook deleted from the trash", &[("id", crate::diag::text(&id)), ("days", notebooks::TRASH_DAYS.into())]);
     }
 
     let existing = notebooks::list(&data);
+    crate::diag::debug("notebook: notebooks found", &[("notebooks", existing.len().into()), ("data", data.as_path().into())]);
     let info = match &startup.source {
         Source::Stress(_) => bail!("stress mode has no notebook"),
         Source::MostRecent => match existing.first() {
@@ -336,6 +339,7 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     };
     // An encrypted notebook without a key: the app shows the unlock screen (never a failure).
     if crate::keys::is_encrypted(&info.db) && !crate::keys::is_unlocked(&info.db) {
+        crate::diag::info("notebook: encrypted and no key, asking for the password", &[("id", crate::diag::text(&info.id))]);
         return Err(NeedsPassword { info }.into());
     }
     notebooks::touch(&info);
@@ -348,7 +352,10 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     let panel_open = reader.kv_get("ui.side_panel_open")?.map(|v| v.as_slice() == b"1");
     // Lenient: a notebook that cannot say which rows were open opens with them closed.
     let expanded = reader.kv_get(crate::tree_state::KEY).ok().flatten().map(|b| crate::tree_state::decode(&b)).unwrap_or_default();
-    let writer = WriterHandle::spawn(&info.db, WriterOptions::default())?;
+    let writer = WriterHandle::spawn(&info.db, WriterOptions::default()).inspect_err(|e| {
+        crate::diag::error("notebook: could not start the writer", &[("id", crate::diag::text(&info.id)), ("error", crate::diag::err(e))]);
+    })?;
+    crate::diag::info("notebook: opened", &[("id", crate::diag::text(&info.id)), ("pages", tree.len().into()), ("encrypted", crate::keys::is_encrypted(&info.db).into()), ("tree_ms", crate::diag::ms(tree_elapsed)), ("ms", crate::diag::since(t0))]);
     Ok(OpenedNotebook {
         info,
         tree,

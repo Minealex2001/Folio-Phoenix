@@ -969,7 +969,7 @@ impl PageView {
             let ok = match task.await {
                 Ok(bmp) => cx.update(|cx| put_image_on_clipboard(bmp, cx)),
                 Err(p) => {
-                    eprintln!("[folio] could not copy the drawing: {}", p.message);
+                    crate::diag::warn("clipboard: could not copy the drawing (equation or diagram)", &[("error", crate::diag::text(&p.message))]);
                     false
                 }
             };
@@ -1067,7 +1067,7 @@ fn put_image_on_clipboard(bmp: folio_formula::Bitmap, _cx: &mut App) -> bool {
         match arboard::Clipboard::new() {
             Ok(c) => *guard = Some(c),
             Err(e) => {
-                eprintln!("[folio] no clipboard for images: {e}");
+                crate::diag::warn("clipboard: the system does not allow the image clipboard", &[("error", crate::diag::err(&e))]);
                 return false;
             }
         }
@@ -1075,7 +1075,7 @@ fn put_image_on_clipboard(bmp: folio_formula::Bitmap, _cx: &mut App) -> bool {
     match guard.as_mut().map(|c| c.set_image(data)) {
         Some(Ok(())) => true,
         Some(Err(e)) => {
-            eprintln!("[folio] could not copy the image: {e}");
+            crate::diag::warn("clipboard: could not copy the image", &[("error", crate::diag::err(&e))]);
             false
         }
         None => false,

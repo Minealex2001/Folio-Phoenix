@@ -414,7 +414,7 @@ impl QuillHub {
         self.chat.summary = Some(ChatSummary { text, covers, at: now_ms(), egress, saved: false });
         self.ctx.summary_epoch += 1;
         self.save_summary(cx);
-        crate::diag::info("quill: conversación resumida", &[("turnos", covers.into())]);
+        crate::diag::info("quill: chat summarized", &[("turns", covers.into())]);
         cx.notify();
     }
 
@@ -440,7 +440,7 @@ impl QuillHub {
                     }
                 }
                 Err(e) => {
-                    eprintln!("[folio] quill: could not store the summary: {e:#}");
+                    crate::diag::error("quill: could not save the chat summary in the notebook", &[("error", crate::diag::err(&e))]);
                     cx.emit(super::service::QuillEvent::Toast { message: "No se pudo guardar el resumen de la conversación en la libreta.".into(), error: true });
                 }
             })
@@ -617,7 +617,7 @@ impl QuillHub {
             p.context_levels.insert(id, tokens);
         }, cx);
         self.engine.apply_context(&self.prefs);
-        crate::diag::info("quill: nivel de contexto", &[("tokens", (tokens as u64).into())]);
+        crate::diag::info("quill: context level", &[("tokens", (tokens as u64).into())]);
         cx.notify();
     }
 

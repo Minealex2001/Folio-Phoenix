@@ -640,6 +640,21 @@ impl Resolver for Links<'_> {
 /// Read and parse everything. Does not touch any notebook.
 pub fn prepare(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> {
     let t0 = Instant::now();
+    folio_log::info(
+        "import: reading files",
+        &[("sources", opts.sources.len().into()), ("zips", opts.sources.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))).count().into()), ("dirs", opts.sources.iter().filter(|p| p.is_dir()).count().into())],
+    );
+    let r = prepare_inner(opts, progress);
+    match &r {
+        Ok(p) => folio_log::info("import: files read", &[("pages", p.pages.len().into()), ("attachments", p.assets.len().into()), ("notion", p.report.notion.into()), ("ms", folio_log::since(t0))]),
+        Err(e) if e.is::<crate::Cancelled>() => folio_log::info("import: cancelled while reading", &[("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::error("import: could not read files", &[("sources", opts.sources.len().into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+    }
+    r
+}
+
+fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> {
+    let t0 = Instant::now();
     let mut report = ImportReport::default();
     if opts.sources.is_empty() {
         bail!("no hay nada que importar");
@@ -833,7 +848,25 @@ fn patch(s: &str, addr: &[Option<String>]) -> String {
 }
 
 /// Copy the files and insert the pages (one transaction).
-pub fn commit(store: &mut Store, mut prep: Prepared, limits: &Limits, progress: &Progress) -> Result<ImportReport> {
+pub fn commit(store: &mut Store, prep: Prepared, limits: &Limits, progress: &Progress) -> Result<ImportReport> {
+    let t0 = Instant::now();
+    let r = commit_inner(store, prep, limits, progress);
+    match &r {
+        Ok(rep) => {
+            folio_log::info(
+                "import: import finished",
+                &[("pages", rep.pages.into()), ("blocks", rep.blocks.into()), ("attachments", rep.attachments.into()), ("databases", rep.databases.into()), ("notion", rep.notion.into()), ("save_ms", folio_log::since(t0)), ("ms_total", folio_log::ms(rep.elapsed))],
+            );
+            crate::log_tally("import: approximated in conversion", &rep.approximations);
+            crate::log_tally("import: skipped", &rep.skipped);
+        }
+        Err(e) if e.is::<crate::Cancelled>() => folio_log::info("import: cancelled while saving", &[("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::error("import: failed while saving", &[("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+    }
+    r
+}
+
+fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress: &Progress) -> Result<ImportReport> {
     let mut report = std::mem::take(&mut prep.report);
     progress.stage("Copiando adjuntos", prep.assets.len());
     let mut addr: Vec<Option<String>> = Vec::with_capacity(prep.assets.len());
@@ -843,6 +876,7 @@ pub fn commit(store: &mut Store, mut prep: Prepared, limits: &Limits, progress: 
         let size = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if size > limits.max_file_bytes {
+            folio_log::warn("import: attachment too large, skipped", &[("bytes", size.into()), ("limit", limits.max_file_bytes.into())]);
             report.skipped.add("Adjuntos demasiado grandes", Some(&name));
             addr.push(None);
             hashes.push(None);
@@ -853,7 +887,8 @@ pub fn commit(store: &mut Store, mut prep: Prepared, limits: &Limits, progress: 
                     hashes.push(Some(info.hash));
                     report.attachments += 1;
                 }
-                Err(_) => {
+                Err(e) => {
+                    folio_log::warn("import: could not save an attachment", &[("bytes", size.into()), ("error", folio_log::err(&e))]);
                     report.skipped.add("Adjuntos que no se pudieron leer", Some(&name));
                     addr.push(None);
                     hashes.push(None);

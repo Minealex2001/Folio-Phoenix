@@ -157,6 +157,18 @@ fn import_path(dir: &Path, m: &ModelSpec) -> PathBuf {
 /// catalogue, then renamed (or unpacked) into place, as a download is. `src` is only read. `done` counts the
 /// bytes copied; `cancel` stops and removes the copy. `Ok(false)` = cancelled. Blocking.
 pub fn import(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
+    let t0 = std::time::Instant::now();
+    folio_log::info("meetings: importing model from a file", &[("model", folio_log::text(m.name)), ("source", src.into())]);
+    let r = import_inner(dir, m, src, done, cancel);
+    match &r {
+        Ok(true) => folio_log::info("meetings: model imported", &[("model", folio_log::text(m.name)), ("ms", folio_log::since(t0))]),
+        Ok(false) => folio_log::info("meetings: model import cancelled", &[("model", folio_log::text(m.name))]),
+        Err(e) => folio_log::warn("meetings: model import failed", &[("model", folio_log::text(m.name)), ("error", folio_log::text(e)), ("ms", folio_log::since(t0))]),
+    }
+    r
+}
+
+fn import_inner(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
     let len = std::fs::metadata(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?.len();
     if len != m.bytes {
         return Err(format!("El fichero no tiene el tamaño de {} ({} bytes y debería tener {}): está incompleto o es otra versión.", m.name, len, m.bytes));
@@ -276,12 +288,37 @@ impl Drop for Download {
     }
 }
 
+/// The host of a URL, for the log (never the path or the query).
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |x| x.1);
+    rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("").to_string()
+}
+
 fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
+    let t0 = std::time::Instant::now();
+    let r = fetch_inner(dir, m, url, sh);
+    let (have, _) = (sh.done.load(Ordering::Relaxed), ());
+    let ms = t0.elapsed().as_millis().max(1) as u64;
+    let f = |extra: (&'static str, folio_log::Value)| {
+        vec![("model", folio_log::text(m.name)), ("host", folio_log::text(host_of(url))), ("bytes_done", have.into()), ("bytes_total", m.bytes.into()), ("ms", ms.into()), extra]
+    };
+    match &r {
+        DlState::Done => folio_log::info("meetings: model downloaded", &f(("avg_kib_s", (have * 1000 / 1024 / ms).into()))),
+        DlState::Paused => folio_log::info("meetings: model download paused", &f(("state", "paused".into()))),
+        DlState::DiskLow { need, free } => folio_log::warn("meetings: not enough disk space for the model", &f(("missing_bytes", (*need).into())).into_iter().chain([("free_bytes", (*free).into())]).collect::<Vec<_>>()),
+        DlState::Failed(e) => folio_log::warn("meetings: model download failed", &f(("error", folio_log::text(e)))),
+        _ => {}
+    }
+    r
+}
+
+fn fetch_inner(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
     if let Err(e) = std::fs::create_dir_all(dir) {
         return DlState::Failed(format!("No se puede crear {}: {e}", dir.display()));
     }
     let part = part_path(dir, m);
     let mut tries = 0;
+    folio_log::info("meetings: downloading model", &[("model", folio_log::text(m.name)), ("host", folio_log::text(host_of(url))), ("bytes_total", m.bytes.into()), ("already_bytes", std::fs::metadata(&part).map(|x| x.len()).unwrap_or(0).into())]);
     loop {
         let have = std::fs::metadata(&part).map(|x| x.len()).unwrap_or(0).min(m.bytes);
         sh.done.store(have, Ordering::Relaxed);
@@ -297,6 +334,7 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
                 Ok(false) => return DlState::Paused,
                 Err(e) => {
                     tries += 1;
+                    folio_log::warn("meetings: model download interrupted", &[("model", folio_log::text(m.name)), ("attempt", tries.into()), ("error", folio_log::text(&e)), ("bytes_done", sh.done.load(Ordering::Relaxed).into())]);
                     if tries > 3 {
                         return DlState::Failed(e);
                     }
@@ -316,6 +354,7 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
             Err(e) => return DlState::Failed(e.to_string()),
         };
         if got != m.sha256 {
+            folio_log::error("meetings: model checksum mismatch", &[("model", folio_log::text(m.name)), ("expected_sha256", folio_log::text(m.sha256)), ("got_sha256", folio_log::text(&got)), ("bytes", std::fs::metadata(&part).map(|x| x.len()).unwrap_or(0).into())]);
             let _ = std::fs::remove_file(&part);
             return DlState::Failed("El fichero descargado no coincide con su suma de control; se ha borrado.".into());
         }
@@ -350,16 +389,23 @@ fn unpack(archive: &Path, member: &str, dir: &Path, to: &Path) -> Result<(), Str
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let mut c = std::process::Command::new(tar_exe());
-    c.arg("-xjf").arg(archive).arg("-C").arg(&tmp).arg(member).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    c.arg("-xjf").arg(archive).arg("-C").arg(&tmp).arg(member).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000);
     }
-    let r = match c.status() {
-        Ok(s) if s.success() => std::fs::rename(tmp.join(member), to).map_err(|e| e.to_string()),
-        Ok(s) => Err(format!("No se pudo descomprimir el modelo (tar: {s})")),
-        Err(e) => Err(format!("No se pudo descomprimir el modelo: {e}")),
+    let r = match c.output() {
+        Ok(o) if o.status.success() => std::fs::rename(tmp.join(member), to).map_err(|e| e.to_string()),
+        Ok(o) => {
+            // tar's own complaint (a damaged archive, no bzip2): file names of the archive, not user data
+            folio_log::warn("meetings: tar could not extract the model", &[("code", o.status.code().into()), ("stderr", folio_log::text(String::from_utf8_lossy(&o.stderr))), ("archive", archive.into())]);
+            Err(format!("No se pudo descomprimir el modelo (tar: {})", o.status))
+        }
+        Err(e) => {
+            folio_log::warn("meetings: could not run tar", &[("program", tar_exe().as_path().into()), ("error", folio_log::err(&e))]);
+            Err(format!("No se pudo descomprimir el modelo: {e}"))
+        }
     };
     let _ = std::fs::remove_dir_all(&tmp);
     r

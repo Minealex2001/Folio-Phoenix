@@ -303,8 +303,15 @@ del evento externo y su proveedor.
   tarjetas son los bloques `task` de la página; en una página con tablero no se muestran como filas.
 - Calendario: `calendar_view.rs`, `cal_data.rs`, `cal_composer.rs`; núcleo en `folio-core::calendar`;
   tablas `cal_calendars`, `cal_events`, `cal_sources`, `cal_source_items` (migración 6).
-- Registro y avisos de fallo: `diag.rs` (registro en `<datos>/logs`, limpieza de datos privados: todo lo
-  que se escriba al registro pasa por aquí, nunca texto libre), `crash.rs` (marca de sesión, gancho de
+- Registro y avisos de fallo: crate `crates/log` (`folio-log`; en la app `crate::diag` lo reexporta), que
+  usan todos los crates. Registro en `<datos>/logs` (5 × 4 MB = 20 MB), siempre detallado (Debug incluido; sin interruptor,
+  decidido por el dueño el 2026-12-15), puente del crate `log` (gpui, wgpu…), líneas repetidas agrupadas.
+  Cada fallo lleva el porqué (`err(&e)`, estado HTTP, `LlmError::detail`, código de salida, tamaños,
+  duración); texto técnico con `text()`, limpiado y sin nada con pinta de clave. **El registro va en inglés**
+  (eventos `"area: what happened"`, campos y palabras; decidido por el dueño el 2026-12-15); la interfaz, en español. **Nunca** títulos, notas,
+  chats, memoria, transcripciones ni eventos: tamaños e ids. Reglas al principio de `crates/log/src/lib.rs`.
+  Los procesos hijos (worker de reuniones, llama-server, Copilot, servidores MCP) pasan su stderr al
+  registro. `crash.rs` (marca de sesión, gancho de
   pánico, informes en `<datos>/informes`), `crash_ui.rs` (diálogo y sección de Ajustes › General).
 - Reuniones: `meeting.rs`, `engine.rs` (`MeetingEngine`), `engine_worker.rs`, `meeting_models.rs`,
   `meetings_hub.rs`, `meetings_glue.rs` (hoja de nueva reunión), `meetings_ui.rs`, `meeting_page.rs`,

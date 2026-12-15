@@ -650,10 +650,7 @@ impl PageView {
         if let Some(t) = self.timings.as_mut() {
             t.first_frame = Some(elapsed);
             let (load, first) = (t.load.as_secs_f64() * 1000., elapsed.as_secs_f64() * 1000.);
-            eprintln!(
-                "[folio] page shown: {} blocks, load {load:.1} ms, first frame {first:.1} ms",
-                self.doc.blocks.len(),
-            );
+            crate::diag::debug("page: shown", &[("blocks", self.doc.blocks.len().into()), ("load_ms", load.into()), ("first_frame_ms", first.into())]);
             if crate::perf::bench_open() {
                 eprintln!("[folio] bench-open: blocks={} load_ms={load:.1} first_frame_ms={first:.1}", self.doc.blocks.len());
                 cx.emit(PageEvent::BenchFrame);

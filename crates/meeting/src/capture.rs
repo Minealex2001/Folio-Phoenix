@@ -100,6 +100,8 @@ fn open(sel: &str, loopback: bool) -> Result<Lane, (ProblemKind, String)> {
     let unavailable = if loopback { ProblemKind::SystemUnavailable } else { ProblemKind::NoMic };
     let cfg = if loopback { dev.default_output_config() } else { dev.default_input_config() }.map_err(|e| (unavailable, format!("{name}: {e}")))?;
     let (rate, ch, fmt) = (cfg.sample_rate(), cfg.channels() as usize, cfg.sample_format());
+    // stderr reaches Folio's log through the worker's reader thread: device facts only, never audio
+    eprintln!("[capture] opened {} rate={rate} channels={ch} format={fmt:?} loopback={loopback}", name);
     let sc: StreamConfig = cfg.into();
     let ring = Ring::new(rate as usize * 4);
     let stats = Arc::new(Stats::default());
@@ -223,7 +225,7 @@ impl Slot {
         } else if self.lost_at.is_some() && now >= self.retry_at {
             self.retry_at = now + Duration::from_secs(2);
             if let Ok(l) = open(&sel, self.loopback) {
-                out.push((ProblemKind::Recovered, format!("{} vuelve a grabar", l.name)));
+                out.push((ProblemKind::Recovered, format!("{} is recording again", l.name)));
                 self.lane = Some(l);
                 self.lost_at = None;
             }

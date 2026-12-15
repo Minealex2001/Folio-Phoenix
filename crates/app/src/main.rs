@@ -312,7 +312,16 @@ fn autostart_command() -> Option<i32> {
     Some(if want.is_some_and(|w| w != now) { 1 } else { 0 })
 }
 
+/// When the process started: the startup times of the log count from here.
+pub static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Milliseconds since the process started, for the log.
+pub fn since_start() -> diag::Value {
+    START.get().map(|t| diag::since(*t)).unwrap_or(diag::Value::Word("-"))
+}
+
 fn main() {
+    START.get_or_init(std::time::Instant::now);
     attach_parent_console();
     if let Some(code) = autostart_command() {
         std::process::exit(code);
@@ -341,6 +350,35 @@ fn main() {
     // The log, the clean-exit marker and the panic hook belong to the one Folio of this data folder.
     if let (Some(dir), Some(_)) = (settings_dir.as_deref(), _instance_guard.as_ref()) {
         crash::init(dir);
+        // Warnings of gpui, wgpu, reqwest… reach the log (scrubbed like the rest).
+        diag::install_log_bridge();
+        diag::info(
+            "system: environment",
+            &[
+                ("os", std::env::consts::OS.into()),
+                ("arch", std::env::consts::ARCH.into()),
+                ("data", dir.into()),
+                ("background", background.into()),
+            ],
+        );
+        // The switches only (their values may be paths or notebook names).
+        let flags: Vec<String> = std::env::args().skip(1).filter(|a| a.starts_with("--")).collect();
+        diag::info(
+            "startup: details",
+            &[
+                ("version", env!("CARGO_PKG_VERSION").into()),
+                ("debug", cfg!(debug_assertions).into()),
+                ("flags", diag::text(flags.join(" "))),
+                ("opens_backup", open_backup.is_some().into()),
+                ("origin", match startup.source {
+                    Source::Stress(_) => "in-memory stress test",
+                    Source::Import(_) | Source::ImportName(_) => "import",
+                    Source::Synthetic { .. } => "synthetic notebook",
+                    Source::Notebook(_) => "chosen notebook",
+                    Source::MostRecent => "most recent",
+                }.into()),
+            ],
+        );
     }
     // Where the public models live (Quill's engine, Whisper, «Origen de los modelos»), known from the start
     // and not only once the meetings engine has been found.
@@ -365,10 +403,7 @@ fn main() {
         cx.set_global(prefs::PrefsGlobal(settings));
         {
             let theme = cx.global::<theme::Theme>();
-            eprintln!(
-                "[folio] fonts: title={}, sans={}, mono={}",
-                theme.heading, theme.sans, theme.mono
-            );
+            diag::info("startup: fonts", &[("headings", diag::text(theme.heading.to_string())), ("text", diag::text(theme.sans.to_string())), ("mono", diag::text(theme.mono.to_string()))]);
         }
         editor::bind_keys(cx);
         page::bind_keys(cx);
@@ -427,10 +462,11 @@ fn main() {
         let tray_class = instance_key.as_deref().map(instance::tray_class);
         cx.spawn(async move |cx| match opened.await {
             Err(e) => {
-                eprintln!("[folio] could not open window: {e:#}");
+                diag::error("startup: could not open the main window (GPU or graphics driver?)", &[("error", diag::err(&e)), ("since_start_ms", since_start())]);
                 cx.update(|cx| cx.quit());
             }
             Ok(main) => cx.update(|cx| {
+                diag::info("startup: window open", &[("since_start_ms", since_start())]);
                 let hwnd = main.update(cx, |_, window, _| shell::hwnd_of(window)).unwrap_or(0);
                 // The tray window carries the instance's class name, so a second start can find it.
                 let rx = tray::create(tray_class.as_deref().unwrap_or("Folio.Tray"));
@@ -462,6 +498,7 @@ fn main() {
         .detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
+                diag::info("shutdown: the last window was closed", &[("since_start_ms", since_start())]);
                 // Everything queued is written before the process goes away.
                 if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                     g.shutdown();
@@ -472,6 +509,7 @@ fn main() {
         })
         .detach();
         cx.on_app_quit(|cx| {
+            diag::info("shutdown: the application is ending", &[("since_start_ms", since_start())]);
             tray::remove();
             if let Some(g) = cx.try_global::<app::WriterGlobal>() {
                 g.shutdown();

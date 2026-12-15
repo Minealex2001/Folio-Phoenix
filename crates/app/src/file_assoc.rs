@@ -161,8 +161,8 @@ pub fn ensure_registered() {
         return;
     }
     match sys::write(&values) {
-        Ok(()) => eprintln!("[folio] {ext} files now open with {}", exe.display()),
-        Err(e) => eprintln!("[folio] could not associate {ext} files: {e}"),
+        Ok(()) => crate::diag::info("system: backup extension associated with Folio", &[("extension", crate::diag::text(&ext)), ("program", exe.as_path().into())]),
+        Err(e) => crate::diag::warn("system: could not associate the backup extension", &[("extension", crate::diag::text(&ext)), ("program", exe.as_path().into()), ("error", crate::diag::err(&e))]),
     }
 }
 

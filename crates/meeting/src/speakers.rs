@@ -134,7 +134,7 @@ impl std::fmt::Display for Stats {
         let c = |v: Option<f32>| v.map_or("-".to_string(), |v| format!("{v:.2}"));
         write!(
             f,
-            "bloques {} · grupos {} → hablantes {} (previstos {}) · pequeños: {} unidos, {} propios, {} sueltos · parecido máx. entre hablantes {} · unión más floja {}",
+            "blocks {} · groups {} → speakers {} (expected {}) · small: {} joined, {} kept, {} stray · max similarity between speakers {} · loosest join {}",
             self.blocks,
             self.groups,
             self.speakers,

@@ -353,7 +353,7 @@ impl StreamParser for OpenAiParser {
         if data.is_empty() {
             return Ok(Flow::Continue);
         }
-        let v: Value = serde_json::from_str(data).map_err(|_| self.who.garbled())?;
+        let v: Value = serde_json::from_str(data).map_err(|e| self.who.garbled_by(&e))?;
         if let Some(err) = v.get("error") {
             let err = if err.is_string() { json!({ "message": err }) } else { err.clone() };
             return Err(self.who.stream_error(&err));
@@ -393,11 +393,11 @@ impl StreamParser for OpenAiParser {
 
     fn finish(self: Box<Self>, eof_without_stop: bool) -> Result<Finished, LlmError> {
         if eof_without_stop && self.finish.is_none() {
-            return Err(self.who.cut());
+            return Err(self.who.cut_by(&"el flujo terminó sin el evento de fin"));
         }
         // DeepSeek: «interrupted because the inference system lacked resources».
         if self.finish.as_deref() == Some("insufficient_system_resource") {
-            return Err(LlmError::new(ErrorKind::Server, format!("{} se quedó sin recursos y cortó la respuesta; prueba dentro de un momento.", self.who.label)));
+            return Err(LlmError::new(ErrorKind::Server, format!("{} se quedó sin recursos y cortó la respuesta; prueba dentro de un momento.", self.who.label)).with_detail("finish_reason insufficient_system_resource (DeepSeek)"));
         }
         let tool_calls = self
             .calls

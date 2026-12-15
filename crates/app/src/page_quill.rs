@@ -785,7 +785,7 @@ impl PageView {
                 p.state = PState::Done;
                 p.fin = Some(fin);
                 iv::touched(cx);
-                crate::diag::info("quill: propuesta lista", &[]);
+                crate::diag::debug("quill: editor: proposal ready on the page", &[("chars", p.text.chars().count().into())]);
                 true
             }
             Msg::Failed(e) if e.kind == ErrorKind::Cancelled => {
@@ -793,7 +793,7 @@ impl PageView {
                 true
             }
             Msg::Failed(e) => {
-                crate::diag::warn("quill: fallo en el editor", &[("tipo", crate::quill::service::error_word(e.kind).into())]);
+                crate::diag::debug("quill: editor: showing the failure on the page", &[("kind", crate::quill::service::error_word(e.kind).into())]);
                 p.state = PState::Failed(if e.message.trim().is_empty() { "Quill no pudo escribirlo.".into() } else { e.message.clone() });
                 true
             }
@@ -1101,9 +1101,10 @@ impl PageView {
         if ok {
             self.quill.flash_epoch += 1;
             self.quill.flash = Some((made.borrow().clone(), self.quill.flash_epoch));
-            crate::diag::info("quill: propuesta aceptada", &[]);
+            crate::diag::info("quill: editor: proposal accepted", &[]);
         } else {
             // its text changed meanwhile: nothing is applied, and it says so in place
+            crate::diag::info("quill: editor: proposal not applied because the text changed while Quill was writing", &[]);
             let mut p = p;
             p.state = PState::Failed("El texto cambió mientras Quill escribía: no se aplicó. Vuelve a pedirlo.".into());
             self.quill.prop = Some(p);

@@ -40,6 +40,7 @@ pub struct Toasts {
 
 impl FolioApp {
     /// Show a toast. `action`: label and what clicking it does.
+    #[track_caller]
     pub(crate) fn toast(
         &mut self,
         message: impl Into<SharedString>,
@@ -47,9 +48,16 @@ impl FolioApp {
         action: Option<(&str, ToastFn)>,
         cx: &mut Context<Self>,
     ) {
+        let message = message.into();
+        if matches!(tone, ToastTone::Danger) {
+            // The text may name a page or a calendar: the log gets where in the code it was raised and
+            // how long it was, so the entry before it (the real cause) can be found.
+            let at = std::panic::Location::caller();
+            crate::diag::warn("toast: error notice shown to the user", &[("at", crate::diag::text(format!("{}:{}", at.file(), at.line()))), ("chars", message.chars().count().into())]);
+        }
         let show = if action.is_some() { SHOW_ACTION } else { SHOW_PLAIN };
         let action = action.map(|(l, f)| (SharedString::from(l.to_string()), f));
-        self.push_toast(message.into(), tone, action, None, show, cx);
+        self.push_toast(message, tone, action, None, show, cx);
     }
 
     fn push_toast(&mut self, message: SharedString, tone: ToastTone, action: Option<(SharedString, ToastFn)>, extra: Option<ToastExtra>, show: Duration, cx: &mut Context<Self>) -> u64 {
@@ -85,11 +93,13 @@ impl FolioApp {
     }
 
     /// Informational toast without an action.
+    #[track_caller]
     pub(crate) fn toast_info(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast(message, ToastTone::Neutral, None, cx);
     }
 
     /// Error toast without an action.
+    #[track_caller]
     pub(crate) fn toast_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast(message, ToastTone::Danger, None, cx);
     }

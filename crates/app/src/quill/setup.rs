@@ -324,6 +324,8 @@ impl QuillHub {
                 let mut out = Vec::new();
                 for (kind, url) in urls {
                     let res = backend::list_models(kind, &url, None).map_err(|e| e.message);
+                    // the provider already logged the request; this says what the scan found
+                    crate::diag::debug("quill: local server lookup", &[("provider", kind.id().into()), ("found", res.is_ok().into()), ("models", res.as_ref().map(|m| m.len()).unwrap_or(0).into())]);
                     out.push((kind, url, res));
                 }
                 out
@@ -436,7 +438,10 @@ impl QuillHub {
                         this.key_field.update(cx, |f, cx| f.clear(cx));
                         this.setup_list_key_models(cx);
                     }
-                    Err(e) => this.setup.key_error = Some(e),
+                    Err(e) => {
+                        crate::diag::warn("quill: could not save key", &[("provider", kind.id().into()), ("error", crate::diag::text(&e))]);
+                        this.setup.key_error = Some(e)
+                    }
                 }
                 cx.notify();
             })
@@ -489,6 +494,10 @@ impl QuillHub {
                 }
                 this.setup.models_busy = false;
                 this.setup.eu_refused = matches!(&res, Err(e) if super::service::eu_key_refused(kind, &url_used, e.kind));
+                match &res {
+                    Ok(list) => crate::diag::info("quill: key checked with the model list", &[("provider", kind.id().into()), ("models", list.len().into())]),
+                    Err(e) => crate::diag::warn("quill: model list with that key failed", &[("provider", kind.id().into()), ("kind", "list".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("refused_by_region", this.setup.eu_refused.into())]),
+                }
                 let picker = match res {
                     Ok(list) => super::models::picker(kind, Some(&chat_models(kind, list)), &this.setup.model),
                     Err(e) => {
@@ -583,7 +592,13 @@ impl QuillHub {
                 let mut step = |s: &str| {
                     let _ = tx2.unbounded_send(Ok(s.to_string()));
                 };
+                let started = std::time::Instant::now();
+                crate::diag::info("quill: test connection", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("host", crate::diag::text(folio_llm_host(&target.base_url)))]);
                 let res = backend::test_provider(&target, &engine, &mut step);
+                match &res {
+                    Ok(_) => crate::diag::info("quill: connection responds", &[("provider", target.kind.id().into()), ("ms", started.elapsed().into())]),
+                    Err(e) => crate::diag::warn("quill: connection test failed", &[("provider", target.kind.id().into()), ("model", crate::diag::text(&target.model)), ("kind", "test".into()), ("detail", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", started.elapsed().into())]),
+                }
                 let _ = tx.unbounded_send(Err(res));
             })
             .ok();
@@ -701,7 +716,7 @@ impl QuillHub {
         // The key now belongs to a saved connection.
         self.setup.orphan_key = None;
         self.conns.active_epoch += 1;
-        crate::diag::info(if adding { "quill: conexión añadida" } else { "quill: conexión cambiada" }, &[("proveedor", kind.id().into())]);
+        crate::diag::info(if adding { "quill: connection added" } else { "quill: connection changed" }, &[("provider", kind.id().into())]);
         self.close_setup(cx);
         let message = if adding || was_active || is_engine {
             format!("Quill usa {} con {name}.", super::service::model_display(kind, &model))
@@ -1303,6 +1318,12 @@ impl QuillHub {
 }
 
 /// A row with a model, its size and its download (progress, pause, resume).
+/// The host of a base URL, for the log (never the path or a query).
+fn folio_llm_host(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("").to_string()
+}
+
 pub(crate) fn model_download_row(t: &folio_ui::Tokens, m: &engine_impl::ModelChoice, recommended: bool, cx: &mut Context<QuillHub>, id: &'static str) -> AnyElement {
     let state = engine_impl::dl_state(&m.id);
     let size = crate::meeting_models::size_label(m.bytes);

@@ -265,7 +265,11 @@ pub fn render(info: &SheetInfo<'_>, key_text: &str) -> Result<Vec<u8>, String> {
 /// Write the sheet to `path` (the file the user chose in the save dialog). Nothing else is written.
 pub fn save(path: &std::path::Path, info: &SheetInfo<'_>, key_text: &str) -> Result<(), String> {
     let bytes = render(info, key_text)?;
-    std::fs::write(path, bytes).map_err(|e| format!("no se pudo guardar el PDF: {e}"))
+    std::fs::write(path, bytes).map_err(|e| {
+        // Only the system's error and the folder: never the key on the sheet.
+        crate::diag::warn("keyring: could not save the recovery key sheet", &[("path", path.into()), ("error", crate::diag::err(&e))]);
+        format!("no se pudo guardar el PDF: {e}")
+    })
 }
 
 #[cfg(test)]

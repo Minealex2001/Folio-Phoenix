@@ -491,8 +491,8 @@ impl PageView {
                     cx.emit(PageEvent::MetaChanged { page_id: page });
                     cx.emit(PageEvent::Changed);
                 }
-                Ok(Err(e)) => eprintln!("[folio] page field not saved: {e}"),
-                Err(_) => eprintln!("[folio] page field not saved: timed out"),
+                Ok(Err(e)) => crate::diag::warn("notebook: a page header field was not saved", &[("error", crate::diag::err(&e))]),
+                Err(_) => crate::diag::warn("notebook: a page header field was not saved (the writer did not answer in time)", &[]),
             })
             .ok();
         })
@@ -791,7 +791,7 @@ impl PageView {
                     }
                     p.set_cover(Some(Cover::Image(stored.path)), cx);
                 }
-                Err(e) => eprintln!("[folio] cover picture not added: {e:#}"),
+                Err(e) => crate::diag::warn("notebook: could not add the cover", &[("error", crate::diag::err(&e))]),
             })
             .ok();
         })

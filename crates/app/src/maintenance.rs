@@ -217,7 +217,7 @@ impl Runner {
 
     fn fail(&mut self, what: &str, e: impl std::fmt::Display) {
         let msg = format!("{what}: {e}");
-        eprintln!("[folio] maintenance failed: {msg}");
+        crate::diag::warn("maintenance: a notebook task failed", &[("task", crate::diag::text(what)), ("error", crate::diag::text(e.to_string()))]);
         self.last_error = Some(msg);
     }
 

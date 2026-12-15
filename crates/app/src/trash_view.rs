@@ -165,7 +165,10 @@ impl TrashView {
                         this.epoch += 1;
                         cx.emit(TrashEvent::Count(n));
                     }
-                    Err(e) => this.error = Some(e),
+                    Err(e) => {
+                        crate::diag::error("trash: could not read the page trash", &[("error", crate::diag::text(&e))]);
+                        this.error = Some(e)
+                    }
                 }
                 cx.notify();
             })
@@ -229,8 +232,14 @@ impl TrashView {
                         this.remove_row(&id, cx);
                         cx.emit(TrashEvent::Restored { title, restore });
                     }
-                    Ok(Err(e)) => cx.emit(TrashEvent::Failed(format!("No se pudo restaurar: {e}"))),
-                    Err(_) => cx.emit(TrashEvent::Failed("No se pudo restaurar: tiempo agotado".into())),
+                    Ok(Err(e)) => {
+                        crate::diag::warn("trash: could not restore the page", &[("page", crate::diag::text(&id)), ("error", crate::diag::text(&e))]);
+                        cx.emit(TrashEvent::Failed(format!("No se pudo restaurar: {e}")))
+                    }
+                    Err(_) => {
+                        crate::diag::error("trash: the writer did not respond while restoring (30 s)", &[("page", crate::diag::text(&id))]);
+                        cx.emit(TrashEvent::Failed("No se pudo restaurar: tiempo agotado".into()))
+                    }
                 }
                 cx.notify();
             })
@@ -258,8 +267,14 @@ impl TrashView {
                                 let t = if title.trim().is_empty() { "Sin título".to_string() } else { title };
                                 cx.emit(TrashEvent::Notice(format!("«{t}» se eliminó para siempre")));
                             }
-                            Ok(Err(e)) => cx.emit(TrashEvent::Failed(format!("No se pudo eliminar: {e}"))),
-                            Err(_) => cx.emit(TrashEvent::Failed("No se pudo eliminar: tiempo agotado".into())),
+                            Ok(Err(e)) => {
+                                crate::diag::warn("trash: could not delete the page", &[("page", crate::diag::text(&id)), ("error", crate::diag::text(&e))]);
+                                cx.emit(TrashEvent::Failed(format!("No se pudo eliminar: {e}")))
+                            }
+                            Err(_) => {
+                                crate::diag::error("trash: the writer did not respond while deleting", &[("page", crate::diag::text(&id))]);
+                                cx.emit(TrashEvent::Failed("No se pudo eliminar: tiempo agotado".into()))
+                            }
                         }
                         cx.notify();
                     })
@@ -284,8 +299,14 @@ impl TrashView {
                                     format!("Papelera vaciada ({n} páginas eliminadas)")
                                 }));
                             }
-                            Ok(Err(e)) => cx.emit(TrashEvent::Failed(format!("No se pudo vaciar la papelera: {e}"))),
-                            Err(_) => cx.emit(TrashEvent::Failed("No se pudo vaciar la papelera: tiempo agotado".into())),
+                            Ok(Err(e)) => {
+                                crate::diag::warn("trash: could not empty the trash", &[("error", crate::diag::text(&e))]);
+                                cx.emit(TrashEvent::Failed(format!("No se pudo vaciar la papelera: {e}")))
+                            }
+                            Err(_) => {
+                                crate::diag::error("trash: the writer did not respond while emptying", &[]);
+                                cx.emit(TrashEvent::Failed("No se pudo vaciar la papelera: tiempo agotado".into()))
+                            }
                         }
                         cx.notify();
                     })

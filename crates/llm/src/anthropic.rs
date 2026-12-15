@@ -222,7 +222,7 @@ struct AnthropicParser {
 
 impl StreamParser for AnthropicParser {
     fn on_event(&mut self, ev: SseEvent, emit: &mut dyn FnMut(ChatEvent)) -> Result<Flow, LlmError> {
-        let v: Value = serde_json::from_str(&ev.data).map_err(|_| self.who.garbled())?;
+        let v: Value = serde_json::from_str(&ev.data).map_err(|e| self.who.garbled_by(&e))?;
         let ty = v.get("type").and_then(|t| t.as_str()).or(ev.event.as_deref()).unwrap_or("");
         match ty {
             "message_start" => {
@@ -291,7 +291,7 @@ impl StreamParser for AnthropicParser {
 
     fn finish(self: Box<Self>, eof_without_stop: bool) -> Result<Finished, LlmError> {
         if eof_without_stop {
-            return Err(self.who.cut());
+            return Err(self.who.cut_by(&"el flujo terminó sin el evento de fin"));
         }
         let usage = (self.input.is_some() || self.output.is_some())
             .then(|| Usage { prompt_tokens: self.input.unwrap_or(0), completion_tokens: self.output.unwrap_or(0) });

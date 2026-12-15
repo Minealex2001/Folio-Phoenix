@@ -185,7 +185,7 @@ impl QuillHub {
 
     fn import_copy(&mut self, cx: &mut Context<Self>) {
         if no_clipboard() {
-            eprintln!("[folio] quill: import prompt copied (test, clipboard untouched)");
+            crate::diag::debug("quill: import memory: request text not copied (test without clipboard)", &[]);
         } else {
             cx.write_to_clipboard(ClipboardItem::new_string(PROMPT.to_string()));
         }
@@ -258,7 +258,7 @@ impl QuillHub {
             this.update(cx, |this, cx| match read.map(|b| String::from_utf8_lossy(&b).to_string()) {
                 Ok(text) => this.import_set_text(&text, name, cx),
                 Err(e) => {
-                    eprintln!("[folio] quill: could not read the import file: {e}");
+                    crate::diag::warn("quill: import memory: could not read the file", &[("error", crate::diag::err(&e))]);
                     this.mem.import.error = Some("No se pudo leer ese fichero.".into());
                     cx.notify();
                 }
@@ -297,7 +297,7 @@ impl QuillHub {
                 let _ = tx.unbounded_send(ImportMsg::Done(res));
             })
             .ok();
-        crate::diag::info("quill: importar memoria", &[("trozos", self.mem.import.text.as_ref().map(|t| memory::pieces(t).len()).unwrap_or(0).into())]);
+        crate::diag::info("quill: import memory", &[("chunks", self.mem.import.text.as_ref().map(|t| memory::pieces(t).len()).unwrap_or(0).into())]);
         self.mem.import.cancel = Some(cancel);
         self.mem.import.task = Some(cx.spawn(async move |this, cx| {
             while let Some(msg) = rx.next().await {
@@ -326,13 +326,13 @@ impl QuillHub {
                         st.dropped = dropped;
                         st.by = Some((provider, model));
                         st.step = Step::Review;
-                        crate::diag::info("quill: importar propuestas", &[("propuestas", st.proposals.len().into()), ("descartadas", dropped.into())]);
+                        crate::diag::info("quill: import proposals", &[("proposals", st.proposals.len().into()), ("discarded", dropped.into())]);
                     }
                     Err(e) if e.kind == ErrorKind::Cancelled => st.step = Step::Input,
                     Err(e) => {
                         st.step = Step::Input;
                         st.error = Some(format!("No se pudieron sacar los recuerdos: {}", e.message));
-                        crate::diag::warn("quill: importar falló", &[("tipo", super::service::error_word(e.kind).into())]);
+                        crate::diag::warn("quill: import failed", &[("kind", super::service::error_word(e.kind).into())]);
                     }
                 }
             }
@@ -386,7 +386,7 @@ impl QuillHub {
                     this.memory_reload(cx);
                 }
                 Err(e) => {
-                    eprintln!("[folio] quill: could not save imported memories: {e:#}");
+                    crate::diag::error("quill: import memory: could not save the memories", &[("error", crate::diag::err(&e))]);
                     this.mem.import.step = Step::Review;
                     this.mem.import.error = Some("No se pudieron guardar los recuerdos en la libreta.".into());
                     cx.notify();
@@ -664,7 +664,7 @@ fn extract_all(
 ) -> Result<(Vec<String>, usize, String, String), LlmError> {
     let provider = super::learn::make_provider(setup, engine, cancel)?;
     let read_err = |e: anyhow::Error| {
-        eprintln!("[folio] quill: import could not read the memory: {e:#}");
+        crate::diag::warn("quill: import memory: could not read the memory", &[("error", crate::diag::err(&e))]);
         LlmError::new(ErrorKind::Server, "No se pudo leer la memoria de la libreta.")
     };
     let mut texts: Vec<String> = Vec::new();

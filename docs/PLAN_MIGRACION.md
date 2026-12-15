@@ -1391,3 +1391,27 @@ importación de Notion real de punta a punta.
   con sus herramientas propias apagadas (`--available-tools=` y `--disable-builtin-mcps`: antes no se apagaban).
 - Sin probar: OAuth desde la interfaz en un navegador real, servidores reales (Jira) y una cuenta real de Copilot.
   Windows y macOS: solo compila.
+
+## Registro útil en toda la app (2026-12-15, rama `claude/registros-utiles`)
+
+- Pedido por el dueño: el registro no servía para encontrar fallos (`quill: fallo tipo=context` sin el porqué) y la
+  mayoría de áreas no registraban nada; unos 150 `eprintln!` se perdían en Windows.
+- Crate nuevo `crates/log` (`folio-log`; la app lo reexporta como `crate::diag`), usado por llm, quill, mcp,
+  meeting, store, interop, update y secrets. Texto técnico (`text`, `err`, `err_chain`) limpiado: carpeta
+  personal, usuario, nombres registrados, comillas, claves y tokens (`sk-`, `AIza`, `Bearer`, `key=`…) y
+  correos. Siempre detallado, Debug incluido, sin opción de apagarlo (dueño, 2026-12-15); líneas repetidas
+  agrupadas; 5 ficheros de 4 MB (20 MB); puente del crate `log` (gpui, wgpu, reqwest…); informe de fallo con 150 líneas.
+- El registro va en inglés (eventos, campos y palabras fijas), decidido por el dueño para seguir el estándar; la
+  interfaz sigue en español.
+- `LlmError::detail`: estado HTTP y texto del servidor, solo para el registro. Todas las peticiones a modelos
+  pasan por `folio_llm::logged` (inicio, fin, fallo).
+- Procesos hijos con su stderr en el registro: worker de reuniones (y el log de carga de whisper.cpp), worker
+  de Quill y llama-server (solo líneas seguras, con prueba), Copilot CLI (filtrado) y servidores MCP externos.
+- Instrumentado por áreas: Quill (pregunta, prompt, recuperación, herramientas, memoria, índice), MCP,
+  reuniones (worker, dispositivos, ciclo, modelos, llamadas), libreta (apertura, migraciones, escritura,
+  copias, importar/exportar, llavero, desbloqueo), calendario y cuentas (HTTP, OAuth, sincronización),
+  actualizador y sistema (arranque, bandeja, instancia). Cada aviso de error en pantalla deja una línea con su
+  origen (fichero:línea).
+- Probado: pruebas del espacio de trabajo en verde; Folio abierto con libreta temporal y Quill simulado, registro
+  revisado (arranque, copia, pregunta de principio a fin). Sin probar: proveedores reales, una reunión real,
+  calendario con cuenta real; el stderr real de Copilot y de servidores MCP. macOS y Linux: solo compila.

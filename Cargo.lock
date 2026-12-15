@@ -2071,6 +2071,7 @@ dependencies = [
  "folio-icons",
  "folio-interop",
  "folio-llm",
+ "folio-log",
  "folio-mcp",
  "folio-meeting",
  "folio-quill",
@@ -2152,6 +2153,7 @@ dependencies = [
  "base64 0.22.1",
  "folio-core",
  "folio-formula",
+ "folio-log",
  "folio-store",
  "printpdf",
  "pulldown-cmark",
@@ -2176,6 +2178,7 @@ name = "folio-llm"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "folio-log",
  "libc",
  "serde",
  "serde_json",
@@ -2200,10 +2203,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-log"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "log",
+ "tempfile",
+]
+
+[[package]]
 name = "folio-mcp"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "folio-log",
  "getrandom 0.4.4",
  "httparse",
  "serde_json",
@@ -2217,6 +2230,7 @@ name = "folio-meeting"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "folio-log",
  "libc",
  "objc2-core-audio",
  "pipewire",
@@ -2238,6 +2252,7 @@ dependencies = [
  "folio-core",
  "folio-interop",
  "folio-llm",
+ "folio-log",
  "folio-store",
  "serde",
  "serde_json",
@@ -2250,6 +2265,7 @@ name = "folio-secrets"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "folio-log",
  "keyring-core",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
@@ -2277,6 +2293,7 @@ dependencies = [
  "chacha20poly1305",
  "dirs",
  "folio-core",
+ "folio-log",
  "getrandom 0.4.4",
  "hkdf",
  "hmac",
@@ -2309,6 +2326,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "ed25519-dalek",
+ "folio-log",
  "folio-store",
  "getrandom 0.4.4",
  "libc",

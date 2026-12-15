@@ -12,6 +12,19 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longer for real operations: unlocking a locked keyring can show a prompt the user has to answer.
 const OP_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// What the system said, without anything the caller put in (only the variants that carry a system error).
+fn system_detail(e: &KrError) -> folio_log::Value {
+    match e {
+        KrError::NoStorageAccess(inner) | KrError::PlatformFailure(inner) => folio_log::err_chain(inner.as_ref()),
+        KrError::NoEntry => "sin entrada".into(),
+        KrError::NoDefaultStore => "sin almacén".into(),
+        KrError::NotSupportedByStore(_) => "no soportado por el almacén".into(),
+        KrError::TooLong(..) => "nombre demasiado largo".into(),
+        KrError::Invalid(..) => "nombre rechazado".into(),
+        _ => "otro".into(),
+    }
+}
+
 fn map_err(e: KrError) -> SecretError {
     // Built per variant: `Display` of some variants embeds data we do not want in messages.
     let (kind, msg) = match e {
@@ -40,7 +53,7 @@ fn make_store() -> Result<Arc<CredentialStore>, SecretError> {
 /// Runs `f` on its own thread and gives up after `t`; the thread is left to finish by itself.
 fn with_timeout<T: Send + 'static>(t: Duration, f: impl FnOnce() -> Result<T, SecretError> + Send + 'static) -> Result<T, SecretError> {
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("llavero".into()).spawn(move || {
         let _ = tx.send(f());
     });
     rx.recv_timeout(t)
@@ -76,11 +89,26 @@ impl KeyringRaw {
         f: impl FnOnce(Entry) -> Result<T, KrError> + Send + 'static,
     ) -> Result<T, SecretError> {
         let (service, key, slot) = (self.service.clone(), key.to_string(), self.slot.clone());
-        with_timeout(self.timeout, move || {
+        let log_service = service.clone();
+        // Only the kind of entry (`account`, `quill`…), never the rest of the key.
+        let area = key.split('/').next().unwrap_or("").to_string();
+        let t0 = std::time::Instant::now();
+        let r = with_timeout(self.timeout, move || {
             let store = slot.get()?;
-            let entry = Entry::new_in_store(&store, &service, &key).map_err(map_err)?;
-            f(entry).map_err(map_err)
-        })
+            let entry = Entry::new_in_store(&store, &service, &key).map_err(|e| {
+                folio_log::warn("keyring: could not create entry", &[("service", folio_log::text(&service)), ("detail", system_detail(&e))]);
+                map_err(e)
+            })?;
+            f(entry).map_err(|e| {
+                folio_log::warn("keyring: system operation failed", &[("service", folio_log::text(&service)), ("detail", system_detail(&e))]);
+                map_err(e)
+            })
+        });
+        match &r {
+            Ok(_) => folio_log::debug("keyring: operation done", &[("service", folio_log::text(&log_service)), ("kind", folio_log::text(&area)), ("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::warn("keyring: operation failed", &[("service", folio_log::text(&log_service)), ("kind", folio_log::text(&area)), ("class", folio_log::Value::Word(match e.kind { SecretErrorKind::Unavailable => "unavailable", SecretErrorKind::NotAllowed => "not allowed", SecretErrorKind::TooLarge => "too large", SecretErrorKind::Other => "other" })), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+        }
+        r
     }
 }
 
@@ -150,6 +178,10 @@ impl SystemKeyring {
             _ => Err(SecretError::new(SecretErrorKind::Other, "the keyring returned a different value")),
         });
         let _ = probe.delete(&key);
+        match &r {
+            Ok(()) => folio_log::info("keyring: system keyring works", &[("service", folio_log::text(&self.service))]),
+            Err(e) => folio_log::warn("keyring: system keyring unavailable", &[("service", folio_log::text(&self.service)), ("error", folio_log::err(e))]),
+        }
         r
     }
 }

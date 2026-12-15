@@ -76,11 +76,19 @@ impl Indexer {
     /// write the current version. Returns whether it did.
     pub fn ensure(&self, store: &mut Store) -> Result<bool> {
         let want = index_version();
-        if store.quill_meta_get(META_INDEX_VERSION)?.as_deref() == Some(want.as_str()) {
+        let have = store.quill_meta_get(META_INDEX_VERSION)?;
+        if have.as_deref() == Some(want.as_str()) {
+            let stats = store.quill_stats(None).ok();
+            folio_log::debug("quill: index: already up to date", &[("version", folio_log::text(&want)), ("chunks", stats.as_ref().map(|s| s.chunks).into()), ("pending", stats.as_ref().map(|s| s.dirty).into())]);
             return Ok(false);
         }
         store.quill_mark_all_dirty()?;
+        let dirty = store.quill_dirty_count().ok();
         store.quill_meta_set(META_INDEX_VERSION, &want)?;
+        folio_log::info(
+            "quill: index: rebuilding everything",
+            &[("reason", if have.is_none() { "did not exist" } else { "other chunker version" }.into()), ("previous_version", have.as_deref().map(folio_log::text).into()), ("new_version", folio_log::text(&want)), ("sources_marked", dirty.into())],
+        );
         Ok(true)
     }
 
@@ -112,6 +120,19 @@ impl Indexer {
         }
         rep.remaining = store.quill_dirty_count()?;
         rep.elapsed = t0.elapsed();
+        let fields = [
+            ("sources", rep.sources.into()),
+            ("chunks_new", rep.inserted.into()),
+            ("chunks_kept", rep.kept.into()),
+            ("chunks_deleted", rep.deleted.into()),
+            ("pending", rep.remaining.into()),
+            ("ms", folio_log::ms(rep.elapsed)),
+        ];
+        if rep.sources > 0 && rep.remaining == 0 {
+            folio_log::info("quill: index: up to date after indexing", &fields);
+        } else if rep.elapsed > Duration::from_millis(500) {
+            folio_log::debug("quill: index: slow pass", &fields);
+        }
         Ok(rep)
     }
 
@@ -146,7 +167,9 @@ pub struct EmbedJob {
 /// Step 1 (store locked): up to `batch` chunks with no vector of `model`. `None` if there are none.
 /// When the model differs from the one in `quill_meta`, the old model's vectors are dropped first.
 pub fn embed_fetch(store: &mut Store, model: &str, batch: usize) -> Result<Option<EmbedJob>> {
-    if store.quill_meta_get(META_EMBED_MODEL)?.as_deref() != Some(model) {
+    let have = store.quill_meta_get(META_EMBED_MODEL)?;
+    if have.as_deref() != Some(model) {
+        folio_log::info("quill: index: embedding model changed, deleting the previous vectors", &[("previous_model", have.as_deref().map(folio_log::text).into()), ("new_model", folio_log::text(model))]);
         store.quill_drop_other_vectors(model)?;
         store.quill_meta_set(META_EMBED_MODEL, model)?;
     }
@@ -166,10 +189,28 @@ pub fn embed_compute(job: &EmbedJob, embedder: &dyn Embedder, cancel: &CancelTok
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
-    let v = embedder.embed(&job.texts, false, cancel)?;
+    let t = Instant::now();
+    let v = match embedder.embed(&job.texts, false, cancel) {
+        Ok(v) => v,
+        Err(e) => {
+            // The caller may swallow this (a failing embedding model only costs the meaning search): say why here.
+            if e.kind != folio_llm::ErrorKind::Cancelled {
+                folio_log::warn(
+                    "quill: index: embedding model failed",
+                    &[("model", folio_log::text(&job.model)), ("texts", job.texts.len().into()), ("kind", folio_log::text(format!("{:?}", e.kind))), ("message", folio_log::text(&e.message)), ("detail", e.detail.as_deref().map(folio_log::text).into()), ("ms", folio_log::since(t))],
+                );
+            }
+            return Err(e);
+        }
+    };
     if v.len() != job.texts.len() || v.iter().any(|x| x.len() != embedder.dim()) {
+        folio_log::warn(
+            "quill: index: embedding model returned an unexpected shape",
+            &[("model", folio_log::text(&job.model)), ("requested", job.texts.len().into()), ("received", v.len().into()), ("expected_dim", embedder.dim().into()), ("got_dim", v.first().map(|x| x.len()).into())],
+        );
         return Err(LlmError::new(folio_llm::ErrorKind::Server, "El modelo de embeddings devolvió una respuesta inesperada"));
     }
+    folio_log::debug("quill: index: vectors computed", &[("model", folio_log::text(&job.model)), ("texts", job.texts.len().into()), ("ms", folio_log::since(t))]);
     Ok(v)
 }
 
