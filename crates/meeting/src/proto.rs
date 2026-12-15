@@ -17,7 +17,21 @@ use serde_json::Value;
 /// muted"), `marks` (the app's bookmarks, with their type and note, kept in the journal for recovery)
 /// and `label` in `bookmark`. All optional: an older app ignores them; to an older worker the app sends
 /// `bookmark` instead of `marks`.
-pub const PROTOCOL: u32 = 5;
+/// 6: [`META_EXPECTED_SPEAKERS`] in `meta` (of `start` or a later `meta`): how many people should be heard
+/// on the system track, a hint for speaker separation. An older worker keeps it as any other meta and
+/// separates without it.
+pub const PROTOCOL: u32 = 6;
+
+/// Key of `meta` (in `start`, or sent later with `meta`) with how many people should be heard on the
+/// system track: the calendar event's attendees minus the owner, who is on the microphone. A soft hint
+/// for speaker separation, never a fixed count (attendees who stay silent, a room sharing one
+/// computer). The journal keeps it, so recovery uses it too. Leave it out when unknown.
+pub const META_EXPECTED_SPEAKERS: &str = "expected_speakers";
+
+/// [`META_EXPECTED_SPEAKERS`] of a recording's meta, when it is a sensible count (1..=64).
+pub fn expected_speakers(meta: &Value) -> Option<usize> {
+    meta.get(META_EXPECTED_SPEAKERS)?.as_u64().filter(|n| (1..=64).contains(n)).map(|n| n as usize)
+}
 
 /// Which track a line or a level comes from. The microphone is "Tú", the system output "Otros".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -265,6 +279,14 @@ impl Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_expected_speakers_hint_is_read_from_meta() {
+        assert_eq!(expected_speakers(&serde_json::json!({"title": "x", "expected_speakers": 3})), Some(3));
+        for bad in [serde_json::json!({}), serde_json::json!({"expected_speakers": 0}), serde_json::json!({"expected_speakers": "3"}), serde_json::json!({"expected_speakers": 500}), serde_json::json!(null)] {
+            assert_eq!(expected_speakers(&bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn commands_and_events_round_trip_as_one_line() {

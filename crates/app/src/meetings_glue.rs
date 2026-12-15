@@ -983,7 +983,7 @@ impl FolioApp {
             language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
             mic: sheet.mic,
             system: sheet.system,
-            live_transcript: sheet.live,
+            live_transcript: sheet.live, expected_speakers: None,
         };
         let target = match (&sheet.page, &sheet.block) {
             // the prepared note of the event, while its page is still the one chosen
@@ -1002,11 +1002,19 @@ impl FolioApp {
 
     /// Start the engine and make (or take) the meeting's page and block. `open`: show the meeting's page
     /// once it exists (the calendar's buttons keep the calendar on screen).
-    pub(crate) fn meet_begin(&mut self, cfg: StartConfig, target: Target, event: Option<crate::cal_meet::EventRef>, open: bool, cx: &mut Context<Self>) -> Result<(), EngineError> {
+    pub(crate) fn meet_begin(&mut self, mut cfg: StartConfig, target: Target, event: Option<crate::cal_meet::EventRef>, open: bool, cx: &mut Context<Self>) -> Result<(), EngineError> {
         if self.meet.busy() {
             return Err(EngineError::Other("Ya hay una grabación en curso.".into()));
         }
         let (Some(writer), Some(db)) = (self.writer.clone(), self.db.clone()) else { return Err(EngineError::Other("No hay ninguna libreta abierta.".into())) };
+        // The event's invitees, as a hint for separating the voices. All of them, the user included: a count one
+        // too high costs nothing, one too low can join two people (docs/INVESTIGACION_DIARIZACION.md).
+        if cfg.expected_speakers.is_none() {
+            if let Some(ext) = event.as_ref().map(|e| e.external()) {
+                let n = crate::opener::open_reader(&db).map(|s| crate::cal_meet::attendees(&s, &ext).len()).unwrap_or(0);
+                cfg.expected_speakers = (n > 0).then_some(n);
+            }
+        }
         // the recording takes the devices (if it fails, the sheet's next tick opens the monitor again)
         self.meet.engine.set_monitor(None);
         self.meet.engine.start(&cfg)?;

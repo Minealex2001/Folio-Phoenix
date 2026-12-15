@@ -381,7 +381,7 @@ mod tests {
     use super::*;
 
     fn cfg() -> StartConfig {
-        StartConfig { title: "t".into(), language: None, mic: true, system: true, live_transcript: true }
+        StartConfig { title: "t".into(), language: None, mic: true, system: true, live_transcript: true, expected_speakers: None }
     }
 
     #[test]

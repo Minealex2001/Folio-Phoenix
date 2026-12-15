@@ -761,7 +761,7 @@ impl FolioApp {
             language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
             mic: true,
             system: true,
-            live_transcript: true,
+            live_transcript: true, expected_speakers: None,
         };
         let target = match note {
             Some(n) => Target::Existing { page: n.page_id, block: n.block_id },
@@ -851,7 +851,7 @@ impl FolioApp {
                         language: Some(crate::meeting_prefs::get(cx).language).filter(|l| l != "auto"),
                         mic: true,
                         system: true,
-                        live_transcript: true,
+                        live_transcript: true, expected_speakers: None,
                     };
                     if this.meet_begin(cfg, Target::Existing { page: note.page_id.clone(), block: note.block_id.clone() }, ev.clone(), false, cx).is_ok() {
                         return;

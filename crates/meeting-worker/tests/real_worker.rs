@@ -365,6 +365,13 @@ fn peak_mb(child: &Child) -> f64 {
     m.peak_ws as f64 / 1_048_576.0
 }
 
+/// Elsewhere: the child's peak resident set where /proc has it (Linux), else 0.
+#[cfg(not(windows))]
+fn peak_mb(child: &Child) -> f64 {
+    let kb = std::fs::read_to_string(format!("/proc/{}/status", child.id())).ok().and_then(|s| s.lines().find(|l| l.starts_with("VmHWM:")).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok()));
+    kb.unwrap_or(0.0) / 1024.0
+}
+
 #[test]
 fn speakers_on_synthetic_calls() {
     let (Some(model), Some(pool), Some(spk)) = (std::env::var_os("FOLIO_TEST_MODEL"), std::env::var_os("FOLIO_TEST_DIAR_POOL"), std::env::var_os("FOLIO_TEST_SPEAKERS")) else {

@@ -675,7 +675,10 @@ impl WorkerEngine {
             gpu,
             language: cfg.language.clone(),
             live: cfg.live_transcript,
-            meta: json!({ "title": cfg.title }),
+            meta: match cfg.expected_speakers {
+                Some(n) => json!({ "title": cfg.title, folio_meeting::proto::META_EXPECTED_SPEAKERS: n }),
+                None => json!({ "title": cfg.title }),
+            },
             speakers: speaker_args(&self.choice),
         };
         self.ensure()?.send(&Cmd::Start(start.clone()));
@@ -846,7 +849,7 @@ mod tests {
         unsafe { std::env::set_var("FOLIO_MEETING_FILES", format!("{}|{}|3", audio.join("mic.wav").display(), audio.join("sys.wav").display())) };
         let st = e.status();
         assert!(st.installed && st.model.as_ref().is_some_and(|m| m.ready), "{st:?}");
-        let cfg = StartConfig { title: "Prueba".into(), language: Some("es".into()), mic: true, system: true, live_transcript: true };
+        let cfg = StartConfig { title: "Prueba".into(), language: Some("es".into()), mic: true, system: true, live_transcript: true, expected_speakers: None };
         e.start(&cfg).unwrap();
         unsafe { std::env::remove_var("FOLIO_MEETING_FILES") };
         e.set_meta(json!({"pageId": "p1", "blockId": "b1"}));

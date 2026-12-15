@@ -198,8 +198,12 @@ impl Core {
         };
         let mut d = load()?;
         let dir = self.dir.clone();
-        let turns = speakers::diarize(d.as_mut(), duration_ms, speakers::BLOCK_MS, &mut |a, b| read_track(&dir, segs, Lane::System, a, b), &mut |f| step((f * 80.0) as u32))?;
+        // the app's hint, as the journal has it now (`start` or a later `meta`; also after a crash)
+        let expected = journal::read(&dir).ok().and_then(|s| crate::proto::expected_speakers(&s.meta));
+        let (turns, stats) = speakers::diarize(d.as_mut(), duration_ms, speakers::BLOCK_MS, expected, &speakers::Tuning::default(), &mut |a, b| read_track(&dir, segs, Lane::System, a, b), &mut |f| step((f * 80.0) as u32))?;
         drop(d);
+        // numbers only (privacy): how the voices were grouped, to judge real calls without hearing them
+        (self.emit)(Event::Log { message: format!("hablantes: {stats}") });
         if turns.is_empty() {
             return Err("no se encontraron voces en la pista del sistema".into());
         }

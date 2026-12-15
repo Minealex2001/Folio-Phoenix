@@ -1322,3 +1322,21 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
 - Siguiente (dueño): modelo por función en Ajustes › Quill (memoria solo local). Propuesto y pendiente de su
   decisión: mejorar la separación de hablantes (banco de pruebas con voces sintéticas, agrupar toda la reunión a la
   vez, regla de hablantes pequeños, pista de asistentes, «Unir con…») y que Quill use servidores MCP de fuera.
+
+## Separación de hablantes: banco de pruebas y agrupación de toda la reunión (2026-12-15)
+
+- Pedido por el dueño («a veces junta a varios en uno y a veces parte a uno en dos»). Detalle, método y
+  tablas en `docs/INVESTIGACION_DIARIZACION.md`, sección «Banco de pruebas y agrupación de toda la reunión».
+- Banco: `crates/meeting/examples/diarbench.rs` + `diar_voices.py` (voces Piper, llamadas de 5/25/50 min
+  con Opus, solapes, interjecciones, participantes callados y voz cambiada; DER, particiones y fusiones por
+  separado; llamadas reservadas que no se usaron para elegir).
+- `speakers.rs`: las huellas de todos los bloques se agrupan juntas (enlace medio), con un margen para
+  grupos que ya separó la segmentación dentro de un bloque; regla nueva de hablantes pequeños (se unen solo
+  si se parecen; con ≥ 15 s se quedan con nombre); pista opcional del número de personas.
+- Resultado en TTS (14 llamadas): fusiones de 10 a 2, mal contados de 7 a 3, DER medio de 7,4 % a 6,0 %;
+  con la pista de asistentes bien puesta, 1 mal contada. Coste de CPU igual.
+- Protocolo del worker 6: `meta.expected_speakers` (asistentes del evento menos el dueño) en `start` o en
+  un `meta` posterior; el diario lo guarda, así que también vale al recuperar. **Falta en la app**: mandarlo
+  desde el evento del calendario (no toqué `crates/app`). Recompilar el worker (`./x.ps1 worker`).
+- Sin verificar: llamadas reales (las juzga el dueño; el worker deja en su registro solo números para
+  valorarlas), Windows y macOS (sin compilar aquí).
