@@ -32,6 +32,10 @@ pub struct Tally {
     pub estimated: bool,
     /// Some requests reported nothing at all (GitHub Copilot without a `usage_update` cost).
     pub unreported: bool,
+    /// The cost is Folio's estimate (tokens × the price the provider publishes, `prices`), not the provider's word.
+    pub cost_estimated: bool,
+    /// Some requests with a key could not be priced (the price page was not read): the cost is short of them.
+    pub unpriced: bool,
 }
 
 impl Tally {
@@ -43,6 +47,8 @@ impl Tally {
         }
         self.estimated |= o.estimated;
         self.unreported |= o.unreported;
+        self.cost_estimated |= o.cost_estimated;
+        self.unpriced |= o.unpriced;
     }
 
     pub fn tokens(&self) -> u64 {
@@ -64,6 +70,12 @@ impl Tally {
         if self.unreported {
             v["none"] = json!(true);
         }
+        if self.cost_estimated {
+            v["costEst"] = json!(true);
+        }
+        if self.unpriced {
+            v["unpriced"] = json!(true);
+        }
         v
     }
 
@@ -74,18 +86,44 @@ impl Tally {
             cost: v.get("cost").and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, a)| Some((k.clone(), a.as_f64()?))).collect()).unwrap_or_default(),
             estimated: v.get("est").and_then(Value::as_bool).unwrap_or(false),
             unreported: v.get("none").and_then(Value::as_bool).unwrap_or(false),
+            cost_estimated: v.get("costEst").and_then(Value::as_bool).unwrap_or(false),
+            unpriced: v.get("unpriced").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 }
 
-/// A cost said the way people read it: «3 créditos», «0,45 USD».
-pub fn cost_label(cost: &BTreeMap<String, f64>) -> Option<String> {
+/// A money amount the way people read it: two decimals, more when it is under a cent («0,0042»).
+fn money(a: f64) -> String {
+    let s = if a > 0. && a < 0.01 { format!("{a:.4}") } else { format!("{a:.2}") };
+    s.replace('.', ",")
+}
+
+/// A cost said the way people read it: «3 créditos», «0,45 USD»; an estimate in dollars also in euros with the
+/// day's ECB rate, «≈ 0,45 US$ · 0,42 €».
+pub fn cost_text(t: &Tally) -> Option<String> {
+    cost_label_with(&t.cost, t.cost_estimated, super::prices::usd_per_eur())
+}
+
+/// [`cost_text`] in one currency, for the chat's corner: an estimate only in euros («≈ 0,42 €»), or in dollars
+/// while the day's rate is not known.
+pub fn cost_short(t: &Tally) -> Option<String> {
+    match (t.cost_estimated, t.cost.get("USD"), super::prices::usd_per_eur().filter(|r| *r > 0.)) {
+        (true, Some(usd), Some(r)) => Some(format!("≈ {} €", money(usd / r))),
+        _ => cost_text(t),
+    }
+}
+
+fn cost_label_with(cost: &BTreeMap<String, f64>, estimated: bool, usd_per_eur: Option<f64>) -> Option<String> {
     let parts: Vec<String> = cost
         .iter()
         .map(|(c, a)| {
-            let n = if (a.fract()).abs() < 1e-9 { format!("{a:.0}") } else { format!("{a:.2}").replace('.', ",") };
+            let n = if (a.fract()).abs() < 1e-9 { format!("{a:.0}") } else { money(*a) };
             match c.to_ascii_lowercase().as_str() {
                 "credits" | "credit" => format!("{n} {}", if (*a - 1.).abs() < 1e-9 { "crédito" } else { "créditos" }),
+                "usd" if estimated => match usd_per_eur.filter(|r| *r > 0.) {
+                    Some(r) => format!("≈ {} US$ · {} €", money(*a), money(a / r)),
+                    None => format!("≈ {} US$", money(*a)),
+                },
                 _ => format!("{n} {c}"),
             }
         })
@@ -230,24 +268,35 @@ fn tally_of(kind: ProviderKind, model: &str, req: &ChatRequest, done: &ChatDone,
             None => Tally { unreported: true, ..Default::default() },
         };
     }
-    match done.usage {
+    let mut t = match done.usage {
         Some(u) => Tally { sent: u.prompt_tokens as u64, received: u.completion_tokens as u64, ..Default::default() },
         None => {
             let sent_chars: usize = req.messages.iter().map(|m| m.content.chars().count()).sum();
             Tally { sent: folio_quill::budget::tokens_chars(sent_chars) as u64, received: folio_quill::budget::tokens_chars(answer_chars) as u64, estimated: true, ..Default::default() }
         }
+    };
+    if super::prices::priced(kind) {
+        match super::prices::estimate(kind, model, t.sent, t.received) {
+            Some(usd) => {
+                t.cost.insert("USD".into(), usd);
+                t.cost_estimated = true;
+            }
+            None => t.unpriced = true,
+        }
     }
+    t
 }
 
 /// Wraps every provider the app builds: each request's tokens go to the connection's day.
 pub struct Counting {
     inner: Box<dyn ChatProvider>,
     connection: String,
+    base_url: String,
 }
 
 impl Counting {
-    pub fn wrap(inner: Box<dyn ChatProvider>, connection: &str) -> Box<dyn ChatProvider> {
-        Box::new(Counting { inner, connection: connection.to_string() })
+    pub fn wrap(inner: Box<dyn ChatProvider>, connection: &str, base_url: &str) -> Box<dyn ChatProvider> {
+        Box::new(Counting { inner, connection: connection.to_string(), base_url: base_url.to_string() })
     }
 }
 
@@ -269,6 +318,8 @@ impl ChatProvider for Counting {
     }
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
         let mut chars = 0usize;
+        // the price page is read while the answer comes
+        super::prices::warm(self.inner.kind(), self.inner.model(), &self.base_url);
         let r = self.inner.chat(req, cancel, &mut |ev| {
             if let ChatEvent::Token(t) = &ev {
                 chars += t.chars().count();
@@ -340,16 +391,16 @@ mod tests {
     #[test]
     fn tallies_add_and_round_trip() {
         let mut a = Tally { sent: 10, received: 5, ..Default::default() };
-        a.add(&Tally { sent: 1, received: 2, cost: BTreeMap::from([("credits".into(), 1.0)]), estimated: true, unreported: false });
+        a.add(&Tally { sent: 1, received: 2, cost: BTreeMap::from([("credits".into(), 1.0)]), estimated: true, ..Default::default() });
         a.add(&Tally { cost: BTreeMap::from([("credits".into(), 2.0)]), ..Default::default() });
         assert_eq!((a.sent, a.received, a.tokens()), (11, 7, 18));
         assert_eq!(a.cost["credits"], 3.0);
         assert!(a.estimated);
         assert_eq!(Tally::from_json(&a.to_json()), a);
-        assert_eq!(cost_label(&a.cost).unwrap(), "3 créditos");
-        assert_eq!(cost_label(&BTreeMap::from([("credits".into(), 1.0)])).unwrap(), "1 crédito");
-        assert_eq!(cost_label(&BTreeMap::from([("USD".into(), 0.45)])).unwrap(), "0,45 USD");
-        assert!(cost_label(&BTreeMap::new()).is_none());
+        assert_eq!(cost_label_with(&a.cost, false, None).unwrap(), "3 créditos");
+        assert_eq!(cost_label_with(&BTreeMap::from([("credits".into(), 1.0)]), false, None).unwrap(), "1 crédito");
+        assert_eq!(cost_label_with(&BTreeMap::from([("USD".into(), 0.45)]), false, None).unwrap(), "0,45 USD");
+        assert!(cost_label_with(&BTreeMap::new(), false, None).is_none());
     }
 
     #[test]
@@ -375,5 +426,23 @@ mod tests {
         assert_eq!(limit_passed("c", 100), Some(150));
         assert_eq!(limit_passed("c", 100), None, "once a month");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod cost_tests {
+    use super::*;
+
+    #[test]
+    fn estimated_dollars_also_in_euros() {
+        let usd = BTreeMap::from([("USD".to_string(), 0.4512)]);
+        assert_eq!(cost_label_with(&usd, true, Some(1.0733)).unwrap(), "≈ 0,45 US$ · 0,42 €");
+        assert_eq!(cost_label_with(&usd, true, None).unwrap(), "≈ 0,45 US$");
+        assert_eq!(cost_label_with(&BTreeMap::from([("USD".to_string(), 0.0042)]), true, None).unwrap(), "≈ 0,0042 US$");
+        assert_eq!(cost_label_with(&BTreeMap::from([("credits".to_string(), 3.)]), false, None).unwrap(), "3 créditos");
+        let mut t = Tally { sent: 10, cost: usd, cost_estimated: true, ..Default::default() };
+        assert_eq!(Tally::from_json(&t.to_json()), t);
+        t.unpriced = true;
+        assert_eq!(Tally::from_json(&t.to_json()), t);
     }
 }

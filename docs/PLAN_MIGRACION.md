@@ -1427,4 +1427,25 @@ importación de Notion real de punta a punta.
 - Consumo: maqueta `crates/ui/mockup/quill/consumo.html` para que el dueño la valide antes de hacer nada. Primera
   revisión del dueño: nada de consumo por mensaje, solo el total de la conversación en una esquina. Segunda: el total abre Ajustes › Quill › Consumo; «Compactar ahora» en la tarjeta del medidor; consumo por conexión (dos claves de OpenAI, dos filas) y sin «Poner a cero». Aprobada salvo esos cambios, ya hechos en la maqueta.
 - Probado contra las API reales con claves de un proyecto de prueba del dueño (`crates/llm/tests/live_context.rs`, solo corre con `FOLIO_TEST_GEMINI_KEY`/`_ANTHROPIC_KEY`/`_MISTRAL_KEY`): Claude dice 1M en todos sus modelos; Gemini 1.048.576 en los de texto (8K los de voz, 32K el de imágenes).
+- Más proveedores (dueño: «lee documentación»): DeepSeek dice `context_window` en `/models`; OpenAI y Meta no lo dan
+  por la API, pero lo publican en sus páginas oficiales en Markdown (`developers.openai.com/api/docs/models/<id>.md`,
+  «Maximum input tokens»; `dev.meta.ai/docs/models.md`, columna «Context window»), que Folio lee sin clave
+  (`folio_llm::model_docs`). Probado contra las páginas reales (OpenAI 922.000, Meta 1.048.576). GitHub Copilot: Folio
+  pregunta con su orden `/context`, que no usa el modelo. Si un proveedor responde «no cabe» y dice su cifra (Meta lo
+  documenta), se usa esa cifra; si no, 3/4 de lo enviado.
+- Consumo hecho (`settings_usage.rs`, `usage.rs`): total de la conversación en la cabecera, línea en el medidor y
+  Ajustes › Quill › Consumo por conexión, con límite blando opcional. Probado en la app con el proveedor falso.
+- Gasto estimado (dueño, 2026-12-15: «el uso de Copilot 100 %» y «la estimación en euros y dólares de las propias
+  claves»): `prices.rs` + `folio_llm::pricing` leen el precio de cada modelo de la página oficial de precios del
+  proveedor (OpenAI, Anthropic, Google, Mistral, DeepSeek; una vez al día, mientras llega la respuesta) y el cambio
+  del día del BCE. Se muestra «≈ 0,45 US$ · 0,42 €», marcado como estimado, sin descuentos de caché. Si la página no
+  se lee, no hay cifra. De Meta no se encontró una página de precios legible: sin estimación. Lectores probados contra
+  las páginas reales (`FOLIO_TEST_DOCS=1`, `live_prices.rs`); la pantalla, en la app con un precio de prueba. En la
+  cabecera del chat solo euros; en la tarjeta y en Consumo, las dos monedas.
+- Copilot: tras cada respuesta, Folio lanza `/usage` en la misma sesión (no usa el modelo) y suma los créditos de IA
+  de esa pregunta. La cuota del mes que queda (desde el 1 de junio de 2026, créditos de IA: Pro 1.500, Pro+ 7.000,
+  Max 20.000) no la da ni el CLI ni ACP; la API REST de facturación necesita un token del usuario con permisos de
+  facturación y solo da lo gastado. Queda el enlace a GitHub. `/context` y `/usage` están sin probar con el Copilot
+  CLI real (su formato no está documentado): si no se entiende la respuesta, no se muestra cifra y el registro lo dice
+  (`acp: context asked`, `acp: session usage`).
 - Pendiente (dueño, para otra tarea): elegir el esfuerzo de razonamiento en los modelos en la nube.

@@ -147,6 +147,24 @@ fn bill_of(kind: ProviderKind) -> &'static str {
     }
 }
 
+/// How the estimated cost was made, or why there is none, for a connection with the user's key.
+pub(crate) fn price_note(t: &Tally, kind: ProviderKind) -> Option<String> {
+    let who = match kind {
+        ProviderKind::Anthropic => "Anthropic",
+        ProviderKind::Gemini => "Google",
+        k => provider_short(k),
+    };
+    if t.cost_estimated {
+        let eur = if super::prices::usd_per_eur().is_some() { " Euros con el cambio del día del Banco Central Europeo." } else { "" };
+        let short = if t.unpriced { " Faltan algunas preguntas: el precio no se pudo leer entonces." } else { "" };
+        Some(format!("Tokens contados por Folio × el precio que publica {who} para el modelo, sin descuentos de caché ni lotes.{eur}{short}"))
+    } else if t.unpriced && t.tokens() > 0 {
+        Some(format!("Sin estimación de gasto: no se pudo leer el precio que publica {who} para este modelo."))
+    } else {
+        None
+    }
+}
+
 /// «Cuenta de Folio en este equipo; no es la factura de Anthropic.»
 pub fn bill_note(kind: ProviderKind) -> String {
     if !kind.is_cloud() {
@@ -171,7 +189,7 @@ pub fn meter_line(t: &Tally, kind: ProviderKind) -> Option<String> {
         TotalShow::Counted if !kind.is_cloud() => Some(format!("Esta conversación: {} tokens · gratis", super::context::thousands(t.tokens() as usize))),
         TotalShow::Counted => {
             let mut s = format!("Esta conversación: {} tokens enviados · {} recibidos", super::context::thousands(t.sent as usize), super::context::thousands(t.received as usize));
-            if let Some(c) = usage::cost_label(&t.cost) {
+            if let Some(c) = usage::cost_text(&t) {
                 s.push_str(&format!(" · {c}"));
             }
             Some(s)
@@ -255,7 +273,7 @@ impl QuillHub {
                     d.child(format!("{} tokens", k_label(v.max(0.).round() as u64)))
                 });
                 el = el.child(number);
-                if let Some(c) = usage::cost_label(&total.cost) {
+                if let Some(c) = usage::cost_short(&total) {
                     el = el.child(div().flex_none().text_color(t.accent_text).child(format!("· {c}")));
                 }
             }
@@ -353,7 +371,7 @@ impl QuillHub {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_color(t.text_strong).font_weight(FontWeight::MEDIUM).child("Cuenta de Folio en este equipo; no es la factura del proveedor."))
-                    .child("Se guarda solo en este equipo. Ningún proveedor da el saldo ni el gasto en dinero con una clave normal, así que Folio no lo inventa: para el gasto real, usa el botón de cada conexión."),
+                    .child("Se guarda solo en este equipo. Ningún proveedor da el saldo ni el gasto en dinero con una clave normal: Folio lo estima con los precios que publica cada proveedor para cada modelo. Para el gasto real, usa el botón de cada conexión."),
             );
 
         let mut list = div().flex().flex_col().w_full();
@@ -432,7 +450,7 @@ impl QuillHub {
         let mut body = div().flex_1().min_w_0().flex().flex_col().gap(px(6.));
         if copilot && !counted {
             body = body.child(div().text_size(t.text_sm).text_color(t.text_secondary).child("GitHub Copilot no informa del consumo"));
-            body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child(match usage::cost_label(&month.cost) {
+            body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child(match usage::cost_text(&month) {
                 Some(cost) => format!("Este mes, según Copilot: {cost}. La cuota de peticiones premium solo está en GitHub."),
                 None => "Si lo informa en una sesión, se suma aquí (a veces en «créditos»). La cuota de peticiones premium solo está en GitHub.".to_string(),
             }));
@@ -487,9 +505,17 @@ impl QuillHub {
                         ),
                 );
             }
-            if let Some(cost) = usage::cost_label(&month.cost) {
-                let by = if copilot { "Copilot".to_string() } else { provider_short(kind).to_string() };
-                body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child(format!("Coste este mes, según {by}: {cost}")));
+            if let Some(cost) = usage::cost_text(&month) {
+                let line = if month.cost_estimated {
+                    format!("Gasto estimado este mes: {cost}")
+                } else {
+                    let by = if copilot { "Copilot".to_string() } else { provider_short(kind).to_string() };
+                    format!("Coste este mes, según {by}: {cost}")
+                };
+                body = body.child(div().text_size(t.text_xs).text_color(t.text_secondary).child(line));
+            }
+            if let Some(note) = price_note(&month, kind) {
+                body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child(note));
             }
             if month.estimated || today.estimated {
                 body = body.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Estimado en parte: este servidor no dice sus tokens y Folio los calcula por la longitud del texto."));
@@ -628,8 +654,14 @@ impl Render for UsageTip {
             let mut rows = div().flex().flex_col().gap(px(3.)).mt(t.space_1);
             rows = rows.child(kv("Enviados".into(), super::context::thousands(self.total.sent as usize), false));
             rows = rows.child(kv("Recibidos".into(), super::context::thousands(self.total.received as usize), false));
-            if let Some(c) = usage::cost_label(&self.total.cost) {
-                let k = if self.kind == ProviderKind::Copilot { "Coste según Copilot".to_string() } else { format!("Coste según {}", provider_short(self.kind)) };
+            if let Some(c) = usage::cost_text(&self.total) {
+                let k = if self.total.cost_estimated {
+                    "Gasto estimado".to_string()
+                } else if self.kind == ProviderKind::Copilot {
+                    "Coste según Copilot".to_string()
+                } else {
+                    format!("Coste según {}", provider_short(self.kind))
+                };
                 rows = rows.child(kv(k, c, true));
             } else if !self.kind.is_cloud() {
                 rows = rows.child(kv("Coste".into(), "gratis".into(), false));
@@ -637,6 +669,9 @@ impl Render for UsageTip {
             let mut foot = foot.child(bill_note(self.kind));
             if self.total.estimated {
                 foot = foot.child("Una parte es estimada: el servidor no dijo sus tokens.");
+            }
+            if let Some(note) = price_note(&self.total, self.kind) {
+                foot = foot.child(note);
             }
             card.child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_sm).text_color(t.text_strong).child("Total de esta conversación"))
                 .when(!who.is_empty(), |d| d.child(div().text_color(t.text_faint).child(who)))

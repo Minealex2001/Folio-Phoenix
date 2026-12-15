@@ -64,6 +64,7 @@ pub(crate) mod settings_usage;
 mod setup;
 mod setup_copilot;
 mod temporary;
+pub mod prices;
 pub mod usage;
 pub mod suggest;
 // Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.

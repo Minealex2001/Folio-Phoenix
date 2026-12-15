@@ -16,6 +16,7 @@ pub mod ollama;
 pub mod openai;
 mod logged;
 pub mod model_docs;
+pub mod pricing;
 mod sse;
 
 // Embedded engine, model catalogue, download, hardware rule (owner: engine agent).

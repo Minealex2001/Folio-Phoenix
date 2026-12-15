@@ -166,6 +166,10 @@ Decidido por el dueño (2026-12-10):
 - Quill en las reuniones (2026-12-15, `docs/QUILL_ARQUITECTURA.md`): la reunión es contexto, «Pregunta a Quill»,
   resumen y nombres de hablantes (`folio_quill::meeting_ai`, `quill/meeting.rs`). Solo se resume solo con modelo
   local; a la nube, solo con el botón.
+- Contexto y consumo (2026-12-15, detalle en el plan): **nada de cifras fijas de contexto ni de precios**; se leen de la
+  API o de la página oficial de cada proveedor (`folio_llm::model_docs`, `folio_llm::pricing`, `quill/context.rs`,
+  `quill/prices.rs`). Consumo por conexión en Ajustes › Quill › Consumo (`usage.rs`, `settings_usage.rs`): sin consumo
+  por mensaje y sin «Poner a cero». Copilot, con `/context` y `/usage` (sin probar con el CLI real).
 - Modelo por función (2026-12-15, `quill/settings_tasks.rs`, `prefs::Task`, `ProviderSetup::for_task`): chat, editor,
   resumen, nombres y preguntas de reunión eligen modelo; la memoria solo admite modelos de este equipo.
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
@@ -259,6 +263,8 @@ del evento externo y su proveedor.
   recortar), `FOLIO_MEETING_FILES`,
   `FOLIO_MODELS_DIR`,
   `FOLIO_QUILL_FAKE=1` (Quill con el proveedor falso, solo debug; `FOLIO_QUILL_FAKE_MODEL`, `_DELAY_MS`, `_AS=<proveedor>`),
+  `FOLIO_QUILL_FAKE_PRICE=<entrada>,<salida>` (US$ por millón) y `FOLIO_QUILL_FAKE_EUR=<US$ por euro>` (gasto estimado),
+  `FOLIO_TEST_DOCS=1` (pruebas de `folio-llm` contra las páginas oficiales de contexto y precios),
   `FOLIO_QUILL_FAKE_MODELS` (un guion por pregunta; guiones `fake-tool:<nombre>[:<json>]|…`, `fake-tool-badjson:`,
   `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_FAKE_CONTEXT=<tokens>` (contexto del modelo falso, para llegar a la compactación en pocas preguntas), `FOLIO_QUILL_LEARN_FAST=1`
   (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un

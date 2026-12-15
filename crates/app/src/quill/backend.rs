@@ -113,7 +113,7 @@ pub fn fake_model_for_question(kind: ProviderKind) -> Option<String> {
 /// Build the provider of `setup`: reads the key (keyring), starts the embedded engine if needed. Every request it
 /// makes is counted for the connection (`usage::Counting`).
 pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
-    make_provider_uncounted(setup, engine, cancel, step).map(|p| super::usage::Counting::wrap(p, &setup.key.id))
+    make_provider_uncounted(setup, engine, cancel, step).map(|p| super::usage::Counting::wrap(p, &setup.key.id, &setup.base_url))
 }
 
 fn make_provider_uncounted(setup: &ProviderSetup, engine: &EngineHandle, cancel: &CancelToken, step: &mut dyn FnMut(&str)) -> Result<Box<dyn ChatProvider>, LlmError> {
@@ -483,7 +483,7 @@ pub fn copilot_with_tools(
     let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: setup.base_url.clone(), model: setup.model.clone(), api_key: None, timeout: timeout_for(ProviderKind::Copilot) };
     let tools = AcpTools { mcp_servers: values, available, on_permission, on_tool };
     // (the CLI is found as for questions without tools: `FOLIO_COPILOT_CLI`, the PATH…)
-    super::usage::Counting::wrap(Box::new(CopilotAcp::new(cfg).with_tools(tools)), &setup.key.id)
+    super::usage::Counting::wrap(Box::new(CopilotAcp::new(cfg).with_tools(tools)), &setup.key.id, &setup.base_url)
 }
 
 /// Ask the model with those passages and the registry's tools (reads and changes through `host`), streaming the

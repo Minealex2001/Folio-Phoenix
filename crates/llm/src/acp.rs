@@ -371,6 +371,29 @@ impl CopilotAcp {
         let host = host_name(self.cfg.base_url.trim());
         Session::start(&cli, &args, (!host.is_empty()).then_some(host), self.cfg.timeout)
     }
+
+    /// What this session cost, from Copilot's own `/usage` («session usage metrics… each model's row also shows its own
+    /// AI credit consumption (for example, `1 AIC`)»; it does not invoke the model:
+    /// https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference). Kept as the session's
+    /// cost for [`take_session_cost`]. Quiet on failure: the answer is already there.
+    fn ask_session_usage(&self, s: &mut Session, sid: &str, cancel: &CancelToken) {
+        let mut text = String::new();
+        let mut on_update = |u: &Value| {
+            if u.get("sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk") {
+                text.push_str(u.pointer("/content/text").and_then(Value::as_str).unwrap_or(""));
+            }
+        };
+        let prompt = json!([{ "type": "text", "text": "/usage" }]);
+        if let Err(e) = s.call("session/prompt", json!({ "sessionId": sid, "prompt": prompt }), cancel, Some(sid), &mut on_update) {
+            folio_log::debug("acp: usage not asked", &[("why", folio_log::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+            return;
+        }
+        let credits = credits_of_text(&text);
+        folio_log::debug("acp: session usage", &[("credits", credits.into()), ("text_chars", text.chars().count().into())]);
+        if let Some(c) = credits {
+            set_session_cost(&self.cfg.model, (c, "credits".into()));
+        }
+    }
 }
 
 /// What the model picker offers when Copilot lists none: Copilot's own choice (its default or «auto»).
@@ -425,6 +448,9 @@ impl ChatProvider for CopilotAcp {
         let prompt = json!([{ "type": "text", "text": flatten(&req.messages) }]);
         let stop = s.call("session/prompt", json!({ "sessionId": sid, "prompt": prompt }), cancel, Some(&sid), &mut on_update)?;
         let reason = stop.get("stopReason").and_then(Value::as_str).unwrap_or("end_turn");
+        if reason != "cancelled" && !has_session_cost(&self.cfg.model) {
+            self.ask_session_usage(&mut s, &sid, cancel);
+        }
         match reason {
             "cancelled" => Err(LlmError::cancelled()),
             "refusal" => Err(LlmError::new(ErrorKind::BadRequest, "GitHub Copilot no quiso responder a esta pregunta.").with_detail("stopReason refusal")),
@@ -521,6 +547,35 @@ pub struct ReportedUsage {
 }
 
 static REPORTED: std::sync::Mutex<Option<std::collections::HashMap<String, ReportedUsage>>> = std::sync::Mutex::new(None);
+/// The last session's cost per model, until taken ([`take_session_cost`]).
+static SESSION_COST: std::sync::Mutex<Option<std::collections::HashMap<String, (f64, String)>>> = std::sync::Mutex::new(None);
+
+fn set_session_cost(model: &str, cost: (f64, String)) {
+    SESSION_COST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(model_key(model), cost);
+}
+
+fn has_session_cost(model: &str) -> bool {
+    SESSION_COST.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&model_key(model)))
+}
+
+/// The AI credits in the text of Copilot's `/usage` («… 1 AIC», «0.33 AIC»): the largest figure, which is the total
+/// when there is a total line and the only model's otherwise. The format is not documented: tolerant on purpose.
+pub fn credits_of_text(text: &str) -> Option<f64> {
+    let words: Vec<&str> = text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '|' | ':' | '[' | ']')).filter(|w| !w.is_empty()).collect();
+    let mut best: Option<f64> = None;
+    for (i, w) in words.iter().enumerate() {
+        let (num, unit) = match w.to_ascii_lowercase().strip_suffix("aic") {
+            Some(n) if !n.is_empty() => (n.to_string(), true),
+            _ => (w.to_string(), words.get(i + 1).is_some_and(|n| n.eq_ignore_ascii_case("aic") || n.to_ascii_lowercase().starts_with("credit"))),
+        };
+        if unit {
+            if let Ok(v) = num.replace(',', ".").parse::<f64>() {
+                best = Some(best.map_or(v, |b: f64| b.max(v)));
+            }
+        }
+    }
+    best
+}
 
 fn model_key(model: &str) -> String {
     let m = model.trim();
@@ -533,6 +588,9 @@ pub fn record_usage(model: &str, u: &Value) {
     let used = u.get("used").and_then(Value::as_u64).unwrap_or(0);
     let cost = u.get("cost").filter(|c| !c.is_null()).and_then(|c| Some((c.get("amount")?.as_f64()?, c.get("currency").and_then(Value::as_str).unwrap_or("").to_string())));
     folio_log::debug("acp: usage update", &[("size", (size as u64).into()), ("used", used.into()), ("has_cost", cost.is_some().into())]);
+    if let Some(c) = cost.clone() {
+        set_session_cost(model, c);
+    }
     REPORTED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(model_key(model), ReportedUsage { size, used, cost });
 }
 
@@ -544,7 +602,7 @@ pub fn reported_usage(model: &str) -> Option<ReportedUsage> {
 
 /// The cost of the last session (Copilot opens one per question), once: `None` when it sent none or it was taken.
 pub fn take_session_cost(model: &str) -> Option<(f64, String)> {
-    REPORTED.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.get_mut(&model_key(model))?.cost.take()
+    SESSION_COST.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.remove(&model_key(model))
 }
 
 /// The model's context window as Copilot reported it.
@@ -1001,6 +1059,14 @@ mod tests {
         assert!(p.contains("<conversacion>\nUsuario:\nHola\n\nQuill:\nHola, dime.\n</conversacion>"));
         assert!(p.ends_with("Usuario:\n¿Qué hay hoy?"));
         assert_eq!(flatten(&[msg(Role::User, "solo")]), "Usuario:\nsolo");
+    }
+
+    #[test]
+    fn credits_from_the_usage_command() {
+        assert_eq!(credits_of_text("gpt-x  12.3k in · 800 out  1 AIC"), Some(1.0));
+        assert_eq!(credits_of_text("model-a 0.33 AIC\nmodel-b 1 AIC\nTotal: 1.33 AIC"), Some(1.33));
+        assert_eq!(credits_of_text("Credits used: 2 credits"), Some(2.0));
+        assert_eq!(credits_of_text("Requests: 3"), None);
     }
 
     #[test]
