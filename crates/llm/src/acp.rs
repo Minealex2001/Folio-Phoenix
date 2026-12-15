@@ -22,14 +22,31 @@
 //! Seen with Copilot CLI 1.0.126 without a sign-in: `initialize` answers `authMethods: [{id: "copilot-login", …}]`
 //! and `session/new` answers the error `-32000 «Authentication required»` (reported as [`ErrorKind::Auth`]).
 //!
-//! Copilot is an agent with its own tools (shell, files, web). Quill only asks it questions: it starts with
-//! `--available-tools` and no tool named (none offered to the model), in an empty folder of its own as the working
-//! directory, with no file or terminal capability, and every permission request refused. Quill's own tools (search
-//! the notebook, change pages) are not offered to it: the first round answers `ToolsUnsupported` and Quill asks
-//! again with the passages it found itself (as for a model without tools).
+//! Copilot is an agent with its own tools (shell, files, web). By default Quill only asks it questions: it starts with
+//! `--available-tools=` (an empty list: no tool reaches the model) and `--disable-builtin-mcps`, in an empty folder of
+//! its own as the working directory, with no file or terminal capability, and every permission request refused.
+//! Quill's own tools (search the notebook, change pages) are not offered to it: the first round answers
+//! `ToolsUnsupported` and Quill asks again with the passages it found itself (as for a model without tools).
+//!
+//! Seen with Copilot CLI 1.0.126 and a stand-in model (BYOK, `COPILOT_PROVIDER_BASE_URL`), 2026-12-15:
+//! `--available-tools` followed by another flag (what Folio passed before) does **not** restrict anything: the model
+//! got `bash`, `view`, `create`, `edit`, `web_fetch`… The value has to be attached (`--available-tools=`).
+//! `--available-tools=<a>,<b>` keeps only the tools of the MCP servers named `a` and `b` (a server's tools reach the
+//! model as `<server>-<tool>`), built-in tools included in the filter.
+//!
+//! With [`AcpTools`] («Dejar que Copilot use herramientas», off by default) `session/new` carries the MCP servers the
+//! app passes (the external servers enabled for Quill and Folio's own local server) and only their tools are
+//! available; Copilot's shell and file tools stay off. Every `session/request_permission` goes to
+//! [`AcpTools::on_permission`] (the app shows Quill's permission card and answers with one of the options the agent
+//! offered: `allow_once`, `allow_always` only if offered, `reject_once`), and `tool_call` / `tool_call_update`
+//! notifications to [`AcpTools::on_tool`]. Seen with 1.0.126: Copilot asks before every MCP tool call, with the
+//! options `allow_once`, `allow_always`, `reject_once`; its `tool_call` title is `<server>-<tool>`, the permission's
+//! is the bare tool name (the call id links both).
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -127,21 +144,98 @@ pub fn start_login(cli: &Path, host: &str) -> std::io::Result<Child> {
     command(cli, &args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
 }
 
+/// A permission the agent asks for (`session/request_permission`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PermissionAsk {
+    pub tool_call_id: String,
+    /// The MCP server, when the call is one of the servers Folio passed (`None`: something else).
+    pub server: Option<String>,
+    /// The tool's name (without the server).
+    pub tool: String,
+    /// The arguments the agent wants to send.
+    pub input: Value,
+    /// The kinds the agent offers (`allow_once`, `allow_always`, `reject_once`, `reject_always`).
+    pub kinds: Vec<String>,
+}
+
+impl PermissionAsk {
+    pub fn offers(&self, kind: &str) -> bool {
+        self.kinds.iter().any(|k| k == kind)
+    }
+}
+
+/// The user's answer to a [`PermissionAsk`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionAnswer {
+    AllowOnce,
+    /// Only when the agent offered `allow_always` (otherwise it counts as once).
+    AllowAlways,
+    Reject,
+}
+
+/// A tool call of the agent, as it goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AcpToolEvent {
+    Started { id: String, server: Option<String>, tool: String, input: Value },
+    Finished { id: String, ok: bool, text: String },
+}
+
+/// What Copilot may use («Dejar que Copilot use herramientas»; see the module docs).
+#[derive(Clone)]
+pub struct AcpTools {
+    /// `mcpServers` of `session/new` (ACP `McpServer` objects: stdio `{name, command, args, env}` or
+    /// `{type: "http", name, url, headers}`). The names must not contain `-` (Copilot joins `<server>-<tool>`).
+    pub mcp_servers: Vec<Value>,
+    /// What `--available-tools=` lists: server names (all their tools) or `<server>-<tool>` names. Empty: every
+    /// server of `mcp_servers`.
+    pub available: Vec<String>,
+    /// Called on the session's thread for every permission; it may block until the user answers. `None`: the turn
+    /// was stopped or the request cannot be shown.
+    pub on_permission: Arc<dyn Fn(&PermissionAsk) -> Option<PermissionAnswer> + Send + Sync>,
+    pub on_tool: Arc<dyn Fn(AcpToolEvent) + Send + Sync>,
+}
+
+impl AcpTools {
+    fn names(&self) -> Vec<String> {
+        self.mcp_servers.iter().filter_map(|s| s.get("name").and_then(Value::as_str)).map(str::to_string).collect()
+    }
+}
+
 /// GitHub Copilot through its CLI's ACP server. `cfg.base_url`: the GitHub host for a GitHub Enterprise Cloud with
 /// data residency (`https://empresa.ghe.com`, [`normalize_host`]); empty: github.com.
 pub struct CopilotAcp {
     cfg: ProviderConfig,
     cli: Option<PathBuf>,
+    tools: Option<AcpTools>,
 }
 
 impl CopilotAcp {
     pub fn new(cfg: ProviderConfig) -> Self {
-        Self { cfg, cli: None }
+        Self { cfg, cli: None, tools: None }
     }
 
     /// With this CLI rather than the one found (tests).
     pub fn with_cli(cfg: ProviderConfig, cli: PathBuf) -> Self {
-        Self { cfg, cli: Some(cli) }
+        Self { cfg, cli: Some(cli), tools: None }
+    }
+
+    /// Let Copilot use these MCP servers, asking the user through `tools.on_permission`.
+    pub fn with_tools(mut self, tools: AcpTools) -> Self {
+        self.tools = Some(tools);
+        self
+    }
+
+    /// The arguments Copilot starts with.
+    pub fn args(&self) -> Vec<String> {
+        let names = self.tools.as_ref().map(|t| if t.available.is_empty() { t.names() } else { t.available.clone() }).unwrap_or_default();
+        // attached value: a separate one is not read as the list (module docs)
+        let mut args = vec!["--acp".to_string(), "--stdio".to_string(), format!("--available-tools={}", names.join(",")), "--disable-builtin-mcps".to_string(), "--no-auto-update".to_string()];
+        let model = self.cfg.model.trim();
+        if !model.is_empty() && model != DEFAULT_MODEL {
+            args.push("--model".into());
+            args.push(model.into());
+        }
+        args
     }
 
     fn cli(&self) -> Result<PathBuf, LlmError> {
@@ -150,12 +244,7 @@ impl CopilotAcp {
 
     fn start(&self) -> Result<Session, LlmError> {
         let cli = self.cli()?;
-        let mut args = vec!["--acp".to_string(), "--stdio".to_string(), "--available-tools".to_string(), "--no-auto-update".to_string()];
-        let model = self.cfg.model.trim();
-        if !model.is_empty() && model != DEFAULT_MODEL {
-            args.push("--model".into());
-            args.push(model.into());
-        }
+        let args = self.args();
         let host = host_name(self.cfg.base_url.trim());
         Session::start(&cli, &args, (!host.is_empty()).then_some(host), self.cfg.timeout)
     }
@@ -190,7 +279,9 @@ impl ChatProvider for CopilotAcp {
             return Err(LlmError::cancelled());
         }
         let mut s = self.start()?;
-        let sid = s.open(cancel)?;
+        s.tools = self.tools.clone();
+        let servers = self.tools.as_ref().map(|t| t.mcp_servers.clone()).unwrap_or_default();
+        let sid = s.open(cancel, servers)?;
         let started = Instant::now();
         let mut ttft = None;
         let mut on_update = |u: &Value| {
@@ -296,6 +387,9 @@ struct Session {
     next_id: u64,
     timeout: Duration,
     cwd: tempfile::TempDir,
+    tools: Option<AcpTools>,
+    /// `tool_call` titles by call id (`<server>-<tool>`), to know the server of a permission.
+    titles: HashMap<String, String>,
 }
 
 /// Spawn, trying again for a moment when Linux says «Text file busy» (ETXTBSY): the CLI was just written (an
@@ -341,7 +435,7 @@ impl Session {
                 }
             })
             .map_err(|_| LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI."))?;
-        let mut s = Self { child, stdin, lines, next_id: 0, timeout, cwd };
+        let mut s = Self { child, stdin, lines, next_id: 0, timeout, cwd, tools: None, titles: HashMap::new() };
         let cancel = CancelToken::new();
         let init = json!({
             "protocolVersion": PROTOCOL_VERSION,
@@ -356,9 +450,9 @@ impl Session {
         self.cwd.path().to_string_lossy().into_owned()
     }
 
-    /// A new session in the empty folder, with no MCP servers.
-    fn open(&mut self, cancel: &CancelToken) -> Result<String, LlmError> {
-        let r = self.call("session/new", json!({ "cwd": self.cwd_str(), "mcpServers": [] }), cancel, None, &mut |_| {})?;
+    /// A new session in the empty folder, with these MCP servers (none: only questions).
+    fn open(&mut self, cancel: &CancelToken, servers: Vec<Value>) -> Result<String, LlmError> {
+        let r = self.call("session/new", json!({ "cwd": self.cwd_str(), "mcpServers": servers }), cancel, None, &mut |_| {})?;
         r.get("sessionId").and_then(Value::as_str).map(str::to_string).ok_or_else(garbled)
     }
 
@@ -406,6 +500,7 @@ impl Session {
                 // a notification
                 (None, Some("session/update")) => {
                     if let Some(u) = msg.pointer("/params/update") {
+                        self.tool_update(u);
                         on_update(u);
                     }
                 }
@@ -413,7 +508,8 @@ impl Session {
                 // a request from the agent: nothing is allowed, nothing else is offered
                 (Some(rid), Some(m)) => {
                     let reply = if m == "session/request_permission" {
-                        json!({ "jsonrpc": "2.0", "id": rid, "result": { "outcome": { "outcome": "cancelled" } } })
+                        let outcome = self.permission(msg.get("params").unwrap_or(&Value::Null), cancel);
+                        json!({ "jsonrpc": "2.0", "id": rid, "result": { "outcome": outcome } })
                     } else {
                         json!({ "jsonrpc": "2.0", "id": rid, "error": { "code": -32601, "message": "Folio no ofrece este método" } })
                     };
@@ -428,6 +524,82 @@ impl Session {
                 }
                 (Some(_), None) => {}
             }
+        }
+    }
+}
+
+impl Session {
+    /// The server and tool of a call: the `tool_call` title `<server>-<tool>` when the server is one Folio passed.
+    fn split(&self, title: &str) -> (Option<String>, String) {
+        // by the servers' names (`available` may list tools, `<server>-<tool>`); the longest first, so `jira_2` wins
+        // over `jira`
+        let mut names = self.tools.as_ref().map(|t| t.names()).unwrap_or_default();
+        names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        for n in names {
+            if let Some(t) = title.strip_prefix(&format!("{n}-")) {
+                return (Some(n), t.to_string());
+            }
+        }
+        (None, title.to_string())
+    }
+
+    fn tool_update(&mut self, u: &Value) {
+        let Some(tools) = self.tools.clone() else { return };
+        let kind = u.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
+        let id = u.get("toolCallId").and_then(Value::as_str).unwrap_or("").to_string();
+        if id.is_empty() {
+            return;
+        }
+        match kind {
+            "tool_call" => {
+                let title = u.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+                let (server, tool) = self.split(&title);
+                self.titles.insert(id.clone(), title);
+                (tools.on_tool)(AcpToolEvent::Started { id, server, tool, input: u.get("rawInput").cloned().unwrap_or(Value::Null) });
+            }
+            "tool_call_update" => {
+                let status = u.get("status").and_then(Value::as_str).unwrap_or("");
+                if status == "completed" || status == "failed" {
+                    let text = u
+                        .get("content")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(|c| c.pointer("/content/text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"))
+                        .unwrap_or_default();
+                    (tools.on_tool)(AcpToolEvent::Finished { id, ok: status == "completed", text });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The outcome of a `session/request_permission`: the user's answer through [`AcpTools::on_permission`], mapped to
+    /// one of the options the agent offered; without tools (or no answer), cancelled.
+    fn permission(&mut self, params: &Value, cancel: &CancelToken) -> Value {
+        let cancelled = json!({ "outcome": "cancelled" });
+        let Some(tools) = self.tools.clone() else { return cancelled };
+        if cancel.is_cancelled() {
+            return cancelled;
+        }
+        let tc = params.get("toolCall").cloned().unwrap_or(Value::Null);
+        let id = tc.get("toolCallId").and_then(Value::as_str).unwrap_or("").to_string();
+        let title = self.titles.get(&id).cloned().or_else(|| tc.get("title").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+        let (server, mut tool) = self.split(&title);
+        if server.is_none() {
+            // only the bare name: keep what the permission says
+            tool = tc.get("title").and_then(Value::as_str).unwrap_or(&tool).to_string();
+        }
+        let options: Vec<(String, String)> = params
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|o| Some((o.get("optionId")?.as_str()?.to_string(), o.get("kind")?.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
+        let ask = PermissionAsk { tool_call_id: id, server, tool, input: tc.get("rawInput").cloned().unwrap_or(Value::Null), kinds: options.iter().map(|o| o.1.clone()).collect() };
+        let pick = |kinds: &[&str]| kinds.iter().find_map(|k| options.iter().find(|o| o.1 == *k)).map(|o| json!({ "outcome": "selected", "optionId": o.0 }));
+        match (tools.on_permission)(&ask) {
+            Some(PermissionAnswer::AllowAlways) => pick(&["allow_always", "allow_once"]).unwrap_or(cancelled),
+            Some(PermissionAnswer::AllowOnce) => pick(&["allow_once"]).unwrap_or(cancelled),
+            Some(PermissionAnswer::Reject) => pick(&["reject_once", "reject_always"]).unwrap_or(cancelled),
+            None => cancelled,
         }
     }
 }
@@ -564,11 +736,78 @@ read l
         assert_eq!(prompt["method"], "session/prompt");
         assert!(prompt["params"]["prompt"][0]["text"].as_str().unwrap().ends_with("Usuario:\nHola"));
         let args = std::fs::read_to_string(format!("{}.args", log.display())).unwrap();
-        assert_eq!(args.trim(), "--acp --stdio --available-tools --no-auto-update --model gpt-x");
+        assert_eq!(args.trim(), "--acp --stdio --available-tools= --disable-builtin-mcps --no-auto-update --model gpt-x");
         assert_eq!(std::fs::read_to_string(format!("{}.host", log.display())).unwrap().trim(), "empresa.ghe.com");
         // Quill's own tools are not offered: it asks again without them
         let with_tools = ChatRequest { tools: vec![ToolSpec { name: "x".into(), description: String::new(), parameters: json!({}) }], ..Default::default() };
         assert_eq!(p.chat(&with_tools, &CancelToken::new(), &mut |_| {}).unwrap_err().kind, ErrorKind::ToolsUnsupported);
+    }
+
+    /// With tools: the servers go in `session/new`, only their tools are available, the permission goes to the app
+    /// (its answer mapped to the agent's options) and the tool calls are reported.
+    #[cfg(unix)]
+    #[test]
+    fn with_tools_the_servers_go_along_and_permissions_ask_the_app() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::Mutex;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let script = dir.path().join("copilot");
+        std::fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+echo "$@" > "{log}.args"
+read l; echo '{{"jsonrpc":"2.0","id":0,"result":{{"protocolVersion":1,"agentCapabilities":{{}},"authMethods":[]}}}}'
+read -r l; printf "%s\n" "$l" > "{log}.new"; echo '{{"jsonrpc":"2.0","id":1,"result":{{"sessionId":"s1"}}}}'
+read -r l
+echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"tool_call","toolCallId":"c1","title":"jira-search","kind":"other","status":"pending","rawInput":{{"q":"x"}}}}}}}}'
+echo '{{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{{"sessionId":"s1","toolCall":{{"toolCallId":"c1","title":"search","rawInput":{{"q":"x"}}}},"options":[{{"optionId":"a1","kind":"allow_once"}},{{"optionId":"a2","kind":"allow_always"}},{{"optionId":"r1","kind":"reject_once"}}]}}}}'
+read -r l; printf "%s\n" "$l" > "{log}.perm"
+echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"tool_call_update","toolCallId":"c1","status":"completed","content":[{{"type":"content","content":{{"type":"text","text":"PROJ-1"}}}}]}}}}}}'
+echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Hecho"}}}}}}}}'
+echo '{{"jsonrpc":"2.0","id":2,"result":{{"stopReason":"end_turn"}}}}'
+read l
+"#,
+                log = log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let asked: Arc<Mutex<Vec<PermissionAsk>>> = Arc::default();
+        let events: Arc<Mutex<Vec<AcpToolEvent>>> = Arc::default();
+        let (a2, e2) = (asked.clone(), events.clone());
+        let tools = AcpTools {
+            mcp_servers: vec![json!({"name": "jira", "command": "jira-mcp", "args": [], "env": []}), json!({"type": "http", "name": "folio", "url": "http://127.0.0.1:1/mcp", "headers": []})],
+            // per tool, as Folio passes them when the tools were listed
+            available: vec!["jira-search".into(), "folio".into()],
+            on_permission: Arc::new(move |a| {
+                a2.lock().unwrap().push(a.clone());
+                Some(PermissionAnswer::AllowAlways)
+            }),
+            on_tool: Arc::new(move |e| e2.lock().unwrap().push(e)),
+        };
+        let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: String::new(), model: String::new(), api_key: None, timeout: Duration::from_secs(10) };
+        let p = CopilotAcp::with_cli(cfg, script.clone()).with_tools(tools);
+        let mut out = String::new();
+        p.chat(&ChatRequest { messages: vec![msg(Role::User, "Busca")], ..Default::default() }, &CancelToken::new(), &mut |e| if let ChatEvent::Token(t) = e { out.push_str(&t) }).unwrap();
+        assert_eq!(out, "Hecho");
+        let args = std::fs::read_to_string(format!("{}.args", log.display())).unwrap();
+        assert_eq!(args.trim(), "--acp --stdio --available-tools=jira-search,folio --disable-builtin-mcps --no-auto-update");
+        let new: Value = serde_json::from_str(&std::fs::read_to_string(format!("{}.new", log.display())).unwrap()).unwrap();
+        assert_eq!(new["params"]["mcpServers"][0]["name"], "jira");
+        assert_eq!(new["params"]["mcpServers"][1]["type"], "http");
+        let a = asked.lock().unwrap().clone();
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].server.as_deref(), a[0].tool.as_str()), (Some("jira"), "search"));
+        assert_eq!(a[0].input, json!({"q": "x"}));
+        assert!(a[0].offers("allow_always"));
+        let perm: Value = serde_json::from_str(&std::fs::read_to_string(format!("{}.perm", log.display())).unwrap()).unwrap();
+        assert_eq!(perm["id"], 7);
+        assert_eq!(perm["result"]["outcome"], json!({"outcome": "selected", "optionId": "a2"}));
+        let ev = events.lock().unwrap().clone();
+        assert_eq!(ev[0], AcpToolEvent::Started { id: "c1".into(), server: Some("jira".into()), tool: "search".into(), input: json!({"q": "x"}) });
+        assert_eq!(ev[1], AcpToolEvent::Finished { id: "c1".into(), ok: true, text: "PROJ-1".into() });
     }
 
     #[cfg(unix)]

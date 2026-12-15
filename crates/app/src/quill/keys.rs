@@ -124,6 +124,21 @@ fn erase(name: &str) {
     }
 }
 
+/// Save any secret of Quill under its own entry name (blocking): external MCP servers (`ext_mcp.rs`).
+pub fn put_named(name: &str, value: &str) -> Result<KeyPlace, String> {
+    put(name, value)
+}
+
+/// Read a secret saved with [`put_named`] (blocking).
+pub fn read_named(name: &str) -> Option<(Zeroizing<String>, KeyPlace)> {
+    read(name)
+}
+
+/// Remove a secret saved with [`put_named`] everywhere (blocking).
+pub fn erase_named(name: &str) {
+    erase(name)
+}
+
 /// Save a connection's key (blocking). Returns where it went. A migrated connection's old entry is removed: the
 /// new key replaces it.
 pub fn save(r: &KeyRef, key: &str) -> Result<KeyPlace, String> {

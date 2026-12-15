@@ -28,11 +28,14 @@ pub struct AskOptions {
     pub images: Vec<folio_llm::ImagePart>,
     /// The user's profile from the memory (`memory::profile`), always in the system prompt. Empty in a temporary chat.
     pub profile: Vec<crate::memory::ProfileFact>,
+    /// The model is an agent that brings its own tools (GitHub Copilot with «Dejar que Copilot use herramientas»):
+    /// rule 4 says it may use them and that Folio asks first ([`crate::prompt::AGENT_TOOLS_RULE`]).
+    pub agent_tools: bool,
 }
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new() }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), agent_tools: false }
     }
 }
 
@@ -71,6 +74,11 @@ pub fn answer_with(
     on_token: &mut dyn FnMut(&str),
 ) -> Result<Answer, LlmError> {
     let mut messages = build_messages(question, history, sources, today, opts.history_chars);
+    if opts.agent_tools
+        && let Some(sys) = messages.first_mut().filter(|m| m.role == folio_llm::Role::System)
+    {
+        sys.content = crate::prompt::with_agent_tools(&sys.content);
+    }
     crate::prompt::add_profile(&mut messages, &opts.profile);
     add_summary(&mut messages, opts.summary.as_deref());
     crate::prompt::attach_images(&mut messages, &opts.images);
@@ -120,6 +128,12 @@ pub fn answer_with_tools(
     crate::prompt::add_profile(&mut messages, &opts.profile);
     add_summary(&mut messages, opts.summary.as_deref());
     crate::prompt::attach_images(&mut messages, &opts.images);
+    if tools.iter().any(|t| crate::external::is_external(&t.name))
+        && let Some(sys) = messages.first_mut().filter(|m| m.role == folio_llm::Role::System)
+        && let Some(at) = sys.content.find(crate::prompt::TOOL_RULES)
+    {
+        sys.content.insert_str(at + crate::prompt::TOOL_RULES.len(), &format!("\n{}", crate::prompt::EXTERNAL_TOOL_RULES));
+    }
     let summary = opts.summary.as_deref().map(crate::budget::summary_block).unwrap_or_default();
     let input = TurnInput {
         request: ChatRequest {

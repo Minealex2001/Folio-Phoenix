@@ -1381,3 +1381,13 @@ de datos pasan a propiedades con su tipo (`crates/interop/src/notion_props.rs`; 
 exportaciones reales de los activos de prueba de AppFlowy-Collab; el formato en español es supuesto, sin
 exportación real) y las etiquetas del front matter van a las de la página. Sin probar en la app: una
 importación de Notion real de punta a punta.
+
+## Quill usa servidores MCP de fuera y Copilot con herramientas (2026-12-15)
+
+- Hecho: cliente MCP propio (`crates/mcp/src/client/`: stdio, Streamable HTTP, cabecera u OAuth), Ajustes › Quill ›
+  «Herramientas externas» (añadir, pegar la configuración de Claude Desktop/Cursor/VS Code, probar, reglas por
+  herramienta), tarjeta de permiso en cada uso y lo que devuelven tratado como datos de fuera. Copilot puede usar
+  esos servidores y el de Folio si se enciende «Dejar que GitHub Copilot use herramientas» (apagado por defecto),
+  con sus herramientas propias apagadas (`--available-tools=` y `--disable-builtin-mcps`: antes no se apagaban).
+- Sin probar: OAuth desde la interfaz en un navegador real, servidores reales (Jira) y una cuenta real de Copilot.
+  Windows y macOS: solo compila.

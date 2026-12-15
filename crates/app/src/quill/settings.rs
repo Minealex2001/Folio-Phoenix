@@ -29,6 +29,8 @@ impl QuillHub {
             super::SettingsPage::Permissions => self.settings_permissions(cx),
             // Drawn by Ajustes itself (`settings_mcp::section`).
             super::SettingsPage::Apps => div().into_any_element(),
+            // Drawn by Ajustes itself (`settings_ext_mcp::section`).
+            super::SettingsPage::External => div().into_any_element(),
         };
         fade_in(div().w_full().child(body), replay_id("quill-settings", page as usize), &t).into_any_element()
     }
@@ -257,6 +259,8 @@ impl QuillHub {
         }
         if c.kind == ProviderKind::Copilot {
             facts.push(c.custom_url().map(|u| u.trim_start_matches("https://").to_string()).unwrap_or_else(|| "github.com".into()));
+            // Ajustes › Quill › Herramientas externas › «Dejar que GitHub Copilot use herramientas»
+            facts.push(if self.prefs.copilot_tools { "con herramientas (te pregunta antes de cada uso)".into() } else { "solo preguntar, sin herramientas".into() });
         }
         if c.kind.needs_key() {
             facts.push(match keys::known(&c.id) {

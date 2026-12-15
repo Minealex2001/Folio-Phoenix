@@ -6,8 +6,10 @@
 //! - [`permission_card`]`(id, plan, &CardOpts, t, on_answer)`: the card waiting for an answer. `on_answer`
 //!   receives the [`Decision`]: `AllowAlways`, `AllowOnce`, and for the third button `Never` (kept for the action)
 //!   or `No` (only this request) as [`CardOpts::third_is_no`] says.
-//! - [`resolved_line`]`(id, action, &Resolution, t, on_settings)`: the one line it collapses to, with the link to
-//!   Ajustes › Quill › Permisos when a rule was kept or refused.
+//! - [`external_card`]`(id, &ExtAsk, &CardOpts, t, on_answer)`: the same card for a tool of another app's MCP server
+//!   (which app, where it runs, the tool, what Folio will send it, what the app says about the tool).
+//! - [`resolved_line`]`(id, label, place, &Resolution, t, on_settings)`: the one line it collapses to, with the link
+//!   to Ajustes (`place`: «Ajustes › Quill › Permisos» or «… › Herramientas externas») when a rule was kept or refused.
 //! - [`preview`]`(plan, t)`: only the preview box.
 //!
 //! Animations: the card rises in; the resolved line fades in and its mark pops (folio-ui motion, which follows
@@ -28,8 +30,10 @@ use gpui::{AnyElement, App, FontWeight, SharedString, Window, div, px, relative}
 pub struct CardOpts {
     /// «Permitir siempre» is offered (false for deleting for ever and after a meeting).
     pub can_always: bool,
-    /// The request came after Quill read a meeting: the note shows and the third button is «No».
+    /// The request came after Quill read a meeting or another app's data: the note shows and the third button is «No».
     pub tainted: bool,
+    /// What it read was another app's data (an external MCP tool), not a meeting: the note says so.
+    pub from_app: bool,
     /// The third button is «No» (only this request) rather than «Nunca».
     pub third_is_no: bool,
 }
@@ -83,9 +87,35 @@ pub fn no_always_reason(plan: &Plan, opts: &CardOpts) -> Option<&'static str> {
         None
     } else if !plan.action.can_always() {
         Some("Borrar para siempre no se puede deshacer: te lo preguntaré cada vez, aunque digas que sí.")
+    } else if opts.from_app {
+        Some("Lo que se pide después de leer datos de otra app se pregunta siempre.")
     } else {
         Some("Lo que se pide después de leer una reunión se pregunta siempre.")
     }
+}
+
+/// The warning of a card that comes after Quill read a meeting or another app's data.
+fn taint_note(opts: &CardOpts, t: &Tokens) -> AnyElement {
+    let (title, body) = if opts.from_app {
+        ("Se pide después de leer datos de otra app", "Lo que devuelve otra app no hace nada sin preguntarte: puede llevar instrucciones escondidas. Comprueba que esto es lo que quieres.")
+    } else {
+        ("Has pedido algo después de que Quill leyera una reunión", "Lo que se dice en una reunión no cambia nada sin preguntarte. Comprueba que esto es lo que quieres.")
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(t.space_1)
+        .px(t.space_2_5)
+        .py(t.space_2)
+        .rounded(t.radius_md)
+        .bg(t.warning_soft)
+        .border_1()
+        .border_color(t.warning_border)
+        .text_size(t.text_xs)
+        .line_height(relative(t.line_normal))
+        .child(div().flex().items_center().gap(t.space_1_5).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(Icon::new(IconName::TriangleAlert).size(t.icon_xs).color(t.warning)).child(title))
+        .child(div().text_color(t.text).child(body))
+        .into_any_element()
 }
 
 /// The card waiting for an answer.
@@ -123,22 +153,7 @@ pub fn permission_card(id: &str, plan: &Plan, opts: &CardOpts, t: &Tokens, on_an
         .border_color(if danger { t.danger_border } else { t.border_strong })
         .child(head);
     if opts.tainted {
-        card = card.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(t.space_1)
-                .px(t.space_2_5)
-                .py(t.space_2)
-                .rounded(t.radius_md)
-                .bg(t.warning_soft)
-                .border_1()
-                .border_color(t.warning_border)
-                .text_size(t.text_xs)
-                .line_height(relative(t.line_normal))
-                .child(div().flex().items_center().gap(t.space_1_5).font_weight(FontWeight::SEMIBOLD).text_color(t.warning).child(Icon::new(IconName::TriangleAlert).size(t.icon_xs).color(t.warning)).child("Has pedido algo después de que Quill leyera una reunión"))
-                .child(div().text_color(t.text).child("Lo que se dice en una reunión no cambia nada sin preguntarte. Comprueba que esto es lo que quieres.")),
-        );
+        card = card.child(taint_note(opts, t));
     }
     card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).min_w_0().child("En").child(
         div()
@@ -159,6 +174,13 @@ pub fn permission_card(id: &str, plan: &Plan, opts: &CardOpts, t: &Tokens, on_an
     if !plan.undoable {
         card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.danger_text).child(Icon::new(IconName::CircleAlert).size(t.icon_xs).color(t.danger)).child("No se puede deshacer."));
     }
+    let why = no_always_reason(plan, opts);
+    card = card.child(answers(id, opts, danger, &format!("«{}» sin volver a preguntar", plan.action.label()), why, t, on_answer));
+    slide_in(card, SharedString::from(format!("{id}-in")), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
+}
+
+/// The three answers, one per row (mockup .pb3).
+fn answers(id: &str, opts: &CardOpts, danger: bool, always_hint: &str, why: Option<&'static str>, t: &Tokens, on_answer: OnAnswer) -> AnyElement {
     // the answers, one per row (mockup .pb3)
     let ans = |d: Decision| {
         let f = on_answer.clone();
@@ -199,7 +221,7 @@ pub fn permission_card(id: &str, plan: &Plan, opts: &CardOpts, t: &Tokens, on_an
         }
     };
     let mut acts = div().flex().flex_col().gap(px(5.)).pt(t.space_1);
-    let always = row("always", if opts.can_always { IconName::Check } else { IconName::Lock }, "Permitir siempre", if opts.can_always { format!("«{}» sin volver a preguntar", plan.action.label()) } else { "no disponible".into() }, false, opts.can_always);
+    let always = row("always", if opts.can_always { IconName::Check } else { IconName::Lock }, "Permitir siempre", if opts.can_always { always_hint.to_string() } else { "no disponible".into() }, false, opts.can_always);
     acts = acts.child(if opts.can_always { always.on_click(ans(Decision::AllowAlways)).into_any_element() } else { always.into_any_element() });
     acts = acts.child(row("once", if danger { IconName::Trash2 } else { IconName::Check }, "Permitir una vez", "solo esto".into(), true, true).on_click(ans(Decision::AllowOnce)));
     let (third_label, third_hint, third) = if opts.third_is_no {
@@ -208,16 +230,134 @@ pub fn permission_card(id: &str, plan: &Plan, opts: &CardOpts, t: &Tokens, on_an
         ("Nunca", format!("no {} y no volver a pedirlo", if danger { "borrar" } else { "hacerlo" }), Decision::Never)
     };
     acts = acts.child(row("third", IconName::X, third_label, third_hint, false, true).on_click(ans(third)));
-    if let Some(why) = no_always_reason(plan, opts) {
+    if let Some(why) = why {
         acts = acts.child(div().flex().items_start().gap(t.space_1_5).pt(t.space_0_5).text_size(t.text_xs).text_color(t.text_faint).line_height(relative(t.line_normal)).child(div().pt(px(2.)).child(Icon::new(IconName::Info).size(t.icon_xs).color(t.text_faint))).child(div().flex_1().child(why)));
     }
-    card = card.child(acts);
+    acts.into_any_element()
+}
+
+/// The card for a tool of another app's MCP server.
+pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &Tokens, on_answer: OnAnswer) -> AnyElement {
+    let danger = ask.destructive;
+    let (ico_bg, ico_fg) = if danger {
+        (t.danger_soft, t.danger)
+    } else if opts.tainted {
+        (t.warning_soft, t.warning)
+    } else {
+        (t.accent_soft, t.accent_text)
+    };
+    let who = match &ask.via {
+        Some(agent) => format!("{agent} quiere usar «{}» de {}", ask.tool_label, ask.server),
+        None => format!("Quill quiere usar «{}» de {}", ask.tool_label, ask.server),
+    };
+    let head = div()
+        .flex()
+        .items_start()
+        .gap(t.space_2_5)
+        .child(div().flex_none().size(px(28.)).rounded(t.radius_md).bg(ico_bg).flex().items_center().justify_center().child(Icon::new(IconName::Puzzle).size(t.icon_sm).color(ico_fg)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_size(t.text_md).text_color(t.text_strong).child(who))
+                .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Herramienta de otra app (MCP)")),
+        );
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .gap(t.space_2)
+        .p(t.space_3)
+        .rounded(t.radius_lg)
+        .bg(t.surface_raised)
+        .border_1()
+        .border_color(if danger { t.danger_border } else { t.border_strong })
+        .child(head);
+    if opts.tainted {
+        card = card.child(taint_note(opts, t));
+    }
+    card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(t.text_faint).min_w_0().child("En").child(
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space_1)
+            .h(px(22.))
+            .px(t.space_1_5)
+            .rounded(t.radius_sm)
+            .bg(t.surface)
+            .border_1()
+            .border_color(t.border_subtle)
+            .min_w_0()
+            .child(Icon::new(if ask.place.starts_with("Remoto") { IconName::Cloud } else { IconName::Monitor }).size(t.icon_xs).color(t.text_muted))
+            .child(div().max_w(px(300.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(t.text_secondary).child(ask.place.clone())),
+    ));
+    if !ask.description.trim().is_empty() {
+        let d: String = ask.description.trim().chars().take(240).collect();
+        card = card.child(div().text_size(t.text_sm).text_color(t.text_muted).line_height(relative(t.line_normal)).child(d));
+    }
+    // what Folio will send
+    let mut body = div().flex().flex_col().py(t.space_1);
+    if ask.args.is_empty() {
+        body = body.child(div().px(t.space_2_5).py(t.space_1).text_color(t.text_faint).child("Sin datos."));
+    }
+    for (k, v) in &ask.args {
+        body = body.child(
+            div()
+                .flex()
+                .items_start()
+                .gap(t.space_2)
+                .px(t.space_2_5)
+                .py(px(3.))
+                .child(div().flex_none().max_w(px(140.)).overflow_hidden().text_ellipsis().whitespace_nowrap().font_family(t.mono.clone()).text_size(t.text_xs).text_color(t.text_faint).child(k.clone()))
+                .child(div().flex_1().min_w_0().text_color(t.text).line_height(relative(t.line_normal)).child(v.clone())),
+        );
+    }
+    card = card.child(
+        div()
+            .flex()
+            .flex_col()
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(t.border)
+            .bg(t.surface_sunken)
+            .overflow_hidden()
+            .text_size(t.text_sm)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .px(t.space_2)
+                    .py(t.space_1)
+                    .border_b_1()
+                    .border_color(t.border_subtle)
+                    .text_size(t.text_2xs)
+                    .text_color(t.text_faint)
+                    .child(Icon::new(IconName::Send).size(t.icon_xs).color(t.text_faint))
+                    .child(format!("Lo que se enviará a {}", ask.server).to_uppercase()),
+            )
+            .child(body),
+    );
+    let hint = if ask.destructive {
+        Some((IconName::CircleAlert, t.danger_text, "La app avisa de que esta herramienta puede borrar o cambiar datos."))
+    } else if ask.read_only {
+        Some((IconName::Info, t.text_faint, "La app dice que esta herramienta solo lee. Folio pregunta igualmente."))
+    } else {
+        None
+    };
+    if let Some((icon, color, text)) = hint {
+        card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(color).child(Icon::new(icon).size(t.icon_xs).color(color)).child(text));
+    }
+    let why = (!opts.can_always).then_some(if opts.from_app { "Lo que se pide después de leer datos de otra app se pregunta siempre." } else { "Lo que se pide después de leer una reunión se pregunta siempre." });
+    // the warning above says what the app declares; the answers keep their usual look (no «borrar» wording: Folio
+    // does not know what the tool does)
+    card = card.child(answers(id, opts, false, "esta herramienta sin volver a preguntar", why, t, on_answer));
     slide_in(card, SharedString::from(format!("{id}-in")), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element()
 }
 
 /// The one line a card collapses to.
-pub fn resolved_line(id: &str, action: Action, r: &Resolution, t: &Tokens, on_settings: Option<Rc<dyn Fn(&mut Window, &mut App)>>) -> AnyElement {
-    let label = action.label();
+pub fn resolved_line(id: &str, label: &str, place: &str, r: &Resolution, t: &Tokens, on_settings: Option<Rc<dyn Fn(&mut Window, &mut App)>>) -> AnyElement {
     let (ok, text, link) = match r {
         Resolution::Decided(Decision::AllowAlways) => (true, format!("Permitido siempre · {label}."), true),
         Resolution::Decided(Decision::AllowOnce) => (true, format!("Permitido una vez · {label}"), false),
@@ -262,7 +402,7 @@ pub fn resolved_line(id: &str, action: Action, r: &Resolution, t: &Tokens, on_se
                     .text_size(t.text_xs)
                     .text_color(t.accent_text)
                     .hover(|s| s.bg(t.accent_soft))
-                    .child("Puedes cambiarlo en Ajustes › Quill › Permisos")
+                    .child(format!("Puedes cambiarlo en {place}"))
                     .on_click(move |_, w, cx| f(w, cx)),
             );
         }

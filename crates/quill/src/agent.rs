@@ -90,6 +90,11 @@ pub trait ToolHost: Send {
     /// `taint` is everything the turn read so far. Errors the model can act on (unknown page, bad arguments,
     /// «el usuario no lo permite») come back as `ToolOutcome { ok: false, .. }`, not as `Err`.
     fn call(&mut self, call: &ToolCall, taint: Taint) -> ToolOutcome;
+
+    /// The line shown while a tool that is not Quill's own runs (an external MCP tool). `None`: the tool's name.
+    fn describe(&self, _call: &ToolCall) -> Option<String> {
+        None
+    }
 }
 
 /// Arguments of a call, checked: the object, or a Spanish error for the model.
@@ -164,7 +169,7 @@ pub fn run_turn(
     let offered: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
     let mut sources = input.sources.clone();
     let mut next_n = sources.iter().map(|s| s.n).max().unwrap_or(0) + 1;
-    let mut taint = input.taint.merge(Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting) });
+    let mut taint = input.taint.merge(Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting), external: false });
     let mut tools_unavailable = false;
     let mut hit_max_steps = false;
     let mut changes: Vec<ChangeRef> = Vec::new();
@@ -231,13 +236,16 @@ pub fn run_turn(
             if cancel.is_cancelled() {
                 return Err(LlmError::cancelled());
             }
-            on_event(AgentEvent::ToolStarted { call_id: call.id.clone(), tool: call.name.clone(), summary: tools::describe_call(call) });
-            let mut out = if tools::find(&call.name).is_none() {
-                ToolOutcome::error(format!("No existe la herramienta «{}». Usa solo las que se te ofrecen.", call.name))
-            } else if !offered.contains(&call.name) {
+            let own = tools::find(&call.name).is_some();
+            let summary = if own { tools::describe_call(call) } else { host.describe(call).unwrap_or_else(|| call.name.clone()) };
+            on_event(AgentEvent::ToolStarted { call_id: call.id.clone(), tool: call.name.clone(), summary });
+            // Quill's own tools and the external ones the app offered this turn reach the host; nothing else does.
+            let mut out = if offered.contains(&call.name) {
+                host.call(call, taint)
+            } else if own {
                 ToolOutcome::error(format!("La herramienta «{}» no está disponible ahora.", call.name))
             } else {
-                host.call(call, taint)
+                ToolOutcome::error(format!("No existe la herramienta «{}». Usa solo las que se te ofrecen.", call.name))
             };
             // Renumber what the tool read after everything the turn already has.
             let offset = next_n - 1;
@@ -248,7 +256,7 @@ pub fn run_turn(
                 }
                 next_n = out.sources.iter().map(|s| s.n).max().unwrap_or(offset) + 1;
             }
-            taint = taint.merge(out.taint).merge(Taint { meeting_text: out.sources.iter().any(|s| s.kind == SourceKind::Meeting) });
+            taint = taint.merge(out.taint).merge(Taint { meeting_text: out.sources.iter().any(|s| s.kind == SourceKind::Meeting), external: false });
             let summary = if out.ok { "Hecho".to_string() } else { error_message(&out.content) };
             on_event(AgentEvent::ToolFinished { call_id: call.id.clone(), ok: out.ok, summary });
             if let Some(c) = out.change.clone() {

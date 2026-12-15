@@ -116,7 +116,7 @@ pub fn block_readable(b: &Block) -> String {
 }
 
 fn result(meta: Value, body: String, sources: Vec<Source>) -> ToolOutcome {
-    let taint = Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting) };
+    let taint = Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting), external: false };
     ToolOutcome { content: format!("{meta}\n{body}"), ok: true, sources, taint, change: None }
 }
 

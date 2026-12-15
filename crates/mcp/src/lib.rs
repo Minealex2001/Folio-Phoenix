@@ -42,6 +42,12 @@
 //! - A client name seen for the first time is put to the user through [`McpHost::approve_client`].
 //! - Bodies are limited ([`McpConfig::max_body_bytes`]); nothing from bodies is logged.
 
+//! # Client
+//!
+//! [`client`] is the other direction: Quill using other MCP servers (stdio and Streamable HTTP, both eras,
+//! OAuth). See its module docs.
+
+pub mod client;
 mod http;
 mod protocol;
 mod server;
@@ -289,7 +295,7 @@ pub fn new_token() -> String {
     random_hex(32)
 }
 
-pub(crate) fn random_hex(bytes: usize) -> String {
+pub fn random_hex(bytes: usize) -> String {
     let mut b = vec![0u8; bytes];
     getrandom::fill(&mut b).expect("operating system random generator failed");
     b.iter().map(|x| format!("{x:02x}")).collect()

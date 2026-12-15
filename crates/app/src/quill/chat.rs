@@ -375,10 +375,20 @@ impl QuillHub {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_citation(&cc, cx))),
             );
         }
-        let (icon, mut label, color) = egress_label(egress, place, t);
+        let (mut icon, mut label, mut color) = egress_label(egress, place, t);
         // pictures that went with the question are said on the line itself
         if egress.left_machine() && !turn.images.is_empty() {
             label.push_str(if turn.images.len() == 1 { ", con la imagen" } else { ", con las imágenes" });
+        }
+        // other apps' tools it called (their data went to them)
+        if let Some(apps) = external_apps(turn) {
+            if egress.left_machine() {
+                label.push_str(&format!(" · y a {apps}"));
+            } else {
+                label = format!("Usó otras apps: {apps}");
+                icon = IconName::Puzzle;
+                color = t.warning;
+            }
         }
         // Only an icon in the answer; everything about it on hover.
         let (title, lines, foot) = egress_detail(turn, egress, place, provider, model);
@@ -483,6 +493,16 @@ impl Render for EgressTip {
     }
 }
 
+/// The other apps (external MCP servers) a turn called, as a list for its line.
+fn external_apps(turn: &UiTurn) -> Option<String> {
+    let names: Vec<&str> = turn.acts.external.iter().map(|(s, _)| s.as_str()).collect();
+    match names.len() {
+        0 => None,
+        1 => Some(names[0].to_string()),
+        n => Some(format!("{} y {}", names[..n - 1].join(", "), names[n - 1])),
+    }
+}
+
 /// The detail of what left the computer: heading, lines and a footnote.
 fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option<ProviderKind>, model: &str) -> (String, Vec<String>, Option<String>) {
     {
@@ -531,7 +551,23 @@ fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option
             };
             lines.push(format!("El modelo ({}) se ejecutó en este equipo. {read}", if model.is_empty() { "local" } else { model }));
         }
-        let title = if left { format!("Qué salió, hacia {who}:") } else { String::new() };
+        if !turn.acts.external.is_empty() {
+            let remote: Vec<&str> = turn.acts.external.iter().filter(|e| e.1).map(|e| e.0.as_str()).collect();
+            let local: Vec<&str> = turn.acts.external.iter().filter(|e| !e.1).map(|e| e.0.as_str()).collect();
+            if !remote.is_empty() {
+                lines.push(format!("{}o que permitiste enviar a {} (servidores remotos).", if left { "Y, aparte, l" } else { "L" }, remote.join(", ")));
+            }
+            if !local.is_empty() {
+                lines.push(format!("{}o que permitiste enviar a {} (programas de este equipo, que pueden conectarse a internet por su cuenta).", if left && remote.is_empty() { "Y, aparte, l" } else { "L" }, local.join(", ")));
+            }
+        }
+        let title = if left {
+            format!("Qué salió, hacia {who}:")
+        } else if !turn.acts.external.is_empty() {
+            "Qué salió:".to_string()
+        } else {
+            String::new()
+        };
         let foot = left.then(|| format!("Modelo: {model}. El índice de la libreta se hizo en este equipo; no se envió."));
         (title, lines, foot)
     }

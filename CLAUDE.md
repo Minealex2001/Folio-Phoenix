@@ -155,8 +155,12 @@ Decidido por el dueño (2026-12-10):
   huggingface.co. No se ayuda a saltarse el bloqueo. Detalle en el plan.
 - Copilot y un solo importador (2026-12-15, detalle en `docs/QUILL_ARQUITECTURA.md`, última sección):
   - **GitHub Copilot** es proveedor por ACP con el Copilot CLI del usuario (`folio_llm::acp`, `setup_copilot.rs`;
-    `FOLIO_COPILOT_CLI` para elegir el CLI). Nunca usar su token ni su API interna. Solo pregunta: sin
-    herramientas de Quill ni del agente.
+    `FOLIO_COPILOT_CLI` para elegir el CLI). Nunca usar su token ni su API interna. Sin herramientas propias del
+    agente nunca (`--available-tools=`); con «Dejar que GitHub Copilot use herramientas» (apagado por defecto) recibe
+    los servidores MCP externos y el de Folio, y cada uso pide permiso con la tarjeta de Quill.
+  - **Quill como cliente MCP** (2026-12-15, `folio_mcp::client`, `quill/ext_mcp.rs`, `settings_ext_mcp.rs`; Ajustes ›
+    Quill › Herramientas externas): usa servidores MCP de otras apps (Jira, la empresa…), cada llamada con permiso
+    por herramienta; secretos solo en el llavero (`quill/mcp-server/<id>`). Detalle en `docs/QUILL_ARQUITECTURA.md`.
   - Quill/MCP crean bloques con el importador de Markdown de `folio-interop`. **No escribir otro.**
   - El chat se guarda al enviar y sigue contestando en segundo plano.
 - Quill en las reuniones (2026-12-15, `docs/QUILL_ARQUITECTURA.md`): la reunión es contexto, «Pregunta a Quill»,

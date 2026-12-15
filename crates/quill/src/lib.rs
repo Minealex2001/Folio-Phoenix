@@ -9,6 +9,7 @@ pub mod agent;
 pub mod ask;
 pub mod budget;
 pub mod chunk;
+pub mod external;
 pub mod index;
 pub mod meeting_ai;
 pub mod memory;

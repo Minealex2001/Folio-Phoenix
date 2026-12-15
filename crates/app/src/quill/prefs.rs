@@ -205,6 +205,11 @@ pub struct QuillPrefs {
     /// «Qué usa cada cosa»: the model chosen per task (`Task::id` → choice). Missing: [`QuillPrefs::default_choice`].
     /// The chat's own choice is `active`, never stored here.
     pub tasks: BTreeMap<Task, TaskChoice>,
+    /// Ajustes › Quill › «Herramientas externas (MCP)»: other apps' MCP servers Quill may use (`ext_mcp.rs`).
+    pub external: super::ext_mcp::ExtPrefs,
+    /// GitHub Copilot: «Dejar que Copilot use herramientas» (off by default): it gets the external servers and
+    /// Folio's local server, and every use asks (`setup_copilot.rs`, `folio_llm::acp`).
+    pub copilot_tools: bool,
 }
 
 /// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
@@ -258,6 +263,8 @@ impl Default for QuillPrefs {
             corner: CornerPrefs::default(),
             context_levels: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            external: Default::default(),
+            copilot_tools: false,
         }
     }
 }
@@ -444,6 +451,8 @@ impl QuillPrefs {
                 .and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((Task::from_id(k).filter(|t| *t != Task::Chat)?, TaskChoice::from_json(v)?))).collect())
                 .unwrap_or_default(),
+            external: super::ext_mcp::ExtPrefs::from_json(v.get("externalMcp")),
+            copilot_tools: b("copilotTools", false),
         }
     }
 
@@ -466,6 +475,8 @@ impl QuillPrefs {
             "corner": self.corner.to_json(),
             "contextLevels": self.context_levels,
             "tasks": self.tasks.iter().map(|(t, c)| (t.id().to_string(), c.to_json())).collect::<serde_json::Map<String, Value>>(),
+            "externalMcp": self.external.to_json(),
+            "copilotTools": self.copilot_tools,
         })
     }
 

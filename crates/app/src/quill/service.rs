@@ -851,6 +851,8 @@ impl QuillHub {
             temporary: self.chat.temporary,
             rules: folio_quill::tools::Action::ALL.into_iter().map(|a| (a, self.prefs.rule(a))).collect(),
             appearance: super::host::appearance_now(cx),
+            external: self.prefs.external.clone(),
+            copilot_tools: (setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools).then(super::mcp_glue::running),
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
@@ -1713,10 +1715,28 @@ fn ask_thread(
         let _ = tx.unbounded_send(AskMsg::Failed(e));
     };
     // The provider first: a missing key or a stopped server is said before reading anything.
+    // Tools, cards and changes go to the hub through the same channel as the text.
+    let (htx, mut hrx) = unbounded::<super::host::HostMsg>();
+    let fwd = tx.clone();
+    let pump = std::thread::spawn(move || {
+        while let Some(m) = futures::executor::block_on(hrx.next()) {
+            let _ = fwd.unbounded_send(AskMsg::Host(m));
+        }
+    });
     let mut step = |s: &str| send(AskMsg::Step(s.to_string()));
-    let provider = match backend::make_provider(&setup, &engine, &cancel, &mut step) {
+    let agent_tools = host.copilot_tools.is_some();
+    let made = match host.copilot_tools.clone() {
+        // GitHub Copilot using the external servers and Folio's own, each use asked in the conversation
+        Some(folio) => Ok(backend::copilot_with_tools(&setup, &host.external, folio, htx.clone(), cancel.clone())),
+        None => backend::make_provider(&setup, &engine, &cancel, &mut step),
+    };
+    let provider = match made {
         Ok(p) => p,
-        Err(e) => return fail(e),
+        Err(e) => {
+            drop(htx);
+            let _ = pump.join();
+            return fail(e);
+        }
     };
     if cancel.is_cancelled() {
         return fail(LlmError::cancelled());
@@ -1783,14 +1803,9 @@ fn ask_thread(
         first.get_or_insert_with(|| t0.elapsed().as_millis());
         send(AskMsg::Token(tok.to_string()))
     };
-    // Tools, cards and changes go to the hub through the same channel as the text.
-    let (htx, mut hrx) = unbounded::<super::host::HostMsg>();
-    let fwd = tx.clone();
-    let pump = std::thread::spawn(move || {
-        while let Some(m) = futures::executor::block_on(hrx.next()) {
-            let _ = fwd.unbounded_send(AskMsg::Host(m));
-        }
-    });
+    // Other apps' tools, when the model takes tools and nothing else brings them (Copilot uses its own way).
+    let external = if tools && !agent_tools { super::ext_mcp::turn_tools(&host.external) } else { Default::default() };
+    let ext_specs = external.specs.clone();
     let mut chat_host = super::host::ChatHost {
         db: db.clone(),
         writer: host.writer,
@@ -1801,14 +1816,17 @@ fn ask_thread(
         rules: host.rules,
         cancel: cancel.clone(),
         tx: htx.clone(),
+        external,
     };
     let ev_tx = htx;
     let mut on_event = |ev: folio_quill::agent::AgentEvent| {
         let _ = ev_tx.unbounded_send(super::host::HostMsg::Event(ev));
     };
-    let res = backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, &mut chat_host, &cancel, &mut on_token, &mut on_event);
+    let res = backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, &mut chat_host, &cancel, &mut on_token, &mut on_event);
     drop(chat_host);
     drop(ev_tx);
+    // Copilot with tools keeps senders in its callbacks: the pump only ends once the provider is gone too
+    drop(provider);
     let _ = pump.join();
     crate::diag::info("quill: tiempos", &[("primer_token_ms", (first.unwrap_or(0) as u64).into()), ("total_ms", (t0.elapsed().as_millis() as u64).into()), ("fuentes", sources.len().into()), ("vectores", embedder.is_some().into())]);
     match res {

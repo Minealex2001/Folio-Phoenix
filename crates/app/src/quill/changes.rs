@@ -18,7 +18,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, px, relative};
 use serde_json::{Value, json};
 
-use super::host::{HostMsg, PermAsk};
+use super::host::{ExtAsk, ExtPermAsk, HostMsg, PermAsk};
 use super::permission_card::{self, CardOpts, Resolution};
 use super::service::{QuillEvent, QuillHub, UiTurn};
 
@@ -31,17 +31,43 @@ pub enum StepState {
     Failed(String),
 }
 
+/// What a card is about.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Subject {
+    /// A change of Quill's own (rules per kind of action).
+    Action(Action),
+    /// A tool of another app's MCP server (rules per tool).
+    External { server: String, tool: String },
+}
+
+impl Subject {
+    /// The name in the collapsed line.
+    pub fn label(&self) -> String {
+        match self {
+            Subject::Action(a) => a.label().to_string(),
+            Subject::External { server, tool } => format!("{tool} de {server}"),
+        }
+    }
+}
+
+/// What a waiting card shows.
+#[derive(Clone, Debug)]
+pub enum LiveBody {
+    Plan(folio_quill::actions::Plan),
+    External(ExtAsk),
+}
+
 /// A card waiting for the user (only while the question runs).
 #[derive(Clone, Debug)]
 pub struct LiveCard {
-    pub plan: folio_quill::actions::Plan,
+    pub body: LiveBody,
     pub opts: CardOpts,
     pub reply: std::sync::mpsc::Sender<Decision>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Card {
-    pub action: Action,
+    pub subject: Subject,
     pub live: Option<LiveCard>,
     pub resolution: Option<Resolution>,
 }
@@ -86,6 +112,8 @@ pub struct TurnActs {
     pub changes: Vec<ChangeRow>,
     /// The stored answer (to link the changes to it).
     pub msg_id: Option<i64>,
+    /// External MCP servers called in the turn (name, remote), for the «salió del equipo» line.
+    pub external: Vec<(String, bool)>,
 }
 
 impl TurnActs {
@@ -112,20 +140,45 @@ impl TurnActs {
         }
     }
 
+    fn put_card(&mut self, call_id: String, card: Card) {
+        match self.step(&call_id) {
+            Some(s) => s.card = Some(card),
+            None => self.steps.push(Step { call_id, line: String::new(), state: StepState::Running, card: Some(card) }),
+        }
+    }
+
     /// A card arrives for a call.
     pub fn ask(&mut self, a: PermAsk) {
-        let opts = CardOpts { can_always: a.can_always, tainted: a.tainted, third_is_no: super::host::third_is_no(a.plan.action, a.tainted) };
-        let card = Card { action: a.plan.action, live: Some(LiveCard { plan: a.plan, opts, reply: a.reply }), resolution: None };
-        match self.step(&a.call_id) {
-            Some(s) => s.card = Some(card),
-            None => self.steps.push(Step { call_id: a.call_id, line: String::new(), state: StepState::Running, card: Some(card) }),
-        }
+        let opts = CardOpts { can_always: a.can_always, tainted: a.tainted, from_app: a.from_app, third_is_no: super::host::third_is_no(a.plan.action, a.tainted) };
+        let card = Card { subject: Subject::Action(a.plan.action), live: Some(LiveCard { body: LiveBody::Plan(a.plan), opts, reply: a.reply }), resolution: None };
+        self.put_card(a.call_id, card);
+    }
+
+    /// A card arrives for an external tool.
+    pub fn ask_external(&mut self, a: ExtPermAsk) {
+        let opts = CardOpts { can_always: a.can_always, tainted: a.tainted, from_app: a.from_app, third_is_no: a.tainted };
+        let subject = Subject::External { server: a.ask.server.clone(), tool: a.ask.tool_label.clone() };
+        let card = Card { subject, live: Some(LiveCard { body: LiveBody::External(a.ask), opts, reply: a.reply }), resolution: None };
+        self.put_card(a.call_id, card);
     }
 
     /// A rule decided without a card.
     pub fn auto(&mut self, call_id: &str, action: Action, res: Resolution) {
         if let Some(s) = self.step(call_id) {
-            s.card = Some(Card { action, live: None, resolution: Some(res) });
+            s.card = Some(Card { subject: Subject::Action(action), live: None, resolution: Some(res) });
+        }
+    }
+
+    /// An external tool's rule decided without a card.
+    pub fn auto_external(&mut self, call_id: &str, ask: &ExtAsk, allowed: bool) {
+        let card = Card { subject: Subject::External { server: ask.server.clone(), tool: ask.tool_label.clone() }, live: None, resolution: Some(if allowed { Resolution::AutoAlways } else { Resolution::AutoNever }) };
+        self.put_card(call_id.to_string(), card);
+    }
+
+    /// An external server was called.
+    pub fn used_external(&mut self, server: &str, remote: bool) {
+        if !self.external.iter().any(|(s, _)| s == server) {
+            self.external.push((server.to_string(), remote));
         }
     }
 
@@ -215,15 +268,24 @@ impl TurnActs {
                     StepState::Failed(m) => (false, Some(m.clone())),
                     StepState::Running => (false, Some("Detenido".to_string())),
                 };
-                let card = s.card.as_ref().map(|c| json!({"action": c.action.id(), "res": c.resolution.map(res_id)}));
+                let card = s.card.as_ref().map(|c| match &c.subject {
+                    Subject::Action(a) => json!({"action": a.id(), "res": c.resolution.map(res_id)}),
+                    Subject::External { server, tool } => json!({"ext": {"server": server, "tool": tool}, "res": c.resolution.map(res_id)}),
+                });
                 json!({"line": s.line, "ok": ok, "err": err, "card": card})
             })
             .collect();
-        json!({"steps": steps})
+        let external: Vec<Value> = self.external.iter().map(|(s, r)| json!({"server": s, "remote": r})).collect();
+        json!({"steps": steps, "external": external})
     }
 
     pub fn from_json(v: Option<&Value>) -> Self {
         let mut out = TurnActs::default();
+        out.external = v
+            .and_then(|v| v.get("external"))
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|e| Some((e.get("server")?.as_str()?.to_string(), e.get("remote").and_then(Value::as_bool).unwrap_or(true)))).collect())
+            .unwrap_or_default();
         let Some(steps) = v.and_then(|v| v.get("steps")).and_then(Value::as_array) else { return out };
         for (i, s) in steps.iter().enumerate() {
             let state = if s.get("ok").and_then(Value::as_bool).unwrap_or(false) {
@@ -232,8 +294,11 @@ impl TurnActs {
                 StepState::Failed(s.get("err").and_then(Value::as_str).unwrap_or("No se pudo hacer.").to_string())
             };
             let card = s.get("card").filter(|c| !c.is_null()).and_then(|c| {
-                let action = Action::from_id(c.get("action")?.as_str()?)?;
-                Some(Card { action, live: None, resolution: Some(c.get("res").and_then(Value::as_str).and_then(res_from).unwrap_or(Resolution::Cancelled)) })
+                let subject = match c.get("ext") {
+                    Some(e) => Subject::External { server: e.get("server")?.as_str()?.to_string(), tool: e.get("tool")?.as_str()?.to_string() },
+                    None => Subject::Action(Action::from_id(c.get("action")?.as_str()?)?),
+                };
+                Some(Card { subject, live: None, resolution: Some(c.get("res").and_then(Value::as_str).and_then(res_from).unwrap_or(Resolution::Cancelled)) })
             });
             out.steps.push(Step { call_id: format!("stored-{i}"), line: s.get("line").and_then(Value::as_str).unwrap_or("").to_string(), state, card });
         }
@@ -348,6 +413,32 @@ impl QuillHub {
             HostMsg::Rule(action, rule) => {
                 self.change_prefs(|p| p.set_rule(action, rule), cx);
             }
+            HostMsg::AskExternal(a) => {
+                if let Some(acts) = self.acts_of(turn) {
+                    acts.ask_external(a);
+                }
+                self.scroll_to_end();
+            }
+            HostMsg::AutoExternal { call_id, ask, allowed } => {
+                if let Some(a) = self.acts_of(turn) {
+                    a.auto_external(&call_id, &ask, allowed);
+                }
+            }
+            HostMsg::ExternalRule { server_id, tool, rule } => {
+                self.change_prefs(
+                    |p| {
+                        if let Some(t) = p.external.get_mut(&server_id).and_then(|s| s.tools.iter_mut().find(|t| t.name == tool)) {
+                            t.rule = rule;
+                        }
+                    },
+                    cx,
+                );
+            }
+            HostMsg::ExternalUsed { server, remote } => {
+                if let Some(a) = self.acts_of(turn) {
+                    a.used_external(&server, remote);
+                }
+            }
         }
         cx.notify();
     }
@@ -365,6 +456,11 @@ impl QuillHub {
     /// Ajustes › Quill › Permisos.
     pub(crate) fn open_permissions(&mut self, cx: &mut Context<Self>) {
         cx.emit(QuillEvent::OpenSettingsPage(super::SettingsPage::Permissions));
+    }
+
+    /// Ajustes › Quill › Herramientas externas.
+    pub(crate) fn open_external(&mut self, cx: &mut Context<Self>) {
+        cx.emit(QuillEvent::OpenSettingsPage(super::SettingsPage::External));
     }
 
     /// Undo (`redo` false) or redo some changes of a turn, in order, on the notebook's writer.
@@ -478,12 +574,19 @@ impl QuillHub {
                             let call = call.clone();
                             hub.update(cx, |h, cx| h.answer_card(tid, &call, d, cx));
                         });
-                        permission_card::permission_card(&id, &live.plan, &live.opts, t, on)
+                        match &live.body {
+                            LiveBody::Plan(plan) => permission_card::permission_card(&id, plan, &live.opts, t, on),
+                            LiveBody::External(ask) => permission_card::external_card(&id, ask, &live.opts, t, on),
+                        }
                     }
                     (None, Some(r)) => {
                         let hub = cx.entity();
-                        let go = Rc::new(move |_: &mut gpui::Window, cx: &mut gpui::App| hub.update(cx, |h, cx| h.open_permissions(cx)));
-                        permission_card::resolved_line(&id, card.action, r, t, Some(go))
+                        let external = matches!(card.subject, Subject::External { .. });
+                        let go = Rc::new(move |_: &mut gpui::Window, cx: &mut gpui::App| {
+                            hub.update(cx, |h, cx| if external { h.open_external(cx) } else { h.open_permissions(cx) })
+                        });
+                        let place = if external { "Ajustes › Quill › Herramientas externas" } else { "Ajustes › Quill › Permisos" };
+                        permission_card::resolved_line(&id, &card.subject.label(), place, r, t, Some(go))
                     }
                     (None, None) => continue,
                 };
@@ -688,7 +791,7 @@ mod tests {
             op: folio_quill::actions::Op::Rename { page_id: "p".into(), before: "A".into(), after: "X".into() },
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        a.ask(PermAsk { call_id: "c1".into(), plan: plan.clone(), tainted: true, can_always: false, reply: tx });
+        a.ask(PermAsk { call_id: "c1".into(), plan: plan.clone(), tainted: true, from_app: false, can_always: false, reply: tx });
         assert!(a.waiting());
         // a tainted card: «Nunca» becomes «No», nothing kept
         assert!(a.answer("c1", Decision::Never));
@@ -698,7 +801,7 @@ mod tests {
         // stopping refuses what still waits
         let (tx, _rx2) = std::sync::mpsc::channel();
         a.on_event(&AgentEvent::ToolStarted { call_id: "c2".into(), tool: "x".into(), summary: "y".into() });
-        a.ask(PermAsk { call_id: "c2".into(), plan, tainted: false, can_always: true, reply: tx });
+        a.ask(PermAsk { call_id: "c2".into(), plan, tainted: false, from_app: false, can_always: true, reply: tx });
         a.cancel_cards();
         assert_eq!(a.steps[1].card.as_ref().unwrap().resolution, Some(Resolution::Cancelled));
         // kept with the answer and read back
@@ -707,5 +810,38 @@ mod tests {
         assert_eq!(back.steps[0].card.as_ref().unwrap().resolution, Some(Resolution::Decided(Decision::No)));
         assert_eq!(back.steps[1].card.as_ref().unwrap().resolution, Some(Resolution::Cancelled));
         assert_eq!(back.steps[0].line, "Renombrar a «X»");
+    }
+
+    #[test]
+    fn quill_external_cards_answer_and_are_kept() {
+        let mut a = TurnActs::default();
+        a.on_event(&AgentEvent::ToolStarted { call_id: "e1".into(), tool: "Jira__search".into(), summary: "Usando search (Jira)".into() });
+        let ask = ExtAsk {
+            server_id: "s1".into(),
+            server: "Jira".into(),
+            place: "Remoto · jira.example".into(),
+            tool: "search".into(),
+            tool_label: "search".into(),
+            description: "Busca".into(),
+            args: vec![("q".into(), "abiertas".into())],
+            read_only: true,
+            destructive: false,
+            via: None,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.ask_external(ExtPermAsk { call_id: "e1".into(), ask: ask.clone(), tainted: false, from_app: false, can_always: true, reply: tx });
+        assert!(a.waiting());
+        assert!(a.answer("e1", Decision::AllowAlways));
+        assert_eq!(rx.recv().unwrap(), Decision::AllowAlways);
+        a.used_external("Jira", true);
+        a.used_external("Jira", true);
+        a.on_event(&AgentEvent::ToolStarted { call_id: "e2".into(), tool: "Jira__search".into(), summary: "Usando search (Jira)".into() });
+        a.auto_external("e2", &ask, false);
+        let back = TurnActs::from_json(Some(&a.to_json()));
+        assert_eq!(back.external, vec![("Jira".to_string(), true)]);
+        assert_eq!(back.steps[0].card.as_ref().unwrap().subject, Subject::External { server: "Jira".into(), tool: "search".into() });
+        assert_eq!(back.steps[0].card.as_ref().unwrap().resolution, Some(Resolution::Decided(Decision::AllowAlways)));
+        assert_eq!(back.steps[1].card.as_ref().unwrap().resolution, Some(Resolution::AutoNever));
+        assert_eq!(Subject::External { server: "Jira".into(), tool: "search".into() }.label(), "search de Jira");
     }
 }

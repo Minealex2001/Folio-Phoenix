@@ -333,6 +333,145 @@ pub struct HostSetup {
     pub temporary: bool,
     pub rules: std::collections::HashMap<folio_quill::tools::Action, folio_quill::tools::Rule>,
     pub appearance: folio_quill::tools::AppearanceChange,
+    /// Other apps' MCP servers enabled for Quill (`ext_mcp.rs`): their tools are offered with Quill's own.
+    pub external: super::ext_mcp::ExtPrefs,
+    /// GitHub Copilot with «Dejar que Copilot use herramientas»: Folio's local server while it runs (address,
+    /// token). `None` inside `Some`: the switch is on but the server is off.
+    pub copilot_tools: Option<Option<(String, String)>>,
+}
+
+/// GitHub Copilot with tools: the external servers and Folio's own, each use asked through `tx` (blocking: reads the
+/// keyring). The cards and tool rows go to the conversation like Quill's own.
+pub fn copilot_with_tools(
+    setup: &ProviderSetup,
+    ext: &super::ext_mcp::ExtPrefs,
+    folio: Option<(String, String)>,
+    tx: futures::channel::mpsc::UnboundedSender<super::host::HostMsg>,
+    cancel: CancelToken,
+) -> Box<dyn ChatProvider> {
+    use super::host::{ExtAsk, ExtPermAsk, Gate, HostMsg};
+    use folio_llm::acp::{AcpToolEvent, AcpTools, CopilotAcp, PermissionAnswer};
+    use folio_quill::agent::AgentEvent;
+    let servers = super::ext_mcp::copilot_servers(ext);
+    let mut values: Vec<serde_json::Value> = servers.iter().map(|s| s.value.clone()).collect();
+    let mut available: Vec<String> = Vec::new();
+    for s in &servers {
+        if s.available.is_empty() {
+            available.push(s.acp_name.clone());
+        } else {
+            available.extend(s.available.iter().cloned());
+        }
+    }
+    if let Some((url, token)) = folio {
+        values.push(serde_json::json!({ "type": "http", "name": "folio", "url": url, "headers": [{ "name": "Authorization", "value": format!("Bearer {token}") }] }));
+        available.push("folio".into());
+    }
+    // which Folio server each Copilot name is, and the rules as they change during the answer
+    let by_name: std::collections::HashMap<String, super::ext_mcp::ExtServer> =
+        servers.iter().filter_map(|s| Some((s.acp_name.clone(), ext.get(&s.server_id)?.clone()))).collect();
+    let by_name = Arc::new(Mutex::new(by_name));
+    let tainted = Arc::new(AtomicBool::new(false));
+    let (bn, tn, txp, cancel_p) = (by_name.clone(), tainted.clone(), tx.clone(), cancel.clone());
+    let on_permission = Arc::new(move |a: &folio_llm::acp::PermissionAsk| -> Option<PermissionAnswer> {
+        // Folio's own server asks the user itself (reads in the read list, every change with its card).
+        if a.server.as_deref() == Some("folio") {
+            return Some(PermissionAnswer::AllowOnce);
+        }
+        let Some(server) = a.server.as_ref().and_then(|n| bn.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned()) else {
+            return Some(PermissionAnswer::Reject);
+        };
+        let tool = server.tools.iter().find(|t| t.name == a.tool).cloned().unwrap_or_else(|| super::ext_mcp::ExtTool {
+            name: a.tool.clone(),
+            title: None,
+            description: String::new(),
+            schema: serde_json::json!({}),
+            read_only: false,
+            destructive: false,
+            enabled: true,
+            rule: folio_quill::tools::Rule::Ask,
+        });
+        let target = super::ext_mcp::Target { server: server.clone(), tool: tool.clone() };
+        let mut ask = ExtAsk::of(&target, &a.input);
+        ask.via = Some("GitHub Copilot".into());
+        let taint = folio_quill::tools::Taint { meeting_text: false, external: tn.load(Ordering::Relaxed) };
+        let send = |m: HostMsg| {
+            let _ = txp.unbounded_send(m);
+        };
+        let call_id = a.tool_call_id.clone();
+        let allowed = match super::host::gate_external(tool.rule, &tool.label(), &server.label(), taint) {
+            Gate::Refuse(_) => {
+                send(HostMsg::AutoExternal { call_id, ask, allowed: false });
+                false
+            }
+            Gate::Apply(_) => {
+                send(HostMsg::AutoExternal { call_id, ask, allowed: true });
+                true
+            }
+            Gate::Ask { can_always, tainted } => {
+                let (reply, rx) = std::sync::mpsc::channel();
+                send(HostMsg::AskExternal(ExtPermAsk { call_id, ask, tainted, from_app: tainted, can_always, reply }));
+                let d = loop {
+                    if cancel_p.is_cancelled() {
+                        break folio_quill::tools::Decision::No;
+                    }
+                    match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                        Ok(d) => break d,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(_) => break folio_quill::tools::Decision::No,
+                    }
+                };
+                let (keep, allowed) = super::host::after_external(d, tainted);
+                if let Some(r) = keep {
+                    if let Some(s) = bn.lock().unwrap_or_else(|e| e.into_inner()).values_mut().find(|s| s.id == server.id)
+                        && let Some(t) = s.tools.iter_mut().find(|t| t.name == tool.name)
+                    {
+                        t.rule = r;
+                    }
+                    send(HostMsg::ExternalRule { server_id: server.id.clone(), tool: tool.name.clone(), rule: r });
+                }
+                allowed
+            }
+        };
+        if allowed {
+            send(HostMsg::ExternalUsed { server: server.label(), remote: server.is_remote() });
+        }
+        // «Permitir siempre» is kept by Folio, which answers Copilot one call at a time: so it can still ask after
+        // Copilot read another app's data.
+        Some(if allowed { PermissionAnswer::AllowOnce } else { PermissionAnswer::Reject })
+    });
+    let (bn, tn, txt) = (by_name, tainted, tx);
+    let ext_calls: Mutex<std::collections::HashSet<String>> = Mutex::default();
+    let on_tool = Arc::new(move |e: AcpToolEvent| {
+        let ev = match e {
+            AcpToolEvent::Started { id, server, tool, .. } => {
+                let known = server.as_deref().and_then(|n| bn.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned());
+                let who = match (server.as_deref(), &known) {
+                    (Some("folio"), _) => "Folio".to_string(),
+                    (_, Some(s)) => s.label(),
+                    (Some(n), None) => n.to_string(),
+                    (None, None) => "Copilot".to_string(),
+                };
+                let label = known.as_ref().and_then(|s| s.tools.iter().find(|t| t.name == tool)).map(|t| t.label()).unwrap_or_else(|| tool.clone());
+                if server.as_deref().is_some_and(|n| n != "folio") {
+                    ext_calls.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
+                }
+                AgentEvent::ToolStarted { call_id: id, tool: tool.clone(), summary: folio_quill::external::describe(&who, &label) }
+            }
+            AcpToolEvent::Finished { id, ok, text } => {
+                if ok && ext_calls.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+                    // what came back is another app's data: later requests ask even with «Siempre»
+                    tn.store(true, Ordering::Relaxed);
+                }
+                let summary = if ok { "Hecho".to_string() } else { text.chars().take(120).collect::<String>().trim().to_string() };
+                AgentEvent::ToolFinished { call_id: id, ok, summary: if summary.is_empty() { "No se pudo hacer.".into() } else { summary } }
+            }
+        };
+        let _ = txt.unbounded_send(HostMsg::Event(ev));
+    });
+    let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: setup.base_url.clone(), model: setup.model.clone(), api_key: None, timeout: timeout_for(ProviderKind::Copilot) };
+    let tools = AcpTools { mcp_servers: values, available, on_permission, on_tool };
+    // (the CLI is found as for questions without tools: `FOLIO_COPILOT_CLI`, the PATH…)
+    Box::new(CopilotAcp::new(cfg).with_tools(tools))
 }
 
 /// Ask the model with those passages and the registry's tools (reads and changes through `host`), streaming the
@@ -348,18 +487,22 @@ pub fn answer(
     context_tokens: usize,
     summary: Option<String>,
     tools: bool,
+    external: Vec<folio_llm::ToolSpec>,
+    agent_tools: bool,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
     on_event: &mut dyn FnMut(folio_quill::agent::AgentEvent),
 ) -> Result<Answer, LlmError> {
     let today = crate::clock::Clock::now().today();
-    let opts = folio_quill::ask::AskOptions { images, profile, summary, context_tokens: Some(context_tokens as u32), ..folio_quill::ask::AskOptions::for_context(context_tokens) };
-    if !tools {
-        // a small context (Bajo, 4K): the tools' descriptions would take most of it; Quill only answers
+    let opts = folio_quill::ask::AskOptions { images, profile, summary, context_tokens: Some(context_tokens as u32), agent_tools, ..folio_quill::ask::AskOptions::for_context(context_tokens) };
+    if !tools || agent_tools {
+        // a small context (Bajo, 4K): the tools' descriptions would take most of it; Quill only answers. An agent
+        // with its own tools (Copilot) uses them itself.
         return folio_quill::ask::answer_with(provider, question, history, sources, today, &opts, cancel, on_token);
     }
-    let specs = folio_quill::tools::specs();
+    let mut specs = folio_quill::tools::specs();
+    specs.extend(external);
     let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
     if r.tools_unavailable {
         crate::diag::info("quill: modelo sin herramientas", &[]);
