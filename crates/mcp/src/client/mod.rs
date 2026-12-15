@@ -3,8 +3,8 @@
 //!
 //! # What it does
 //!
-//! - Transports: **stdio** (a local program: command, arguments, environment; `stderr` is discarded, never read or
-//!   logged; the process is killed when the client is dropped) and **Streamable HTTP** (JSON or SSE responses,
+//! - Transports: **stdio** (a local program: command, arguments, environment; its `stderr` goes to Folio's log;
+//!   the process is killed when the client is dropped) and **Streamable HTTP** (JSON or SSE responses,
 //!   `Mcp-Session-Id` for legacy servers).
 //! - Both protocol eras, as a «dual-era» client:
 //!   - modern **2026-07-28**: stateless, every request carries `_meta` (version, client info, capabilities) and, on
@@ -35,7 +35,10 @@
 //! - <https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle> and `/basic/transports` (legacy)
 //! - <https://modelcontextprotocol.io/specification/2026-07-28/server/tools> (tool definitions, annotations, results)
 //!
-//! Nothing here logs: no request, no result, no header, no token. Errors carry short Spanish messages for the UI.
+//! What is logged (`mcp:` entries): starting, connecting and agreeing a version, `tools/list`, each `tools/call` (the
+//! tool's name, how long it took, how it ended), failures with their kind, JSON-RPC code and HTTP status, and the
+//! stderr and exit of a local program. Never a request, a result, an argument, a header or a token. Errors carry
+//! short Spanish messages for the UI.
 
 pub mod oauth;
 mod remote;
@@ -194,6 +197,49 @@ pub struct McpError {
     pub status: Option<u16>,
     /// The JSON-RPC error object the server sent, if any (era detection reads its code).
     pub rpc: Option<Value>,
+}
+
+/// A word for the log.
+pub(crate) fn kind_word(k: &ErrorKind) -> &'static str {
+    match k {
+        ErrorKind::Spawn => "arranque",
+        ErrorKind::Transport => "transporte",
+        ErrorKind::Timeout => "tiempo_agotado",
+        ErrorKind::Cancelled => "cancelado",
+        ErrorKind::Auth => "autenticacion",
+        ErrorKind::Protocol => "protocolo",
+        ErrorKind::Unsupported => "no_soportado",
+        ErrorKind::Rpc(_) => "rpc",
+    }
+}
+
+/// An error as log fields: its kind, the JSON-RPC code, the HTTP status and what the server said, which is a
+/// technical text (the server's own error message, cut), not Folio's Spanish one.
+pub(crate) fn error_fields(e: &McpError) -> Vec<(&'static str, folio_log::Value)> {
+    let mut v: Vec<(&'static str, folio_log::Value)> = vec![("tipo", kind_word(&e.kind).into()), ("mensaje", folio_log::text(&e.message))];
+    if let ErrorKind::Rpc(code) = e.kind {
+        v.push(("codigo_rpc", code.into()));
+    } else if let Some(c) = e.rpc_code() {
+        v.push(("codigo_rpc", c.into()));
+    }
+    if let Some(s) = e.status {
+        v.push(("estado_http", s.into()));
+    }
+    if let Some(m) = e.rpc.as_ref().and_then(|r| r.get("message")).and_then(Value::as_str) {
+        v.push(("rpc_mensaje", folio_log::text(m)));
+    }
+    if let Some(c) = &e.challenge {
+        v.push(("desafio", folio_log::text(format!("{c:?}").chars().take(200).collect::<String>())));
+    }
+    v
+}
+
+/// Where a server is, for the log: the program's file name or the host of its address.
+fn place_of(spec: &ServerSpec) -> (&'static str, String) {
+    match spec {
+        ServerSpec::Stdio { command, .. } => ("stdio", std::path::Path::new(command.trim()).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
+        ServerSpec::Http { url, .. } => ("http", url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("").to_string()),
+    }
 }
 
 impl McpError {
@@ -405,7 +451,18 @@ fn open_wire(spec: &ServerSpec, opts: &ClientOptions) -> Result<Box<dyn Wire>, M
 impl McpClient {
     /// Start (stdio) or reach (HTTP) the server and agree on a protocol version. Blocking.
     pub fn connect(spec: ServerSpec, opts: ClientOptions, cancel: &dyn Fn() -> bool) -> Result<McpClient, McpError> {
-        let wire = open_wire(&spec, &opts)?;
+        let t = std::time::Instant::now();
+        let (transport, place) = place_of(&spec);
+        folio_log::info("mcp: conectando con un servidor externo", &[("transporte", transport.into()), ("destino", folio_log::text(&place)), ("era_conocida", opts.era_hint.map(Era::id).into())]);
+        let wire = match open_wire(&spec, &opts) {
+            Ok(w) => w,
+            Err(e) => {
+                let mut f = vec![("transporte", transport.into()), ("destino", folio_log::text(&place)), ("fase", "abrir".into()), ("tiempo_ms", folio_log::since(t))];
+                f.extend(error_fields(&e));
+                folio_log::warn("mcp: no se pudo conectar con el servidor externo", &f);
+                return Err(e);
+            }
+        };
         let mut c = McpClient {
             spec,
             opts,
@@ -416,7 +473,28 @@ impl McpClient {
             next_id: AtomicU64::new(1),
             header_params: Mutex::new(HashMap::new()),
         };
-        c.agree(cancel)?;
+        if let Err(e) = c.agree(cancel) {
+            let mut f = vec![("transporte", transport.into()), ("destino", folio_log::text(&place)), ("fase", "negociar".into()), ("tiempo_ms", folio_log::since(t))];
+            f.extend(error_fields(&e));
+            if e.kind == ErrorKind::Cancelled {
+                folio_log::info("mcp: conexión cancelada", &f);
+            } else {
+                folio_log::warn("mcp: no se pudo negociar con el servidor externo", &f);
+            }
+            return Err(e);
+        }
+        folio_log::info(
+            "mcp: conectado con el servidor externo",
+            &[
+                ("transporte", transport.into()),
+                ("destino", folio_log::text(&place)),
+                ("era", c.era.id().into()),
+                ("version_protocolo", folio_log::text(&c.version)),
+                ("servidor", folio_log::text(&c.info.name)),
+                ("servidor_version", c.info.version.as_deref().map(folio_log::text).into()),
+                ("tiempo_ms", folio_log::since(t)),
+            ],
+        );
         Ok(c)
     }
 
@@ -450,13 +528,17 @@ impl McpClient {
             match self.initialize(cancel) {
                 Ok(()) => return Ok(()),
                 Err(e) if matches!(e.kind, ErrorKind::Cancelled | ErrorKind::Auth | ErrorKind::Spawn) => return Err(e),
-                Err(_) => self.respawn_if_dead()?,
+                Err(e) => {
+                    folio_log::debug("mcp: la pista de era antigua falló, se vuelve a sondear", &[("tipo", kind_word(&e.kind).into())]);
+                    self.respawn_if_dead()?
+                }
             }
         }
         match self.discover(cancel, stdio) {
             Ok(()) => Ok(()),
             Err(Probe::Fatal(e)) => Err(e),
             Err(Probe::Legacy) => {
+                folio_log::debug("mcp: el servidor no habla la versión moderna, se usa initialize", &[]);
                 self.respawn_if_dead()?;
                 self.initialize(cancel)
             }
@@ -466,6 +548,7 @@ impl McpClient {
     fn respawn_if_dead(&mut self) -> Result<(), McpError> {
         let dead = !self.wire.lock().unwrap_or_else(|p| p.into_inner()).alive();
         if dead {
+            folio_log::info("mcp: el proceso del servidor murió durante la negociación, se arranca otra vez", &[]);
             *self.wire.lock().unwrap_or_else(|p| p.into_inner()) = open_wire(&self.spec, &self.opts)?;
         }
         Ok(())
@@ -568,6 +651,21 @@ impl McpClient {
     /// Every tool of the server (`tools/list`, following `nextCursor`), at most [`MAX_TOOLS`]. Tools with a broken
     /// `x-mcp-header` are left out, as the spec asks (modern HTTP).
     pub fn list_tools(&self, cancel: &dyn Fn() -> bool) -> Result<Vec<RemoteTool>, McpError> {
+        let t = std::time::Instant::now();
+        let (_, place) = place_of(&self.spec);
+        let r = self.list_tools_inner(cancel);
+        match &r {
+            Ok(tools) => folio_log::info("mcp: herramientas del servidor externo listadas", &[("destino", folio_log::text(&place)), ("herramientas", tools.len().into()), ("tiempo_ms", folio_log::since(t))]),
+            Err(e) => {
+                let mut f = vec![("destino", folio_log::text(&place)), ("tiempo_ms", folio_log::since(t))];
+                f.extend(error_fields(e));
+                folio_log::warn("mcp: no se pudo listar las herramientas del servidor externo", &f);
+            }
+        }
+        r
+    }
+
+    fn list_tools_inner(&self, cancel: &dyn Fn() -> bool) -> Result<Vec<RemoteTool>, McpError> {
         let mut out: Vec<RemoteTool> = Vec::new();
         let mut cursor: Option<String> = None;
         let mut headers = HashMap::new();
@@ -604,6 +702,34 @@ impl McpClient {
 
     /// Call a tool. `args` must be a JSON object. A tool that failed is `Ok` with `is_error`.
     pub fn call_tool(&self, name: &str, args: Value, cancel: &dyn Fn() -> bool) -> Result<CallResult, McpError> {
+        let t = std::time::Instant::now();
+        let (_, place) = place_of(&self.spec);
+        // Only the size of the arguments: they can hold what the user asked.
+        let args_bytes = args.to_string().len();
+        let r = self.call_tool_inner(name, args, cancel);
+        let mut f: Vec<(&'static str, folio_log::Value)> = vec![("destino", folio_log::text(&place)), ("herramienta", folio_log::text(name)), ("args_bytes", args_bytes.into()), ("tiempo_ms", folio_log::since(t))];
+        match &r {
+            Ok(res) => {
+                f.push(("ok", (!res.is_error).into()));
+                f.push(("partes", res.content.len().into()));
+                f.push(("chars_texto", res.content.iter().map(|c| if let Content::Text(t) = c { t.chars().count() } else { 0 }).sum::<usize>().into()));
+                if res.is_error {
+                    // The tool ran and failed: what it says may hold data, so its text is not logged.
+                    folio_log::warn("mcp: la herramienta externa devolvió un error", &f);
+                } else {
+                    folio_log::info("mcp: herramienta externa llamada", &f);
+                }
+            }
+            Err(e) if e.kind == ErrorKind::Cancelled => folio_log::info("mcp: llamada a herramienta externa cancelada", &f),
+            Err(e) => {
+                f.extend(error_fields(e));
+                folio_log::warn("mcp: la llamada a la herramienta externa falló", &f);
+            }
+        }
+        r
+    }
+
+    fn call_tool_inner(&self, name: &str, args: Value, cancel: &dyn Fn() -> bool) -> Result<CallResult, McpError> {
         let args = match args {
             Value::Object(m) => Value::Object(m),
             Value::Null => Value::Object(Map::new()),

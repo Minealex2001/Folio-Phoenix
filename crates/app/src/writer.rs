@@ -345,7 +345,13 @@ impl WriterHandle {
         if self.inner.tx.send(Cmd::Stop(reply)).is_err() {
             return true;
         }
+        let t0 = Instant::now();
         let ok = rx.recv_timeout(timeout).is_ok();
+        if ok {
+            crate::diag::debug("escritura: escritor detenido", &[("ms", crate::diag::since(t0))]);
+        } else {
+            crate::diag::error("escritura: el escritor no terminó a tiempo; puede haber cambios sin guardar", &[("espera_ms", crate::diag::ms(timeout))]);
+        }
         if ok && let Some(j) = self.inner.join.lock().unwrap().take() {
             let _ = j.join();
         }
@@ -504,9 +510,9 @@ fn run(rx: Receiver<Cmd>, mut store: Store, sh: Arc<Shared>, opts: WriterOptions
                     drain(&mut q, &mut store, &sh, &opts);
                     runner.on_stop(&mut store, wall_ms());
                     if let Some(s) = latency_stats(&sh) {
-                        eprintln!(
-                            "[folio] writer: {} commits, latency ms min {:.2} / median {:.2} / p99 {:.2} / max {:.2}",
-                            s.n, s.min_ms, s.median_ms, s.p99_ms, s.max_ms
+                        crate::diag::info(
+                            "escritura: parada, resumen de guardados",
+                            &[("guardados", s.n.into()), ("min_ms", s.min_ms.into()), ("mediana_ms", s.median_ms.into()), ("p99_ms", s.p99_ms.into()), ("max_ms", s.max_ms.into())],
                         );
                     }
                     let _ = reply.send(());
@@ -600,6 +606,24 @@ enum Done {
     Job,
 }
 
+/// What an item is, for the log: the kind of change, the page id and a size. Never text.
+fn describe(kind: &Kind) -> (&'static str, Option<String>, usize) {
+    match kind {
+        Kind::Block { page, op } => match op {
+            BlockOp::Text { text, .. } => ("texto de bloque", Some(page.clone()), text.chars().count()),
+            BlockOp::Fields { .. } => ("campos de bloque", Some(page.clone()), 0),
+            BlockOp::Insert { block, .. } => ("insertar bloque", Some(page.clone()), block.text.chars().count()),
+            BlockOp::Delete { .. } => ("borrar bloque", Some(page.clone()), 0),
+            BlockOp::Move { .. } => ("mover bloque", Some(page.clone()), 0),
+        },
+        Kind::Title { page, title } => ("título de página", Some(page.clone()), title.chars().count()),
+        Kind::CreatePage { title, .. } => ("crear página", None, title.chars().count()),
+        Kind::Trash { page, .. } => ("a la papelera", Some(page.clone()), 0),
+        Kind::RepairIds { page, .. } => ("reparar ids", Some(page.clone()), 0),
+        Kind::Job { name, .. } => (name, None, 0),
+    }
+}
+
 fn exec_once(store: &mut Store, kind: &Kind) -> Result<Done> {
     Ok(match kind {
         Kind::Block { page, op } => {
@@ -622,6 +646,11 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
         let t0 = Instant::now();
         // The job wraps its own panics and sends its own reply; this is a last resort.
         let ok = catch_unwind(AssertUnwindSafe(|| run(store))).is_ok();
+        if !ok {
+            crate::diag::error("escritura: un trabajo de la cola entró en pánico", &[("trabajo", name.into())]);
+        } else if t0.elapsed() > Duration::from_millis(200) {
+            crate::diag::info("escritura: trabajo lento", &[("trabajo", name.into()), ("ms", crate::diag::since(t0))]);
+        }
         crate::trace!("writer: job {name} took {:.2} ms ({})", t0.elapsed().as_secs_f64() * 1000.0, if ok { "ok" } else { "PANIC" });
         sh.done.fetch_add(1, Ordering::SeqCst);
         sh.inflight.store(false, Ordering::SeqCst);
@@ -646,18 +675,38 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
         if r.is_ok() || attempt > opts.retries {
             break (r, took);
         }
+        if let Err(msg) = &r {
+            let (what, page, _) = describe(&it.kind);
+            crate::diag::warn("escritura: fallo al guardar, se reintenta", &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into()), ("intento", attempt.into()), ("error", crate::diag::text(msg))]);
+        }
         std::thread::sleep(opts.retry_delay);
     };
     match &result {
         Ok(done) => {
             if matches!(done, Done::Missed) {
                 sh.misses.fetch_add(1, Ordering::SeqCst);
-                eprintln!("[folio] writer: a change addressed a row that is not in the store");
+                let (what, page, _) = describe(&it.kind);
+                crate::diag::warn("escritura: un cambio apuntaba a una fila que ya no existe", &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into())]);
             }
             sh.latencies_us.lock().unwrap().push(took.as_micros().min(u32::MAX as u128) as u32);
+            let waited = it.first.elapsed();
+            if took > Duration::from_millis(200) || waited > Duration::from_secs(5) {
+                let (what, page, size) = describe(&it.kind);
+                crate::diag::info(
+                    "escritura: guardado lento",
+                    &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into()), ("caracteres", size.into()), ("ms", crate::diag::ms(took)), ("espera_total_ms", crate::diag::ms(waited)), ("intentos", attempt.into())],
+                );
+            } else if attempt > 1 {
+                let (what, page, _) = describe(&it.kind);
+                crate::diag::info("escritura: guardado tras reintentar", &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into()), ("intentos", attempt.into())]);
+            }
         }
         Err(msg) => {
-            eprintln!("[folio] writer: change dropped after {attempt} attempts: {msg}");
+            let (what, page, size) = describe(&it.kind);
+            crate::diag::error(
+                "escritura: cambio descartado tras agotar los intentos",
+                &[("operacion", what.into()), ("pagina", page.as_deref().map(folio_log::text).into()), ("caracteres", size.into()), ("intentos", attempt.into()), ("errores_acumulados", sh.errors.load(Ordering::SeqCst).into()), ("error", crate::diag::text(msg))],
+            );
             // A panic already left its own report (the hook); anything else is reported here.
             if !msg.starts_with("internal error") {
                 crate::crash::record_error("No se pudo guardar un cambio en la libreta", msg);

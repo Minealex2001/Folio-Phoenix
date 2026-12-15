@@ -156,6 +156,21 @@ pub enum OpenOutcome {
     Failed(String),
 }
 
+/// Log why an unlock attempt failed: the kind of failure only, never anything about what was typed.
+fn log_unlock_failure(via: &'static str, e: &anyhow::Error) {
+    let (kind, detail): (&'static str, Option<folio_log::Value>) = match e.downcast_ref::<CryptoError>() {
+        Some(CryptoError::WrongPassword) => ("contraseña incorrecta", None),
+        Some(CryptoError::WrongRecoveryKey) => ("clave de recuperación incorrecta", None),
+        Some(CryptoError::RecoveryKeyMalformed) => ("clave de recuperación mal escrita", None),
+        Some(CryptoError::WrongKey) => ("llave del sistema incorrecta", None),
+        Some(CryptoError::LockedOut { retry_after_ms }) => ("bloqueada por intentos", Some((*retry_after_ms).into())),
+        Some(CryptoError::HeaderMissing) => ("falta el archivo de claves", None),
+        Some(_) => ("otro error de cifrado", Some(crate::diag::err(e))),
+        None => ("error", Some(crate::diag::err(e))),
+    };
+    crate::diag::warn("desbloqueo: no se pudo abrir la libreta", &[("via", via.into()), ("motivo", kind.into()), ("detalle", detail.into())]);
+}
+
 /// `open_notebook` with panics and the two expected "errors" turned into [`OpenOutcome`]s.
 pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
     match catch_unwind(AssertUnwindSafe(|| opener::open_notebook(startup))) {
@@ -169,10 +184,14 @@ pub fn open_guarded(startup: &Startup) -> Result<OpenedNotebook, OpenOutcome> {
                 // Should not happen (the opener checks first), but never show it as a failure.
                 Err(OpenOutcome::Failed("La libreta está bloqueada.".into()))
             } else {
+                crate::diag::error("libreta: no se pudo abrir", &[("error", crate::diag::err(&e))]);
                 Err(OpenOutcome::Failed(format!("{e:#}")))
             }
         }
-        Err(_) => Err(OpenOutcome::Failed("internal error while opening the notebook".into())),
+        Err(_) => {
+            crate::diag::error("libreta: pánico al abrir la libreta", &[]);
+            Err(OpenOutcome::Failed("internal error while opening the notebook".into()))
+        }
     }
 }
 
@@ -328,6 +347,14 @@ impl LockView {
         for f in [&self.pw, &self.rec] {
             f.update(cx, |f, cx| f.set_disabled(false, cx));
         }
+        match &res {
+            Ok(()) => crate::diag::info("desbloqueo: libreta desbloqueada", &[("via", "sistema".into())]),
+            Err(e) => match e.downcast_ref::<QuickError>() {
+                Some(QuickError::Cancelled) => crate::diag::info("desbloqueo: cancelado por la persona", &[("via", "sistema".into())]),
+                Some(_) => crate::diag::warn("desbloqueo: falló el desbloqueo rápido", &[("causa", crate::diag::err(e))]),
+                None => log_unlock_failure("sistema", e),
+            },
+        }
         match res {
             Ok(()) => cx.emit(LockEvent::Unlocked),
             Err(e) => {
@@ -480,8 +507,14 @@ impl LockView {
             this.update(cx, |this, cx| {
                 this.busy = false;
                 match res {
-                    Ok(()) => cx.emit(LockEvent::Unlocked),
-                    Err(e) => this.error = Some(format!("No se pudo guardar la contraseña nueva: {e:#}").into()),
+                    Ok(()) => {
+                        crate::diag::info("desbloqueo: contraseña nueva guardada tras la clave de recuperación", &[]);
+                        cx.emit(LockEvent::Unlocked)
+                    }
+                    Err(e) => {
+                        crate::diag::error("desbloqueo: no se pudo guardar la contraseña nueva", &[("error", crate::diag::err(&e))]);
+                        this.error = Some(format!("No se pudo guardar la contraseña nueva: {e:#}").into())
+                    }
                 }
                 cx.notify();
             })
@@ -502,6 +535,10 @@ impl LockView {
         self.busy = false;
         for f in [&self.pw, &self.rec] {
             f.update(cx, |f, cx| f.set_disabled(false, cx));
+        }
+        match &res {
+            Ok(()) => crate::diag::info("desbloqueo: libreta desbloqueada", &[("via", if recovery { "clave de recuperación" } else { "contraseña" }.into())]),
+            Err(e) => log_unlock_failure(if recovery { "clave de recuperación" } else { "contraseña" }, e),
         }
         match res {
             Ok(()) if recovery => {

@@ -116,12 +116,13 @@ pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &Canc
     if kind == ProviderKind::Fake {
         // Never in release builds, whatever the preferences say.
         if !super::service::fake_mode() {
-            return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún proveedor elegido."));
+            return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún proveedor elegido.").with_detail("proveedor falso elegido fuera de las pruebas"));
         }
         return Ok(fake_provider(&setup.model));
     }
     if setup.model.trim().is_empty() {
-        return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún modelo elegido."));
+        crate::diag::warn("quill: no hay modelo elegido", &[("proveedor", kind.id().into())]);
+        return Err(LlmError::new(ErrorKind::ModelNotFound, "No hay ningún modelo elegido.").with_detail(format!("proveedor {} sin modelo en las preferencias", kind.id())));
     }
     if kind == ProviderKind::Embedded {
         return engine.chat_provider(&setup.model, super::context::context_tokens(setup) as u32, cancel, step);
@@ -130,7 +131,10 @@ pub fn make_provider(setup: &ProviderSetup, engine: &EngineHandle, cancel: &Canc
     if kind.needs_key() {
         match super::keys::load(&setup.key) {
             Some(k) => cfg.api_key = Some(k),
-            None => return Err(LlmError::new(ErrorKind::Auth, format!("Falta la clave de {}.", kind.label()))),
+            None => {
+                crate::diag::warn("quill: falta la clave del proveedor", &[("proveedor", kind.id().into()), ("modelo", crate::diag::text(&setup.model))]);
+                return Err(LlmError::new(ErrorKind::Auth, format!("Falta la clave de {}.", kind.label())).with_detail("sin clave en el llavero (o ilegible)"));
+            }
         }
     }
     let provider = folio_llm::provider_for(cfg);
@@ -242,7 +246,7 @@ pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Res
         // Copilot starts its CLI (and a session) to answer
         timeout: Duration::from_secs(if kind == ProviderKind::Copilot { 30 } else { 8 }),
     };
-    let mut list = folio_llm::provider_for(cfg).list_models()?;
+    let mut list = folio_llm::provider_for(cfg).list_models()?; // the provider logs the request and its failure
     list.sort();
     list.dedup();
     Ok(list)
@@ -299,12 +303,15 @@ pub fn retrieve(
             Ok(v) => Some(v),
             Err(e) if e.kind == ErrorKind::Cancelled => return Err(e),
             // Meaning search unavailable: words only.
-            Err(_) => None,
+            Err(e) => {
+                crate::diag::warn("quill: búsqueda por significado no disponible, solo palabras", &[("tipo", "embeddings".into()), ("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+                None
+            }
         },
         None => None,
     };
     let store = open_reader(db).map_err(|e| {
-        eprintln!("[folio] quill: could not open the notebook: {e:#}");
+        crate::diag::warn("quill: no se pudo abrir la libreta para buscar", &[("error", crate::diag::err(&e))]);
         LlmError::new(ErrorKind::Server, "No se pudo leer la libreta.")
     })?;
     let opts = folio_quill::retrieve::RetrieveOptions::for_context(context_tokens(setup));
@@ -312,7 +319,7 @@ pub fn retrieve(
     folio_quill::retrieve::retrieve_pages(&store, qv.as_ref(), Some(&mut cache), question, open, attached, &opts, cancel).map_err(|e| match e.downcast::<LlmError>() {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("[folio] quill: retrieval failed: {e:#}");
+            crate::diag::warn("quill: falló la recuperación de fuentes", &[("error", crate::diag::err(&e))]);
             LlmError::new(ErrorKind::Server, "No se pudo buscar en la libreta.")
         }
     })
@@ -885,7 +892,7 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                     key += 1;
                     match store.read_attachment(hash).ok().and_then(|b| super::attachments::ChatImage::stored(key, b, mime, hash.to_string(), i.get("name").and_then(Value::as_str).unwrap_or_default())) {
                         Some(img) => imgs.push(img),
-                        None => eprintln!("[folio] quill: a picture of the conversation could not be read"),
+                        None => crate::diag::warn("quill: no se pudo leer una imagen guardada de la conversación", &[("mime", crate::diag::text(mime))]),
                     }
                 }
                 asked = (imgs, pages_from_json(m.extra.get("pages")), m.extra.get("openPage").and_then(Value::as_str).map(str::to_string));
@@ -1037,7 +1044,7 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
                 }
             }
             Err(e) => {
-                eprintln!("[folio] quill: index step failed: {e:#}");
+                crate::diag::warn("quill: falló un paso del índice", &[("error", crate::diag::err(&e))]);
                 report(IndexReport { error: Some("No se pudo actualizar el índice.".into()), ..Default::default() });
                 last_report = Instant::now();
                 sleep_unless(&stop, Duration::from_secs(15));
@@ -1056,7 +1063,7 @@ fn sleep_unless(stop: &AtomicBool, d: Duration) {
 /// Answers left half-written by a closed Folio show as failed (when the notebook opens).
 pub fn fail_streaming(writer: &WriterHandle) {
     if let Err(e) = job(writer, |s| s.quill_fail_streaming().map(|_| ())) {
-        eprintln!("[folio] quill: could not mark unfinished answers: {e:#}");
+        crate::diag::warn("quill: no se pudieron marcar las respuestas sin terminar", &[("error", crate::diag::err(&e))]);
     }
 }
 

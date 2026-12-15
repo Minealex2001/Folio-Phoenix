@@ -25,6 +25,8 @@ use folio_meeting::models::ModelSpec;
 use folio_meeting::proto::{Command as Cmd, Event, Lane, ProblemKind, RecoverArgs, Source, StartArgs, Step as WStep, WorkerStatus};
 use serde_json::{Value, json};
 
+use crate::diag;
+
 use crate::engine::{EngineChoice, EngineError, EngineEvent, EngineStatus, MeetingEngine, ModelInfo, Recoverable, StartConfig, Step};
 use crate::meeting::{BookmarkType, Segment};
 use crate::meeting_models::{self, ModelState};
@@ -66,23 +68,34 @@ pub fn probe_status(exe: PathBuf) {
     }
     std::thread::spawn(move || {
         let mut c = Command::new(&exe);
-        c.arg("--status").stdin(Stdio::null()).stderr(Stdio::null());
+        c.arg("--status").stdin(Stdio::null()).stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             c.creation_flags(0x0800_0000);
         }
+        let t0 = Instant::now();
         match c.output() {
             Ok(o) => {
+                log_stderr_text(&String::from_utf8_lossy(&o.stderr));
                 let st = String::from_utf8_lossy(&o.stdout).lines().find_map(|l| match serde_json::from_str::<Event>(l) {
                     Ok(Event::Status(s)) => Some(s),
                     _ => None,
                 });
                 if let Some(s) = st {
+                    diag::info(
+                        "worker: estado del equipo",
+                        &[("gpu", s.gpu_backend.clone().map(diag::text).into()), ("gpus", s.gpus.len().into()), ("micros", s.mics.len().into()), ("salidas", s.outputs.len().into()), ("hilos", s.threads.into()), ("ms", diag::since(t0))],
+                    );
                     set_info(|i| i.status = Some(s));
+                } else {
+                    diag::warn("worker: --status sin estado", &[("codigo", o.status.code().into()), ("salida_bytes", o.stdout.len().into()), ("ms", diag::since(t0))]);
                 }
             }
-            Err(e) => set_info(|i| i.broken = Some(format!("No se pudo iniciar el motor de audio ({e})."))),
+            Err(e) => {
+                diag::error("worker: no se pudo ejecutar --status", &[("ruta", exe.as_path().into()), ("error", diag::err(&e))]);
+                set_info(|i| i.broken = Some(format!("No se pudo iniciar el motor de audio ({e}).")))
+            }
         }
         PROBING.store(false, std::sync::atomic::Ordering::SeqCst);
     });
@@ -104,7 +117,7 @@ struct Proc {
 impl Proc {
     fn spawn(exe: &Path, job: Option<Arc<folio_meeting::sys::KillJob>>) -> std::io::Result<Self> {
         let mut c = Command::new(exe);
-        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -119,8 +132,21 @@ impl Proc {
         }
         let out = child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout"))?;
         let stdin = child.stdin.take().ok_or_else(|| std::io::Error::other("no stdin"))?;
+        if let Some(err) = child.stderr.take() {
+            // whisper.cpp's loading log (backend, device) and, if it dies, its panic message: the transcript
+            // goes by stdout (NDJSON), never by stderr.
+            std::thread::Builder::new().name("reuniones-worker-stderr".into()).spawn(move || {
+                for l in BufReader::new(err).lines() {
+                    let Ok(l) = l else { break };
+                    log_stderr_line(&l);
+                }
+            })?;
+        }
+        diag::info("worker: arrancado", &[("ruta", exe.into()), ("pid", child.id().into()), ("protocolo_esperado", folio_meeting::proto::PROTOCOL.into())]);
         let (tx, rx) = channel();
+        let pid = child.id();
         std::thread::Builder::new().name("folio-worker-read".into()).spawn(move || {
+            let mut bad = 0u32;
             for l in BufReader::new(out).lines() {
                 let Ok(l) = l else { break };
                 match serde_json::from_str::<Event>(&l) {
@@ -129,7 +155,13 @@ impl Proc {
                             return;
                         }
                     }
-                    Err(e) => eprintln!("[folio] meeting worker: unreadable line ({e})"),
+                    Err(e) => {
+                        // only the kind of error and the length: the line could carry transcribed text
+                        bad += 1;
+                        if bad <= 20 {
+                            diag::warn("worker: línea que no se entiende", &[("pid", pid.into()), ("bytes", l.len().into()), ("linea_error", e.line().into()), ("columna", e.column().into())]);
+                        }
+                    }
                 }
             }
             let _ = tx.send(None);
@@ -138,9 +170,23 @@ impl Proc {
     }
 
     fn send(&mut self, c: &Cmd) -> bool {
-        let Ok(mut l) = serde_json::to_string(c) else { return false };
+        let Ok(mut l) = serde_json::to_string(c) else {
+            diag::warn("worker: no se pudo serializar una orden", &[("orden", cmd_name(c).into())]);
+            return false;
+        };
         l.push('\n');
-        self.stdin.write_all(l.as_bytes()).and_then(|_| self.stdin.flush()).is_ok()
+        match self.stdin.write_all(l.as_bytes()).and_then(|_| self.stdin.flush()) {
+            Ok(()) => {
+                if !matches!(c, Cmd::Status) {
+                    diag::debug("worker: orden enviada", &[("orden", cmd_name(c).into()), ("bytes", l.len().into())]);
+                }
+                true
+            }
+            Err(e) => {
+                diag::warn("worker: no se pudo enviar una orden", &[("orden", cmd_name(c).into()), ("pid", self.child.id().into()), ("error", diag::err(&e))]);
+                false
+            }
+        }
     }
 }
 
@@ -150,14 +196,54 @@ impl Drop for Proc {
         // a short grace to finish cleanly, then it is killed (the job would kill it with Folio anyway)
         let end = Instant::now() + Duration::from_millis(1500);
         while Instant::now() < end {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
+            if let Ok(Some(st)) = self.child.try_wait() {
+                diag::info("worker: terminado", &[("pid", self.child.id().into()), ("codigo", st.code().into()), ("limpio", true.into())]);
                 return;
             }
             std::thread::sleep(Duration::from_millis(30));
         }
+        diag::warn("worker: no cerró a tiempo, se mata", &[("pid", self.child.id().into()), ("espera_ms", 1500.into())]);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// The name of a command for the log (never its arguments: they hold titles and paths).
+fn cmd_name(c: &Cmd) -> &'static str {
+    match c {
+        Cmd::Start(_) => "start",
+        Cmd::Recover(_) => "recover",
+        Cmd::Pause => "pause",
+        Cmd::Resume => "resume",
+        Cmd::Stop => "stop",
+        Cmd::Shutdown => "shutdown",
+        Cmd::Status => "status",
+        Cmd::Mute { .. } => "mute",
+        Cmd::Monitor { .. } => "monitor",
+        Cmd::Bookmark { .. } => "bookmark",
+        Cmd::Marks { .. } => "marks",
+        Cmd::Meta { .. } => "meta",
+        _ => "otra",
+    }
+}
+
+/// One line of the worker's stderr (whisper.cpp / ggml loading log, a Rust panic message): to the log, as
+/// a warning when it looks like a failure.
+fn log_stderr_line(l: &str) {
+    let l = l.trim();
+    if l.is_empty() {
+        return;
+    }
+    let low = l.to_lowercase();
+    if ["panic", "error", "fail", "fatal", "cannot", "exception", "abort"].iter().any(|k| low.contains(k)) {
+        diag::warn("worker: stderr", &[("linea", diag::text(l))]);
+    } else {
+        diag::debug("worker: stderr", &[("linea", diag::text(l))]);
+    }
+}
+
+fn log_stderr_text(s: &str) {
+    s.lines().take(60).for_each(log_stderr_line);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +346,7 @@ impl WorkerEngine {
                     self.proc = Some(p);
                 }
                 Err(e) => {
+                    diag::error("worker: no se pudo lanzar", &[("ruta", self.exe.as_path().into()), ("error", diag::err(&e))]);
                     let m = format!("No se pudo iniciar el motor de audio ({e}).");
                     set_info(|i| i.broken = Some(m.clone()));
                     return Err(EngineError::Other(m));
@@ -304,6 +391,8 @@ impl WorkerEngine {
             self.handle(e);
         }
         if ended {
+            let code = self.proc.as_mut().and_then(|p| p.child.try_wait().ok().flatten());
+            diag::warn("worker: su salida terminó", &[("pid", self.proc.as_ref().map(|p| p.child.id()).into()), ("codigo", code.and_then(|c| c.code()).into()), ("en_sesion", self.session.is_some().into())]);
             self.proc = None;
             // a dead worker measures nothing; it is not reopened until the sheet asks for other devices
             self.monitor_levels = None;
@@ -316,7 +405,7 @@ impl WorkerEngine {
         let now = Instant::now();
         s.crashes.retain(|t| now.duration_since(*t) < Duration::from_secs(120));
         s.crashes.push(now);
-        eprintln!("[folio] the meeting worker stopped ({} time(s) in two minutes)", s.crashes.len());
+        diag::error("worker: se cerró durante una reunión", &[("veces_en_2min", s.crashes.len().into()), ("modo", diag::text(format!("{:?}", s.mode))), ("ms_grabados", s.elapsed_ms.into()), ("modelo", diag::text(&s.model_name))]);
         crate::crash::worker_crashed(s.crashes.len(), info().status.and_then(|st| st.gpu_backend.clone()));
         if s.crashes.len() >= 3 {
             let s = self.session.take().unwrap();
@@ -351,14 +440,22 @@ impl WorkerEngine {
 
     fn handle(&mut self, e: Event) {
         match e {
-            Event::Hello { version, protocol, .. } => set_info(|i| {
-                i.version = Some(version);
-                i.protocol = Some(protocol);
-            }),
+            Event::Hello { version, protocol, gpu_backend, pid } => {
+                let f = [("version", diag::text(&version)), ("protocolo", protocol.into()), ("protocolo_esperado", folio_meeting::proto::PROTOCOL.into()), ("gpu", gpu_backend.map(diag::text).into()), ("pid", pid.into())];
+                if protocol != folio_meeting::proto::PROTOCOL {
+                    diag::warn("worker: versión de protocolo distinta", &f);
+                } else {
+                    diag::info("worker: hola", &f);
+                }
+                set_info(|i| {
+                    i.version = Some(version);
+                    i.protocol = Some(protocol);
+                })
+            }
             Event::Status(st) => set_info(|i| i.status = Some(st)),
             Event::Started { .. } | Event::Pong => {}
             Event::Ready { backend, device, model, load_ms } => {
-                eprintln!("[folio] meeting model {model} ready on {backend}{} in {load_ms} ms", device.map(|d| format!(" ({d})")).unwrap_or_default());
+                diag::info("reuniones: modelo listo", &[("modelo", diag::text(&model)), ("backend", diag::text(&backend)), ("dispositivo", device.map(diag::text).into()), ("carga_ms", load_ms.into())]);
             }
             Event::Level { t_ms, mic, system, muted_mic } => {
                 if let Some(s) = self.session.as_mut() {
@@ -389,6 +486,7 @@ impl WorkerEngine {
                 self.out.push(EngineEvent::Progress { step: st, fraction: Some(if total == 0 { 1.0 } else { done as f32 / total as f32 }), detail });
             }
             Event::Problem { kind, message, free_mb } => {
+                diag::warn("reuniones: aviso del motor", &[("tipo", diag::text(format!("{kind:?}"))), ("mensaje", diag::text(&message)), ("libre_mb", free_mb.into())]);
                 let p = match problem(kind, &message, free_mb) {
                     Some(EngineError::DeviceBack { .. }) => EngineError::DeviceBack { mic: self.lost_mic },
                     Some(p) => p,
@@ -401,22 +499,34 @@ impl WorkerEngine {
             }
             Event::Finished { lines, audio, duration_ms, model } => {
                 let Some(s) = self.session.take() else { return };
+                diag::info("reuniones: el motor terminó", &[("lineas", lines.len().into()), ("duracion_ms", duration_ms.into()), ("con_audio", audio.is_some().into()), ("modelo", diag::text(&model)), ("modo", diag::text(format!("{:?}", s.mode)))]);
                 let name = if model.is_empty() { s.model_name.clone() } else { model };
                 self.finished = Some((s.dir.clone(), name));
                 let segments = lines.into_iter().map(|l| Segment { end_ms: Some(l.end_ms), start_ms: Some(l.start_ms), speaker: l.who().to_string(), text: l.text }).collect();
                 self.out.push(EngineEvent::Finished { segments, audio: audio.map(|p| p.to_string_lossy().into_owned()), duration_ms });
             }
             Event::Failed { kind, message } => {
+                diag::error("reuniones: el motor falló", &[("tipo", diag::text(format!("{kind:?}"))), ("mensaje", diag::text(&message)), ("en_sesion", self.session.is_some().into())]);
                 if self.session.take().is_some() {
                     self.out.push(EngineEvent::Failed(problem(kind, &message, None).unwrap_or(EngineError::Other(message))));
                 }
             }
-            Event::Log { message } => eprintln!("[folio] meeting worker: {message}"),
+            // the worker's own notes hold counts and technical errors, never what was said
+            Event::Log { message } => {
+                let f = [("mensaje", diag::text(&message))];
+                if message.starts_with("hablantes: ") && (message.contains("se queda") || message.contains("se omiten")) {
+                    diag::warn("reuniones: separación de hablantes", &f);
+                } else if message.starts_with("hablantes: ") {
+                    diag::info("reuniones: separación de hablantes", &f);
+                } else {
+                    diag::debug("worker: nota", &f);
+                }
+            }
             Event::Monitoring { mic, system } => {
                 if mic.is_none() && system.is_none() {
-                    eprintln!("[folio] meeting monitor: devices closed");
+                    diag::debug("reuniones: monitor de niveles cerrado", &[]);
                 } else {
-                    eprintln!("[folio] meeting monitor: open ({} / {})", mic.unwrap_or_else(|| "-".into()), system.unwrap_or_else(|| "-".into()));
+                    diag::debug("reuniones: monitor de niveles abierto", &[("micro", mic.map(diag::text).into()), ("sistema", system.map(diag::text).into())]);
                 }
             }
             Event::MonitorLevel { mic, system } => {
@@ -546,7 +656,10 @@ impl MeetingEngine for WorkerEngine {
         if self.session.as_ref().is_some_and(|s| s.id == session_id) || session_id.is_empty() || session_id.contains(['/', '\\', '.']) {
             return;
         }
-        let _ = std::fs::remove_dir_all(self.sessions.join(session_id));
+        match std::fs::remove_dir_all(self.sessions.join(session_id)) {
+            Ok(()) => diag::info("reuniones: grabación interrumpida descartada", &[("sesion", diag::text(session_id))]),
+            Err(e) => diag::warn("reuniones: no se pudo borrar la grabación descartada", &[("sesion", diag::text(session_id)), ("error", diag::err(&e))]),
+        }
     }
 
     fn set_choice(&mut self, choice: EngineChoice) {
@@ -570,7 +683,9 @@ impl MeetingEngine for WorkerEngine {
         if let Some((dir, _)) = self.finished.take()
             && dir.starts_with(&self.sessions)
         {
-            let _ = std::fs::remove_dir_all(dir);
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                diag::warn("reuniones: no se pudo borrar la carpeta de la sesión", &[("ruta", dir.as_path().into()), ("error", diag::err(&e))]);
+            }
         }
     }
 
@@ -665,7 +780,7 @@ impl WorkerEngine {
             resume: false,
             source: match self.source_override.clone().or_else(files_source) {
                 Some(s) => {
-                    eprintln!("[folio] meeting source: files (FOLIO_MEETING_FILES), not the devices");
+                    diag::warn("reuniones: se graba desde ficheros (FOLIO_MEETING_FILES), no desde los dispositivos", &[]);
                     s
                 }
                 None => Source::Devices { mic: dev(cfg.mic, &self.choice.mic), system: dev(cfg.system, &self.choice.system) },
@@ -681,20 +796,46 @@ impl WorkerEngine {
             },
             speakers: speaker_args(&self.choice),
         };
+        if let Source::Devices { mic, system } = &start.source {
+            diag::info(
+                "reuniones: abriendo dispositivos",
+                &[
+                    ("micro", mic.clone().map(|d| if d.is_empty() { diag::text("(predeterminado)") } else { diag::text(d) }).into()),
+                    ("sistema", system.clone().map(|d| if d.is_empty() { diag::text("(predeterminado)") } else { diag::text(d) }).into()),
+                    ("modelo", diag::text(m.name)),
+                    ("gpu", gpu.into()),
+                    ("idioma", start.language.clone().map(diag::text).into()),
+                    ("separar_hablantes", start.speakers.is_some().into()),
+                    ("sesion", diag::text(&id)),
+                ],
+            );
+        }
+        let t_start = Instant::now();
         self.ensure()?.send(&Cmd::Start(start.clone()));
         // wait for the devices to open (a fraction of a second) so a missing microphone fails here
         let end = Instant::now() + Duration::from_secs(3);
         loop {
             let Some(p) = self.proc.as_mut() else { return Err(EngineError::Other("El motor de audio se cerró al empezar.".into())) };
             match p.rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                Ok(Some(Event::Started { .. })) => break,
-                Ok(Some(Event::Failed { kind, message })) => return Err(problem(kind, &message, None).unwrap_or(EngineError::Other(message))),
+                Ok(Some(Event::Started { .. })) => {
+                    diag::info("reuniones: dispositivos abiertos", &[("ms", diag::since(t_start))]);
+                    break;
+                }
+                Ok(Some(Event::Failed { kind, message })) => {
+                    diag::error("reuniones: el motor no pudo empezar", &[("tipo", diag::text(format!("{kind:?}"))), ("mensaje", diag::text(&message)), ("ms", diag::since(t_start))]);
+                    return Err(problem(kind, &message, None).unwrap_or(EngineError::Other(message)));
+                }
                 Ok(Some(e)) => self.held.push(e),
                 Ok(None) => {
+                    diag::error("reuniones: el worker se cerró al empezar", &[("ms", diag::since(t_start))]);
                     self.proc = None;
                     return Err(EngineError::Other("El motor de audio se cerró al empezar.".into()));
                 }
-                Err(_) => break, // slow devices: carry on, problems arrive through poll
+                Err(_) => {
+                    // slow devices: carry on, problems arrive through poll
+                    diag::warn("reuniones: los dispositivos tardan en abrirse (3 s)", &[("sesion", diag::text(&id))]);
+                    break;
+                }
             }
         }
         self.finished = None;
@@ -750,7 +891,10 @@ impl WorkerEngine {
             return Err(EngineError::Other("Hay otra reunión en curso.".into()));
         }
         let dir = self.sessions.join(session_id);
-        let st = journal::read(&dir).map_err(|e| EngineError::Other(format!("No se puede leer la grabación: {e}")))?;
+        let st = journal::read(&dir).map_err(|e| {
+            diag::warn("reuniones: no se puede leer el diario de la grabación", &[("sesion", diag::text(session_id)), ("error", diag::err(&e))]);
+            EngineError::Other(format!("No se puede leer la grabación: {e}"))
+        })?;
         let kept = st.recorded_ms();
         let m = meeting_models::any_ready(self.model()).ok_or_else(|| {
             let m = self.model();
@@ -759,6 +903,7 @@ impl WorkerEngine {
         let model = meeting_models::path(m).ok_or(EngineError::NotInstalled)?;
         let gpu = self.uses_gpu();
         let speakers = speaker_args(&self.choice);
+        diag::info("reuniones: recuperando en el motor", &[("sesion", diag::text(session_id)), ("ms_conservados", kept.into()), ("modelo", diag::text(m.name)), ("gpu", gpu.into()), ("separar_hablantes", speakers.is_some().into())]);
         let args = RecoverArgs { dir: dir.clone(), model: model.clone(), model_name: m.name.into(), gpu, language: st.language.clone(), speakers: speakers.clone() };
         self.ensure()?.send(&Cmd::Recover(args));
         let start = StartArgs { dir: dir.clone(), resume: false, source: Source::Devices { mic: None, system: None }, model, model_name: m.name.into(), gpu, language: st.language, live: false, meta: st.meta, speakers };

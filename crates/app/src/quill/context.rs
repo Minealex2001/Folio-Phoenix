@@ -440,7 +440,7 @@ impl QuillHub {
                     }
                 }
                 Err(e) => {
-                    eprintln!("[folio] quill: could not store the summary: {e:#}");
+                    crate::diag::error("quill: no se pudo guardar el resumen de la conversación en la libreta", &[("error", crate::diag::err(&e))]);
                     cx.emit(super::service::QuillEvent::Toast { message: "No se pudo guardar el resumen de la conversación en la libreta.".into(), error: true });
                 }
             })

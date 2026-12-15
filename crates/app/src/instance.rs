@@ -88,25 +88,34 @@ pub fn claim(key: &str, show: bool, open: Option<&Path>) -> Claim {
             None if show => "show".into(),
             None => String::new(),
         };
-        let _ = s.write_all(msg.as_bytes());
+        let kind = if open.is_some() { "abrir copia" } else if show { "mostrar" } else { "nada (en segundo plano)" };
+        match s.write_all(msg.as_bytes()) {
+            Ok(()) => crate::diag::info("sistema: se avisó a la instancia que ya corre", &[("mensaje", kind.into())]),
+            Err(e) => crate::diag::warn("sistema: no se pudo avisar a la instancia que ya corre", &[("mensaje", kind.into()), ("error", crate::diag::err(&e))]),
+        }
         return Claim::Second;
     }
     // ponytail: two launches in the same instant can both get here; the later bind wins.
+    if path.exists() {
+        crate::diag::info("sistema: había un socket de una sesión anterior que no responde, se reemplaza", &[("ruta", path.as_path().into())]);
+    }
     let _ = std::fs::remove_file(&path);
     match UnixListener::bind(&path) {
         Ok(l) => {
+            crate::diag::debug("sistema: instancia única lista", &[("ruta", path.as_path().into())]);
             std::thread::Builder::new()
                 .name("folio-instance".into())
                 .spawn(move || {
                     for c in l.incoming().flatten() {
                         let mut msg = String::new();
                         let _ = (&c).take(64 * 1024).read_to_string(&mut msg);
+                        crate::diag::info("sistema: mensaje de otra instancia", &[("tipo", if msg.starts_with("open ") { "abrir copia" } else if msg == "show" { "mostrar" } else { "otro" }.into())]);
                         handle(&msg);
                     }
                 })
                 .ok();
         }
-        Err(e) => eprintln!("[folio] single instance off ({}): {e}", path.display()),
+        Err(e) => crate::diag::warn("sistema: instancia única desactivada, no se pudo crear el socket", &[("ruta", path.as_path().into()), ("error", crate::diag::err(&e))]),
     }
     Claim::First(Guard(0))
 }
@@ -128,9 +137,10 @@ pub(crate) fn handle(msg: &str) {
 #[cfg_attr(windows, allow(dead_code))]
 pub fn push_open_request(p: std::path::PathBuf) -> bool {
     let Some(b) = p.to_str().and_then(crate::file_assoc::backup_arg) else {
-        eprintln!("[folio] asked to open a file that is not a backup; ignored");
+        crate::diag::warn("sistema: se pidió abrir algo que no es una copia de seguridad, se ignora", &[("extension", p.extension().map(|e| crate::diag::text(e.to_string_lossy())).into())]);
         return false;
     };
+    crate::diag::info("sistema: copia de seguridad pedida desde fuera (asociación de ficheros)", &[]);
     crate::file_assoc::queue_open(b);
     #[cfg(not(windows))]
     crate::tray::post(crate::tray::Cmd::Show);
@@ -179,11 +189,12 @@ fn signal_running(key: &str, open: Option<&Path>) {
                 }
                 PostMessageW(hwnd, crate::tray::WM_FOLIO_SHOW, 0, 0);
             }
+            crate::diag::info("sistema: se avisó a la instancia que ya corre", &[("pid_destino", pid.into()), ("con_copia", open.is_some().into())]);
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    eprintln!("[folio] another Folio is starting with this data folder; it did not answer");
+    crate::diag::warn("sistema: otro Folio con esta carpeta de datos no respondió en 5 s", &[]);
 }
 
 #[cfg(windows)]

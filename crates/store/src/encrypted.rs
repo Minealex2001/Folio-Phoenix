@@ -296,7 +296,14 @@ fn roll_forward(p: &Paths, op: Op, mut fault: Option<&mut Fault>) -> Result<()> 
 /// Called by every open/create; harmless when there is nothing to do.
 pub fn recover_conversion(db: &Path) -> Result<()> {
     let p = Paths::new(db);
-    match read_marker(&p) {
+    let m = read_marker(&p);
+    if m.is_some() || p.marker.exists() {
+        folio_log::warn(
+            "almacen: conversión interrumpida, se termina o se deshace",
+            &[("ruta", db.into()), ("fase", folio_log::Value::Word(match &m { Some(Marker { state: State::Commit, .. }) => "confirmada", Some(_) => "preparando", None => "marca ilegible" }))],
+        );
+    }
+    match m {
         None => {
             if p.marker.exists() {
                 // unreadable marker: it is written atomically, so this means the very first write never completed
@@ -307,6 +314,7 @@ pub fn recover_conversion(db: &Path) -> Result<()> {
         Some(Marker { state: State::Prepare, .. }) => rollback(&p),
         Some(Marker { op, state: State::Commit }) => roll_forward(&p, op, None),
     }
+    .inspect_err(|e| folio_log::error("almacen: no se pudo recuperar la conversión interrumpida", &[("ruta", db.into()), ("error", folio_log::err(e))]))
 }
 
 fn table_names(conn: &Connection) -> Result<Vec<String>> {
@@ -459,14 +467,28 @@ fn guarded<T>(p: &Paths, body: impl FnOnce() -> Result<T>) -> Result<T> {
         Ok(v) => Ok(v),
         Err(e) => {
             if e.downcast_ref::<InjectedFailure>().is_none() && read_marker(p).is_none_or(|m| m.state == State::Prepare) {
-                let _ = rollback(p);
+                match rollback(p) {
+                    Ok(()) => folio_log::warn("almacen: conversión deshecha tras un error", &[("error", folio_log::err(&e))]),
+                    Err(r) => folio_log::error("almacen: no se pudo deshacer la conversión", &[("error", folio_log::err(&e)), ("error_al_deshacer", folio_log::err(&r))]),
+                }
             }
             Err(e)
         }
     }
 }
 
-fn encrypt_at(db: &Path, password: &str, kdf: KdfParams, mut fault: Option<&mut Fault>) -> Result<Dek> {
+fn encrypt_at(db: &Path, password: &str, kdf: KdfParams, fault: Option<&mut Fault>) -> Result<Dek> {
+    let t0 = std::time::Instant::now();
+    folio_log::info("almacen: cifrando la libreta", &[("ruta", db.into())]);
+    let r = encrypt_at_inner(db, password, kdf, fault);
+    match &r {
+        Ok(_) => folio_log::info("almacen: libreta cifrada", &[("ruta", db.into()), ("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::error("almacen: falló el cifrado de la libreta", &[("ruta", db.into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+    }
+    r
+}
+
+fn encrypt_at_inner(db: &Path, password: &str, kdf: KdfParams, mut fault: Option<&mut Fault>) -> Result<Dek> {
     recover_conversion(db)?;
     match crypto::detect(db) {
         NotebookKind::Plain if db.is_file() => {}
@@ -508,7 +530,18 @@ fn encrypt_at(db: &Path, password: &str, kdf: KdfParams, mut fault: Option<&mut 
     Ok(dek)
 }
 
-fn decrypt_at(db: &Path, dek: &Dek, mut fault: Option<&mut Fault>) -> Result<()> {
+fn decrypt_at(db: &Path, dek: &Dek, fault: Option<&mut Fault>) -> Result<()> {
+    let t0 = std::time::Instant::now();
+    folio_log::info("almacen: descifrando la libreta", &[("ruta", db.into())]);
+    let r = decrypt_at_inner(db, dek, fault);
+    match &r {
+        Ok(_) => folio_log::info("almacen: libreta descifrada", &[("ruta", db.into()), ("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::error("almacen: falló el descifrado de la libreta", &[("ruta", db.into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+    }
+    r
+}
+
+fn decrypt_at_inner(db: &Path, dek: &Dek, mut fault: Option<&mut Fault>) -> Result<()> {
     recover_conversion(db)?;
     if crypto::detect(db) != NotebookKind::Encrypted {
         return Err(CryptoError::NotEncrypted.into());
@@ -586,7 +619,15 @@ impl Store {
             NotebookKind::EncryptedHeaderLost => return Err(CryptoError::HeaderMissing.into()),
         }
         let (h, raw) = read_header(path)?;
-        Ok(f(&h, &raw)?)
+        f(&h, &raw).map_err(|e| {
+            // Only the kind: never anything about the password.
+            let kind = match &e {
+                CryptoError::WrongPassword => "contraseña incorrecta",
+                _ => "otro",
+            };
+            folio_log::warn("almacen: no se pudo desbloquear la libreta", &[("ruta", path.into()), ("motivo", kind.into()), ("error", if kind == "otro" { folio_log::err(&e) } else { "-".into() })]);
+            e.into()
+        })
     }
 
     /// Open an encrypted notebook with its password (about one KDF run, 250-500 ms).

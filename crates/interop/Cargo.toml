@@ -8,6 +8,8 @@ publish = false
 # No GPUI: the app calls it from a background thread (export: a read connection; import: the writer).
 
 [dependencies]
+# Folio's log (crates/log): read its crate comment before adding an entry.
+folio-log.workspace = true
 folio-core.workspace = true
 folio-store = { path = "../store" }
 serde_json.workspace = true

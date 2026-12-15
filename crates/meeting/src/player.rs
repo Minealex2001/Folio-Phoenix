@@ -7,7 +7,6 @@
 //! does not advance. The output device is opened on the first `play` and kept until the player is
 //! dropped. Speed changes the playback rate (the pitch goes up with it).
 
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -273,6 +272,7 @@ fn fill(sh: &Shared, out: &mut [f32], ch: usize, dev_rate: u32) {
 
 fn run(sh: Arc<Shared>) {
     let fail = |m: String| {
+        folio_log::warn("reuniones: no se pudo reproducir el audio", &[("error", folio_log::text(&m))]);
         if let Ok(mut e) = sh.error.lock() {
             *e = Some(m);
         }
@@ -285,9 +285,10 @@ fn run(sh: Arc<Shared>) {
         Err(e) => return fail(e.to_string()),
     };
     let (ch, rate, fmt) = (cfg.channels() as usize, cfg.sample_rate(), cfg.sample_format());
+    folio_log::info("reuniones: reproduciendo audio", &[("dispositivo", dev.description().ok().map(|x| folio_log::text(x.name().to_string())).into()), ("canales", ch.into()), ("frecuencia_hz", rate.into()), ("formato", folio_log::text(format!("{fmt:?}")))]);
     let sc: cpal::StreamConfig = cfg.into();
     let s2 = sh.clone();
-    let err = |e: cpal::Error| eprintln!("[folio] playback: {e}");
+    let err = |e: cpal::Error| folio_log::warn("reuniones: error en el flujo de reproducción", &[("error", folio_log::err(&e))]);
     let stream = match fmt {
         cpal::SampleFormat::F32 => dev.build_output_stream::<f32, _, _>(sc, move |d, _| fill(&s2, d, ch, rate), err, None),
         cpal::SampleFormat::I16 => {

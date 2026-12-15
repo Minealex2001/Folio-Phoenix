@@ -198,6 +198,16 @@ pub(crate) fn row_to_block(r: &rusqlite::Row) -> Result<Block> {
     })
 }
 
+/// The SQLite result code behind an error, when there is one (`-` otherwise); busy/locked = another process.
+pub(crate) fn sqlite_code(e: &anyhow::Error) -> folio_log::Value {
+    for c in e.chain() {
+        if let Some(rusqlite::Error::SqliteFailure(f, _)) = c.downcast_ref::<rusqlite::Error>() {
+            return folio_log::text(format!("{:?}/{}", f.code, f.extended_code));
+        }
+    }
+    folio_log::Value::Word("-")
+}
+
 pub(crate) const BLOCK_COLS: &str = "id, kind, text, depth, checked, extra";
 
 impl Store {
@@ -236,6 +246,53 @@ impl Store {
         create: bool,
         key: Option<&crate::crypto::Dek>,
     ) -> Result<Self> {
+        let t0 = std::time::Instant::now();
+        let encrypted = key.is_some();
+        let actor = opts.actor.clone();
+        match Self::open_inner_impl(path, opts, create, key) {
+            Ok(s) => {
+                if folio_log::enabled(folio_log::Level::Info) {
+                    let (pages, blocks) = s.counts().map(|c| (Some(c.pages), Some(c.blocks))).unwrap_or((None, None));
+                    folio_log::info(
+                        "almacen: libreta abierta",
+                        &[
+                            ("ruta", path.into()),
+                            ("cifrada", encrypted.into()),
+                            ("nueva", create.into()),
+                            ("actor", folio_log::text(&actor)),
+                            ("formato", schema::stored_version(&s.conn).ok().into()),
+                            ("paginas", pages.into()),
+                            ("bloques", blocks.into()),
+                            ("ms", folio_log::since(t0)),
+                        ],
+                    );
+                }
+                Ok(s)
+            }
+            Err(e) => {
+                folio_log::error(
+                    "almacen: no se pudo abrir la libreta",
+                    &[
+                        ("ruta", path.into()),
+                        ("cifrada", encrypted.into()),
+                        ("nueva", create.into()),
+                        ("actor", folio_log::text(&actor)),
+                        ("sqlite", sqlite_code(&e)),
+                        ("error", folio_log::err(&e)),
+                        ("ms", folio_log::since(t0)),
+                    ],
+                );
+                Err(e)
+            }
+        }
+    }
+
+    fn open_inner_impl(
+        path: &Path,
+        opts: StoreOptions,
+        create: bool,
+        key: Option<&crate::crypto::Dek>,
+    ) -> Result<Self> {
         let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         if create {
             flags |= OpenFlags::SQLITE_OPEN_CREATE;
@@ -263,7 +320,11 @@ impl Store {
             if from > 0 && from < to {
                 if let Some(hook) = MIGRATION_BACKUP.get() {
                     // No copy, no migration: the notebook stays as it was and the open fails.
-                    hook(path, key, from, to).context("backup before changing the notebook format")?;
+                    folio_log::info("almacen: copia antes de migrar", &[("ruta", path.into()), ("de", from.into()), ("a", to.into())]);
+                    hook(path, key, from, to).map_err(|e| {
+                        folio_log::error("almacen: la copia previa a la migración falló; no se migra", &[("de", from.into()), ("a", to.into()), ("error", folio_log::err(&e))]);
+                        e
+                    }).context("backup before changing the notebook format")?;
                 }
             }
             schema::migrate(&mut conn)?;

@@ -5,6 +5,8 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+# Folio's log (crates/log): read its crate comment before adding an entry.
+folio-log.workspace = true
 folio-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

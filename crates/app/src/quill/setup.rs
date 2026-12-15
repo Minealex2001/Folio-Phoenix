@@ -324,6 +324,8 @@ impl QuillHub {
                 let mut out = Vec::new();
                 for (kind, url) in urls {
                     let res = backend::list_models(kind, &url, None).map_err(|e| e.message);
+                    // the provider already logged the request; this says what the scan found
+                    crate::diag::debug("quill: búsqueda de servidor local", &[("proveedor", kind.id().into()), ("encontrado", res.is_ok().into()), ("modelos", res.as_ref().map(|m| m.len()).unwrap_or(0).into())]);
                     out.push((kind, url, res));
                 }
                 out
@@ -436,7 +438,10 @@ impl QuillHub {
                         this.key_field.update(cx, |f, cx| f.clear(cx));
                         this.setup_list_key_models(cx);
                     }
-                    Err(e) => this.setup.key_error = Some(e),
+                    Err(e) => {
+                        crate::diag::warn("quill: no se pudo guardar la clave", &[("proveedor", kind.id().into()), ("error", crate::diag::text(&e))]);
+                        this.setup.key_error = Some(e)
+                    }
                 }
                 cx.notify();
             })
@@ -489,6 +494,10 @@ impl QuillHub {
                 }
                 this.setup.models_busy = false;
                 this.setup.eu_refused = matches!(&res, Err(e) if super::service::eu_key_refused(kind, &url_used, e.kind));
+                match &res {
+                    Ok(list) => crate::diag::info("quill: clave comprobada con la lista de modelos", &[("proveedor", kind.id().into()), ("modelos", list.len().into())]),
+                    Err(e) => crate::diag::warn("quill: la lista de modelos con esa clave falló", &[("proveedor", kind.id().into()), ("tipo", "lista".into()), ("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("rechazada_por_región", this.setup.eu_refused.into())]),
+                }
                 let picker = match res {
                     Ok(list) => super::models::picker(kind, Some(&chat_models(kind, list)), &this.setup.model),
                     Err(e) => {
@@ -583,7 +592,13 @@ impl QuillHub {
                 let mut step = |s: &str| {
                     let _ = tx2.unbounded_send(Ok(s.to_string()));
                 };
+                let started = std::time::Instant::now();
+                crate::diag::info("quill: probar conexión", &[("proveedor", target.kind.id().into()), ("modelo", crate::diag::text(&target.model)), ("host", crate::diag::text(folio_llm_host(&target.base_url)))]);
                 let res = backend::test_provider(&target, &engine, &mut step);
+                match &res {
+                    Ok(_) => crate::diag::info("quill: la conexión responde", &[("proveedor", target.kind.id().into()), ("ms", started.elapsed().into())]),
+                    Err(e) => crate::diag::warn("quill: la prueba de conexión falló", &[("proveedor", target.kind.id().into()), ("modelo", crate::diag::text(&target.model)), ("tipo", "prueba".into()), ("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", started.elapsed().into())]),
+                }
                 let _ = tx.unbounded_send(Err(res));
             })
             .ok();
@@ -1303,6 +1318,12 @@ impl QuillHub {
 }
 
 /// A row with a model, its size and its download (progress, pause, resume).
+/// The host of a base URL, for the log (never the path or a query).
+fn folio_llm_host(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("").to_string()
+}
+
 pub(crate) fn model_download_row(t: &folio_ui::Tokens, m: &engine_impl::ModelChoice, recommended: bool, cx: &mut Context<QuillHub>, id: &'static str) -> AnyElement {
     let state = engine_impl::dl_state(&m.id);
     let size = crate::meeting_models::size_label(m.bytes);

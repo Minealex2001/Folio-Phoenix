@@ -146,7 +146,9 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
                             if RECORDING_MODEL.lock().unwrap().as_deref() != Some(spec.name)
                                 && let Err(e) = crate::meeting_models::delete(spec)
                             {
-                                eprintln!("[folio] could not delete the model: {e}");
+                                crate::diag::warn("reuniones: no se pudo borrar el modelo", &[("modelo", crate::diag::text(spec.name)), ("error", crate::diag::err(&e))]);
+                            } else {
+                                crate::diag::info("reuniones: modelo borrado", &[("modelo", crate::diag::text(spec.name)), ("bytes", spec.bytes.into())]);
                             }
                             me.update(app, |_, cx| cx.notify());
                         }));

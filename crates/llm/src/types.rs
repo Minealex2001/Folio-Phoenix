@@ -456,15 +456,32 @@ pub enum ErrorKind {
 }
 
 /// Errors carry a short Spanish message for the UI; never the key, never the request body.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct LlmError {
     pub kind: ErrorKind,
     pub message: String,
+    /// For the log only, never shown: what really happened, in technical terms (the HTTP status and the
+    /// server's own error text, the exit code of the engine, the transport error). Logged through
+    /// `folio_log::text`, which scrubs it and removes anything that looks like a key. Not part of equality.
+    pub detail: Option<String>,
 }
+
+impl PartialEq for LlmError {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.message == other.message
+    }
+}
+impl Eq for LlmError {}
 
 impl LlmError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self { kind, message: message.into(), detail: None }
+    }
+    /// The same error with its technical detail for the log (see [`LlmError::detail`]).
+    /// Anything that looks like a key is removed here already, so not even `{:?}` carries it.
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(folio_log::redact_secrets(&detail.into()));
+        self
     }
     pub fn cancelled() -> Self {
         Self::new(ErrorKind::Cancelled, "Cancelado")

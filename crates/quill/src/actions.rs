@@ -242,9 +242,19 @@ fn short(s: &str) -> String {
     format!("«{out}»")
 }
 
-fn db_err<T>(_: T) -> String {
+fn db_err<T: std::fmt::Debug>(e: T) -> String {
+    folio_log::warn("quill: acciones: error de la libreta", &[("operacion", "leer o escribir".into()), ("error", folio_log::text(format!("{e:?}")))]);
     "No se pudo leer o escribir la libreta.".into()
 }
+/// The error mapper that keeps the cause: the model (or the user) reads the Spanish `what`, the log gets the real
+/// error (a database error: technical, never notebook text).
+fn failed<E: std::fmt::Debug>(what: &'static str) -> impl FnOnce(E) -> String {
+    move |e| {
+        folio_log::warn("quill: acciones: error de la libreta", &[("operacion", what.into()), ("error", folio_log::text(format!("{e:?}")))]);
+        what.to_string()
+    }
+}
+
 
 /// A block and its page.
 struct Found {
@@ -802,7 +812,8 @@ fn insert_run(store: &mut Store, page_id: &str, after: Option<&str>, blocks: &[B
                 done.push(PlacedBlock { prev: prev.clone(), next: None, block: nb });
                 prev = Some(ins.id);
             }
-            Err(_) => {
+            Err(e) => {
+                folio_log::warn("quill: acciones: no se pudo insertar un bloque, se deshace lo añadido", &[("pagina", folio_log::text(page_id)), ("hechos", done.len().into()), ("pedidos", blocks.len().into()), ("error", folio_log::text(format!("{e:?}")))]);
                 for p in done.iter().rev() {
                     let _ = store.delete_block(page_id, &p.block.id);
                 }
@@ -842,7 +853,8 @@ fn reinsert(store: &mut Store, page_id: &str, blocks: &[PlacedBlock]) -> Result<
         } else {
             (prev, next)
         };
-        if store.insert_block(page_id, prev.as_deref(), next.as_deref(), &p.block).is_err() {
+        if let Err(e) = store.insert_block(page_id, prev.as_deref(), next.as_deref(), &p.block) {
+            folio_log::warn("quill: acciones: no se pudo volver a poner un bloque", &[("pagina", folio_log::text(page_id)), ("repuestos", done.len().into()), ("error", folio_log::text(format!("{e:?}")))]);
             for id in done.iter().rev() {
                 let _ = store.delete_block(page_id, id);
             }
@@ -864,7 +876,10 @@ fn set_block(store: &mut Store, page_id: &str, b: &Block) -> Result<(), String> 
     match store.update_block_fields(page_id, &b.id, &patch) {
         Ok(true) => Ok(()),
         Ok(false) => Err("Ese bloque ya no existe.".into()),
-        Err(_) => Err("No se pudo cambiar el bloque.".into()),
+        Err(e) => {
+            folio_log::warn("quill: acciones: no se pudo cambiar un bloque", &[("pagina", folio_log::text(page_id)), ("bloque", folio_log::text(&b.id)), ("error", folio_log::text(format!("{e:?}")))]);
+            Err("No se pudo cambiar el bloque.".into())
+        }
     }
 }
 
@@ -961,7 +976,7 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
         Op::Move { page_id, from_parent, from_after, to_parent, to_after } => {
             live_page_title(store, page_id)?;
             let snap = snapshot(store, page_id, &plan.summary)?;
-            store.move_page(page_id, to_parent.as_deref(), to_after.as_deref()).map_err(|_| "No se pudo mover la página.".to_string())?;
+            store.move_page(page_id, to_parent.as_deref(), to_after.as_deref()).map_err(failed("No se pudo mover la página."))?;
             let undo = Undo::Moved { page_id: page_id.clone(), from_parent: from_parent.clone(), from_after: from_after.clone(), to_parent: to_parent.clone(), to_after: to_after.clone() };
             Ok(applied(plan, undo, snap, Some(page_id.clone()), json!({"destino": to_parent})))
         }
@@ -974,18 +989,18 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
         Op::Trash { page_id, .. } => {
             live_page_title(store, page_id)?;
             let snap = snapshot(store, page_id, &plan.summary)?;
-            let ids = store.trash_page(page_id).map_err(|_| "No se pudo mover a la papelera.".to_string())?;
+            let ids = store.trash_page(page_id).map_err(failed("No se pudo mover a la papelera."))?;
             Ok(applied(plan, Undo::Trashed { page_id: page_id.clone() }, snap, Some(page_id.clone()), json!({"paginas": ids.len()})))
         }
         Op::DeleteForever { page_id, trashed, .. } => {
             if !*trashed {
-                store.trash_page(page_id).map_err(|_| "No se pudo borrar la página.".to_string())?;
+                store.trash_page(page_id).map_err(failed("No se pudo borrar la página."))?;
             }
-            let r = store.purge_trashed_page(page_id).map_err(|_| "No se pudo borrar la página.".to_string())?;
+            let r = store.purge_trashed_page(page_id).map_err(failed("No se pudo borrar la página."))?;
             Ok(applied(plan, Undo::None, None, None, json!({"paginas_borradas": r.pages})))
         }
         Op::EmptyTrash { .. } => {
-            let r = store.empty_trash().map_err(|_| "No se pudo vaciar la papelera.".to_string())?;
+            let r = store.empty_trash().map_err(failed("No se pudo vaciar la papelera."))?;
             Ok(applied(plan, Undo::None, None, None, json!({"paginas_borradas": r.pages})))
         }
         Op::Appearance { before, after } => {
@@ -1152,7 +1167,7 @@ fn move_back(store: &mut Store, page_id: &str, parent: Option<&str>, after: Opti
         .filter(|e| e.meta.id != page_id && e.meta.parent_id.as_deref().filter(|x| !x.is_empty()) == parent)
         .map(|e| e.meta.id.clone())
         .last();
-    store.move_page(page_id, parent, last.as_deref()).map_err(|_| "No se pudo mover.".to_string())
+    store.move_page(page_id, parent, last.as_deref()).map_err(failed("No se pudo mover."))
 }
 
 /// Redo a change that was undone, only if nothing changed since the undo.

@@ -336,7 +336,11 @@ fn relaunch_after_exit(path: &Path) -> Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| UpdateError::Apply(format!("no se pudo preparar el reinicio: {e}")))?;
+        .map_err(|e| {
+            folio_log::error("actualizar: no se pudo preparar el reinicio", &[("error", folio_log::err(&e))]);
+            UpdateError::Apply(format!("no se pudo preparar el reinicio: {e}"))
+        })?;
+    folio_log::info("actualizar: reinicio preparado", &[]);
     Ok(())
 }
 
@@ -356,7 +360,10 @@ fn launch_now(path: &Path) -> Result<()> {
         Command::new(path)
     };
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    c.spawn().map_err(|e| UpdateError::Apply(format!("no se pudo abrir {}: {e}", path.display())))?;
+    c.spawn().map_err(|e| {
+        folio_log::error("actualizar: no se pudo abrir la otra instalación", &[("error", folio_log::err(&e))]);
+        UpdateError::Apply(format!("no se pudo abrir {}: {e}", path.display()))
+    })?;
     Ok(())
 }
 
@@ -400,7 +407,11 @@ mod windows {
         } else {
             cmd.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FOLIORELAUNCH=1"]);
         }
-        cmd.spawn().map_err(|e| UpdateError::Apply(format!("no se pudo abrir el instalador: {e}")))?;
+        let child = cmd.spawn().map_err(|e| {
+            folio_log::error("actualizar: no se pudo lanzar el instalador", &[("error", folio_log::err(&e))]);
+            UpdateError::Apply(format!("no se pudo abrir el instalador: {e}"))
+        })?;
+        folio_log::info("actualizar: instalador lanzado", &[("pid", child.id().into()), ("aparte", side.into())]);
         drop(f);
         Ok(if side { Applied::SideInstalled(file.path.clone()) } else { Applied::QuitNow })
     }

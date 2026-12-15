@@ -185,7 +185,7 @@ impl QuillHub {
 
     fn import_copy(&mut self, cx: &mut Context<Self>) {
         if no_clipboard() {
-            eprintln!("[folio] quill: import prompt copied (test, clipboard untouched)");
+            crate::diag::debug("quill: importar memoria: texto de la petición no copiado (prueba sin portapapeles)", &[]);
         } else {
             cx.write_to_clipboard(ClipboardItem::new_string(PROMPT.to_string()));
         }
@@ -258,7 +258,7 @@ impl QuillHub {
             this.update(cx, |this, cx| match read.map(|b| String::from_utf8_lossy(&b).to_string()) {
                 Ok(text) => this.import_set_text(&text, name, cx),
                 Err(e) => {
-                    eprintln!("[folio] quill: could not read the import file: {e}");
+                    crate::diag::warn("quill: importar memoria: no se pudo leer el fichero", &[("error", crate::diag::err(&e))]);
                     this.mem.import.error = Some("No se pudo leer ese fichero.".into());
                     cx.notify();
                 }
@@ -386,7 +386,7 @@ impl QuillHub {
                     this.memory_reload(cx);
                 }
                 Err(e) => {
-                    eprintln!("[folio] quill: could not save imported memories: {e:#}");
+                    crate::diag::error("quill: importar memoria: no se pudieron guardar los recuerdos", &[("error", crate::diag::err(&e))]);
                     this.mem.import.step = Step::Review;
                     this.mem.import.error = Some("No se pudieron guardar los recuerdos en la libreta.".into());
                     cx.notify();
@@ -664,7 +664,7 @@ fn extract_all(
 ) -> Result<(Vec<String>, usize, String, String), LlmError> {
     let provider = super::learn::make_provider(setup, engine, cancel)?;
     let read_err = |e: anyhow::Error| {
-        eprintln!("[folio] quill: import could not read the memory: {e:#}");
+        crate::diag::warn("quill: importar memoria: no se pudo leer la memoria", &[("error", crate::diag::err(&e))]);
         LlmError::new(ErrorKind::Server, "No se pudo leer la memoria de la libreta.")
     };
     let mut texts: Vec<String> = Vec::new();

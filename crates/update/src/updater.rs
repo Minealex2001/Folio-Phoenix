@@ -194,7 +194,13 @@ impl Updater {
 
     /// Fetch and verify the indexes of the channel followed and decide (network; blocking).
     pub fn check(&self, now_ms: i64) -> Result<Decision> {
+        let t0 = std::time::Instant::now();
+        folio_log::info("actualizar: comprobando", &[("canal", folio_log::text(self.channel().label())), ("version_instalada", folio_log::text(self.installed.to_string())), ("indice_host", download::host_of(&self.base_url))]);
         let r = self.check_inner(now_ms);
+        match &r {
+            Ok(d) => folio_log::info("actualizar: comprobación hecha", &[("resultado", folio_log::text(decision_word(d))), ("tiempo_ms", folio_log::since(t0))]),
+            Err(e) => folio_log::warn("actualizar: la comprobación falló", &[("error", folio_log::err(e)), ("tiempo_ms", folio_log::since(t0))]),
+        }
         self.update_state(|s| s.last_check_ms = Some(now_ms));
         self.record(r)
     }
@@ -211,7 +217,7 @@ impl Updater {
             match self.fetch_index(ch, keys) {
                 Ok(i) => indexes.push(i),
                 // A channel with nothing published yet (Estable during early access).
-                Err(UpdateError::Http(404)) => {}
+                Err(UpdateError::Http(404)) => folio_log::debug("actualizar: ese canal no tiene nada publicado", &[("canal", folio_log::text(ch.label()))]),
                 Err(e) => last_err = Some(e),
             }
         }
@@ -226,12 +232,23 @@ impl Updater {
     fn fetch_index(&self, ch: Channel, keys: &TrustedKeys) -> Result<ReleaseIndex> {
         let url = format!("{}/folio-update-{}.json", self.base_url, ch.id());
         let bytes = self.fetcher.get_small(&url, MAX_SIGNED_LEN as u64)?;
-        let idx = index::verify(&bytes, keys)?;
+        let idx = match index::verify(&bytes, keys) {
+            Ok(i) => {
+                folio_log::debug("actualizar: firma del índice verificada", &[("canal", folio_log::text(ch.label())), ("bytes", bytes.len().into())]);
+                i
+            }
+            Err(e) => {
+                folio_log::error("actualizar: el índice no pasa la verificación", &[("canal", folio_log::text(ch.label())), ("bytes", bytes.len().into()), ("motivo", folio_log::err(&e))]);
+                return Err(e);
+            }
+        };
         if idx.channel != ch {
+            folio_log::warn("actualizar: el índice es de otro canal", &[("pedido", folio_log::text(ch.label())), ("recibido", folio_log::text(idx.channel.label()))]);
             return Err(UpdateError::WrongChannel { asked: ch.label(), got: idx.channel.label() });
         }
         let fresh = self.update_state(|s| s.accept_index_time(ch, idx.published_ms));
         if !fresh {
+            folio_log::warn("actualizar: el índice es más antiguo que uno ya aceptado", &[("canal", folio_log::text(ch.label()))]);
             return Err(UpdateError::StaleIndex);
         }
         Ok(idx)
@@ -258,6 +275,7 @@ impl Updater {
             Phase::Downloading { target, .. } => target.clone(),
             _ => return None,
         };
+        folio_log::info("actualizar: se reanuda una descarga cortada", &[("version", folio_log::text(&target.version))]);
         Some(self.download_target(target, progress, cancel))
     }
 
@@ -297,6 +315,7 @@ impl Updater {
         match download::reverify(&file, target.asset.size, &target.asset.sha256) {
             Ok(v) => Some((target, v)),
             Err(e) => {
+                folio_log::warn("actualizar: el fichero descargado ya no es el verificado, se descarta", &[("error", folio_log::err(&e))]);
                 self.update_state(|s| {
                     s.phase = Phase::Idle;
                     s.last_error = Some(e.to_string());
@@ -326,7 +345,15 @@ impl Updater {
         progress: &(dyn Fn(ApplyStep) + Sync),
         cancel: &AtomicBool,
     ) -> Result<Applied> {
+        let t0 = std::time::Instant::now();
+        folio_log::info("actualizar: se aplica la actualización", &[("libretas_a_copiar", notebooks.len().into())]);
         let r = self.apply_inner(busy, notebooks, backups_root, now_ms, stamp, progress, cancel);
+        match &r {
+            Ok(Applied::QuitNow) => folio_log::info("actualizar: entregada al instalador, Folio se cierra", &[("tiempo_ms", folio_log::since(t0))]),
+            Ok(Applied::SideInstalled(_)) => folio_log::info("actualizar: la otra instalación se instaló aparte", &[("tiempo_ms", folio_log::since(t0))]),
+            Err(UpdateError::Cancelled) => folio_log::info("actualizar: aplicar cancelado", &[("tiempo_ms", folio_log::since(t0))]),
+            Err(e) => folio_log::error("actualizar: no se pudo aplicar", &[("error", folio_log::err(e)), ("tiempo_ms", folio_log::since(t0))]),
+        }
         if let Err(e) = &r {
             let msg = e.to_string();
             self.update_state(|s| {
@@ -361,6 +388,7 @@ impl Updater {
             return Err(UpdateError::NotInstalled(why.clone()));
         }
         let (target, file) = self.ready().ok_or_else(|| UpdateError::Apply("no hay ninguna actualización descargada".into()))?;
+        folio_log::info("actualizar: instalando", &[("version", folio_log::text(&target.version)), ("canal", folio_log::text(target.channel.label())), ("aparte", target.side_install.into()), ("copia_previa", (!target.side_install && gate::needs_backup(target.notebook_format)).into())]);
         if !target.side_install && gate::needs_backup(target.notebook_format) {
             let folder = gate::backup_folder(backups_root, &target.version);
             let p = |done: usize, of: usize| progress(ApplyStep::BackingUp { done, of });
@@ -376,6 +404,16 @@ impl Updater {
             });
         }
         Ok(applied)
+    }
+}
+
+fn decision_word(d: &Decision) -> String {
+    match d {
+        Decision::UpToDate => "al día".into(),
+        Decision::NothingPublished => "nada publicado".into(),
+        Decision::Available(o) => format!("disponible {}", o.version),
+        Decision::WaitForChannel { .. } => "espera a que el canal alcance la versión".into(),
+        Decision::NoAssetForPlatform { version } => format!("{version} sin instalador para este sistema"),
     }
 }
 

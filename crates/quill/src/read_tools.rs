@@ -87,13 +87,19 @@ pub fn resolve_page(store: &Store, name: &str, trashed: bool) -> Result<QuillPag
         Ok(Some(p)) if !p.trashed || trashed => return Ok(p),
         Ok(Some(_)) => return Err(format!("La página {name} está en la papelera.")),
         Ok(None) => {}
-        Err(_) => return Err("No se pudo leer la libreta.".into()),
+        Err(e) => {
+            folio_log::warn("quill: lecturas: no se pudo leer una página", &[("error", folio_log::text(format!("{e:?}")))]);
+            return Err("No se pudo leer la libreta.".into());
+        }
     }
     match store.quill_pages_titled(name) {
         Ok(v) if v.len() == 1 => Ok(v.into_iter().next().unwrap_or_else(|| unreachable!())),
         Ok(v) if v.len() > 1 => Err("Hay varias páginas con ese título: usa su id (búscalo con buscar o listar_paginas).".into()),
         Ok(_) => Err("No existe esa página. Búscala con buscar o listar_paginas para tener su id.".into()),
-        Err(_) => Err("No se pudo leer la libreta.".into()),
+        Err(e) => {
+            folio_log::warn("quill: lecturas: no se pudo buscar una página por título", &[("error", folio_log::text(format!("{e:?}")))]);
+            Err("No se pudo leer la libreta.".into())
+        }
     }
 }
 
@@ -156,7 +162,7 @@ fn buscar(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) -> R
     }
     let limit = arg_n(m, "limite", 8, 20);
     let opts = RetrieveOptions { max_sources: limit * 2, ..RetrieveOptions::default() };
-    let found = retrieve(store, ctx.embedder, q, None, &opts, ctx.cancel).map_err(|_| "No se pudo buscar en la libreta.".to_string())?;
+    let found = retrieve(store, ctx.embedder, q, None, &opts, ctx.cancel).map_err(failed("No se pudo buscar en la libreta."))?;
     let mut v: Vec<Source> = found.into_iter().filter(|s| ctx.readable(s.page_id.as_deref())).take(limit).collect();
     v = numbered(v);
     if v.is_empty() {
@@ -183,7 +189,7 @@ fn leer_pagina(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx)
     if !ctx.readable(Some(&page.id)) {
         return Err("No tienes permiso para leer esa página.".into());
     }
-    let blocks = store.load_blocks(&page.id).map_err(|_| "No se pudo leer la página.".to_string())?;
+    let blocks = store.load_blocks(&page.id).map_err(failed("No se pudo leer la página."))?;
     let from = m.get("desde").and_then(Value::as_u64).map(|n| n as usize).unwrap_or(0).min(blocks.len());
     let mut lines: Vec<String> = Vec::new();
     let mut used = 0usize;
@@ -230,7 +236,7 @@ fn leer_pagina(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx)
 }
 
 fn listar_paginas(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) -> Result<ToolOutcome, String> {
-    let tree = store.page_tree().map_err(|_| "No se pudo leer la libreta.".to_string())?;
+    let tree = store.page_tree().map_err(failed("No se pudo leer la libreta."))?;
     let parent = arg(m, "pagina");
     let (parent_id, base_depth) = if parent.is_empty() {
         (None, 0)
@@ -319,7 +325,7 @@ fn listar_tareas(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCt
         }
         store.tasks_in_page(&p.id, filter, &today)
     }
-    .map_err(|_| "No se pudieron leer las tareas.".to_string())?;
+    .map_err(failed("No se pudieron leer las tareas."))?;
     let all: Vec<&TaskItem> = tasks.iter().filter(|t| ctx.readable(Some(&t.page_id))).collect();
     let v = numbered(all.iter().take(limit).map(|t| task_source(t)).collect());
     let meta = json!({"herramienta": tools::T_LISTAR_TAREAS, "tareas": all.len(), "mostradas": v.len(), "hoy": today});
@@ -403,14 +409,31 @@ fn listar_eventos(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadC
     Ok(result(meta, body, v))
 }
 
+/// The error mapper that keeps the cause: the model (or the user) reads the Spanish `what`, the log gets the real
+/// error (a database error: technical, never notebook text).
+fn failed<E: std::fmt::Debug>(what: &'static str) -> impl FnOnce(E) -> String {
+    move |e| {
+        folio_log::warn("quill: lecturas: error de la libreta", &[("operacion", what.into()), ("error", folio_log::text(format!("{e:?}")))]);
+        what.to_string()
+    }
+}
+
 fn recordar(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) -> Result<ToolOutcome, String> {
     let q = arg(m, "consulta");
     if q.is_empty() {
         return Err("Falta «consulta».".into());
     }
     let limit = arg_n(m, "limite", 8, 20);
-    let qv = ctx.embedder.and_then(|e| crate::retrieve::query_vector(e, q, ctx.cancel).ok());
-    let found = crate::memory::search(store, qv.as_ref(), q, limit).map_err(|_| "No se pudo leer la memoria.".to_string())?;
+    let qv = ctx.embedder.and_then(|e| match crate::retrieve::query_vector(e, q, ctx.cancel) {
+        Ok(v) => Some(v),
+        Err(err) => {
+            if err.kind != folio_llm::ErrorKind::Cancelled {
+                folio_log::warn("quill: lecturas: el modelo de embeddings falló al recordar, se busca por texto", &[("tipo", folio_log::text(format!("{:?}", err.kind))), ("mensaje", folio_log::text(&err.message)), ("detalle", err.detail.as_deref().map(folio_log::text).into())]);
+            }
+            None
+        }
+    });
+    let found = crate::memory::search(store, qv.as_ref(), q, limit).map_err(failed("No se pudo leer la memoria."))?;
     let v = numbered(found.iter().map(crate::memory::to_source).collect());
     let meta = json!({"herramienta": tools::T_RECORDAR, "recuerdos": v.len()});
     let body = if v.is_empty() { "Quill no recuerda nada sobre eso.".to_string() } else { sources_block_ids(&v) };

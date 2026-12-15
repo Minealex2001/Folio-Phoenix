@@ -33,6 +33,16 @@ impl Store {
     /// children of an existing parent). `cancelled` is polled between pages: when it returns true
     /// the transaction is rolled back and an error returned.
     pub fn insert_pages(&mut self, pages: &[NewPage], cancelled: &dyn Fn() -> bool) -> Result<usize> {
+        let t0 = std::time::Instant::now();
+        let r = self.insert_pages_inner(pages, cancelled);
+        match &r {
+            Ok(n) => folio_log::info("importar: páginas insertadas", &[("paginas", (*n).into()), ("pedidas", pages.len().into()), ("ms", folio_log::since(t0))]),
+            Err(e) => folio_log::warn("importar: no se insertaron las páginas (se deshace)", &[("pedidas", pages.len().into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+        }
+        r
+    }
+
+    fn insert_pages_inner(&mut self, pages: &[NewPage], cancelled: &dyn Fn() -> bool) -> Result<usize> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Sort keys per sibling group.

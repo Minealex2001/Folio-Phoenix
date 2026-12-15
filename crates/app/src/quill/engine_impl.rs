@@ -143,6 +143,7 @@ pub fn download(id: &str) {
     let endpoint = match crate::model_source::endpoint() {
         Ok(e) => e,
         Err(e) => {
+            crate::diag::warn("quill: no se puede descargar el modelo, origen no válido", &[("modelo", crate::diag::text(m.id)), ("error", crate::diag::text(&e))]);
             *ENDED.lock().unwrap_or_else(|e| e.into_inner()) = Some((m.id, DlState::Failed(e)));
             return;
         }
@@ -178,7 +179,11 @@ pub fn delete(id: &str) -> Result<(), String> {
             }
         }
     }
-    download::delete(&dir, m).map_err(|e| format!("No se pudo borrar el modelo: {}", e.kind()))
+    crate::diag::info("quill: borrar modelo descargado", &[("modelo", crate::diag::text(m.id))]);
+    download::delete(&dir, m).map_err(|e| {
+        crate::diag::warn("quill: no se pudo borrar el modelo", &[("modelo", crate::diag::text(m.id)), ("error", crate::diag::err(&e))]);
+        format!("No se pudo borrar el modelo: {}", e.kind())
+    })
 }
 
 pub fn model_ready(id: &str) -> bool {
@@ -195,7 +200,9 @@ pub fn warmed(model: &str) -> bool {
 
 pub fn mark_warmed(model: &str) {
     if let Some(d) = llm_dir() {
-        let _ = std::fs::write(d.join(format!(".cargado-{model}")), b"");
+        if let Err(e) = std::fs::write(d.join(format!(".cargado-{model}")), b"") {
+            crate::diag::debug("quill: no se pudo marcar el modelo como cargado", &[("error", crate::diag::err(&e))]);
+        }
     }
 }
 
@@ -221,13 +228,20 @@ pub fn verdict() -> Verdict {
     let embedding = catalog::by_id(catalog::DEFAULT_EMBED).map(ModelChoice::from);
     let paths = match engine_paths() {
         Ok(p) => p,
-        Err(e) => return Verdict { can: false, why: e.message, hardware: String::new(), recommended: None, embedding: None },
+        Err(e) => {
+            crate::diag::warn("quill: no se encuentra el motor local", &[("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+            return Verdict { can: false, why: e.message, hardware: String::new(), recommended: None, embedding: None };
+        }
     };
     let status = match Engine::probe(&paths) {
         Ok(s) => s,
-        Err(e) => return Verdict { can: false, why: e.message, hardware: String::new(), recommended: None, embedding: None },
+        Err(e) => {
+            crate::diag::warn("quill: el motor local no dio su estado", &[("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]);
+            return Verdict { can: false, why: e.message, hardware: String::new(), recommended: None, embedding: None };
+        }
     };
     if !status.server_found || !status.server_ok {
+        crate::diag::warn("quill: llama-server no responde en el estado", &[("encontrado", status.server_found.into()), ("responde", status.server_ok.into())]);
         return Verdict { can: false, why: "Falta una parte del motor de Folio (llama-server). Reinstala Folio.".into(), hardware: String::new(), recommended: None, embedding: None };
     }
     let machine = Machine::from_status(&status);
@@ -267,6 +281,7 @@ fn gb(mib: u64) -> String {
 /// reloads the server). Loads on demand; postpones the idle unload while answering.
 pub fn chat(engine: &Engine, model: &str, ctx: u32) -> Result<EngineChat, LlmError> {
     let Some((spec, path)) = model_path(model) else {
+        crate::diag::warn("quill: el modelo local no está en disco", &[("modelo", crate::diag::text(model))]);
         return Err(engine_error("El modelo no está descargado. Descárgalo en Ajustes › Quill."));
     };
     let make: folio_llm::engine::MakeProvider = Arc::new(folio_llm::provider_for);
@@ -279,5 +294,8 @@ pub fn chat(engine: &Engine, model: &str, ctx: u32) -> Result<EngineChat, LlmErr
 /// The local search model, when it is on disk.
 pub fn embedder(engine: &Engine) -> Option<Arc<dyn Embedder>> {
     let (spec, path) = model_path(catalog::DEFAULT_EMBED)?;
-    EngineEmbedder::new(engine.clone(), spec, path).ok().map(|e| Arc::new(e) as Arc<dyn Embedder>)
+    EngineEmbedder::new(engine.clone(), spec, path)
+        .inspect_err(|e| crate::diag::warn("quill: no se pudo preparar el modelo de búsqueda", &[("modelo", crate::diag::text(spec.id)), ("detalle", crate::diag::text(e.detail.as_deref().unwrap_or(&e.message)))]))
+        .ok()
+        .map(|e| Arc::new(e) as Arc<dyn Embedder>)
 }

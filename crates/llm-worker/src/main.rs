@@ -33,8 +33,8 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use proto::{Cmd, ErrKind, Ev, PROTOCOL, Reason, Slot, SlotStatus, Status};
-use server::{Running, Spec};
+use proto::{Cmd, ErrKind, Ev, LogLevel, PROTOCOL, Reason, Slot, SlotStatus, Status};
+use server::{Running, Sink, Spec};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -142,6 +142,16 @@ fn status(opts: &Opts, slots: Vec<SlotStatus>) -> Status {
     }
 }
 
+/// A technical line for Folio's log (see `Ev::Log`).
+fn note(out: &Out, slot: Option<Slot>, level: LogLevel, text: impl Into<String>) {
+    emit(out, &Ev::Log { slot, level, text: text.into() });
+}
+
+fn sink(out: &Out) -> Sink {
+    let out = out.clone();
+    Arc::new(move |slot, level, text| note(&out, slot, level, text))
+}
+
 fn err(out: &Out, slot: Option<Slot>, kind: ErrKind, message: impl Into<String>) {
     emit(out, &Ev::Error { slot, kind, message: message.into() });
 }
@@ -193,6 +203,14 @@ fn main() {
 
     let opts = Arc::new(opts);
     let reaper = sys::Reaper::new();
+    {
+        // which llama-server this is, once, without holding up the first load
+        let (o, out) = (opts.clone(), out.clone());
+        let _ = std::thread::Builder::new().name("llama-version".into()).spawn(move || {
+            let text = server::version(&o.dir).unwrap_or_else(|| "no se pudo leer".into());
+            note(&out, None, LogLevel::Info, format!("llama-server {text}; carpeta {}; worker {VERSION} (protocolo {PROTOCOL})", o.dir.display()));
+        });
+    }
     let mut slots: HashMap<Slot, Slotted> = HashMap::new();
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
@@ -230,17 +248,40 @@ fn handle(cmd: Cmd, opts: &Arc<Opts>, reaper: &sys::Reaper, slots: &mut HashMap<
                 _ => {}
             }
             // another model in the slot: free its memory first
-            slots.remove(&slot);
+            if slots.remove(&slot).is_some() {
+                note(out, Some(slot), LogLevel::Info, "llama-server anterior detenido para cargar otro modelo u otra configuración");
+            }
             let timeout = Duration::from_secs(timeout_secs.unwrap_or(300).max(1));
-            match Running::start(&opts.dir, &spec, reaper) {
+            match Running::start(&opts.dir, &spec, reaper, &sink(out)) {
                 Ok(run) => {
+                    note(
+                        out,
+                        Some(slot),
+                        LogLevel::Info,
+                        format!(
+                            "llama-server arrancado: pid {} puerto {} modelo {} contexto {} capas_gpu {} hilos {} razonamiento {:?} visión {} espera_máx {}s",
+                            run.pid(),
+                            run.port,
+                            file_name(&spec.model),
+                            spec.ctx,
+                            spec.gpu_layers,
+                            spec.threads.map(|t| t.to_string()).unwrap_or_else(|| "auto".into()),
+                            spec.reasoning,
+                            spec.mmproj.is_some(),
+                            timeout.as_secs()
+                        ),
+                    );
                     slots.insert(slot, Slotted::Loading { run, spec, timeout, idle, retries: 0 });
                 }
-                Err((kind, m)) => err(out, Some(slot), kind, m),
+                Err((kind, m)) => {
+                    note(out, Some(slot), LogLevel::Warn, format!("llama-server no arrancó ({kind:?}): {m}"));
+                    err(out, Some(slot), kind, m)
+                }
             }
         }
         Cmd::Unload { slot } => {
             if slots.remove(&slot).is_some() {
+                note(out, Some(slot), LogLevel::Info, "llama-server detenido a petición de Folio");
                 emit(out, &Ev::Unloaded { slot, reason: Reason::Asked });
             }
         }
@@ -265,10 +306,16 @@ fn tick(opts: &Opts, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, o
         let next = match s {
             Slotted::Loading { mut run, spec, timeout, idle, retries } => {
                 if let Some(kind) = run.exited() {
+                    note(
+                        out,
+                        Some(slot),
+                        LogLevel::Warn,
+                        format!("llama-server terminó al cargar: {} tras {:.1}s, clasificado como {kind:?}, puerto ocupado {}", run.exit.as_deref().unwrap_or("?"), run.started.elapsed().as_secs_f64(), run.port_clash()),
+                    );
                     if run.port_clash() && retries < 2 {
                         // the free port was taken between choosing it and llama-server binding it
                         drop(run);
-                        match Running::start(&opts.dir, &spec, reaper) {
+                        match Running::start(&opts.dir, &spec, reaper, &sink(out)) {
                             Ok(run) => Some(Slotted::Loading { run, spec, timeout, idle, retries: retries + 1 }),
                             Err((k, m)) => {
                                 err(out, Some(slot), k, m);
@@ -284,6 +331,7 @@ fn tick(opts: &Opts, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, o
                     emit(out, &Ev::Loaded { slot, base_url: run.base_url(), api_key: run.key.clone(), secs, pid: run.pid() });
                     Some(Slotted::Loaded { run, spec, last: Instant::now(), idle })
                 } else if run.started.elapsed() > timeout {
+                    note(out, Some(slot), LogLevel::Warn, format!("llama-server no estuvo listo en {}s (pid {}); se detiene", timeout.as_secs(), run.pid()));
                     err(out, Some(slot), ErrKind::Timeout, message(ErrKind::Timeout));
                     None
                 } else {
@@ -292,10 +340,12 @@ fn tick(opts: &Opts, reaper: &sys::Reaper, slots: &mut HashMap<Slot, Slotted>, o
             }
             Slotted::Loaded { mut run, spec, last, idle } => {
                 if let Some(kind) = run.exited() {
+                    note(out, Some(slot), LogLevel::Warn, format!("llama-server se cerró con el modelo cargado: {} (clasificado {kind:?})", run.exit.as_deref().unwrap_or("?")));
                     err(out, Some(slot), kind, message(kind));
                     emit(out, &Ev::Unloaded { slot, reason: Reason::Crashed });
                     None
                 } else if last.elapsed() > idle {
+                    note(out, Some(slot), LogLevel::Info, format!("llama-server se descarga por inactividad ({}s): pid {}", idle.as_secs(), run.pid()));
                     drop(run);
                     emit(out, &Ev::Unloaded { slot, reason: Reason::Idle });
                     None

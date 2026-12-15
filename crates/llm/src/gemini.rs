@@ -260,12 +260,12 @@ impl StreamParser for GeminiParser {
         if data.is_empty() {
             return Ok(Flow::Continue);
         }
-        let v: Value = serde_json::from_str(data).map_err(|_| self.who.garbled())?;
+        let v: Value = serde_json::from_str(data).map_err(|e| self.who.garbled_by(&e))?;
         if let Some(err) = v.get("error") {
             return Err(self.who.stream_error(err));
         }
-        if v.pointer("/promptFeedback/blockReason").and_then(|b| b.as_str()).is_some() {
-            return Err(LlmError::new(ErrorKind::BadRequest, "Gemini bloqueó la pregunta."));
+        if let Some(reason) = v.pointer("/promptFeedback/blockReason").and_then(|b| b.as_str()) {
+            return Err(LlmError::new(ErrorKind::BadRequest, "Gemini bloqueó la pregunta.").with_detail(format!("promptFeedback.blockReason: {reason}")));
         }
         if let Some(u) = v.get("usageMetadata") {
             let thoughts = sse::as_u32(u.get("thoughtsTokenCount")).unwrap_or(0);
@@ -315,16 +315,16 @@ impl StreamParser for GeminiParser {
     fn finish(self: Box<Self>, _eof_without_stop: bool) -> Result<Finished, LlmError> {
         let done = |truncated: bool, calls: Vec<ToolCall>, usage: Option<Usage>| Ok(Finished { usage, truncated, tool_calls: calls });
         match self.finish.as_deref() {
-            None => Err(self.who.cut()),
+            None => Err(self.who.cut_by(&"el flujo terminó sin motivo de fin")),
             Some("STOP") | Some("MAX_TOKENS") | Some("FINISH_REASON_UNSPECIFIED") => {
                 done(self.finish.as_deref() == Some("MAX_TOKENS"), self.calls, self.usage)
             }
             Some("MALFORMED_FUNCTION_CALL") if self.calls.is_empty() => {
-                Err(LlmError::new(ErrorKind::Server, "Gemini preparó una llamada a una herramienta mal formada."))
+                Err(LlmError::new(ErrorKind::Server, "Gemini preparó una llamada a una herramienta mal formada.").with_detail("finishReason MALFORMED_FUNCTION_CALL sin llamadas válidas"))
             }
             // SAFETY, RECITATION, BLOCKLIST, PROHIBITED_CONTENT, SPII, OTHER…
             Some(_) if !self.any_text && self.calls.is_empty() => {
-                Err(LlmError::new(ErrorKind::BadRequest, "Gemini no quiso responder a esta pregunta."))
+                Err(LlmError::new(ErrorKind::BadRequest, "Gemini no quiso responder a esta pregunta.").with_detail(format!("finishReason {} sin texto ni llamadas", self.finish.as_deref().unwrap_or("-"))))
             }
             Some(_) => done(false, self.calls, self.usage),
         }

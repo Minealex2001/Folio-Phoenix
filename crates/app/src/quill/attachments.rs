@@ -609,7 +609,7 @@ impl QuillHub {
                 this.compose.pages_loading = false;
                 match res {
                     Ok(p) => this.compose.pages = Some(Arc::new(p)),
-                    Err(e) => eprintln!("[folio] quill: could not list pages: {e:#}"),
+                    Err(e) => crate::diag::warn("quill: no se pudo listar las páginas para adjuntar", &[("error", crate::diag::err(&e))]),
                 }
                 cx.notify();
             })
@@ -746,7 +746,7 @@ impl QuillHub {
         let task = cx.background_spawn(async move { super::backend::set_conversation_pages(&nb.writer, &conv, &pages) });
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
-                eprintln!("[folio] quill: could not store the pages of the conversation: {e:#}");
+                crate::diag::error("quill: no se pudieron guardar las páginas de la conversación", &[("error", crate::diag::err(&e))]);
                 this.update(cx, |_, cx| cx.emit(QuillEvent::Toast { message: "No se pudieron guardar las páginas de la conversación.".into(), error: true })).ok();
             }
         })

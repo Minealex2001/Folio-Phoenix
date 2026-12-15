@@ -33,10 +33,15 @@ mod logcap {
         }
         fn log(&self, r: &log::Record) {
             let s = format!("{}", r.args());
+            let mut l = LINES.lock().unwrap();
+            // Folio reads this process's stderr into its log: the loading lines (backend, device, memory)
+            // always, a bounded number of them; the rest only when asked. whisper.cpp's log never carries
+            // the transcribed text (that goes by stdout, as events).
             if std::env::var_os("FOLIO_WHISPER_LOG").is_some() {
                 eprint!("{s}");
+            } else if l.len() < 300 && !s.trim().is_empty() {
+                eprintln!("[whisper] {}", s.trim_end());
             }
-            let mut l = LINES.lock().unwrap();
             if l.len() < 4000 {
                 l.push(s.trim_end().to_string());
             }

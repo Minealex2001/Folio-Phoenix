@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
@@ -69,6 +69,18 @@ fn import_path(llm_dir: &Path, m: &ModelSpec) -> PathBuf {
 /// into place, as a download is. `src` is only read. `done` counts the bytes copied; `cancel` stops the copy and
 /// removes it. `Ok(false)` = cancelled. Blocking: run it off the UI thread.
 pub fn import(llm_dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
+    let started = Instant::now();
+    folio_log::info("llm: importar modelo, inicio", &[("modelo", folio_log::text(m.file)), ("origen", src.into()), ("bytes_esperados", m.bytes.into())]);
+    let r = import_inner(llm_dir, m, src, done, cancel);
+    match &r {
+        Ok(true) => folio_log::info("llm: importar modelo, hecho", &[("modelo", folio_log::text(m.file)), ("bytes", m.bytes.into()), ("duración_ms", folio_log::since(started))]),
+        Ok(false) => folio_log::info("llm: importar modelo, cancelado", &[("modelo", folio_log::text(m.file)), ("bytes_copiados", done.load(Ordering::Relaxed).into()), ("duración_ms", folio_log::since(started))]),
+        Err(e) => folio_log::warn("llm: importar modelo, fallido", &[("modelo", folio_log::text(m.file)), ("origen", src.into()), ("error", folio_log::text(e)), ("duración_ms", folio_log::since(started))]),
+    }
+    r
+}
+
+fn import_inner(llm_dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
     let len = std::fs::metadata(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?.len();
     if len != m.bytes {
         return Err(format!("El fichero no tiene el tamaño de {} ({} bytes y debería tener {}): está incompleto o es otra versión.", m.name, len, m.bytes));
@@ -94,9 +106,11 @@ pub fn import(llm_dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cance
     };
     if sha != m.sha256 {
         let _ = std::fs::remove_file(&tmp);
+        folio_log::warn("llm: importar modelo, SHA-256 distinto", &[("modelo", folio_log::text(m.file)), ("esperado", folio_log::text(m.sha256)), ("obtenido", folio_log::text(&sha))]);
         return Err(format!("El fichero no coincide con la huella SHA-256 de {}: no es el modelo oficial o está dañado. No se ha copiado.", m.name));
     }
     std::fs::rename(&tmp, path(llm_dir, m)).map_err(|e| {
+        folio_log::warn("llm: importar modelo, no se pudo renombrar", &[("error", folio_log::err(&e))]);
         let _ = std::fs::remove_file(&tmp);
         format!("No se pudo guardar el modelo: {}", e.kind())
     })?;
@@ -194,10 +208,25 @@ impl Download {
         let thread = std::thread::Builder::new()
             .name("folio-llm-download".into())
             .spawn(move || {
+                let started = Instant::now();
+                let from = std::fs::metadata(part_path(&dir, model)).map(|x| x.len()).unwrap_or(0);
+                folio_log::info("llm: descarga de modelo, inicio", &[("modelo", folio_log::text(model.file)), ("host", folio_log::text(crate::logged::download_host(&url))), ("bytes_esperados", model.bytes.into()), ("reanuda_desde", from.into())]);
                 let mut r = fetch(&dir, model, &url, &s2);
                 if s2.cancel.load(Ordering::SeqCst) {
                     let _ = std::fs::remove_file(part_path(&dir, model));
                     r = DlState::Cancelled;
+                }
+                let got = s2.done.load(Ordering::Relaxed);
+                let secs = started.elapsed().as_secs_f64().max(0.001);
+                let rate_kib = (got.saturating_sub(from) as f64 / 1024.0 / secs) as u64;
+                let f = |state: &'static str| [("modelo", folio_log::text(model.file)), ("estado", state.into()), ("bytes", got.into()), ("bytes_esperados", model.bytes.into()), ("velocidad_media_kib_s", rate_kib.into()), ("duración_ms", folio_log::since(started))];
+                match &r {
+                    DlState::Done => folio_log::info("llm: descarga de modelo, fin", &f("hecha")),
+                    DlState::Paused => folio_log::info("llm: descarga de modelo, fin", &f("pausada")),
+                    DlState::Cancelled => folio_log::info("llm: descarga de modelo, fin", &f("cancelada")),
+                    DlState::DiskLow { need, free } => folio_log::warn("llm: descarga de modelo sin espacio", &[("modelo", folio_log::text(model.file)), ("necesita_bytes", (*need).into()), ("libre_bytes", (*free).into())]),
+                    DlState::Failed(e) => folio_log::warn("llm: descarga de modelo fallida", &[("modelo", folio_log::text(model.file)), ("host", folio_log::text(crate::logged::download_host(&url))), ("error", folio_log::text(e)), ("bytes", got.into()), ("bytes_esperados", model.bytes.into()), ("duración_ms", folio_log::since(started))]),
+                    DlState::Running | DlState::Verifying => {}
                 }
                 *s2.state.lock().unwrap() = r;
             })
@@ -242,6 +271,7 @@ impl Drop for Download {
 
 fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
     if let Err(e) = std::fs::create_dir_all(dir) {
+        folio_log::warn("llm: descarga de modelo, no se pudo crear la carpeta", &[("ruta", dir.into()), ("error", folio_log::err(&e))]);
         return DlState::Failed(format!("No se puede crear la carpeta de modelos: {}", e.kind()));
     }
     let part = part_path(dir, m);
@@ -262,6 +292,7 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
                 Ok(false) => return DlState::Paused,
                 Err(e) => {
                     tries += 1;
+                    folio_log::warn("llm: descarga de modelo, intento fallido", &[("modelo", folio_log::text(m.file)), ("intento", tries.into()), ("de", 4.into()), ("bytes", sh.done.load(Ordering::Relaxed).into()), ("error", folio_log::text(&e))]);
                     if tries > 3 {
                         return DlState::Failed(e);
                     }
@@ -278,15 +309,22 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
         *sh.state.lock().unwrap() = DlState::Verifying;
         let got = match sha256_file(&part) {
             Ok(h) => h,
-            Err(e) => return DlState::Failed(format!("No se pudo leer el modelo descargado: {}", e.kind())),
+            Err(e) => {
+                folio_log::warn("llm: descarga de modelo, no se pudo leer para verificar", &[("error", folio_log::err(&e))]);
+                return DlState::Failed(format!("No se pudo leer el modelo descargado: {}", e.kind()));
+            }
         };
         if got != m.sha256 {
+            folio_log::warn("llm: descarga de modelo, SHA-256 distinto", &[("modelo", folio_log::text(m.file)), ("esperado", folio_log::text(m.sha256)), ("obtenido", folio_log::text(&got)), ("bytes", m.bytes.into())]);
             let _ = std::fs::remove_file(&part);
             return DlState::Failed("El fichero descargado no coincide con su suma de control; se ha borrado.".into());
         }
         return match std::fs::rename(&part, path(dir, m)) {
             Ok(()) => DlState::Done,
-            Err(e) => DlState::Failed(format!("No se pudo guardar el modelo: {}", e.kind())),
+            Err(e) => {
+                folio_log::warn("llm: descarga de modelo, no se pudo renombrar", &[("error", folio_log::err(&e))]);
+                DlState::Failed(format!("No se pudo guardar el modelo: {}", e.kind()))
+            }
         };
     }
 }
@@ -309,6 +347,7 @@ fn get_range(url: &str, part: &Path, from: u64, total: u64, sh: &Shared) -> Resu
     }
     let resp = req.call().map_err(|e| format!("Sin conexión con el servidor de modelos: {e}"))?;
     let status = resp.status().as_u16();
+    folio_log::debug("llm: descarga de modelo, respuesta", &[("estado", status.into()), ("desde", from.into()), ("host", folio_log::text(crate::logged::download_host(url)))]);
     let (mut f, mut at) = match status {
         206 => (OpenOptions::new().append(true).open(part).map_err(|e| e.to_string())?, from),
         200 => (File::create(part).map_err(|e| e.to_string())?, 0),

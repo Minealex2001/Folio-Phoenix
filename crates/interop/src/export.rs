@@ -265,6 +265,27 @@ fn collect(store: &Store, scope: &ExportScope) -> Result<Vec<(folio_core::PageTr
 /// Run an export. Reads through `store` only (a read connection is enough).
 pub fn export(store: &Store, opts: &ExportOptions, progress: &Progress) -> Result<ExportReport> {
     let t0 = Instant::now();
+    let scope = match &opts.scope {
+        ExportScope::Page(_) => "página",
+        ExportScope::PageTree(_) => "página con subpáginas",
+        ExportScope::Notebook => "libreta",
+    };
+    folio_log::info("exportar: empieza", &[("formato", folio_log::text(opts.format.exporter_id())), ("alcance", scope.into()), ("zip", opts.zip.into()), ("destino", opts.dest.as_path().into())]);
+    let r = export_inner(store, opts, progress);
+    match &r {
+        Ok(rep) => {
+            folio_log::info("exportar: terminada", &[("formato", folio_log::text(opts.format.exporter_id())), ("paginas", rep.pages.into()), ("bloques", rep.blocks.into()), ("adjuntos", rep.attachments.into()), ("bytes", rep.bytes.into()), ("salida", rep.output.as_path().into()), ("ms", folio_log::since(t0))]);
+            crate::log_tally("exportar: aproximado al convertir", &rep.approximations);
+            crate::log_tally("exportar: omitido", &rep.skipped);
+        }
+        Err(e) if e.is::<crate::Cancelled>() => folio_log::info("exportar: cancelada", &[("ms", folio_log::since(t0))]),
+        Err(e) => folio_log::error("exportar: falló", &[("formato", folio_log::text(opts.format.exporter_id())), ("destino", opts.dest.as_path().into()), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
+    }
+    r
+}
+
+fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Result<ExportReport> {
+    let t0 = Instant::now();
     progress.stage("Preparando", 0);
     let picked = collect(store, &opts.scope)?;
     let ext = opts.format.ext();

@@ -996,7 +996,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut QuillPrefs)) -> QuillPrefs {
     if let Some(dir) = &g.dir
         && let Err(e) = g.prefs.save(dir)
     {
-        eprintln!("[folio] could not save Quill's preferences: {e}");
+        crate::diag::error("quill: no se pudieron guardar las preferencias de Quill", &[("error", crate::diag::err(&e))]);
     }
     g.prefs.clone()
 }

@@ -34,7 +34,7 @@ const SEEN_FILE: &str = "vistos.json";
 /// Reports older than the newest this many are deleted at start.
 const KEEP_REPORTS: usize = 20;
 /// Log lines at the end of a report.
-const TAIL_LINES: usize = 40;
+const TAIL_LINES: usize = 150;
 /// The public repository where people open an issue.
 pub const ISSUES_URL: &str = "https://github.com/Minealex2001/Folio-Phoenix/issues/new";
 
@@ -165,6 +165,7 @@ pub fn reports_dir(data: &Path) -> PathBuf {
 pub fn init(data: &Path) -> Startup {
     let logs = logs_dir(data);
     if let Err(e) = diag::init(&logs) {
+        // No log yet to say it in: the console is all there is.
         eprintln!("[folio] the log cannot be written: {e}");
     }
     let facts = Facts::current();
@@ -346,7 +347,7 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
     // The same panic again (a retried change, a loop) leaves no second report.
     let signature = diag::scrub(&format!("{message}|{location}"));
     if let Some(p) = write_live(&s.data, Kind::Panic, &signature, &text) {
-        eprintln!("[folio] crash report written: {}", diag::scrub(&p.to_string_lossy()));
+        diag::log_now(diag::Level::Error, "sistema: informe de fallo escrito", &[("ruta", p.as_path().into())]);
     }
 }
 

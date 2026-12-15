@@ -276,11 +276,19 @@ pub fn memory_for(db: &Path, embedder: Option<&dyn Embedder>, question: &str, te
     if temporary || budget_chars == 0 {
         return Default::default();
     }
-    let qv = embedder.and_then(|e| folio_quill::retrieve::query_vector(e, question, cancel).ok());
+    let qv = embedder.and_then(|e| match folio_quill::retrieve::query_vector(e, question, cancel) {
+        Ok(v) => Some(v),
+        Err(err) => {
+            if err.kind != folio_llm::ErrorKind::Cancelled {
+                crate::diag::warn("quill: memoria: el modelo de embeddings falló, se elige por texto", &[("mensaje", crate::diag::text(&err.message)), ("detalle", err.detail.as_deref().map(crate::diag::text).into())]);
+            }
+            None
+        }
+    });
     match open_reader(db).and_then(|s| folio_quill::memory::select(&s, qv.as_ref(), question, budget_chars)) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("[folio] quill: could not read the memory: {e:#}");
+            crate::diag::warn("quill: memoria: no se pudo elegir la memoria para la pregunta", &[("error", crate::diag::err(&e))]);
             Default::default()
         }
     }
@@ -310,7 +318,7 @@ impl QuillHub {
     }
 
     fn mem_fail(&mut self, what: &str, e: anyhow::Error, cx: &mut Context<Self>) {
-        eprintln!("[folio] quill: memory: {what}: {e:#}");
+        crate::diag::warn("quill: memoria: una operación de la pantalla falló", &[("operacion", crate::diag::text(what)), ("error", crate::diag::err(&e))]);
         cx.emit(QuillEvent::Toast { message: format!("No se pudo {what}."), error: true });
         self.memory_reload(cx);
     }
@@ -339,7 +347,7 @@ impl QuillHub {
                         this.mem.list = list;
                         this.mem.counts = counts;
                     }
-                    Err(e) => eprintln!("[folio] quill: could not read the memory: {e:#}"),
+                    Err(e) => crate::diag::warn("quill: memoria: no se pudo leer la lista", &[("error", crate::diag::err(&e))]),
                 }
                 this.mem.loaded = true;
                 cx.notify();

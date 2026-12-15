@@ -80,12 +80,18 @@ pub fn state(m: &'static ModelSpec) -> ModelState {
 
 /// Start (or resume) downloading `m`; another download running is paused first.
 pub fn download(m: &'static ModelSpec) {
-    let Some(dir) = dir() else { return };
-    let _ = std::fs::create_dir_all(&dir);
+    let Some(dir) = dir() else {
+        crate::diag::warn("reuniones: no hay carpeta de modelos para descargar", &[("modelo", crate::diag::text(m.name))]);
+        return;
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        crate::diag::warn("reuniones: no se pudo crear la carpeta de modelos", &[("ruta", dir.as_path().into()), ("error", crate::diag::err(&e))]);
+    }
     NEXT.lock().unwrap().retain(|n| n.id != m.id);
     let base = match base_url() {
         Ok(b) => b,
         Err(e) => {
+            crate::diag::warn("reuniones: origen de modelos no válido", &[("modelo", crate::diag::text(m.name)), ("error", crate::diag::text(&e))]);
             *ENDED.lock().unwrap() = Some((m.id, DlState::Failed(e)));
             return;
         }

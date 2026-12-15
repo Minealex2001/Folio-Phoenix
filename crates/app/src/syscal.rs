@@ -145,6 +145,15 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+fn sys_error_value(e: &SysError) -> crate::diag::Value {
+    match e {
+        SysError::NoAccess => "sin permiso".into(),
+        SysError::CalendarGone => "el calendario ya no existe".into(),
+        // The backends' texts are error codes and fixed sentences, never calendar data.
+        SysError::Failed(m) => crate::diag::text(m),
+    }
+}
+
 /// The message shown when the permission is missing.
 pub const NO_ACCESS: &str = "Folio no tiene permiso para leer el calendario del sistema";
 
@@ -153,6 +162,29 @@ pub fn fetch_error(e: SysError) -> FetchError {
         SysError::NoAccess => FetchError::new(FetchErrorKind::Auth, NO_ACCESS),
         SysError::CalendarGone => FetchError::new(FetchErrorKind::NotFound, "Este calendario ya no está en el sistema"),
         SysError::Failed(m) => FetchError::new(FetchErrorKind::Other, m),
+    }
+}
+
+/// The permission as a fixed word, for the log.
+fn access_word(a: &Access) -> &'static str {
+    match a {
+        Access::NotAsked => "sin pedir",
+        Access::Granted => "concedido",
+        Access::Denied => "denegado",
+        Access::Restricted => "restringido por una directiva",
+        Access::Unavailable(_) => "no disponible",
+    }
+}
+
+fn backend_word() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "EventKit"
+    } else if cfg!(windows) {
+        "almacén de citas de Windows"
+    } else if cfg!(target_os = "linux") {
+        "Evolution Data Server"
+    } else {
+        "ninguno"
     }
 }
 
@@ -206,7 +238,12 @@ impl CalendarProvider for SystemProvider {
     }
     /// Checks the permission (asks for it when never asked). The account keeps the system's name.
     fn discover(&self, account: &Account, _cred: &Credentials) -> Result<Account, FetchError> {
-        if let Some(e) = access_error(&self.backend.request()) {
+        let access = self.backend.request();
+        crate::diag::info(
+            "calendario: permiso del calendario del sistema",
+            &[("sistema", backend_word().into()), ("permiso", access_word(&access).into()), ("detalle", if let Access::Unavailable(m) = &access { Some(crate::diag::text(m)) } else { None }.into())],
+        );
+        if let Some(e) = access_error(&access) {
             return Err(e);
         }
         let mut a = account.clone();
@@ -216,18 +253,32 @@ impl CalendarProvider for SystemProvider {
         Ok(a)
     }
     fn list_calendars(&self, _account: &Account, _cred: &Credentials) -> Result<Vec<RemoteCalendar>, FetchError> {
-        if let Some(e) = access_error(&self.backend.access()) {
+        let access = self.backend.access();
+        if let Some(e) = access_error(&access) {
+            crate::diag::warn("calendario: no se pueden listar los calendarios del sistema", &[("sistema", backend_word().into()), ("permiso", access_word(&access).into())]);
             return Err(e);
         }
-        Ok(self.backend.calendars().map_err(fetch_error)?.iter().map(remote_calendar).collect())
+        let cals = self.backend.calendars().map_err(|e| {
+            crate::diag::warn("calendario: el sistema no dio sus calendarios", &[("sistema", backend_word().into()), ("error", sys_error_value(&e))]);
+            fetch_error(e)
+        })?;
+        crate::diag::debug("calendario: calendarios del sistema listados", &[("sistema", backend_word().into()), ("n", cals.len().into())]);
+        Ok(cals.iter().map(remote_calendar).collect())
     }
     /// The whole window, every time (the system's store is local and cheap to read).
     fn sync(&self, _account: &Account, calendar_id: &str, _state: &SyncState, _cred: &Credentials) -> Result<Delta, FetchError> {
-        if let Some(e) = access_error(&self.backend.access()) {
+        let access = self.backend.access();
+        if let Some(e) = access_error(&access) {
+            crate::diag::warn("calendario: sin permiso para leer el calendario del sistema", &[("sistema", backend_word().into()), ("permiso", access_word(&access).into())]);
             return Err(e);
         }
         let (from, to) = window(now_ms());
-        let events = self.backend.events(calendar_id, from, to).map_err(fetch_error)?;
+        let t0 = std::time::Instant::now();
+        let events = self.backend.events(calendar_id, from, to).map_err(|e| {
+            crate::diag::warn("calendario: no se pudieron leer los eventos del sistema", &[("sistema", backend_word().into()), ("calendario", crate::diag::text(calendar_id)), ("error", sys_error_value(&e)), ("tiempo_ms", crate::diag::since(t0))]);
+            fetch_error(e)
+        })?;
+        crate::diag::debug("calendario: eventos del sistema leídos", &[("sistema", backend_word().into()), ("eventos", events.len().into()), ("dias_atras", PAST_DAYS.into()), ("dias_adelante", AHEAD_DAYS.into()), ("tiempo_ms", crate::diag::since(t0))]);
         let items = events.into_iter().map(external_item).collect();
         Ok(Delta::full_from(Fetched { name: None, items, warnings: Vec::new() }))
     }

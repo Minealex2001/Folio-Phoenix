@@ -1,7 +1,9 @@
 //! One llama-server process: command line, start, readiness (`/health`), and what its log says went wrong.
 //!
-//! llama-server's output never leaves the worker: it may echo prompts. stdout is discarded; stderr is read
-//! line by line only to classify a failure ([`classify`]) and then dropped.
+//! llama-server's output is not forwarded as it comes: it could echo prompts. stdout is discarded; stderr is read
+//! line by line to classify a failure ([`classify`]) and only the lines that [`safe_line`] accepts (model
+//! loading, sizes, timings, errors without text of a conversation) go to Folio's log as `log` events; the
+//! rest are only counted.
 
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
@@ -11,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::proto::{Device, ErrKind, Pooling, Slot};
+use crate::proto::{Device, ErrKind, LogLevel, Pooling, Slot};
 use crate::sys::Reaper;
 
 pub fn exe_name() -> String {
@@ -21,6 +23,9 @@ pub fn exe_name() -> String {
 pub fn exe(dir: &Path) -> PathBuf {
     dir.join(exe_name())
 }
+
+/// Where lines for Folio's log go (the worker writes them as `log` events on stdout).
+pub type Sink = Arc<dyn Fn(Option<Slot>, LogLevel, String) + Send + Sync>;
 
 /// What a slot is started with. Two loads with the same spec are the same server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,10 +137,12 @@ pub struct Running {
     healthy: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     class: Arc<AtomicU8>,
+    /// How the process ended, once `exited` saw it («código 3», «señal 9»).
+    pub exit: Option<String>,
 }
 
 impl Running {
-    pub fn start(dir: &Path, spec: &Spec, reaper: &Reaper) -> Result<Self, (ErrKind, String)> {
+    pub fn start(dir: &Path, spec: &Spec, reaper: &Reaper, sink: &Sink) -> Result<Self, (ErrKind, String)> {
         let exe = exe(dir);
         if !exe.is_file() {
             return Err((ErrKind::ServerMissing, "Falta llama-server".into()));
@@ -157,7 +164,8 @@ impl Running {
         let class = Arc::new(AtomicU8::new(0));
         if let Some(err) = child.stderr.take() {
             let class = class.clone();
-            let _ = std::thread::Builder::new().name("llama-log".into()).spawn(move || watch_log(err, &class));
+            let (sink, slot) = (sink.clone(), spec.slot);
+            let _ = std::thread::Builder::new().name("llama-log".into()).spawn(move || watch_log(err, &class, &sink, slot));
         }
         let healthy = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
@@ -165,7 +173,7 @@ impl Running {
             let (healthy, stop, key) = (healthy.clone(), stop.clone(), key.clone());
             let _ = std::thread::Builder::new().name("llama-health".into()).spawn(move || poll_health(port, &key, &healthy, &stop));
         }
-        Ok(Self { child, guard, port, key, started: Instant::now(), healthy, stop, class })
+        Ok(Self { child, guard, port, key, started: Instant::now(), healthy, stop, class, exit: None })
     }
 
     pub fn base_url(&self) -> String {
@@ -180,7 +188,14 @@ impl Running {
     pub fn exited(&mut self) -> Option<ErrKind> {
         match self.child.try_wait() {
             Ok(None) => None,
-            _ => {
+            other => {
+                self.exit = Some(match other {
+                    Ok(Some(st)) => match st.code() {
+                        Some(c) => format!("código {c}"),
+                        None => format!("terminó por señal ({st})"),
+                    },
+                    _ => "no se pudo leer el estado de salida".into(),
+                });
                 // let the log thread read the last lines
                 std::thread::sleep(Duration::from_millis(50));
                 Some(self.failure())
@@ -256,25 +271,74 @@ fn from_code(c: u8) -> Option<ErrKind> {
     })
 }
 
-/// Read llama-server's log only to classify; nothing is kept or forwarded.
-fn watch_log(err: impl Read, class: &AtomicU8) {
+/// Lines forwarded while the model loads, before the server listens (the loader prints a hundred).
+const LOAD_BUDGET: u32 = 160;
+/// Longest line forwarded.
+const MAX_LINE: usize = 300;
+
+/// Read llama-server's log: classify failures and forward the safe lines (see [`safe_line`]).
+fn watch_log(err: impl Read, class: &AtomicU8, sink: &Sink, slot: Slot) {
     let mut r = BufReader::new(err);
     let mut buf = Vec::with_capacity(512);
+    let (mut ready, mut sent, mut dropped) = (false, 0u32, 0u32);
     loop {
         buf.clear();
         match r.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => return,
+            Ok(0) | Err(_) => break,
             Ok(_) => {
-                let line = String::from_utf8_lossy(&buf).to_ascii_lowercase();
-                if let Some(c) = classify(&line) {
+                let raw = String::from_utf8_lossy(&buf);
+                let line = raw.trim();
+                let lower = line.to_ascii_lowercase();
+                if let Some(c) = classify(&lower) {
                     // a more specific reason wins over a later generic one (out of memory, then "failed to load")
                     if class.load(Ordering::SeqCst) == 0 || c == PORT_CLASH {
                         class.store(c, Ordering::SeqCst);
                     }
                 }
+                if lower.contains("server is listening") {
+                    ready = true;
+                }
+                match safe_line(line, &lower) {
+                    Some(level) if ready || level == LogLevel::Warn || sent < LOAD_BUDGET => {
+                        sent += 1;
+                        sink(Some(slot), level, line.chars().take(MAX_LINE).collect());
+                    }
+                    _ => dropped += 1,
+                }
             }
         }
     }
+    if dropped > 0 {
+        sink(Some(slot), LogLevel::Debug, format!("salida de llama-server: {dropped} líneas no reenviadas (verbosas o con posible texto)"));
+    }
+}
+
+/// Whether a line of llama-server's log may go to Folio's log, and at which level. Only what a model server
+/// says about itself: loading, sizes, devices, timings, failures. Lines that can carry the conversation (a
+/// parse error quoting the model's output, a JSON body, a prompt) are refused by the words they contain; and
+/// only the known prefixes are accepted at all. `lower` is `line` in lower case.
+pub fn safe_line(line: &str, lower: &str) -> Option<LogLevel> {
+    if line.is_empty() || line.starts_with('{') || line.starts_with('[') {
+        return None;
+    }
+    const RISKY: &[&str] = &["parse", "input", "content", "message", "prompt:", "json", "arguments", "grammar", "regex", "tool call", "tool_call", "generated text", "response:", "output:", "role", "user:", "assistant:"];
+    // chat-template and metadata dumps of the loader, and one line per batch: noise
+    const NOISE: &[&str] = &["llama_model_loader: - kv", "llama_model_loader: - tensor", "llama_model_loader: - type", "prompt processing progress", "tokenizer.", "chat_template"];
+    if NOISE.iter().any(|n| lower.contains(n)) {
+        return None;
+    }
+    const KNOWN: &[&str] = &[
+        "llama", "load", "print_info", "ggml", "main:", "srv", "slot", "common_", "system_info", "build", "clip", "mtmd", "device", "warming", "model", "llm_", "gguf", "init", "sched", "graph", "vulkan", "cuda", "metal", "mem", "kv", "sampler", "version", "error", "warn", "fail", "ctx", "n_ctx",
+    ];
+    let starts_known = KNOWN.iter().any(|k| lower.starts_with(k));
+    let bad = ["error", "failed", "panic", "out of memory", "cannot", "unable", "abort", "exception", "fatal"].iter().any(|k| lower.contains(k));
+    if !starts_known && !bad {
+        return None;
+    }
+    if RISKY.iter().any(|k| lower.contains(k)) {
+        return None;
+    }
+    Some(if bad { LogLevel::Warn } else { LogLevel::Debug })
 }
 
 /// One lowercase log line → a reason code (see [`code`]; [`PORT_CLASH`] for a port taken meanwhile).
@@ -335,6 +399,48 @@ pub fn list_devices(dir: &Path) -> Option<Vec<Device>> {
     }
 }
 
+/// `llama-server --version` (it prints to stderr): the build line, e.g. «version: 12977 (abc1234)», for the log.
+/// `None` if it could not run in 15 s.
+pub fn version(dir: &Path) -> Option<String> {
+    let exe = exe(dir);
+    if !exe.is_file() {
+        return None;
+    }
+    let mut c = Command::new(&exe);
+    c.arg("--version").current_dir(dir);
+    scrub_env(&mut c);
+    library_path(&mut c, dir);
+    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let mut child = c.spawn().ok()?;
+    let (mut out, mut err) = (child.stdout.take()?, child.stderr.take()?);
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = out.read_to_string(&mut s);
+        let _ = err.read_to_string(&mut s);
+        s
+    });
+    let t = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if t.elapsed() < Duration::from_secs(15) => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+    let text = reader.join().ok()?;
+    let v: Vec<&str> = text.lines().map(str::trim).filter(|l| l.starts_with("version:") || l.starts_with("built with")).collect();
+    (!v.is_empty()).then(|| v.join("; "))
+}
+
 /// Lines like `  Vulkan0: NVIDIA GeForce RTX 5080 (15977 MiB, 15209 MiB free)`.
 pub fn parse_devices(text: &str) -> Vec<Device> {
     text.lines()
@@ -375,6 +481,21 @@ mod tests {
         assert_eq!(classify("llama_model_load: error loading model: unknown model architecture: 'foo'"), Some(2));
         assert_eq!(classify("couldn't bind http server socket"), Some(PORT_CLASH));
         assert_eq!(classify("srv  log_server_r: request: post /v1/chat/completions 127.0.0.1 200"), None);
+    }
+
+    #[test]
+    fn only_safe_lines_of_the_server_log_are_forwarded() {
+        let level = |l: &str| safe_line(l.trim(), &l.trim().to_ascii_lowercase());
+        assert_eq!(level("srv  log_server_r: request: POST /v1/chat/completions 127.0.0.1 200"), Some(LogLevel::Debug));
+        assert_eq!(level("slot print_timing: id  0 | task 3 | prompt eval time = 120.5 ms / 150 tokens"), Some(LogLevel::Debug));
+        assert_eq!(level("ggml_vulkan: Found 1 Vulkan devices:"), Some(LogLevel::Debug));
+        assert_eq!(level("llama_model_load: error loading model: unknown model architecture: 'foo'"), Some(LogLevel::Warn));
+        // what can carry the conversation, or only fills the log
+        assert_eq!(level(r#"{"messages":[{"role":"user","content":"hola"}]}"#), None);
+        assert_eq!(level("srv  oaicompat_chat_params_parse: failed to parse tool call: some text of the model"), None);
+        assert_eq!(level("slot update_slots: id 0 | task 1 | prompt processing progress, n_tokens = 512, progress = 0.5"), None);
+        assert_eq!(level("llama_model_loader: - kv  35: tokenizer.chat_template str = {{ messages }}"), None);
+        assert_eq!(level("what the user typed, free text"), None);
     }
 
     #[test]

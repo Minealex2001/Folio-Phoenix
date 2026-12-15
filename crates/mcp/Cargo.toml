@@ -11,6 +11,8 @@ description = "Folio's local MCP server (Streamable HTTP on 127.0.0.1, bearer to
 # JSON body is served, so a framework would add more surface than it saves.
 
 [dependencies]
+# Folio's log (crates/log): read its crate comment before adding an entry.
+folio-log.workspace = true
 serde_json.workspace = true
 # HTTP/1.1 request-head parser. MIT OR Apache-2.0. Already in the lockfile (through ureq).
 httparse = "1.10"

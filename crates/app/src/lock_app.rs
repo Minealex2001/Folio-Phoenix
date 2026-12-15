@@ -273,6 +273,7 @@ impl FolioApp {
         }
         let Some(db) = self.db.clone() else { return };
         let Some(info) = self.info_for_db(&db) else { return };
+        crate::diag::info("desbloqueo: se bloquea la libreta", &[("id", crate::diag::text(&info.id))]);
         self.sec.saved = Some(SavedSession::of(&self.tabs));
         // The open rows are already stored; nothing is written while locked.
         self.expanded_stored = None;
@@ -305,7 +306,7 @@ impl FolioApp {
         self.sec.snapshot = match crate::cal_snapshot::BusySnapshot::capture(&db, &info.id, clock.today(), clock.now_ms) {
             Ok(s) => Some(std::sync::Arc::new(s)),
             Err(e) => {
-                eprintln!("[folio] calendar snapshot: {e:#}");
+                crate::diag::warn("libreta: no se pudo guardar la vista libre/ocupado al bloquear", &[("error", crate::diag::err(&e))]);
                 None
             }
         };
@@ -442,6 +443,7 @@ impl FolioApp {
             let res = cx.background_spawn(async move { crate::quick_unlock::disable(crate::quick_unlock::system(), &db, &id) }).await;
             this.update(cx, |this, cx| {
                 if let Err(e) = res {
+                    crate::diag::warn("desbloqueo: no se pudo desactivar el desbloqueo rápido", &[("error", crate::diag::err(&e))]);
                     this.toast_error(format!("No se pudo desactivar el desbloqueo rápido: {e:#}"), cx);
                 }
                 this.refresh_quick(cx);
@@ -631,7 +633,7 @@ impl FolioApp {
         if let Some(dir) = &self.settings_dir
             && let Err(e) = self.settings.save(dir)
         {
-            eprintln!("[folio] could not save the settings: {e}");
+            crate::diag::warn("ajustes: no se pudieron guardar los ajustes", &[("error", crate::diag::err(&e))]);
         }
     }
 

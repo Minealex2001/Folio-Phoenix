@@ -161,8 +161,8 @@ pub fn ensure_registered() {
         return;
     }
     match sys::write(&values) {
-        Ok(()) => eprintln!("[folio] {ext} files now open with {}", exe.display()),
-        Err(e) => eprintln!("[folio] could not associate {ext} files: {e}"),
+        Ok(()) => crate::diag::info("sistema: la extensión de copias se asocia a Folio", &[("extension", crate::diag::text(&ext)), ("programa", exe.as_path().into())]),
+        Err(e) => crate::diag::warn("sistema: no se pudo asociar la extensión de copias", &[("extension", crate::diag::text(&ext)), ("programa", exe.as_path().into()), ("error", crate::diag::err(&e))]),
     }
 }
 

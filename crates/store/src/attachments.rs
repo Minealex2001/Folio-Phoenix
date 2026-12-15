@@ -370,6 +370,14 @@ fn register(
     Ok((info, !known))
 }
 
+/// One line per attachment stored or refused: size, MIME type, hash, never the name.
+fn log_attachment(origin: &'static str, bytes: u64, r: &Result<AttachmentInfo>) {
+    match r {
+        Ok(i) => folio_log::info("almacen: adjunto guardado", &[("origen", origin.into()), ("bytes", bytes.into()), ("mime", folio_log::text(&i.mime)), ("hash", folio_log::text(&i.hash))]),
+        Err(e) => folio_log::warn("almacen: no se pudo guardar el adjunto", &[("origen", origin.into()), ("bytes", bytes.into()), ("error", folio_log::err(e))]),
+    }
+}
+
 pub(crate) fn valid_hash(h: &str) -> bool {
     h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -460,8 +468,12 @@ impl Store {
         mime: Option<&str>,
     ) -> Result<AttachmentInfo> {
         let dir = self.attachments_dir();
-        let st = self.stage_src(&dir, &mut || Ok(Box::new(bytes)))?;
-        self.finish_add(&dir, st, original_name, mime)
+        let r = (|| {
+            let st = self.stage_src(&dir, &mut || Ok(Box::new(bytes)))?;
+            self.finish_add(&dir, st, original_name, mime)
+        })();
+        log_attachment("bytes", bytes.len() as u64, &r);
+        r
     }
 
     /// Stage a source: plain notebooks stream it once; encrypted ones read it
@@ -477,10 +489,14 @@ impl Store {
     /// memory). The original name is the file's name.
     pub fn add_attachment_file(&mut self, path: &Path) -> Result<AttachmentInfo> {
         let dir = self.attachments_dir();
-        File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        let st = self.stage_src(&dir, &mut || Ok(Box::new(File::open(path)?)))?;
-        let name = path.file_name().and_then(|n| n.to_str()).map(str::to_string);
-        self.finish_add(&dir, st, name.as_deref(), None)
+        let r = (|| {
+            File::open(path).with_context(|| format!("opening {}", path.display()))?;
+            let st = self.stage_src(&dir, &mut || Ok(Box::new(File::open(path)?)))?;
+            let name = path.file_name().and_then(|n| n.to_str()).map(str::to_string);
+            self.finish_add(&dir, st, name.as_deref(), None)
+        })();
+        log_attachment("fichero", fs::metadata(path).map(|m| m.len()).unwrap_or(0), &r);
+        r
     }
 
     fn finish_add(&mut self, dir: &Path, st: Staged, name: Option<&str>, mime: Option<&str>) -> Result<AttachmentInfo> {
@@ -628,7 +644,9 @@ impl Store {
         let actor = self.actor.clone();
         let dir = self.attachments_dir();
         let mut rep = GcReport::default();
-        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate).inspect_err(|e| {
+            folio_log::warn("almacen: la limpieza de adjuntos no pudo empezar", &[("error", folio_log::err(e))]);
+        })?;
         let doomed: Vec<(String, i64)> = {
             let mut st = tx.prepare(
                 "SELECT a.hash, a.size, a.touched_at FROM attachments a
@@ -673,6 +691,9 @@ impl Store {
                 rep.stray_files_removed += 1;
             }
         }
+        if rep.removed + rep.stray_files_removed > 0 {
+            folio_log::info("almacen: limpieza de adjuntos", &[("borrados", rep.removed.into()), ("liberado_bytes", rep.freed_bytes.into()), ("sueltos", rep.stray_files_removed.into()), ("en_espera", rep.kept_in_grace.into())]);
+        }
         Ok(rep)
     }
 
@@ -712,6 +733,11 @@ impl Store {
             if in_tmp || !valid_hash(name) || self.attachment_info(name)?.is_none() {
                 rep.stray_files.push(f);
             }
+        }
+        if rep.missing.is_empty() && rep.corrupt.is_empty() {
+            folio_log::debug("almacen: adjuntos verificados", &[("comprobados", rep.checked.into()), ("bytes", rep.bytes_hashed.into()), ("sueltos", rep.stray_files.len().into())]);
+        } else {
+            folio_log::error("almacen: adjuntos dañados o ausentes", &[("comprobados", rep.checked.into()), ("ausentes", rep.missing.len().into()), ("corruptos", rep.corrupt.len().into()), ("sueltos", rep.stray_files.len().into())]);
         }
         Ok(rep)
     }

@@ -85,15 +85,24 @@ impl Fetcher {
             if let Some(n) = range_from {
                 req = req.header("Range", format!("bytes={n}-"));
             }
-            let resp = req.call().map_err(|e| UpdateError::Network(e.to_string()))?;
+            let t0 = std::time::Instant::now();
+            let resp = req.call().map_err(|e| {
+                folio_log::warn("actualizar: la petición no llegó", &[("host", host_of(&url)), ("rango_desde", range_from.into()), ("tiempo_ms", folio_log::since(t0)), ("error", folio_log::err(&e))]);
+                UpdateError::Network(e.to_string())
+            })?;
             let status = resp.status().as_u16();
+            folio_log::debug("actualizar: respuesta", &[("host", host_of(&url)), ("estado", status.into()), ("tiempo_ms", folio_log::since(t0))]);
             match status {
                 200..=299 | 416 => return Ok(resp),
                 301 | 302 | 303 | 307 | 308 => {
                     let loc = resp.headers().get("location").and_then(|v| v.to_str().ok()).ok_or(UpdateError::Http(status))?;
                     url = resolve(&url, loc).ok_or_else(|| UpdateError::ForbiddenUrl(loc.into()))?;
+                    folio_log::debug("actualizar: redirección", &[("estado", status.into()), ("a_host", host_of(&url))]);
                 }
-                _ => return Err(UpdateError::Http(status)),
+                _ => {
+                    folio_log::warn("actualizar: el servidor respondió con error", &[("host", host_of(&url)), ("estado", status.into())]);
+                    return Err(UpdateError::Http(status));
+                }
             }
         }
         Err(UpdateError::TooManyRedirects)
@@ -116,7 +125,15 @@ impl Fetcher {
     /// Download `asset` to `dest`, resuming `<dest>.partial` if it is there.
     pub fn download(&self, asset: &Asset, dest: &Path, progress: Progress, cancel: &AtomicBool) -> Result<VerifiedFile> {
         let partial = partial_path(dest);
+        let t0 = std::time::Instant::now();
+        let already = fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+        folio_log::info("actualizar: empieza la descarga", &[("host", host_of(&asset.url)), ("bytes_totales", asset.size.into()), ("bytes_ya_bajados", already.into())]);
         let r = self.download_inner(asset, dest, &partial, progress, cancel);
+        match &r {
+            Ok(v) => folio_log::info("actualizar: descarga terminada y verificada", &[("bytes", v.size.into()), ("sha256", folio_log::text(&v.sha256)), ("tiempo_ms", folio_log::since(t0))]),
+            Err(UpdateError::Cancelled) => folio_log::info("actualizar: descarga cancelada", &[("tiempo_ms", folio_log::since(t0))]),
+            Err(e) => folio_log::warn("actualizar: la descarga falló", &[("host", host_of(&asset.url)), ("error", folio_log::err(e)), ("tiempo_ms", folio_log::since(t0))]),
+        }
         match &r {
             // Keep what arrived for a later resume; drop anything proven wrong.
             Err(UpdateError::Network(_) | UpdateError::Cancelled | UpdateError::Http(_) | UpdateError::Io(_)) => {}
@@ -204,11 +221,18 @@ impl Fetcher {
         }
         let got = hex(&hasher.finalize());
         if got != asset.sha256 {
+            folio_log::error("actualizar: la descarga no coincide con el SHA-256 firmado", &[("esperado", folio_log::text(&asset.sha256)), ("obtenido", folio_log::text(&got)), ("bytes", have.into())]);
             return Err(UpdateError::HashMismatch);
         }
         fs::rename(partial, dest)?;
         Ok(VerifiedFile { path: dest.to_path_buf(), size: asset.size, sha256: got })
     }
+}
+
+/// The host of a URL, for the log (a path may carry a token).
+pub(crate) fn host_of(url: &str) -> folio_log::Value {
+    let host = url.parse::<ureq::http::Uri>().ok().and_then(|u| u.host().map(str::to_string));
+    folio_log::text(host.unwrap_or_else(|| "?".into()))
 }
 
 fn content_range_starts_at(resp: &ureq::http::Response<ureq::Body>, at: u64) -> bool {

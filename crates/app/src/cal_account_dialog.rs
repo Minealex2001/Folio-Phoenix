@@ -707,6 +707,7 @@ impl CalAccountDialog {
         let lb = match crate::ms_oauth::Loopback::bind() {
             Ok(lb) => lb,
             Err(e) => {
+                crate::diag::error("cuentas: no se pudo abrir el puerto local para el inicio de sesión", &[("error", crate::diag::err(&e))]);
                 self.error = Some(format!("No se pudo preparar el inicio de sesión: {e}"));
                 self.error_epoch += 1;
                 cx.notify();
@@ -717,10 +718,12 @@ impl CalAccountDialog {
             Purpose::Reauth(s) => Some(cal_accounts::account_user(&s.account)),
             _ => None,
         };
+        let reauth_flag = hint.is_some();
         let redirect = lb.redirect_uri();
         let pkce = crate::ms_oauth::Pkce::new();
         let state = crate::ms_oauth::random_state();
         let url = crate::ms_oauth::authorize_url(&redirect, &state, &pkce.challenge, hint.as_deref());
+        crate::diag::info("cuentas: se abre el navegador para iniciar sesión en Microsoft", &[("renovando_sesion", reauth_flag.into())]);
         crate::kinds::open_url(cx, &url);
         self.ms_url = Some(url);
         let stop = Arc::new(AtomicBool::new(false));
@@ -754,6 +757,11 @@ impl CalAccountDialog {
                     return;
                 }
                 this.ms_stop = None;
+                match &res {
+                    Ok(None) => crate::diag::info("cuentas: sesión de Microsoft renovada", &[]),
+                    Ok(Some((f, _, _))) => crate::diag::info("cuentas: sesión de Microsoft iniciada", &[("calendarios", f.calendars.len().into())]),
+                    Err(e) => crate::diag::debug("cuentas: el flujo de Microsoft terminó sin sesión", &[("resultado", crate::diag::text(format!("{e:?}")))]),
+                }
                 match res {
                     Ok(None) => this.reauth_done(cx),
                     Ok(Some((found, _, existing))) if already_connected(&existing, &found.account) => {

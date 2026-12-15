@@ -197,6 +197,7 @@ pub fn run_turn(
             // answer and never a cut one (up to MAX_CONTINUATIONS times).
             if let Ok(d) = &r {
                 if d.truncated && d.tool_calls.is_empty() && continued < MAX_CONTINUATIONS && !cancel.is_cancelled() {
+                    folio_log::info("quill: respuesta cortada por longitud, se pide que siga", &[("ronda", rounds.into()), ("continuacion", (continued + 1).into()), ("maximo", MAX_CONTINUATIONS.into()), ("chars_hasta_ahora", text.chars().count().into()), ("modelo", folio_log::text(provider.model()))]);
                     push_continuation(&mut req, provider.kind(), &text, &text[before..], continued == 0);
                     continued += 1;
                     continue;
@@ -204,6 +205,10 @@ pub fn run_turn(
             }
             match r {
                 Err(e) if e.kind == ErrorKind::ToolsUnsupported && step == 0 && !req.tools.is_empty() => {
+                    folio_log::info(
+                        "quill: el modelo o el servidor no admite herramientas, se repite la pregunta sin ellas",
+                        &[("proveedor", provider.kind().id().into()), ("modelo", folio_log::text(provider.model())), ("herramientas_ofrecidas", req.tools.len().into()), ("mensaje", folio_log::text(&e.message)), ("detalle", e.detail.as_deref().map(folio_log::text).into())],
+                    );
                     text.clear();
                     tools_unavailable = true;
                     req.tools.clear();
@@ -225,6 +230,7 @@ pub fn run_turn(
             break;
         }
         if step >= MAX_STEPS {
+            folio_log::warn("quill: se alcanzó el máximo de rondas de herramientas", &[("rondas", rounds.into()), ("maximo", MAX_STEPS.into()), ("llamadas_pendientes", done.tool_calls.len().into())]);
             hit_max_steps = true;
             texts.push(text);
             break;
@@ -238,6 +244,11 @@ pub fn run_turn(
             }
             let own = tools::find(&call.name).is_some();
             let summary = if own { tools::describe_call(call) } else { host.describe(call).unwrap_or_else(|| call.name.clone()) };
+            if !offered.contains(&call.name) {
+                folio_log::warn("quill: el modelo pidió una herramienta que no se le ofreció", &[("herramienta", folio_log::text(&call.name)), ("es_de_quill", own.into()), ("json_valido", call.valid_json.into())]);
+            } else if !call.valid_json {
+                folio_log::info("quill: el modelo escribió mal los argumentos de una herramienta", &[("herramienta", folio_log::text(&call.name)), ("args_bytes", call.raw.len().into())]);
+            }
             on_event(AgentEvent::ToolStarted { call_id: call.id.clone(), tool: call.name.clone(), summary });
             // Quill's own tools and the external ones the app offered this turn reach the host; nothing else does.
             let mut out = if offered.contains(&call.name) {
@@ -279,6 +290,10 @@ pub fn run_turn(
     if tools_unavailable {
         text = format!("{text}\n\n{NOTE_NO_TOOLS}").trim().to_string();
     }
+    folio_log::debug(
+        "quill: turno con herramientas terminado",
+        &[("rondas", rounds.into()), ("cambios", changes.len().into()), ("fuentes_totales", sources.len().into()), ("herramientas_no_disponibles", tools_unavailable.into()), ("max_rondas", hit_max_steps.into()), ("cortada", truncated.into()), ("tras_reunion", taint.meeting_text.into()), ("tras_otra_app", taint.external.into())],
+    );
     let answer = Answer { text, citations, unknown, provider: provider.kind(), model: provider.model().to_string(), egress: provider.egress(), truncated };
     Ok(TurnResult { answer, sources, taint, tools_unavailable, rounds, hit_max_steps, changes })
 }

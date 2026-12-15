@@ -166,7 +166,9 @@ pub fn purge_temp(dir: &Path, max_age: Duration) {
             .is_some_and(|age| age >= max_age);
         if old {
             let p = e.path();
-            let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            if let Err(e) = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) } {
+                crate::diag::debug("adjuntos: no se pudo borrar una copia temporal antigua", &[("ruta", p.as_path().into()), ("error", crate::diag::err(&e))]);
+            }
         }
     }
 }
@@ -178,11 +180,34 @@ pub fn on_writer<T: Send + 'static>(
     f: impl FnOnce(&mut Store) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     let rx = writer.run_job_now("attachment", f);
-    rx.recv_timeout(WAIT).map_err(|_| anyhow!("timed out talking to the store"))?.map_err(|e| anyhow!(e))
+    rx.recv_timeout(WAIT)
+        .map_err(|_| {
+            crate::diag::error("adjuntos: el almacén no respondió a tiempo", &[("espera_ms", crate::diag::ms(WAIT))]);
+            anyhow!("timed out talking to the store")
+        })?
+        .map_err(|e| {
+            crate::diag::warn("adjuntos: el almacén devolvió un error", &[("error", crate::diag::text(&e))]);
+            anyhow!(e)
+        })
 }
 
 /// Get the picture a block points at. Blocking: run it off the UI thread.
 pub fn fetch(source: &Source, writer: Option<&WriterHandle>) -> Result<Loaded> {
+    let r = fetch_inner(source, writer);
+    if let Err(e) = &r {
+        let kind = match source {
+            Source::Attachment(_) => "adjunto",
+            Source::V1Path(_) => "ruta antigua",
+            Source::File(_) => "fichero local",
+            Source::Remote(_) => "remota",
+            Source::Empty => "vacía",
+        };
+        crate::diag::warn("imagen: no se pudo cargar la imagen de un bloque", &[("origen", kind.into()), ("error", crate::diag::err(e))]);
+    }
+    r
+}
+
+fn fetch_inner(source: &Source, writer: Option<&WriterHandle>) -> Result<Loaded> {
     match source {
         Source::Attachment(_) | Source::V1Path(_) => {
             let writer = writer.ok_or_else(|| anyhow!("no notebook open"))?;
@@ -239,8 +264,29 @@ pub fn fetch_remote(url: &str, cache_dir: Option<&Path>) -> Result<Loaded> {
     fetch_remote_with(url, cache_dir, REMOTE_MAX_BYTES, REMOTE_TIMEOUT)
 }
 
+/// The host of an http(s) address, for the log (never the path or the query, they may carry data).
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map(|x| x.1).unwrap_or(url);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.rsplit('@').next().unwrap_or("").to_string()
+}
+
 fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Duration) -> Result<Loaded> {
+    let t0 = std::time::Instant::now();
+    let r = fetch_remote_inner(url, cache_dir, max, timeout);
+    if let Err(e) = &r {
+        let status = e.chain().find_map(|c| c.downcast_ref::<ureq::Error>()).and_then(|u| match u {
+            ureq::Error::StatusCode(c) => Some(*c),
+            _ => None,
+        });
+        crate::diag::warn("imagen: no se pudo traer una imagen remota", &[("host", crate::diag::text(host_of(url.trim()))), ("estado_http", status.into()), ("error", crate::diag::err(e)), ("ms", crate::diag::since(t0))]);
+    }
+    r
+}
+
+fn fetch_remote_inner(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Duration) -> Result<Loaded> {
     let url = url.trim();
+    let t0 = std::time::Instant::now();
     if !is_http_url(url) {
         bail!("only http and https pictures can be loaded");
     }
@@ -251,6 +297,7 @@ fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Dur
         && let Ok(bytes) = std::fs::read(p)
         && let Ok(l) = loaded_from_bytes(bytes)
     {
+        crate::diag::debug("imagen: imagen remota desde la caché", &[("host", crate::diag::text(host_of(url))), ("bytes", meta.len().into())]);
         return Ok(l);
     }
     let agent = ureq::Agent::new_with_config(
@@ -272,6 +319,7 @@ fn fetch_remote_with(url: &str, cache_dir: Option<&Path>, max: u64, timeout: Dur
         .read_to_vec()
         .map_err(|e| anyhow!("download failed or the picture is too large: {e}"))?;
     let loaded = loaded_from_bytes(bytes.clone())?;
+    crate::diag::debug("imagen: imagen remota descargada", &[("host", crate::diag::text(host_of(url))), ("bytes", bytes.len().into()), ("ms", crate::diag::since(t0))]);
     if let Some(p) = cached {
         // Best effort: a cache that cannot be written only costs a download next time.
         if let Some(dir) = p.parent()
@@ -319,7 +367,11 @@ pub fn store_incoming(writer: &WriterHandle, incoming: Incoming) -> Result<(Stor
 
 /// Record that block `block_id` of `page_id` uses attachment `hash` (fire and forget).
 pub fn record_ref(writer: &WriterHandle, hash: String, page_id: String, block_id: String) {
-    let _ = writer.run_job_now("attachment-ref", move |s| s.add_attachment_ref(&hash, &page_id, &block_id).map(|_| ()));
+    let _ = writer.run_job_now("attachment-ref", move |s| {
+        s.add_attachment_ref(&hash, &page_id, &block_id).map(|_| ()).inspect_err(|e| {
+            crate::diag::warn("adjuntos: no se pudo anotar el uso de un adjunto", &[("pagina", crate::diag::text(&page_id)), ("bloque", crate::diag::text(&block_id)), ("error", crate::diag::err(e))]);
+        })
+    });
 }
 
 #[cfg(test)]

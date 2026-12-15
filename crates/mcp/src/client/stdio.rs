@@ -1,7 +1,8 @@
 //! The stdio transport: a local program, one JSON-RPC message per line on its stdin/stdout.
 //!
-//! - `stderr` goes to the null device: the spec lets the client ignore it, and Folio never reads or logs what a
-//!   server prints (it may hold anything).
+//! - `stderr` is read by a thread of its own and written to Folio's log, line by line (the spec says servers write
+//!   their own logs there): `debug`, or `warn` when the line looks like an error. A cap per process keeps a chatty
+//!   server from flooding the log; the log scrubs keys, quoted values and the user's folders.
 //! - Requests from the server (legacy servers may send `ping`, `roots/list`, `sampling/createMessage`…): `ping` is
 //!   answered, everything else gets «method not found» (Folio declared no capabilities).
 //! - Cancelling or timing out sends `notifications/cancelled` for the request.
@@ -12,7 +13,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -24,7 +25,29 @@ use super::{ErrorKind, McpError, Mirror, Wire};
 /// Longest line accepted from a server (16 MB): a bigger one is dropped (and the request times out).
 const MAX_LINE: usize = 16 * 1024 * 1024;
 
+/// How many ordinary and how many error-looking stderr lines of one process are logged.
+const STDERR_DEBUG_LINES: usize = 400;
+const STDERR_WARN_LINES: usize = 150;
+
+/// How a process ended, as log fields.
+fn exit_fields(st: &ExitStatus) -> (folio_log::Value, folio_log::Value) {
+    #[cfg(unix)]
+    let signal = {
+        use std::os::unix::process::ExitStatusExt;
+        st.signal()
+    };
+    #[cfg(not(unix))]
+    let signal: Option<i32> = None;
+    (st.code().into(), signal.into())
+}
+
+fn looks_like_error(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    ["error", "panic", "fatal", "exception", "traceback", "failed", "cannot find", "enoent", "eaddrinuse"].iter().any(|w| l.contains(w))
+}
+
 pub(crate) struct StdioWire {
+    program: String,
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
@@ -43,15 +66,67 @@ impl StdioWire {
         if let Some(d) = cwd {
             cmd.current_dir(d);
         }
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut child = spawn_retrying(&mut cmd).map_err(|e| match e.kind() {
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // The program's name only: the arguments and variables can hold a token.
+        let program: String = Path::new(command).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| command.to_string());
+        let started = Instant::now();
+        let mut child = spawn_retrying(&mut cmd).map_err(|e| {
+            folio_log::warn(
+                "mcp: no se pudo arrancar el servidor",
+                &[("programa", folio_log::text(&program)), ("argumentos", args.len().into()), ("variables", env.len().into()), ("cwd", cwd.is_some().into()), ("error_io", folio_log::text(format!("{:?}: {e}", e.kind())))],
+            );
+            e
+        }).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => McpError::new(ErrorKind::Spawn, format!("No se encuentra «{command}» en este equipo. Comprueba la orden o instálala.")),
             std::io::ErrorKind::PermissionDenied => McpError::new(ErrorKind::Spawn, format!("El sistema no deja ejecutar «{command}».")),
             _ => McpError::new(ErrorKind::Spawn, format!("No se pudo arrancar «{command}».")),
         })?;
         let stdout = child.stdout.take().ok_or_else(|| McpError::new(ErrorKind::Spawn, "No se pudo leer la salida del servidor."))?;
         let stdin = child.stdin.take();
+        let pid = child.id();
+        folio_log::info("mcp: servidor arrancado", &[("programa", folio_log::text(&program)), ("pid", pid.into()), ("argumentos", args.len().into()), ("variables", env.len().into()), ("cwd", cwd.is_some().into()), ("tiempo_ms", folio_log::since(started))]);
+        if let Some(stderr) = child.stderr.take() {
+            let prog = program.clone();
+            let name: String = format!("mcp-stderr-{}", program.chars().take(24).collect::<String>());
+            let spawned = std::thread::Builder::new().name(name).spawn(move || {
+                let mut r = BufReader::new(stderr);
+                let mut buf = Vec::new();
+                let (mut plain, mut errors, mut muted) = (0usize, 0usize, false);
+                loop {
+                    buf.clear();
+                    match r.read_until(b'\n', &mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                    let line = String::from_utf8_lossy(&buf).trim().to_string();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let is_err = looks_like_error(&line);
+                    let (count, cap) = if is_err { (&mut errors, STDERR_WARN_LINES) } else { (&mut plain, STDERR_DEBUG_LINES) };
+                    *count += 1;
+                    if *count > cap {
+                        if !muted {
+                            muted = true;
+                            folio_log::info("mcp: se dejan de registrar las líneas de stderr de este servidor", &[("programa", folio_log::text(&prog)), ("pid", pid.into())]);
+                        }
+                        continue;
+                    }
+                    let fields = [("programa", folio_log::text(&prog)), ("pid", pid.into()), ("linea", folio_log::text(&line))];
+                    if is_err {
+                        folio_log::warn("mcp: stderr del servidor", &fields);
+                    } else {
+                        folio_log::debug("mcp: stderr del servidor", &fields);
+                    }
+                }
+                folio_log::debug("mcp: el servidor cerró su stderr", &[("programa", folio_log::text(&prog)), ("pid", pid.into()), ("lineas", (plain + errors).into())]);
+            });
+            if spawned.is_err() {
+                folio_log::warn("mcp: no se pudo leer el stderr del servidor", &[("programa", folio_log::text(&program)), ("pid", pid.into())]);
+            }
+        }
         let (tx, lines) = channel();
+        let prog_out = program.clone();
         std::thread::Builder::new()
             .name("folio-mcp-stdio".into())
             .spawn(move || {
@@ -60,10 +135,18 @@ impl StdioWire {
                 loop {
                     buf.clear();
                     match r.read_until(b'\n', &mut buf) {
-                        Ok(0) | Err(_) => break,
+                        Ok(0) => {
+                            folio_log::debug("mcp: el servidor cerró su salida", &[("programa", folio_log::text(&prog_out)), ("pid", pid.into())]);
+                            break;
+                        }
+                        Err(e) => {
+                            folio_log::warn("mcp: error leyendo la salida del servidor", &[("programa", folio_log::text(&prog_out)), ("pid", pid.into()), ("error", folio_log::err(&e))]);
+                            break;
+                        }
                         Ok(_) => {}
                     }
                     if buf.len() > MAX_LINE {
+                        folio_log::warn("mcp: línea del servidor demasiado larga, descartada", &[("programa", folio_log::text(&prog_out)), ("bytes", buf.len().into())]);
                         continue;
                     }
                     let line = String::from_utf8_lossy(&buf).trim().to_string();
@@ -73,7 +156,7 @@ impl StdioWire {
                 }
             })
             .map_err(|_| McpError::new(ErrorKind::Spawn, "No se pudo leer la salida del servidor."))?;
-        Ok(StdioWire { child, stdin, lines })
+        Ok(StdioWire { program, child, stdin, lines })
     }
 
     fn write(&mut self, v: &Value) -> Result<(), McpError> {
@@ -135,7 +218,18 @@ impl Wire for StdioWire {
     }
 
     fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        match self.child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(st)) => {
+                let (code, signal) = exit_fields(&st);
+                folio_log::warn("mcp: el proceso del servidor ya había salido", &[("programa", folio_log::text(&self.program)), ("pid", self.child.id().into()), ("codigo", code), ("señal", signal)]);
+                false
+            }
+            Err(e) => {
+                folio_log::warn("mcp: no se pudo comprobar el proceso del servidor", &[("programa", folio_log::text(&self.program)), ("error", folio_log::err(&e))]);
+                false
+            }
+        }
     }
 }
 
@@ -143,14 +237,21 @@ impl Drop for StdioWire {
     fn drop(&mut self) {
         self.stdin = None;
         let until = Instant::now() + Duration::from_millis(800);
+        let pid = self.child.id();
         while Instant::now() < until {
-            if let Ok(Some(_)) = self.child.try_wait() {
+            if let Ok(Some(st)) = self.child.try_wait() {
+                let (code, signal) = exit_fields(&st);
+                folio_log::debug("mcp: servidor parado al cerrar su entrada", &[("programa", folio_log::text(&self.program)), ("pid", pid.into()), ("codigo", code), ("señal", signal)]);
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let killed = self.child.kill();
+        let st = self.child.wait();
+        folio_log::info(
+            "mcp: servidor terminado a la fuerza",
+            &[("programa", folio_log::text(&self.program)), ("pid", pid.into()), ("kill_ok", killed.is_ok().into()), ("codigo", st.as_ref().ok().and_then(|s| s.code()).into())],
+        );
     }
 }
 

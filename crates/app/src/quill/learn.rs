@@ -16,7 +16,8 @@
 //! a model. Per-source switches live in Quill's preferences ([`MemoryPrefs`]); with a cloud provider, notes and
 //! meetings stay off until the user accepts that their text goes to that provider (accepted per provider).
 //!
-//! Nothing with notebook text is logged: only counts and source kinds.
+//! Nothing with notebook text is logged: only counts, sizes, ids and source kinds. The log says why a look learnt
+//! nothing (switch off, no local model, nothing due) at `debug`, and why a pass failed (with the provider's detail).
 //!
 //! Debug-only test hook: `FOLIO_QUILL_LEARN_FAST=1` shortens the waits to seconds (chat 5 s, note 10 s,
 //! meeting 2 s, a look every 2 s). With `FOLIO_QUILL_FAKE` the model is a deterministic stand-in
@@ -408,6 +409,17 @@ pub fn learn_config(p: &QuillPrefs) -> Option<LearnConfig> {
     Some(LearnConfig { setup: ProviderSetup::for_task(p, task)?, kind, mem: p.memory.clone(), embed: p.local_embeddings })
 }
 
+/// Why [`learn_config`] says no, in a few words for the log.
+pub fn why_not_learning(p: &QuillPrefs) -> &'static str {
+    let task = super::prefs::Task::Memory;
+    match task_kind(p, task) {
+        None => "la tarea Memoria no tiene modelo (No aprender, o ningún proveedor)",
+        Some(k) if !is_local(k) => "el modelo de la memoria no es de este equipo (la memoria solo aprende con modelos locales)",
+        Some(_) if ProviderSetup::for_task(p, task).is_none() => "no se pudo resolver la conexión del modelo de la memoria",
+        Some(_) => "ninguna",
+    }
+}
+
 /// What a look learnt from one source.
 #[derive(Clone, Debug)]
 pub struct Learnt {
@@ -427,6 +439,8 @@ enum LearnMsg {
 #[derive(Default)]
 struct SharedState {
     config: Option<LearnConfig>,
+    /// Why `config` is `None` (for the log).
+    why_off: &'static str,
     left: Vec<String>,
     cancel: Option<CancelToken>,
     wake: bool,
@@ -537,6 +551,16 @@ impl QuillHub {
             }
             let cfg = learn_config(&self.prefs);
             let mut st = s.lock();
+            if st.config.is_some() != cfg.is_some() || (cfg.is_none() && st.why_off.is_empty()) {
+                match &cfg {
+                    Some(c) => crate::diag::info(
+                        "quill: memoria: aprendizaje activado",
+                        &[("proveedor", c.kind.id().into()), ("modelo", crate::diag::text(&c.setup.model)), ("vectores", c.embed.into()), ("chats", c.mem.chats.into()), ("notas", c.mem.pages.into()), ("reuniones", c.mem.meetings.into())],
+                    ),
+                    None => crate::diag::info("quill: memoria: aprendizaje desactivado", &[("motivo", crate::diag::text(why_not_learning(&self.prefs)))]),
+                }
+            }
+            st.why_off = if cfg.is_none() { why_not_learning(&self.prefs) } else { "" };
             if cfg.is_none()
                 && let Some(c) = st.cancel.take()
             {
@@ -563,7 +587,10 @@ impl QuillHub {
             LearnMsg::Busy(b) => self.learner.busy = b,
             LearnMsg::Learnt(l) => {
                 let n = l.report.learnt();
-                crate::diag::info("quill: memoria aprendida", &[("fuente", l.kind.id().into()), ("recuerdos", n.into()), ("duplicados", l.report.duplicates.into())]);
+                crate::diag::info(
+                    "quill: memoria aprendida",
+                    &[("fuente", l.kind.id().into()), ("id", crate::diag::text(&l.id)), ("recuerdos", n.into()), ("nuevos", l.report.added.len().into()), ("actualizados", l.report.updated.len().into()), ("duplicados", l.report.duplicates.into()), ("rechazados", l.report.refused.into())],
+                );
                 if n > 0 {
                     let ids: Vec<i64> = l.report.added.iter().chain(l.report.updated.iter()).copied().collect();
                     let on_screen = self.chat.conv_id.as_deref() == Some(l.id.as_str());
@@ -695,20 +722,35 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             sched.leave(c);
         }
         if shared.recording.load(Ordering::SeqCst) {
+            crate::diag::debug("quill: memoria: no se aprende ahora, hay una reunión grabando", &[]);
             continue;
         }
-        let Some(cfg) = cfg else { continue };
+        let Some(cfg) = cfg else {
+            crate::diag::debug("quill: memoria: no se aprende, sin configuración", &[("motivo", crate::diag::text(shared.lock().why_off))]);
+            continue;
+        };
         // Memories from before classes existed (or added by hand): give them a class and a topic, a batch per look,
         // so the profile is right (memory::profile).
         if open_reader(&db).and_then(|s| memory::unclassified(&s)).is_ok_and(|v| !v.is_empty()) {
             let cancel = CancelToken::new();
             shared.lock().cancel = Some(cancel.clone());
-            if let Ok(p) = make_provider(&cfg.setup, &engine, &cancel) {
-                match memory::classify_pending(&WriterAccess(writer.clone()), p.as_ref(), &cancel) {
-                    Ok(n) => crate::diag::info("quill: recuerdos clasificados", &[("n", (n as u64).into())]),
-                    Err(e) => crate::diag::warn("quill: clasificar recuerdos falló", &[("tipo", super::service::error_word(e.kind).into())]),
+            let t_class = std::time::Instant::now();
+            match make_provider(&cfg.setup, &engine, &cancel) {
+                Ok(p) => {
+                    match memory::classify_pending(&WriterAccess(writer.clone()), p.as_ref(), &cancel) {
+                        Ok(n) => crate::diag::info("quill: recuerdos clasificados", &[("n", (n as u64).into()), ("modelo", crate::diag::text(&cfg.setup.model)), ("tiempo_ms", crate::diag::since(t_class))]),
+                        Err(e) if e.kind == ErrorKind::Cancelled => crate::diag::debug("quill: clasificar recuerdos cancelado", &[]),
+                        Err(e) => crate::diag::warn(
+                            "quill: clasificar recuerdos falló",
+                            &[("tipo", super::service::error_word(e.kind).into()), ("proveedor", cfg.kind.id().into()), ("modelo", crate::diag::text(&cfg.setup.model)), ("mensaje", crate::diag::text(&e.message)), ("detalle", e.detail.as_deref().map(crate::diag::text).into()), ("tiempo_ms", crate::diag::since(t_class))],
+                        ),
+                    }
+                    engine.touch();
                 }
-                engine.touch();
+                Err(e) => crate::diag::warn(
+                    "quill: clasificar recuerdos: no se pudo preparar el modelo",
+                    &[("tipo", super::service::error_word(e.kind).into()), ("modelo", crate::diag::text(&cfg.setup.model)), ("mensaje", crate::diag::text(&e.message)), ("detalle", e.detail.as_deref().map(crate::diag::text).into())],
+                ),
             }
             shared.lock().cancel = None;
         }
@@ -716,11 +758,26 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
         let cands = match open_reader(&db).and_then(|s| scan(&s, now, &timing)) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("[folio] quill: memory could not look at the notebook: {e:#}");
+                crate::diag::warn("quill: memoria: no se pudo mirar la libreta en busca de fuentes", &[("error", crate::diag::err(&e))]);
                 continue;
             }
         };
+        let count = |k: MemorySourceKind| cands.iter().filter(|c| c.kind == k).count();
+        let (n_chats, n_pages, n_meetings) = (count(MemorySourceKind::Chat), count(MemorySourceKind::Page), count(MemorySourceKind::Meeting));
         let due = sched.pick(cands, now, &timing, |k| cfg.mem.source_on(k, Some(cfg.kind)));
+        crate::diag::debug(
+            "quill: memoria: revisión",
+            &[
+                ("chats_recientes", n_chats.into()),
+                ("notas_recientes", n_pages.into()),
+                ("reuniones_recientes", n_meetings.into()),
+                ("toca_aprender", due.len().into()),
+                ("interruptor_chats", cfg.mem.source_on(MemorySourceKind::Chat, Some(cfg.kind)).into()),
+                ("interruptor_notas", cfg.mem.source_on(MemorySourceKind::Page, Some(cfg.kind)).into()),
+                ("interruptor_reuniones", cfg.mem.source_on(MemorySourceKind::Meeting, Some(cfg.kind)).into()),
+                ("notas_esperan_aviso_nube", cfg.mem.needs_warning(MemorySourceKind::Page, Some(cfg.kind)).into()),
+            ],
+        );
         if due.is_empty() {
             continue;
         }
@@ -732,14 +789,20 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             // The switches may have changed while the previous source was learnt.
             match shared.lock().config.as_ref() {
                 Some(now_cfg) if now_cfg.mem.source_on(c.kind, Some(now_cfg.kind)) && now_cfg.kind == cfg.kind => {}
-                _ => break,
+                _ => {
+                    crate::diag::debug("quill: memoria: los ajustes cambiaron durante la pasada, se para", &[("fuente", c.kind.id().into())]);
+                    break;
+                }
             }
             sched.tried(&c);
             let src = match open_reader(&db).and_then(|s| source_for(&s, &c, cfg.kind)) {
                 Ok(Some(s)) => s,
-                Ok(None) => continue,
+                Ok(None) => {
+                    crate::diag::debug("quill: memoria: la fuente no tiene nada que aprender (vacía, corta, o la vio otra nube)", &[("fuente", c.kind.id().into()), ("id", crate::diag::text(&c.id))]);
+                    continue;
+                }
                 Err(e) => {
-                    eprintln!("[folio] quill: memory could not read a source: {e:#}");
+                    crate::diag::warn("quill: memoria: no se pudo leer una fuente", &[("fuente", c.kind.id().into()), ("id", crate::diag::text(&c.id)), ("error", crate::diag::err(&e))]);
                     continue;
                 }
             };
@@ -750,7 +813,10 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
                 match make_provider(&cfg.setup, &engine, &cancel) {
                     Ok(p) => provider = Some(p),
                     Err(e) => {
-                        crate::diag::warn("quill: memoria sin modelo", &[("tipo", super::service::error_word(e.kind).into())]);
+                        crate::diag::warn(
+                            "quill: memoria sin modelo",
+                            &[("tipo", super::service::error_word(e.kind).into()), ("proveedor", cfg.kind.id().into()), ("modelo", crate::diag::text(&cfg.setup.model)), ("mensaje", crate::diag::text(&e.message)), ("detalle", e.detail.as_deref().map(crate::diag::text).into())],
+                        );
                         sched.untry(&c);
                         send(LearnMsg::Busy(false));
                         break;
@@ -759,6 +825,7 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
             }
             let Some(p) = provider.as_deref() else { break };
             let embedder = if cfg.embed { engine.embedder() } else { None };
+            let t_pass = std::time::Instant::now();
             let res = memory::learn(&WriterAccess(writer.clone()), p, embedder.as_deref(), &src, &cancel);
             shared.lock().cancel = None;
             send(LearnMsg::Busy(false));
@@ -772,10 +839,24 @@ fn learn_loop(db: PathBuf, writer: WriterHandle, engine: EngineHandle, shared: A
                     }
                 }
                 Err(e) if e.kind == ErrorKind::Cancelled => {
+                    crate::diag::debug("quill: memoria: pasada cancelada, se repite luego", &[("fuente", c.kind.id().into()), ("id", crate::diag::text(&c.id)), ("tiempo_ms", crate::diag::since(t_pass))]);
                     sched.untry(&c);
                     break;
                 }
-                Err(e) => crate::diag::warn("quill: memoria falló", &[("fuente", c.kind.id().into()), ("tipo", super::service::error_word(e.kind).into())]),
+                Err(e) => crate::diag::warn(
+                    "quill: memoria falló",
+                    &[
+                        ("fuente", c.kind.id().into()),
+                        ("id", crate::diag::text(&c.id)),
+                        ("tipo", super::service::error_word(e.kind).into()),
+                        ("proveedor", cfg.kind.id().into()),
+                        ("modelo", crate::diag::text(&cfg.setup.model)),
+                        ("texto_chars", src.text.chars().count().into()),
+                        ("mensaje", crate::diag::text(&e.message)),
+                        ("detalle", e.detail.as_deref().map(crate::diag::text).into()),
+                        ("tiempo_ms", crate::diag::since(t_pass)),
+                    ],
+                ),
             }
         }
     }

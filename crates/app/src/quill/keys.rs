@@ -86,25 +86,44 @@ fn put(name: &str, key: &str) -> Result<KeyPlace, String> {
     let place = if keyring_ok() {
         match s.keyring.put(name, key.as_bytes()) {
             Ok(()) => KeyPlace::Keyring,
-            Err(_) => {
-                s.session.put(name, key.as_bytes()).map_err(|_| "No se pudo guardar la clave.".to_string())?;
+            Err(e) => {
+                crate::diag::warn("llavero: no se pudo guardar la clave, queda solo en la sesión", &[("entrada", crate::diag::text(name_kind(name))), ("error", crate::diag::err(&e))]);
+                s.session.put(name, key.as_bytes()).map_err(|e| {
+                    crate::diag::warn("llavero: tampoco se pudo guardar en la sesión", &[("error", crate::diag::err(&e))]);
+                    "No se pudo guardar la clave.".to_string()
+                })?;
                 KeyPlace::Session
             }
         }
     } else {
-        s.session.put(name, key.as_bytes()).map_err(|_| "No se pudo guardar la clave.".to_string())?;
+        crate::diag::debug("llavero: sin llavero del sistema, la clave queda solo en la sesión", &[("entrada", crate::diag::text(name_kind(name)))]);
+        s.session.put(name, key.as_bytes()).map_err(|e| {
+            crate::diag::warn("llavero: no se pudo guardar la clave en la sesión", &[("error", crate::diag::err(&e))]);
+            "No se pudo guardar la clave.".to_string()
+        })?;
         KeyPlace::Session
     };
     // Only one copy: a key saved in the keyring replaces a session one.
     if place == KeyPlace::Keyring {
-        let _ = s.session.delete(name);
+        let _ = s.session.delete(name); // memory only: nothing to report
     }
     Ok(place)
 }
 
+/// The kind of an entry name for the log (`quill/connection`, `quill/provider`, `quill/mcp-server`…): never the id.
+fn name_kind(name: &str) -> String {
+    name.rsplit_once('/').map(|(k, _)| k).unwrap_or("-").to_string()
+}
+
 fn read(name: &str) -> Option<(Zeroizing<String>, KeyPlace)> {
     let s = shared();
-    let from = |st: &dyn SecretStore| st.get(name).ok().flatten().and_then(|b| String::from_utf8(b.to_vec()).ok()).map(Zeroizing::new);
+    let from = |st: &dyn SecretStore| match st.get(name) {
+        Ok(v) => v.and_then(|b| String::from_utf8(b.to_vec()).ok()).map(Zeroizing::new),
+        Err(e) => {
+            crate::diag::warn("llavero: no se pudo leer una clave", &[("entrada", crate::diag::text(name_kind(name))), ("error", crate::diag::err(&e))]);
+            None
+        }
+    };
     if let Some(k) = from(s.session.as_ref()) {
         return Some((k, KeyPlace::Session));
     }
@@ -118,9 +137,11 @@ fn read(name: &str) -> Option<(Zeroizing<String>, KeyPlace)> {
 
 fn erase(name: &str) {
     let s = shared();
-    let _ = s.session.delete(name);
-    if keyring_ok() {
-        let _ = s.keyring.delete(name);
+    let _ = s.session.delete(name); // memory only: nothing to report
+    if keyring_ok()
+        && let Err(e) = s.keyring.delete(name)
+    {
+        crate::diag::warn("llavero: no se pudo borrar una clave", &[("entrada", crate::diag::text(name_kind(name))), ("error", crate::diag::err(&e))]);
     }
 }
 
@@ -152,7 +173,7 @@ pub fn save(r: &KeyRef, key: &str) -> Result<KeyPlace, String> {
         erase(&legacy_entry(r.kind));
     }
     remember(&r.id, Some(place));
-    crate::diag::info("quill: clave guardada", &[("proveedor", crate::diag::Value::Word(r.kind.id()))]);
+    crate::diag::info("quill: clave guardada", &[("proveedor", crate::diag::Value::Word(r.kind.id())), ("lugar", match place { KeyPlace::Keyring => "llavero", KeyPlace::Session => "sesión" }.into())]);
     Ok(place)
 }
 
@@ -179,7 +200,10 @@ pub fn load(r: &KeyRef) -> Option<Zeroizing<String>> {
                     crate::diag::info("quill: clave movida a su conexión", &[("proveedor", crate::diag::Value::Word(r.kind.id()))]);
                     p
                 }
-                Err(_) => place,
+                Err(e) => {
+                    crate::diag::warn("quill: no se pudo mover la clave a su conexión", &[("proveedor", crate::diag::Value::Word(r.kind.id())), ("error", crate::diag::text(&e))]);
+                    place
+                }
             };
             remember(&r.id, Some(place));
             return Some(k);

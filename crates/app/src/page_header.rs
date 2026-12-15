@@ -491,8 +491,8 @@ impl PageView {
                     cx.emit(PageEvent::MetaChanged { page_id: page });
                     cx.emit(PageEvent::Changed);
                 }
-                Ok(Err(e)) => eprintln!("[folio] page field not saved: {e}"),
-                Err(_) => eprintln!("[folio] page field not saved: timed out"),
+                Ok(Err(e)) => crate::diag::warn("libreta: no se guardó un campo de la cabecera de la página", &[("error", crate::diag::err(&e))]),
+                Err(_) => crate::diag::warn("libreta: no se guardó un campo de la cabecera de la página (el escritor no respondió a tiempo)", &[]),
             })
             .ok();
         })
@@ -791,7 +791,7 @@ impl PageView {
                     }
                     p.set_cover(Some(Cover::Image(stored.path)), cx);
                 }
-                Err(e) => eprintln!("[folio] cover picture not added: {e:#}"),
+                Err(e) => crate::diag::warn("libreta: no se pudo añadir la portada", &[("error", crate::diag::err(&e))]),
             })
             .ok();
         })

@@ -4,7 +4,7 @@
 //! catalogue's SHA-256 before it is used. The speaker models come from GitHub and are not affected.
 //!
 //! Kept in `<models dir>/origen.json` (the models folder is shared by every notebook, and so is this). The
-//! address is the user's: it is never written to the log.
+//! address is the user's: its host is never written to the log (only «réplica»).
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -51,8 +51,8 @@ pub fn set(s: Source) {
             let _ = std::fs::create_dir_all(d);
         }
         let body = json!({ "useMirror": s.use_mirror, "mirror": s.mirror });
-        if std::fs::write(&f, serde_json::to_vec_pretty(&body).unwrap_or_default()).is_err() {
-            crate::diag::warn("modelos: no se pudo guardar el origen", &[]);
+        if let Err(e) = std::fs::write(&f, serde_json::to_vec_pretty(&body).unwrap_or_default()) {
+            crate::diag::warn("modelos: no se pudo guardar el origen", &[("ruta", (&f).into()), ("error", crate::diag::err(&e))]);
         }
     }
     if switched {
@@ -82,11 +82,15 @@ pub fn endpoint() -> Result<String, String> {
     if !s.use_mirror {
         return Ok(HF.to_string());
     }
-    normalize(&s.mirror).map_err(|_| "Falta una dirección válida para la réplica de modelos (en «Origen de los modelos»).".to_string())
+    normalize(&s.mirror).map_err(|why| {
+        crate::diag::warn("modelos: la réplica elegida no tiene una dirección válida", &[("motivo", crate::diag::text(why))]);
+        "Falta una dirección válida para la réplica de modelos (en «Origen de los modelos»).".to_string()
+    })
 }
 
 /// A download's error with, when it looks like the network (and not the disk or the checksum), where to go next.
 pub fn explain_failure(e: String) -> String {
+    crate::diag::debug("modelos: error de descarga mostrado al usuario", &[("error", crate::diag::text(&e))]);
     let network = ["conexión", "servidor", "cortó"].iter().any(|w| e.contains(w));
     if !network {
         return e;
@@ -101,6 +105,16 @@ pub fn explain_failure(e: String) -> String {
 
 /// «Probar»: asks the mirror for the first byte of the smallest Whisper model. Blocking.
 pub fn probe(endpoint: &str) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let r = probe_inner(endpoint);
+    match &r {
+        Ok(()) => crate::diag::info("modelos: la réplica responde", &[("ms", started.elapsed().into())]),
+        Err(e) => crate::diag::warn("modelos: la prueba de la réplica falló", &[("detalle", crate::diag::text(e)), ("ms", started.elapsed().into())]),
+    }
+    r
+}
+
+fn probe_inner(endpoint: &str) -> Result<(), String> {
     let m = &folio_meeting::models::CATALOG[0];
     let url = m.url(&folio_meeting::models::base_url_at(endpoint));
     let agent = ureq::Agent::new_with_config(

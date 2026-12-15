@@ -691,6 +691,15 @@ impl Store {
     }
 
     pub fn restore_snapshot_at(&mut self, id: i64, now: i64) -> Result<RestoreReport> {
+        let r = self.restore_snapshot_inner(id, now);
+        match &r {
+            Ok(x) => folio_log::info("almacen: versión restaurada", &[("version", id.into()), ("insertados", x.inserted.into()), ("actualizados", x.updated.into()), ("borrados", x.deleted.into())]),
+            Err(e) => folio_log::warn("almacen: no se pudo restaurar la versión", &[("version", id.into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e))]),
+        }
+        r
+    }
+
+    fn restore_snapshot_inner(&mut self, id: i64, now: i64) -> Result<RestoreReport> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let snap = load_in(&tx, id)?.ok_or_else(|| anyhow!("snapshot {id} not found"))?;

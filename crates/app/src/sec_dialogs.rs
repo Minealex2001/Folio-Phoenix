@@ -194,6 +194,20 @@ impl SecDialog {
     }
 
     fn fail_with(&mut self, e: &anyhow::Error, cx: &mut Context<Self>) {
+        // What was being done and why it failed; never a password or a key.
+        let op = match self.kind {
+            DialogKind::ChangePassword => "cambiar la contraseña",
+            DialogKind::NewRecoveryKey => "crear una clave de recuperación",
+            DialogKind::RemovePassword => "quitar la contraseña",
+            DialogKind::Encrypt => "cifrar la libreta",
+            DialogKind::QuickUnlock => "activar el desbloqueo rápido",
+            DialogKind::RecoveryAfterEncrypt => "crear la clave de recuperación tras cifrar",
+        };
+        match e.downcast_ref::<CryptoError>() {
+            Some(CryptoError::WrongPassword) => crate::diag::info("desbloqueo: contraseña actual incorrecta en un diálogo", &[("operacion", op.into())]),
+            Some(CryptoError::LockedOut { retry_after_ms }) => crate::diag::warn("desbloqueo: bloqueado por intentos en un diálogo", &[("operacion", op.into()), ("espera_ms", (*retry_after_ms).into())]),
+            _ => crate::diag::error("desbloqueo: falló una operación de seguridad", &[("operacion", op.into()), ("error", crate::diag::err(e))]),
+        }
         match e.downcast_ref::<CryptoError>() {
             Some(CryptoError::WrongPassword) => {
                 self.error = Some("Contraseña incorrecta.".into());
@@ -226,6 +240,7 @@ impl SecDialog {
                         this.busy = false;
                         match res {
                             Ok(()) => {
+                                crate::diag::info("desbloqueo: contraseña cambiada", &[]);
                                 this.wipe(cx);
                                 this.phase = Phase::Done;
                                 cx.emit(DialogEvent::Changed);
@@ -324,7 +339,10 @@ impl SecDialog {
             this.update(cx, |this, cx| {
                 keys::end_conversion();
                 match res {
-                    Ok(()) => this.phase = Phase::Done,
+                    Ok(()) => {
+                        crate::diag::info("libreta: conversión de cifrado terminada", &[("operacion", if kind == DialogKind::Encrypt { "cifrar" } else { "quitar contraseña" }.into())]);
+                        this.phase = Phase::Done
+                    }
                     Err(e) => {
                         this.phase = Phase::Form;
                         this.fail_with(&e, cx);
@@ -347,6 +365,7 @@ impl SecDialog {
                 match res {
                     Ok(t) => this.show_key(t, cx),
                     Err(e) => {
+                        crate::diag::error("desbloqueo: no se pudo crear la clave de recuperación", &[("error", crate::diag::err(&e))]);
                         this.phase = Phase::Form;
                         this.error = Some(format!("No se pudo crear la clave: {e:#}").into());
                         this.kind = DialogKind::NewRecoveryKey;

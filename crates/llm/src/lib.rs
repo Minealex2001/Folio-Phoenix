@@ -14,6 +14,7 @@ pub mod gemini;
 pub mod lmstudio;
 pub mod ollama;
 pub mod openai;
+mod logged;
 mod sse;
 
 // Embedded engine, model catalogue, download, hardware rule (owner: engine agent).
@@ -31,7 +32,8 @@ pub use openai::OpenAiCompat;
 /// The chat provider for a configuration: the embedded engine, LM Studio, OpenAI, Mistral, Meta and DeepSeek speak Chat
 /// Completions ([`OpenAiCompat`]); Ollama uses its native API ([`OllamaNative`], the only one that sets the context); Anthropic and Gemini have their own clients; `Fake` is deterministic.
 pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
-    match cfg.kind {
+    let (kind, base_url) = (cfg.kind, cfg.base_url.clone());
+    let inner: Box<dyn ChatProvider> = match cfg.kind {
         ProviderKind::Embedded
         | ProviderKind::LmStudio
         | ProviderKind::OpenAi
@@ -44,6 +46,7 @@ pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
         ProviderKind::Anthropic => Box::new(AnthropicProvider::new(cfg)),
         ProviderKind::Gemini => Box::new(GeminiProvider::new(cfg)),
         ProviderKind::Copilot => Box::new(acp::CopilotAcp::new(cfg)),
-        ProviderKind::Fake => Box::new(FakeProvider::from_config(&cfg)),
-    }
+        ProviderKind::Fake => return Box::new(FakeProvider::from_config(&cfg)),
+    };
+    Box::new(logged::Logged::new(inner, kind, &base_url))
 }

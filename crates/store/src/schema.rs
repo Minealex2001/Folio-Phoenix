@@ -530,16 +530,28 @@ pub(crate) fn migrate_with(conn: &mut Connection, migrations: &[Migration]) -> R
     let cur: i64 =
         conn.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |r| r.get(0))?;
     if cur > migrations.len() as i64 {
+        folio_log::error("almacen: la libreta es de una versión más nueva", &[("formato_libreta", cur.into()), ("formato_soportado", migrations.len().into())]);
         bail!("database schema version {cur} is newer than this build supports ({})", migrations.len());
     }
     for (i, m) in migrations.iter().enumerate().skip(cur as usize) {
-        let tx = conn.transaction()?;
-        tx.execute_batch(m.sql)?;
-        tx.execute(
-            "INSERT INTO schema_version(version, name, applied_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params![i as i64 + 1, m.name, crate::store::now_ms()],
-        )?;
-        tx.commit()?;
+        let t0 = std::time::Instant::now();
+        let step = (|| -> Result<()> {
+            let tx = conn.transaction()?;
+            tx.execute_batch(m.sql)?;
+            tx.execute(
+                "INSERT INTO schema_version(version, name, applied_at) VALUES (?1, ?2, ?3)",
+                rusqlite::params![i as i64 + 1, m.name, crate::store::now_ms()],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })();
+        match step {
+            Ok(()) => folio_log::info("almacen: migración aplicada", &[("de", (i as i64).into()), ("a", (i as i64 + 1).into()), ("nombre", folio_log::text(m.name)), ("ms", folio_log::since(t0))]),
+            Err(e) => {
+                folio_log::error("almacen: migración fallida (se deshace)", &[("de", (i as i64).into()), ("a", (i as i64 + 1).into()), ("nombre", folio_log::text(m.name)), ("error", folio_log::err(&e)), ("ms", folio_log::since(t0))]);
+                return Err(e);
+            }
+        }
     }
     Ok(())
 }

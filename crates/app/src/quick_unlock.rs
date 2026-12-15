@@ -201,7 +201,16 @@ pub fn state(ss: &dyn SecureStore, db: &Path, notebook: &str) -> QuickState {
 /// Turn it on for the unlocked notebook `db`: check `password` (under the limiter), ask the system for a
 /// new entry (the user proves presence), wrap the key, store the slot. Replaces an older slot of its own.
 pub fn enable(ss: &dyn SecureStore, db: &Path, notebook: &str, password: &str, reason: &str) -> Result<Method> {
-    enable_in(ss, namespace(), db, notebook, password, reason)
+    let t0 = std::time::Instant::now();
+    let r = enable_in(ss, namespace(), db, notebook, password, reason);
+    match &r {
+        Ok(m) => crate::diag::info("desbloqueo: desbloqueo rápido activado", &[("metodo", crate::diag::text(format!("{m:?}"))), ("libreta", crate::diag::text(notebook)), ("ms", crate::diag::since(t0))]),
+        Err(e) => match e.downcast_ref::<QuickError>() {
+            Some(QuickError::Cancelled) => crate::diag::info("desbloqueo: activación cancelada por la persona", &[("libreta", crate::diag::text(notebook))]),
+            _ => crate::diag::warn("desbloqueo: no se pudo activar el desbloqueo rápido", &[("libreta", crate::diag::text(notebook)), ("causa", crate::diag::err(e)), ("ms", crate::diag::since(t0))]),
+        },
+    }
+    r
 }
 
 fn enable_in(ss: &dyn SecureStore, ns: &str, db: &Path, notebook: &str, password: &str, reason: &str) -> Result<Method> {
@@ -227,12 +236,16 @@ fn enable_in(ss: &dyn SecureStore, ns: &str, db: &Path, notebook: &str, password
     match r {
         Ok(()) => {
             for o in old {
-                let _ = ss.delete(&o.reference);
+                if let Err(e) = ss.delete(&o.reference) {
+                    crate::diag::warn("desbloqueo: no se pudo borrar la entrada antigua del sistema", &[("causa", crate::diag::err(&e))]);
+                }
             }
             Ok(method)
         }
         Err(e) => {
-            let _ = ss.delete(&reference);
+            if let Err(d) = ss.delete(&reference) {
+                crate::diag::warn("desbloqueo: no se pudo deshacer la entrada nueva del sistema", &[("causa", crate::diag::err(&d))]);
+            }
             Err(e)
         }
     }
@@ -241,7 +254,13 @@ fn enable_in(ss: &dyn SecureStore, ns: &str, db: &Path, notebook: &str, password
 /// Unlock `db` (folder id `notebook`) with the system and remember its key. Runs under the limiter:
 /// refused while a wait is pending; a key that does not open the notebook counts as a failed attempt.
 pub fn unlock(ss: &dyn SecureStore, db: &Path, notebook: &str, reason: &str) -> Result<()> {
-    unlock_in(ss, namespace(), db, notebook, reason)
+    let t0 = std::time::Instant::now();
+    let r = unlock_in(ss, namespace(), db, notebook, reason);
+    // Failures are logged by the caller (`lock.rs`) with the reason; here the system side and the time.
+    if let Err(e) = &r {
+        crate::diag::debug("desbloqueo: el sistema no liberó la llave", &[("libreta", crate::diag::text(notebook)), ("metodo", crate::diag::text(format!("{:?}", ss.availability().method()))), ("causa", crate::diag::err(e)), ("ms", crate::diag::since(t0))]);
+    }
+    r
 }
 
 fn unlock_in(ss: &dyn SecureStore, ns: &str, db: &Path, notebook: &str, reason: &str) -> Result<()> {
@@ -257,7 +276,12 @@ fn unlock_in(ss: &dyn SecureStore, ns: &str, db: &Path, notebook: &str, reason: 
 
 /// Turn it off for the unlocked notebook `db`: remove the slots and the system's entries.
 pub fn disable(ss: &dyn SecureStore, db: &Path, notebook: &str) -> Result<()> {
-    disable_in(ss, namespace(), db, notebook)
+    let r = disable_in(ss, namespace(), db, notebook);
+    match &r {
+        Ok(()) => crate::diag::info("desbloqueo: desbloqueo rápido desactivado", &[("libreta", crate::diag::text(notebook))]),
+        Err(e) => crate::diag::warn("desbloqueo: no se pudo desactivar el desbloqueo rápido", &[("libreta", crate::diag::text(notebook)), ("causa", crate::diag::err(e))]),
+    }
+    r
 }
 
 fn disable_in(ss: &dyn SecureStore, ns: &str, db: &Path, notebook: &str) -> Result<()> {
@@ -270,7 +294,9 @@ fn disable_in(ss: &dyn SecureStore, ns: &str, db: &Path, notebook: &str) -> Resu
         }
     }
     for o in own {
-        let _ = ss.delete(&o.reference);
+        if let Err(e) = ss.delete(&o.reference) {
+            crate::diag::warn("desbloqueo: no se pudo borrar una entrada del sistema", &[("causa", crate::diag::err(&e))]);
+        }
     }
     Ok(())
 }
@@ -307,7 +333,7 @@ pub fn after_password_unlock(db: &Path) {
         return;
     }
     if let Err(e) = tidy(system(), db, &id) {
-        eprintln!("[folio] quick unlock: could not tidy the slots: {e:#}");
+        crate::diag::warn("desbloqueo: no se pudieron ordenar las ranuras de desbloqueo rápido", &[("error", crate::diag::err(&e))]);
     }
 }
 
@@ -319,7 +345,7 @@ pub fn after_password_change(db: &Path) {
         return;
     }
     if let Err(e) = disable(system(), db, &id) {
-        eprintln!("[folio] quick unlock: could not turn it off after a password change: {e:#}");
+        crate::diag::warn("desbloqueo: no se pudo apagar el desbloqueo rápido tras cambiar la contraseña", &[("error", crate::diag::err(&e))]);
     }
 }
 
@@ -332,7 +358,7 @@ pub fn entries_of(db: &Path) -> Vec<String> {
 pub fn delete_entries(refs: Vec<String>) {
     for r in refs {
         if let Err(e) = system().delete(&r) {
-            eprintln!("[folio] quick unlock: could not delete a system entry: {e}");
+            crate::diag::warn("desbloqueo: no se pudo borrar una entrada del sistema", &[("causa", crate::diag::err(&e))]);
         }
     }
 }

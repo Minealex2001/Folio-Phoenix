@@ -368,7 +368,10 @@ impl FolioHost {
     fn read(&self, nb: &NbState, label: &str, call: &ToolCall) -> ToolResult {
         let store = match crate::opener::open_reader(&nb.db) {
             Ok(s) => s,
-            Err(_) => return ToolResult::error("No se pudo abrir la libreta."),
+            Err(e) => {
+                crate::diag::warn("mcp: no se pudo abrir la libreta para una lectura de un cliente", &[("herramienta", crate::diag::text(&call.name)), ("error", crate::diag::err(&e))]);
+                return ToolResult::error("No se pudo abrir la libreta.");
+            }
         };
         let mut once: HashSet<String> = HashSet::new();
         for pid in read_tools::pages_targeted(&store, call) {
@@ -381,14 +384,21 @@ impl FolioHost {
                     once.insert(pid);
                 }
                 Some(Answer::Read(ReadAnswer::Remember)) => {
+                    crate::diag::info("mcp: el usuario permite leer una página a esta app para siempre", &[("pagina", crate::diag::text(&pid))]);
                     let id = pid.clone();
                     let rx = nb.writer.run_job("quill-mcp-readable", move |s| s.quill_mcp_readable_add(&id));
                     let _ = rx.recv_timeout(APPLY_TIMEOUT);
                     (self.notify)(UiMsg::ReadableChanged);
                     once.insert(pid);
                 }
-                Some(_) => return ToolResult::error(format!("El usuario no ha dejado a esta app leer «{title}».")),
-                None => return ToolResult::error(ERR_TIMEOUT),
+                Some(_) => {
+                    crate::diag::info("mcp: lectura de una página denegada por el usuario", &[("herramienta", crate::diag::text(&call.name)), ("pagina", crate::diag::text(&pid))]);
+                    return ToolResult::error(format!("El usuario no ha dejado a esta app leer «{title}»."));
+                }
+                None => {
+                    crate::diag::warn("mcp: nadie contestó a la petición de lectura (se agotó la espera)", &[("herramienta", crate::diag::text(&call.name)), ("pagina", crate::diag::text(&pid)), ("espera_s", ASK_TIMEOUT.as_secs().into())]);
+                    return ToolResult::error(ERR_TIMEOUT);
+                }
             }
         }
         let can = |p: &str| Self::covered(&store, p, &once) || store.quill_mcp_can_read(p).unwrap_or(false);
@@ -401,28 +411,56 @@ impl FolioHost {
             cancel: &cancel,
         };
         let out = read_tools::run_read(&store, call, &ctx);
+        crate::diag::debug("mcp: lectura de un cliente", &[("herramienta", crate::diag::text(&call.name)), ("ok", out.ok.into()), ("fuentes", out.sources.len().into()), ("bytes", out.content.len().into())]);
         ToolResult { text: out.content, is_error: !out.ok }
     }
 
     fn change(&self, nb: &NbState, client: &str, label: &str, action: Action, call: &ToolCall, appearance: AppearanceChange) -> ToolResult {
         let rule = lock(&self.state).prefs.rule(client, action);
         if rule == Rule::Never {
+            crate::diag::info("mcp: cambio de un cliente rechazado por la regla", &[("cliente", crate::diag::text(client)), ("accion", action.id().into()), ("regla", "nunca".into())]);
             return ToolResult::error(refused(action, false));
         }
         let plan = {
             let store = match crate::opener::open_reader(&nb.db) {
                 Ok(s) => s,
-                Err(_) => return ToolResult::error("No se pudo abrir la libreta."),
+                Err(e) => {
+                    crate::diag::warn("mcp: no se pudo abrir la libreta para planificar un cambio", &[("accion", action.id().into()), ("error", crate::diag::err(&e))]);
+                    return ToolResult::error("No se pudo abrir la libreta.");
+                }
             };
             match actions::plan(&store, call, &PlanCtx { appearance }) {
                 Ok(p) => p,
-                Err(e) => return ToolResult::error(e),
+                Err(e) => {
+                    crate::diag::info("mcp: cambio de un cliente no planificable", &[("cliente", crate::diag::text(client)), ("accion", action.id().into()), ("motivo_chars", e.chars().count().into())]);
+                    return ToolResult::error(e);
+                }
             }
         };
         let permission = if rule == Rule::Always && action.can_always() {
+            crate::diag::debug("mcp: cambio de un cliente permitido por la regla", &[("cliente", crate::diag::text(client)), ("accion", action.id().into())]);
             "always"
         } else {
-            match (self.ask)(Question::Change { client: label.to_string(), plan: plan.clone() }) {
+            let asked = Instant::now();
+            let answer = (self.ask)(Question::Change { client: label.to_string(), plan: plan.clone() });
+            crate::diag::info(
+                "mcp: permiso de un cambio respondido",
+                &[
+                    ("cliente", crate::diag::text(client)),
+                    ("accion", action.id().into()),
+                    ("respuesta", match &answer {
+                        Some(Answer::Change(Decision::AllowAlways)) => "siempre",
+                        Some(Answer::Change(Decision::AllowOnce)) => "una_vez",
+                        Some(Answer::Change(Decision::Never)) => "nunca",
+                        Some(Answer::Change(Decision::No)) => "no",
+                        Some(_) => "otra",
+                        None => "sin_respuesta",
+                    }
+                    .into()),
+                    ("espera_ms", crate::diag::since(asked)),
+                ],
+            );
+            match answer {
                 Some(Answer::Change(Decision::AllowAlways)) if action.can_always() => {
                     lock(&self.state).prefs.set_rule(client, action, Rule::Always);
                     (self.notify)(UiMsg::PrefsChanged);
@@ -439,7 +477,9 @@ impl FolioHost {
             }
         };
         let client_name = client.to_string();
+        let client_log = client.to_string();
         let tool = call.name.clone();
+        let applying = Instant::now();
         let rx = nb.writer.run_job("quill-mcp-change", move |s| {
             let applied = actions::apply(s, &plan).map_err(anyhow::Error::msg)?;
             s.quill_change_insert(&QuillNewChange {
@@ -465,11 +505,18 @@ impl FolioHost {
                 if matches!(a.undo, actions::Undo::CreatedPage { .. }) {
                     (self.notify)(UiMsg::ReadableChanged);
                 }
+                crate::diag::info("mcp: cambio de un cliente aplicado", &[("cliente", crate::diag::text(&client_log)), ("accion", action.id().into()), ("permiso", permission.into()), ("pagina", a.page_id.as_deref().map(crate::diag::text).into()), ("tiempo_ms", crate::diag::since(applying))]);
                 (self.notify)(UiMsg::Applied { page_id: a.page_id.clone(), tree_changed: a.tree_changed, appearance: a.appearance });
                 ToolResult::ok(a.for_model)
             }
-            Ok(Err(e)) => ToolResult::error(format!("No se pudo hacer el cambio: {e}")),
-            Err(_) => ToolResult::error("Folio no pudo hacer el cambio a tiempo. Vuelve a intentarlo."),
+            Ok(Err(e)) => {
+                crate::diag::warn("mcp: el cambio de un cliente falló al aplicarse", &[("cliente", crate::diag::text(&client_log)), ("accion", action.id().into()), ("error", crate::diag::err(&e)), ("tiempo_ms", crate::diag::since(applying))]);
+                ToolResult::error(format!("No se pudo hacer el cambio: {e}"))
+            }
+            Err(e) => {
+                crate::diag::error("mcp: el cambio de un cliente no terminó a tiempo", &[("cliente", crate::diag::text(&client_log)), ("accion", action.id().into()), ("error", crate::diag::err(&e))]);
+                ToolResult::error("Folio no pudo hacer el cambio a tiempo. Vuelve a intentarlo.")
+            }
         }
     }
 }
@@ -496,12 +543,19 @@ impl McpHost for FolioHost {
         let notebook = {
             let st = lock(&self.state);
             if let Some(cp) = st.prefs.clients.get(&c.name) {
+                crate::diag::debug("mcp: cliente ya decidido", &[("cliente", crate::diag::text(&c.name)), ("permitido", cp.allowed.into())]);
                 return cp.allowed;
             }
             st.nb.as_ref().map(|n| n.name.clone()).unwrap_or_else(|| "Folio".into())
         };
         let label = client_label(c);
-        match (self.ask)(Question::Client { label: label.clone(), via: c.via.clone(), notebook }) {
+        let asked = Instant::now();
+        let answer = (self.ask)(Question::Client { label: label.clone(), via: c.via.clone(), notebook });
+        crate::diag::info(
+            "mcp: el usuario decide si una app nueva usa Folio",
+            &[("cliente", crate::diag::text(&c.name)), ("permitido", match &answer { Some(Answer::Client(ok)) => (*ok).into(), _ => false.into() }), ("sin_respuesta", answer.is_none().into()), ("espera_ms", crate::diag::since(asked))],
+        );
+        match answer {
             Some(Answer::Client(ok)) => {
                 let mut st = lock(&self.state);
                 let e = st.prefs.clients.entry(c.name.clone()).or_default();
@@ -542,18 +596,26 @@ impl McpHost for FolioHost {
         if name == tools::T_RECORDAR {
             return ToolResult::error(ERR_MEMORY);
         }
-        let Some(def) = tools::find(name) else { return ToolResult::error(format!("No existe la herramienta «{name}».")) };
+        let Some(def) = tools::find(name) else {
+            crate::diag::info("mcp: un cliente pidió una herramienta que no existe", &[("herramienta", crate::diag::text(name)), ("cliente", crate::diag::text(&c.name))]);
+            return ToolResult::error(format!("No existe la herramienta «{name}»."));
+        };
         let (nb, locked, appearance, allowed) = {
             let st = lock(&self.state);
             (st.nb.clone(), st.locked, st.appearance, st.prefs.clients.get(&c.name).is_some_and(|x| x.allowed))
         };
         if !allowed {
+            crate::diag::info("mcp: llamada de un cliente no permitido", &[("herramienta", crate::diag::text(name)), ("cliente", crate::diag::text(&c.name))]);
             return ToolResult::error(ERR_CLIENT);
         }
         if locked {
+            crate::diag::info("mcp: llamada rechazada: la libreta está bloqueada", &[("herramienta", crate::diag::text(name)), ("cliente", crate::diag::text(&c.name))]);
             return ToolResult::error(ERR_LOCKED);
         }
-        let Some(nb) = nb else { return ToolResult::error(ERR_NO_NOTEBOOK) };
+        let Some(nb) = nb else {
+            crate::diag::info("mcp: llamada rechazada: no hay libreta abierta", &[("herramienta", crate::diag::text(name)), ("cliente", crate::diag::text(&c.name))]);
+            return ToolResult::error(ERR_NO_NOTEBOOK);
+        };
         let call = ToolCall { id: "mcp".into(), name: name.to_string(), raw: args.to_string(), arguments: args, valid_json: true };
         let label = client_label(c);
         match def.action {
@@ -563,7 +625,8 @@ impl McpHost for FolioHost {
     }
 
     fn on_request(&self, e: &folio_mcp::RequestEvent) {
-        if e.status >= 400 {
+        // Rejections are logged by the server itself (with the reason); this is the per-request trace.
+        if crate::diag::enabled(crate::diag::Level::Debug) {
             let method = match e.method.as_str() {
                 "initialize" => "initialize",
                 "tools/list" => "tools/list",
@@ -573,7 +636,7 @@ impl McpHost for FolioHost {
                 "POST" | "GET" | "DELETE" => "http",
                 _ => "otro",
             };
-            crate::diag::info("quill: mcp", &[("metodo", crate::diag::Value::Word(method)), ("estado", crate::diag::Value::Num(e.status as i64))]);
+            crate::diag::debug("mcp: petición atendida", &[("metodo", method.into()), ("herramienta", e.tool.as_deref().map(crate::diag::text).into()), ("estado_http", e.status.into()), ("tiempo_ms", e.elapsed.into())]);
         }
     }
 }
@@ -704,6 +767,7 @@ impl McpGlue {
         let run = self.run;
         self.status = Status::Starting;
         let p = self.prefs();
+        let p_port = p.port;
         let host: Arc<dyn McpHost> = Arc::new(FolioHost::new(self.shared.clone(), self.tx.clone()));
         let task = cx.background_spawn(async move {
             let tok = token_load_or_create()?;
@@ -722,14 +786,15 @@ impl McpGlue {
                 }
                 match r {
                     Ok((server, tok)) => {
+                        let url = server.url();
                         set_running(Some((server.url(), tok.0.clone())));
                         g.status = Status::Running { url: server.url() };
                         g.server = Some(server);
                         g.token = Some(tok);
-                        crate::diag::info("quill: servidor mcp en marcha", &[]);
+                        crate::diag::info("quill: servidor mcp listo para la app", &[("url", crate::diag::text(&url)), ("clave_solo_en_memoria", g.token.as_ref().map(|t| t.1).into())]);
                     }
                     Err(e) => {
-                        crate::diag::info("quill: servidor mcp no arrancó", &[]);
+                        crate::diag::warn("quill: el servidor mcp no arrancó", &[("error", crate::diag::text(&e)), ("puerto_pedido", p_port.into())]);
                         g.status = Status::Failed(e);
                     }
                 }

@@ -431,7 +431,7 @@ impl ImpexView {
                 // A new notebook made from the import; removed again if the import fails or is cancelled.
                 let (data, name) = (data.clone(), name.clone());
                 let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
+                let _ = std::thread::Builder::new().name("importar-libreta-nueva".into()).spawn(move || {
                     let r = (|| -> anyhow::Result<(folio_interop::ImportReport, Option<String>)> {
                         crate::paths::guard_not_old_app_data(&data).map_err(anyhow::Error::msg)?;
                         let info = crate::notebooks::create(&data, name.trim())?;
@@ -445,7 +445,9 @@ impl ImpexView {
                         match res {
                             Ok(rep) => Ok((rep, Some(info.id))),
                             Err(e) => {
-                                let _ = std::fs::remove_dir_all(&info.dir);
+                                if let Err(r) = std::fs::remove_dir_all(&info.dir) {
+                                    crate::diag::warn("importar: no se pudo borrar la libreta a medio hacer", &[("carpeta", info.dir.as_path().into()), ("error", crate::diag::err(&r))]);
+                                }
                                 Err(e)
                             }
                         }
@@ -458,7 +460,7 @@ impl ImpexView {
                 // Reading and parsing happen here; only the insert runs on the writer thread, so
                 // typing in the open page is not held up by a long import.
                 let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
+                let _ = std::thread::Builder::new().name("importar".into()).spawn(move || {
                     let r = match folio_interop::import::prepare(&opts, &p) {
                         Ok(prep) => {
                             let limits = opts.limits.clone();
@@ -628,15 +630,17 @@ impl ImpexView {
         self.old_error = None;
         cx.notify();
         let (tx, rx) = std::sync::mpsc::channel::<OldOutcome>();
-        std::thread::spawn(move || {
+        let _ = std::thread::Builder::new().name("importar-antigua".into()).spawn(move || {
             let key = if old.encrypted {
                 match folio_store::oldvault::unlock_old_vault(&old, &pw) {
                     Ok(k) => Some(k),
                     Err(OldVaultError::WrongPassword) => {
+                        crate::diag::info("importar: contraseña incorrecta para la libreta antigua", &[]);
                         let _ = tx.send(OldOutcome::Wrong);
                         return;
                     }
                     Err(e) => {
+                        crate::diag::error("importar: no se pudo abrir la libreta antigua", &[("error", crate::diag::err(&e))]);
                         let _ = tx.send(OldOutcome::Done(Err(e.to_string())));
                         return;
                     }

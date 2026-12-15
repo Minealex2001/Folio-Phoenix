@@ -216,17 +216,24 @@ pub fn read_answer(params: &HashMap<String, String>, state: &str) -> Option<Resu
 }
 
 fn token_call(http: &dyn HttpClient, body: String, now_ms: i64) -> Result<Tokens, FetchError> {
+    let body_is_refresh = body.contains("grant_type=refresh_token");
     let req = HttpRequest {
         method: "POST".into(),
         url: format!("{}/token", authority()),
         headers: vec![("Content-Type".into(), "application/x-www-form-urlencoded".into()), ("Accept".into(), "application/json".into())],
         body: body.into_bytes(),
     };
-    let resp = http.send(req)?;
+    let t0 = Instant::now();
+    let grant = if body_is_refresh { "renovar" } else { "canjear el código" };
+    let resp = http.send(req).inspect_err(|e| crate::diag::warn("cuentas: Microsoft no respondió al pedir el token", &[("paso", grant.into()), ("error", crate::diag::text(&e.message)), ("tiempo_ms", crate::diag::since(t0))]))?;
     let v: Value = serde_json::from_slice(&resp.body).unwrap_or(Value::Null);
     if resp.status == 200 {
         let access = v.get("access_token").and_then(Value::as_str).ok_or_else(|| FetchError::new(FetchErrorKind::BadData, "Microsoft no devolvió un acceso"))?;
         let expires = v.get("expires_in").and_then(|e| e.as_i64().or_else(|| e.as_str().and_then(|s| s.parse().ok()))).unwrap_or(3600);
+        crate::diag::info(
+            "cuentas: token de Microsoft obtenido",
+            &[("paso", grant.into()), ("caduca_en_s", expires.into()), ("trae_token_de_renovacion", v.get("refresh_token").is_some().into()), ("tiempo_ms", crate::diag::since(t0))],
+        );
         return Ok(Tokens {
             access: Zeroizing::new(access.to_string()),
             refresh: v.get("refresh_token").and_then(Value::as_str).map(|r| Zeroizing::new(r.to_string())),
@@ -234,6 +241,17 @@ fn token_call(http: &dyn HttpClient, body: String, now_ms: i64) -> Result<Tokens
         });
     }
     let code = v.get("error").and_then(Value::as_str).unwrap_or("");
+    // `error` and `error_description` are Microsoft's technical words (AADSTS codes), never tokens.
+    crate::diag::warn(
+        "cuentas: Microsoft rechazó la petición del token",
+        &[
+            ("paso", grant.into()),
+            ("estado", resp.status.into()),
+            ("error", crate::diag::text(code)),
+            ("descripcion", crate::diag::text(v.get("error_description").and_then(Value::as_str).unwrap_or(""))),
+            ("tiempo_ms", crate::diag::since(t0)),
+        ],
+    );
     match (resp.status, code) {
         (_, "invalid_grant" | "interaction_required" | "consent_required") => Err(FetchError::new(FetchErrorKind::AuthExpired, "Microsoft cerró la sesión")),
         (429 | 503, _) => Err(FetchError::new(FetchErrorKind::Throttled { retry_after_s: resp.header("retry-after").and_then(|s| s.trim().parse().ok()) }, "Microsoft pide esperar un poco")),
@@ -327,8 +345,11 @@ impl Loopback {
     /// with a short page. Blocking; checks `stop` ten times a second.
     pub fn wait(&self, state: &str, stop: &AtomicBool, limit: Duration) -> Result<Zeroizing<String>, SignInError> {
         let until = Instant::now() + limit;
+        crate::diag::info("cuentas: esperando a Microsoft en el navegador", &[("puerto", self.port.into()), ("limite_s", limit.as_secs().into())]);
+        let t0 = Instant::now();
         loop {
             if stop.load(Ordering::Relaxed) || Instant::now() > until {
+                crate::diag::info("cuentas: se dejó de esperar al navegador", &[("por_tiempo", (!stop.load(Ordering::Relaxed)).into()), ("tiempo_ms", crate::diag::since(t0))]);
                 return Err(SignInError::Stopped);
             }
             let conn = match self.v4.accept() {
@@ -340,6 +361,10 @@ impl Loopback {
                 continue;
             };
             if let Some(r) = Self::serve(stream, state) {
+                match &r {
+                    Ok(_) => crate::diag::info("cuentas: código de Microsoft recibido en el puerto local", &[("tiempo_ms", crate::diag::since(t0))]),
+                    Err(e) => crate::diag::warn("cuentas: Microsoft devolvió un error en el navegador", &[("resultado", crate::diag::text(format!("{e:?}"))), ("tiempo_ms", crate::diag::since(t0))]),
+                }
                 return r;
             }
         }
@@ -377,6 +402,11 @@ impl Loopback {
             params.extend(parse_pairs(body.trim()));
         }
         let answer = read_answer(&params, state);
+        if let Some(err) = params.get("error") {
+            crate::diag::warn("cuentas: el navegador volvió con un error de Microsoft", &[("error", crate::diag::text(err)), ("descripcion", crate::diag::text(params.get("error_description").map(String::as_str).unwrap_or("")))]);
+        } else if answer.is_none() && !params.is_empty() {
+            crate::diag::debug("cuentas: petición ignorada en el puerto local (estado distinto o sin código)", &[("parametros", params.len().into())]);
+        }
         let (status, html) = match &answer {
             Some(Ok(_)) => ("200 OK", page("Sesión iniciada", PAGE_OK)),
             Some(Err(SignInError::AdminApproval)) => ("200 OK", page("Falta la aprobación de tu organización", "Vuelve a Folio: allí verás qué hacer.")),

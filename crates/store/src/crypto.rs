@@ -1191,6 +1191,7 @@ impl LockoutStore {
         let mut st = self.load();
         let wait = policy.remaining_ms(&st, now_ms);
         if wait > 0 {
+            folio_log::warn("almacen: desbloqueo rechazado por intentos fallidos", &[("espera_ms", wait.into()), ("fallos", st.failures.into())]);
             return Err(CryptoError::LockedOut { retry_after_ms: wait }.into());
         }
         match f() {
