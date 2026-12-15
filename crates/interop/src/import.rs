@@ -213,6 +213,8 @@ struct Plan {
     dir: Vec<String>,
     body: Body,
     has_fm_title: bool,
+    /// A Notion file (`Title <id>.md`).
+    notion: bool,
 }
 
 #[derive(Default)]
@@ -221,6 +223,18 @@ struct Index {
     by_stem: HashMap<String, usize>,
     by_name: HashMap<String, (usize, Vec<String>)>,
     old_ids: HashMap<String, String>,
+}
+
+/// The tags of a front-matter value: a list (items as text) or a string of tags separated by
+/// commas or spaces (Obsidian accepts both).
+fn fm_tags(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(a) => a.iter().flat_map(fm_tags).collect(),
+        Value::String(s) => s.split([',', ' ', '\t', '\n']).map(str::to_string).filter(|t| !t.trim().is_empty()).collect(),
+        Value::Number(n) => vec![n.to_string()],
+        Value::Bool(b) => vec![b.to_string()],
+        _ => Vec::new(),
+    }
 }
 
 /// Minimal RFC 4180 reader (quotes, doubled quotes, newlines inside quotes, BOM).
@@ -293,9 +307,28 @@ impl Planner<'_> {
         if let Some(u) = fm.get("updated").and_then(Value::as_str) {
             extra.insert("updatedAt".into(), Value::String(u.to_string()));
         }
+        // Tags (Obsidian's `tags`/`tag`, a list or a "a, b" / "a b" string) are the page's tags,
+        // after the ones a Folio export carries in `folio`.
+        let mut tags: Vec<String> = extra.get("tags").and_then(Value::as_array).map(|a| a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        for (k, v) in &fm {
+            if k.eq_ignore_ascii_case("tags") || k.eq_ignore_ascii_case("tag") {
+                tags.extend(fm_tags(v));
+            }
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for t in tags {
+            let t = t.trim().trim_start_matches('#').trim().to_string();
+            if !t.is_empty() && !seen.contains(&t) {
+                seen.push(t);
+            }
+        }
+        if !seen.is_empty() {
+            extra.insert("tags".into(), Value::Array(seen.into_iter().map(Value::String).collect()));
+        }
         let other: Map<String, Value> = fm
             .iter()
             .filter(|(k, _)| !matches!(k.as_str(), "title" | "id" | "emoji" | "created" | "updated" | "order" | "folio"))
+            .filter(|(k, _)| !k.eq_ignore_ascii_case("tags") && !k.eq_ignore_ascii_case("tag"))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         if !other.is_empty() {
@@ -317,6 +350,7 @@ impl Planner<'_> {
             dir: rel[..rel.len() - 1].to_vec(),
             body: Body::Md(body.to_string()),
             has_fm_title: fm_title.is_some(),
+            notion,
         });
         self.index.by_path.insert(key(s, rel), ix);
         self.index.by_stem.entry(stem.to_lowercase()).or_insert(ix);
@@ -337,6 +371,7 @@ impl Planner<'_> {
             dir,
             body,
             has_fm_title: true,
+            notion: false,
         });
         ix
     }
@@ -398,6 +433,82 @@ impl Planner<'_> {
             self.folder(s, src, &d, Some(ix), progress)?;
         }
         Ok(())
+    }
+}
+
+// ------------------------------------------------------------------ Notion row properties
+
+/// The property block of Notion pages (see `notion_props`) becomes the page's `properties`. Rows
+/// of a database (the CSV is the parent) take their types and options from the CSV; other Notion
+/// pages with a block, from the blocks of their siblings.
+fn notion_properties(plans: &mut [Plan], notes: &mut Tally) {
+    use crate::notion_props::{Schema, take_block};
+    let header_of = |plans: &[Plan], i: usize| -> Option<Vec<String>> {
+        match &plans[plans[i].parent?].body {
+            Body::Csv(rows) => rows.first().cloned(),
+            _ => None,
+        }
+    };
+    // Parent → (page, its properties), in plan order.
+    let mut groups: Vec<(Option<usize>, Vec<(usize, Vec<(String, String)>)>)> = Vec::new();
+    for i in 0..plans.len() {
+        if !plans[i].notion || plans[i].has_fm_title || plans[i].extra.contains_key("properties") {
+            continue;
+        }
+        let header = header_of(plans, i);
+        let Body::Md(text) = &plans[i].body else { continue };
+        let Some((props, body)) = take_block(text, header.as_deref()) else { continue };
+        plans[i].body = Body::Md(body);
+        let parent = plans[i].parent;
+        match groups.iter_mut().find(|g| g.0 == parent) {
+            Some(g) => g.1.push((i, props)),
+            None => groups.push((parent, vec![(i, props)])),
+        }
+    }
+    for (parent, pages) in groups {
+        // The pages' order of the properties: the longest list, then what others add.
+        let mut order: Vec<String> = Vec::new();
+        let mut by_len: Vec<&Vec<(String, String)>> = pages.iter().map(|p| &p.1).collect();
+        by_len.sort_by_key(|p| std::cmp::Reverse(p.len()));
+        for p in by_len {
+            for (k, _) in p {
+                if !order.iter().any(|o| o.eq_ignore_ascii_case(k)) {
+                    order.push(k.clone());
+                }
+            }
+        }
+        let csv = parent.and_then(|p| match &plans[p].body {
+            Body::Csv(rows) if !rows.is_empty() => Some(rows.clone()),
+            _ => None,
+        });
+        let (header, rows) = match csv {
+            Some(mut rows) => {
+                let header = rows.remove(0);
+                (header, rows)
+            }
+            None => {
+                let header: Vec<String> = std::iter::once(String::new()).chain(order.iter().cloned()).collect();
+                let rows = pages
+                    .iter()
+                    .map(|(i, props)| {
+                        std::iter::once(plans[*i].title.clone())
+                            .chain(order.iter().map(|k| props.iter().find(|(pk, _)| pk.eq_ignore_ascii_case(k)).map(|(_, v)| v.clone()).unwrap_or_default()))
+                            .collect()
+                    })
+                    .collect();
+                (header, rows)
+            }
+        };
+        let prefix = format!("notion-{}-", parent.map(|p| plans[p].id.split('-').next().unwrap_or("").to_string()).unwrap_or_else(|| "raiz".into()));
+        let mut schema = Schema::build(&header, &rows, &order, &prefix);
+        for (_, props) in &pages {
+            schema.add_values(props);
+        }
+        for (i, props) in &pages {
+            let v = schema.properties(props, &plans[*i].title, notes);
+            plans[*i].extra.insert("properties".into(), v);
+        }
+        notes.add("Propiedades de filas de Notion: tipo deducido de los valores (fórmulas y rollups quedan como su resultado)", parent.map(|p| plans[p].title.as_str()));
     }
 }
 
@@ -608,6 +719,7 @@ pub fn prepare(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> {
         }
     }
     let Planner { mut plans, index, .. } = pl;
+    notion_properties(&mut plans, &mut report.approximations);
 
     // Sibling order: `order` from the front matter, then the title.
     let mut order: Vec<usize> = (0..plans.len()).collect();

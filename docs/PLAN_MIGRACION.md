@@ -1322,3 +1322,44 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
 - Siguiente (dueño): modelo por función en Ajustes › Quill (memoria solo local). Propuesto y pendiente de su
   decisión: mejorar la separación de hablantes (banco de pruebas con voces sintéticas, agrupar toda la reunión a la
   vez, regla de hablantes pequeños, pista de asistentes, «Unir con…») y que Quill use servidores MCP de fuera.
+## Notas: árbol y cabecera de página (2026-12-15, rama `claude/cool-rubin-rh9yde`)
+
+Pedido por el dueño: las notas iban muy por detrás (sin reordenar, sin carpetas, sin icono, sin descripción,
+nada parecido a Notion). Entregado:
+
+- Almacén (`crates/store/src/pagemeta.rs`): `description`, `cover`, `isFolder`, `properties`, `tags`,
+  `fullWidth` en el `extra` de la página, con las claves y formas del Folio anterior (las libretas importadas
+  ya las traían y no se mostraban); `create_folder`, `dissolve_folder`, `page_meta`.
+- Barra lateral (`tree_dnd.rs`, `tree_ui.rs`, `move_dialog.rs`, `chrome.rs`): arrastrar y soltar (dentro,
+  entre filas con nivel, a la raíz; ciclos rechazados; abrir al pasar 600 ms; desplazamiento en los bordes;
+  Esc cancela), «Mover a…» con búsqueda, carpetas (nueva, convertir, el clic despliega, borrar con o sin su
+  contenido), emoji en filas y pestañas, renombrar con doble clic.
+- Cabecera (`page_header.rs`, `page_header_pop.rs`, `page_props.rs`, `crates/ui/src/emoji.rs`): acciones al
+  pasar el ratón, selector de emojis (búsqueda en español e inglés, recientes, categorías, teclado), portada de
+  color o imagen (por el almacén de adjuntos), descripción, propiedades de los 7 tipos del Folio anterior,
+  «Editada …» y etiquetas. Dependencia nueva: `emojis` 0.9.1 (MIT o Apache-2.0, Unicode-3.0).
+
+Probado en Linux bajo Xvfb con xdotool. Sin probar: Windows y macOS, ratón real, una portada en libreta
+cifrada, el selector de ficheros nativo, refresco de la cabecera al restaurar del historial. Pendiente:
+icono de carpetas (no tienen cabecera), recordar qué filas están desplegadas, «Ancho completo», carpetas con
+su icono en Ctrl+K. En Linux algunos emojis salen en blanco y negro (fuente de emoji de GPUI). El Markdown
+que escribe el MCP/Quill (tablas como texto) lo lleva otra sesión: el fallo es `markdown_blocks` en
+`crates/quill/src/actions.rs`, que no usa el lector de `crates/interop/src/mdin.rs`.
+
+Segunda pasada (mismo día, pedida por el dueño): icono de carpetas desde el árbol (el selector es su propia
+vista, `emoji_pop.rs`, compartida con la cabecera), filas desplegadas recordadas por libreta
+(`tree_state.rs`, en el `kv` de la libreta), «Ancho completo» en el menú «…» de la cabecera, Ctrl+K con
+icono de carpeta y búsqueda por comienzo de palabra («Vac» encuentra «Vacía»), pestañas del selector con
+emojis en vez de iconos, y emojis en color en Linux: copia de `cosmic-text` 0.19.0 en `vendor/` con
+`[patch]` que prueba las fuentes de emoji en color antes que «DejaVu Sans» (ver `vendor/cosmic-text/FOLIO.md`;
+la herramienta de licencias cuenta lo que hay en `vendor/` como de terceros). Probado en Linux bajo Xvfb.
+
+Tercera pasada (mismo día, acordada con el dueño: «que se parezca a Notion»): una página normal no muestra
+metadatos; «Última edición» va al final del menú «…»; las etiquetas son la propiedad «Etiquetas» (selección
+múltiple; las `tags` antiguas se migran sin perder nada); una fila por propiedad como en Notion; visibilidad
+por propiedad («Mostrar siempre», «Ocultar si está vacía», «Ocultar siempre») con «N propiedades más»;
+«Plegar propiedades» en el menú «…». Importar de Notion: las líneas «Nombre: valor» de las filas de una base
+de datos pasan a propiedades con su tipo (`crates/interop/src/notion_props.rs`; formato tomado de
+exportaciones reales de los activos de prueba de AppFlowy-Collab; el formato en español es supuesto, sin
+exportación real) y las etiquetas del front matter van a las de la página. Sin probar en la app: una
+importación de Notion real de punta a punta.

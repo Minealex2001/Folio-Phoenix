@@ -45,8 +45,9 @@ pub struct Metrics {
 /// What a row is, as far as its height goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
-    /// Page title (and emoji).
-    Header { emoji: bool },
+    /// Page header: breadcrumb, title (and emoji); `extra` is the estimated height of the rest
+    /// (actions row, cover, description, properties line: see `page_header::header_extra_height`).
+    Header { emoji: bool, extra: f32 },
     Footer,
     /// Text that wraps: `lead` is space taken left of the text (markers,
     /// borders, padding), `chrome` fixed height around it, `font` the size
@@ -243,9 +244,9 @@ impl HeightModel {
         match info.shape {
             Shape::Fixed(h) => h,
             Shape::Footer => 160.,
-            Shape::Header { emoji } => {
+            Shape::Header { emoji, extra } => {
                 let lines = self.lines(info, 0., self.m.title_size);
-                self.m.header_fixed + if emoji { self.m.header_emoji } else { 0. } + lines * self.m.title_line_height
+                self.m.header_fixed + if emoji { self.m.header_emoji } else { 0. } + lines * self.m.title_line_height + extra
             }
             Shape::Text { lead, chrome, font, line } => chrome + self.lines(info, lead, font) * line,
             Shape::Code { chrome, line } => chrome + (info.newlines as f32 + 1.) * line,
@@ -354,10 +355,21 @@ mod tests {
     }
 
     fn page(n: u64, chars: u32) -> Vec<RowInfo> {
-        let mut rows = vec![RowInfo { uid: HEADER_UID, shape: Shape::Header { emoji: false }, depth: 0, chars: 10, newlines: 0 }];
+        let mut rows = vec![RowInfo { uid: HEADER_UID, shape: Shape::Header { emoji: false, extra: 0. }, depth: 0, chars: 10, newlines: 0 }];
         rows.extend((0..n).map(|i| para(i, chars)));
         rows.push(RowInfo { uid: FOOTER_UID, shape: Shape::Footer, depth: 0, chars: 0, newlines: 0 });
         rows
+    }
+
+    #[test]
+    fn header_extra_adds_to_the_header_estimate() {
+        let mut m = HeightModel::new(metrics());
+        m.set_width(900.);
+        let header = |extra: f32| RowInfo { uid: HEADER_UID, shape: Shape::Header { emoji: true, extra }, depth: 0, chars: 10, newlines: 0 };
+        m.set_rows(vec![header(0.)]);
+        let bare = m.height(0);
+        m.set_rows(vec![header(180.)]);
+        assert!((m.height(0) - bare - 180.).abs() < 0.01);
     }
 
     #[test]
@@ -494,7 +506,7 @@ mod tests {
         let mut m = HeightModel::new(metrics());
         m.set_width(1100.);
         // realistic spread of text lengths, deterministic
-        let rows: Vec<RowInfo> = std::iter::once(RowInfo { uid: HEADER_UID, shape: Shape::Header { emoji: true }, depth: 0, chars: 20, newlines: 0 })
+        let rows: Vec<RowInfo> = std::iter::once(RowInfo { uid: HEADER_UID, shape: Shape::Header { emoji: true, extra: 0. }, depth: 0, chars: 20, newlines: 0 })
             .chain((0..n).map(|i| para(i, 20 + ((i * 7919) % 500) as u32)))
             .chain(std::iter::once(RowInfo { uid: FOOTER_UID, shape: Shape::Footer, depth: 0, chars: 0, newlines: 0 }))
             .collect();
