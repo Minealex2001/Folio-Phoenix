@@ -77,17 +77,96 @@ fn names() -> &'static [&'static str] {
     if cfg!(windows) { &["copilot.exe", "copilot.cmd", "copilot.bat"] } else { &["copilot"] }
 }
 
-/// The Copilot CLI to start: `FOLIO_COPILOT_CLI`, then the `PATH`, then the usual install folders. `None`: not
-/// installed (or not where Folio can find it).
+/// The `PATH` of the user's login shell (what a terminal sees), on macOS and Linux. A program opened from the
+/// Dock, Finder or a desktop launcher gets a short `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin` on macOS), without
+/// Homebrew, nvm, Volta… The Copilot CLI installed with npm is a Node.js script (`#!/usr/bin/env node`, Node 22 or
+/// later: <https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli>), so
+/// with that `PATH` it ends at once (exit code 127) although it works in the terminal. Asked once (`$SHELL -i -l
+/// -c`, as editors do), at most 3 s; empty if the shell does not answer.
+#[cfg(unix)]
+fn login_shell_path() -> Vec<PathBuf> {
+    static CACHE: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let started = Instant::now();
+            let shell = std::env::var_os("SHELL")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && p.is_file())
+                .or_else(|| ["/bin/zsh", "/bin/bash"].iter().map(PathBuf::from).find(|p| p.is_file()));
+            let Some(shell) = shell else { return Vec::new() };
+            const MARK: &str = "__FOLIO_PATH__";
+            let mut cmd = Command::new(&shell);
+            cmd.args(["-i", "-l", "-c", &format!("printf '{MARK}%s{MARK}' \"$PATH\"")]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+            let Ok(mut child) = cmd.spawn() else { return Vec::new() };
+            let Some(mut out) = child.stdout.take() else { return Vec::new() };
+            let reader = std::thread::spawn(move || {
+                let mut s = String::new();
+                let _ = std::io::Read::read_to_string(&mut out, &mut s);
+                s
+            });
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if started.elapsed() < Duration::from_secs(3) => std::thread::sleep(Duration::from_millis(20)),
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                }
+            }
+            let text = reader.join().unwrap_or_default();
+            let dirs: Vec<PathBuf> = text
+                .split(MARK)
+                .nth(1)
+                .map(|p| std::env::split_paths(p).filter(|d| d.is_absolute()).collect())
+                .unwrap_or_default();
+            folio_log::debug("llm: login shell PATH read", &[("dirs", dirs.len().into()), ("ms", folio_log::since(started))]);
+            dirs
+        })
+        .clone()
+}
+
+#[cfg(not(unix))]
+fn login_shell_path() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// Where to look for the CLI and what its `PATH` is: the login shell's `PATH`, then Folio's own, then the usual
+/// install folders, without repeats.
+fn search_dirs() -> Vec<PathBuf> {
+    let own = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for d in login_shell_path().into_iter().chain(own).chain(extra_dirs()) {
+        if !d.as_os_str().is_empty() && !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// The `PATH` the CLI starts with: its own folder first (an npm install keeps `node` next to it), then
+/// [`search_dirs`].
+fn child_path(cli: &Path) -> Option<std::ffi::OsString> {
+    let mut dirs = Vec::new();
+    if let Some(parent) = cli.parent().filter(|p| !p.as_os_str().is_empty()) {
+        dirs.push(parent.to_path_buf());
+    }
+    dirs.extend(search_dirs().into_iter().filter(|d| Some(d.as_path()) != cli.parent()));
+    std::env::join_paths(dirs).ok()
+}
+
+/// The Copilot CLI to start: `FOLIO_COPILOT_CLI`, then the login shell's `PATH`, Folio's `PATH` and the usual
+/// install folders. `None`: not installed (or not where Folio can find it).
 pub fn find_cli() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("FOLIO_COPILOT_CLI").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
     }
-    let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
-    path.into_iter().chain(extra_dirs()).flat_map(|d| names().iter().map(move |n| d.join(n))).find(|p| p.is_file())
+    search_dirs().into_iter().flat_map(|d| names().iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 
-/// The command for `cli` with `args`: a `.cmd`/`.bat` (an npm install on Windows) goes through `cmd /C`.
+/// The command for `cli` with `args`: a `.cmd`/`.bat` (an npm install on Windows) goes through `cmd /C`. It gets
+/// [`child_path`] as `PATH`, so `node` (and the MCP servers Copilot starts, often `npx`) are found as in a terminal.
 fn command(cli: &Path, args: &[String]) -> Command {
     let script = cli.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
     let mut c = if script {
@@ -98,6 +177,9 @@ fn command(cli: &Path, args: &[String]) -> Command {
         Command::new(cli)
     };
     c.args(args);
+    if let Some(path) = child_path(cli) {
+        c.env("PATH", path);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -431,6 +513,8 @@ struct Session {
     tools: Option<AcpTools>,
     /// `tool_call` titles by call id (`<server>-<tool>`), to know the server of a permission.
     titles: HashMap<String, String>,
+    /// The last stderr lines that may go to the log (`copilot_stderr_line`), to say why the CLI ended.
+    stderr_tail: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
 }
 
 /// Spawn, trying again for a moment when Linux says «Text file busy» (ETXTBSY): the CLI was just written (an
@@ -471,12 +555,23 @@ impl Session {
             "llm: GitHub Copilot CLI iniciado",
             &[("pid", child.id().into()), ("cli", cli.into()), ("args", folio_log::text(args.join(" "))), ("enterprise_host", host.is_some().into()), ("ms", folio_log::since(started))],
         );
+        let stderr_tail: Arc<std::sync::Mutex<std::collections::VecDeque<String>>> = Arc::default();
         if let Some(err) = child.stderr.take() {
             let pid = child.id();
+            let tail = stderr_tail.clone();
             let _ = std::thread::Builder::new().name("folio-copilot-stderr".into()).spawn(move || {
                 let (mut sent, mut dropped) = (0u32, 0u32);
                 for line in BufReader::new(err).lines().map_while(Result::ok) {
-                    match copilot_stderr_line(&line) {
+                    let allowed = copilot_stderr_line(&line);
+                    if allowed.is_some() {
+                        if let Ok(mut t) = tail.lock() {
+                            if t.len() == 6 {
+                                t.pop_front();
+                            }
+                            t.push_back(line.trim().chars().take(240).collect());
+                        }
+                    }
+                    match allowed {
                         Some(level_warn) if sent < 80 => {
                             sent += 1;
                             let f = [("pid", pid.into()), ("text", folio_log::text(line.trim().chars().take(240).collect::<String>()))];
@@ -504,7 +599,7 @@ impl Session {
                 }
             })
             .map_err(|e| LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI.").with_detail(format!("could not create reader thread: {e}")))?;
-        let mut s = Self { child, stdin, lines, next_id: 0, timeout, cwd, tools: None, titles: HashMap::new() };
+        let mut s = Self { child, stdin, lines, next_id: 0, timeout, cwd, tools: None, titles: HashMap::new(), stderr_tail };
         let cancel = CancelToken::new();
         let init = json!({
             "protocolVersion": PROTOCOL_VERSION,
@@ -522,14 +617,22 @@ impl Session {
 
     /// The CLI ended: say how (exit code) for the log.
     fn gone(&mut self, what: &str) -> LlmError {
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(150));
+        let mut code = None;
         let exit = match self.child.try_wait() {
-            Ok(Some(st)) => format!("CLI ended ({})", st.code().map(|c| format!("code {c}")).unwrap_or_else(|| "no code, by signal".into())),
+            Ok(Some(st)) => {
+                code = st.code();
+                format!("CLI ended ({})", st.code().map(|c| format!("code {c}")).unwrap_or_else(|| "no code, by signal".into()))
+            }
             Ok(None) => "CLI still running".to_string(),
             Err(e) => format!("CLI status unknown: {e}"),
         };
-        folio_log::warn("llm: GitHub Copilot CLI closed", &[("pid", self.child.id().into()), ("situation", folio_log::text(what)), ("process", folio_log::text(&exit))]);
-        LlmError::new(ErrorKind::Engine, "GitHub Copilot CLI se cerró sin responder.").with_detail(format!("{what}; {exit}"))
+        let tail: Vec<String> = self.stderr_tail.lock().map(|t| t.iter().cloned().collect()).unwrap_or_default();
+        folio_log::warn(
+            "llm: GitHub Copilot CLI closed",
+            &[("pid", self.child.id().into()), ("situation", folio_log::text(what)), ("process", folio_log::text(&exit)), ("stderr_tail", folio_log::text(tail.join(" | ")))],
+        );
+        LlmError::new(ErrorKind::Engine, why_it_ended(code, &tail)).with_detail(format!("{what}; {exit}"))
     }
 
     fn cwd_str(&self) -> String {
@@ -714,6 +817,19 @@ impl Drop for Session {
     }
 }
 
+/// What to tell the user when the CLI ended before answering, from its exit code and its last stderr lines.
+fn why_it_ended(code: Option<i32>, stderr_tail: &[String]) -> &'static str {
+    let tail = stderr_tail.join("\n").to_ascii_lowercase();
+    let node = tail.contains("node") && ["no such file", "not found", "require", "version", "unsupported"].iter().any(|k| tail.contains(k));
+    if code == Some(127) || node {
+        return "GitHub Copilot CLI no pudo arrancar: no encuentra Node.js 22 o posterior. Instala Node.js o instala Copilot CLI con Homebrew («brew install --cask copilot-cli») y vuelve a intentarlo.";
+    }
+    if ["unknown option", "unknown argument", "unrecognized option", "unexpected argument"].iter().any(|k| tail.contains(k)) {
+        return "Tu Copilot CLI es demasiado antiguo para Folio. Actualízalo y vuelve a intentarlo.";
+    }
+    "GitHub Copilot CLI se cerró sin responder."
+}
+
 fn garbled(why: &str) -> LlmError {
     LlmError::new(ErrorKind::Server, "GitHub Copilot respondió algo que Folio no entiende.").with_detail(why)
 }
@@ -805,6 +921,47 @@ mod tests {
         assert_eq!(copilot_stderr_line("{\"jsonrpc\":\"2.0\"}"), None);
         assert_eq!(copilot_stderr_line("sending prompt to model"), None);
         assert_eq!(copilot_stderr_line("   "), None);
+    }
+
+    #[test]
+    fn an_early_exit_says_why() {
+        assert!(why_it_ended(Some(127), &[]).contains("Node.js"));
+        assert!(why_it_ended(Some(1), &["env: node: No such file or directory".into()]).contains("Node.js"));
+        assert!(why_it_ended(Some(1), &["error: unknown option '--no-auto-update'".into()]).contains("antiguo"));
+        assert_eq!(why_it_ended(Some(1), &[]), "GitHub Copilot CLI se cerró sin responder.");
+    }
+
+    /// The CLI starts with its own folder first in `PATH` (an npm install keeps `node` there), even when Folio was
+    /// opened with a short `PATH` (macOS apps opened from the Dock).
+    #[test]
+    fn the_cli_gets_its_folder_in_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join(names()[0]);
+        let path = child_path(&cli).unwrap();
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(dirs[0], dir.path());
+        assert_eq!(dirs.iter().filter(|d| d.as_path() == dir.path()).count(), 1);
+        for d in extra_dirs() {
+            assert!(dirs.contains(&d), "{}", d.display());
+        }
+    }
+
+    /// The case seen on macOS: a CLI that is `#!/usr/bin/env node` next to its `node`, started with a `PATH`
+    /// without that folder. Before, it ended at once with code 127; now it answers.
+    #[cfg(unix)]
+    #[test]
+    fn a_node_script_cli_finds_node_next_to_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let node = dir.path().join("folio-test-node");
+        std::fs::write(&node, "#!/bin/sh\nshift\nread l; echo '{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"protocolVersion\":1}}'\nread l; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"sessionId\":\"s\",\"models\":{\"availableModels\":[{\"modelId\":\"m\"}]}}}'\nread l\n").unwrap();
+        let script = dir.path().join("copilot");
+        std::fs::write(&script, "#!/usr/bin/env folio-test-node\n").unwrap();
+        for f in [&node, &script] {
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: String::new(), model: String::new(), api_key: None, timeout: Duration::from_secs(10) };
+        assert_eq!(CopilotAcp::with_cli(cfg, script).list_models().unwrap(), ["m"]);
     }
 
     #[test]
