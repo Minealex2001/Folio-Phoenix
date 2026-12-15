@@ -627,6 +627,21 @@ fn search_accents_case_trash_and_titles() {
 }
 
 #[test]
+fn search_as_you_type_finds_titles_by_their_start() {
+    let dir = TempDir::new().unwrap();
+    let mut s = new_store(&dir);
+    let f = s.create_folder(None, "Vacía").unwrap().id;
+    let r = s.create_folder(None, "Recetas").unwrap().id;
+    let typed = |q: &str| s.search(&folio_store::search::as_you_type(q), 10).unwrap().into_iter().map(|h| h.page_id).collect::<Vec<_>>();
+    // A whole word was always found; the start of one only with the as-you-type query.
+    assert!(s.search("Vac", 10).unwrap().is_empty());
+    assert_eq!(typed("Vac"), [f.clone()]);
+    assert_eq!(typed("vacia"), [f.clone()]);
+    assert_eq!(typed("Recetas"), [r.clone()]);
+    assert_eq!(typed("rece"), [r]);
+}
+
+#[test]
 fn search_reads_canvas_text_not_its_json() {
     let dir = TempDir::new().unwrap();
     let mut s = new_store(&dir);

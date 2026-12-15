@@ -15,7 +15,7 @@ use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Focusable as _, MouseButton, ObjectFit, Pixels,
-    Point, ScrollHandle, SharedString, Subscription, WeakEntity, Window, canvas, div,
+    Point, SharedString, Subscription, WeakEntity, Window, canvas, div,
     linear_color_stop, linear_gradient, point, px,
 };
 use serde_json::Value;
@@ -59,14 +59,8 @@ pub(crate) enum HeaderPop {
     AddProp,
     /// A new tag.
     Tag,
-}
-
-/// The emoji picker's state.
-pub(crate) struct PickerState {
-    pub query: String,
-    pub tab: usize,
-    pub sel: Option<usize>,
-    pub scroll: ScrollHandle,
+    /// The page's «…» menu (page options: «Ancho completo»).
+    Options,
 }
 
 /// Everything the header keeps (see the module doc).
@@ -90,7 +84,8 @@ pub(crate) struct HeaderUi {
     pub list_sel: usize,
     /// Month shown by the date popover.
     pub date_view: (i64, u32),
-    pub picker: PickerState,
+    /// The emoji picker while `HeaderPop::Icon` is open (`emoji_pop.rs`, shared with the page tree).
+    pub emoji_pop: Option<(Entity<crate::emoji_pop::EmojiPop>, Subscription)>,
     /// Where the header was painted (placing the icon picker when it is opened from elsewhere).
     pub bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// `open_icon_picker` was called before the page was ready.
@@ -98,6 +93,15 @@ pub(crate) struct HeaderUi {
     pub load_task: Option<gpui::Task<()>>,
     /// Counter for new property ids.
     pub seq: u64,
+    /// «Ancho completo» of the page shown (`fullWidth`): known from the tree before the meta is read.
+    pub full_width: bool,
+    /// Changes when the width changes without animating (another page, a restored version), so the
+    /// rows' width springs start at their target instead of gliding.
+    pub width_epoch: usize,
+    /// Re-measure every row once the width animation has settled.
+    pub width_task: Option<gpui::Task<()>>,
+    /// Width of the page list, measured before the list lays out (rows cannot ask the list itself).
+    pub list_w: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
 impl HeaderUi {
@@ -116,18 +120,29 @@ impl HeaderUi {
             pop_focus: None,
             list_sel: 0,
             date_view: (2026, 1),
-            picker: PickerState {
-                query: String::new(),
-                tab: 0,
-                sel: None,
-                scroll: ScrollHandle::new(),
-            },
+            emoji_pop: None,
             bounds: Default::default(),
             want_icon_picker: false,
             load_task: None,
             seq: 0,
+            full_width: false,
+            width_epoch: 0,
+            width_task: None,
+            list_w: Default::default(),
         }
     }
+}
+
+/// The column's maximum width with «Ancho completo» (no limit in practice: the list's width wins).
+pub(crate) const FULL_WIDTH_MAX: f32 = 100_000.;
+
+/// Maximum width of a page row (column plus its side padding) for a list `list_w` wide: the reading
+/// width, a board's or database's wider one, or the whole list at full width. `phase` (0..=1) is the
+/// «Ancho completo» animation.
+pub(crate) fn row_max_width(normal: f32, wide_block: Option<f32>, list_w: f32, phase: f32) -> f32 {
+    let narrow = wide_block.unwrap_or(normal);
+    let full = list_w.max(narrow);
+    narrow + (full - narrow) * phase.clamp(0., 1.)
 }
 
 /// Cover presets: id (stored), Spanish name. The colours come from the tokens (`cover_fill`).
@@ -186,44 +201,6 @@ pub(crate) fn status_tone(options: &[String], value: &str) -> Tone {
     }
 }
 
-// ------------------------------------------------------------------ recent emojis
-
-const RECENT_MAX: usize = 18;
-const RECENT_FILE: &str = "emoji_recents.json";
-
-struct RecentEmojis(Vec<String>);
-impl gpui::Global for RecentEmojis {}
-
-/// The emojis picked last (newest first), kept in the app's data folder.
-pub(crate) fn recent_emojis(cx: &mut App) -> Vec<String> {
-    if cx.try_global::<RecentEmojis>().is_none() {
-        let list = crate::meeting_prefs::dir(cx)
-            .and_then(|d| std::fs::read(d.join(RECENT_FILE)).ok())
-            .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|s| !s.trim().is_empty())
-            .take(RECENT_MAX)
-            .collect();
-        cx.set_global(RecentEmojis(list));
-    }
-    cx.global::<RecentEmojis>().0.clone()
-}
-
-fn remember_emoji(glyph: &str, cx: &mut App) {
-    let mut list = recent_emojis(cx);
-    folio_ui::emoji::push_recent(&mut list, glyph, RECENT_MAX);
-    if let Some(dir) = crate::meeting_prefs::dir(cx)
-        && let Ok(bytes) = serde_json::to_vec(&list)
-    {
-        let tmp = dir.join(format!("{RECENT_FILE}.tmp"));
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, dir.join(RECENT_FILE));
-        }
-    }
-    cx.set_global(RecentEmojis(list));
-}
-
 /// Stop a press from reaching the page background (which would end editing or start a selection).
 fn stop_press<E: InteractiveElement>(el: E) -> E {
     el.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -271,6 +248,8 @@ impl PageView {
                     Ok(Ok((Some(meta), last))) => {
                         p.hdr.meta = HeaderMeta::from_extra(&meta.extra);
                         p.hdr.last_edit = last;
+                        let wide = p.hdr.meta.full_width;
+                        p.set_full_width_now(wide, cx);
                         p.hdr.loaded = true;
                         // the icon may have changed since the tree was read (a restored version)
                         p.emoji = meta
@@ -412,9 +391,6 @@ impl PageView {
         let emoji = emoji
             .map(|e| e.trim().to_string())
             .filter(|e| !e.is_empty());
-        if let Some(e) = &emoji {
-            remember_emoji(e, cx);
-        }
         self.emoji = emoji.clone().map(SharedString::from);
         self.touch_edited();
         self.header_changed(cx);
@@ -426,6 +402,50 @@ impl PageView {
             move |s| s.set_page_icon(&page, emoji.as_deref()).map(|_| ())
         });
         Self::after_meta_job(page, rx, cx);
+    }
+
+    /// The width of the page shown, without animating (it was opened, or a version was restored).
+    pub fn set_full_width_now(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.hdr.full_width == on {
+            return;
+        }
+        self.hdr.full_width = on;
+        self.hdr.meta.full_width = on;
+        self.hdr.width_epoch += 1;
+        self.hdr.width_task = None;
+        self.rows_dirty = true;
+        self.list_state.remeasure();
+        cx.notify();
+    }
+
+    /// «Ancho completo»: the page uses the whole editor area (animated), stored in `fullWidth`.
+    pub(crate) fn toggle_full_width(&mut self, cx: &mut Context<Self>) {
+        let on = !self.hdr.full_width;
+        self.hdr.full_width = on;
+        self.hdr.meta.full_width = on;
+        self.save_field("fullWidth", on.then_some(Value::Bool(true)), cx);
+        // The rows on screen follow the spring each frame; the others are re-measured once it settles.
+        let settle = folio_ui::tokens(cx).motion_slow + std::time::Duration::from_millis(120);
+        self.hdr.width_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(settle).await;
+            this.update(cx, |p, cx| {
+                p.rows_dirty = true;
+                p.list_state.remeasure();
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// The row-height model's layout constants for the page shown: with «Ancho completo» the column
+    /// is as wide as the list (`column_geometry` and `heights` clamp it to the list's width).
+    pub(crate) fn page_metrics(&self, cx: &App) -> crate::heights::Metrics {
+        let mut m = cx.global::<crate::theme::Theme>().metrics();
+        if self.hdr.full_width {
+            m.content_max_width = FULL_WIDTH_MAX;
+        }
+        m
     }
 
     pub(crate) fn save_props(&mut self, cx: &mut Context<Self>) {
@@ -826,6 +846,35 @@ impl PageView {
                     Some(HeaderPop::AddProp),
                 ))
             });
+        // The page's options, at the right end of the row (Notion keeps them in the page's «…» menu).
+        let w = weak.clone();
+        let more = stop_press(
+            div()
+                .id("hdr-options")
+                .size(tk.control_sm)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(tk.radius_sm)
+                .cursor_pointer()
+                .hover(|s| s.bg(tk.surface_hover))
+                // No tooltip: it would sit on top of the menu it opens.
+                .child(Icon::new(IconName::Ellipsis).size(tk.icon_sm).color(tk.text_faint)),
+        )
+        .on_click(move |e, window, cx| {
+            let at = point(e.position().x - px(180.), e.position().y + px(14.));
+            w.update(cx, |p, cx| p.open_header_pop(HeaderPop::Options, at, window, cx))
+                .ok();
+        });
+        let row = div()
+            .h(tk.control_sm)
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(row)
+            .when(matches!(self.state, PageState::Ready), |d| d.child(more));
         // Only transparent when hidden: the buttons sit inside the header, so the pointer on them means
         // the header is hovered and they show (and a fade-out needs them painted).
         folio_ui::motion::tween_bool(row, "hdr-actions", tk, show, tk.motion_base, 0., |d, v| {
@@ -1287,6 +1336,45 @@ impl PageView {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn full_width_rows_grow_to_the_list() {
+        // reading width, half way, the whole list
+        assert_eq!(row_max_width(800., None, 1400., 0.), 800.);
+        assert_eq!(row_max_width(800., None, 1400., 0.5), 1100.);
+        assert_eq!(row_max_width(800., None, 1400., 1.), 1400.);
+        // a board starts wider and never shrinks below its width in a narrow list
+        assert_eq!(row_max_width(800., Some(1240.), 1400., 0.), 1240.);
+        assert_eq!(row_max_width(800., Some(1240.), 900., 1.), 1240.);
+        // the spring may overshoot: clamped
+        assert_eq!(row_max_width(800., None, 1400., 1.2), 1400.);
+        // the column geometry agrees at full width: the whole list minus its padding
+        let mut m = crate::heights::Metrics { content_max_width: FULL_WIDTH_MAX, ..test_metrics() };
+        m.content_pad_x = 40.;
+        let (left, w) = crate::page_ext::column_geometry(&m, 100., 1400.);
+        assert_eq!((left, w), (140., 1320.));
+    }
+
+    fn test_metrics() -> crate::heights::Metrics {
+        crate::heights::Metrics {
+            body_size: 15.,
+            body_line_height: 24.,
+            small_size: 13.,
+            code_size: 13.,
+            title_size: 34.,
+            title_line_height: 40.,
+            heading_sizes: [26., 21., 17.],
+            heading_line_height: 1.3,
+            heading_top: [16., 12., 8.],
+            indent_per_depth: 24.,
+            block_gap: 2.,
+            content_max_width: 760.,
+            content_pad_x: 40.,
+            header_fixed: 100.,
+            header_emoji: 60.,
+            todo_lead: 24.,
+        }
+    }
 
     #[test]
     fn status_tones_cycle_by_option_position() {

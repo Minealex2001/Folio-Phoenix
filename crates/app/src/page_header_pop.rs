@@ -2,7 +2,6 @@
 //! calendar, options), a property's name menu, «Añadir propiedad» and a new tag. One open at a time,
 //! kept in `HeaderUi::pop` with a `Presence` for the pop-in / leave animation.
 
-use folio_ui::emoji::{CATEGORIES, EmojiPicker, cells};
 use folio_ui::overlays::{Menu, MenuItem, MenuLabel, MenuSeparator, Popover, floating_presence};
 use folio_ui::prelude::{Button, StatusChip};
 use folio_ui::primitives::SectionLabel;
@@ -11,9 +10,10 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, KeyDownEvent, Pixels, Point, SharedString, Window, div, px};
 use serde_json::Value;
 
+use crate::emoji_pop::EmojiPopEvent;
 use crate::field::{FieldEvent, TextField};
 use crate::page::PageView;
-use crate::page_header::{COVER_PRESETS, HeaderPop, cover_fill, recent_emojis, status_tone};
+use crate::page_header::{COVER_PRESETS, HeaderPop, cover_fill, status_tone};
 use crate::page_props::{Cover, PropType, add_tags, new_prop, parse_input};
 
 impl PageView {
@@ -34,16 +34,26 @@ impl PageView {
         }
         self.hdr.list_sel = 0;
         self.hdr.field = None;
+        self.hdr.emoji_pop = None;
         let field = match &pop {
             HeaderPop::Icon => {
-                self.hdr.picker.query.clear();
-                self.hdr.picker.sel = Some(0);
-                self.hdr.picker.tab = if recent_emojis(cx).is_empty() { 1 } else { 0 };
-                self.hdr
-                    .picker
-                    .scroll
-                    .set_offset(gpui::point(px(0.), px(0.)));
-                Some(("emoji-search", "Buscar emoji…".to_string(), String::new()))
+                // The picker is a view of its own (it also serves the page tree) and focuses its field.
+                let has_icon = self.emoji.is_some();
+                let view =
+                    cx.new(|cx| crate::emoji_pop::EmojiPop::new("page-emoji", has_icon, window, cx));
+                let sub = cx.subscribe(&view, |this, _, ev: &EmojiPopEvent, cx| match ev {
+                    EmojiPopEvent::Pick(g) => {
+                        this.set_page_emoji(Some(g.clone()), cx);
+                        this.close_header_pop(false, cx);
+                    }
+                    EmojiPopEvent::Remove => {
+                        this.set_page_emoji(None, cx);
+                        this.close_header_pop(false, cx);
+                    }
+                    EmojiPopEvent::Close => this.close_header_pop(false, cx),
+                });
+                self.hdr.emoji_pop = Some((view, sub));
+                None
             }
             HeaderPop::Value(id) => {
                 let Some(p) = self.hdr.meta.props.iter().find(|p| &p.id == id) else {
@@ -95,7 +105,7 @@ impl PageView {
                 "Etiqueta (varias, con comas)".to_string(),
                 String::new(),
             )),
-            HeaderPop::Name(_) | HeaderPop::AddProp | HeaderPop::Cover => None,
+            HeaderPop::Name(_) | HeaderPop::AddProp | HeaderPop::Cover | HeaderPop::Options => None,
         };
         if let Some((id, placeholder, text)) = field {
             let f = cx.new(|cx| {
@@ -123,7 +133,7 @@ impl PageView {
                 .ok();
             })
             .detach();
-        } else {
+        } else if pop != HeaderPop::Icon {
             // No field: the popover itself holds the focus (the layer's own focus is keyed by position
             // and is not taken again when a popover reopens at the same place).
             let handle = self
@@ -217,15 +227,6 @@ impl PageView {
         match ev {
             FieldEvent::Escape => self.close_header_pop(false, cx),
             FieldEvent::Changed => match pop {
-                HeaderPop::Icon => {
-                    self.hdr.picker.query = text;
-                    self.hdr.picker.sel = Some(0);
-                    self.hdr
-                        .picker
-                        .scroll
-                        .set_offset(gpui::point(px(0.), px(0.)));
-                    cx.notify();
-                }
                 HeaderPop::Value(_) => {
                     // Typing highlights the first match, or «Añadir opción» when nothing matches
                     // (row 0 is «Sin valor»): Enter must never clear the value by surprise.
@@ -235,13 +236,6 @@ impl PageView {
                 _ => {}
             },
             FieldEvent::Submit => match pop {
-                HeaderPop::Icon => {
-                    let recent = recent_emojis(cx);
-                    let c = cells(&self.hdr.picker.query, self.hdr.picker.tab, &recent);
-                    if let Some(g) = self.hdr.picker.sel.and_then(|i| c.get(i)).cloned() {
-                        self.pick_emoji(g.to_string(), cx);
-                    }
-                }
                 HeaderPop::Value(id) => {
                     let Some(p) = self.hdr.meta.props.iter().find(|p| p.id == id).cloned() else {
                         return;
@@ -311,11 +305,6 @@ impl PageView {
         self.close_header_pop(false, cx);
     }
 
-    fn pick_emoji(&mut self, glyph: String, cx: &mut Context<Self>) {
-        self.set_page_emoji(Some(glyph), cx);
-        self.close_header_pop(false, cx);
-    }
-
     /// Arrow keys in the popovers with a grid or a list (the field keeps the other keys).
     fn header_pop_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some((pop, _)) = self.hdr.pop.clone() else {
@@ -327,23 +316,6 @@ impl PageView {
             return;
         }
         match pop {
-            HeaderPop::Icon => {
-                let typed = !self.hdr.picker.query.is_empty();
-                let (dx, dy) = match key {
-                    "up" => (0, -1),
-                    "down" => (0, 1),
-                    "left" if !typed => (-1, 0),
-                    "right" if !typed => (1, 0),
-                    _ => return,
-                };
-                let recent = recent_emojis(cx);
-                let c = cells(&self.hdr.picker.query, self.hdr.picker.tab, &recent);
-                let next = c.step(self.hdr.picker.sel.unwrap_or(0), dx, dy);
-                self.hdr.picker.sel = Some(next);
-                self.hdr.picker.scroll.scroll_to_item(c.child_of(next));
-                cx.stop_propagation();
-                cx.notify();
-            }
             HeaderPop::Value(id)
                 if self
                     .hdr
@@ -361,6 +333,14 @@ impl PageView {
                 }
                 cx.stop_propagation();
                 cx.notify();
+            }
+            HeaderPop::Options => {
+                if key != "enter" {
+                    return;
+                }
+                self.toggle_full_width(cx);
+                self.close_header_pop(false, cx);
+                cx.stop_propagation();
             }
             HeaderPop::AddProp => {
                 let n = PropType::ALL.len();
@@ -430,8 +410,21 @@ impl PageView {
         let (pop, at) = self.hdr.pop.clone()?;
         let tk = tokens(cx).clone();
         let body: AnyElement = match &pop {
-            HeaderPop::Icon => self.render_emoji_pop(cx),
+            HeaderPop::Icon => self.hdr.emoji_pop.as_ref()?.0.clone().into_any_element(),
             HeaderPop::Cover => self.render_cover_pop(cx),
+            HeaderPop::Options => Menu::new()
+                .entry(
+                    MenuItem::new("Ancho completo")
+                        .id("page-full-width")
+                        .icon(IconName::Maximize2)
+                        .checked(self.hdr.full_width)
+                        .selected(self.hdr.list_sel == 0)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_full_width(cx);
+                            this.close_header_pop(false, cx);
+                        })),
+                )
+                .into_any_element(),
             HeaderPop::AddProp => {
                 let mut menu = Menu::new().entry(MenuLabel::new("Tipo de propiedad"));
                 for (i, ty) in PropType::ALL.into_iter().enumerate() {
@@ -586,7 +579,7 @@ impl PageView {
                 self.hdr
                     .pop_focus
                     .as_ref()
-                    .filter(|_| self.hdr.field.is_none()),
+                    .filter(|_| self.hdr.field.is_none() && pop != HeaderPop::Icon),
                 |d, h| d.track_focus(h),
             )
             .child(body);
@@ -595,49 +588,6 @@ impl PageView {
             weak.update(cx, |p, cx| p.close_header_pop(true, cx)).ok();
         };
         floating_presence(at, body, &self.hdr.presence, dismiss, cx)
-    }
-
-    fn render_emoji_pop(&self, cx: &mut Context<Self>) -> AnyElement {
-        let recent = recent_emojis(cx);
-        let st = &self.hdr.picker;
-        let c = cells(&st.query, st.tab, &recent);
-        let mut picker = EmojiPicker::new("page-emoji", c, st.tab, st.scroll.clone())
-            .searching(!st.query.trim().is_empty())
-            .selected(st.sel)
-            .on_pick(
-                cx.listener(|this, g: &SharedString, _, cx| this.pick_emoji(g.to_string(), cx)),
-            )
-            .on_tab(cx.listener(|this, tab: &usize, _, cx| {
-                this.hdr.picker.tab = (*tab).min(CATEGORIES.len() - 1);
-                this.hdr.picker.sel = Some(0);
-                this.hdr
-                    .picker
-                    .scroll
-                    .set_offset(gpui::point(px(0.), px(0.)));
-                if !this.hdr.picker.query.is_empty() {
-                    this.hdr.picker.query.clear();
-                    if let Some((f, _)) = &this.hdr.field {
-                        f.update(cx, |f, cx| f.clear(cx));
-                    }
-                }
-                cx.notify();
-            }))
-            .on_hover(cx.listener(|this, ix: &usize, _, cx| {
-                if this.hdr.picker.sel != Some(*ix) {
-                    this.hdr.picker.sel = Some(*ix);
-                    cx.notify();
-                }
-            }));
-        if let Some((f, _)) = &self.hdr.field {
-            picker = picker.search(f.clone());
-        }
-        if self.emoji.is_some() {
-            picker = picker.on_remove(cx.listener(|this, _, _, cx| {
-                this.set_page_emoji(None, cx);
-                this.close_header_pop(false, cx);
-            }));
-        }
-        Popover::new().child(picker).into_any_element()
     }
 
     fn render_cover_pop(&self, cx: &mut Context<Self>) -> AnyElement {

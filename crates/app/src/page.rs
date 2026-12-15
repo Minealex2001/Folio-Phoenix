@@ -1843,19 +1843,28 @@ impl PageView {
         };
         // Centered content column.
         let wide = row >= HEADER_ROWS && self.visible.get(row - HEADER_ROWS).is_some_and(|&i| crate::kanban_view::is_board(&self.doc.blocks[i]) || crate::database::is_database(&self.doc.blocks[i]));
-        div()
+        // A board is wider than the text column; «Ancho completo» takes the whole list (animated: each
+        // row's spring glides between the two widths, keyed by the page's width epoch so a page that
+        // opens wide is wide at once).
+        let pad2 = f32::from(theme.content_pad_x) * 2.;
+        let normal = f32::from(theme.content_max_width) + pad2;
+        let wide_block = wide.then_some(1180. + pad2);
+        let list_w = self.hdr.list_w.get();
+        let column = div()
             .w_full()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .w_full()
-                    // A board is wider than the text column.
-                    .max_w(if wide { px(1180.) + theme.content_pad_x * 2. } else { theme.content_max_width + theme.content_pad_x * 2. })
-                    .when(row < HEADER_ROWS || self.visible.get(row - HEADER_ROWS).is_none(), |d| d.px(theme.content_pad_x))
-                    .child(inner),
-            )
-            .into_any_element()
+            .when(row < HEADER_ROWS || self.visible.get(row - HEADER_ROWS).is_none(), |d| d.px(theme.content_pad_x))
+            .child(inner);
+        let key = self.doc.blocks.get(self.visible.get(row.wrapping_sub(HEADER_ROWS)).copied().unwrap_or(usize::MAX)).map(|b| b.uid as usize).unwrap_or(usize::MAX - row);
+        let column = folio_ui::motion::tween_bool(
+            column,
+            ("page-width", key.wrapping_add(self.hdr.width_epoch.wrapping_mul(1_000_003))),
+            tk,
+            self.hdr.full_width,
+            tk.motion_slow,
+            0.,
+            move |d, v| d.max_w(px(crate::page_header::row_max_width(normal, wide_block, list_w, v))),
+        );
+        div().w_full().flex().justify_center().child(column).into_any_element()
     }
 
     /// The grip, the dimming of a dragged block and the settle animation.
@@ -1994,7 +2003,7 @@ impl Render for PageView {
         }
         self.sync_composite_focus(window, cx);
         if self.rows_dirty {
-            let m = cx.global::<Theme>().metrics();
+            let m = self.page_metrics(cx);
             self.rebuild_rows(m);
         }
 
@@ -2108,8 +2117,10 @@ impl Render for PageView {
                             {
                                 let list_state = self.list_state.clone();
                                 let heights = self.heights.clone();
+                                let list_w = self.hdr.list_w.clone();
                                 move |bounds, _, _| {
                                     let w = f32::from(bounds.size.width);
+                                    list_w.set(w);
                                     let last = f32::from(list_state.viewport_bounds().size.width);
                                     if last > 0. && (last - w).abs() > 0.5 {
                                         crate::trace!("list width {last} -> {w}: anchoring on the top row");

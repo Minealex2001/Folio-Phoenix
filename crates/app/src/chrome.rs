@@ -354,6 +354,11 @@ impl FolioApp {
                 }
             }))
             .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_row(ix, cx)));
+        if folder {
+            // A folder has no page header: its icon is changed right here.
+            let icon_id = id.clone();
+            tree_row = tree_row.on_icon_click(cx.listener(move |this, _, window, cx| this.open_row_icon_pop(&icon_id, window, cx)));
+        }
         if let Some(r) = self.tree_ui.rename.as_ref().filter(|r| r.id == id) {
             tree_row = tree_row.editor(r.field.clone());
         }
@@ -815,12 +820,10 @@ impl FolioApp {
                         this.close_menu(cx);
                         this.start_rename(&r, window, cx);
                     })));
-                if !folder {
-                    menu = menu.entry(MenuItem::new("Cambiar icono…").icon(IconName::Smile).on_click(cx.listener(move |this, _, window, cx| {
-                        this.close_menu(cx);
-                        this.tree_change_icon(&i, window, cx);
-                    })));
-                }
+                menu = menu.entry(MenuItem::new("Cambiar icono…").icon(IconName::Smile).on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_menu(cx);
+                    this.tree_change_icon(&i, window, cx);
+                })));
                 menu = menu
                     .entry(MenuItem::new("Mover a…").icon(IconName::ArrowRight).on_click(cx.listener(move |this, _, window, cx| {
                         this.close_menu(cx);
@@ -1071,6 +1074,9 @@ impl Render for FolioApp {
         }
         if let Some(menu) = self.render_menu(&t, cx) {
             root = root.child(menu);
+        }
+        if let Some(pop) = self.render_row_icon_pop(cx) {
+            root = root.child(pop);
         }
         if let Some(dialog) = self.render_trash_dialog(cx) {
             root = root.child(dialog);

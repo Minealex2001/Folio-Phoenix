@@ -17,7 +17,7 @@ use gpui::prelude::FluentBuilder as _;
 
 use crate::interact::{Feel, handler, interactive};
 use crate::primitives::Button;
-use crate::{Icon, IconName, tokens};
+use crate::tokens;
 
 /// Cells per row of the grid.
 pub const COLUMNS: usize = 9;
@@ -37,8 +37,8 @@ pub const QUICK: &[&str] = &[
 pub struct Category {
     /// Spanish label (tooltip and section heading).
     pub label: &'static str,
-    /// Tab icon.
-    pub icon: IconName,
+    /// The emoji drawn on the tab (the picker shows no icons, only emojis).
+    pub glyph: &'static str,
     group: Option<emojis::Group>,
 }
 
@@ -46,52 +46,52 @@ pub struct Category {
 pub const CATEGORIES: [Category; 10] = [
     Category {
         label: "Recientes",
-        icon: IconName::Clock,
+        glyph: "🕘",
         group: None,
     },
     Category {
         label: "Caras y emociones",
-        icon: IconName::Smile,
+        glyph: "😀",
         group: Some(emojis::Group::SmileysAndEmotion),
     },
     Category {
         label: "Personas",
-        icon: IconName::User,
+        glyph: "👋",
         group: Some(emojis::Group::PeopleAndBody),
     },
     Category {
         label: "Animales y naturaleza",
-        icon: IconName::Leaf,
+        glyph: "🐶",
         group: Some(emojis::Group::AnimalsAndNature),
     },
     Category {
         label: "Comida y bebida",
-        icon: IconName::Apple,
+        glyph: "🍎",
         group: Some(emojis::Group::FoodAndDrink),
     },
     Category {
         label: "Viajes y lugares",
-        icon: IconName::Plane,
+        glyph: "✈️",
         group: Some(emojis::Group::TravelAndPlaces),
     },
     Category {
         label: "Actividades",
-        icon: IconName::Trophy,
+        glyph: "⚽",
         group: Some(emojis::Group::Activities),
     },
     Category {
         label: "Objetos",
-        icon: IconName::Lightbulb,
+        glyph: "💡",
         group: Some(emojis::Group::Objects),
     },
     Category {
         label: "Símbolos",
-        icon: IconName::Hash,
+        glyph: "🔣",
         group: Some(emojis::Group::Symbols),
     },
     Category {
         label: "Banderas",
-        icon: IconName::Flag,
+        glyph: "🏁",
         group: Some(emojis::Group::Flags),
     },
 ];
@@ -811,11 +811,12 @@ impl RenderOnce for EmojiPicker {
                     .justify_center()
                     .rounded(t.radius_sm)
                     .when(active, |d| d.bg(t.chip))
-                    .child(Icon::new(c.icon).size(t.icon_md).color(if active {
-                        t.text
-                    } else {
-                        t.text_faint
-                    }))
+                    .text_size(t.text_lg)
+                    .line_height(t.control_sm)
+                    // Inactive tabs are quieter: the emoji keeps its colours, so it is faded instead
+                    // (the hover fill comes from `interactive`, which owns the hover style).
+                    .opacity(if active { 1. } else { 0.6 })
+                    .child(c.glyph)
                     .tooltip(crate::primitives::Tooltip::text(c.label));
                 let h = on_tab.map(|f| handler(move |_, w, cx| f(&i, w, cx)));
                 interactive(el, &t, false, h, Feel::bg(t.surface_raised_hover, t.chip))
@@ -1029,6 +1030,16 @@ mod tests {
             "heading A, row A, heading B, then B's first row"
         );
         assert_eq!(c.child_of(11), 4);
+    }
+
+    #[test]
+    fn category_tabs_are_emojis_of_their_group() {
+        for (i, c) in CATEGORIES.iter().enumerate() {
+            assert!(is_emoji(c.glyph), "{} is not an emoji", c.glyph);
+            if i > 0 {
+                assert!(group_emojis(i).contains(&c.glyph), "{} is not in «{}»", c.glyph, c.label);
+            }
+        }
     }
 
     #[test]

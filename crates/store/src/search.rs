@@ -49,6 +49,42 @@ pub fn fts_query(q: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// A query typed into a search-as-you-type box (Ctrl+K): every bare word of two letters or more also
+/// matches words it starts («Vac» finds «Vacía», «rece» finds «Recetas»), as a prefix (`word*`).
+/// Phrases and words already ending in `*` are left alone; one-letter words stay whole words (a
+/// one-letter prefix matches almost everything and is slow on a large notebook).
+pub fn as_you_type(q: &str) -> String {
+    let mut out = String::with_capacity(q.len() + 8);
+    let mut cur = String::new();
+    let mut in_phrase = false;
+    let flush = |cur: &mut String, out: &mut String| {
+        if !cur.is_empty() {
+            out.push_str(cur);
+            if !cur.ends_with('*') && cur.chars().count() >= 2 {
+                out.push('*');
+            }
+            cur.clear();
+        }
+    };
+    for c in q.chars() {
+        match c {
+            '"' => {
+                flush(&mut cur, &mut out);
+                in_phrase = !in_phrase;
+                out.push(c);
+            }
+            c if in_phrase => out.push(c),
+            c if c.is_whitespace() => {
+                flush(&mut cur, &mut out);
+                out.push(c);
+            }
+            c => cur.push(c),
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
 /// Opens a matched term in [`SearchHit::snippet`] (U+E000).
 pub const HIT_START: char = '\u{E000}';
 /// Closes a matched term in [`SearchHit::snippet`] (U+E001).
@@ -173,5 +209,14 @@ mod tests {
         assert_eq!(fts_query("\"two words\" x*").unwrap(), "\"two words\" \"x\"*");
         assert_eq!(fts_query("a\"b NEAR(").unwrap(), "\"a\" \"b NEAR(\"");
         assert!(fts_query("   ").is_none());
+    }
+
+    #[test]
+    fn typing_queries_match_word_starts() {
+        assert_eq!(as_you_type("Vac"), "Vac*");
+        assert_eq!(as_you_type("plan de v"), "plan* de* v");
+        assert_eq!(as_you_type("caf* \"dos pal\" x"), "caf* \"dos pal\" x");
+        assert_eq!(fts_query(&as_you_type("Vac")).unwrap(), "\"Vac\"*");
+        assert_eq!(as_you_type("  "), "  ");
     }
 }

@@ -117,6 +117,8 @@ pub struct SidebarRow {
     pub depth: u32,
     /// A folder (`isFolder` in the page's meta): it only holds pages, a click opens or closes it.
     pub folder: bool,
+    /// «Ancho completo» (`fullWidth`): the page opens at its width without waiting for its meta.
+    pub full_width: bool,
 }
 
 impl SidebarRow {
@@ -131,6 +133,7 @@ fn rows_from(tree: Vec<PageTreeEntry>) -> Vec<SidebarRow> {
             id: e.meta.id,
             title: e.meta.title.into(),
             folder: e.meta.extra.get("isFolder").and_then(|v| v.as_bool()).unwrap_or(false),
+            full_width: e.meta.extra.get("fullWidth").and_then(|v| v.as_bool()).unwrap_or(false),
             emoji: e.meta.emoji.filter(|s| !s.trim().is_empty()).map(Into::into),
             depth: e.depth,
         })
@@ -205,6 +208,9 @@ pub struct FolioApp {
     pub(crate) depths: Vec<u32>,
     /// Rows whose children are shown.
     pub(crate) expanded: HashSet<String>,
+    /// What the notebook has stored as open rows (`tree_state.rs`); `None` while no notebook's tree is
+    /// tracked (nothing is written then).
+    pub(crate) expanded_stored: Option<Vec<String>>,
     /// Rows currently shown in the sidebar (indices into `rows`).
     pub(crate) visible: Vec<usize>,
     /// The row of the open page (and the one the keyboard moves).
@@ -414,6 +420,7 @@ impl FolioApp {
             rows: Vec::new(),
             depths: Vec::new(),
             expanded: HashSet::new(),
+            expanded_stored: None,
             visible: Vec::new(),
             selected: None,
             sidebar_scroll: UniformListScrollHandle::new(),
@@ -582,6 +589,7 @@ impl FolioApp {
             emoji: Some("🧪".into()),
             depth: 0,
             folder: false,
+            full_width: false,
         }];
         self.rows_changed();
         self.selected = Some(0);
@@ -645,6 +653,9 @@ impl FolioApp {
                 let auto = self.settings.remote_images;
                 self.page.update(cx, |p, cx| p.set_remote(auto, Some(cache), cx));
                 self.rows = rows_from(n.tree);
+                // The rows left open last time (pages gone since are dropped by `rows_changed`).
+                self.expanded = n.expanded.iter().cloned().collect();
+                self.expanded_stored = Some(n.expanded.clone());
                 self.rows_changed();
                 self.push_directory(cx);
                 self.sidebar_message =
@@ -722,6 +733,7 @@ impl FolioApp {
             l.show_page(None, cx);
         });
         self.trash_count = 0;
+        self.expanded_stored = None;
         self.writer = None;
         self.reader = None;
         self.db = None;
@@ -770,6 +782,11 @@ impl FolioApp {
         // Page titles never reach the log or a crash report (diag.rs replaces them wherever they appear).
         crate::diag::forget(self.rows.iter().map(|r| r.title.as_ref()));
         self.depths = self.rows.iter().map(|r| r.depth).collect();
+        // Rows that no longer exist are not open any more (and are not remembered).
+        if self.expanded_stored.is_some() {
+            let ids: HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
+            self.expanded.retain(|id| ids.contains(id.as_str()));
+        }
         self.recompute_visible();
     }
 
@@ -777,6 +794,23 @@ impl FolioApp {
         let rows = &self.rows;
         let expanded = &self.expanded;
         self.visible = tree::visible_rows(&self.depths, |ix| expanded.contains(&rows[ix].id));
+        self.store_expanded();
+    }
+
+    /// Write the open rows to the notebook when they changed (through the writer, after the edits
+    /// queued so far). Called whenever the visible rows are recomputed, so every way of opening or
+    /// closing a row is covered.
+    fn store_expanded(&mut self) {
+        let (Some(stored), Some(w)) = (self.expanded_stored.as_mut(), self.writer.as_ref()) else { return };
+        let ids: HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
+        let now = crate::tree_state::prune(&self.expanded, |id| ids.contains(id));
+        if now.len() == stored.len() && now.iter().zip(stored.iter()).all(|(a, b)| *a == b.as_str()) {
+            return;
+        }
+        let bytes = crate::tree_state::encode(&now);
+        *stored = now.into_iter().map(str::to_string).collect();
+        // Fire and forget: losing which rows were open is harmless.
+        let _ = w.run_job("filas abiertas", move |s| s.kv_set(crate::tree_state::KEY, &bytes));
     }
 
     pub(crate) fn row_expanded(&self, ix: usize) -> bool {
@@ -921,7 +955,7 @@ impl FolioApp {
         cx: &mut Context<Self>,
     ) {
         let Some(row) = self.rows.get(ix) else { return };
-        let (id, title, emoji) = (row.id.clone(), row.title.clone(), row.emoji.clone());
+        let (id, title, emoji, full_width) = (row.id.clone(), row.title.clone(), row.emoji.clone(), row.full_width);
         let Some(db) = self.db.clone() else { return };
         // The page that was shown is no longer shown (unless it is reloaded): snapshot it if it changed.
         let prev = self.page.read(cx).page_id().map(str::to_string);
@@ -943,6 +977,7 @@ impl FolioApp {
         let crumbs = self.crumbs_for(ix);
         self.page.update(cx, |p, cx| {
             p.set_loading(title, emoji, Some(page_id), cx);
+            p.set_full_width_now(full_width, cx);
             p.set_crumbs(crumbs, cx);
             p.set_scroll_target(block);
             p.set_scroll_restore(scroll);
@@ -1101,7 +1136,11 @@ impl FolioApp {
             return;
         }
         let Some(db) = self.db.clone() else { return };
-        let titles = self.rows.iter().map(|r| (r.id.clone(), r.display_title().to_string())).collect();
+        let titles = self
+            .rows
+            .iter()
+            .map(|r| (r.id.clone(), crate::search::PageLook { title: r.display_title().to_string(), emoji: r.emoji.clone(), folder: r.folder }))
+            .collect();
         let view = cx.new(|cx| SearchView::new(db, titles, window, cx));
         cx.subscribe_in(&view, window, |this, _, ev: &SearchEvent, window, cx| match ev {
             SearchEvent::Close => this.close_search(window, cx),

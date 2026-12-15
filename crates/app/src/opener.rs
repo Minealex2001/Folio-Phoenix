@@ -51,6 +51,8 @@ pub struct OpenedNotebook {
     pub data_dir: PathBuf,
     /// Whether the side panel was left open in this notebook (None: never set).
     pub panel_open: Option<bool>,
+    /// The tree rows left open in this notebook (page ids; see `tree_state.rs`).
+    pub expanded: Vec<String>,
 }
 
 /// Open the store at `db` for reading (a separate connection from the writer's).
@@ -344,6 +346,8 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
     let tree_elapsed = t1.elapsed();
     let largest_page = if startup.open_largest { reader.largest_page()?.map(|(id, _)| id) } else { None };
     let panel_open = reader.kv_get("ui.side_panel_open")?.map(|v| v.as_slice() == b"1");
+    // Lenient: a notebook that cannot say which rows were open opens with them closed.
+    let expanded = reader.kv_get(crate::tree_state::KEY).ok().flatten().map(|b| crate::tree_state::decode(&b)).unwrap_or_default();
     let writer = WriterHandle::spawn(&info.db, WriterOptions::default())?;
     Ok(OpenedNotebook {
         info,
@@ -355,6 +359,7 @@ pub fn open_notebook(startup: &Startup) -> Result<OpenedNotebook> {
         tree_elapsed,
         data_dir: data,
         panel_open,
+        expanded,
     })
 }
 

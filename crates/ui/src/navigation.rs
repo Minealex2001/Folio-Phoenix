@@ -461,6 +461,7 @@ pub struct TreeRow {
     on_click: Option<Handler>,
     on_toggle: Option<Handler>,
     on_aux: Option<Handler>,
+    on_icon: Option<Handler>,
 }
 
 impl TreeRow {
@@ -481,6 +482,7 @@ impl TreeRow {
             on_click: None,
             on_toggle: None,
             on_aux: None,
+            on_icon: None,
         }
     }
     /// Leading icon.
@@ -491,6 +493,12 @@ impl TreeRow {
     /// The page's own icon (an emoji), shown instead of the leading icon.
     pub fn emoji(mut self, emoji: Option<SharedString>) -> Self {
         self.emoji = emoji.filter(|e| !e.trim().is_empty());
+        self
+    }
+    /// Make the leading icon (or emoji) a button of its own: a press on it neither selects nor drags
+    /// the row, a click calls this (for example to change the icon).
+    pub fn on_icon_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_icon = Some(handler(f));
         self
     }
     /// Show this element (an inline rename field) instead of the label; the hover actions hide.
@@ -556,6 +564,7 @@ impl RenderOnce for TreeRow {
         };
         let fill_id = sub_id(&self.id, "fill");
         let dim_id = sub_id(&self.id, "dim");
+        let icon_id = sub_id(&self.id, "icon");
         let (fill, quiet, strong) = (t.surface_hover, t.text_secondary, t.text_strong);
 
         let slot = div().flex_none().w(t.icon_xs).h(t.tree_row).flex().items_center().justify_center();
@@ -610,6 +619,26 @@ impl RenderOnce for TreeRow {
                 Some(Icon::new(icon).size(t.icon_sm).color(if selected { t.text_strong } else { t.text_muted }).into_any_element())
             }
             (None, None) => None,
+        };
+        let lead = match (lead, self.on_icon) {
+            (Some(lead), Some(h)) => {
+                let btn = div()
+                    .id(icon_id)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    // The hit area and its fill reach a little past the icon without moving the label.
+                    .h(t.icon_md + t.space_1)
+                    .px(t.space_0_5)
+                    .mx(-t.space_0_5)
+                    .rounded(t.radius_sm)
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(lead);
+                Some(interactive(btn, t, false, Some(stop(h)), Feel::bg(t.surface_raised_hover, t.chip)).into_any_element())
+            }
+            (lead, _) => lead,
         };
         let el = interactive(el, t, false, self.on_click, feel)
             .child(slot)

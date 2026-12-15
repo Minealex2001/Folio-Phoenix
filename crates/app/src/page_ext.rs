@@ -799,7 +799,7 @@ impl PageView {
     pub(crate) fn begin_image_resize(&mut self, uid: u64, x: Pixels, cx: &mut Context<Self>) {
         let Some(ix) = self.doc.index_of(uid) else { return };
         let b = &self.doc.blocks[ix];
-        let m = cx.global::<crate::theme::Theme>().metrics();
+        let m = self.page_metrics(cx);
         let vp = self.list_state.viewport_bounds();
         let (_, col_w) = column_geometry(&m, f32::from(vp.left()), f32::from(vp.size.width));
         let start = image::width_factor(&b.extra);
@@ -1283,7 +1283,7 @@ impl PageView {
     fn drag_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(d) = self.ext.drag.as_ref() else { return };
         let (uid, from, roots) = (d.uid, d.from, d.roots.clone());
-        let m = cx.global::<crate::theme::Theme>().metrics();
+        let m = self.page_metrics(cx);
         let vp = self.list_state.viewport_bounds();
         // Near the edges the page scrolls under the pointer.
         let y = f32::from(pos.y);

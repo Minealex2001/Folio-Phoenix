@@ -19,6 +19,8 @@ use gpui::prelude::*;
 use gpui::{Bounds, Context, Entity, Focusable, Pixels, Point, SharedString, Subscription, Task, Window};
 
 use crate::app::FolioApp;
+use crate::emoji_pop::{EmojiPop, EmojiPopEvent};
+use folio_ui::motion::Presence;
 use crate::field::{FieldEvent, TextField};
 use crate::move_dialog::{Candidate, MoveDialog, MoveEvent};
 use crate::tree_dnd::{self, DropTarget, Indicator};
@@ -28,7 +30,6 @@ const HOVER_EXPAND: Duration = Duration::from_millis(600);
 /// How long a row that just landed stays highlighted.
 const LANDED_FOR: Duration = Duration::from_millis(900);
 
-#[derive(Default)]
 pub(crate) struct TreeUi {
     /// The button went down on this row (id, where): a drag once it moves far enough.
     press: Option<(String, Point<Pixels>)>,
@@ -48,6 +49,38 @@ pub(crate) struct TreeUi {
     pub(crate) landed: Option<String>,
     landed_task: Option<Task<()>>,
     op: Option<Task<()>>,
+    /// The emoji picker of a row (a folder's icon: folders have no page header).
+    pub(crate) icon_pop: Option<IconPop>,
+    pub(crate) icon_presence: Presence,
+}
+
+impl Default for TreeUi {
+    fn default() -> Self {
+        Self {
+            press: None,
+            drag: None,
+            list: Default::default(),
+            swallow_click: false,
+            tick: None,
+            drag_epoch: 0,
+            rename: None,
+            pending_rename: None,
+            move_dlg: None,
+            landed: None,
+            landed_task: None,
+            op: None,
+            icon_pop: None,
+            icon_presence: Presence::new(false),
+        }
+    }
+}
+
+pub(crate) struct IconPop {
+    pub(crate) id: String,
+    pub(crate) view: Entity<EmojiPop>,
+    /// Window position of the popover's top-left corner (under the row's icon).
+    pub(crate) at: Point<Pixels>,
+    _sub: Subscription,
 }
 
 pub(crate) struct Drag {
@@ -646,21 +679,182 @@ impl FolioApp {
 
     // -- icon --------------------------------------------------------------------------------------
 
-    /// «Cambiar icono…»: open the page and its icon picker (the page header owns the picker).
+    /// «Cambiar icono…»: a folder gets the emoji picker under its row; a page opens and its header's
+    /// picker opens (the page header owns the picker of pages).
     pub(crate) fn tree_change_icon(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else { return };
         if self.rows[ix].folder {
+            self.open_row_icon_pop(id, window, cx);
             return;
         }
         self.go_to(id, crate::app::Dest::Current, None, false, cx);
         // The picker waits until the page is on screen (it may still be loading).
         self.page.update(cx, |p, cx| p.open_icon_picker(window, cx));
     }
+
+    /// The emoji picker anchored under the icon of row `id` (scrolled into view first).
+    pub(crate) fn open_row_icon_pop(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.rows.iter().position(|r| r.id == id) else { return };
+        if self.writer.is_none() {
+            return;
+        }
+        self.commit_rename(cx);
+        self.reveal_row(ix);
+        let Some(v) = self.visible.iter().position(|&r| r == ix) else { return };
+        self.sidebar_scroll.scroll_to_item(v, gpui::ScrollStrategy::Nearest);
+        let t = tokens(cx).clone();
+        let at = match self.tree_ui.list.get() {
+            Some(b) => {
+                let oy = self.sidebar_scroll.0.borrow().base_handle.offset().y;
+                let (x, y) = row_icon_anchor(
+                    f32::from(b.left()),
+                    f32::from(b.top()),
+                    f32::from(oy),
+                    f32::from(b.size.height),
+                    v,
+                    self.rows[ix].depth,
+                    (f32::from(t.tree_row), f32::from(t.tree_indent), f32::from(t.space_2), f32::from(t.icon_xs) + f32::from(t.space_1_5)),
+                );
+                // Not enough room under the row: above it, so the row stays in sight.
+                let room = f32::from(window.viewport_size().height) - f32::from(t.space_2);
+                let y = place_above_if_needed(y, f32::from(t.tree_row), ICON_POP_HEIGHT, room);
+                gpui::point(gpui::px(x), gpui::px(y))
+            }
+            None => self.menu_at,
+        };
+        let has_icon = self.rows[ix].emoji.is_some();
+        let view = cx.new(|cx| EmojiPop::new("tree-emoji", has_icon, window, cx));
+        let pid = id.to_string();
+        let sub = cx.subscribe_in(&view, window, move |this, _, ev: &EmojiPopEvent, window, cx| match ev {
+            EmojiPopEvent::Pick(g) => {
+                this.set_row_icon(&pid, Some(g.clone()), cx);
+                this.close_row_icon_pop(window, cx);
+            }
+            EmojiPopEvent::Remove => {
+                this.set_row_icon(&pid, None, cx);
+                this.close_row_icon_pop(window, cx);
+            }
+            EmojiPopEvent::Close => this.close_row_icon_pop(window, cx),
+        });
+        if self.tree_ui.icon_presence.is_open() {
+            self.tree_ui.icon_presence.set(false, Duration::ZERO, cx);
+        }
+        self.tree_ui.icon_pop = Some(IconPop { id: id.to_string(), view, at, _sub: sub });
+        self.tree_ui.icon_presence.set(true, t.motion_base, cx);
+        self.selected = Some(ix);
+        cx.notify();
+    }
+
+    pub(crate) fn close_row_icon_pop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tree_ui.icon_presence.is_open() {
+            return;
+        }
+        let hold = tokens(cx).motion_base;
+        self.tree_ui.icon_presence.set(false, hold, cx);
+        window.focus(&self.sidebar_focus, cx);
+        cx.notify();
+    }
+
+    /// Set or remove the icon of a row's page: shown at once, then stored and the tree re-read.
+    pub(crate) fn set_row_icon(&mut self, id: &str, emoji: Option<String>, cx: &mut Context<Self>) {
+        let Some(w) = self.writer.clone() else { return };
+        let emoji = emoji.map(|e| e.trim().to_string()).filter(|e| !e.is_empty());
+        if let Some(row) = self.rows.iter_mut().find(|r| r.id == id) {
+            row.emoji = emoji.clone().map(SharedString::from);
+        }
+        self.push_directory(cx);
+        let pid = id.to_string();
+        let rx = w.run_job("icono", move |s| s.set_page_icon(&pid, emoji.as_deref()).map(|_| ()));
+        let id = id.to_string();
+        self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
+            this.update(cx, |this, cx| match r {
+                Ok(Ok(())) => {
+                    let shown = id.clone();
+                    this.after_tree.push(Box::new(move |this, cx| this.flash_row(&shown, cx)));
+                    this.reload_tree(None, cx);
+                    this.screens_dirty(cx);
+                }
+                Ok(Err(e)) => this.toast(format!("No se pudo cambiar el icono: {e}"), ToastTone::Danger, None, cx),
+                Err(_) => this.toast("No se pudo cambiar el icono: tiempo agotado", ToastTone::Danger, None, cx),
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// The row's emoji picker, floating under the row (with its pop-in and leave animations).
+    pub(crate) fn render_row_icon_pop(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if !self.tree_ui.icon_presence.mounted() {
+            return None;
+        }
+        let pop = self.tree_ui.icon_pop.as_ref()?;
+        // Its row went away (trashed, the notebook closed): nothing to anchor to.
+        if !self.rows.iter().any(|r| r.id == pop.id) {
+            return None;
+        }
+        let body = gpui::div()
+            .id("tree-icon-pop")
+            // Presses inside must not reach the tree (focus theft, see CLAUDE.md).
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .child(pop.view.clone());
+        let weak = cx.entity().downgrade();
+        let dismiss = move |window: &mut Window, cx: &mut gpui::App| {
+            weak.update(cx, |this, cx| this.close_row_icon_pop(window, cx)).ok();
+        };
+        folio_ui::overlays::floating_presence(pop.at, body, &self.tree_ui.icon_presence, dismiss, cx)
+    }
+}
+
+/// Height of the emoji picker popover (search, tabs, grid, footer), as drawn with the default tokens.
+const ICON_POP_HEIGHT: f32 = 400.;
+
+/// The top of a popover `h` tall that would open at `below` (just under a row `row` tall): there if it
+/// fits above `bottom`, otherwise ending just above the row.
+pub(crate) fn place_above_if_needed(below: f32, row: f32, h: f32, bottom: f32) -> f32 {
+    if below + h <= bottom { below } else { (below - row - 4. - h).max(0.) }
+}
+
+/// Where a row's popover opens (window coordinates): just under the row `v` of the visible list, at
+/// its icon. `geom` = (row height, indent per level, row's left padding, width of the chevron slot and
+/// gap before the icon). Rows scrolled off the list are clamped to its edges.
+pub(crate) fn row_icon_anchor(
+    list_left: f32,
+    list_top: f32,
+    scroll_y: f32,
+    list_h: f32,
+    v: usize,
+    depth: u32,
+    geom: (f32, f32, f32, f32),
+) -> (f32, f32) {
+    let (row, indent, pad, lead) = geom;
+    let x = list_left + pad + indent * depth as f32 + lead - 4.;
+    let bottom = list_top + scroll_y + (v as f32 + 1.) * row;
+    (x, bottom.clamp(list_top + row, list_top + list_h.max(row)) + 2.)
 }
 
 #[cfg(test)]
 mod tests {
     use folio_store::Store;
+
+    #[test]
+    fn row_popover_opens_under_the_rows_icon() {
+        let geom = (28., 14., 8., 18.);
+        // third visible row, depth 1, list not scrolled
+        let (x, y) = super::row_icon_anchor(0., 100., 0., 500., 2, 1, geom);
+        assert_eq!(x, 8. + 14. + 18. - 4.);
+        assert_eq!(y, 100. + 3. * 28. + 2.);
+        // scrolled by two rows: it moves up with the row
+        let (_, y2) = super::row_icon_anchor(0., 100., -56., 500., 2, 1, geom);
+        assert_eq!(y2, 100. + 28. + 2.);
+        // a row below the list's end: clamped to the list
+        let (_, y3) = super::row_icon_anchor(0., 100., 0., 200., 40, 0, geom);
+        assert_eq!(y3, 300. + 2.);
+        // room below: under the row; none: above it (row 28 tall, 4 px gap)
+        assert_eq!(super::place_above_if_needed(200., 28., 400., 900.), 200.);
+        assert_eq!(super::place_above_if_needed(600., 28., 400., 900.), 600. - 28. - 4. - 400.);
+        assert_eq!(super::place_above_if_needed(300., 28., 400., 500.), 0.);
+    }
 
     /// Test hook (does nothing unless `FOLIO_SEED_DIR` and `FOLIO_SEED_TREE=1` are set): a notebook «Árbol»
     /// with nested pages, a folder holding two pages, an empty folder and a page with an emoji, to drive the
@@ -672,6 +866,12 @@ mod tests {
         let mut st = Store::open(&info.db, crate::keys::opts()).unwrap();
         let first = st.page_tree().unwrap()[0].meta.id.clone();
         st.rename_page(&first, "Inicio").unwrap();
+        // Long paragraphs, to see «Ancho completo» take the whole editor area.
+        for (i, n) in [3usize, 5, 2].into_iter().enumerate() {
+            let text = "El ancho completo deja que el texto ocupe toda la zona del editor en lugar de la columna de lectura. ".repeat(n);
+            let b = folio_core::Block { id: format!("p{i}"), kind: "paragraph".into(), text, depth: 0, checked: None, extra: Default::default() };
+            st.insert_block_between(&first, None, None, &b).unwrap();
+        }
         let a = st.create_page(None, "Proyecto A").unwrap().id;
         let a1 = st.create_page(Some(&a), "Tareas de A").unwrap().id;
         st.create_page(Some(&a1), "Detalle").unwrap();

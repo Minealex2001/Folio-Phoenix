@@ -1280,3 +1280,11 @@ icono de carpetas (no tienen cabecera), recordar qué filas están desplegadas, 
 su icono en Ctrl+K. En Linux algunos emojis salen en blanco y negro (fuente de emoji de GPUI). El Markdown
 que escribe el MCP/Quill (tablas como texto) lo lleva otra sesión: el fallo es `markdown_blocks` en
 `crates/quill/src/actions.rs`, que no usa el lector de `crates/interop/src/mdin.rs`.
+
+Segunda pasada (mismo día, pedida por el dueño): icono de carpetas desde el árbol (el selector es su propia
+vista, `emoji_pop.rs`, compartida con la cabecera), filas desplegadas recordadas por libreta
+(`tree_state.rs`, en el `kv` de la libreta), «Ancho completo» en el menú «…» de la cabecera, Ctrl+K con
+icono de carpeta y búsqueda por comienzo de palabra («Vac» encuentra «Vacía»), pestañas del selector con
+emojis en vez de iconos, y emojis en color en Linux: copia de `cosmic-text` 0.19.0 en `vendor/` con
+`[patch]` que prueba las fuentes de emoji en color antes que «DejaVu Sans» (ver `vendor/cosmic-text/FOLIO.md`;
+la herramienta de licencias cuenta lo que hay en `vendor/` como de terceros). Probado en Linux bajo Xvfb.
