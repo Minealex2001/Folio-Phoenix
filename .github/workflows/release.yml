@@ -8,9 +8,9 @@ name: Release
 # macOS runners are scarce (few at a time on the free plan, and CI wants them too), so:
 #   - Pushes to cloud/** build the macOS installer only when the commit message says [instalador-mac];
 #     CI still builds and tests Folio.app on macOS for every push.
-#   - The release does not wait for macOS: `publish` goes out with Windows and Linux, and `publish-macos`
-#     adds the dmg, the zip and their update entry when the macOS build finishes. If it never gets a
-#     machine, Macs simply stay on the previous version of the channel.
+#   - Nothing waits for the slowest system: each one's installers are published (and added to the update
+#     index) as soon as its build finishes; the first creates the release. If macOS never gets a machine,
+#     Macs simply stay on the previous version of the channel.
 #
 # The version comes from one place, the workspace Cargo.toml: installer file names, the release title,
 # Info.plist, folio.exe's version resource (crates/app/build.rs) and Setup's own version.
@@ -49,8 +49,6 @@ env:
   # Baked into the binaries (crates/update/src/channel.rs): nightly is a separate app with its own data.
   # Schedule and cloud/** pushes have no input, so they are nightly.
   FOLIO_CHANNEL: ${{ inputs.channel || 'nightly' }}
-  # In the notes of a release published before its macOS build finished (publish, publish-macos).
-  MAC_LATER: "El instalador de macOS se añadirá a esta versión cuando termine de compilarse."
 
 jobs:
   # Names and version shared by the three builds and the publish job, computed once.
@@ -137,7 +135,7 @@ jobs:
         run: cargo run --release -p folio-icons -- dist/icons
       # The installer is cached (300 MB); installing takes a minute. Silent install options:
       # https://vulkan.lunarg.com/doc/view/latest/windows/getting_started.html
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}\vulkansdk
           key: vulkansdk-windows-${{ env.VULKAN_VERSION }}
@@ -462,6 +460,10 @@ jobs:
           cp tools/linux/folio.desktop "$APPDIR/folio.desktop"
           [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's/^Name=Folio$/Name=Folio Nightly/' "$APPDIR/folio.desktop"
           cp "$APPDIR/folio.desktop" "$APPDIR/usr/share/applications/"
+          # AppStream metadata, which appimagetool looks for: https://docs.appimage.org/packaging-guide/optional/appstream.html
+          mkdir -p "$APPDIR/usr/share/metainfo"
+          cp tools/linux/folio.appdata.xml "$APPDIR/usr/share/metainfo/"
+          [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's|<id>app.folio</id>|<id>app.folio.nightly</id>|; s|<name>Folio</name>|<name>Folio Nightly</name>|' "$APPDIR/usr/share/metainfo/folio.appdata.xml"
           cp dist/icons/folio.png "$APPDIR/folio.png"
           cp -R dist/icons/hicolor "$APPDIR/usr/share/icons/"
           cp THIRD-PARTY-NOTICES.md LICENSE "$APPDIR/"
@@ -509,7 +511,7 @@ jobs:
           path: dist/${{ needs.meta.outputs.base }}-linux-x86_64.AppImage
 
   # SHA256SUMS of the Windows and Linux installers, for every run (macOS has its own artifact and does not
-  # hold this up; `publish` and `publish-macos` sum whatever they publish).
+  # hold this up; each publish job sums whatever the release holds).
   checksums:
     needs: [meta, windows, linux]
     if: ${{ !cancelled() }}
@@ -530,12 +532,18 @@ jobs:
           name: checksums
           path: dist/SHA256SUMS
 
-  publish:
-    needs: [meta, windows, linux, checksums]
-    if: ${{ !cancelled() && github.event_name != 'push' && needs.checksums.result == 'success' }}
+  # windows's installers go out as soon as its build finishes (tools/ci/publish.sh).
+  publish-windows:
+    needs: [meta, windows]
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # One publish job at a time, the others wait in line (queue: max, since May 2026:
+    # https://github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues).
+    concurrency:
+      group: publish-${{ github.run_id }}
+      queue: max
     steps:
       # Full history and tags: the notes list the commits since the previous release of the channel.
       - uses: actions/checkout@v7
@@ -543,114 +551,73 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v7
         with:
+          name: windows
           path: dist
-          merge-multiple: true
-      # macOS may have finished already (then it goes out now) or not: the sums cover what is here.
-      - name: SHA256SUMS
-        run: |
-          rm -f dist/SHA256SUMS
-          cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS
-      - name: Release notes
-        env:
-          CHANNEL: ${{ inputs.channel || 'nightly' }}
-          BASE: ${{ needs.meta.outputs.base }}
-        run: |
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          if [ "$CHANNEL" = nightly ]; then
-            PREV=$(git rev-list -n 1 nightly 2>/dev/null || true)
-          else
-            # The newest earlier v* tag behind this commit (beta or stable).
-            PREV=$(git tag --list 'v*' --merged HEAD --sort=-v:refname | grep -vx "v$VERSION\(-beta\)\?" | head -n 1 || true)
-          fi
-          N="$RUNNER_TEMP/notes.md"
-          {
-            echo "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md."
-            echo "Comprueba las descargas con \`SHA256SUMS\`."
-            # publish-macos removes this line when it adds the macOS installer.
-            [ -f "dist/$BASE-macos-arm64.app.zip" ] || echo "$MAC_LATER"
-            echo
-            if [ -n "$PREV" ]; then
-              echo "## Cambios desde $(git describe --tags --always "$PREV" 2>/dev/null || echo "$PREV")"
-              git log --no-merges --pretty='- %s (%h)' "$PREV..HEAD"
-            else
-              echo "## Cambios (últimos 50)"
-              git log --no-merges --pretty='- %s (%h)' -n 50
-            fi
-          } > "$N"
-          cat "$N"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ inputs.channel || 'nightly' }}
-          SHOWN: ${{ needs.meta.outputs.shown }}
-        run: |
-          ls -la dist
-          (cd dist && sha256sum -c SHA256SUMS)
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          SHORT=$(git rev-parse --short HEAD)
-          N="$RUNNER_TEMP/notes.md"
-          if [ "$CHANNEL" = nightly ]; then
-            gh release delete nightly --cleanup-tag -y || true
-            gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" --title "Folio Nightly $SHOWN ($SHORT)" --notes-file "$N"
-          elif [ "$CHANNEL" = beta ]; then
-            gh release create "v$VERSION-beta" dist/* --prerelease --target "$GITHUB_SHA" --title "Folio $VERSION (Beta)" --notes-file "$N"
-          else
-            gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Folio $VERSION" --notes-file "$N"
-          fi
-      # The signed index the apps read (crates/update, docs/ACTUALIZACIONES.md).
-      - name: Sign and publish the update index
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
-          CHANNEL: ${{ inputs.channel || 'nightly' }}
           BASE: ${{ needs.meta.outputs.base }}
           NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
-        run: bash tools/ci/update-index.sh
+          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: bash tools/ci/publish.sh
 
-  # The macOS installer, added to the release `publish` made once its build finishes (if it was not
-  # there already), and the update index signed again with it.
-  publish-macos:
-    needs: [meta, macos, publish]
-    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.publish.result == 'success' }}
+  # linux's installers go out as soon as its build finishes (tools/ci/publish.sh).
+  publish-linux:
+    needs: [meta, linux]
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      CHANNEL: ${{ inputs.channel || 'nightly' }}
-      BASE: ${{ needs.meta.outputs.base }}
+    # One publish job at a time, the others wait in line (queue: max, since May 2026:
+    # https://github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues).
+    concurrency:
+      group: publish-${{ github.run_id }}
+      queue: max
     steps:
+      # Full history and tags: the notes list the commits since the previous release of the channel.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v7
         with:
+          name: linux
           path: dist
-          merge-multiple: true
-      - name: Add macOS to the release
-        id: add
-        run: |
-          set -eu
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-          if [ "$CHANNEL" = nightly ]; then TAG=nightly; elif [ "$CHANNEL" = beta ]; then TAG="v$VERSION-beta"; else TAG="v$VERSION"; fi
-          # A newer release of the channel may have replaced this one meanwhile: leave that one alone.
-          NOW=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha 2>/dev/null || true)
-          if [ "$NOW" != "$GITHUB_SHA" ]; then
-            echo "::notice::$TAG is no longer this commit: macOS is not added"
-            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if gh release view "$TAG" --json assets -q '.assets[].name' | grep -qxF "$BASE-macos-arm64.app.zip"; then
-            echo "macOS was published with the rest"
-            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          rm -f dist/SHA256SUMS
-          (cd dist && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" . && cat SHA256SUMS)
-          # https://cli.github.com/manual/gh_release_upload
-          gh release upload "$TAG" "dist/$BASE-macos-arm64.dmg" "dist/$BASE-macos-arm64.app.zip" dist/SHA256SUMS --clobber
-          # https://cli.github.com/manual/gh_release_edit
-          gh release view "$TAG" --json body -q .body | grep -vxF "$MAC_LATER" > "$RUNNER_TEMP/notes.md" || true
-          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
-      - name: Sign and publish the update index
-        if: steps.add.outputs.skip != 'true'
+      - name: Publish
         env:
-          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          BASE: ${{ needs.meta.outputs.base }}
           NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
-        run: bash tools/ci/update-index.sh
+          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: bash tools/ci/publish.sh
+
+  # macos's installers go out as soon as its build finishes (tools/ci/publish.sh).
+  publish-macos:
+    needs: [meta, macos]
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.macos.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One publish job at a time, the others wait in line (queue: max, since May 2026:
+    # https://github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues).
+    concurrency:
+      group: publish-${{ github.run_id }}
+      queue: max
+    steps:
+      # Full history and tags: the notes list the commits since the previous release of the channel.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v7
+        with:
+          name: macos
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          BASE: ${{ needs.meta.outputs.base }}
+          NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
+          FOLIO_UPDATE_SIGNING_KEY: ${{ secrets.FOLIO_UPDATE_SIGNING_KEY }}
+        run: bash tools/ci/publish.sh
