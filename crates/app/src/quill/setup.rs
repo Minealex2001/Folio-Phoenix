@@ -33,6 +33,8 @@ pub enum Path {
     Engine,
     Server,
     Key,
+    /// GitHub Copilot through the user's own Copilot CLI (`setup_copilot.rs`).
+    Copilot,
     Fake,
 }
 
@@ -94,7 +96,9 @@ pub struct Setup {
     pub testing: bool,
     pub test_step: String,
     pub test: Option<Result<String, String>>,
-    work: Option<Task<()>>,
+    // GitHub Copilot
+    pub copilot: super::setup_copilot::CopilotState,
+    pub(crate) work: Option<Task<()>>,
     poll: Option<Task<()>>,
 }
 
@@ -104,6 +108,7 @@ pub fn path_of(kind: ProviderKind) -> Path {
         ProviderKind::Embedded => Path::Engine,
         ProviderKind::Ollama | ProviderKind::LmStudio => Path::Server,
         ProviderKind::Fake => Path::Fake,
+        ProviderKind::Copilot => Path::Copilot,
         _ => Path::Key,
     }
 }
@@ -170,13 +175,15 @@ impl Setup {
         self.work = None;
         self.poll = None;
         self.testing = false;
+        self.copilot.stop_login();
     }
 
-    fn kind(&self) -> Option<ProviderKind> {
+    pub(crate) fn kind(&self) -> Option<ProviderKind> {
         match self.path? {
             Path::Engine => Some(ProviderKind::Embedded),
             Path::Server => self.server,
             Path::Key => self.key_kind,
+            Path::Copilot => Some(ProviderKind::Copilot),
             Path::Fake => Some(ProviderKind::Fake),
         }
     }
@@ -187,6 +194,7 @@ fn path_label(p: Path) -> &'static str {
         Path::Engine => "Motor de Folio",
         Path::Server => "Un servidor que ya tienes",
         Path::Key => "Con tu clave",
+        Path::Copilot => "GitHub Copilot",
         Path::Fake => "Proveedor de prueba",
     }
 }
@@ -207,6 +215,7 @@ impl QuillHub {
                 let kind = *self.setup.key_kind.get_or_insert(super::service::cloud_kinds()[0]);
                 self.setup_key_kind(kind, cx);
             }
+            Some(Path::Copilot) => self.setup_copilot_check(cx),
             Some(Path::Fake) => {
                 self.setup.models = backend::fake_models();
                 if self.setup.model.is_empty() || !self.setup.models.contains(&self.setup.model) {
@@ -627,6 +636,8 @@ impl QuillHub {
         let mut c = match (&self.setup.editing, kind) {
             (_, ProviderKind::Embedded) => return Some((Connection::engine(), model)),
             (Some(e), _) if e.kind == kind => e.clone(),
+            // one Copilot connection: the CLI's own sign-in is the account
+            (_, ProviderKind::Copilot) => self.prefs.connections.iter().find(|c| c.kind == ProviderKind::Copilot).cloned().unwrap_or_else(|| Connection { id: self.setup.conn_id.clone(), ..Connection::new(ProviderKind::Copilot) }),
             (_, ProviderKind::Fake) => self.prefs.connection(FAKE_ID).unwrap_or(Connection { id: FAKE_ID.into(), ..Connection::new(kind) }),
             (_, k) if matches!(k, ProviderKind::Ollama | ProviderKind::LmStudio) => {
                 self.prefs.connections.iter().find(|c| c.kind == k && c.base_url() == url).cloned().unwrap_or_else(|| Connection { id: self.setup.conn_id.clone(), ..Connection::new(k) })
@@ -707,13 +718,19 @@ impl QuillHub {
         let (title, subtitle): (SharedString, SharedString) = match (self.setup.stage, self.setup.path) {
             _ if editing.as_ref().is_some_and(|e| e.id != super::prefs::ENGINE_ID) => {
                 let e = editing.clone().unwrap_or_else(super::prefs::Connection::engine);
-                (format!("Cambiar «{}»", e.display_name()).into(), format!("{} · la clave, la región, la dirección, el nombre y los modelos que ofrece Quill.", e.kind.label()).into())
+                let what = match e.kind {
+                    ProviderKind::Copilot => "la sesión y el modelo que usa Quill.",
+                    ProviderKind::Ollama | ProviderKind::LmStudio => "la dirección, el nombre y el modelo que usa Quill.",
+                    _ => "la clave, la región, la dirección, el nombre y los modelos que ofrece Quill.",
+                };
+                (format!("Cambiar «{}»", e.display_name()).into(), format!("{} · {what}", e.kind.label()).into())
             }
             (Stage::Choose, _) | (_, None) => ("Añadir una conexión".into(), "Elige dónde se ejecuta el modelo. Puedes tener varias y cambiar de una a otra desde el chat o en Ajustes › Quill.".into()),
             (Stage::Detail, Some(p)) => (path_label(p).into(), match p {
                 Path::Engine => "Folio trae su propio motor: el modelo se descarga una vez y todo se queda en este equipo.",
                 Path::Server => "Ollama o LM Studio, si ya los usas en este equipo. Nada sale de él.",
                 Path::Key => "Tu cuenta de Mistral, OpenAI, Anthropic, Google, Meta o DeepSeek. Lo que Quill lea para responder irá a ese proveedor, y cada respuesta lo dice.",
+                Path::Copilot => "Con tu sesión y tu licencia de GitHub Copilot (también la de tu empresa). Lo que Quill lea para responder irá a GitHub, y cada respuesta lo dice.",
                 Path::Fake => "Solo para pruebas: responde sin modelo, siempre igual.",
             }.into()),
         };
@@ -721,6 +738,7 @@ impl QuillHub {
             (Stage::Detail, Some(Path::Engine)) => self.setup_engine_body(&t, cx),
             (Stage::Detail, Some(Path::Server)) => self.setup_server_body(&t, cx),
             (Stage::Detail, Some(Path::Key)) => self.setup_key_body(&t, cx),
+            (Stage::Detail, Some(Path::Copilot)) => self.setup_copilot_body(&t, cx),
             (Stage::Detail, Some(Path::Fake)) => self.setup_models_list(&t, cx),
             _ => self.setup_choose_body(&t, cx),
         };
@@ -781,6 +799,7 @@ impl QuillHub {
         match self.setup.path {
             Some(Path::Engine) => self.setup.engine_model.as_deref().is_some_and(engine_impl::model_ready),
             Some(Path::Key) => self.setup.key_place.is_some() && !self.setup.enabled.is_empty(),
+            Some(Path::Copilot) => self.setup.copilot.step == super::setup_copilot::Step::Ready,
             _ => true,
         }
     }
@@ -791,6 +810,7 @@ impl QuillHub {
             (Path::Engine, IconName::Zap, "Motor de Folio", "En este equipo, sin instalar nada. Folio descarga un modelo adecuado a tu equipo.", Some("Recomendada")),
             (Path::Server, IconName::Monitor, "Un servidor que ya tienes", "Ollama o LM Studio, si ya los tienes abiertos en este equipo.", Some("Recomendada")),
             (Path::Key, IconName::KeyRound, "Con tu clave", "Mistral (empresa europea, recomendada), OpenAI, Claude, Gemini, Meta o DeepSeek. Lo que Quill lea para responder va a ese proveedor.", None),
+            (Path::Copilot, IconName::GitBranch, "GitHub Copilot", "Con tu licencia de Copilot, también la de empresa, a través del Copilot CLI de este equipo. Lo que Quill lea para responder va a GitHub.", None),
         ];
         if super::service::fake_mode() {
             paths.push((Path::Fake, IconName::Puzzle, "Proveedor de prueba", "Solo en compilaciones de desarrollo: respuestas fijas, sin modelo.", None));
@@ -1191,7 +1211,7 @@ impl QuillHub {
     }
 
     /// «Nombre»: how the connection is called in the chip and Ajustes (empty: the default one).
-    fn setup_name_block(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn setup_name_block(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let default = self
             .setup_target()
             .map(|tg| super::prefs::Connection::default_name(tg.kind, self.setup.region, tg.kind.needs_key() && !super::prefs::is_official(tg.kind, &tg.base_url)))
@@ -1209,7 +1229,7 @@ impl QuillHub {
     }
 
     /// The models to pick from: radio rows; with a key, also a tick per model for the chip.
-    fn setup_models_list(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn setup_models_list(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
         let multi = self.setup.path == Some(Path::Key);
         let mut list = div().id("quill-setup-models").flex().flex_col().max_h(px(220.)).overflow_y_scroll().rounded(t.radius_md).border_1().border_color(t.border).bg(t.surface_sunken);
         let recommended = self.setup.recommended.clone();
@@ -1247,7 +1267,7 @@ impl QuillHub {
                         )
                     })
                     .when(!multi, |d| d.child(Radio::new(("quill-setup-model-r", i), on)))
-                    .child(div().flex_1().min_w_0().text_color(if on { t.text_strong } else { t.text }).child(m.clone()))
+                    .child(div().flex_1().min_w_0().text_color(if on { t.text_strong } else { t.text }).child(super::service::model_display(self.setup.kind().unwrap_or(ProviderKind::Fake), &m)))
                     .children((multi && on).then(|| div().flex_none().text_size(t.text_2xs).text_color(t.accent_text).child("Se prueba y se usa")))
                     .children(note.map(|n| div().flex_none().text_size(t.text_xs).text_color(t.text_muted).child(n)))
                     .children((i == 0 && note.is_some()).then(|| StatusChip::new("Recomendado").tone(Tone::Accent).icon(IconName::Sparkles)))

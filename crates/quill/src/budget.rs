@@ -54,14 +54,14 @@ pub fn tokens_chars(chars: usize) -> usize {
 /// - Gemini: 258 per 768×768 tile (<https://ai.google.dev/gemini-api/docs/vision>) → up to about 1300.
 /// - Mistral (Pixtral): one token per 16×16 patch of the picture scaled to 1024 → about 3000.
 /// - Local models (llama.cpp with a projector: Gemma 256 per picture, Qwen-VL one per 28×28 patch): 1500.
-/// - DeepSeek: no pictures.
+/// - DeepSeek, GitHub Copilot (text only from Folio for now): no pictures.
 pub fn image_tokens(kind: ProviderKind) -> usize {
     match kind {
         ProviderKind::Anthropic => 1600,
         ProviderKind::OpenAi | ProviderKind::Meta => 1100,
         ProviderKind::Gemini => 1300,
         ProviderKind::Mistral => 3000,
-        ProviderKind::DeepSeek => 0,
+        ProviderKind::DeepSeek | ProviderKind::Copilot => 0,
         ProviderKind::Embedded | ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::Fake => 1500,
     }
 }

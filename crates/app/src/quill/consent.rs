@@ -88,7 +88,8 @@ impl QuillHub {
             .child(item(IconName::MessageSquare, "Tu pregunta".into(), "Y las anteriores de la misma conversación, para que entienda el hilo."))
             .child(item(IconName::FileText, format!("Unos pocos fragmentos de «{nb}»"), "Los párrafos que Quill encuentre sobre lo que preguntas, no la libreta entera."))
             .child(item(IconName::PanelRight, "Parte de las páginas que añadas".into(), "La página abierta y las que añadas a la conversación con «@» o con «+»."))
-            .child(item(IconName::Image, "Las imágenes que adjuntes".into(), "Solo con la pregunta a la que las adjuntas, reducidas de tamaño."));
+            // a provider that is never given pictures (DeepSeek, Copilot) does not get them
+            .when(ask.kind.sees_images(), |d| d.child(item(IconName::Image, "Las imágenes que adjuntes".into(), "Solo con la pregunta a la que las adjuntas, reducidas de tamaño.")));
         let never = div()
             .flex()
             .items_start()
@@ -104,7 +105,12 @@ impl QuillHub {
             AfterConsent::Inline => "Permitir y escribir",
         };
         // With the user's own address it goes to that host, not to the provider: say so first.
-        let to = if via.is_some() { host.clone() } else { format!("{name} ({host})") };
+        let to = match (via.is_some(), host.is_empty()) {
+            (true, _) => host.clone(),
+            // no address of its own (GitHub Copilot goes through its CLI)
+            (false, true) => name.to_string(),
+            (false, false) => format!("{name} ({host})"),
+        };
         let d = Dialog::new(format!("Antes de preguntar a {name}"))
             .subtitle(format!(
                 "Para responder, Quill enviará a {to} lo que hace falta. {name} lo trata según sus condiciones.{}",

@@ -53,6 +53,7 @@ mod screen;
 pub mod service;
 mod settings;
 mod setup;
+mod setup_copilot;
 mod temporary;
 pub mod suggest;
 // Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.

@@ -153,6 +153,12 @@ Decidido por el dueño (2026-12-10):
   Ajustes › Reuniones y Quill › Índice y motor (`model_source.rs`, `model_import.rs`, `model_source_ui.rs`):
   importar el fichero oficial (comprobado por SHA-256) o una réplica de la organización con las rutas de
   huggingface.co. No se ayuda a saltarse el bloqueo. Detalle en el plan.
+- Copilot y un solo importador (2026-12-15, detalle en `docs/QUILL_ARQUITECTURA.md`, última sección):
+  - **GitHub Copilot** es proveedor por ACP con el Copilot CLI del usuario (`folio_llm::acp`, `setup_copilot.rs`;
+    `FOLIO_COPILOT_CLI` para elegir el CLI). Nunca usar su token ni su API interna. Solo pregunta: sin
+    herramientas de Quill ni del agente.
+  - Quill/MCP crean bloques con el importador de Markdown de `folio-interop`. **No escribir otro.**
+  - El chat se guarda al enviar y sigue contestando en segundo plano.
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 

@@ -417,8 +417,8 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
         // ---------------------------------------------------------------- changes
         ToolDef {
             name: T_ANADIR_BLOQUES,
-            description: "Añade contenido a una página existente. El contenido va en Markdown sencillo: párrafos, # títulos, - listas, \
-1. listas numeradas, - [ ] casillas, > citas, ``` código y --- separadores. Por defecto se añade al final.",
+            description: "Añade contenido a una página existente. El contenido va en Markdown: párrafos, # títulos, - listas, \
+1. listas numeradas, - [ ] casillas, > citas, tablas con |, ``` código (```mermaid para diagramas) y --- separadores. Por defecto se añade al final.",
             parameters: obj(
                 json!({
                     "pagina": s(PAGE_ARG),

@@ -296,7 +296,10 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - El primer `initialize` de un cliente nuevo pide aprobarlo («“Claude Desktop” quiere usar “<libreta>”»).
   - Se revoca en Ajustes.
   - Con la libreta bloqueada o sin libreta abierta, las herramientas responden un error claro.
-- Ajustes: copiar la configuración para Claude Desktop, Cursor y genérica (URL y cabecera).
+- Ajustes: copiar la configuración para Claude Desktop, Cursor y genérica (URL y cabecera), y la orden de terminal
+  para Claude Code (`claude mcp add --transport http --scope user …`) y GitHub Copilot (`copilot mcp add
+  --transport http …`, que vale también para Copilot en VS Code). Con Copilot de empresa, el administrador tiene que
+  activar la directiva «MCP servers in Copilot» (apagada por defecto). Fuentes en `folio_mcp::ClientKind`.
 - Funciona mientras Folio está abierto, también en la bandeja.
 
 ## Caja de escribir de varias líneas (dueño, 2026-12-14)
@@ -348,3 +351,46 @@ Fase B, cuando A compile:
 | MCP en la app | `quill/mcp_glue.rs`, `quill/settings_mcp.rs` (nuevos) |
 
 El esquema (migración 9 `quill_memory`), `tools.rs` y `agent.rs` los escribió el coordinador. Se pueden ampliar sin romper las firmas.
+
+# GitHub Copilot como proveedor (ACP, 2026-12-15)
+
+Pedido por el dueño: usar en Quill su licencia de Copilot (también la de la empresa) sin claves.
+
+- **Cómo**:
+  - Folio lanza el Copilot CLI del propio usuario, `copilot --acp --stdio` (Agent Client Protocol: JSON-RPC 2.0
+    por líneas en stdio), en `folio_llm::acp`.
+  - Se usa la sesión que el CLI ya tiene (`copilot login`, guardada por el CLI en el almacén del sistema). Folio
+    nunca ve ni guarda el token.
+  - No se llama a ninguna API interna de Copilot con un token: solo el CLI oficial.
+  - Fuentes en la cabecera de `acp.rs`: docs.github.com (servidor ACP, autenticación, instalación),
+    agentclientprotocol.com, y `copilot help acp` / `help billing` de la versión 1.0.126.
+- **Una sesión ACP por pregunta**:
+  - Arranca en una carpeta temporal vacía, con `--available-tools` sin herramientas y `--no-auto-update`.
+  - `clientCapabilities` sin `fs` ni `terminal`, y `_meta["github.com/copilot"].interactive = true`.
+  - Todo `session/request_permission` se contesta `cancelled`.
+  - La conversación va como un solo texto: instrucciones, turnos anteriores y pregunta.
+  - Las herramientas de Quill no se le ofrecen: responde `ToolsUnsupported` y Quill pregunta otra vez con los
+    fragmentos que encontró, como con un modelo sin herramientas.
+  - Sin imágenes por ahora (`sees_images` falso).
+- **Errores**:
+  - `-32000 Authentication required`: `Auth`, con la tarjeta «GitHub Copilot no tiene la sesión iniciada» y el
+    botón «Iniciar sesión».
+  - CLI que no está: `Engine`, con la tarjeta «No se pudo usar GitHub Copilot» y el botón «Revisar Copilot».
+  - Cancelar envía `session/cancel` y, si no acaba en 2 s, mata el proceso.
+- **Asistente** (`setup_copilot.rs`, camino «GitHub Copilot»):
+  - Busca el CLI: `FOLIO_COPILOT_CLI`, después el `PATH` y las carpetas habituales (macOS da a las apps un `PATH`
+    corto; `copilot.cmd` de npm en Windows va por `cmd /C`).
+  - Pide los modelos, y eso dice también si hay sesión.
+  - «Iniciar sesión» lanza `copilot login --web-flow`: abre el navegador y Folio ofrece el enlace que imprime
+    el CLI por si no se abre.
+  - Elegir modelo, «Probar» y «Usar».
+  - Una sola conexión Copilot.
+- Es nube: pide permiso antes de la primera pregunta (`ProviderKind::is_cloud`), dice «Salió del equipo: GitHub
+  Copilot» y avisa de que cada pregunta gasta créditos o peticiones premium de la licencia.
+- **Probado**:
+  - Contra el CLI real 1.0.126 sin sesión: acepta las opciones y Folio dice `Auth`.
+  - En la app (Linux, Xvfb) con un CLI de imitación: sin sesión → iniciar sesión → modelos → probar → preguntar
+    → «Salió del equipo»; sesión perdida → tarjeta → iniciar sesión → reintentar; CLI ausente.
+  - Pruebas unitarias con un agente falso.
+- **Sin probar**: una cuenta de Copilot real (aquí no hay), qué modelos lista de verdad `session/new` (se leen
+  `configOptions` de categoría `model` o `models.availableModels`), Windows y macOS («solo compila» hasta la CI).

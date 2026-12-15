@@ -134,8 +134,11 @@ impl Connection {
     }
 
     pub fn where_(&self) -> Where {
-        if !self.kind.needs_key() {
+        if !self.kind.is_cloud() {
             return Where::Local;
+        }
+        if self.kind == ProviderKind::Copilot {
+            return Where::OutsideEu;
         }
         if let Some(u) = self.custom_url().filter(|u| !is_official(self.kind, u)) {
             return Where::Own(host_of(&u));

@@ -22,6 +22,10 @@ pub enum ProviderKind {
     Meta,
     /// DeepSeek's API, OpenAI-compatible Chat Completions at `https://api.deepseek.com` (based in China).
     DeepSeek,
+    /// GitHub Copilot through the user's own Copilot CLI and its ACP server (`copilot --acp --stdio`, [`crate::acp`]):
+    /// their sign-in and their licence's credits; Folio never handles the token. `base_url` is the CLI's path when
+    /// set (empty: looked up).
+    Copilot,
     /// Deterministic provider for tests and CI (never offered in release builds' UI).
     Fake,
 }
@@ -39,6 +43,7 @@ impl ProviderKind {
             Self::Mistral => "mistral",
             Self::Meta => "meta",
             Self::DeepSeek => "deepseek",
+            Self::Copilot => "copilot",
             Self::Fake => "fake",
         }
     }
@@ -53,6 +58,7 @@ impl ProviderKind {
             "mistral" => Self::Mistral,
             "meta" => Self::Meta,
             "deepseek" => Self::DeepSeek,
+            "copilot" => Self::Copilot,
             "fake" => Self::Fake,
             _ => return None,
         })
@@ -69,6 +75,7 @@ impl ProviderKind {
             Self::Mistral => "Mistral AI",
             Self::Meta => "Meta (Muse)",
             Self::DeepSeek => "DeepSeek",
+            Self::Copilot => "GitHub Copilot",
             Self::Fake => "Proveedor de prueba",
         }
     }
@@ -89,7 +96,12 @@ impl ProviderKind {
     /// - Folio's engine: llama-server with the model's `mmproj` (<https://github.com/ggml-org/llama.cpp/blob/master/docs/multimodal.md>);
     ///   whether the chosen model has one is `catalog::vision_for`.
     pub fn sees_images(self) -> bool {
-        !matches!(self, Self::DeepSeek)
+        // Copilot: Folio sends it text only for now (ACP image blocks not wired).
+        !matches!(self, Self::DeepSeek | Self::Copilot)
+    }
+    /// Questions leave this computer (a cloud API or Copilot): asked before the first use.
+    pub fn is_cloud(self) -> bool {
+        self.needs_key() || self == Self::Copilot
     }
     pub fn needs_key(self) -> bool {
         matches!(self, Self::OpenAi | Self::Anthropic | Self::Gemini | Self::Mistral | Self::Meta | Self::DeepSeek)
@@ -119,6 +131,7 @@ impl ProviderKind {
             // https://api-docs.deepseek.com/ («base_url: https://api.deepseek.com», OpenAI format; `/chat/completions`,
             // `/models` hang directly from it).
             Self::DeepSeek => "https://api.deepseek.com",
+            Self::Copilot => "",
             Self::Fake => "",
         }
     }

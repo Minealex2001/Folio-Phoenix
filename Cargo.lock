@@ -2227,6 +2227,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "folio-core",
+ "folio-interop",
  "folio-llm",
  "folio-store",
  "serde",

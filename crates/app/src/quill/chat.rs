@@ -420,6 +420,14 @@ impl EgressTip {
     }
 }
 
+impl EgressTip {
+    /// Some line would not fit on one row of the card.
+    fn long(&self) -> bool {
+        let n = |x: &SharedString| x.chars().count();
+        n(&self.label) > 40 || n(&self.title) > 48 || self.lines.iter().any(|l| n(l) > 44) || self.foot.as_ref().is_some_and(|f| n(f) > 48)
+    }
+}
+
 impl Render for EgressTip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if folio_ui::overlays::modal_shown(window, cx) {
@@ -430,7 +438,9 @@ impl Render for EgressTip {
             .flex()
             .flex_col()
             .gap(t.space_1)
-            .max_w(px(320.))
+            // GPUI wraps text only inside a known width: a card with long lines gets a fixed one (a maximum alone
+            // let a line run out of the card, owner 2026-12-15).
+            .map(|d| if self.long() { d.w(px(340.)) } else { d.max_w(px(340.)) })
             .px(t.space_3)
             .py(t.space_2_5)
             .rounded(t.radius_md)
@@ -452,12 +462,22 @@ impl Render for EgressTip {
                     .child(Icon::new(self.icon).size(t.icon_sm).color(self.color))
                     .child(self.label.clone()),
             )
-            .when(!self.title.is_empty(), |d| d.child(div().text_color(t.text_muted).child(self.title.clone())));
+            .when(!self.title.is_empty(), |d| d.child(div().w_full().min_w_0().text_color(t.text_muted).child(self.title.clone())));
+        // Every text row takes the card's width so long lines wrap inside it (owner, 2026-12-15: a line ran out
+        // of the card).
         for l in &self.lines {
-            col = col.child(div().flex().gap(t.space_1_5).text_color(t.text_secondary).child(div().text_color(t.text_faint).child("·")).child(div().flex_1().child(l.clone())));
+            col = col.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(t.space_1_5)
+                    .text_color(t.text_secondary)
+                    .child(div().flex_none().text_color(t.text_faint).child("·"))
+                    .child(div().flex_1().min_w_0().child(l.clone())),
+            );
         }
         if let Some(f) = &self.foot {
-            col = col.child(div().pt(t.space_1).text_color(t.text_faint).child(f.clone()));
+            col = col.child(div().w_full().min_w_0().pt(t.space_1).text_color(t.text_faint).child(f.clone()));
         }
         col.into_any_element()
     }
@@ -550,6 +570,20 @@ impl QuillHub {
                 actions.push(setup("quill-fix-key", "Cambiar la clave", Some(SetupPath::Key), cx));
                 (IconName::KeyRound, format!("{name} rechazó la clave"), super::service::EU_KEY_REFUSED.into())
             }
+            ErrorKind::Auth if provider == Some(ProviderKind::Copilot) => {
+                actions.push(Button::new(("quill-fix-copilot", turn as usize), "Iniciar sesión").sm().icon(IconName::LogIn).on_click(cx.listener(move |this, _, _, cx| this.open_setup(Some(SetupPath::Copilot), cx))).into_any_element());
+                if last {
+                    actions.push(retry("Reintentar", cx));
+                }
+                (IconName::LogIn, "GitHub Copilot no tiene la sesión iniciada".into(), "Inicia sesión con tu cuenta de GitHub y vuelve a preguntar.".into())
+            }
+            ErrorKind::Engine if provider == Some(ProviderKind::Copilot) => {
+                if last {
+                    actions.push(retry("Reintentar", cx));
+                }
+                actions.push(setup("quill-fix-copilot-cli", "Revisar Copilot", Some(SetupPath::Copilot), cx));
+                (IconName::TriangleAlert, "No se pudo usar GitHub Copilot".into(), String::new())
+            }
             ErrorKind::Auth => {
                 actions.push(setup("quill-fix-key", "Cambiar la clave", Some(SetupPath::Key), cx));
                 if last {
@@ -609,6 +643,13 @@ impl QuillHub {
                 (IconName::CircleAlert, "No cabe en el modelo".into(), message.trim().to_string())
             }
             ErrorKind::Cancelled => (IconName::Square, "Cancelado".into(), String::new()),
+            // stored when it was sent, and Folio closed before the answer ended
+            ErrorKind::Server if message == super::backend::UNFINISHED => {
+                if last {
+                    actions.push(retry("Preguntar otra vez", cx));
+                }
+                (IconName::CircleAlert, "La respuesta no terminó".into(), String::new())
+            }
             ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported => {
                 if last {
                     actions.push(retry("Reintentar", cx));
@@ -664,7 +705,18 @@ impl QuillHub {
         let too_big = !busy && self.ctx_too_big(surface, cx);
         let blocked = self.compose.loading() || dictating || too_big;
         // The send button: empty → ready → «Detener», each change pops in.
-        let (state, action) = if busy {
+        let elsewhere = self.busy_elsewhere();
+        let (state, action) = if elsewhere {
+            // the other conversation's answer goes on; this one can ask once it is done
+            (
+                0usize,
+                IconButton::new(("quill-send", sid), IconName::ArrowUp)
+                    .filled()
+                    .disabled(true)
+                    .tooltip("Quill está terminando de contestar en otra conversación")
+                    .into_any_element(),
+            )
+        } else if busy {
             (2usize, IconButton::new(("quill-stop", sid), IconName::Square).filled().tooltip("Detener").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element())
         } else {
             (

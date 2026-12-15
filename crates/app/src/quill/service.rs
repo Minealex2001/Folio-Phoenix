@@ -119,6 +119,8 @@ pub struct UiTurn {
     pub images: Vec<super::attachments::ChatImage>,
     pub pages: Vec<OpenPage>,
     pub open_page: Option<String>,
+    /// Where the turn is kept in the notebook once its question is stored (`backend::begin_turn`).
+    pub slot: super::backend::TurnSlot,
 }
 
 
@@ -236,6 +238,11 @@ pub struct QuillHub {
     pub(crate) scroll_panel: ScrollHandle,
     pub(crate) scroll_full: ScrollHandle,
     running: Option<Running>,
+    /// The conversation whose answer is still being written while another one is shown (owner, 2026-12-15:
+    /// opening another conversation or starting a new one no longer stops it). Shown again from here if reopened.
+    bg: Option<Chat>,
+    /// `bg` is being updated in `chat`'s place (no scrolling of what is on screen).
+    in_bg: bool,
     next_turn: u64,
     // -- sheets --
     pub(crate) consent: Option<ConsentAsk>,
@@ -372,6 +379,8 @@ impl QuillHub {
             scroll_panel: ScrollHandle::new(),
             scroll_full: ScrollHandle::new(),
             running: None,
+            bg: None,
+            in_bg: false,
             next_turn: 1,
             consent: None,
             consent_presence: Presence::new(false),
@@ -403,9 +412,10 @@ impl QuillHub {
             return;
         }
         self.cancel(cx);
+        self.bg = None;
         self.stop_indexer();
         self.nb = nb;
-        self.chat = Chat { epoch: self.chat.epoch + 1, ..Default::default() };
+        self.chat = Chat { epoch: next_epoch(), ..Default::default() };
         self.convs.clear();
         self.convs_loaded = false;
         self.index = IndexView::default();
@@ -599,6 +609,17 @@ impl QuillHub {
         self.running.is_some() || self.ctx.compacting.is_some()
     }
 
+    /// The stored conversation whose answer is being written (on screen or in the background).
+    pub(crate) fn answering_conv(&self) -> Option<&str> {
+        self.running.as_ref()?;
+        if self.running_here() { self.chat.conv_id.as_deref() } else { self.bg.as_ref().and_then(|c| c.conv_id.as_deref()) }
+    }
+
+    /// The answer being written belongs to a conversation that is not on screen (it goes on in the background).
+    pub(crate) fn busy_elsewhere(&self) -> bool {
+        self.running.is_some() && !self.running_here()
+    }
+
     /// Send what the composer of `surface` holds.
     pub fn submit(&mut self, surface: Surface, cx: &mut Context<Self>) {
         if self.busy() || self.ctx_too_big(surface, cx) {
@@ -650,6 +671,7 @@ impl QuillHub {
             images,
             pages: self.chat.pages.clone(),
             open_page,
+            slot: Default::default(),
         });
         // the open page first among the question's pages
         if let Some(p) = self.context_page(surface) {
@@ -658,6 +680,7 @@ impl QuillHub {
                 t.pages.insert(0, p);
             }
         }
+        self.begin_store(id, cx);
         self.run_turn(id, surface, cx);
         true
     }
@@ -691,6 +714,46 @@ impl QuillHub {
     /// Stop the answer being written; what came so far stays.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.cancel_compaction(cx);
+        let Some(turn) = self.running.as_ref().map(|r| r.turn) else { return };
+        let was_bg = self.with_turn_chat(turn, |this| this.cancel_here(cx));
+        if was_bg {
+            self.bg_ended(cx);
+        }
+    }
+
+    /// Runs `f` with the conversation that holds `turn` in `chat` (swapping the background one in if it is there).
+    /// Returns whether it was the background one.
+    fn with_turn_chat(&mut self, turn: u64, f: impl FnOnce(&mut Self)) -> bool {
+        let in_bg = !self.chat.turns.iter().any(|t| t.id == turn) && self.bg.as_ref().is_some_and(|c| c.turns.iter().any(|t| t.id == turn));
+        if in_bg {
+            let mut bg = self.bg.take().unwrap_or_default();
+            std::mem::swap(&mut self.chat, &mut bg);
+            self.in_bg = true;
+            f(self);
+            self.in_bg = false;
+            std::mem::swap(&mut self.chat, &mut bg);
+            self.bg = Some(bg);
+        } else {
+            f(self);
+        }
+        in_bg
+    }
+
+    /// The background conversation's answer ended: it is kept in the notebook, learnt from, and listed.
+    fn bg_ended(&mut self, cx: &mut Context<Self>) {
+        if self.running.is_some() {
+            return;
+        }
+        if let Some(bg) = self.bg.take() {
+            let shown = std::mem::replace(&mut self.chat, bg);
+            self.learn_chat_left(); // memory: the conversation left is learnt now that its answer is complete
+            self.chat = shown;
+        }
+        self.load_convs(cx);
+        cx.notify();
+    }
+
+    fn cancel_here(&mut self, cx: &mut Context<Self>) {
         let Some(r) = self.running.take() else { return };
         r.cancel.cancel();
         let mut stopped = None;
@@ -698,8 +761,9 @@ impl QuillHub {
             t.state = TurnState::Cancelled;
             // cards still waiting are refused (the question's thread sees the cancel too)
             t.acts.cancel_cards();
-            if !t.acts.changes.is_empty() && !self.chat.temporary {
-                // what was already changed stays listed (and undoable) with the stopped answer
+            if !self.chat.temporary {
+                // the question was stored when it was sent: the answer is kept as stopped, with what came so far
+                // (and what was already changed stays listed and undoable)
                 stopped = Some(backend::StoredTurn::stopped(t));
             }
         }
@@ -768,8 +832,17 @@ impl QuillHub {
     /// One message of the running question. Returns false when the question is over.
     fn on_ask_msg(&mut self, turn: u64, msg: AskMsg, cx: &mut Context<Self>) -> bool {
         if self.running.as_ref().map(|r| r.turn) != Some(turn) {
-            return false; // cancelled (or another conversation is shown)
+            return false; // cancelled
         }
+        let mut go_on = false;
+        let was_bg = self.with_turn_chat(turn, |this| go_on = this.on_ask_msg_here(turn, msg, cx));
+        if was_bg && !go_on {
+            self.bg_ended(cx);
+        }
+        go_on
+    }
+
+    fn on_ask_msg_here(&mut self, turn: u64, msg: AskMsg, cx: &mut Context<Self>) -> bool {
         let near = self.near_end();
         let region_now = self.running.as_ref().and_then(|r| r.region);
         let via_now = self.running.as_ref().and_then(|r| r.via.clone());
@@ -856,6 +929,11 @@ impl QuillHub {
                 };
                 crate::diag::warn("quill: fallo", &[("tipo", error_word(e.kind).into())]);
                 finished = Some(e.kind != ErrorKind::Cancelled);
+                // the question was stored when it was sent: the answer is kept as failed (or stopped)
+                to_store = Some(match &t.state {
+                    TurnState::Failed { kind, message, provider } => backend::StoredTurn::failed(t, *kind, message, *provider),
+                    _ => backend::StoredTurn::stopped(t),
+                });
                 true
             }
         };
@@ -883,6 +961,9 @@ impl QuillHub {
     }
 
     fn near_end(&self) -> bool {
+        if self.in_bg {
+            return false;
+        }
         let h = if self.full { &self.scroll_full } else { &self.scroll_panel };
         let max = h.max_offset().y;
         let off = -h.offset().y;
@@ -890,42 +971,94 @@ impl QuillHub {
     }
 
     pub(crate) fn scroll_to_end(&self) {
+        if self.in_bg {
+            return; // another conversation is on screen
+        }
         self.scroll_panel.scroll_to_bottom();
         self.scroll_full.scroll_to_bottom();
     }
 
     // -- conversations -------------------------------------------------------------------------
 
-    fn store_turn(&mut self, turn: u64, stored: StoredTurn, cx: &mut Context<Self>) {
+    /// What a new conversation is created with (its title from the first question).
+    fn conv_new(&self, question: &str) -> backend::ConvNew {
+        backend::ConvNew {
+            title: if self.chat.title.is_empty() { title_from(question) } else { self.chat.title.clone() },
+            context_page: if self.chat.page_off { None } else { self.chat.pinned_page.clone().or_else(|| self.open_page.clone()).map(|p| p.page_id) },
+            pages: self.chat.pages.clone(),
+        }
+    }
+
+    /// The conversation shown or the background one, by its epoch.
+    fn chat_by_epoch(&mut self, epoch: usize) -> Option<&mut Chat> {
+        if self.chat.epoch == epoch {
+            Some(&mut self.chat)
+        } else {
+            self.bg.as_mut().filter(|c| c.epoch == epoch)
+        }
+    }
+
+    /// The question goes into the notebook as soon as it is sent (owner, 2026-12-15): the conversation is listed
+    /// at once and nothing is lost by leaving Quill before the answer comes.
+    fn begin_store(&mut self, turn: u64, cx: &mut Context<Self>) {
         let Some(nb) = self.nb.clone() else { return };
-        let conv = self.chat.conv_id.clone();
-        let title = if self.chat.title.is_empty() { title_from(&stored.question) } else { self.chat.title.clone() };
-        let context = if self.chat.page_off { None } else { self.chat.pinned_page.clone().or_else(|| self.open_page.clone()).map(|p| p.page_id) };
-        let pages = self.chat.pages.clone();
-        let epoch = self.chat.epoch;
-        let task = cx.background_spawn(async move {
-            let id = match conv {
-                Some(id) => id,
-                None => backend::create_conversation(&nb.writer, &title, context.as_deref(), &pages)?,
-            };
-            let msg_id = backend::append_turn(&nb.writer, &id, &stored)?;
-            Ok::<_, anyhow::Error>((id, title, msg_id))
-        });
+        if self.chat.temporary {
+            return;
+        }
+        let Some(t) = self.chat.turns.iter().find(|t| t.id == turn) else { return };
+        let (asked, slot) = (StoredTurn::asked(t), t.slot.clone());
+        let (conv, meta, epoch) = (self.chat.conv_id.clone(), self.conv_new(&asked.question), self.chat.epoch);
+        let title = meta.title.clone();
+        let task = cx.background_spawn(async move { backend::begin_turn(&nb.writer, conv, meta, asked, slot) });
         cx.spawn(async move |this, cx| {
             let res = task.await;
             this.update(cx, |this, cx| match res {
-                Ok((id, title, msg_id)) => {
-                    if this.chat.epoch == epoch {
-                        this.chat.conv_id = Some(id);
-                        this.chat.title = title;
-                        // a summary made before the conversation existed in the notebook
-                        if this.chat.summary.as_ref().is_some_and(|s| !s.saved) {
-                            this.save_summary(cx);
+                Ok((id, _)) => {
+                    if let Some(chat) = this.chat_by_epoch(epoch) {
+                        chat.conv_id = Some(id);
+                        if chat.title.is_empty() {
+                            chat.title = title;
                         }
-                        if let Some(t) = this.chat.turns.iter_mut().find(|t| t.id == turn) {
+                    }
+                    this.load_convs(cx);
+                }
+                Err(e) => {
+                    eprintln!("[folio] quill: could not store the question: {e:#}");
+                    cx.emit(QuillEvent::Toast { message: "No se pudo guardar la conversación en la libreta.".into(), error: true });
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The answer (done, stopped or failed) into the message its question left.
+    fn store_turn(&mut self, turn: u64, stored: StoredTurn, cx: &mut Context<Self>) {
+        let Some(nb) = self.nb.clone() else { return };
+        let Some(slot) = self.chat.turns.iter().find(|t| t.id == turn).map(|t| t.slot.clone()) else { return };
+        let conv = self.chat.conv_id.clone();
+        let meta = self.conv_new(&stored.question);
+        let title = meta.title.clone();
+        let epoch = self.chat.epoch;
+        let task = cx.background_spawn(async move { backend::end_turn(&nb.writer, conv, meta, stored, slot) });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            this.update(cx, |this, cx| match res {
+                Ok((id, msg_id)) => {
+                    let shown = this.chat.epoch == epoch;
+                    if let Some(chat) = this.chat_by_epoch(epoch) {
+                        chat.conv_id = Some(id);
+                        if chat.title.is_empty() {
+                            chat.title = title;
+                        }
+                        if let Some(t) = chat.turns.iter_mut().find(|t| t.id == turn) {
                             t.stored = true;
                             t.acts.msg_id = Some(msg_id);
                         }
+                    }
+                    // a summary made before the conversation existed in the notebook
+                    if shown && this.chat.summary.as_ref().is_some_and(|s| !s.saved) {
+                        this.save_summary(cx);
                     }
                     this.load_convs(cx);
                 }
@@ -958,13 +1091,31 @@ impl QuillHub {
 
     /// A new conversation (the current one is kept in the list if it was stored).
     pub fn new_chat(&mut self, cx: &mut Context<Self>) {
-        self.learn_chat_left(); // memory: the conversation left is learnt now
         self.memory_close(cx);
-        self.cancel(cx);
         let pinned = if self.full { self.chat.pinned_page.clone() } else { None };
         let from_panel = self.full && self.chat.from_panel;
-        self.chat = Chat { epoch: self.chat.epoch + 1, pinned_page: pinned, from_panel, ..Default::default() };
+        self.leave_chat(cx);
+        self.chat = Chat { epoch: next_epoch(), pinned_page: pinned, from_panel, ..Default::default() };
         cx.notify();
+    }
+
+    /// Whether the answer being written belongs to the conversation on screen.
+    fn running_here(&self) -> bool {
+        self.running.as_ref().is_some_and(|r| self.chat.turns.iter().any(|t| t.id == r.turn))
+    }
+
+    /// Before another conversation is shown: one whose answer is still being written keeps going in the
+    /// background (owner, 2026-12-15); a temporary one stops (it is never kept). Otherwise it is learnt from now.
+    fn leave_chat(&mut self, cx: &mut Context<Self>) {
+        self.cancel_compaction(cx);
+        if self.running_here() && !self.chat.temporary {
+            self.bg = Some(std::mem::take(&mut self.chat));
+            return;
+        }
+        self.learn_chat_left(); // memory: the conversation left is learnt now
+        if self.running_here() {
+            self.cancel(cx);
+        }
     }
 
     /// Switch the temporary chat on or off. Turning it on starts a clean, unstored conversation.
@@ -983,17 +1134,25 @@ impl QuillHub {
         if self.chat.conv_id.as_deref() == Some(id.as_str()) {
             return;
         }
-        self.learn_chat_left();
         let Some(nb) = self.nb.clone() else { return };
-        self.cancel(cx);
+        // the conversation still being answered: shown again as it is (from memory, still streaming)
+        if self.bg.as_ref().is_some_and(|c| c.conv_id.as_deref() == Some(id.as_str())) {
+            self.leave_chat(cx);
+            self.chat = self.bg.take().unwrap_or_default();
+            self.scroll_to_end();
+            cx.notify();
+            return;
+        }
+        self.leave_chat(cx);
         let meta = self.convs.iter().find(|c| c.id == id).cloned();
-        let epoch = self.chat.epoch + 1;
+        let epoch = next_epoch();
         self.chat = Chat {
             conv_id: Some(id.clone()),
             title: meta.as_ref().map(|m| m.title.clone()).unwrap_or_default(),
             epoch,
             ..Default::default()
         };
+        let conv_id = id.clone();
         let task = cx.background_spawn(async move {
             let turns = backend::load_conversation(&nb.db, &id)?;
             let pages = backend::conversation_pages(&nb.db, &id).unwrap_or_default();
@@ -1016,9 +1175,12 @@ impl QuillHub {
                         this.chat.pages = pages;
                         this.chat.summary = summary;
                         for st in turns {
-                            let id = this.next_turn;
+                            let key = this.next_turn;
                             this.next_turn += 1;
-                            this.chat.turns.push(st.into_ui(id));
+                            let mut t = st.into_ui(key);
+                            // a retried answer is written into its own message
+                            t.slot = std::sync::Arc::new(std::sync::Mutex::new(t.acts.msg_id.map(|m| (conv_id.clone(), m))));
+                            this.chat.turns.push(t);
                         }
                         this.scroll_to_end();
                     }
@@ -1087,8 +1249,19 @@ impl QuillHub {
         let hold = tokens(cx).motion_base;
         self.delete_presence.set(false, hold, cx);
         let (Some((id, _)), Some(nb)) = (self.delete_target.clone(), self.nb.clone()) else { return };
-        if self.chat.conv_id.as_deref() == Some(id.as_str()) {
+        let is = |c: &Chat| c.conv_id.as_deref() == Some(id.as_str());
+        if is(&self.chat) {
+            if self.running_here() {
+                // stopped without storing anything more: it is being deleted
+                self.chat.temporary = true;
+                self.cancel(cx);
+            }
             self.new_chat(cx);
+        }
+        if let Some(bg) = self.bg.as_mut().filter(|c| is(c)) {
+            bg.temporary = true;
+            self.cancel(cx);
+            self.bg = None;
         }
         self.convs.retain(|c| c.id != id);
         let task = cx.background_spawn(async move { backend::delete_conversation(&nb.writer, &id) });
@@ -1297,9 +1470,15 @@ impl Drop for QuillHub {
     }
 }
 
+/// A conversation number never used before in this run (stores that finish late find their conversation by it).
+fn next_epoch() -> usize {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    N.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Cloud providers ask before their first request.
 pub fn needs_consent(kind: ProviderKind) -> bool {
-    kind.needs_key()
+    kind.is_cloud()
 }
 
 /// The cloud providers, in the order Quill offers them: Mistral (European, recommended) first.
@@ -1328,10 +1507,14 @@ pub fn provider_note(kind: ProviderKind, region: Option<Region>) -> Option<&'sta
         // https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html: «we directly collect, process and
         // store your Personal Data in People's Republic of China».
         (ProviderKind::DeepSeek, _) => NO_EU_CHINA,
+        // https://docs.github.com/en/copilot/how-tos/copilot-cli: the questions go to GitHub, with the user's licence;
+        // `copilot help billing`: each one uses AI credits or premium requests.
+        (ProviderKind::Copilot, _) => COPILOT_NOTE,
         _ => return None,
     })
 }
 
+const COPILOT_NOTE: &str = "Va a GitHub con tu licencia de Copilot: cada pregunta gasta créditos o peticiones premium de tu cuenta o de tu empresa. No garantiza que se procese en la UE.";
 const NO_EU_MAY: &str = "No tiene versión para la Unión Europea: tus preguntas y lo que Quill lea pueden procesarse fuera de la UE.";
 const NO_EU_CHINA: &str = "No tiene versión para la Unión Europea: tus preguntas y lo que Quill lea se procesan y se guardan en China.";
 
@@ -1375,6 +1558,7 @@ pub fn region_suffix(region: Option<Region>) -> String {
 pub fn model_display(kind: ProviderKind, model: &str) -> String {
     match kind {
         ProviderKind::Embedded => folio_llm::catalog::by_id(model).map(|m| m.name.to_string()).unwrap_or_else(|| model.to_string()),
+        ProviderKind::Copilot if model == folio_llm::acp::DEFAULT_MODEL => "El de Copilot por defecto".to_string(),
         _ => model.to_string(),
     }
 }
@@ -1387,6 +1571,7 @@ pub fn short_label(kind: ProviderKind) -> &'static str {
         ProviderKind::Mistral => "Mistral",
         ProviderKind::Meta => "Meta",
         ProviderKind::DeepSeek => "DeepSeek",
+        ProviderKind::Copilot => "Copilot",
         k => k.label(),
     }
 }
@@ -1408,6 +1593,24 @@ pub(crate) fn error_word(k: ErrorKind) -> &'static str {
         ErrorKind::Engine => "engine",
         ErrorKind::ToolsUnsupported => "tools",
     }
+}
+
+/// [`error_word`] read back (a stored failed answer).
+pub(crate) fn error_from_word(w: &str) -> Option<ErrorKind> {
+    [
+        ErrorKind::Auth,
+        ErrorKind::RateLimit,
+        ErrorKind::Network,
+        ErrorKind::ModelNotFound,
+        ErrorKind::ContextTooLong,
+        ErrorKind::Server,
+        ErrorKind::BadRequest,
+        ErrorKind::Cancelled,
+        ErrorKind::Engine,
+        ErrorKind::ToolsUnsupported,
+    ]
+    .into_iter()
+    .find(|k| error_word(*k) == w)
 }
 
 /// A conversation's first title: the start of its first question.

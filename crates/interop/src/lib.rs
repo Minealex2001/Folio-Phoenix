@@ -35,6 +35,28 @@ pub use import::{ImportOptions, ImportReport, Limits, import};
 /// Folio inline text (the block `text` markup) for formatted runs.
 pub use inline::to_folio as inline_to_folio;
 
+/// Markdown written by Quill or by an app through Folio's MCP server (text, not files) as blocks: the same
+/// reader as Markdown import (tables, Mermaid, equations, callouts, Confluence's macro placeholders dropped). Web
+/// and `mailto:` addresses, `#anchors` and `folio://open/<id>` links stay links; anything else (a local path, an
+/// unknown scheme, a `[[wikilink]]`) keeps only its label, as nothing is copied into the notebook here.
+pub fn markdown_to_blocks(md: &str) -> Vec<folio_core::Block> {
+    struct TextOnly;
+    impl mdin::Resolver for TextOnly {
+        fn resolve(&mut self, dest: &str, wiki: bool) -> mdin::Target {
+            let d = dest.trim();
+            let lower = d.to_ascii_lowercase();
+            let keep = !wiki
+                && (lower.starts_with("http://")
+                    || lower.starts_with("https://")
+                    || lower.starts_with("mailto:")
+                    || lower.starts_with("folio://open/")
+                    || d.starts_with('#'));
+            if keep { mdin::Target::Url(d.to_string()) } else { mdin::Target::Drop }
+        }
+    }
+    mdin::parse(md, &mut TextOnly).blocks
+}
+
 /// Shared between the worker and the UI: how far the job is, and the cancel request.
 #[derive(Default)]
 pub struct Progress {

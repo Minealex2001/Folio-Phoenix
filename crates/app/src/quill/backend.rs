@@ -63,6 +63,8 @@ impl ProviderSetup {
 fn timeout_for(kind: ProviderKind) -> Duration {
     match kind {
         ProviderKind::Embedded | ProviderKind::Ollama | ProviderKind::LmStudio => Duration::from_secs(180),
+        // an agent: it may think a while between two pieces of the answer
+        ProviderKind::Copilot => Duration::from_secs(120),
         _ => Duration::from_secs(60),
     }
 }
@@ -212,7 +214,8 @@ pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Res
         base_url: test_wire_url(base_url),
         model: String::new(),
         api_key: key.map(|k| zeroize::Zeroizing::new(k.to_string())),
-        timeout: Duration::from_secs(8),
+        // Copilot starts its CLI (and a session) to answer
+        timeout: Duration::from_secs(if kind == ProviderKind::Copilot { 30 } else { 8 }),
     };
     let mut list = folio_llm::provider_for(cfg).list_models()?;
     list.sort();
@@ -378,6 +381,36 @@ pub struct StoredTurn {
     pub images: Vec<super::attachments::ChatImage>,
     pub pages: Vec<OpenPage>,
     pub open_page: Option<String>,
+    /// How the answer ended (a stopped or failed one is kept too: the question is stored as soon as it is sent).
+    pub ended: Ended,
+}
+
+/// How a stored answer ended.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum Ended {
+    #[default]
+    Done,
+    /// Stopped by the user; the text so far is kept.
+    Cancelled,
+    /// The provider failed (the kind of error and its message), or Folio closed before the answer ended
+    /// (`None`: no kind; the message is [`UNFINISHED`]).
+    Failed(Option<ErrorKind>, String),
+}
+
+/// What Folio says for an answer left half-written when Folio closed (`quill_fail_streaming`) or stored without
+/// its reason.
+pub const UNFINISHED: &str = "Folio se cerró antes de que Quill acabara de contestar. Puedes preguntar otra vez.";
+
+/// Where a turn is kept once its question is stored: the conversation and the answer's message. Filled by the first
+/// of [`begin_turn`] and [`end_turn`] to reach the notebook's writer (they run one after the other there).
+pub type TurnSlot = Arc<Mutex<Option<(String, i64)>>>;
+
+/// The conversation to create for a turn when the chat has none yet.
+#[derive(Clone, Debug, Default)]
+pub struct ConvNew {
+    pub title: String,
+    pub context_page: Option<String>,
+    pub pages: Vec<OpenPage>,
 }
 
 impl StoredTurn {
@@ -399,7 +432,18 @@ impl StoredTurn {
             images: t.images.clone(),
             pages: t.pages.clone(),
             open_page: t.open_page.clone(),
+            ended: Ended::Cancelled,
         }
+    }
+
+    /// A question just sent (no answer yet): what [`begin_turn`] stores.
+    pub fn asked(t: &UiTurn) -> Self {
+        Self { answer: String::new(), ended: Ended::Done, ..Self::stopped(t) }
+    }
+
+    /// A failed answer (`message` is the provider's short Spanish reason).
+    pub fn failed(t: &UiTurn, kind: ErrorKind, message: &str, provider: Option<ProviderKind>) -> Self {
+        Self { answer: t.text.clone(), ended: Ended::Failed(Some(kind), message.to_string()), provider, ..Self::stopped(t) }
     }
 
     pub fn from_answer(question: &str, a: &Answer, sent: Sent) -> Self {
@@ -419,6 +463,7 @@ impl StoredTurn {
             images: Vec::new(),
             pages: Vec::new(),
             open_page: None,
+            ended: Ended::Done,
         }
     }
 
@@ -427,7 +472,11 @@ impl StoredTurn {
             id,
             question: self.question,
             text: self.answer,
-            state: TurnState::Done { citations: self.citations, unknown: self.unknown, egress: self.egress, region: self.region, via: self.via, provider: self.provider, model: self.model, truncated: self.truncated },
+            state: match self.ended {
+                Ended::Done => TurnState::Done { citations: self.citations, unknown: self.unknown, egress: self.egress, region: self.region, via: self.via, provider: self.provider, model: self.model, truncated: self.truncated },
+                Ended::Cancelled => TurnState::Cancelled,
+                Ended::Failed(kind, message) => TurnState::Failed { kind: kind.unwrap_or(ErrorKind::Server), message, provider: self.provider },
+            },
             sent: self.sent,
             stored: true,
             acts: self.acts,
@@ -435,6 +484,7 @@ impl StoredTurn {
             images: self.images,
             pages: self.pages,
             open_page: self.open_page,
+            slot: Default::default(),
         }
     }
 }
@@ -538,8 +588,22 @@ pub fn set_conversation_pages(writer: &WriterHandle, id: &str, pages: &[OpenPage
 }
 
 /// Store a question and its answer; returns the answer's message id (the turn's changes are linked to it).
-pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<i64> {
-    let conv = conv.to_string();
+/// The user's message (pictures stored as attachments of the conversation first) and an empty answer marked
+/// «streaming», in a new conversation when `conv` is `None`. Does nothing when the slot is already filled.
+fn begin_in(s: &mut Store, conv: Option<String>, meta: &ConvNew, t: &StoredTurn, slot: &TurnSlot) -> Result<(String, i64)> {
+    if let Some(done) = slot.lock().map_err(|_| anyhow!("estado de Quill bloqueado"))?.clone() {
+        return Ok(done);
+    }
+    let conv = match conv {
+        Some(c) => c,
+        None => {
+            let mut extra = Map::new();
+            if !meta.pages.is_empty() {
+                extra.insert("pages".into(), pages_json(&meta.pages));
+            }
+            s.quill_create_conversation(&meta.title, CONV_KIND, meta.context_page.as_deref(), &extra)?.id
+        }
+    };
     let mut user_extra = Map::new();
     if !t.pages.is_empty() {
         user_extra.insert("pages".into(), pages_json(&t.pages));
@@ -547,8 +611,18 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
     if let Some(o) = &t.open_page {
         user_extra.insert("openPage".into(), Value::String(o.clone()));
     }
-    let images: Vec<(Option<String>, String, Arc<Vec<u8>>, String)> = t.images.iter().map(|i| (i.hash.clone(), i.mime.clone(), i.data.clone(), i.name())).collect();
-    let mut user = QuillNewMessage {
+    if !t.images.is_empty() {
+        let mut list = Vec::new();
+        for i in &t.images {
+            let hash = match &i.hash {
+                Some(h) => h.clone(),
+                None => s.quill_add_chat_image(&conv, &i.data, &i.mime)?.hash,
+            };
+            list.push(json!({ "hash": hash, "mime": i.mime, "name": i.name() }));
+        }
+        user_extra.insert("images".into(), Value::Array(list));
+    }
+    let user = QuillNewMessage {
         role: "user".into(),
         text: t.question.clone(),
         citations: Value::Array(Vec::new()),
@@ -558,6 +632,23 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
         status: folio_store::QUILL_MSG_DONE.into(),
         extra: user_extra,
     };
+    s.quill_append_message(&conv, &user)?;
+    let answer = QuillNewMessage { role: "assistant".into(), status: folio_store::QUILL_MSG_STREAMING.into(), ..Default::default() };
+    let m = s.quill_append_message(&conv, &answer)?;
+    let done = (conv, m.id);
+    *slot.lock().map_err(|_| anyhow!("estado de Quill bloqueado"))? = Some(done.clone());
+    Ok(done)
+}
+
+/// Stores a question as soon as it is sent (owner, 2026-12-15: leaving Quill before the answer must not lose the
+/// conversation). Returns the conversation and the answer's message.
+pub fn begin_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: StoredTurn, slot: TurnSlot) -> Result<(String, i64)> {
+    job(writer, move |s| begin_in(s, conv, &meta, &t, &slot))
+}
+
+/// Writes the answer into the message [`begin_turn`] left (or stores question and answer now if that never
+/// happened): text, citations, provider, and «done», «cancelled» or «failed».
+pub fn end_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: StoredTurn, slot: TurnSlot) -> Result<(String, i64)> {
     let mut extra = Map::new();
     extra.insert("unknown".into(), Value::Bool(t.unknown));
     extra.insert("truncated".into(), Value::Bool(t.truncated));
@@ -579,36 +670,34 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
     if !t.acts.steps.is_empty() {
         extra.insert("acts".into(), t.acts.to_json());
     }
+    let status = match &t.ended {
+        Ended::Done => folio_store::QUILL_MSG_DONE,
+        Ended::Cancelled => folio_store::QUILL_MSG_CANCELLED,
+        Ended::Failed(kind, m) => {
+            extra.insert("error".into(), Value::String(m.clone()));
+            if let Some(k) = kind {
+                extra.insert("errorKind".into(), Value::String(super::service::error_word(*k).into()));
+            }
+            folio_store::QUILL_MSG_FAILED
+        }
+    };
     let change_ids = t.acts.change_ids();
-    let assistant = QuillNewMessage {
-        role: "assistant".into(),
-        text: t.answer.clone(),
-        citations: folio_quill::ask::citations_to_json(&t.citations),
-        egress: Some(folio_quill::ask::egress_to_json(&t.egress)),
-        provider: t.provider.map(|p| p.id().to_string()),
-        model: Some(t.model.clone()),
-        status: folio_store::QUILL_MSG_DONE.into(),
-        extra,
+    let patch = folio_store::QuillMessagePatch {
+        text: Some(t.answer.clone()),
+        citations: Some(folio_quill::ask::citations_to_json(&t.citations)),
+        egress: Some(Some(folio_quill::ask::egress_to_json(&t.egress))),
+        provider: Some(t.provider.map(|p| p.id().to_string())),
+        model: Some(Some(t.model.clone())),
+        status: Some(status.into()),
+        extra: Some(extra),
     };
     job(writer, move |s| {
-        // the pictures first: stored as attachments of the conversation, the message keeps their hashes
-        if !images.is_empty() {
-            let mut list = Vec::new();
-            for (hash, mime, data, name) in &images {
-                let hash = match hash {
-                    Some(h) => h.clone(),
-                    None => s.quill_add_chat_image(&conv, data, mime)?.hash,
-                };
-                list.push(json!({ "hash": hash, "mime": mime, "name": name }));
-            }
-            user.extra.insert("images".into(), Value::Array(list));
-        }
-        s.quill_append_message(&conv, &user)?;
-        let m = s.quill_append_message(&conv, &assistant)?;
+        let (conv, id) = begin_in(s, conv, &meta, &t, &slot)?;
+        s.quill_update_message(id, &patch)?;
         if !change_ids.is_empty() {
-            s.quill_changes_set_message(&change_ids, m.id)?;
+            s.quill_changes_set_message(&change_ids, id)?;
         }
-        Ok(m.id)
+        Ok((conv, id))
     })
 }
 
@@ -636,9 +725,17 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
             }
             "assistant" => {
                 let Some(q) = question.take() else { continue };
-                if m.status != folio_store::QUILL_MSG_DONE {
-                    continue;
-                }
+                // A stopped or failed answer stays with its question (stored when it was sent); one still marked
+                // «streaming» is being written right now by this Folio (the conversation is then shown from
+                // memory, not from here) or was left by a Folio that closed.
+                let ended = match m.status.as_str() {
+                    folio_store::QUILL_MSG_DONE => Ended::Done,
+                    folio_store::QUILL_MSG_CANCELLED => Ended::Cancelled,
+                    _ => match m.extra.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()) {
+                        Some(e) => Ended::Failed(m.extra.get("errorKind").and_then(Value::as_str).and_then(super::service::error_from_word), e.to_string()),
+                        None => Ended::Failed(None, UNFINISHED.to_string()),
+                    },
+                };
                 let b = |k: &str| m.extra.get(k).and_then(Value::as_bool).unwrap_or(false);
                 let mut acts = super::changes::TurnActs::from_json(m.extra.get("acts"));
                 acts.msg_id = Some(m.id);
@@ -668,6 +765,7 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                     images: std::mem::take(&mut asked.0),
                     pages: std::mem::take(&mut asked.1),
                     open_page: asked.2.take(),
+                    ended,
                 });
             }
             _ => {}

@@ -1289,3 +1289,27 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
   4, sin comprobar que lo incluya) y repartir expertos entre gráfica y memoria. Candidato a sustituir a gpt-oss 20B
   como «Grande»; pide descargas de varios ficheros y reglas de hardware nuevas. Sin empezar.
 
+
+## Quill: Copilot, importador único, chat guardado al enviar (2026-12-15)
+
+- **GitHub Copilot como proveedor** (ACP con el Copilot CLI del usuario y su licencia; detalle en
+  `docs/QUILL_ARQUITECTURA.md`, última sección). build.nvidia.com no se añade como proveedor: el dueño solo lo
+  quería para descargar modelos, y sus condiciones de prueba no permiten datos confidenciales (2.6(a)) y dejan
+  usarlos para entrenar (3.3(iv)). En NGC no hay GGUF de los modelos de Folio.
+- **MCP**: órdenes para Claude Code y GitHub Copilot en «Conectar otras apps». Probado en la app que se copian.
+- **Un solo importador de Markdown**:
+  - Quill y el MCP (`anadir_bloques`, `crear_pagina`) usan el de `folio-interop` (`markdown_to_blocks`), el mismo
+    de «Importar Markdown». El analizador propio de `folio-quill` se ha borrado.
+  - Arreglos para lo que llega de Confluence:
+    - fuera «[anchor macro]» y las líneas que son solo una macro;
+    - tablas como tabla;
+    - ```mermaid (o código que parece Mermaid con una etiqueta simple) como diagrama;
+    - el lenguaje del código con los ids de la app.
+- **El chat se guarda al enviar**:
+  - La conversación y la pregunta se guardan en cuanto se envía, con la respuesta «en curso», y la respuesta se
+    completa en el mismo mensaje.
+  - Se puede salir de Quill o abrir otra conversación mientras contesta: sigue en segundo plano y la lista dice
+    «Contestando…».
+  - Si Folio se cierra a medias, la conversación muestra «La respuesta no terminó» y «Preguntar otra vez».
+  - Sin probar: parar una respuesta en segundo plano y borrar esa conversación mientras contesta.
+- Tarjeta de «Salió del equipo»: el texto largo ya no se sale.
