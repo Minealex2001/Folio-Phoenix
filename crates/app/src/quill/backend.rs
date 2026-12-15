@@ -152,6 +152,10 @@ impl ChatProvider for WithContext {
 /// model picker, a refused key) can be tried against a local stand-in without touching any real service. The rest of
 /// the app (egress line, consent, saved preferences) still sees the real address.
 fn test_wire_url(url: &str) -> String {
+    // (a GitHub host for Copilot is not an API address: never rewritten; see `folio_llm::acp`)
+    if url.ends_with(".ghe.com") {
+        return url.to_string();
+    }
     match (super::service::debug_env("FOLIO_QUILL_TEST_SERVER"), url.strip_prefix("https://")) {
         (Some(server), Some(rest)) => format!("{}/{rest}", server.trim_end_matches('/')),
         _ => url.to_string(),

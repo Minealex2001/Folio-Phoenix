@@ -1,4 +1,5 @@
-//! Icon set: a subset of Lucide (ISC licence, see assets/LUCIDE_LICENSE).
+//! Icon set: a subset of Lucide (ISC licence, see assets/LUCIDE_LICENSE); `brand-copilot.svg` is GitHub's Octicon
+//! (MIT, assets/OCTICONS_LICENSE).
 //! Generated from assets/icons; add an SVG there and a line in each list below.
 
 use std::time::Duration;
@@ -19,6 +20,7 @@ pub enum IconName {
     AtSign,
     Bell,
     BrandCaldav,
+    BrandCopilot,
     BrandGoogle,
     BrandIcloud,
     BrandMeet,
@@ -164,6 +166,7 @@ impl IconName {
         IconName::AtSign,
         IconName::Bell,
         IconName::BrandCaldav,
+        IconName::BrandCopilot,
         IconName::BrandGoogle,
         IconName::BrandIcloud,
         IconName::BrandMeet,
@@ -428,6 +431,7 @@ impl IconName {
             IconName::WifiOff => "icons/wifi-off.svg",
             IconName::X => "icons/x.svg",
             IconName::BrandCaldav => "icons/brand-caldav.svg",
+            IconName::BrandCopilot => "icons/brand-copilot.svg",
             IconName::BrandGoogle => "icons/brand-google.svg",
             IconName::BrandIcloud => "icons/brand-icloud.svg",
             IconName::BrandMicrosoft => "icons/brand-microsoft.svg",
@@ -576,6 +580,7 @@ pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
         "icons/wifi-off.svg" => include_bytes!("../assets/icons/wifi-off.svg"),
         "icons/x.svg" => include_bytes!("../assets/icons/x.svg"),
         "icons/brand-caldav.svg" => include_bytes!("../assets/icons/brand-caldav.svg"),
+        "icons/brand-copilot.svg" => include_bytes!("../assets/icons/brand-copilot.svg"),
         "icons/brand-google.svg" => include_bytes!("../assets/icons/brand-google.svg"),
         "icons/brand-icloud.svg" => include_bytes!("../assets/icons/brand-icloud.svg"),
         "icons/brand-microsoft.svg" => include_bytes!("../assets/icons/brand-microsoft.svg"),

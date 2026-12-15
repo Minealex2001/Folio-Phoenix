@@ -215,7 +215,7 @@ impl QuillHub {
                 let kind = *self.setup.key_kind.get_or_insert(super::service::cloud_kinds()[0]);
                 self.setup_key_kind(kind, cx);
             }
-            Some(Path::Copilot) => self.setup_copilot_check(cx),
+            Some(Path::Copilot) => self.setup_copilot_enter(cx),
             Some(Path::Fake) => {
                 self.setup.models = backend::fake_models();
                 if self.setup.model.is_empty() || !self.setup.models.contains(&self.setup.model) {
@@ -555,6 +555,7 @@ impl QuillHub {
                 self.setup.servers.iter().find(|s| s.0 == kind).map(|s| s.1.clone()).unwrap_or_else(|| kind.default_base_url().into())
             }
             k if k.needs_key() => self.setup.key_url(k).ok()?,
+            ProviderKind::Copilot => self.setup.copilot.host.clone(),
             _ => kind.default_base_url().into(),
         };
         Some(ProviderSetup { kind, base_url, model: self.setup.model.clone(), key: self.setup.key_ref(kind), context: None })
@@ -668,6 +669,10 @@ impl QuillHub {
         } else if !c.models.contains(&model) {
             c.models.push(model.clone());
         }
+        if kind == ProviderKind::Copilot {
+            // the GitHub Enterprise host (empty: github.com)
+            c.url = target.base_url.clone();
+        }
         Some((c, model))
     }
 
@@ -745,7 +750,7 @@ impl QuillHub {
         let body = fade_in(div().flex().flex_col().gap(t.space_3).child(body), replay_id("quill-setup-stage", self.setup.epoch), &t);
         let mut d = Dialog::new(title)
             .subtitle(subtitle)
-            .icon(IconName::Sparkles, false)
+            .icon(if self.setup.path == Some(Path::Copilot) && self.setup.stage == Stage::Detail { IconName::BrandCopilot } else { IconName::Sparkles }, false)
             .width(px(600.))
             .layer(true)
             .leaving(leaving)
@@ -810,7 +815,7 @@ impl QuillHub {
             (Path::Engine, IconName::Zap, "Motor de Folio", "En este equipo, sin instalar nada. Folio descarga un modelo adecuado a tu equipo.", Some("Recomendada")),
             (Path::Server, IconName::Monitor, "Un servidor que ya tienes", "Ollama o LM Studio, si ya los tienes abiertos en este equipo.", Some("Recomendada")),
             (Path::Key, IconName::KeyRound, "Con tu clave", "Mistral (empresa europea, recomendada), OpenAI, Claude, Gemini, Meta o DeepSeek. Lo que Quill lea para responder va a ese proveedor.", None),
-            (Path::Copilot, IconName::GitBranch, "GitHub Copilot", "Con tu licencia de Copilot, también la de empresa, a través del Copilot CLI de este equipo. Lo que Quill lea para responder va a GitHub.", None),
+            (Path::Copilot, IconName::BrandCopilot, "GitHub Copilot", "Con tu licencia de Copilot, también la de empresa, a través del Copilot CLI de este equipo. Lo que Quill lea para responder va a GitHub.", None),
         ];
         if super::service::fake_mode() {
             paths.push((Path::Fake, IconName::Puzzle, "Proveedor de prueba", "Solo en compilaciones de desarrollo: respuestas fijas, sin modelo.", None));

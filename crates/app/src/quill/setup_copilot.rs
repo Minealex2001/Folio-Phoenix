@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use folio_llm::{ErrorKind, ProviderKind};
+use folio_ui::forms::Segmented;
+use folio_ui::motion::{fade_in, replay_id};
 use folio_ui::prelude::*;
 use folio_ui::surfaces::CalloutTone;
 use gpui::prelude::*;
@@ -40,6 +42,8 @@ pub enum Step {
     Ready,
     /// It did not answer: why.
     Failed(String),
+    /// «GitHub Enterprise» chosen and its domain not written (or not valid) yet.
+    NeedHost,
 }
 
 #[derive(Default)]
@@ -51,6 +55,14 @@ pub struct CopilotState {
     pub link: Option<String>,
     /// Why the last sign-in did not end well.
     pub note: Option<String>,
+    /// The account is on a GitHub Enterprise Cloud with data residency (`*.ghe.com`), not on github.com.
+    pub enterprise: bool,
+    /// Its host, normalized (`https://empresa.ghe.com`); empty: github.com.
+    pub host: String,
+    /// Why the domain written cannot be used.
+    pub host_error: Option<String>,
+    /// Bumped by every check, to drop the answer of an older one (another domain).
+    check_epoch: usize,
 }
 
 impl CopilotState {
@@ -71,6 +83,74 @@ enum LoginMsg {
 }
 
 impl QuillHub {
+    /// Entering the Copilot step: the account of the saved connection (github.com or its enterprise domain), then
+    /// the check.
+    pub(crate) fn setup_copilot_enter(&mut self, cx: &mut Context<Self>) {
+        let saved = self
+            .setup
+            .editing
+            .clone()
+            .filter(|c| c.kind == ProviderKind::Copilot)
+            .or_else(|| self.prefs.connections.iter().find(|c| c.kind == ProviderKind::Copilot).cloned())
+            .and_then(|c| c.custom_url())
+            .unwrap_or_default();
+        let st = &mut self.setup.copilot;
+        st.host = saved.clone();
+        st.enterprise = !saved.is_empty();
+        st.host_error = None;
+        let shown = saved.strip_prefix("https://").unwrap_or(&saved).to_string();
+        self.ghe_field.update(cx, |f, cx| f.set_value(&shown, cx));
+        self.setup_copilot_check(cx);
+    }
+
+    /// «github.com» | «GitHub Enterprise».
+    pub(crate) fn setup_copilot_enterprise(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.setup.copilot.enterprise == on {
+            return;
+        }
+        self.setup.copilot.enterprise = on;
+        self.setup_copilot_host_edited(true, cx);
+    }
+
+    /// The domain field changed (`submit`: Intro, or the account switch: check again with it).
+    pub(crate) fn setup_copilot_host_edited(&mut self, submit: bool, cx: &mut Context<Self>) {
+        let st = &mut self.setup.copilot;
+        st.host_error = None;
+        if !submit {
+            cx.notify();
+            return;
+        }
+        let typed = self.ghe_field.read(cx).value().to_string();
+        let st = &mut self.setup.copilot;
+        if !st.enterprise {
+            st.host.clear();
+        } else {
+            match folio_llm::acp::normalize_host(&typed) {
+                Some(h) if !h.is_empty() => st.host = h,
+                Some(_) if typed.trim().is_empty() => {
+                    st.host.clear();
+                    st.stop_login();
+                    st.step = Step::NeedHost;
+                    cx.notify();
+                    return;
+                }
+                // «github.com» typed as the enterprise domain: that is the other option
+                Some(_) => {
+                    st.enterprise = false;
+                    st.host.clear();
+                }
+                None => {
+                    st.host_error = Some("Escribe solo el dominio, por ejemplo «empresa.ghe.com».".into());
+                    st.stop_login();
+                    st.step = Step::NeedHost;
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        self.setup_copilot_check(cx);
+    }
+
     /// Looks for the CLI and asks it for its models: that also says whether it is signed in.
     pub(crate) fn setup_copilot_check(&mut self, cx: &mut Context<Self>) {
         self.setup.copilot.stop_login();
@@ -78,15 +158,23 @@ impl QuillHub {
         self.setup.models.clear();
         self.setup.recommended.clear();
         self.setup.test = None;
+        if self.setup.copilot.enterprise && self.setup.copilot.host.is_empty() {
+            self.setup.copilot.step = Step::NeedHost;
+            cx.notify();
+            return;
+        }
         let epoch = self.setup.epoch;
+        self.setup.copilot.check_epoch += 1;
+        let check = self.setup.copilot.check_epoch;
+        let host = self.setup.copilot.host.clone();
         self.setup.work = Some(cx.spawn(async move |this, cx| {
-            let res = run_blocking(|| match folio_llm::acp::find_cli() {
+            let res = run_blocking(move || match folio_llm::acp::find_cli() {
                 None => Err(None),
-                Some(_) => backend::list_models(ProviderKind::Copilot, "", None).map_err(Some),
+                Some(_) => backend::list_models(ProviderKind::Copilot, &host, None).map_err(Some),
             })
             .await;
             this.update(cx, |this, cx| {
-                if this.setup.epoch != epoch {
+                if this.setup.epoch != epoch || this.setup.copilot.check_epoch != check {
                     return;
                 }
                 this.setup.copilot.step = match res {
@@ -120,7 +208,7 @@ impl QuillHub {
             cx.notify();
             return;
         };
-        let mut child = match folio_llm::acp::start_login(&cli) {
+        let mut child = match folio_llm::acp::start_login(&cli, &self.setup.copilot.host) {
             Ok(c) => c,
             Err(_) => {
                 self.setup.copilot.note = Some("No se pudo abrir el inicio de sesión de Copilot.".into());
@@ -221,9 +309,11 @@ impl QuillHub {
                     .child(div().text_color(t.text_muted).child(text)),
             )
         };
+        col = col.child(self.setup_copilot_account(t, cx));
         let again = |id: &'static str, cx: &mut Context<Self>| Button::new(id, "Buscar de nuevo").sm().ghost().icon(IconName::RefreshCw).on_click(cx.listener(|this, _, _, cx| this.setup_copilot_check(cx)));
         match self.setup.copilot.step.clone() {
-            Step::Checking => return busy_line(t, "Buscando GitHub Copilot CLI en este equipo…").into_any_element(),
+            Step::NeedHost => {}
+            Step::Checking => col = col.child(busy_line(t, "Buscando GitHub Copilot CLI en este equipo…")),
             Step::Missing => {
                 col = col.child(callout(
                     CalloutTone::Warning,
@@ -245,7 +335,8 @@ impl QuillHub {
                     IconName::LogIn,
                     "Copilot está instalado, pero sin sesión iniciada",
                     format!(
-                        "Inicia sesión con tu cuenta de GitHub (la de la empresa si tu licencia es de empresa). Se abre el navegador; la sesión la guarda Copilot en {}, no Folio.",
+                        "Inicia sesión con tu cuenta de {}. Se abre el navegador; la sesión la guarda Copilot en {}, no Folio.",
+                        self.setup_copilot_where(),
                         crate::wording::key_store()
                     ),
                 ));
@@ -277,12 +368,53 @@ impl QuillHub {
                 col = col.child(div().flex().child(again("quill-copilot-retry", cx)));
             }
             Step::Ready => {
-                col = col.child(line(t, IconName::CircleCheck, t.success, "Sesión iniciada en GitHub Copilot.".to_string()));
+                col = col.child(line(t, IconName::CircleCheck, t.success, format!("Sesión iniciada en GitHub Copilot ({}).", self.setup_copilot_where())));
                 col = col.child(self.setup_models_list(t, cx));
                 if let Some(n) = super::service::provider_note(ProviderKind::Copilot, None) {
                     col = col.child(div().text_size(t.text_xs).text_color(t.text_faint).child(n));
                 }
             }
+        }
+        col.into_any_element()
+    }
+}
+
+impl QuillHub {
+    /// «github.com» or the enterprise domain, for sentences.
+    fn setup_copilot_where(&self) -> String {
+        let h = &self.setup.copilot.host;
+        if h.is_empty() { "github.com".into() } else { h.trim_start_matches("https://").to_string() }
+    }
+
+    /// Where the Copilot licence lives: github.com, or a GitHub Enterprise Cloud with data residency (`*.ghe.com`).
+    fn setup_copilot_account(&mut self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let ent = self.setup.copilot.enterprise;
+        let hub = cx.entity();
+        let mut col = div().flex().flex_col().gap(t.space_1_5).child(
+            div().flex().items_center().gap(t.space_3).child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Cuenta de GitHub")).child(
+                Segmented::new("quill-copilot-account", vec![("github.com".into(), None), ("Empresa".into(), None)], usize::from(ent))
+                    .on_select(move |i, _, cx| hub.update(cx, |this, cx| this.setup_copilot_enterprise(i == 1, cx))),
+            ),
+        );
+        if ent {
+            let err = self.setup.copilot.host_error.clone();
+            let body = div()
+                .flex()
+                .flex_col()
+                .gap(t.space_1)
+                .child(div().text_size(t.text_sm).text_color(t.text_secondary).child("Dominio de GitHub Enterprise de tu empresa"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(t.space_2)
+                        .child(div().flex_1().child(self.ghe_field.clone()))
+                        .child(Button::new("quill-copilot-host-ok", "Comprobar").sm().on_click(cx.listener(|this, _, _, cx| this.setup_copilot_host_edited(true, cx)))),
+                )
+                .child(div().text_size(t.text_xs).text_color(if err.is_some() { t.danger } else { t.text_faint }).child(err.unwrap_or_else(|| {
+                    "El de GitHub Enterprise con residencia de datos, el que ves en la barra del navegador al entrar en GitHub (por ejemplo, empresa.ghe.com). Pulsa Intro para comprobarlo.".into()
+                })));
+            col = col.child(fade_in(body, replay_id("quill-copilot-host", 0), t));
         }
         col.into_any_element()
     }

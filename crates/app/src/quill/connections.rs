@@ -420,7 +420,7 @@ pub fn kind_icon(kind: ProviderKind) -> IconName {
         ProviderKind::Embedded => IconName::Zap,
         ProviderKind::Ollama | ProviderKind::LmStudio => IconName::Monitor,
         ProviderKind::Fake => IconName::Puzzle,
-        ProviderKind::Copilot => IconName::GitBranch,
+        ProviderKind::Copilot => IconName::BrandCopilot,
         _ => IconName::Cloud,
     }
 }

@@ -252,6 +252,9 @@ impl QuillHub {
                 });
             }
         }
+        if c.kind == ProviderKind::Copilot {
+            facts.push(c.custom_url().map(|u| u.trim_start_matches("https://").to_string()).unwrap_or_else(|| "github.com".into()));
+        }
         if c.kind.needs_key() {
             facts.push(match keys::known(&c.id) {
                 Some(KeyPlace::Keyring) => "clave guardada".into(),
@@ -316,7 +319,7 @@ impl QuillHub {
             .bg(if on { t.surface_sunken } else { t.bg_content })
             .child(head);
         // Where it sends, said where it is seen: the notice of a provider with no EU option, the region's note.
-        if c.custom_url().is_none() {
+        if c.custom_url().is_none() || c.kind == ProviderKind::Copilot {
             if let Some(n) = super::service::no_eu_notice(c.kind) {
                 card = card.child(Callout::new().tone(folio_ui::surfaces::CalloutTone::Warning).icon(IconName::TriangleAlert).text(n));
             } else if let Some(n) = super::service::provider_note(c.kind, c.region_for()) {

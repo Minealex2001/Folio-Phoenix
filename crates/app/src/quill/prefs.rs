@@ -107,8 +107,9 @@ impl Connection {
     }
 
     /// The user's own address for a provider with a key, if any.
+    /// GitHub Copilot: the GitHub Enterprise host (`https://empresa.ghe.com`), if any.
     pub fn custom_url(&self) -> Option<String> {
-        if !self.kind.needs_key() {
+        if !self.kind.needs_key() && self.kind != ProviderKind::Copilot {
             return None;
         }
         Some(self.url.trim().trim_end_matches('/').to_string()).filter(|u| !u.is_empty())

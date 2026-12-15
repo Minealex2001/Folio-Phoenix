@@ -385,6 +385,12 @@ Pedido por el dueño: usar en Quill su licencia de Copilot (también la de la em
     el CLI por si no se abre.
   - Elegir modelo, «Probar» y «Usar».
   - Una sola conexión Copilot.
+  - «Cuenta de GitHub»: github.com o «Empresa» (GitHub Enterprise Cloud con residencia de datos, `*.ghe.com`). El
+    dominio se guarda en la conexión (`url`). Se pasa como `copilot login --host https://<dominio>` y como
+    `COPILOT_GH_HOST=<dominio>` al proceso ACP, solo para ese proceso. Fuente: `copilot login --help` y
+    `copilot help environment` (1.0.126). Probado con el CLI de imitación: llegan `--host` y la variable.
+- Icono: el Octicon «copilot» de GitHub (MIT, `crates/ui/assets/OCTICONS_LICENSE`), solo para nombrar GitHub
+  Copilot.
 - Es nube: pide permiso antes de la primera pregunta (`ProviderKind::is_cloud`), dice «Salió del equipo: GitHub
   Copilot» y avisa de que cada pregunta gasta créditos o peticiones premium de la licencia.
 - **Probado**:

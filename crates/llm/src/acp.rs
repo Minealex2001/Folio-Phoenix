@@ -90,28 +90,62 @@ fn command(cli: &Path, args: &[String]) -> Command {
     c
 }
 
-/// Starts `copilot login` (the browser sign-in; the token goes to the system credential store, never through
-/// Folio). Returns the process: it ends when the sign-in is done (exit status 0) or fails.
-pub fn start_login(cli: &Path) -> std::io::Result<Child> {
-    command(cli, &["login".into(), "--web-flow".into()]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+/// The GitHub host of a GitHub Enterprise Cloud with data residency, as the user types it («empresa.ghe.com»,
+/// «https://empresa.ghe.com/»): `https://<host>`, or `None` if it is not a bare host name. Empty: github.com
+/// (`Some("")`).
+///
+/// `copilot login --help` (1.0.126): «Use --host to authenticate with a GitHub Enterprise Cloud instance that uses
+/// data residency (e.g., https://example.ghe.com)»; `copilot help environment`: `COPILOT_GH_HOST` is «GitHub
+/// hostname used only by Copilot CLI for authentication and API requests» (e.g. «mycompany.ghe.com»). Docs:
+/// <https://docs.github.com/en/enterprise-cloud@latest/admin/data-residency/about-github-enterprise-cloud-with-data-residency>.
+pub fn normalize_host(typed: &str) -> Option<String> {
+    let t = typed.trim();
+    let t = t.strip_prefix("https://").unwrap_or(t).trim_end_matches('/');
+    if t.is_empty() || t.eq_ignore_ascii_case("github.com") {
+        return Some(String::new());
+    }
+    let ok = t.len() <= 253
+        && t.contains('.')
+        && t.split('.').all(|l| !l.is_empty() && l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    ok.then(|| format!("https://{}", t.to_ascii_lowercase()))
 }
 
-/// GitHub Copilot through its CLI's ACP server.
+/// The bare host name of a normalized host URL (what `COPILOT_GH_HOST` takes).
+fn host_name(url: &str) -> &str {
+    url.strip_prefix("https://").unwrap_or(url).trim_end_matches('/')
+}
+
+/// Starts `copilot login` (the browser sign-in; the token goes to the system credential store, never through
+/// Folio), on github.com or on `host` (a GitHub Enterprise Cloud with data residency, from [`normalize_host`]).
+/// Returns the process: it ends when the sign-in is done (exit status 0) or fails.
+pub fn start_login(cli: &Path, host: &str) -> std::io::Result<Child> {
+    let mut args = vec!["login".to_string(), "--web-flow".to_string()];
+    if !host.is_empty() {
+        args.push("--host".into());
+        args.push(host.to_string());
+    }
+    command(cli, &args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+}
+
+/// GitHub Copilot through its CLI's ACP server. `cfg.base_url`: the GitHub host for a GitHub Enterprise Cloud with
+/// data residency (`https://empresa.ghe.com`, [`normalize_host`]); empty: github.com.
 pub struct CopilotAcp {
     cfg: ProviderConfig,
+    cli: Option<PathBuf>,
 }
 
 impl CopilotAcp {
     pub fn new(cfg: ProviderConfig) -> Self {
-        Self { cfg }
+        Self { cfg, cli: None }
+    }
+
+    /// With this CLI rather than the one found (tests).
+    pub fn with_cli(cfg: ProviderConfig, cli: PathBuf) -> Self {
+        Self { cfg, cli: Some(cli) }
     }
 
     fn cli(&self) -> Result<PathBuf, LlmError> {
-        let set = self.cfg.base_url.trim();
-        if !set.is_empty() {
-            return Ok(PathBuf::from(set));
-        }
-        find_cli().ok_or_else(|| LlmError::new(ErrorKind::Engine, NOT_INSTALLED))
+        self.cli.clone().or_else(find_cli).ok_or_else(|| LlmError::new(ErrorKind::Engine, NOT_INSTALLED))
     }
 
     fn start(&self) -> Result<Session, LlmError> {
@@ -122,7 +156,8 @@ impl CopilotAcp {
             args.push("--model".into());
             args.push(model.into());
         }
-        Session::start(&cli, &args, self.cfg.timeout)
+        let host = host_name(self.cfg.base_url.trim());
+        Session::start(&cli, &args, (!host.is_empty()).then_some(host), self.cfg.timeout)
     }
 }
 
@@ -264,9 +299,14 @@ struct Session {
 }
 
 impl Session {
-    fn start(cli: &Path, args: &[String], timeout: Duration) -> Result<Self, LlmError> {
+    fn start(cli: &Path, args: &[String], host: Option<&str>, timeout: Duration) -> Result<Self, LlmError> {
         let cwd = tempfile::Builder::new().prefix("folio-copilot-").tempdir().map_err(|_| LlmError::new(ErrorKind::Engine, "No se pudo preparar una carpeta temporal para Copilot."))?;
-        let mut child = command(cli, args)
+        let mut cmd = command(cli, args);
+        if let Some(h) = host {
+            // the user's GitHub Enterprise Cloud (data residency), for this process only
+            cmd.env("COPILOT_GH_HOST", h);
+        }
+        let mut child = cmd
             .current_dir(cwd.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -450,6 +490,19 @@ mod tests {
     }
 
     #[test]
+    fn enterprise_hosts() {
+        assert_eq!(normalize_host("").as_deref(), Some(""));
+        assert_eq!(normalize_host(" github.com ").as_deref(), Some(""));
+        assert_eq!(normalize_host("Empresa.ghe.com").as_deref(), Some("https://empresa.ghe.com"));
+        assert_eq!(normalize_host("https://empresa.ghe.com/").as_deref(), Some("https://empresa.ghe.com"));
+        assert_eq!(normalize_host("https://empresa.ghe.com/login"), None);
+        assert_eq!(normalize_host("http://empresa.ghe.com"), None);
+        assert_eq!(normalize_host("empresa"), None);
+        assert_eq!(normalize_host("a b.ghe.com"), None);
+        assert_eq!(host_name("https://empresa.ghe.com"), "empresa.ghe.com");
+    }
+
+    #[test]
     fn errors_say_what_to_do() {
         assert_eq!(rpc_error(&json!({"code":-32000,"message":"Authentication required"})).kind, ErrorKind::Auth);
         assert_eq!(rpc_error(&json!({"code":-32603,"message":"Rate limit exceeded"})).kind, ErrorKind::RateLimit);
@@ -470,6 +523,7 @@ mod tests {
             format!(
                 r#"#!/bin/sh
 echo "$@" > "{log}.args"
+echo "$COPILOT_GH_HOST" > "{log}.host"
 read l; echo '{{"jsonrpc":"2.0","id":0,"result":{{"protocolVersion":1,"agentCapabilities":{{}},"authMethods":[]}}}}'
 read l; echo '{{"jsonrpc":"2.0","id":1,"result":{{"sessionId":"s1"}}}}'
 read -r l; printf "%s\\n" "$l" > "{log}.prompt"
@@ -485,8 +539,8 @@ read l
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: script.display().to_string(), model: "gpt-x".into(), api_key: None, timeout: Duration::from_secs(10) };
-        let p = CopilotAcp::new(cfg);
+        let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: "https://empresa.ghe.com".into(), model: "gpt-x".into(), api_key: None, timeout: Duration::from_secs(10) };
+        let p = CopilotAcp::with_cli(cfg, script.clone());
         let mut out = String::new();
         let req = ChatRequest { messages: vec![msg(Role::System, "Eres Quill."), msg(Role::User, "Hola")], ..Default::default() };
         let done = p.chat(&req, &CancelToken::new(), &mut |e| if let ChatEvent::Token(t) = e { out.push_str(&t) }).unwrap();
@@ -500,6 +554,7 @@ read l
         assert!(prompt["params"]["prompt"][0]["text"].as_str().unwrap().ends_with("Usuario:\nHola"));
         let args = std::fs::read_to_string(format!("{}.args", log.display())).unwrap();
         assert_eq!(args.trim(), "--acp --stdio --available-tools --no-auto-update --model gpt-x");
+        assert_eq!(std::fs::read_to_string(format!("{}.host", log.display())).unwrap().trim(), "empresa.ghe.com");
         // Quill's own tools are not offered: it asks again without them
         let with_tools = ChatRequest { tools: vec![ToolSpec { name: "x".into(), description: String::new(), parameters: json!({}) }], ..Default::default() };
         assert_eq!(p.chat(&with_tools, &CancelToken::new(), &mut |_| {}).unwrap_err().kind, ErrorKind::ToolsUnsupported);
@@ -517,10 +572,10 @@ read l
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: script.display().to_string(), model: String::new(), api_key: None, timeout: Duration::from_secs(10) };
-        let e = CopilotAcp::new(cfg).chat(&ChatRequest { messages: vec![msg(Role::User, "hola")], ..Default::default() }, &CancelToken::new(), &mut |_| {}).unwrap_err();
+        let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: String::new(), model: String::new(), api_key: None, timeout: Duration::from_secs(10) };
+        let e = CopilotAcp::with_cli(cfg, script.clone()).chat(&ChatRequest { messages: vec![msg(Role::User, "hola")], ..Default::default() }, &CancelToken::new(), &mut |_| {}).unwrap_err();
         assert_eq!(e.kind, ErrorKind::Auth);
-        let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: "/no/existe/copilot".into(), model: String::new(), api_key: None, timeout: Duration::from_secs(10) };
-        assert_eq!(CopilotAcp::new(cfg).list_models().unwrap_err().kind, ErrorKind::Engine);
+        let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: String::new(), model: String::new(), api_key: None, timeout: Duration::from_secs(10) };
+        assert_eq!(CopilotAcp::with_cli(cfg, "/no/existe/copilot".into()).list_models().unwrap_err().kind, ErrorKind::Engine);
     }
 }

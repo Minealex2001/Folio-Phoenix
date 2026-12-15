@@ -229,6 +229,8 @@ pub struct QuillHub {
     pub(crate) key_field: Entity<TextField>,
     /// «Avanzado › Dirección del servidor» in the set-up flow.
     pub(crate) url_field: Entity<TextField>,
+    /// GitHub Copilot: the domain of a GitHub Enterprise Cloud with data residency (`setup_copilot.rs`).
+    pub(crate) ghe_field: Entity<TextField>,
     /// Several connections: the chip's menu, removing one (connections.rs).
     pub(crate) conns: super::connections::ConnUi,
     /// The panel shows the conversation list instead of the conversation.
@@ -307,11 +309,17 @@ impl QuillHub {
         let rename_field = cx.new(|cx| TextField::plain("quill-rename", "Nombre de la conversación", cx).max_chars(120));
         let key_field = cx.new(|cx| TextField::secret("quill-key", "Pega aquí tu clave", cx).max_chars(400));
         let url_field = cx.new(|cx| TextField::plain("quill-url", "https://…", cx).max_chars(300));
+        let ghe_field = cx.new(|cx| TextField::plain("quill-ghe", "empresa.ghe.com", cx).max_chars(260));
         let conns = super::connections::ConnUi::new(cx);
         let subs = vec![
             cx.subscribe(&url_field, |this, _, ev: &FieldEvent, cx| match ev {
                 FieldEvent::Changed => this.setup_url_edited(false, cx),
                 FieldEvent::Submit => this.setup_url_edited(true, cx),
+                FieldEvent::Escape => {}
+            }),
+            cx.subscribe(&ghe_field, |this, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Changed => this.setup_copilot_host_edited(false, cx),
+                FieldEvent::Submit => this.setup_copilot_host_edited(true, cx),
                 FieldEvent::Escape => {}
             }),
             cx.subscribe(&key_field, |this, _, ev: &FieldEvent, cx| {
@@ -373,6 +381,7 @@ impl QuillHub {
             rename_field,
             key_field,
             url_field,
+            ghe_field,
             conns,
             panel_history: false,
             renaming: None,
