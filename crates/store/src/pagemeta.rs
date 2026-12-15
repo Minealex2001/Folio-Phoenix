@@ -9,10 +9,13 @@
 //!   `{"kind": "image", "value": "<attachment path or https URL>"}`, plus an optional
 //!   `"offset"` (0..=100, vertical position of an image).
 //! - `isFolder`: `true` (absent = page).
-//! - `properties`: array of `{"id", "name", "type", "value"?, "options"?}`, `type` one of
-//!   text, number, date (ms since epoch), select, status, url, checkbox.
+//! - `properties`: array of `{"id", "name", "type", "value"?, "options"?, "visibility"?}`, `type` one of
+//!   text, number, date (ms since epoch), select, status, url, checkbox (the previous Folio's) and
+//!   multi_select (value: array of strings; Notion's multi-select). `visibility`: "always" (default,
+//!   absent), "hideEmpty" or "hidden" — Notion's three choices; hidden is not deleted.
 //! - `tags`: array of strings, trimmed, no duplicates.
 //! - `fullWidth`: `true` (absent = normal width).
+//! - `propsCollapsed`: `true` (absent = the properties section is open).
 
 use anyhow::{Result, bail};
 use folio_core::PageMeta;
@@ -22,10 +25,13 @@ use serde_json::{Map, Value};
 use crate::store::{Store, extra_from_sql, log_op};
 
 /// The `extra` keys `set_page_field` accepts.
-pub const PAGE_FIELDS: &[&str] = &["description", "cover", "isFolder", "properties", "tags", "fullWidth"];
+pub const PAGE_FIELDS: &[&str] = &["description", "cover", "isFolder", "properties", "tags", "fullWidth", "propsCollapsed"];
 
 /// Property types of the previous Folio, in its order.
-pub const PROPERTY_TYPES: &[&str] = &["text", "number", "date", "select", "status", "url", "checkbox"];
+pub const PROPERTY_TYPES: &[&str] = &["text", "number", "date", "select", "status", "url", "checkbox", "multi_select"];
+
+/// Visibility choices of a property (absent = "always").
+pub const PROPERTY_VISIBILITY: &[&str] = &["always", "hideEmpty", "hidden"];
 
 /// Default options of a new «Estado» property.
 pub const DEFAULT_STATUS: &[&str] = &["Sin empezar", "En curso", "Hecho"];
@@ -37,12 +43,13 @@ fn check(key: &str, v: &Value) -> Result<()> {
             matches!(o.get("kind").and_then(Value::as_str), Some("color" | "image"))
                 && o.get("value").is_some_and(Value::is_string)
         }),
-        "isFolder" | "fullWidth" => v.is_boolean(),
+        "isFolder" | "fullWidth" | "propsCollapsed" => v.is_boolean(),
         "properties" => v.as_array().is_some_and(|a| {
             a.iter().all(|p| {
                 p.get("id").is_some_and(Value::is_string)
                     && p.get("name").is_some_and(Value::is_string)
                     && p.get("type").and_then(Value::as_str).is_some_and(|t| PROPERTY_TYPES.contains(&t))
+                    && p.get("visibility").is_none_or(|v| v.as_str().is_some_and(|v| PROPERTY_VISIBILITY.contains(&v)))
             })
         }),
         "tags" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
@@ -62,7 +69,7 @@ fn normalise(key: &str, v: Option<Value>) -> Option<Value> {
             let s = s.trim().to_string();
             (!s.is_empty()).then_some(Value::String(s))
         }
-        ("isFolder" | "fullWidth", Some(Value::Bool(false))) => None,
+        ("isFolder" | "fullWidth" | "propsCollapsed", Some(Value::Bool(false))) => None,
         ("tags", Some(Value::Array(a))) => {
             let mut seen = Vec::<String>::new();
             for t in a.into_iter().filter_map(|t| t.as_str().map(|s| s.trim().to_string())) {
@@ -223,6 +230,9 @@ mod tests {
         assert!(s.set_page_field(&p.id, "cover", Some(json!({"kind": "video", "value": "x"}))).is_err());
         assert!(s.set_page_field(&p.id, "properties", Some(json!([{"id": "1", "name": "n", "type": "bogus"}]))).is_err());
         assert!(s.set_page_field(&p.id, "isFolder", Some(json!("yes"))).is_err());
+        assert!(s.set_page_field(&p.id, "properties", Some(json!([{"id": "1", "name": "n", "type": "text", "visibility": "sometimes"}]))).is_err());
+        s.set_page_field(&p.id, "properties", Some(json!([{"id": "1", "name": "Etiquetas", "type": "multi_select", "value": ["a"], "visibility": "hideEmpty"}]))).unwrap();
+        s.set_page_field(&p.id, "propsCollapsed", Some(json!(true))).unwrap();
     }
 
     #[test]

@@ -59,5 +59,5 @@ pub use trash::{PurgeReport, parse_iso8601_ms};
 pub use trashops::{TrashRestore, TrashedPage};
 pub use v1io::{Cancelled, ExportReport, ImportReport, PageProgress};
 pub use bulk::NewPage;
-pub use pagemeta::{DEFAULT_STATUS, PAGE_FIELDS, PROPERTY_TYPES};
+pub use pagemeta::{DEFAULT_STATUS, PAGE_FIELDS, PROPERTY_TYPES, PROPERTY_VISIBILITY};
 pub use queries::{Activity, ActivityKind, RecentPage, TaskFilter, TaskItem, TaskKind, TaskPriority};
