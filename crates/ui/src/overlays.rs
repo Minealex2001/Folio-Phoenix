@@ -1626,6 +1626,8 @@ impl RenderOnce for ToastStack {
 /// One result row of the [`CommandPalette`].
 pub struct PaletteItem {
     icon: IconName,
+    /// Shown instead of the icon (a page's own emoji).
+    emoji: Option<SharedString>,
     title: SharedString,
     detail: Option<SharedString>,
     /// Byte ranges of `detail` drawn stronger (search hits).
@@ -1640,7 +1642,12 @@ pub struct PaletteItem {
 impl PaletteItem {
     /// A result with an icon and a title.
     pub fn new(icon: IconName, title: impl Into<SharedString>) -> Self {
-        Self { icon, title: title.into(), detail: None, detail_hits: Vec::new(), shortcut: None, section: None, selected: false, on_click: None }
+        Self { icon, emoji: None, title: title.into(), detail: None, detail_hits: Vec::new(), shortcut: None, section: None, selected: false, on_click: None }
+    }
+    /// The page's own icon (an emoji), shown instead of the icon.
+    pub fn emoji(mut self, emoji: Option<SharedString>) -> Self {
+        self.emoji = emoji.filter(|e| !e.trim().is_empty());
+        self
     }
     /// Secondary text (path, notebook) after the title.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -1750,7 +1757,20 @@ impl RenderOnce for CommandPalette {
                 .gap(t.space_3)
                 .px(t.space_3)
                 .rounded(t.radius_md)
-                .child(Icon::new(item.icon).size(t.icon_md).color(if item.selected { t.accent } else { t.text_secondary }))
+                .child(match item.emoji.take() {
+                    Some(e) => div()
+                        .flex_none()
+                        .w(t.icon_md)
+                        .flex()
+                        .justify_center()
+                        .text_size(t.text_md)
+                        .child(e)
+                        .into_any_element(),
+                    None => Icon::new(item.icon)
+                        .size(t.icon_md)
+                        .color(if item.selected { t.accent } else { t.text_secondary })
+                        .into_any_element(),
+                })
                 .child(
                     div()
                         .flex_1()

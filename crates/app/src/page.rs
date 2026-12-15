@@ -20,7 +20,6 @@ use gpui::{
     div, fill, list, point, prelude::*, px, size, Bounds,
 };
 
-use folio_ui::prelude::Breadcrumb;
 use folio_ui::surfaces::EmptyState;
 use folio_ui::{IconName, Tokens};
 
@@ -103,6 +102,9 @@ pub enum PageEvent {
     OpenPageInNewTab { page_id: String },
     /// A page was created from the `@` menu: the tree has to be read again.
     PageCreated,
+    /// The page's icon or one of its header fields (description, cover, properties, tags) was
+    /// stored: tree rows and tabs show the new icon.
+    MetaChanged { page_id: String },
 }
 
 /// Inline formatting the toolbar can apply.
@@ -278,6 +280,8 @@ pub struct PageView {
     pub(crate) sel: crate::selection::SelState,
     /// Quill inside the editor: menu, prompt bar, proposal (see `page_quill.rs`).
     pub(crate) quill: crate::page_quill::InlineState,
+    /// Header fields and popovers (see `page_header.rs`).
+    pub(crate) hdr: crate::page_header::HeaderUi,
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
@@ -445,6 +449,7 @@ impl PageView {
             ext: crate::page_ext::PageExt::new(),
             sel: Default::default(),
             quill: Default::default(),
+            hdr: crate::page_header::HeaderUi::new(),
         }
     }
 
@@ -491,6 +496,7 @@ impl PageView {
         self.ext.k.boards_dirty = true;
         self.ext.db.dirty = true;
         self.last_change = Instant::now();
+        self.touch_edited();
         self.send_changes();
         self.quill_check(cx);
         cx.emit(PageEvent::Changed);
@@ -555,6 +561,7 @@ impl PageView {
         self.stats_dirty = false;
         self.crumbs.clear();
         self.reset_ext(cx);
+        self.reset_header(cx);
         cx.emit(PageEvent::Changed);
         cx.notify();
     }
@@ -882,7 +889,7 @@ impl PageView {
         let mut rows = Vec::with_capacity(self.visible.len() + 2);
         rows.push(RowInfo {
             uid: HEADER_UID,
-            shape: Shape::Header { emoji: self.emoji.is_some() },
+            shape: Shape::Header { emoji: self.emoji.is_some(), extra: self.header_extra_height(&m) },
             depth: 0,
             chars: self.title.len().max(8) as u32,
             newlines: 0,
@@ -1246,7 +1253,11 @@ impl PageView {
         self.doc.history.seal();
         self.ext.editing_cell = None;
         self.close_slash(cx);
+        if self.hdr.target == crate::page_header::HeaderText::Description {
+            self.commit_description(cx);
+        }
         self.editing_title = true;
+        self.hdr.target = crate::page_header::HeaderText::Title;
         let editor = self.ensure_editor(window, cx);
         let text = self.title.to_string();
         let end = text.len();
@@ -1276,6 +1287,10 @@ impl PageView {
     }
 
     pub(crate) fn on_title_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hdr.target == crate::page_header::HeaderText::Description {
+            self.on_description_event(ev, window, cx);
+            return;
+        }
         match ev {
             EditorEvent::Edited { .. } => {
                 let Some((text, _)) = self.editor_state(cx) else { return };
@@ -1753,7 +1768,7 @@ impl PageView {
 
     pub(crate) fn render_row(&self, row: usize, weak: &WeakEntity<Self>, theme: &Theme, tk: &folio_ui::Tokens, cx: &App) -> AnyElement {
         let inner: AnyElement = if row < HEADER_ROWS {
-            self.render_header(theme, weak)
+            self.render_header(theme, weak, cx)
         } else if let Some(&block_ix) = self.visible.get(row - HEADER_ROWS) {
             let block = &self.doc.blocks[block_ix];
             let editor = self
@@ -1828,19 +1843,28 @@ impl PageView {
         };
         // Centered content column.
         let wide = row >= HEADER_ROWS && self.visible.get(row - HEADER_ROWS).is_some_and(|&i| crate::kanban_view::is_board(&self.doc.blocks[i]) || crate::database::is_database(&self.doc.blocks[i]));
-        div()
+        // A board is wider than the text column; «Ancho completo» takes the whole list (animated: each
+        // row's spring glides between the two widths, keyed by the page's width epoch so a page that
+        // opens wide is wide at once).
+        let pad2 = f32::from(theme.content_pad_x) * 2.;
+        let normal = f32::from(theme.content_max_width) + pad2;
+        let wide_block = wide.then_some(1180. + pad2);
+        let list_w = self.hdr.list_w.get();
+        let column = div()
             .w_full()
-            .flex()
-            .justify_center()
-            .child(
-                div()
-                    .w_full()
-                    // A board is wider than the text column.
-                    .max_w(if wide { px(1180.) + theme.content_pad_x * 2. } else { theme.content_max_width + theme.content_pad_x * 2. })
-                    .when(row < HEADER_ROWS || self.visible.get(row - HEADER_ROWS).is_none(), |d| d.px(theme.content_pad_x))
-                    .child(inner),
-            )
-            .into_any_element()
+            .when(row < HEADER_ROWS || self.visible.get(row - HEADER_ROWS).is_none(), |d| d.px(theme.content_pad_x))
+            .child(inner);
+        let key = self.doc.blocks.get(self.visible.get(row.wrapping_sub(HEADER_ROWS)).copied().unwrap_or(usize::MAX)).map(|b| b.uid as usize).unwrap_or(usize::MAX - row);
+        let column = folio_ui::motion::tween_bool(
+            column,
+            ("page-width", key.wrapping_add(self.hdr.width_epoch.wrapping_mul(1_000_003))),
+            tk,
+            self.hdr.full_width,
+            tk.motion_slow,
+            0.,
+            move |d, v| d.max_w(px(crate::page_header::row_max_width(normal, wide_block, list_w, v))),
+        );
+        div().w_full().flex().justify_center().child(column).into_any_element()
     }
 
     /// The grip, the dimming of a dragged block and the settle animation.
@@ -1948,54 +1972,6 @@ impl PageView {
             .child(line(&theme.mono, FontWeight::NORMAL, false, theme.code_size))
             .into_any_element()
     }
-
-    pub(crate) fn render_header(&self, theme: &Theme, weak: &WeakEntity<Self>) -> AnyElement {
-        let title_box = div()
-            .id("page-title")
-            .font_family(theme.heading.clone())
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(theme.text_strong)
-            .text_size(theme.title_size)
-            .line_height(theme.title_size * theme.title_line_height);
-        let title_box = match self.editor.as_ref().filter(|_| self.editing_title) {
-            Some((editor, _)) => title_box.child(editor.clone()),
-            None => {
-                let weak = weak.clone();
-                let empty = self.title.is_empty();
-                title_box
-                    .cursor_text()
-                    .when(empty, |d| d.text_color(theme.text_faint))
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        cx.stop_propagation();
-                        weak.update(cx, |p, cx| p.start_editing_title(window, cx)).ok();
-                    })
-                    .child(if empty { SharedString::from("Sin título") } else { self.title.clone() })
-            }
-        };
-        let title_text: SharedString = if self.title.is_empty() { "Sin título".into() } else { self.title.clone() };
-        let mut crumb = Breadcrumb::new("page-crumb");
-        for (id, label) in &self.crumbs {
-            let (weak, id) = (weak.clone(), id.clone());
-            let label: SharedString = if label.trim().is_empty() { "Sin título".into() } else { label.clone() };
-            crumb = crumb.link(label, move |_, _, cx| {
-                let id = id.clone();
-                weak.update(cx, |_, cx| cx.emit(PageEvent::OpenPage { page_id: id })).ok();
-            });
-        }
-        let crumb = crumb.segment(title_text);
-        div()
-            .pt(theme.header_top)
-            .pb(theme.header_bottom)
-            .flex()
-            .flex_col()
-            .gap(theme.header_gap)
-            .child(div().h(theme.crumb_height).flex().items_center().overflow_hidden().child(crumb))
-            .when_some(self.emoji.clone(), |d, emoji| {
-                d.child(div().text_size(theme.emoji_size * 0.9).line_height(theme.emoji_size).child(emoji))
-            })
-            .child(title_box)
-            .into_any_element()
-    }
 }
 
 impl Render for PageView {
@@ -2027,13 +2003,14 @@ impl Render for PageView {
         }
         self.sync_composite_focus(window, cx);
         if self.rows_dirty {
-            let m = cx.global::<Theme>().metrics();
+            let m = self.page_metrics(cx);
             self.rebuild_rows(m);
         }
 
         #[cfg(debug_assertions)]
         self.maybe_run_test_actions(window, cx);
 
+        self.header_frame(window, cx);
         if self.pending_title_edit && matches!(self.state, PageState::Ready) {
             self.pending_title_edit = false;
             cx.defer_in(window, |this, window, cx| this.start_editing_title(window, cx));
@@ -2140,8 +2117,10 @@ impl Render for PageView {
                             {
                                 let list_state = self.list_state.clone();
                                 let heights = self.heights.clone();
+                                let list_w = self.hdr.list_w.clone();
                                 move |bounds, _, _| {
                                     let w = f32::from(bounds.size.width);
+                                    list_w.set(w);
                                     let last = f32::from(list_state.viewport_bounds().size.width);
                                     if last > 0. && (last - w).abs() > 0.5 {
                                         crate::trace!("list width {last} -> {w}: anchoring on the top row");
@@ -2160,6 +2139,7 @@ impl Render for PageView {
                     .children(self.render_drag_layer(cx))
                     .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
+                    .children(self.render_header_pop(cx))
                     .children(self.render_quill_menu(cx))
                     .children(self.render_format_float(cx))
                     .children(self.render_board_full(cx))

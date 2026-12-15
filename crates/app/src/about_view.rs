@@ -389,8 +389,12 @@ mod tests {
         let mut out = std::collections::BTreeSet::new();
         for block in text.split("[[package]]").skip(1) {
             let field = |k: &str| block.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.trim().strip_prefix('=')).map(|v| v.trim().trim_matches('"').to_string()));
-            if let (Some(n), Some(v), Some(_)) = (field("name "), field("version "), field("source ")) {
-                out.insert(format!("{n} {v}"));
+            // a crate in vendor/ (patched copy of a third-party crate) has no source but is third-party
+            let vendored = |n: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor").join(n).join("Cargo.toml").is_file();
+            if let (Some(n), Some(v)) = (field("name "), field("version ")) {
+                if field("source ").is_some() || vendored(&n) {
+                    out.insert(format!("{n} {v}"));
+                }
             }
         }
         out.into_iter().collect()

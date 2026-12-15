@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use folio_ui::overlays::{MenuLabel, MenuSeparator, floating_presence};
+use folio_ui::overlays::{DialogButton, MenuLabel, MenuSeparator, floating_presence};
 use folio_ui::prelude::*;
 use folio_ui::{Appearance, TitleFont, Tokens, tokens};
 use gpui::{
@@ -94,16 +94,7 @@ impl FolioApp {
                 .text_color(if *is_error { t.danger } else { t.text_faint })
                 .child(msg.clone())
                 .into_any_element(),
-            None => uniform_list(
-                "page-tree",
-                self.visible.len(),
-                cx.processor(|this, range: Range<usize>, _window: &mut Window, cx| {
-                    range.map(|v| this.render_tree_row(v, cx)).collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(&self.sidebar_scroll)
-            .flex_1()
-            .into_any_element(),
+            None => self.render_tree_list(t, cx),
         };
         let mut trash = NavItem::new("trash", IconName::Trash2, "Papelera")
             .selected(self.screens.main == MainView::Trash)
@@ -134,15 +125,39 @@ impl FolioApp {
             .header(nav)
             .header(SectionHeader::new("Espacios").action(
                 "new-space",
-                cx.listener(|this, _, _, cx| this.new_page(None, Dest::NewTab, cx)),
+                cx.listener(|this, ev: &ClickEvent, _, cx| {
+                    let at = point(ev.position().x - px(8.), ev.position().y + px(12.));
+                    this.open_menu(MenuKind::TreeNew, at, cx);
+                }),
             ))
             .virtual_body(tree)
             .footer(footer);
         div()
-            .on_action(cx.listener(|this, _: &SidebarUp, _, cx| this.sidebar_step(-1, cx)))
-            .on_action(cx.listener(|this, _: &SidebarDown, _, cx| this.sidebar_step(1, cx)))
-            .on_action(cx.listener(|this, _: &SidebarOpen, _, cx| this.open_selected(cx)))
+            // While a row is renamed in place, its field gets the keys (Delete edits, Enter keeps the name).
+            .on_action(cx.listener(|this, _: &SidebarUp, _, cx| {
+                if this.tree_ui.rename.is_some() {
+                    return cx.propagate();
+                }
+                this.sidebar_step(-1, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SidebarDown, _, cx| {
+                if this.tree_ui.rename.is_some() {
+                    return cx.propagate();
+                }
+                this.sidebar_step(1, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SidebarOpen, window, cx| {
+                if this.tree_ui.rename.is_some() {
+                    this.commit_rename(cx);
+                    window.focus(&this.sidebar_focus, cx);
+                    return;
+                }
+                this.open_selected(cx)
+            }))
             .on_action(cx.listener(|this, _: &TrashSelected, window, cx| {
+                if this.tree_ui.rename.is_some() {
+                    return cx.propagate();
+                }
                 if let Some(ix) = this.selected {
                     this.ask_trash(ix, window, cx);
                 }
@@ -155,27 +170,147 @@ impl FolioApp {
             .into_any_element()
     }
 
+    /// The page tree: the virtual list, the pointer tracking of drag and drop (a canvas that measures the
+    /// list and, while a press or a drag lasts, listens to the whole window) and the drop line.
+    fn render_tree_list(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let list = uniform_list(
+            "page-tree",
+            self.visible.len(),
+            cx.processor(|this, range: Range<usize>, _window: &mut Window, cx| {
+                range.map(|v| this.render_tree_row(v, cx)).collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.sidebar_scroll)
+        .size_full();
+        let me = cx.entity();
+        let cell = self.tree_ui.list.clone();
+        let (tracking, dragging) = (self.tree_ui.tracking(), self.tree_ui.dragging());
+        let watcher = canvas(
+            move |bounds, _, _| cell.set(Some(bounds)),
+            move |_, _, window, _| {
+                if !tracking {
+                    return;
+                }
+                if dragging {
+                    window.set_window_cursor_style(gpui::CursorStyle::ClosedHand);
+                }
+                let m = me.clone();
+                window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Bubble {
+                        let held = ev.pressed_button == Some(gpui::MouseButton::Left);
+                        m.update(cx, |this, cx| this.tree_pointer_move(ev.position, held, cx));
+                    }
+                });
+                let m = me.clone();
+                window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Bubble && ev.button == gpui::MouseButton::Left {
+                        m.update(cx, |this, cx| this.tree_pointer_up(window, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let mut wrap = div().relative().flex_1().min_h_0().flex().flex_col().child(list).child(watcher);
+        if let Some(line) = self.render_drop_line(t) {
+            wrap = wrap.child(line);
+        }
+        wrap.into_any_element()
+    }
+
+    /// The line where a dragged page would land between rows (it glides from gap to gap).
+    fn render_drop_line(&self, t: &Tokens) -> Option<AnyElement> {
+        let drag = self.tree_ui.drag.as_ref()?;
+        let crate::tree_dnd::Indicator::Line { gap, depth } = drag.target?.indicator else { return None };
+        let oy = f32::from(self.sidebar_scroll.0.borrow().base_handle.offset().y);
+        let y = gap as f32 * f32::from(t.tree_row) + oy - 1.;
+        let x = t.space_2 + t.tree_indent * depth as f32 + t.icon_xs * 0.5;
+        let dot = div()
+            .absolute()
+            .left(-px(3.))
+            .top(-px(2.))
+            .size(px(6.))
+            .rounded_full()
+            .border_1()
+            .border_color(t.accent)
+            .bg(t.bg_chrome);
+        let line = div().absolute().left(x).right(t.space_1).h(px(2.)).rounded_full().bg(t.accent).child(dot);
+        let line = folio_ui::motion::tween(line, "tree-drop-line", t, y, t.motion_fast, 0., |d, y| d.top(px(y)));
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .child(folio_ui::motion::fade_in(div().size_full().child(line), folio_ui::motion::replay_id("tree-drop-in", self.tree_ui.drag_epoch), t))
+                .into_any_element(),
+        )
+    }
+
+    /// The row being dragged, following the pointer (fainter while there is nowhere to drop it).
+    fn render_tree_ghost(&self, t: &Tokens) -> Option<AnyElement> {
+        let drag = self.tree_ui.drag.as_ref()?;
+        let row = self.rows.iter().find(|r| r.id == drag.id)?;
+        let lead = match (&row.emoji, row.folder) {
+            (Some(e), _) => div().flex_none().text_size(t.text_sm).child(e.clone()).into_any_element(),
+            (None, true) => Icon::new(IconName::Folder).size(t.icon_sm).color(t.text_muted).into_any_element(),
+            (None, false) => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_muted).into_any_element(),
+        };
+        let pill = div()
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .h(t.tree_row)
+            .px(t.space_2_5)
+            .max_w(t.sidebar_width - t.space_6)
+            .rounded(t.radius_sm)
+            .bg(t.surface_raised)
+            .border_1()
+            .border_color(t.border)
+            .shadow(t.shadow_raised())
+            .text_size(t.text_sm)
+            .text_color(t.text_strong)
+            .child(lead)
+            .child(div().min_w_0().truncate().child(row.display_title()));
+        let droppable = drag.target.is_some();
+        let pill = folio_ui::motion::tween_bool(pill, "tree-ghost-ok", t, droppable, t.motion_fast, 0., |d, v| d.opacity(0.55 + 0.4 * v));
+        Some(
+            div()
+                .absolute()
+                .left(drag.at.x + px(12.))
+                .top(drag.at.y + px(6.))
+                .child(folio_ui::motion::fade_in(div().child(pill), folio_ui::motion::replay_id("tree-ghost", self.tree_ui.drag_epoch), t))
+                .into_any_element(),
+        )
+    }
+
     fn render_tree_row(&self, v: usize, cx: &mut Context<Self>) -> AnyElement {
         let ix = self.visible[v];
         let row = &self.rows[ix];
         let id = row.id.clone();
         let eid = ElementId::Name(SharedString::from(format!("page-{id}")));
-        let disclosure = match (self.has_children(ix), self.row_expanded(ix)) {
+        let expanded = self.row_expanded(ix);
+        // A folder can always be opened (an empty one shows that it is empty by opening).
+        let disclosure = match (self.has_children(ix) || row.folder, expanded) {
             (false, _) => Disclosure::None,
             (true, true) => Disclosure::Expanded,
             (true, false) => Disclosure::Collapsed,
         };
+        let folder = row.folder;
         let (add_id, trash_id) = (id.clone(), id.clone());
         let actions = div()
             .flex()
             .items_center()
             .child(
-                IconButton::new(sub(&eid, "add"), IconName::Plus).sm().tooltip("Nueva subpágina").on_click(cx.listener(
-                    move |this, _, _, cx| {
+                IconButton::new(sub(&eid, "add"), IconName::Plus)
+                    .sm()
+                    .tooltip(if folder { "Nueva página dentro" } else { "Nueva subpágina" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.new_page(Some(add_id.clone()), Dest::Current, cx);
-                    },
-                )),
+                    })),
             )
             .child(
                 IconButton::new(sub(&eid, "trash"), IconName::Trash2)
@@ -188,17 +323,28 @@ impl FolioApp {
                         }
                     })),
             );
-        let (click_id, aux_id) = (id.clone(), id);
-        TreeRow::new(eid, row.display_title())
+        let drag = self.tree_ui.drag.as_ref();
+        let dragged_ix = drag.and_then(|d| self.rows.iter().position(|r| r.id == d.id));
+        let dimmed = dragged_ix.is_some_and(|d| (d..crate::tree_dnd::subtree_end(&self.depths, d)).contains(&ix));
+        let target = drag.and_then(|d| d.target).is_some_and(|t| t.indicator == crate::tree_dnd::Indicator::Inside { v });
+        let landed = self.tree_ui.landed.as_deref() == Some(id.as_str());
+        let (click_id, aux_id, press_id) = (id.clone(), id.clone(), id.clone());
+        let mut tree_row = TreeRow::new(eid, row.display_title())
             .depth(row.depth as usize)
-            .icon(IconName::FileText)
+            .icon(match (folder, expanded) {
+                (true, true) => IconName::FolderOpen,
+                (true, false) => IconName::Folder,
+                _ => IconName::FileText,
+            })
+            .emoji(row.emoji.clone())
             .disclosure(disclosure)
             .selected(self.selected == Some(ix))
+            .drop_target(target || landed)
+            .dimmed(dimmed)
             .actions(actions)
             .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                window.focus(&this.sidebar_focus, cx);
-                let dest = if ev.modifiers().control || ev.modifiers().platform { Dest::NewTab } else { Dest::Current };
-                this.go_to(&click_id, dest, None, false, cx);
+                let new_tab = ev.modifiers().control || ev.modifiers().platform;
+                this.tree_click(&click_id, ev.click_count(), new_tab, window, cx);
             }))
             .on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 if ev.is_middle_click() {
@@ -207,7 +353,20 @@ impl FolioApp {
                     this.open_menu(MenuKind::Tree(aux_id.clone()), ev.position(), cx);
                 }
             }))
-            .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_row(ix, cx)))
+            .on_toggle(cx.listener(move |this, _, _, cx| this.toggle_row(ix, cx)));
+        if folder {
+            // A folder has no page header: its icon is changed right here.
+            let icon_id = id.clone();
+            tree_row = tree_row.on_icon_click(cx.listener(move |this, _, window, cx| this.open_row_icon_pop(&icon_id, window, cx)));
+        }
+        if let Some(r) = self.tree_ui.rename.as_ref().filter(|r| r.id == id) {
+            tree_row = tree_row.editor(r.field.clone());
+        }
+        div()
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                this.tree_press(&press_id, ev.position, cx);
+            }))
+            .child(tree_row)
             .into_any_element()
     }
 
@@ -222,6 +381,7 @@ impl FolioApp {
             strip = strip.tab(
                 Tab::new(eid, title)
                     .icon(IconName::FileText)
+                    .emoji(self.rows.iter().find(|r| r.id == tab.page_id).and_then(|r| r.emoji.clone()))
                     .active(active == Some(i) && matches!(self.screens.main, MainView::Page | MainView::Preview | MainView::Meeting))
                     .max_width(t.sidebar_width)
                     .on_click(cx.listener(move |this, _, _, cx| this.switch_tab(i, cx)))
@@ -623,41 +783,85 @@ impl FolioApp {
                 menu
             }
             MenuKind::Tree(page_id) => {
-                let (a, b, c, d, e) = (page_id.clone(), page_id.clone(), page_id.clone(), page_id.clone(), page_id);
-                Menu::new()
-                    .width(t.menu_width)
-                    .entry(MenuItem::new("Abrir").icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
-                        this.close_menu(cx);
-                        this.go_to(&a, Dest::Current, None, false, cx);
-                    })))
-                    .entry(
-                        MenuItem::new("Abrir en pestaña nueva").icon(IconName::ExternalLink).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.close_menu(cx);
-                                this.go_to(&b, Dest::NewTab, None, false, cx);
-                            },
-                        )),
-                    )
-                    .entry(MenuItem::new("Nueva subpágina").icon(IconName::Plus).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                let folder = self.rows.iter().find(|r| r.id == page_id).is_some_and(|r| r.folder);
+                let id = move || page_id.clone();
+                let mut menu = Menu::new().width(t.menu_width);
+                if folder {
+                    let (a, b) = (id(), id());
+                    menu = menu
+                        .entry(MenuItem::new("Nueva página dentro").icon(IconName::Plus).on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.new_page(Some(a.clone()), Dest::Current, cx);
+                        })))
+                        .entry(MenuItem::new("Nueva carpeta").icon(IconName::Folder).on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.new_folder(Some(b.clone()), cx);
+                        })));
+                } else {
+                    let (a, b, c) = (id(), id(), id());
+                    menu = menu
+                        .entry(MenuItem::new("Abrir").icon(IconName::FileText).on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.go_to(&a, Dest::Current, None, false, cx);
+                        })))
+                        .entry(MenuItem::new("Abrir en pestaña nueva").icon(IconName::ExternalLink).on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.go_to(&b, Dest::NewTab, None, false, cx);
+                        })))
+                        .entry(MenuItem::new("Nueva subpágina").icon(IconName::Plus).on_click(cx.listener(move |this, _, _, cx| {
                             this.close_menu(cx);
                             this.new_page(Some(c.clone()), Dest::Current, cx);
-                        },
-                    )))
+                        })));
+                }
+                let (r, i, m, f, e, d) = (id(), id(), id(), id(), id(), id());
+                menu = menu
+                    .entry(MenuSeparator)
+                    .entry(MenuItem::new("Renombrar").icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_menu(cx);
+                        this.start_rename(&r, window, cx);
+                    })));
+                menu = menu.entry(MenuItem::new("Cambiar icono…").icon(IconName::Smile).on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_menu(cx);
+                    this.tree_change_icon(&i, window, cx);
+                })));
+                menu = menu
+                    .entry(MenuItem::new("Mover a…").icon(IconName::ArrowRight).on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_menu(cx);
+                        this.open_move_dialog(&m, window, cx);
+                    })))
+                    .entry(
+                        MenuItem::new(if folder { "Convertir en página" } else { "Convertir en carpeta" })
+                            .icon(if folder { IconName::FileText } else { IconName::Folder })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.close_menu(cx);
+                                this.set_folder(&f, !folder, cx);
+                            })),
+                    )
                     .entry(MenuItem::new("Exportar…").icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_export(Some(&e), cx);
                     })))
                     .entry(MenuSeparator)
-                    .entry(MenuItem::new("Mover a la papelera").icon(IconName::Trash2).danger(true).on_click(
-                        cx.listener(move |this, _, window, cx| {
+                    .entry(MenuItem::new("Mover a la papelera").icon(IconName::Trash2).danger(true).on_click(cx.listener(
+                        move |this, _, window, cx| {
                             this.close_menu(cx);
                             if let Some(ix) = this.rows.iter().position(|r| r.id == d) {
                                 this.ask_trash(ix, window, cx);
                             }
-                        }),
-                    ))
+                        },
+                    )));
+                menu
             }
+            MenuKind::TreeNew => Menu::new()
+                .width(t.menu_width)
+                .entry(MenuItem::new("Nueva página").icon(IconName::FileText).shortcut(crate::wording::shortcut("Mod+N")).on_click(cx.listener(|this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.new_page(None, Dest::NewTab, cx);
+                })))
+                .entry(MenuItem::new("Nueva carpeta").icon(IconName::Folder).on_click(cx.listener(|this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.new_folder(None, cx);
+                }))),
             MenuKind::BlockType => {
                 let current = self.menu_block.and_then(|_| self.page.read(cx).editing_block()).map(|(_, k)| k);
                 let mut menu = Menu::new().width(t.menu_width);
@@ -686,18 +890,56 @@ impl FolioApp {
             return None;
         }
         let title = self.trash_target.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
-        let dialog = ConfirmDialog::new(
-            "¿Mover a la papelera?",
-            format!("«{title}» y sus subpáginas se moverán a la papelera."),
-        )
-        .confirm_label("Mover a la papelera")
-        .cancel_label("Cancelar")
-        .danger(true)
-        .layer(true)
-        .leaving(!self.trash_dialog.is_open())
-        .epoch(self.trash_dialog.epoch())
-        .on_confirm(cx.listener(|this, _, window, cx| this.do_trash(window, cx)))
-        .on_cancel(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)));
+        let target = self.trash_target.as_ref().and_then(|(id, _)| self.rows.iter().position(|r| &r.id == id));
+        let folder = target.is_some_and(|ix| self.rows[ix].folder);
+        let full_folder = self.trash_target_is_full_folder();
+        let dialog = if full_folder {
+            // A folder that holds pages: keep them (one level up) or send everything to the trash.
+            let t = tokens(cx).clone();
+            let option = |id: &'static str, icon: IconName, label: &'static str, detail: &'static str| {
+                ListRow::new(label).id(id).icon(icon).secondary(detail)
+            };
+            Dialog::new(format!("¿Eliminar la carpeta «{title}»?"))
+                .subtitle("La carpeta tiene páginas dentro. Elige qué hacer con ellas.")
+                .icon(IconName::Folder, false)
+                .layer(true)
+                .leaving(!self.trash_dialog.is_open())
+                .epoch(self.trash_dialog.epoch())
+                .on_backdrop_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space_1)
+                        .child(
+                            option("trash-dissolve", IconName::FolderOpen, "Eliminar solo la carpeta (su contenido sube un nivel)", "Las páginas quedan donde estaba la carpeta.")
+                                .on_click(cx.listener(|this, _, window, cx| this.dissolve_target_folder(window, cx))),
+                        )
+                        .child(
+                            option("trash-all", IconName::Trash2, "Mover la carpeta y su contenido a la papelera", "Se pueden recuperar desde la papelera.")
+                                .icon_color(t.danger)
+                                .on_click(cx.listener(|this, _, window, cx| this.do_trash(window, cx))),
+                        ),
+                )
+                .action(DialogButton::new("Cancelar").on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
+                .into_any_element()
+        } else {
+            let message = if folder {
+                format!("La carpeta «{title}» se moverá a la papelera.")
+            } else {
+                format!("«{title}» y sus subpáginas se moverán a la papelera.")
+            };
+            ConfirmDialog::new("¿Mover a la papelera?", message)
+                .confirm_label("Mover a la papelera")
+                .cancel_label("Cancelar")
+                .danger(true)
+                .layer(true)
+                .leaving(!self.trash_dialog.is_open())
+                .epoch(self.trash_dialog.epoch())
+                .on_confirm(cx.listener(|this, _, window, cx| this.do_trash(window, cx)))
+                .on_cancel(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
+                .into_any_element()
+        };
         Some(
             // Fills the window (the dialog's backdrop is sized to its parent), without taking a flex slot.
             div()
@@ -707,7 +949,12 @@ impl FolioApp {
                 .size_full()
                 .key_context(CONFIRM_CONTEXT)
                 .track_focus(&self.confirm_focus)
-                .on_action(cx.listener(|this, _: &ConfirmTrash, window, cx| this.do_trash(window, cx)))
+                .on_action(cx.listener(|this, _: &ConfirmTrash, window, cx| {
+                    // With a choice to make, Enter does not pick one.
+                    if !this.trash_target_is_full_folder() {
+                        this.do_trash(window, cx);
+                    }
+                }))
                 .on_action(cx.listener(|this, _: &CancelTrash, window, cx| this.cancel_trash(window, cx)))
                 .child(dialog)
                 .into_any_element(),
@@ -760,6 +1007,7 @@ impl Render for FolioApp {
             self.search = None;
         }
 
+        self.tree_frame(window, cx);
         let sidebar = self.render_sidebar(&t, cx);
         let mut main = div()
             .flex_1()
@@ -798,7 +1046,15 @@ impl Render for FolioApp {
             .on_action(cx.listener(|this, a: &crate::lock::LockNow, _, cx| this.lock_action(a, cx)))
             .on_action(cx.listener(|this, a: &crate::lock::OpenSettings, _, cx| this.settings_action(a, cx)))
             // Any input counts as activity for the auto-lock timer.
-            .capture_key_down(cx.listener(|this, _, _, _| this.sec.touch()))
+            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
+                this.sec.touch();
+                // Escape cancels a drag in the page tree.
+                if ev.keystroke.key == "escape" && this.tree_ui.dragging() {
+                    this.tree_drag_end(false, cx);
+                    window.focus(&this.sidebar_focus, cx);
+                    cx.stop_propagation();
+                }
+            }))
             .on_mouse_move(cx.listener(|this, _, _, _| this.sec.touch()))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.sec.touch()))
             .on_scroll(cx.listener(|this, _, _, _| this.sec.touch()))
@@ -819,11 +1075,20 @@ impl Render for FolioApp {
         if let Some(menu) = self.render_menu(&t, cx) {
             root = root.child(menu);
         }
+        if let Some(pop) = self.render_row_icon_pop(cx) {
+            root = root.child(pop);
+        }
         if let Some(dialog) = self.render_trash_dialog(cx) {
             root = root.child(dialog);
         }
         if let Some(search) = self.search.clone() {
             root = root.child(search);
+        }
+        if let Some((dlg, _)) = &self.tree_ui.move_dlg {
+            root = root.child(dlg.clone());
+        }
+        if let Some(ghost) = self.render_tree_ghost(&t) {
+            root = root.child(ghost);
         }
         self.register_window_hooks(window, cx);
         self.meet_window_hooks(window, cx);

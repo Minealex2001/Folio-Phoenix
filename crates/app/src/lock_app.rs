@@ -274,6 +274,8 @@ impl FolioApp {
         let Some(db) = self.db.clone() else { return };
         let Some(info) = self.info_for_db(&db) else { return };
         self.sec.saved = Some(SavedSession::of(&self.tabs));
+        // The open rows are already stored; nothing is written while locked.
+        self.expanded_stored = None;
         // A disconnected account waiting for «Deshacer» is forgotten while the notebook is still open.
         self.integrations_leave(cx);
         // The key is copied for a backup that is due: it runs after the notebook is closed.

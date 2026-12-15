@@ -193,7 +193,7 @@ fn packages(meta: &Value) -> Result<HashMap<(String, String), Pkg>> {
     let mut out = HashMap::new();
     for p in meta["packages"].as_array().context("packages")? {
         let s = |k: &str| p[k].as_str().unwrap_or("").to_string();
-        out.insert((s("name"), s("version")), Pkg { local: p["source"].is_null(), license: s("license"), manifest: s("manifest_path") });
+        out.insert((s("name"), s("version")), Pkg { local: p["source"].is_null() && !is_vendored(&s("manifest_path")), license: s("license"), manifest: s("manifest_path") });
     }
     Ok(out)
 }
@@ -245,11 +245,26 @@ fn lock_packages(lock: &str) -> Vec<String> {
     let mut out = BTreeSet::new();
     for block in lock.split("[[package]]").skip(1) {
         let field = |k: &str| block.lines().find_map(|l| l.strip_prefix(k).and_then(|r| r.trim().strip_prefix('=')).map(|v| v.trim().trim_matches('"').to_string()));
-        if let (Some(n), Some(v), Some(_)) = (field("name "), field("version "), field("source ")) {
-            out.insert(format!("{n} {v}"));
+        if let (Some(n), Some(v)) = (field("name "), field("version ")) {
+            if field("source ").is_some() || vendored_names().contains(&n) {
+                out.insert(format!("{n} {v}"));
+            }
         }
     }
     out.into_iter().collect()
+}
+
+/// A third-party crate copied into `vendor/` and used with `[patch]` (see vendor/*/FOLIO.md): still
+/// third-party, although it has no registry source.
+fn is_vendored(manifest: &str) -> bool {
+    let m = manifest.replace('\\', "/");
+    m.contains("/vendor/") && !m.contains("/crates/")
+}
+
+/// Names of the crates in `vendor/` at the workspace root.
+fn vendored_names() -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor");
+    std::fs::read_dir(root).map(|d| d.flatten().filter(|e| e.path().join("Cargo.toml").is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
 }
 
 struct Pkg {
@@ -333,7 +348,7 @@ impl Inventory {
         for c in about["crates"].as_array().context("cargo-about crates")? {
             let p = &c["package"];
             let key = (p["name"].as_str().unwrap_or("").to_string(), p["version"].as_str().unwrap_or("").to_string());
-            if p["source"].is_null() {
+            if p["source"].is_null() && !is_vendored(p["manifest_path"].as_str().unwrap_or("")) {
                 continue;
             }
             let url = ["repository", "homepage"].iter().find_map(|k| p[*k].as_str().filter(|s| !s.is_empty()).map(String::from));
