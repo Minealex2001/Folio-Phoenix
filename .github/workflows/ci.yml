@@ -371,7 +371,7 @@ jobs:
         with:
           key: llm
           save-if: ${{ github.ref == 'refs/heads/master' }}
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: llm-models
           key: llm-models-${{ hashFiles('crates/llm/src/catalog.rs') }}

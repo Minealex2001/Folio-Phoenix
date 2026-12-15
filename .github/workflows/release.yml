@@ -135,7 +135,7 @@ jobs:
         run: cargo run --release -p folio-icons -- dist/icons
       # The installer is cached (300 MB); installing takes a minute. Silent install options:
       # https://vulkan.lunarg.com/doc/view/latest/windows/getting_started.html
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}\vulkansdk
           key: vulkansdk-windows-${{ env.VULKAN_VERSION }}
@@ -460,6 +460,10 @@ jobs:
           cp tools/linux/folio.desktop "$APPDIR/folio.desktop"
           [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's/^Name=Folio$/Name=Folio Nightly/' "$APPDIR/folio.desktop"
           cp "$APPDIR/folio.desktop" "$APPDIR/usr/share/applications/"
+          # AppStream metadata, which appimagetool looks for: https://docs.appimage.org/packaging-guide/optional/appstream.html
+          mkdir -p "$APPDIR/usr/share/metainfo"
+          cp tools/linux/folio.appdata.xml "$APPDIR/usr/share/metainfo/"
+          [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's|<id>app.folio</id>|<id>app.folio.nightly</id>|; s|<name>Folio</name>|<name>Folio Nightly</name>|' "$APPDIR/usr/share/metainfo/folio.appdata.xml"
           cp dist/icons/folio.png "$APPDIR/folio.png"
           cp -R dist/icons/hicolor "$APPDIR/usr/share/icons/"
           cp THIRD-PARTY-NOTICES.md LICENSE "$APPDIR/"
