@@ -218,15 +218,17 @@ fn blk(kind: &str, text: impl Into<String>, depth: u32) -> Block {
 
 /// Simple Markdown → Folio blocks: `#`/`##`/`###` headings, `-`/`*`/`+` bullets, `1.` numbered items,
 /// `- [ ]`/`- [x]` to-dos (two spaces of indent per level), `>` quotes, fenced code (```mermaid → diagram,
-/// ```math → equation), `---` dividers and paragraphs (consecutive lines join). Inline Markdown stays as written:
+/// ```math → equation), `---` dividers, `|` pipe tables and paragraphs (consecutive lines join). Inline Markdown stays as written:
 /// Folio's block text is inline Markdown.
 pub fn markdown_blocks(md: &str) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     let mut para: Vec<String> = Vec::new();
     let mut code: Option<(String, Vec<String>)> = None;
+    // A paragraph and a table never run at the same time: each flushes the other.
     let flush = |para: &mut Vec<String>, out: &mut Vec<Block>| {
-        if !para.is_empty() {
-            out.push(blk("paragraph", para.join("\n"), 0));
+        if let Some(first) = para.first() {
+            let kind = if first.starts_with('|') { "table" } else { "paragraph" };
+            out.push(blk(kind, para.join("\n"), 0));
             para.clear();
         }
     };
@@ -295,6 +297,9 @@ pub fn markdown_blocks(md: &str) -> Vec<Block> {
             flush(&mut para, &mut out);
             out.push(blk("quote", t.trim(), 0));
             continue;
+        }
+        if para.first().is_some_and(|p| p.starts_with('|')) != line.starts_with('|') {
+            flush(&mut para, &mut out);
         }
         para.push(line.to_string());
     }
@@ -1324,7 +1329,7 @@ mod tests {
 
     #[test]
     fn markdown_to_blocks() {
-        let md = "# Plan\n\nPrimera línea\nsegunda **línea**\n\n- uno\n  - dos\n- [ ] comprar\n- [x] hecho\n1. a\n2) b\n> cita\n---\n```rust\nfn x() {}\n```\n```mermaid\ngraph TD\n```";
+        let md = "# Plan\n\nPrimera línea\nsegunda **línea**\n\n- uno\n  - dos\n- [ ] comprar\n- [x] hecho\n1. a\n2) b\n> cita\n---\n```rust\nfn x() {}\n```\n```mermaid\ngraph TD\n```\n| a | b |\n|---|---|\n| 1 | 2 |\ntras";
         let b = markdown_blocks(md);
         let k: Vec<(&str, &str, u32)> = b.iter().map(|b| (b.kind.as_str(), b.text.as_str(), b.depth)).collect();
         assert_eq!(
@@ -1342,6 +1347,8 @@ mod tests {
                 ("divider", "", 0),
                 ("code", "fn x() {}", 0),
                 ("mermaid", "graph TD", 0),
+                ("table", "| a | b |\n|---|---|\n| 1 | 2 |", 0),
+                ("paragraph", "tras", 0),
             ]
         );
         assert_eq!(b[4].checked, Some(false));

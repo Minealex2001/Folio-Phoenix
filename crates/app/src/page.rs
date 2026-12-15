@@ -127,11 +127,18 @@ pub enum BlockChoice {
     Numbered,
     Todo,
     Quote,
+    Callout,
+    Toggle,
+    Code,
+    Table,
+    Equation,
+    Mermaid,
 }
 
 impl BlockChoice {
-    /// The choices of the "Convertir en" menu, in order.
-    pub const ALL: [BlockChoice; 8] = [
+    /// The choices of the "Convertir en" menu, in order: the text kinds, then the kinds whose
+    /// content is also plain source text (see `Kind::is_convertible`).
+    pub const ALL: [BlockChoice; 14] = [
         BlockChoice::Text,
         BlockChoice::H1,
         BlockChoice::H2,
@@ -140,7 +147,33 @@ impl BlockChoice {
         BlockChoice::Numbered,
         BlockChoice::Todo,
         BlockChoice::Quote,
+        BlockChoice::Callout,
+        BlockChoice::Toggle,
+        BlockChoice::Code,
+        BlockChoice::Table,
+        BlockChoice::Equation,
+        BlockChoice::Mermaid,
     ];
+
+    /// Icon of the choice, the same as its slash command's.
+    pub fn icon(self) -> IconName {
+        crate::slash::icon(match self {
+            BlockChoice::Text => "folio.command.paragraph",
+            BlockChoice::H1 => "folio.command.h1",
+            BlockChoice::H2 => "folio.command.h2",
+            BlockChoice::H3 => "folio.command.h3",
+            BlockChoice::Bullet => "folio.command.bullet",
+            BlockChoice::Numbered => "folio.command.numbered",
+            BlockChoice::Todo => "folio.command.todo",
+            BlockChoice::Quote => "folio.command.quote",
+            BlockChoice::Callout => "folio.command.callout",
+            BlockChoice::Toggle => "folio.command.toggle",
+            BlockChoice::Code => "folio.command.code",
+            BlockChoice::Table => "folio.command.table",
+            BlockChoice::Equation => "folio.command.equation",
+            BlockChoice::Mermaid => "folio.command.mermaid",
+        })
+    }
 
     /// Menu label of the choice.
     pub fn menu_label(self) -> &'static str {
@@ -157,6 +190,12 @@ impl BlockChoice {
             BlockChoice::Numbered => Kind::Numbered(1),
             BlockChoice::Todo => Kind::Todo,
             BlockChoice::Quote => Kind::Quote,
+            BlockChoice::Callout => Kind::Callout { icon: None },
+            BlockChoice::Toggle => Kind::Toggle,
+            BlockChoice::Code => Kind::Code { language: None },
+            BlockChoice::Table => Kind::Table,
+            BlockChoice::Equation => Kind::Other("equation".into()),
+            BlockChoice::Mermaid => Kind::Other("mermaid".into()),
         }
     }
 
@@ -172,6 +211,10 @@ impl BlockChoice {
             Kind::Quote => "Cita",
             Kind::Callout { .. } => "Aviso",
             Kind::Toggle => "Desplegable",
+            Kind::Code { .. } => "Código",
+            Kind::Table => "Tabla",
+            Kind::Other(n) if &**n == "equation" => "Ecuación",
+            Kind::Other(n) if &**n == "mermaid" => "Diagrama Mermaid",
             _ => "Texto",
         }
     }
@@ -730,15 +773,18 @@ impl PageView {
         let Some(ix) = self.doc.index_of(uid) else { return };
         let kind = choice.kind();
         let b = &self.doc.blocks[ix];
-        if !b.kind.is_text() || b.kind.same_family(&kind) {
+        if !b.kind.is_convertible() || b.kind.same_choice(&kind) {
             return;
         }
+        let text = crate::model::convert_source(&b.kind, &kind, &b.source);
+        let table = matches!(b.kind, Kind::Table) || matches!(kind, Kind::Table);
         let sel = match self.editor_state(cx) {
-            Some((_, sel)) if self.editing == Some(uid) => sel,
+            Some((_, sel)) if self.editing == Some(uid) && !table => sel,
             _ => b.source.len()..b.source.len(),
         };
-        let caret = Caret { uid, sel };
-        self.structural(window, cx, |doc, now| doc.convert(ix, kind, false, None, caret.clone(), caret, now));
+        let before = Caret { uid, sel: if matches!(b.kind, Kind::Table) { 0..0 } else { sel.clone() } };
+        let after = Caret { uid, sel: if matches!(kind, Kind::Table) { 0..0 } else if table { text.len()..text.len() } else { sel } };
+        self.structural(window, cx, |doc, now| doc.convert(ix, kind, false, Some(text), before, after, now));
     }
 
     pub fn words(&self) -> Option<usize> {
