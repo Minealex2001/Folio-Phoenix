@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Signs and publishes the update index the apps read (crates/update, docs/ACTUALIZACIONES.md), with an
-# entry for every installer found in dist/. Used by release.yml twice: by `publish` (Windows and Linux,
-# and macOS if it was ready) and by `publish-macos` when the macOS build finishes later.
+# entry for every installer found in dist/. Run by tools/ci/publish.sh each time a system's installers
+# are published, with every installer the release holds by then.
 # Without the secret the release is still published; installed apps just are not told about it.
 # Secrets in Actions: https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions
 # Inputs (environment): FOLIO_UPDATE_SIGNING_KEY, CHANNEL, BASE, NIGHTLY_VERSION, GH_TOKEN,

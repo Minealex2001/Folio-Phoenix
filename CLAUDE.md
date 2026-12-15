@@ -228,8 +228,8 @@ del evento externo y su proveedor.
   (`windows macos linux`); o en el mensaje de un commit fuera de `master`, `[ci: core store]` y
   `[ci-sistemas: linux]`. En `master` siempre corre entera; una ejecución parcial no guarda caché.
 - Máquinas Mac de GitHub (2026-12-14): son pocas a la vez y a veces no hay. Por eso la Release no espera a
-  macOS (`publish` sale con Windows y Linux; `publish-macos` añade el instalador y su entrada del índice
-  cuando termina, con `tools/ci/update-index.sh`), y en `cloud/**` solo se hace el instalador de macOS si el
+  nadie (dueño, 2026-12-15): cada sistema se publica, con su entrada del índice, en cuanto termina
+  (`publish-<sistema>` → `tools/ci/publish.sh`, uno a la vez con `queue: max`; el primero crea la versión), y en `cloud/**` solo se hace el instalador de macOS si el
   commit dice `[instalador-mac]` (la CI sigue compilando y probando macOS). Un job atascado se relanza con
   `gh run rerun <id> --failed`.
 - Caché de GitHub (2026-12-14): 10 GB por repositorio y se borra lo más viejo. Solo `master` guarda caché
