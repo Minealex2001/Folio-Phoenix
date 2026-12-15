@@ -159,6 +159,9 @@ Decidido por el dueño (2026-12-10):
     herramientas de Quill ni del agente.
   - Quill/MCP crean bloques con el importador de Markdown de `folio-interop`. **No escribir otro.**
   - El chat se guarda al enviar y sigue contestando en segundo plano.
+- Quill en las reuniones (2026-12-15, `docs/QUILL_ARQUITECTURA.md`): la reunión es contexto, «Pregunta a Quill»,
+  resumen y nombres de hablantes (`folio_quill::meeting_ai`, `quill/meeting.rs`). Solo se resume solo con modelo
+  local; a la nube, solo con el botón.
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 

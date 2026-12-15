@@ -298,6 +298,21 @@ struct Session {
     cwd: tempfile::TempDir,
 }
 
+/// Spawn, trying again for a moment when Linux says «Text file busy» (ETXTBSY): the CLI was just written (an
+/// update in progress, or a test's stand-in) and another thread's fork still held it open for writing.
+fn spawn_retrying(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if cfg!(unix) && e.raw_os_error() == Some(26) && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            r => return r,
+        }
+    }
+}
+
 impl Session {
     fn start(cli: &Path, args: &[String], host: Option<&str>, timeout: Duration) -> Result<Self, LlmError> {
         let cwd = tempfile::Builder::new().prefix("folio-copilot-").tempdir().map_err(|_| LlmError::new(ErrorKind::Engine, "No se pudo preparar una carpeta temporal para Copilot."))?;
@@ -306,12 +321,8 @@ impl Session {
             // the user's GitHub Enterprise Cloud (data residency), for this process only
             cmd.env("COPILOT_GH_HOST", h);
         }
-        let mut child = cmd
-            .current_dir(cwd.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+        cmd.current_dir(cwd.path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = spawn_retrying(&mut cmd)
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => LlmError::new(ErrorKind::Engine, NOT_INSTALLED),
                 _ => LlmError::new(ErrorKind::Engine, "No se pudo abrir GitHub Copilot CLI."),

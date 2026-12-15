@@ -1313,3 +1313,12 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
   - Si Folio se cierra a medias, la conversación muestra «La respuesta no terminó» y «Preguntar otra vez».
   - Sin probar: parar una respuesta en segundo plano y borrar esa conversación mientras contesta.
 - Tarjeta de «Salió del equipo»: el texto largo ya no se sale.
+
+## Quill en las reuniones (2026-12-15)
+
+- Hecho: la reunión abierta es contexto de Quill; «Pregunta a Quill sobre esta reunión»; resumen, decisiones,
+  acciones y nombres de hablantes escritos por Quill (automático solo con modelo local, a la nube solo con botón);
+  «Al resumir» borra el audio de verdad. Detalle y pruebas en `docs/QUILL_ARQUITECTURA.md`.
+- Siguiente (dueño): modelo por función en Ajustes › Quill (memoria solo local). Propuesto y pendiente de su
+  decisión: mejorar la separación de hablantes (banco de pruebas con voces sintéticas, agrupar toda la reunión a la
+  vez, regla de hablantes pequeños, pista de asistentes, «Unir con…») y que Quill use servidores MCP de fuera.

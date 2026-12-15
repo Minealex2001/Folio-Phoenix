@@ -31,6 +31,8 @@ pub(crate) mod context;
 // Quill's face (the mascot of the approved mockup) and «Quill en la esquina».
 pub mod corner;
 pub mod mascot;
+// Quill on a meeting: the summary, the speakers' names and the questions of the meeting screen.
+pub mod meeting;
 mod dictation;
 // Several connections and models: the chip's menu, using and removing connections.
 mod connections;

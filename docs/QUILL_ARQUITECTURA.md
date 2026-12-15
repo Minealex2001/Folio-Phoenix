@@ -400,3 +400,35 @@ Pedido por el dueño: usar en Quill su licencia de Copilot (también la de la em
   - Pruebas unitarias con un agente falso.
 - **Sin probar**: una cuenta de Copilot real (aquí no hay), qué modelos lista de verdad `session/new` (se leen
   `configOptions` de categoría `model` o `models.availableModels`), Windows y macOS («solo compila» hasta la CI).
+
+## Quill en las reuniones (2026-12-15)
+
+El dueño: «Quill no está nada integrado con las reuniones… ni lo de los nombres, ni lo de hacer una pregunta sobre
+la reunión, ni nada». Ahora:
+
+- **Contexto**: en la pantalla de una reunión (`MainView::Meeting`) la página de la reunión es la página abierta de
+  Quill (`quill/glue.rs`). Una cita de un bloque `meeting_note` abre la pantalla de la reunión.
+- **Preguntar** (`meeting_page.rs`): campo, «Preguntar», Intro y tres sugerencias. Abre el chat de la esquina
+  (`corner.rs` `open_corner_for`) con la reunión como contexto; si el chat hablaba de otra página empieza uno nuevo.
+- **Resumen** (`folio_quill::meeting_ai`, `quill/meeting.rs`): resumen, puntos, decisiones, acciones (con responsable
+  y fecha si se dicen) y nombres probables de los hablantes genéricos, en un solo encargo al modelo. La
+  transcripción va como datos en `<datos>`, sin herramientas. Las reuniones largas se resumen por partes y luego se
+  unen. Se guarda en el bloque (`meetingNoteSummary`, `meetingNoteSummaryBy`, `meetingNoteSpeakerHints`, en
+  `meeting.rs`); las acciones que ya son tarea se conservan al regenerar.
+  - Solo se escribe solo al terminar de grabar y **solo con un modelo local**. Con uno en la nube hay que pulsar
+    «Escribir el resumen» (dice a quién se envía) y pasa por el consentimiento del proveedor.
+  - «Regenerar», «Reintentar», «Configurar Quill» si no hay modelo. Bajo el título: quién lo escribió y si salió
+    del equipo.
+  - Retención «Al resumir»: con el resumen escrito se borra el audio (aviso «Se borró el audio: ya está el resumen.»).
+  - Vale también para las reuniones grabadas antes: todo sale de lo guardado en el bloque.
+- **Nombres**: «Quill sugiere: Hablante 1 es Luis» con «Aceptar» (renombra con `rename_speaker`) y «No». Solo se
+  admiten nombres de los asistentes del evento o que aparecen en la transcripción. Sin sugerencia: «Pedir nombres a
+  Quill».
+- `leer_pagina` corta también un bloque enorme (una transcripción larga) a `PAGE_CHARS`.
+- **Probado** en la app (Linux, Xvfb) con el proveedor y el motor de reuniones falsos (`FOLIO_SEED_MEETING=1` con
+  `FOLIO_SEED_DIR` siembra una reunión con un asistente): resumen automático, regenerar sin duplicar tareas,
+  preguntar y sugerencias, Aceptar / No, nube con consentimiento (`FOLIO_QUILL_FAKE_AS=mistral`), «Al resumir»,
+  error y reintento, sin Quill. **Sin probar**: con un modelo real, la cita que abre la reunión, «Reducir
+  movimiento» en estas piezas, Windows y macOS («solo compila» hasta la CI).
+- **Pendiente** (pedido por el dueño): elegir modelo por función (chat, editor, resumen, nombres, preguntas de
+  reunión; memoria solo local), y herramientas de Quill sobre reuniones (`listar_reuniones`, `renombrar_hablante`).

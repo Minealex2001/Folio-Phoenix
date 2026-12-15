@@ -18,7 +18,11 @@
 //! - `meetingNoteExternal`: `{provider, id}`: the calendar/outlook/jira event the meeting came from. Nothing
 //!   in the app assumes where a meeting came from; this is only stored;
 //! - `meetingNoteStartedAtMs`, `meetingNoteDurationMs`, `meetingNoteModel`, `meetingNoteTags`;
-//! - `meetingNoteAudioRemovedAtMs`: when the audio was deleted by the retention rule (`url` is then gone).
+//! - `meetingNoteAudioRemovedAtMs`: when the audio was deleted by the retention rule (`url` is then gone);
+//! - `meetingNoteSummaryBy`: `{provider, label, local, atMs}`: who wrote the summary (Quill, with which
+//!   provider), whether it left the computer, and when;
+//! - `meetingNoteSpeakerHints`: `[{label, name, why}]`: Quill's guesses for generic speakers, until accepted or
+//!   dismissed.
 //!
 //! Reading never changes the block; every edit touches only the keys it names, so an untouched block
 //! serialises byte-identically.
@@ -409,6 +413,26 @@ pub struct External {
     pub start_ms: Option<i64>,
 }
 
+/// Who wrote the summary (`meetingNoteSummaryBy`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryBy {
+    /// The provider's kind id (`embedded`, `ollama`, `mistral`...).
+    pub provider: String,
+    /// For people: «Motor de Folio», «Mistral AI (UE)», «GitHub Copilot (empresa.ghe.com)».
+    pub label: String,
+    /// Nothing left the computer.
+    pub local: bool,
+    pub at_ms: i64,
+}
+
+/// Quill's guess for a generic speaker («Hablante 1 es Luis»), with the reason in a few words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpeakerHint {
+    pub label: String,
+    pub name: String,
+    pub why: String,
+}
+
 // ------------------------------------------------------------------ the meeting
 
 /// A `meeting_note` block, read.
@@ -430,6 +454,10 @@ pub struct Meeting {
     pub tags: Vec<String>,
     /// The audio was deleted (retention) at this time.
     pub audio_removed_at_ms: Option<i64>,
+    /// Who wrote the summary, when Quill did.
+    pub summary_by: Option<SummaryBy>,
+    /// Quill's guesses for generic speakers still waiting for the user.
+    pub speaker_hints: Vec<SpeakerHint>,
 }
 
 fn s_of<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
@@ -521,6 +549,27 @@ impl Meeting {
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default(),
             audio_removed_at_ms: opt_ms(x, "meetingNoteAudioRemovedAtMs"),
+            summary_by: x.get("meetingNoteSummaryBy").and_then(Value::as_object).and_then(|m| {
+                Some(SummaryBy {
+                    provider: s_of(m, "provider")?.to_string(),
+                    label: s_of(m, "label").unwrap_or("").to_string(),
+                    local: m.get("local").and_then(Value::as_bool).unwrap_or(false),
+                    at_ms: opt_ms(m, "atMs").unwrap_or(0),
+                })
+            }),
+            speaker_hints: x
+                .get("meetingNoteSpeakerHints")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_object)
+                        .filter_map(|m| {
+                            let (label, name) = (s_of(m, "label")?.trim(), s_of(m, "name")?.trim());
+                            (!label.is_empty() && !name.is_empty()).then(|| SpeakerHint { label: label.to_string(), name: name.to_string(), why: s_of(m, "why").unwrap_or("").trim().to_string() })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 
@@ -532,6 +581,18 @@ impl Meeting {
     /// Distinct speakers, in order of appearance.
     pub fn speakers(&self) -> Vec<String> {
         speaker_shares(&self.segments).into_iter().map(|e| e.0).collect()
+    }
+
+    /// The hints whose speaker is still in the transcript under that label (renamed ones are gone), one per label.
+    pub fn live_hints(&self) -> Vec<SpeakerHint> {
+        let speakers = self.speakers();
+        let mut out: Vec<SpeakerHint> = Vec::new();
+        for h in &self.speaker_hints {
+            if speakers.contains(&h.label) && !out.iter().any(|o| o.label == h.label) && h.name.chars().count() >= 2 && !h.name.contains(':') {
+                out.push(h.clone());
+            }
+        }
+        out
     }
 
     /// One line for the hub: the first sentence of the summary, else the first key point, else
@@ -594,6 +655,95 @@ pub fn add_bookmark(block: &mut Block, b: &Bookmark) {
         a.push(b.to_value());
         a.sort_by_key(|v| v.get("timestampMs").and_then(Value::as_i64).unwrap_or(0));
     }
+}
+
+/// Write the summary Quill made (`meetingNoteSummary`, `meetingNoteSummaryBy`). Actions already made into tasks
+/// stay (with their meta) first; a new action with the same title as one of those is not added again. Other keys of
+/// the stored summary are kept.
+pub fn set_summary(block: &mut Block, s: &Summary, by: &SummaryBy) {
+    let norm = |t: &str| t.trim().to_lowercase();
+    let mut sm = block.extra.get("meetingNoteSummary").and_then(Value::as_object).cloned().unwrap_or_default();
+    let kept: Vec<Value> = sm
+        .get("actionItems")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter(|v| v.get("taskBlockId").and_then(Value::as_str).is_some_and(|t| !t.is_empty())).cloned().collect())
+        .unwrap_or_default();
+    let kept_titles: Vec<String> = kept.iter().filter_map(|v| v.get("title").and_then(Value::as_str)).map(norm).collect();
+    let mut actions = kept;
+    for a in &s.actions {
+        let t = a.title.trim();
+        if t.is_empty() || kept_titles.contains(&norm(t)) {
+            continue;
+        }
+        let mut o = Map::new();
+        o.insert("title".into(), t.into());
+        o.insert("taskBlockId".into(), Value::Null);
+        if let Some(w) = a.assignee.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
+            o.insert("assignee".into(), w.into());
+        }
+        if let Some(d) = a.due.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+            o.insert("dueDate".into(), d.into());
+        }
+        if let Some(ms) = a.at_ms {
+            o.insert("atMs".into(), ms.into());
+        }
+        actions.push(Value::Object(o));
+    }
+    sm.insert("narrative".into(), s.narrative.trim().into());
+    sm.insert("keyPoints".into(), Value::Array(s.key_points.iter().map(|k| k.trim()).filter(|k| !k.is_empty()).map(Value::from).collect()));
+    sm.insert("actionItems".into(), Value::Array(actions));
+    sm.insert(
+        "decisions".into(),
+        Value::Array(
+            s.decisions
+                .iter()
+                .filter(|d| !d.text.trim().is_empty())
+                .map(|d| match d.at_ms {
+                    Some(ms) => json!({"text": d.text.trim(), "atMs": ms}),
+                    None => json!({"text": d.text.trim()}),
+                })
+                .collect(),
+        ),
+    );
+    block.extra.insert("meetingNoteSummary".into(), Value::Object(sm));
+    block.extra.insert("meetingNoteSummaryBy".into(), json!({"provider": by.provider, "label": by.label, "local": by.local, "atMs": by.at_ms}));
+}
+
+/// Keep Quill's guesses for the generic speakers (replacing earlier ones). An empty list removes the key.
+pub fn set_speaker_hints(block: &mut Block, hints: &[SpeakerHint]) {
+    if hints.is_empty() {
+        clear_speaker_hints(block);
+        return;
+    }
+    let v = hints.iter().map(|h| json!({"label": h.label, "name": h.name, "why": h.why})).collect();
+    block.extra.insert("meetingNoteSpeakerHints".into(), Value::Array(v));
+}
+
+/// Drop every guess («No», or once they were applied). Returns whether there were any.
+pub fn clear_speaker_hints(block: &mut Block) -> bool {
+    block.extra.shift_remove("meetingNoteSpeakerHints").is_some()
+}
+
+/// Drop the guess for one speaker (the others stay).
+pub fn remove_speaker_hint(block: &mut Block, label: &str) -> bool {
+    let Some(Value::Array(a)) = block.extra.get_mut("meetingNoteSpeakerHints") else { return false };
+    let n = a.len();
+    a.retain(|v| v.get("label").and_then(Value::as_str) != Some(label));
+    let changed = a.len() != n;
+    if a.is_empty() {
+        block.extra.shift_remove("meetingNoteSpeakerHints");
+    }
+    changed
+}
+
+/// Apply every guess («Aceptar»): each label is renamed to its name, then the guesses go. Returns whether anything
+/// changed.
+pub fn accept_speaker_hints(block: &mut Block, hints: &[SpeakerHint]) -> bool {
+    let mut changed = false;
+    for h in hints {
+        changed |= rename_speaker(block, &h.label, &h.name);
+    }
+    clear_speaker_hints(block) || changed
 }
 
 /// Longest bookmark note.
@@ -1199,5 +1349,75 @@ mod tests {
         assert_eq!(speech_spans(&close), vec![(0, 2_050)]);
         assert!((segment_fraction(&segs, 1) - 0.5).abs() < 1e-6);
     }
-}
 
+    fn by() -> SummaryBy {
+        SummaryBy { provider: "embedded".into(), label: "Motor de Folio".into(), local: true, at_ms: 1_700_000_000_000 }
+    }
+
+    #[test]
+    fn quill_summary_keeps_made_tasks_and_reads_back() {
+        let mut b = old_block();
+        let s = Summary {
+            narrative: " Se habló de la latencia. ".into(),
+            key_points: vec!["Uno".into(), " ".into()],
+            decisions: vec![Decision { text: "Medir antes de cambiar".into(), at_ms: Some(65_000) }, Decision { text: "Sin minuto".into(), at_ms: None }],
+            actions: vec![
+                ActionItem { title: "revisar el foco ".into(), task_block_id: None, assignee: None, due: None, at_ms: None },
+                ActionItem { title: "Escribir el informe".into(), task_block_id: Some("ignorado".into()), assignee: Some("Luis".into()), due: Some("2026-12-18".into()), at_ms: Some(3_000) },
+            ],
+        };
+        set_summary(&mut b, &s, &by());
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!(m.summary.narrative, "Se habló de la latencia.");
+        assert_eq!(m.summary.key_points, vec!["Uno".to_string()]);
+        assert_eq!(m.summary.decisions.len(), 2);
+        assert_eq!(m.summary.decisions[0].at_ms, Some(65_000));
+        // the made task stays (first), the same title is not added again, the new one has no task yet
+        assert_eq!(m.summary.actions.len(), 2);
+        assert_eq!(m.summary.actions[0].title, "Revisar el foco");
+        assert_eq!(m.summary.actions[0].task_block_id.as_deref(), Some("p_t1"));
+        assert_eq!(m.summary.actions[1].title, "Escribir el informe");
+        assert_eq!(m.summary.actions[1].task_block_id, None);
+        assert_eq!(m.summary.actions[1].assignee.as_deref(), Some("Luis"));
+        assert_eq!(m.summary.actions[1].due.as_deref(), Some("2026-12-18"));
+        assert_eq!(m.summary.actions[1].at_ms, Some(3_000));
+        assert_eq!(m.summary_by, Some(by()));
+        // the old app's keys are still there in its shape
+        let sm = b.extra.get("meetingNoteSummary").unwrap();
+        assert!(sm.get("keyPoints").unwrap().is_array());
+        assert!(sm["actionItems"][1]["taskBlockId"].is_null());
+        // nothing else of the block changed
+        assert_eq!(b.text, old_block().text);
+        assert_eq!(b.extra.get("meetingNoteBookmarks"), old_block().extra.get("meetingNoteBookmarks"));
+    }
+
+    #[test]
+    fn speaker_hints_are_kept_applied_and_dismissed() {
+        let mut b = old_block();
+        assert!(Meeting::from_block(&b).unwrap().speaker_hints.is_empty());
+        let hints = vec![
+            SpeakerHint { label: "Speaker 1".into(), name: "Luis".into(), why: "Le llaman Luis".into() },
+            SpeakerHint { label: "Speaker 2".into(), name: "Irene".into(), why: String::new() },
+            SpeakerHint { label: "Speaker 9".into(), name: "Nadie".into(), why: String::new() },
+        ];
+        set_speaker_hints(&mut b, &hints);
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!(m.speaker_hints.len(), 3);
+        // only labels still in the transcript are offered
+        assert_eq!(m.live_hints().iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), vec!["Luis", "Irene"]);
+        let mut one = b.clone();
+        assert!(remove_speaker_hint(&mut one, "Speaker 2"));
+        assert_eq!(Meeting::from_block(&one).unwrap().live_hints().len(), 1);
+        let mut no = b.clone();
+        assert!(clear_speaker_hints(&mut no));
+        assert!(!no.extra.contains_key("meetingNoteSpeakerHints"));
+        let live = Meeting::from_block(&b).unwrap().live_hints();
+        assert!(accept_speaker_hints(&mut b, &live));
+        let m = Meeting::from_block(&b).unwrap();
+        assert_eq!(m.speakers(), vec!["Luis".to_string(), "Irene".to_string()]);
+        assert!(m.speaker_hints.is_empty());
+        assert!(b.text.starts_with("Luis: Hola a todos."));
+        set_speaker_hints(&mut b, &[]);
+        assert!(!b.extra.contains_key("meetingNoteSpeakerHints"));
+    }
+}

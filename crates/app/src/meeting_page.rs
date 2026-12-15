@@ -2,7 +2,8 @@
 //! decisions, actions, bookmarks on the left; the transcript with search, speakers and the meeting map on
 //! the right; a playback bar) and, while recording, the live frame (the page's notes on the left, the live
 //! transcript on the right) and the processing view. It only shows data; `meetings_glue.rs` carries out the
-//! events. Everything Quill would write shows an honest "not available yet" state.
+//! events. Quill's parts (summary, speakers' names, questions) are run by `quill/meeting.rs`; the page only shows
+//! their state ([`QuillMeet`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use folio_meeting::player::Player;
 
 use folio_core::Block;
-use folio_ui::motion::{Edge, slide_in};
+use folio_ui::motion::{Edge, Presence, leave, pulse, replay_id, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::{mix, tokens};
 use gpui::AnimationExt as _;
@@ -76,7 +77,29 @@ pub enum MeetingEvent {
     TrimAudio { from_ms: i64, to_ms: i64 },
     /// Save a copy of the recording as a WAV file (named after `name`).
     ExportAudio { name: String },
+    /// «Preguntar» (Quill, about this meeting).
+    Ask(String),
+    /// Quill writes (or writes again) the summary and the speakers' names.
+    Summarize,
+    /// Open Quill's set-up (no provider yet).
+    QuillSetup,
 }
+
+/// What Quill can do on the meeting screen, given by the app every tick (`quill/meeting.rs`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuillMeet {
+    /// A notebook open and unlocked, Quill on and with a provider.
+    pub ready: bool,
+    /// Quill has a provider (and is on).
+    pub configured: bool,
+    /// Who the transcript is sent to when the provider is not on this computer.
+    pub cloud: Option<String>,
+    /// This meeting's summary being written, or why it failed.
+    pub job: Option<crate::quill::meeting::MeetJobView>,
+}
+
+/// The questions offered under «Pregunta a Quill sobre esta reunión».
+const ASK_CHIPS: [&str; 3] = ["¿Qué quedó pendiente y de quién?", "¿Qué se decidió?", "Resúmela en tres frases"];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Pop {
@@ -160,6 +183,15 @@ pub struct MeetingPage {
     /// Playback keeps the playing line in view (off while the user has scrolled away, back on at play / seek).
     follow_play: bool,
     last_played: Option<usize>,
+    /// Quill on this screen (the app keeps it current).
+    quill: QuillMeet,
+    /// «Pregunta a Quill sobre esta reunión».
+    ask: Entity<TextField>,
+    /// «Quill sugiere»: shown while the meeting has guesses; on «Aceptar» / «No» it leaves with these.
+    hint_pres: Presence,
+    hint_gone: Vec<meeting::SpeakerHint>,
+    /// Bumped when a new summary arrives (its entrance replays).
+    sum_epoch: usize,
     _subs: Vec<Subscription>,
 }
 
@@ -178,6 +210,12 @@ impl MeetingPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| TextField::plain("meeting-search", "Buscar en la transcripción", cx).icon(IconName::Search).max_chars(120));
         let rename = cx.new(|cx| TextField::plain("meeting-rename", "Nuevo nombre", cx).max_chars(30));
+        let ask = cx.new(|cx| TextField::plain("meeting-ask", "¿Qué quedó pendiente?", cx).icon(IconName::Sparkles).max_chars(crate::quill::service::MAX_QUESTION));
+        let s8 = cx.subscribe(&ask, |this, _, ev: &FieldEvent, cx| {
+            if matches!(ev, FieldEvent::Submit) {
+                this.submit_ask(cx);
+            }
+        });
         let title_field = cx.new(|cx| TextArea::new("meeting-title", "Nombre de la reunión", cx).max_chars(200));
         let mark_field = cx.new(|cx| TextArea::new("meeting-mark-label", "Qué pasó aquí", cx).max_chars(80));
         let note_field = cx.new(|cx| TextArea::new("meeting-live-note", "Nota con la hora de ahora (Intro)", cx).icon(IconName::Pin).max_chars(crate::meeting::BOOKMARK_LABEL_MAX).max_lines(4));
@@ -285,7 +323,12 @@ impl MeetingPage {
             partial_len: 0,
             follow_play: true,
             last_played: None,
-            _subs: vec![s1, s2, s3, s4, s5, s6, s7],
+            quill: QuillMeet::default(),
+            ask,
+            hint_pres: Presence::new(false),
+            hint_gone: Vec::new(),
+            sum_epoch: 0,
+            _subs: vec![s1, s2, s3, s4, s5, s6, s7, s8],
         }
     }
 
@@ -306,6 +349,78 @@ impl MeetingPage {
         self.live.is_some()
     }
 
+    pub fn quill(&self) -> &QuillMeet {
+        &self.quill
+    }
+
+    pub fn set_quill(&mut self, q: QuillMeet, cx: &mut Context<Self>) {
+        if self.quill != q {
+            self.quill = q;
+            cx.notify();
+        }
+    }
+
+    /// The meeting being recorded or processed here (Quill waits for it to finish).
+    fn quill_busy_here(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.is_active() || l.phase == Phase::Processing)
+    }
+
+    fn submit_ask(&mut self, cx: &mut Context<Self>) {
+        let q = self.ask.read(cx).value().trim().to_string();
+        if q.is_empty() || self.quill_busy_here() {
+            return;
+        }
+        cx.emit(MeetingEvent::Ask(q));
+        self.ask.update(cx, |f, cx| f.clear(cx));
+    }
+
+    /// The meeting shown changed: the guesses' card follows it, a new summary replays its entrance.
+    fn meeting_changed(&mut self, old: Option<&Meeting>) {
+        let has = self.meeting.as_ref().is_some_and(|m| !m.live_hints().is_empty());
+        if has {
+            self.hint_pres = Presence::new(true);
+            self.hint_gone.clear();
+        } else if self.hint_pres.is_open() {
+            // (one that is leaving finishes its exit)
+            self.hint_pres = Presence::new(false);
+        }
+        let new_by = self.meeting.as_ref().and_then(|m| m.summary_by.as_ref().map(|b| b.at_ms));
+        if new_by.is_some() && new_by != old.and_then(|m| m.summary_by.as_ref().map(|b| b.at_ms)) {
+            self.sum_epoch += 1;
+        }
+    }
+
+    /// Turn down one guess (the others stay).
+    fn dismiss_hint(&mut self, label: &str, cx: &mut Context<Self>) {
+        let Some(mut b) = self.block.clone() else { return };
+        if meeting::remove_speaker_hint(&mut b, label) {
+            let none_left = Meeting::from_block(&b).is_none_or(|m| m.live_hints().is_empty());
+            if none_left {
+                self.hint_gone = self.meeting.as_ref().map(|m| m.live_hints()).unwrap_or_default();
+                let hold = tokens(cx).motion_base;
+                self.hint_pres.set(false, hold, cx);
+            }
+            self.set_block_and_save(b, cx);
+        }
+    }
+
+    /// «Aceptar» (`true`, every guess applied in one save) or «No» on Quill's guesses for the speakers.
+    fn answer_hints(&mut self, accept: bool, cx: &mut Context<Self>) {
+        let (Some(mut b), Some(m)) = (self.block.clone(), self.meeting.clone()) else { return };
+        let hints = m.live_hints();
+        let changed = if accept { meeting::accept_speaker_hints(&mut b, &hints) } else { meeting::clear_speaker_hints(&mut b) };
+        self.hint_gone = hints;
+        let hold = tokens(cx).motion_base;
+        self.hint_pres.set(false, hold, cx);
+        if changed {
+            self.set_block_and_save(b, cx);
+        }
+        if accept {
+            self.notice = Some((SharedString::from("Nombres de los hablantes cambiados."), Instant::now() + Duration::from_secs(3)));
+        }
+        cx.notify();
+    }
+
     /// Show this meeting (the stored block) of `page_id`.
     pub fn set_meeting(&mut self, page_id: &str, page_title: &str, block: Block, clock: Clock, cx: &mut Context<Self>) {
         if self.page_id != page_id {
@@ -318,9 +433,12 @@ impl MeetingPage {
             self.pop = Pop::None;
             self.editing_title = false;
         }
+        let same = self.page_id == page_id;
         self.page_id = page_id.to_string();
         self.page_title = page_title.to_string();
+        let old = if same { self.meeting.take() } else { None };
         self.meeting = Meeting::from_block(&block);
+        self.meeting_changed(old.as_ref());
         self.block = Some(block);
         self.clock = clock;
         self.rebuild_rows();
@@ -343,7 +461,9 @@ impl MeetingPage {
     /// The block changed outside (renamed): show it, with the page's current name.
     pub fn replace_block(&mut self, b: Block, page_title: &str, cx: &mut Context<Self>) {
         self.page_title = page_title.to_string();
+        let old = self.meeting.take();
         self.meeting = Meeting::from_block(&b);
+        self.meeting_changed(old.as_ref());
         self.block = Some(b);
         self.editing_title = false;
         self.rebuild_rows();
@@ -1036,18 +1156,164 @@ impl MeetingPage {
         let Some(m) = self.meeting.clone() else { return Vec::new() };
         let mut out: Vec<AnyElement> = Vec::new();
         let seg_for = |ms: Option<i64>| ms;
-        // Summary
+        // Summary (written by Quill: `quill/meeting.rs`)
         let sm = &m.summary;
-        let regenerate = Button::new("sum-regen", "Regenerar").ghost().sm().icon(IconName::RefreshCw).disabled(true).tooltip("Quill todavía no está disponible");
-        out.push(self.section_title(t, "Resumen", None, Some(regenerate.into_any_element())));
-        if sm.narrative.is_empty() && sm.key_points.is_empty() {
+        let q = self.quill.clone();
+        let has_text = m.segments.iter().any(|s| !s.text.trim().is_empty());
+        let running = match &q.job {
+            Some(crate::quill::meeting::MeetJobView::Running { done, total }) => Some((*done, *total)),
+            _ => None,
+        };
+        let failed = match &q.job {
+            Some(crate::quill::meeting::MeetJobView::Failed(e)) => Some(e.clone()),
+            _ => None,
+        };
+        let busy_here = self.quill_busy_here();
+        let regen_why: Option<&str> = if !q.configured {
+            Some("Configura Quill para que escriba el resumen")
+        } else if !has_text {
+            Some("La reunión no tiene transcripción")
+        } else if busy_here {
+            Some("Cuando termine de procesarse la reunión")
+        } else if running.is_some() {
+            Some("Quill está escribiendo el resumen")
+        } else if !q.ready {
+            Some("Quill no está disponible ahora")
+        } else {
+            None
+        };
+        let empty = sm.narrative.is_empty() && sm.key_points.is_empty();
+        let regenerate = Button::new("sum-regen", "Regenerar")
+            .ghost()
+            .sm()
+            .icon(IconName::RefreshCw)
+            .disabled(regen_why.is_some())
+            .tooltip(match (regen_why, &q.cloud) {
+                (Some(w), _) => w.to_string(),
+                (None, Some(c)) => format!("Quill lo escribe otra vez. Se envía la transcripción a {c}."),
+                (None, None) => "Quill lo escribe otra vez, en este equipo.".to_string(),
+            })
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::Summarize)));
+        let badge = m.summary_by.as_ref().filter(|_| !empty).map(|_| {
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(t.space_1)
+                .px(t.space_2)
+                .py(px(2.))
+                .rounded(t.radius_full)
+                .bg(t.accent_soft)
+                .text_size(t.text_xs)
+                .text_color(t.accent_text)
+                .child(Icon::new(IconName::Sparkles).size(t.icon_xs).color(t.accent))
+                .child("Escrito por Quill")
+        });
+        out.push(
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space_2)
+                .pt(t.space_6)
+                .pb(t.space_2)
+                .child(div().flex_none().font_family(t.serif.clone()).text_size(t.text_h2).text_color(t.text_strong).child("Resumen"))
+                .children(badge)
+                .child(div().flex_1())
+                .children((!empty).then(|| regenerate.into_any_element()))
+                .into_any_element(),
+        );
+        // who wrote it, and whether it left the computer (in small)
+        if let Some(by) = m.summary_by.as_ref().filter(|_| !empty) {
+            let (icon, line) = if by.local {
+                (IconName::ShieldCheck, format!("Con {} · todo se quedó en este equipo", by.label))
+            } else {
+                (IconName::Cloud, format!("Con {} · la transcripción salió del equipo", by.label))
+            };
             out.push(
-                self.card(t)
-                    .child(div().text_color(t.text_secondary).child("Esta reunión no tiene resumen."))
-                    .child(self.unavailable(t, "El resumen lo escribe Quill, que todavía no está disponible en esta versión."))
+                div()
+                    .mt(-t.space_1)
+                    .mb(t.space_2)
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1_5)
+                    .text_size(t.text_xs)
+                    .text_color(t.text_faint)
+                    .child(Icon::new(icon).size(t.icon_xs).color(if by.local { t.text_faint } else { t.warning }))
+                    .child(div().min_w_0().truncate().child(SharedString::from(line)))
                     .into_any_element(),
             );
-        } else {
+        }
+        if let Some((done, total)) = running {
+            let step = if total > 1 { format!("Parte {} de {total}", (done + 1).min(total)) } else { "Leyendo la transcripción, tus notas y los marcadores".to_string() };
+            let card = self
+                .card(t)
+                .flex_row()
+                .items_center()
+                .gap(t.space_3)
+                .border_color(t.accent_border)
+                .child(pulse(div().flex_none().child(Icon::new(IconName::Sparkles).size(t.icon_md).color(t.accent)), "sum-run-pulse", t, 0.35))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space_0_5)
+                        .child(div().text_color(t.text_strong).child("Quill está escribiendo el resumen…"))
+                        .child(div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(step))),
+                );
+            out.push(div().mb(t.space_3).child(slide_in(card, "sum-running", t, Edge::Top, px(6.), t.motion_base)).into_any_element());
+        } else if let Some(e) = failed.clone() {
+            let retry = Button::new("sum-retry", "Reintentar").outline().sm().icon(IconName::RefreshCw).disabled(regen_why.is_some()).on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::Summarize)));
+            let card = self
+                .card(t)
+                .border_color(t.danger_border)
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(t.space_2)
+                        .child(div().flex_none().child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(t.danger)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(t.space_1)
+                                .child(div().text_color(t.text_strong).child("Quill no pudo escribir el resumen"))
+                                .child(div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(e))),
+                        ),
+                )
+                .child(div().flex().child(retry));
+            out.push(div().mb(t.space_3).child(slide_in(card, "sum-failed", t, Edge::Top, px(6.), t.motion_base)).into_any_element());
+        }
+        if empty && running.is_none() && failed.is_none() {
+            let mut c = self.card(t).child(div().text_color(t.text_secondary).child("Esta reunión no tiene resumen."));
+            if !has_text {
+                c = c.child(self.unavailable(t, "No hay transcripción de la que escribirlo."));
+            } else if !q.configured {
+                c = c.child(self.unavailable(t, "Configura Quill para que escriba el resumen, las decisiones y las acciones.")).child(
+                    div().flex().child(Button::new("sum-setup", "Configurar Quill").outline().sm().icon(IconName::Sparkles).on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::QuillSetup)))),
+                );
+            } else {
+                let write = Button::new("sum-write", "Escribir el resumen").primary().sm().icon(IconName::Sparkles).disabled(regen_why.is_some()).on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::Summarize)));
+                c = c.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(t.space_3)
+                        .child(write)
+                        .child(div().min_w_0().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(match (regen_why, &q.cloud) {
+                            (Some(w), _) => w.to_string(),
+                            (None, Some(c)) => format!("Se envía la transcripción a {c}."),
+                            (None, None) => "Quill lo escribe en este equipo, con el resumen, las decisiones y las acciones.".to_string(),
+                        }))),
+                );
+            }
+            out.push(c.into_any_element());
+        } else if !empty {
             let mut c = self.card(t);
             if !sm.narrative.is_empty() {
                 c = c.child(div().font_family(t.serif.clone()).text_size(t.text_xl).line_height(t.text_xl * 1.5).text_color(t.text_strong).child(SharedString::from(sm.narrative.clone())));
@@ -1062,7 +1328,7 @@ impl MeetingPage {
                         .child(div().flex_1().min_w_0().child(SharedString::from(k.clone()))),
                 );
             }
-            out.push(c.into_any_element());
+            out.push(slide_in(c, replay_id("sum-card", self.sum_epoch), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element());
         }
         // Decisions
         if !sm.decisions.is_empty() {
@@ -1076,11 +1342,11 @@ impl MeetingPage {
                         .items_start()
                         .gap(t.space_3)
                         .child(Icon::new(IconName::Check).size(t.icon_sm).color(t.accent))
-                        .child(div().flex_1().text_size(t.text_body).text_color(t.text).child(SharedString::from(d.text.clone())))
+                        .child(div().flex_1().min_w_0().text_size(t.text_body).text_color(t.text).child(SharedString::from(d.text.clone())))
                         .children(at.map(|ms| self.minute(t, format!("dec-{i}"), ms, cx))),
                 );
             }
-            out.push(c.into_any_element());
+            out.push(slide_in(c, replay_id("sum-decisions", self.sum_epoch), t, Edge::Bottom, px(6.), t.motion_slow).into_any_element());
         }
         // Actions
         out.push(self.section_title(
@@ -1088,7 +1354,7 @@ impl MeetingPage {
             "Acciones",
             Some(sm.actions.len()),
             (m.open_actions() > 0).then(|| {
-                Button::new("make-all", SharedString::from(format!("Crear las {} tareas", m.open_actions())))
+                Button::new("make-all", SharedString::from(if m.open_actions() == 1 { "Crear la tarea".to_string() } else { format!("Crear las {} tareas", m.open_actions()) }))
                     .outline()
                     .sm()
                     .icon(IconName::ListChecks)
@@ -1187,6 +1453,51 @@ impl MeetingPage {
     }
 
     /// The turn a minute points at: the first one at or after it, else the last (only when turns have minutes).
+    /// «Pregunta a Quill sobre esta reunión»: the field, «Preguntar» and three questions to start with. The answer
+    /// comes in «Quill en la esquina» (the panel's conversation, with this meeting as its page).
+    fn ask_card(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.quill_busy_here();
+        let empty = self.ask.read(cx).value().trim().is_empty();
+        let go = Button::new("ask-go", "Preguntar")
+            .primary()
+            .sm()
+            .disabled(busy || empty)
+            .on_click(cx.listener(|this, _, _, cx| this.submit_ask(cx)));
+        let hover = t.surface_hover;
+        let chips = div().flex().flex_wrap().items_center().gap(t.space_2).children(ASK_CHIPS.iter().enumerate().map(|(i, q)| {
+            let q = q.to_string();
+            div()
+                .id(SharedString::from(format!("ask-chip-{i}")))
+                .flex_none()
+                .px(t.space_2_5)
+                .py(px(3.))
+                .rounded(t.radius_full)
+                .border_1()
+                .border_color(t.border)
+                .text_size(t.text_sm)
+                .text_color(if busy { t.text_faint } else { t.text_secondary })
+                .when(!busy, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+                .child(SharedString::from(q.clone()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.quill_busy_here() {
+                        cx.emit(MeetingEvent::Ask(q.clone()));
+                    }
+                }))
+        }));
+        let note = if busy {
+            "Podrás preguntar cuando termine de procesarse la reunión."
+        } else if !self.quill.configured {
+            "Quill conoce la reunión y el resto de la libreta. Al preguntar te ayuda a configurarlo."
+        } else {
+            "Quill conoce la reunión y el resto de la libreta."
+        };
+        self.card(t)
+            .child(div().flex().items_center().gap(t.space_2).child(div().flex_1().min_w_0().child(self.ask.clone())).child(go))
+            .child(chips)
+            .child(div().text_size(t.text_xs).text_color(t.text_faint).child(note))
+            .into_any_element()
+    }
+
     fn turn_at(&self, ms: i64) -> Option<usize> {
         let segs = self.segments();
         segs.iter().position(|s| s.start_ms.is_some_and(|x| x >= ms)).or_else(|| segs.iter().any(|s| s.start_ms.is_some()).then(|| segs.len() - 1))
@@ -1793,6 +2104,115 @@ impl MeetingPage {
             .into_any_element()
     }
 
+    /// The «Quill sugiere» card (entering and leaving), or «Pedir nombres a Quill» while speakers are generic.
+    fn speaker_suggestion(&self, t: &folio_ui::Tokens, generic: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let live_hints = self.meeting.as_ref().map(|m| m.live_hints()).unwrap_or_default();
+        let (hints, leaving) = if !live_hints.is_empty() && self.hint_pres.is_open() {
+            (live_hints, false)
+        } else if self.hint_pres.mounted() && !self.hint_gone.is_empty() {
+            (self.hint_gone.clone(), true)
+        } else {
+            (Vec::new(), false)
+        };
+        if !hints.is_empty() {
+            let mut sentence = div().flex().flex_wrap().items_baseline().gap_x(px(4.)).text_color(t.text_secondary);
+            for (i, h) in hints.iter().enumerate() {
+                if i > 0 {
+                    sentence = sentence.child(if i + 1 == hints.len() { "y" } else { "·" });
+                }
+                sentence = sentence
+                    .child(div().font_weight(gpui::FontWeight::MEDIUM).text_color(t.text_strong).child(SharedString::from(h.label.clone())))
+                    .child("es")
+                    .child(div().font_weight(gpui::FontWeight::MEDIUM).text_color(t.text_strong).child(SharedString::from(if i + 1 == hints.len() { format!("{}.", h.name) } else { h.name.clone() })));
+                if hints.len() > 1 && !leaving {
+                    // one guess can be turned down alone
+                    let label = h.label.clone();
+                    sentence = sentence.child(
+                        IconButton::new(SharedString::from(format!("hint-x-{i}")), IconName::X)
+                            .sm()
+                            .tooltip(format!("No es {}", h.name))
+                            .on_click(cx.listener(move |this, _, _, cx| this.dismiss_hint(&label, cx))),
+                    );
+                }
+            }
+            let why: Vec<String> = hints.iter().filter(|h| !h.why.is_empty()).map(|h| if hints.len() > 1 { format!("{}: {}", h.name, h.why) } else { h.why.clone() }).collect();
+            let card = div()
+                .mx(t.space_4)
+                .flex()
+                .items_start()
+                .gap(t.space_2_5)
+                .px(t.space_3)
+                .py(t.space_2_5)
+                .rounded(t.radius_md)
+                .border_1()
+                .border_color(t.accent_border)
+                .bg(t.accent_soft)
+                .text_size(t.text_sm)
+                .child(div().flex_none().pt(px(2.)).child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.accent)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(t.space_1)
+                        .child(div().text_size(t.text_xs).font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.accent_text).child("Quill sugiere"))
+                        .child(sentence)
+                        .children((!why.is_empty()).then(|| div().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(why.join(" · ")))))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(t.space_2)
+                                .pt(t.space_1)
+                                .child(Button::new("hint-ok", "Aceptar").outline().sm().icon(IconName::Check).disabled(leaving).on_click(cx.listener(|this, _, _, cx| this.answer_hints(true, cx))))
+                                .child(Button::new("hint-no", "No").ghost().sm().disabled(leaving).on_click(cx.listener(|this, _, _, cx| this.answer_hints(false, cx)))),
+                        ),
+                );
+            let el = if leaving {
+                leave(card, replay_id("hint-leave", self.hint_pres.epoch()), t, Edge::Top, px(6.)).into_any_element()
+            } else {
+                slide_in(card, replay_id("hint-in", self.hint_pres.epoch()), t, Edge::Top, px(6.), t.motion_base).into_any_element()
+            };
+            return Some(el);
+        }
+        if !generic {
+            return None;
+        }
+        let q = &self.quill;
+        let running = matches!(q.job, Some(crate::quill::meeting::MeetJobView::Running { .. }));
+        let line = div()
+            .mx(t.space_4)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(t.space_2)
+            .text_size(t.text_xs)
+            .text_color(t.text_faint);
+        Some(if running {
+            line.child(pulse(div().flex_none().child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.accent)), "hint-run", t, 0.35))
+                .child(div().flex_1().min_w_0().child("Quill está buscando quién es cada hablante…"))
+                .into_any_element()
+        } else if q.configured {
+            line.child(
+                Button::new("hint-ask", "Pedir nombres a Quill")
+                    .ghost()
+                    .sm()
+                    .icon(IconName::Sparkles)
+                    .disabled(!q.ready)
+                    .tooltip(match &q.cloud {
+                        Some(c) => format!("Quill lee la transcripción y el evento. Se envía a {c}."),
+                        None => "Quill lee la transcripción y el evento, en este equipo.".to_string(),
+                    })
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::Summarize))),
+            )
+            .child(div().flex_1().min_w_0().child("o pulsa un hablante para renombrarlo."))
+            .into_any_element()
+        } else {
+            line.child(div().flex_1().min_w_0().child("Pulsa un hablante para renombrarlo.")).into_any_element()
+        })
+    }
+
     fn transcript_panel(&self, t: &folio_ui::Tokens, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let live = self.live.as_ref().filter(|l| l.is_active());
         let segs = self.segments();
@@ -1835,26 +2255,9 @@ impl MeetingPage {
                 .child(SharedString::from(name.clone()))
                 .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text_secondary).child(SharedString::from(format!("{} %", (f * 100.).round() as i32))))
         }));
-        // Quill suggests speaker names: not available yet. Said once, only while labels are generic.
-        let generic = speakers.iter().any(|(s, _)| s.starts_with("Speaker ") || s.starts_with("Hablante "));
-        let suggest: Option<AnyElement> = (generic && live.is_none()).then(|| {
-            div()
-                .mx(t.space_4)
-                .flex()
-                .items_center()
-                .gap(t.space_2)
-                .px(t.space_3)
-                .py(t.space_2)
-                .rounded(t.radius_md)
-                .border_1()
-                .border_dashed()
-                .border_color(t.border)
-                .text_size(t.text_xs)
-                .text_color(t.text_faint)
-                .child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint))
-                .child(div().flex_1().min_w_0().child("Quill sugerirá los nombres de los hablantes cuando esté disponible. Mientras, púlsalos arriba para renombrarlos."))
-                .into_any_element()
-        });
+        // «Quill sugiere» the names of generic speakers (from the summary job); or a way to ask for them.
+        let generic = speakers.iter().any(|(s, _)| folio_quill::meeting_ai::is_generic_speaker(s));
+        let suggest: Option<AnyElement> = if live.is_some() { None } else { self.speaker_suggestion(t, generic, cx) };
         let hits_label = if self.query.trim().is_empty() {
             None
         } else if self.hits.is_empty() {
@@ -2167,7 +2570,11 @@ impl MeetingPage {
             let (title, _) = titles[i];
             let quill = s.step == crate::engine::Step::Summary;
             let detail = if quill {
-                "Quill todavía no está disponible: el resumen y las acciones se quedan sin escribir.".to_string()
+                match (&self.quill.configured, &self.quill.cloud) {
+                    (false, _) => "Configura Quill para que lo escriba.".to_string(),
+                    (true, Some(c)) => format!("Pulsa «Escribir el resumen» al terminar: se envía a {c}."),
+                    (true, None) => "Quill lo escribe al terminar, en este equipo.".to_string(),
+                }
             } else if s.done {
                 if s.detail.is_empty() { "hecho".into() } else { format!("{} · hecho", s.detail) }
             } else {
@@ -2370,12 +2777,8 @@ impl Render for MeetingPage {
                                     )
                             }))
                             .children(if self.interrupted() { Vec::new() } else { self.summary_sections(&t, cx) })
-                            .child(self.section_title(&t, "Preguntar a Quill", None, None))
-                            .child(
-                                self.card(&t)
-                                    .child(InputShell::new("ask-quill").icon(IconName::Sparkles).placeholder("Pregunta a Quill sobre esta reunión").disabled(true))
-                                    .child(self.unavailable(&t, "Quill todavía no está disponible.")),
-                            ),
+                            .child(self.section_title(&t, "Pregunta a Quill sobre esta reunión", None, None))
+                            .child(self.ask_card(&t, cx)),
                     );
                 if self.meeting.is_none() {
                     left = left.child(div().p(t.space_6).text_color(t.text_faint).child("Esta página no tiene una nota de reunión."));

@@ -49,6 +49,8 @@ pub enum QuillEvent {
     OpenHistory { page_id: String, snapshot_id: i64 },
     /// Ajustes › Quill on this sub-page («Puedes cambiarlo en Ajustes › Quill › Permisos»).
     OpenSettingsPage(super::SettingsPage),
+    /// Quill wrote the summary of a meeting (`meeting.rs`): the app writes it into the block.
+    MeetingSummary { page_id: String, block_id: String, out: folio_quill::meeting_ai::SummaryOut, by: crate::meeting::SummaryBy },
 }
 
 /// Where a conversation is drawn.
@@ -173,6 +175,8 @@ pub enum AfterConsent {
     Test,
     /// A request from inside the editor (`inline.rs`): the page waiting for it sends it once accepted.
     Inline,
+    /// Write the summary of a meeting (`meeting.rs`).
+    Summarize { page_id: String, block_id: String, title: String },
 }
 
 /// The index of the open notebook, as Ajustes shows it.
@@ -272,6 +276,8 @@ pub struct QuillHub {
     pub(crate) look: super::corner::Look,
     /// The context meter and compactions (`context.rs`).
     pub(crate) ctx: super::context::CtxState,
+    /// Summaries of meetings being written, or that failed, by meeting block id (`meeting.rs`).
+    pub(crate) meet_jobs: std::collections::HashMap<String, super::meeting::MeetJob>,
     _subs: Vec<Subscription>,
 }
 
@@ -409,6 +415,7 @@ impl QuillHub {
             dictation_model: None,
             look: super::corner::Look::new(cx),
             ctx: Default::default(),
+            meet_jobs: Default::default(),
             _subs: subs,
         }
     }
@@ -423,6 +430,7 @@ impl QuillHub {
         self.cancel(cx);
         self.bg = None;
         self.stop_indexer();
+        self.meet_cancel_all();
         self.nb = nb;
         self.chat = Chat { epoch: next_epoch(), ..Default::default() };
         self.convs.clear();
@@ -471,6 +479,7 @@ impl QuillHub {
             self.locked = locked;
             if locked {
                 self.cancel(cx);
+                self.meet_cancel_all();
                 self.close_sheets(cx);
                 self.dictation_cancel(cx);
             }
@@ -1348,6 +1357,9 @@ impl QuillHub {
             }
             AfterConsent::Test => self.setup_test(cx),
             AfterConsent::Inline => {}
+            AfterConsent::Summarize { page_id, block_id, title } => {
+                self.summarize_meeting(page_id, block_id, title, cx);
+            }
         }
     }
 

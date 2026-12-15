@@ -23,6 +23,12 @@ impl FolioApp {
                     self.toast_error("Esa página ya no existe o está en la papelera.", cx);
                     return;
                 }
+                // A cited meeting opens on the meeting screen (from where it was asked about, too).
+                if let Some(b) = block_id.clone() {
+                    let p = page_id.clone();
+                    self.quill_open_maybe_meeting(p, b, cx);
+                    return;
+                }
                 // From the panel the conversation stays next to the page (current tab). From full screen the
                 // page opens where Ajustes › Reuniones › «Abrir las notas en» says (the same choice as a
                 // meeting's notes): «Pestaña nueva» keeps Quill's tab next to it; «La actual» puts the page
@@ -88,6 +94,9 @@ impl FolioApp {
                     });
                 }
             }
+            QuillEvent::MeetingSummary { page_id, block_id, out, by } => {
+                self.quill_meeting_written(page_id.clone(), block_id.clone(), out.clone(), by.clone(), cx);
+            }
             QuillEvent::OpenHistory { page_id, snapshot_id } => {
                 if !self.rows.iter().any(|r| &r.id == page_id) {
                     self.toast_error("Esa página ya no existe o está en la papelera.", cx);
@@ -104,6 +113,36 @@ impl FolioApp {
                 self.open_preview(snap, cx);
             }
         }
+    }
+
+    /// Open a cited block: the meeting screen when it is a meeting, the page at the block otherwise.
+    fn quill_open_maybe_meeting(&mut self, page_id: String, block_id: String, cx: &mut Context<Self>) {
+        let Some(db) = self.db.clone() else { return };
+        let (p2, b2) = (page_id.clone(), block_id.clone());
+        let task = cx.background_spawn(async move {
+            crate::opener::open_reader(&db).ok().and_then(|s| s.load_blocks(&p2).ok()).is_some_and(|bs| bs.iter().any(|b| b.id == b2 && b.kind == "meeting_note"))
+        });
+        cx.spawn(async move |this, cx| {
+            let meeting = task.await;
+            this.update(cx, |this, cx| {
+                if meeting {
+                    this.meet_open(&page_id, None, None, cx);
+                } else {
+                    this.quill_open_page_at(&page_id, Some(block_id), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn quill_open_page_at(&mut self, page_id: &str, block_id: Option<String>, cx: &mut Context<Self>) {
+        let from_full = self.screens.main == MainView::Quill;
+        if from_full {
+            self.screens.quill_tab = crate::cal_meet::notes_dest(cx) == Dest::NewTab;
+        }
+        let dest = if from_full { Dest::NewTab } else { Dest::Current };
+        self.go_to(page_id, dest, block_id, false, cx);
     }
 
     /// Open the panel on the Quill tab.
@@ -135,9 +174,14 @@ impl FolioApp {
                 let title = self.rows.iter().find(|r| r.id == id)?.display_title().to_string();
                 Some(OpenPage { page_id: id.to_string(), title })
             })
+        } else if matches!(self.screens.main, MainView::Meeting) {
+            // the meeting screen: its page is the context (the corner's questions are about the meeting)
+            let id = self.meet.page.read(cx).page_id().to_string();
+            self.rows.iter().find(|r| r.id == id).map(|r| OpenPage { page_id: id.clone(), title: r.display_title().to_string() })
         } else {
             None
         };
+        self.quill_meeting_tick(cx);
         // actions: the appearance Quill plans and undoes against
         let look = super::mcp_glue::appearance_of(&self.settings);
         if cx.try_global::<super::host::AppearanceNow>().map(|a| a.0) != Some(look) {

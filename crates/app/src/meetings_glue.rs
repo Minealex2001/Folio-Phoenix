@@ -587,6 +587,9 @@ impl FolioApp {
             }
             MeetingEvent::TrimAudio { from_ms, to_ms } => self.meet_trim_audio(*from_ms, *to_ms, cx),
             MeetingEvent::ExportAudio { name } => self.meet_export_audio(name.clone(), cx),
+            MeetingEvent::Ask(q) => self.quill_ask_meeting(q.clone(), cx),
+            MeetingEvent::Summarize => self.quill_summarize_shown(cx),
+            MeetingEvent::QuillSetup => self.quill.hub.update(cx, |h, cx| h.open_setup(None, cx)),
         }
     }
 
@@ -703,7 +706,7 @@ impl FolioApp {
     // -- writing -------------------------------------------------------------------------------
 
     /// Write the block's text and extra fields (the whole block as the model changed it).
-    fn meet_write_block(&mut self, page_id: &str, b: Block, cx: &mut Context<Self>) {
+    pub(crate) fn meet_write_block(&mut self, page_id: &str, b: Block, cx: &mut Context<Self>) {
         let Some(writer) = self.writer.clone() else { return };
         let patch = BlockPatch { text: Some(b.text.clone()), extra: Some(b.extra.clone()), ..Default::default() };
         writer.send_ops(page_id, vec![BlockOp::Fields { id: b.id.clone(), patch }]);
@@ -1209,27 +1212,9 @@ impl FolioApp {
         self.meet.del_presence.set(false, hold, cx);
         let (Some(d), Some(writer)) = (self.meet.del.clone(), self.writer.clone()) else { return };
         if d.audio_only {
-            let mut b = d.block.clone();
-            let Some(url) = meeting::remove_audio(&mut b, now_ms()) else { return };
-            self.meet_write_block(&d.page_id, b.clone(), cx);
-            if self.meet.page.read(cx).page_id() == d.page_id {
-                let pt = self.rows.iter().find(|r| r.id == d.page_id).map(|r| r.title.to_string()).unwrap_or_default();
-                let b2 = b.clone();
-                self.meet.page.update(cx, |p, cx| p.drop_audio(b2, &pt, cx));
+            if self.meet_remove_audio(&d.page_id, d.block.clone(), cx).is_none() {
+                return;
             }
-            let (page_id, block_id) = (d.page_id.clone(), b.id.clone());
-            cx.background_spawn(async move {
-                let src = crate::image::classify(&url);
-                // the file itself goes with the notebook's attachment cleanup once nothing refers to it
-                let r = crate::attach::on_writer(&writer, move |s| {
-                    let h = crate::attach::resolve_hash(s, &src)?;
-                    s.remove_attachment_ref(&h, &page_id, &block_id)
-                });
-                if r.is_err() {
-                    crate::diag::warn("meeting_audio_release_failed", &[]);
-                }
-            })
-            .detach();
             self.toast(format!("Audio de «{}» borrado. La transcripción se conserva.", d.title), folio_ui::overlays::ToastTone::Success, None, cx);
             cx.notify();
             return;
@@ -1293,6 +1278,34 @@ impl FolioApp {
             .ok();
         })
         .detach();
+    }
+
+    /// Delete the audio of the meeting `b` (of page `page_id`): the block loses its `url` (the transcript stays), the
+    /// page on screen drops its player, and the attachment is let go. Returns the block written, or `None` when it
+    /// had no audio. (The delete dialog's «Borrar el audio» and the «Al resumir» retention.)
+    pub(crate) fn meet_remove_audio(&mut self, page_id: &str, mut b: Block, cx: &mut Context<Self>) -> Option<Block> {
+        let writer = self.writer.clone()?;
+        let url = meeting::remove_audio(&mut b, now_ms())?;
+        self.meet_write_block(page_id, b.clone(), cx);
+        if self.meet.page.read(cx).page_id() == page_id {
+            let pt = self.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or_default();
+            let b2 = b.clone();
+            self.meet.page.update(cx, |p, cx| p.drop_audio(b2, &pt, cx));
+        }
+        let (page_id, block_id) = (page_id.to_string(), b.id.clone());
+        cx.background_spawn(async move {
+            let src = crate::image::classify(&url);
+            // the file itself goes with the notebook's attachment cleanup once nothing refers to it
+            let r = crate::attach::on_writer(&writer, move |s| {
+                let h = crate::attach::resolve_hash(s, &src)?;
+                s.remove_attachment_ref(&h, &page_id, &block_id)
+            });
+            if r.is_err() {
+                crate::diag::warn("meeting_audio_release_failed", &[]);
+            }
+        })
+        .detach();
+        Some(b)
     }
 
     /// The delete confirmation, over the whole window.
@@ -1512,13 +1525,15 @@ impl FolioApp {
                 if this.screens.main == MainView::Meeting && this.meet.page.read(cx).page_id() == page_id {
                     let t = this.rows.iter().find(|r| r.id == page_id).map(|r| r.title.to_string()).unwrap_or(title);
                     let url = b.extra.get("url").and_then(|v| v.as_str()).map(str::to_string);
-                    this.meet.page.update(cx, |p, cx| p.set_meeting(&page_id, &t, b, Clock::now(), cx));
+                    this.meet.page.update(cx, |p, cx| p.set_meeting(&page_id, &t, b.clone(), Clock::now(), cx));
                     if let Some(u) = url {
                         this.meet_load_audio(page_id.clone(), u, cx);
                     }
                 }
                 this.meet.hub.update(cx, |h, cx| h.set_live(None, cx));
                 this.meet_load(cx);
+                // Quill writes the summary now, if its provider is on this computer (never to the cloud unasked)
+                this.quill_after_recording(&page_id, &b, cx);
             })
             .ok();
         })
