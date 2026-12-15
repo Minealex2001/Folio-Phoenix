@@ -94,8 +94,8 @@ impl FolioApp {
                     });
                 }
             }
-            QuillEvent::MeetingSummary { page_id, block_id, out, by } => {
-                self.quill_meeting_written(page_id.clone(), block_id.clone(), out.clone(), by.clone(), cx);
+            QuillEvent::MeetingSummary { page_id, block_id, out, by, part } => {
+                self.quill_meeting_written(page_id.clone(), block_id.clone(), out.clone(), by.clone(), *part, cx);
             }
             QuillEvent::OpenHistory { page_id, snapshot_id } => {
                 if !self.rows.iter().any(|r| &r.id == page_id) {
@@ -182,6 +182,14 @@ impl FolioApp {
             None
         };
         self.quill_meeting_tick(cx);
+        // the meeting screen: questions about its meeting use the model of «Preguntas sobre una reunión»
+        let meeting_page = (self.screens.main == MainView::Meeting).then(|| page.as_ref().map(|p| p.page_id.clone())).flatten();
+        if self.quill.hub.read(cx).meeting_page != meeting_page {
+            self.quill.hub.update(cx, |h, cx| {
+                h.meeting_page = meeting_page;
+                cx.notify();
+            });
+        }
         // actions: the appearance Quill plans and undoes against
         let look = super::mcp_glue::appearance_of(&self.settings);
         if cx.try_global::<super::host::AppearanceNow>().map(|a| a.0) != Some(look) {

@@ -182,6 +182,9 @@ impl QuillHub {
                 .child(list),
         );
 
+        // «Qué usa cada cosa»: the model of each task (`settings_tasks.rs`)
+        col = col.child(self.settings_tasks(&t, cx));
+
         if p.provider == Some(ProviderKind::Embedded) {
             let status = self.engine.status();
             let (s, loaded) = match &status {

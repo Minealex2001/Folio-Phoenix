@@ -21,7 +21,7 @@ use folio_ui::surfaces::{CalloutTone, EmptyState};
 use gpui::prelude::*;
 use gpui::{AnimationExt, AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Subscription, Task, Window, div, px, relative};
 
-use super::learn::{Learnt, effective_kind, is_local};
+use super::learn::{Learnt, is_local, memory_kind};
 use super::memory_import::ImportState;
 use super::service::{QuillEvent, QuillHub};
 use crate::field::{FieldEvent, TextField};
@@ -657,7 +657,7 @@ impl QuillHub {
     /// A per-source switch (memory screen and Ajustes › Quill). Turning notes or meetings on with a cloud
     /// provider first shows the warning ([`MemState::warn`]); `confirm` is its «Enviar a …» button.
     pub(crate) fn memory_switch(&mut self, kind: MemorySourceKind, on: bool, confirm: bool, cx: &mut Context<Self>) {
-        let provider = effective_kind(&self.prefs);
+        let provider = memory_kind(&self.prefs);
         if on && !confirm && self.prefs.memory.needs_warning(kind, provider) {
             self.mem.warn = Some(kind);
             cx.notify();
@@ -1086,6 +1086,8 @@ impl QuillHub {
         sources = sources.child(self.render_source_switches(t, "quill-mem", cx));
         if !self.prefs.configured() {
             sources = sources.child(p("Quill está apagado o sin modelo: no aprende nada hasta que lo configures.".into()));
+        } else if memory_kind(&self.prefs).is_none() {
+            sources = sources.child(p("No aprende: la memoria solo usa modelos de este equipo y no hay ninguno elegido (Ajustes › Quill › Modelo y proveedor).".into()));
         }
         let name = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
         let import = card("Importar de otra IA")
@@ -1113,7 +1115,7 @@ impl QuillHub {
     /// The three switches «Chats», «Notas», «Reuniones» with the warning for a cloud provider. Shared with
     /// Ajustes › Quill (`settings_memory.rs`); `prefix` keeps the element ids apart.
     pub(crate) fn render_source_switches(&mut self, t: &Tokens, prefix: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        let provider = effective_kind(&self.prefs);
+        let provider = memory_kind(&self.prefs);
         let hub = cx.entity();
         let mut col = div().flex().flex_col().gap(t.space_1);
         for (kind, icon, label, store_kind) in [

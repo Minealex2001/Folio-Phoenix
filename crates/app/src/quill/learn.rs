@@ -156,6 +156,19 @@ pub fn effective_kind(p: &QuillPrefs) -> Option<ProviderKind> {
     }
 }
 
+/// The provider `task` really uses (`None`: switched off or nothing configured).
+pub fn task_kind(p: &QuillPrefs, task: super::prefs::Task) -> Option<ProviderKind> {
+    if p.task_is_chat(task) {
+        return effective_kind(p).filter(|_| p.configured());
+    }
+    p.task_target(task).map(|(c, _)| super::prefs::effective_kind_of(&c))
+}
+
+/// The provider memory learns with: always one on this computer (`None`: «No aprender» or none there).
+pub fn memory_kind(p: &QuillPrefs) -> Option<ProviderKind> {
+    task_kind(p, super::prefs::Task::Memory)
+}
+
 // ------------------------------------------------------------------ timing (pure, tested)
 
 /// The waits of the scheduler.
@@ -390,10 +403,9 @@ pub struct LearnConfig {
 
 /// The config for these preferences (`None`: Quill off or without a model: nothing is learnt).
 pub fn learn_config(p: &QuillPrefs) -> Option<LearnConfig> {
-    if !p.configured() {
-        return None;
-    }
-    Some(LearnConfig { setup: ProviderSetup::from_prefs(p)?, kind: effective_kind(p)?, mem: p.memory.clone(), embed: p.local_embeddings })
+    let task = super::prefs::Task::Memory;
+    let kind = task_kind(p, task).filter(|k| is_local(*k))?;
+    Some(LearnConfig { setup: ProviderSetup::for_task(p, task)?, kind, mem: p.memory.clone(), embed: p.local_embeddings })
 }
 
 /// What a look learnt from one source.

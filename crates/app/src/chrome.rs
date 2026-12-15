@@ -832,9 +832,13 @@ impl Render for FolioApp {
         // «Quill en la esquina» (quill/corner.rs) goes under them, over the status bar (and left of the side
         // panel when it is open): the cards and the toasts stack above it, so nothing overlaps.
         let corner = self.quill.hub.read(cx).look.corner_mounted();
+        // With Ajustes open the toasts go over it (painted after the security overlays below): a toast from a
+        // switch in Ajustes was half hidden behind the dialog.
+        let settings_open = self.sec.settings.is_some();
+        let toasts_here = |this: &mut Self, positioned: bool, cx: &mut Context<Self>| if settings_open { None } else { this.render_toasts(positioned, cx) };
         match (self.cal_meet_overlay(cx), corner) {
             (cards, true) => {
-                let toasts = self.render_toasts(false, cx);
+                let toasts = toasts_here(self, false, cx);
                 let panel = self.panel.is_open() && matches!(self.screens.main, MainView::Page | MainView::Preview);
                 let right = if panel { t.side_panel_width + t.space_4 } else { t.space_4 };
                 root = root.child(
@@ -852,12 +856,12 @@ impl Render for FolioApp {
                 );
             }
             (None, false) => {
-                if let Some(toasts) = self.render_toasts(true, cx) {
+                if let Some(toasts) = toasts_here(self, true, cx) {
                     root = root.child(toasts);
                 }
             }
             (Some(cards), false) => {
-                let toasts = self.render_toasts(false, cx);
+                let toasts = toasts_here(self, false, cx);
                 root = root.child(div().absolute().right(t.space_4).bottom(t.space_4).flex().flex_col().items_end().gap(t.space_2).child(cards).children(toasts));
             }
         }
@@ -870,6 +874,11 @@ impl Render for FolioApp {
         }
         for overlay in self.security_overlays(cx) {
             root = root.child(overlay);
+        }
+        if settings_open {
+            if let Some(toasts) = self.render_toasts(true, cx) {
+                root = root.child(toasts);
+            }
         }
         // Quill's sheets (set-up, consent, delete): over Ajustes, which can open them.
         root = root.child(self.quill.overlays.clone());

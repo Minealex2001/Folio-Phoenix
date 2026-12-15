@@ -45,6 +45,27 @@ impl ProviderSetup {
         Self::resolve(p, super::service::fake_mode())
     }
 
+    /// What `task` uses (Ajustes › Quill › «Qué usa cada cosa»). `None`: switched off or nothing configured.
+    pub fn for_task(p: &QuillPrefs, task: super::prefs::Task) -> Option<Self> {
+        if p.task_is_chat(task) {
+            return Self::from_prefs(p).filter(|_| task == super::prefs::Task::Chat || p.configured());
+        }
+        let (c, model) = p.task_target(task)?;
+        Self::of_connection(p, &c, &model, super::service::fake_mode())
+    }
+
+    /// `model` of the connection `c`.
+    pub fn of_connection(p: &QuillPrefs, c: &super::prefs::Connection, model: &str, fake_ok: bool) -> Option<Self> {
+        let kind = c.kind;
+        if kind == ProviderKind::Fake && !fake_ok {
+            return None;
+        }
+        let model = if kind == ProviderKind::Fake && model.is_empty() { fake_model() } else { model.to_string() };
+        let key = super::keys::KeyRef::of(c);
+        let context = if super::context::has_levels(kind) || kind == ProviderKind::Fake { super::context::chosen_level(p, &c.id) } else { None };
+        Some(Self { kind, base_url: c.base_url(), model, key, context })
+    }
+
     /// The active connection and model.
     pub fn resolve(p: &QuillPrefs, fake_ok: bool) -> Option<Self> {
         let kind = p.provider.filter(|k| *k != ProviderKind::Fake || fake_ok)?;

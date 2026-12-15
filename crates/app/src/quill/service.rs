@@ -19,7 +19,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, ScrollHandle, Subscription, Task};
 
 use super::backend::{self, ConvMeta, StoredTurn};
-use super::prefs::{self, QuillPrefs};
+use super::prefs::{self, QuillPrefs, Task as QTask};
 use crate::field::{FieldEvent, TextField};
 use crate::textarea::{AreaFocus, TextArea};
 
@@ -50,7 +50,7 @@ pub enum QuillEvent {
     /// Ajustes › Quill on this sub-page («Puedes cambiarlo en Ajustes › Quill › Permisos»).
     OpenSettingsPage(super::SettingsPage),
     /// Quill wrote the summary of a meeting (`meeting.rs`): the app writes it into the block.
-    MeetingSummary { page_id: String, block_id: String, out: folio_quill::meeting_ai::SummaryOut, by: crate::meeting::SummaryBy },
+    MeetingSummary { page_id: String, block_id: String, out: folio_quill::meeting_ai::SummaryOut, by: crate::meeting::SummaryBy, part: super::meeting::MeetPart },
 }
 
 /// Where a conversation is drawn.
@@ -147,10 +147,15 @@ pub struct Chat {
     pub epoch: usize,
     /// The summary of its oldest turns, when it did not fit in the model's context (`context.rs`).
     pub summary: Option<super::context::ChatSummary>,
+    /// The meeting (its page) this conversation asks about: its questions use the model of «Preguntas sobre una
+    /// reunión» while that page is the context.
+    pub meeting: Option<String>,
 }
 
 struct Running {
     turn: u64,
+    /// The provider it went to (the fake: the one it plays).
+    kind: ProviderKind,
     /// The region of the endpoint the question went to (see `TurnState::Done`).
     region: Option<Region>,
     /// The host of a non-official server address, if the user set one.
@@ -163,6 +168,8 @@ struct Running {
 #[derive(Clone, Debug)]
 pub struct ConsentAsk {
     pub kind: ProviderKind,
+    /// Where it would go (a task's own connection); `None`: the chat's.
+    pub url: Option<String>,
     /// What to do once accepted.
     pub then: AfterConsent,
 }
@@ -176,7 +183,7 @@ pub enum AfterConsent {
     /// A request from inside the editor (`inline.rs`): the page waiting for it sends it once accepted.
     Inline,
     /// Write the summary of a meeting (`meeting.rs`).
-    Summarize { page_id: String, block_id: String, title: String },
+    Summarize { page_id: String, block_id: String, title: String, names: bool },
 }
 
 /// The index of the open notebook, as Ajustes shows it.
@@ -219,6 +226,9 @@ pub struct QuillHub {
     /// The page open in the editor (the panel's context).
     pub(crate) open_page: Option<OpenPage>,
     pub(crate) recording: bool,
+    /// The meeting screen shows this page's meeting (`glue.rs` `quill_tick`): questions about it use the model of
+    /// «Preguntas sobre una reunión».
+    pub(crate) meeting_page: Option<String>,
     pub(crate) locked: bool,
     /// The full screen is showing.
     pub(crate) full: bool,
@@ -376,6 +386,7 @@ impl QuillHub {
             sugg_panel,
             open_page: None,
             recording: false,
+            meeting_page: None,
             locked: false,
             full: false,
             chat: Chat::default(),
@@ -663,15 +674,18 @@ impl QuillHub {
             self.open_setup(None, cx);
             return false;
         }
-        let Some(kind) = self.prefs.provider else {
-            self.open_setup(None, cx);
+        let task = self.chat_task(surface);
+        let (Some(kind), Some(setup)) = (super::learn::task_kind(&self.prefs, task), backend::ProviderSetup::for_task(&self.prefs, task)) else {
+            cx.emit(QuillEvent::Toast { message: format!("«{}» está desactivado en Ajustes › Quill.", task.label()), error: false });
             return false;
         };
-        // The fake provider playing a cloud one (debug test mode) asks like that one.
-        let kind = if kind == ProviderKind::Fake { backend::fake_as().unwrap_or(kind) } else { kind };
         if needs_consent(kind) && !self.prefs.has_consent(kind) {
-            self.ask_consent(kind, AfterConsent::Ask(question, surface), cx);
+            let url = (setup.kind != ProviderKind::Fake).then_some(setup.base_url);
+            self.ask_consent_to(kind, url, AfterConsent::Ask(question, surface), cx);
             return false;
+        }
+        if task == QTask::MeetingQuestions {
+            self.chat.meeting = self.context_page(surface).map(|p| p.page_id);
         }
         let id = self.next_turn;
         self.next_turn += 1;
@@ -709,17 +723,21 @@ impl QuillHub {
             return;
         }
         let surface = if self.full { Surface::Full } else { Surface::Panel };
-        let (true, Some(kind)) = (self.prefs.configured(), self.prefs.provider) else {
+        if !self.prefs.configured() {
             self.open_setup(None, cx);
+            return;
+        }
+        let task = self.chat_task(surface);
+        let (Some(kind), Some(setup)) = (super::learn::task_kind(&self.prefs, task), backend::ProviderSetup::for_task(&self.prefs, task)) else {
+            cx.emit(QuillEvent::Toast { message: format!("«{}» está desactivado en Ajustes › Quill.", task.label()), error: false });
             return;
         };
         let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) else { return };
-        // The fake provider playing a cloud one (debug test mode) asks like that one.
-        let kind = if kind == ProviderKind::Fake { backend::fake_as().unwrap_or(kind) } else { kind };
         if needs_consent(kind) && !self.prefs.has_consent(kind) {
             let q = t.question.clone();
             self.chat.turns.retain(|t| t.id != turn);
-            self.ask_consent(kind, AfterConsent::Ask(q, surface), cx);
+            let url = (setup.kind != ProviderKind::Fake).then_some(setup.base_url);
+            self.ask_consent_to(kind, url, AfterConsent::Ask(q, surface), cx);
             return;
         }
         t.text.clear();
@@ -793,6 +811,16 @@ impl QuillHub {
     }
 
 
+    /// What a question asked from `surface` is: about the meeting shown (or the meeting this conversation asks
+    /// about, while it is the context), or an ordinary chat question.
+    pub(crate) fn chat_task(&self, surface: Surface) -> QTask {
+        let page = self.context_page(surface).map(|p| p.page_id);
+        match page {
+            Some(p) if self.meeting_page.as_deref() == Some(p.as_str()) || self.chat.meeting.as_deref() == Some(p.as_str()) => QTask::MeetingQuestions,
+            _ => QTask::Chat,
+        }
+    }
+
     fn run_turn(&mut self, turn: u64, surface: Surface, cx: &mut Context<Self>) {
         let Some(nb) = self.nb.clone() else { return };
         let Some(t) = self.chat.turns.iter().find(|t| t.id == turn) else { return };
@@ -804,7 +832,8 @@ impl QuillHub {
         let open = self.context_page(surface);
         let attached: Vec<OpenPage> = t.pages.iter().filter(|p| Some(&p.page_id) != t.open_page.as_ref()).cloned().collect();
         let images: Vec<folio_llm::ImagePart> = t.images.iter().map(|i| i.part()).collect();
-        let Some(mut setup) = backend::ProviderSetup::from_prefs(&self.prefs) else {
+        let task = self.chat_task(surface);
+        let Some(mut setup) = backend::ProviderSetup::for_task(&self.prefs, task) else {
             // No provider (the gate cards show the set-up); never a stand-in.
             if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
                 t.state = TurnState::Failed { kind: ErrorKind::ModelNotFound, message: "No hay ningún proveedor elegido.".into(), provider: None };
@@ -824,6 +853,7 @@ impl QuillHub {
             appearance: super::host::appearance_now(cx),
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
+        let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
         let cancel = CancelToken::new();
         let (tx, mut rx) = unbounded::<AskMsg>();
         let job_cancel = cancel.clone();
@@ -833,7 +863,7 @@ impl QuillHub {
             .name("folio-quill-ask".into())
             .spawn(move || ask_thread(nb.db, vcache, question, past, open, attached, images, setup, embed, engine, host, job_cancel, tx))
             .ok();
-        crate::diag::info("quill: pregunta", &[("proveedor", setup_word(&self.prefs).into()), ("contexto", self.context_page(surface).is_some().into())]);
+        crate::diag::info("quill: pregunta", &[("proveedor", kind.id().into()), ("tarea", task.id().into()), ("contexto", self.context_page(surface).is_some().into())]);
         let task = cx.spawn(async move |this, cx| {
             while let Some(msg) = rx.next().await {
                 let go_on = this.update(cx, |this, cx| this.on_ask_msg(turn, msg, cx)).unwrap_or(false);
@@ -842,7 +872,7 @@ impl QuillHub {
                 }
             }
         });
-        self.running = Some(Running { turn, region, via, cancel, _task: task });
+        self.running = Some(Running { turn, kind, region, via, cancel, _task: task });
         self.scroll_to_end();
         cx.notify();
     }
@@ -865,10 +895,7 @@ impl QuillHub {
         let region_now = self.running.as_ref().and_then(|r| r.region);
         let via_now = self.running.as_ref().and_then(|r| r.via.clone());
         // (In the debug test mode the fake provider may be playing another one: its cards name that one.)
-        let provider_now = match self.prefs.provider {
-            Some(ProviderKind::Fake) => super::backend::fake_as().or(Some(ProviderKind::Fake)),
-            p => p,
-        };
+        let provider_now = self.running.as_ref().map(|r| r.kind);
         let msg = match msg {
             AskMsg::Compacted { text, covers, egress } => {
                 if let Some(t) = self.chat.turns.iter_mut().find(|t| t.id == turn) {
@@ -1321,7 +1348,12 @@ impl QuillHub {
     // -- consent -------------------------------------------------------------------------------
 
     pub(crate) fn ask_consent(&mut self, kind: ProviderKind, then: AfterConsent, cx: &mut Context<Self>) {
-        self.consent = Some(ConsentAsk { kind, then });
+        self.ask_consent_to(kind, None, then, cx);
+    }
+
+    /// [`Self::ask_consent`] for a request that goes to `url` (a task's own connection).
+    pub(crate) fn ask_consent_to(&mut self, kind: ProviderKind, url: Option<String>, then: AfterConsent, cx: &mut Context<Self>) {
+        self.consent = Some(ConsentAsk { kind, url, then });
         let hold = tokens(cx).motion_base;
         self.consent_presence.set(true, hold, cx);
         cx.notify();
@@ -1357,8 +1389,11 @@ impl QuillHub {
             }
             AfterConsent::Test => self.setup_test(cx),
             AfterConsent::Inline => {}
-            AfterConsent::Summarize { page_id, block_id, title } => {
+            AfterConsent::Summarize { page_id, block_id, title, names: false } => {
                 self.summarize_meeting(page_id, block_id, title, cx);
+            }
+            AfterConsent::Summarize { page_id, block_id, title, names: true } => {
+                self.name_speakers(page_id, block_id, title, cx);
             }
         }
     }
@@ -1595,10 +1630,6 @@ pub fn short_label(kind: ProviderKind) -> &'static str {
         ProviderKind::Copilot => "Copilot",
         k => k.label(),
     }
-}
-
-fn setup_word(p: &QuillPrefs) -> &'static str {
-    p.provider.map(|k| k.id()).unwrap_or("none")
 }
 
 pub(crate) fn error_word(k: ErrorKind) -> &'static str {

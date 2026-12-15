@@ -162,6 +162,8 @@ Decidido por el dueño (2026-12-10):
 - Quill en las reuniones (2026-12-15, `docs/QUILL_ARQUITECTURA.md`): la reunión es contexto, «Pregunta a Quill»,
   resumen y nombres de hablantes (`folio_quill::meeting_ai`, `quill/meeting.rs`). Solo se resume solo con modelo
   local; a la nube, solo con el botón.
+- Modelo por función (2026-12-15, `quill/settings_tasks.rs`, `prefs::Task`, `ProviderSetup::for_task`): chat, editor,
+  resumen, nombres y preguntas de reunión eligen modelo; la memoria solo admite modelos de este equipo.
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 

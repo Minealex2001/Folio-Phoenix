@@ -589,6 +589,7 @@ impl FolioApp {
             MeetingEvent::ExportAudio { name } => self.meet_export_audio(name.clone(), cx),
             MeetingEvent::Ask(q) => self.quill_ask_meeting(q.clone(), cx),
             MeetingEvent::Summarize => self.quill_summarize_shown(cx),
+            MeetingEvent::NameSpeakers => self.quill_name_speakers_shown(cx),
             MeetingEvent::QuillSetup => self.quill.hub.update(cx, |h, cx| h.open_setup(None, cx)),
         }
     }

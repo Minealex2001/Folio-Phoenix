@@ -50,7 +50,7 @@ impl QuillHub {
         // Where it will really go: the address the set-up flow is testing, or the saved one.
         let url = match ask.then {
             AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
-            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } => self.prefs.base_url_for(ask.kind),
+            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
         };
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
@@ -115,6 +115,7 @@ impl QuillHub {
             AfterConsent::Ask(..) => "Permitir y preguntar",
             AfterConsent::Test => "Permitir y probar",
             AfterConsent::Inline => "Permitir y escribir",
+            AfterConsent::Summarize { names: true, .. } => "Permitir y buscar los nombres",
             AfterConsent::Summarize { .. } => "Permitir y escribir el resumen",
         };
         // With the user's own address it goes to that host, not to the provider: say so first.
@@ -127,7 +128,11 @@ impl QuillHub {
         let d = Dialog::new(if meeting { format!("Antes de enviar la reunión a {name}") } else { format!("Antes de preguntar a {name}") })
             .subtitle(format!(
                 "Para {}, Quill enviará a {to} lo que hace falta. {name} lo trata según sus condiciones.{}",
-                if meeting { "escribir el resumen" } else { "responder" },
+                match ask.then {
+                    AfterConsent::Summarize { names: true, .. } => "buscar los nombres de los hablantes",
+                    AfterConsent::Summarize { .. } => "escribir el resumen",
+                    _ => "responder",
+                },
                 where_note.map(|n| format!(" {n}")).unwrap_or_default()
             ))
             .icon(IconName::Cloud, false)

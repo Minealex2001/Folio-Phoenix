@@ -54,6 +54,8 @@ pub mod prefs;
 mod screen;
 pub mod service;
 mod settings;
+// «Qué usa cada cosa»: the model of each task (Ajustes › Quill › Modelo y proveedor).
+mod settings_tasks;
 mod setup;
 mod setup_copilot;
 mod temporary;

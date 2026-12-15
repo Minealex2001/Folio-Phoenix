@@ -35,6 +35,11 @@ pub struct ConnUi {
     pub leaving: Option<(Connection, usize, Presence)>,
     /// The set-up flow's «Nombre» field.
     pub name_field: Entity<TextField>,
+    /// «Qué usa cada cosa» (`settings_tasks.rs`): the picker open, where, for which task; bumped per change.
+    pub task_menu: Presence,
+    pub task_menu_pos: Point<Pixels>,
+    pub task_menu_for: super::prefs::Task,
+    pub task_epoch: usize,
 }
 
 impl ConnUi {
@@ -49,6 +54,10 @@ impl ConnUi {
             delete_presence: Presence::new(false),
             leaving: None,
             name_field: cx.new(|cx| TextField::plain("quill-conn-name", "Nombre", cx).max_chars(60)),
+            task_menu: Presence::new(false),
+            task_menu_pos: point(px(0.), px(0.)),
+            task_menu_for: super::prefs::Task::Chat,
+            task_epoch: 0,
         }
     }
 }
@@ -147,7 +156,7 @@ impl QuillHub {
     }
 
     /// Ask each local server for its models (off the UI thread).
-    fn refresh_servers(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_servers(&mut self, cx: &mut Context<Self>) {
         for c in self.prefs.connections.iter().filter(|c| c.is_local_server()).cloned() {
             cx.spawn(async move |this, cx| {
                 let (kind, url) = (c.kind, c.base_url());

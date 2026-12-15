@@ -30,7 +30,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, FontWeight, PathPromptOptions, SharedString, Task, Window, div, px, relative};
 
 use super::backend::ProviderSetup;
-use super::learn::{effective_kind, is_local};
+use super::learn::{is_local, memory_kind};
 use super::memory_view::MEMORY_SRC_IMPORT;
 use super::service::QuillHub;
 use crate::opener::open_reader;
@@ -271,8 +271,13 @@ impl QuillHub {
     /// «Sacar los recuerdos»: the extractor reads the text, off the UI thread.
     fn import_run(&mut self, cx: &mut Context<Self>) {
         let (Some(nb), Some(text)) = (self.nb.clone(), self.mem.import.text.clone()) else { return };
-        let Some(setup) = ProviderSetup::from_prefs(&self.prefs).filter(|_| self.prefs.configured()) else {
+        if !self.prefs.configured() {
             self.open_setup(None, cx);
+            return;
+        }
+        // the memory only learns on this computer
+        let Some(setup) = ProviderSetup::for_task(&self.prefs, super::prefs::Task::Memory) else {
+            cx.emit(super::service::QuillEvent::Toast { message: "Para importar hace falta un modelo de este equipo en «Memoria» (Ajustes › Quill › Modelo y proveedor).".into(), error: false });
             return;
         };
         let cancel = CancelToken::new();
@@ -401,7 +406,7 @@ impl QuillHub {
         let t = tokens(cx).clone();
         let st = &self.mem.import;
         let nb = self.nb.as_ref().map(|n| n.name.clone()).unwrap_or_default();
-        let provider = effective_kind(&self.prefs).filter(|_| self.prefs.configured());
+        let provider = memory_kind(&self.prefs).filter(|_| self.prefs.configured());
         let epoch = st.presence.epoch();
         let mut d = Dialog::new("Importar de otra IA")
             .icon(IconName::Download, false)

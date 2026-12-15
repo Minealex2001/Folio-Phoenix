@@ -21,6 +21,7 @@ use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{AppContext as _, Context, Task};
 
 use super::backend::{self, ProviderSetup};
+use super::prefs::Task as QTask;
 use super::service::{AfterConsent, QuillEvent, QuillHub, Surface, needs_consent};
 use crate::app::FolioApp;
 use crate::clock::Clock;
@@ -50,10 +51,43 @@ enum Msg {
 /// Room left for the model's answer (tokens) when the transcript is cut into parts.
 const ANSWER_ROOM: usize = 2048;
 
+/// What a job on a meeting writes: the summary and the speakers' names together (MeetingSummary and MeetingNames
+/// use the same model), only the summary, or only the names (`QTask::MeetingNames`, «Pedir nombres a Quill»).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeetPart {
+    All,
+    Summary,
+    Names,
+}
+
+impl MeetPart {
+    fn task(self) -> QTask {
+        match self {
+            MeetPart::Names => QTask::MeetingNames,
+            _ => QTask::MeetingSummary,
+        }
+    }
+    /// The key of its job in `meet_jobs` (a names job runs beside a summary one).
+    fn key(self, block_id: &str) -> String {
+        match self {
+            MeetPart::Names => format!("names:{block_id}"),
+            _ => block_id.to_string(),
+        }
+    }
+}
+
+/// Said where a task's button is when Ajustes switched it off.
+pub const TASK_OFF: &str = "Desactivado en Ajustes › Quill";
+
 impl QuillHub {
     /// The meeting `block_id`'s summary being written, or why it failed.
     pub fn meeting_job(&self, block_id: &str) -> Option<MeetJobView> {
         self.meet_jobs.get(block_id).map(|j| j.view.clone())
+    }
+
+    /// The speakers' names of meeting `block_id` being looked for on their own.
+    pub fn names_job(&self, block_id: &str) -> Option<MeetJobView> {
+        self.meet_jobs.get(&MeetPart::Names.key(block_id)).map(|j| j.view.clone())
     }
 
     /// Quill can work on a meeting now: a notebook open and unlocked, Quill on and with a provider.
@@ -61,20 +95,28 @@ impl QuillHub {
         self.nb.is_some() && !self.locked && self.prefs.configured()
     }
 
-    /// Who the transcript would be sent to, when the provider in use is not on this computer (`None`: local).
-    pub fn meeting_cloud(&self) -> Option<String> {
-        let kind = super::learn::effective_kind(&self.prefs)?;
+    /// Who the transcript would be sent to for `task`, when its provider is not on this computer (`None`: local
+    /// or switched off).
+    pub fn meeting_cloud(&self, task: QTask) -> Option<String> {
+        let kind = super::learn::task_kind(&self.prefs, task)?;
         if !needs_consent(kind) {
             return None;
         }
-        let url = if self.prefs.provider == Some(ProviderKind::Fake) { String::new() } else { self.prefs.base_url_for(kind) };
+        let setup = ProviderSetup::for_task(&self.prefs, task)?;
+        let url = if setup.kind == ProviderKind::Fake { String::new() } else { setup.base_url };
         Some(who_wrote(kind, &Egress::Cloud { provider: kind }, &url))
     }
 
-    /// Quill writes the summary of meetings on its own (right after a recording is stored): only with a provider
-    /// on this computer. A transcript never goes to the cloud without the user pressing a button.
+    /// `task` is switched off in Ajustes › Quill (Quill itself on and configured).
+    pub fn task_off(&self, task: QTask) -> bool {
+        self.prefs.configured() && ProviderSetup::for_task(&self.prefs, task).is_none()
+    }
+
+    /// Quill writes the summary of meetings on its own (right after a recording is stored): only when the model of
+    /// «Resumen de reuniones» is on this computer. A transcript never goes to the cloud without the user pressing a
+    /// button.
     pub fn meeting_auto(&self) -> bool {
-        self.meeting_ready() && super::learn::effective_kind(&self.prefs).is_some_and(super::learn::is_local)
+        self.meeting_ready() && super::learn::task_kind(&self.prefs, QTask::MeetingSummary).is_some_and(super::learn::is_local)
     }
 
     /// Stop every summary being written (the notebook closed or was locked).
@@ -85,32 +127,60 @@ impl QuillHub {
     }
 
     /// Write (or write again) the summary of the meeting `block_id` of page `page_id` (`title`: the page's, used
-    /// when the meeting has none of its own). With no provider the set-up opens; a cloud provider asks its consent
-    /// first. Returns whether it started.
+    /// when the meeting has none of its own), with the model of «Resumen de reuniones»; the speakers' names go with
+    /// it when «Nombres de hablantes» uses the same model, otherwise they are looked for with theirs (only when that
+    /// needs no question: on this computer, or a provider already allowed). With no provider the set-up opens; a
+    /// cloud provider asks its consent first. Returns whether it started.
     pub fn summarize_meeting(&mut self, page_id: String, block_id: String, title: String, cx: &mut Context<Self>) -> bool {
+        let same = self.names_with_summary();
+        let part = if same { MeetPart::All } else { MeetPart::Summary };
+        let started = self.meeting_job_start(page_id.clone(), block_id.clone(), title.clone(), part, cx);
+        if started && !same && self.names_need_no_question() {
+            self.meeting_job_start(page_id, block_id, title, MeetPart::Names, cx);
+        }
+        started
+    }
+
+    /// «Pedir nombres a Quill»: only the speakers' names, with the model of «Nombres de hablantes».
+    pub fn name_speakers(&mut self, page_id: String, block_id: String, title: String, cx: &mut Context<Self>) -> bool {
+        self.meeting_job_start(page_id, block_id, title, MeetPart::Names, cx)
+    }
+
+    /// The summary and the names use the same connection and model (one request does both).
+    pub(crate) fn names_with_summary(&self) -> bool {
+        match (self.prefs.task_target(QTask::MeetingSummary), self.prefs.task_target(QTask::MeetingNames)) {
+            (Some((a, m)), Some((b, n))) => a.id == b.id && m == n,
+            _ => false,
+        }
+    }
+
+    fn names_need_no_question(&self) -> bool {
+        super::learn::task_kind(&self.prefs, QTask::MeetingNames).is_some_and(|k| !needs_consent(k) || self.prefs.has_consent(k))
+    }
+
+    pub(crate) fn meeting_job_start(&mut self, page_id: String, block_id: String, title: String, part: MeetPart, cx: &mut Context<Self>) -> bool {
         let Some(nb) = self.nb.clone() else { return false };
         if self.locked {
             return false;
         }
-        if self.meet_jobs.get(&block_id).is_some_and(|j| matches!(j.view, MeetJobView::Running { .. })) {
+        let key = part.key(&block_id);
+        if self.meet_jobs.get(&key).is_some_and(|j| matches!(j.view, MeetJobView::Running { .. })) {
             return false;
         }
         if !self.prefs.configured() {
             self.open_setup(None, cx);
             return false;
         }
-        let Some(kind) = super::learn::effective_kind(&self.prefs) else {
-            self.open_setup(None, cx);
+        let task = part.task();
+        let (Some(kind), Some(setup)) = (super::learn::task_kind(&self.prefs, task), ProviderSetup::for_task(&self.prefs, task)) else {
+            cx.emit(QuillEvent::Toast { message: format!("«{}» está desactivado en Ajustes › Quill.", task.label()), error: false });
             return false;
         };
         if needs_consent(kind) && !self.prefs.has_consent(kind) {
-            self.ask_consent(kind, AfterConsent::Summarize { page_id, block_id, title }, cx);
+            let url = (setup.kind != ProviderKind::Fake).then(|| setup.base_url.clone());
+            self.ask_consent_to(kind, url, AfterConsent::Summarize { page_id, block_id, title, names: part == MeetPart::Names }, cx);
             return false;
         }
-        let Some(setup) = ProviderSetup::from_prefs(&self.prefs) else {
-            self.open_setup(None, cx);
-            return false;
-        };
         let cancel = CancelToken::new();
         let (tx, mut rx) = unbounded::<Msg>();
         let engine = self.engine.handle();
@@ -126,24 +196,26 @@ impl QuillHub {
                 });
             })
             .ok();
-        crate::diag::info("quill: resumen de reunión", &[("proveedor", kind.id().into())]);
+        crate::diag::info("quill: resumen de reunión", &[("proveedor", kind.id().into()), ("parte", task.id().into())]);
         let (p3, b3) = (page_id.clone(), block_id.clone());
         let task = cx.spawn(async move |this, cx| {
             while let Some(msg) = rx.next().await {
-                let go_on = this.update(cx, |this, cx| this.on_meeting_msg(&p3, &b3, kind, &url, msg, cx)).unwrap_or(false);
+                let go_on = this.update(cx, |this, cx| this.on_meeting_msg(&p3, &b3, part, kind, &url, msg, cx)).unwrap_or(false);
                 if !go_on {
                     break;
                 }
             }
         });
-        self.meet_jobs.insert(block_id, MeetJob { view: MeetJobView::Running { done: 0, total: 0 }, cancel, _task: Some(task) });
+        self.meet_jobs.insert(key, MeetJob { view: MeetJobView::Running { done: 0, total: 0 }, cancel, _task: Some(task) });
         cx.notify();
         true
     }
 
-    fn on_meeting_msg(&mut self, page_id: &str, block_id: &str, kind: ProviderKind, url: &str, msg: Msg, cx: &mut Context<Self>) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    fn on_meeting_msg(&mut self, page_id: &str, block_id: &str, part: MeetPart, kind: ProviderKind, url: &str, msg: Msg, cx: &mut Context<Self>) -> bool {
+        let key = part.key(block_id);
         // a job that was cancelled (or replaced) says nothing more
-        let Some(job) = self.meet_jobs.get_mut(block_id) else { return false };
+        let Some(job) = self.meet_jobs.get_mut(&key) else { return false };
         if job.cancel.is_cancelled() {
             return false;
         }
@@ -154,16 +226,20 @@ impl QuillHub {
                 true
             }
             Msg::Done(out, egress) => {
-                self.meet_jobs.remove(block_id);
+                self.meet_jobs.remove(&key);
                 let by = SummaryBy { provider: kind.id().to_string(), label: who_wrote(kind, &egress, url), local: !egress.left_machine(), at_ms: Clock::now().now_ms };
-                cx.emit(QuillEvent::MeetingSummary { page_id: page_id.to_string(), block_id: block_id.to_string(), out, by });
+                cx.emit(QuillEvent::MeetingSummary { page_id: page_id.to_string(), block_id: block_id.to_string(), out, by, part });
                 self.look_happy(cx);
                 cx.notify();
                 false
             }
             Msg::Failed(e) => {
-                if e.kind == ErrorKind::Cancelled {
-                    self.meet_jobs.remove(block_id);
+                if e.kind == ErrorKind::Cancelled || part == MeetPart::Names {
+                    self.meet_jobs.remove(&key);
+                    if e.kind != ErrorKind::Cancelled {
+                        crate::diag::warn("quill: fallo al buscar los nombres", &[("tipo", super::service::error_word(e.kind).into())]);
+                        cx.emit(QuillEvent::Toast { message: format!("Quill no pudo buscar los nombres: {}", if e.message.trim().is_empty() { "error del proveedor." } else { e.message.trim() }), error: true });
+                    }
                 } else {
                     crate::diag::warn("quill: fallo al resumir una reunión", &[("tipo", super::service::error_word(e.kind).into())]);
                     job.view = MeetJobView::Failed(if e.message.trim().is_empty() { "Quill no pudo escribir el resumen.".into() } else { e.message.clone() });
@@ -302,9 +378,19 @@ pub fn hints_of(out: &SummaryOut, m: &Meeting) -> Vec<SpeakerHint> {
 }
 
 /// Write Quill's summary into the block (only the summary keys and the guesses).
+#[cfg(test)]
 pub fn apply_summary(b: &mut Block, out: &SummaryOut, by: &SummaryBy) {
-    meeting::set_summary(b, &summary_of(out), by);
-    if let Some(m) = Meeting::from_block(b) {
+    apply_part(b, out, by, MeetPart::All);
+}
+
+/// Write what `part` asked for: the summary keys, the guesses, or both.
+pub fn apply_part(b: &mut Block, out: &SummaryOut, by: &SummaryBy, part: MeetPart) {
+    if part != MeetPart::Names {
+        meeting::set_summary(b, &summary_of(out), by);
+    }
+    if part != MeetPart::Summary
+        && let Some(m) = Meeting::from_block(b)
+    {
         meeting::set_speaker_hints(b, &hints_of(out, &m));
     }
 }
@@ -366,8 +452,14 @@ impl FolioApp {
             crate::meeting_page::QuillMeet {
                 ready: h.meeting_ready(),
                 configured: h.prefs.configured(),
-                cloud: h.meeting_cloud(),
+                cloud: h.meeting_cloud(QTask::MeetingSummary),
+                names_cloud: h.meeting_cloud(QTask::MeetingNames),
+                summary_off: h.task_off(QTask::MeetingSummary),
+                names_off: h.task_off(QTask::MeetingNames),
+                ask_off: h.task_off(QTask::MeetingQuestions),
                 job: block_id.as_deref().and_then(|b| h.meeting_job(b)),
+                names_job: block_id.as_deref().and_then(|b| h.names_job(b)),
+                names_in_summary: h.names_with_summary(),
             }
         };
         if self.meet.page.read(cx).quill() != &q {
@@ -375,33 +467,57 @@ impl FolioApp {
         }
     }
 
-    /// «Escribir el resumen», «Regenerar», «Pedir nombres a Quill», «Reintentar» on the meeting shown.
-    pub(crate) fn quill_summarize_shown(&mut self, cx: &mut Context<Self>) {
+    /// The meeting shown: its page, block and title.
+    fn shown_meeting(&self, cx: &mut Context<Self>) -> Option<(String, String, String)> {
         let (page_id, block_id) = {
             let p = self.meet.page.read(cx);
             (p.page_id().to_string(), p.block().map(|b| b.id.clone()))
         };
-        let Some(block_id) = block_id.filter(|_| !page_id.is_empty()) else { return };
+        let block_id = block_id.filter(|_| !page_id.is_empty())?;
         let title = self.page_title_of(&page_id);
+        Some((page_id, block_id, title))
+    }
+
+    /// «Escribir el resumen», «Regenerar», «Reintentar» on the meeting shown.
+    pub(crate) fn quill_summarize_shown(&mut self, cx: &mut Context<Self>) {
+        let Some((page_id, block_id, title)) = self.shown_meeting(cx) else { return };
         self.quill.hub.update(cx, |h, cx| {
             h.summarize_meeting(page_id, block_id, title, cx);
         });
     }
 
-    /// A recording was just stored: Quill writes its summary on its own, only with a provider on this computer.
+    /// «Pedir nombres a Quill» on the meeting shown.
+    pub(crate) fn quill_name_speakers_shown(&mut self, cx: &mut Context<Self>) {
+        let Some((page_id, block_id, title)) = self.shown_meeting(cx) else { return };
+        self.quill.hub.update(cx, |h, cx| {
+            h.name_speakers(page_id, block_id, title, cx);
+        });
+    }
+
+    /// A recording was just stored: Quill writes its summary on its own, only with a model on this computer (and
+    /// looks for the speakers' names with theirs, also only on this computer).
     pub(crate) fn quill_after_recording(&mut self, page_id: &str, b: &Block, cx: &mut Context<Self>) {
-        if !self.quill.hub.read(cx).meeting_auto() || Meeting::from_block(b).is_none_or(|m| m.segments.is_empty()) {
+        if Meeting::from_block(b).is_none_or(|m| m.segments.is_empty()) {
             return;
         }
+        let (auto, names_local) = {
+            let h = self.quill.hub.read(cx);
+            let names_local = h.meeting_ready() && super::learn::task_kind(&h.prefs, QTask::MeetingNames).is_some_and(super::learn::is_local);
+            (h.meeting_auto(), names_local)
+        };
         let title = self.page_title_of(page_id);
         let (p, id) = (page_id.to_string(), b.id.clone());
         self.quill.hub.update(cx, |h, cx| {
-            h.summarize_meeting(p, id, title, cx);
+            if auto {
+                h.summarize_meeting(p, id, title, cx);
+            } else if names_local {
+                h.name_speakers(p, id, title, cx);
+            }
         });
     }
 
     /// Quill finished a summary: write it into the block as it is now (the user may have edited it meanwhile).
-    pub(crate) fn quill_meeting_written(&mut self, page_id: String, block_id: String, out: SummaryOut, by: SummaryBy, cx: &mut Context<Self>) {
+    pub(crate) fn quill_meeting_written(&mut self, page_id: String, block_id: String, out: SummaryOut, by: SummaryBy, part: MeetPart, cx: &mut Context<Self>) {
         // The meeting on screen holds the freshest block (its edits are saved from it); otherwise the store, after
         // what is queued.
         let shown = {
@@ -409,7 +525,7 @@ impl FolioApp {
             (p.page_id() == page_id).then(|| p.block().filter(|b| b.id == block_id).cloned()).flatten()
         };
         if let Some(b) = shown {
-            self.quill_meeting_apply(&page_id, b, &out, &by, cx);
+            self.quill_meeting_apply(&page_id, b, &out, &by, part, cx);
             return;
         }
         let Some(writer) = self.writer.clone() else { return };
@@ -418,7 +534,7 @@ impl FolioApp {
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
             this.update(cx, |this, cx| match r {
-                Ok(Ok(Some(b))) => this.quill_meeting_apply(&page_id, b, &out, &by, cx),
+                Ok(Ok(Some(b))) => this.quill_meeting_apply(&page_id, b, &out, &by, part, cx),
                 Ok(Ok(None)) => {}
                 _ => this.toast_error("No se pudo guardar el resumen de la reunión.", cx),
             })
@@ -427,14 +543,21 @@ impl FolioApp {
         .detach();
     }
 
-    fn quill_meeting_apply(&mut self, page_id: &str, mut b: Block, out: &SummaryOut, by: &SummaryBy, cx: &mut Context<Self>) {
-        apply_summary(&mut b, out, by);
+    fn quill_meeting_apply(&mut self, page_id: &str, mut b: Block, out: &SummaryOut, by: &SummaryBy, part: MeetPart, cx: &mut Context<Self>) {
+        apply_part(&mut b, out, by, part);
         self.meet_write_block(page_id, b.clone(), cx);
         let shown = self.meet.page.read(cx).page_id() == page_id;
         if shown {
             let title = self.page_title_of(page_id);
             let b2 = b.clone();
             self.meet.page.update(cx, |p, cx| p.replace_block(b2, &title, cx));
+        }
+        if part == MeetPart::Names {
+            if Meeting::from_block(&b).is_some_and(|m| m.live_hints().is_empty()) {
+                self.toast_info("Quill no supo quién es cada hablante.", cx);
+            }
+            cx.notify();
+            return;
         }
         // «Al resumir»: what the user chose; nothing to ask.
         let after = crate::meeting_prefs::get(cx).retention == crate::meeting_prefs::Retention::AfterSummary;
@@ -464,10 +587,15 @@ impl FolioApp {
             if h.nb.is_none() || h.locked {
                 return;
             }
+            if h.task_off(QTask::MeetingQuestions) {
+                self.toast_info("Las preguntas sobre una reunión están desactivadas en Ajustes › Quill.", cx);
+                return;
+            }
         }
         let page = OpenPage { page_id: page_id.clone(), title: self.page_title_of(&page_id) };
         let corner = hub.read(cx).look.corner_mounted();
         hub.update(cx, |h, cx| {
+            h.meeting_page = Some(page_id.clone());
             // the meeting is the context right away (the tick would only give it next time)
             let (recording, locked) = (h.recording, h.locked);
             h.set_context(Some(page.clone()), recording, locked, cx);

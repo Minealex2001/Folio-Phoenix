@@ -430,5 +430,31 @@ la reunión, ni nada». Ahora:
   preguntar y sugerencias, Aceptar / No, nube con consentimiento (`FOLIO_QUILL_FAKE_AS=mistral`), «Al resumir»,
   error y reintento, sin Quill. **Sin probar**: con un modelo real, la cita que abre la reunión, «Reducir
   movimiento» en estas piezas, Windows y macOS («solo compila» hasta la CI).
-- **Pendiente** (pedido por el dueño): elegir modelo por función (chat, editor, resumen, nombres, preguntas de
-  reunión; memoria solo local), y herramientas de Quill sobre reuniones (`listar_reuniones`, `renombrar_hablante`).
+- **Pendiente** (pedido por el dueño): herramientas de Quill sobre reuniones (`listar_reuniones`,
+  `renombrar_hablante`). El modelo por función ya está hecho: ver «Modelo por función».
+
+## Modelo por función (2026-12-15)
+
+El dueño: «no me apetece que en reuniones se envíe todo automáticamente a GitHub Copilot… que en cada uno puedas
+elegir un modelo si quieres y si no, un botón de aplicar todo a todos… Memoria solo local».
+
+- Ajustes › Quill › Modelo y proveedor › **Qué usa cada cosa** (`quill/settings_tasks.rs`): una fila por función
+  (`prefs::Task`): Chat, Dentro de las páginas, Resumen de reuniones, Nombres de hablantes, Preguntas sobre una
+  reunión y Memoria. Cada una: «Igual que el chat», un modelo de cualquier conexión (dice «En este equipo» o «Sale
+  del equipo») o «No usar». La fila Chat es el modelo activo (`active`, el mismo que el chip). «Usar el modelo del
+  chat en todo» pone todo en «Igual que el chat» (la memoria solo si el del chat es local).
+- Datos: `QuillPrefs::tasks` (`quill.json`, clave `tasks`; lo que falta es el valor por defecto). Por defecto todo
+  sigue al chat salvo la memoria: el del chat si es local, si no el primer modelo local, si no no aprende.
+  `task_target` resuelve; una elección cuya conexión se borró o cuyo modelo ya no se ofrece vuelve a «Igual que el
+  chat» (la memoria, a no aprender). La memoria nunca usa un modelo de la nube, aunque lo diga el fichero.
+- Cada trabajo pide `ProviderSetup::for_task`: preguntas del chat (`Chat`, o `MeetingQuestions` si la pregunta es
+  de la pantalla de una reunión o la conversación ya preguntaba por esa reunión y sigue siendo su contexto),
+  compactar (la función de la conversación), editor (`Editor`; apagado, el editor no muestra nada de Quill),
+  resumen (`MeetingSummary`; los nombres van en el mismo encargo si `MeetingNames` usa el mismo modelo, si no
+  van aparte y solo guardan las sugerencias), memoria e «Importar de otra IA» (`Memory`). El permiso de la nube se
+  pide con el proveedor de esa función y su dirección. El resumen automático solo corre si el modelo del resumen
+  es local; los nombres solos, igual.
+- Apagada una función: «Escribir el resumen», «Regenerar», «Pedir nombres a Quill» y la caja de preguntas de la
+  reunión quedan desactivados con «Desactivado en Ajustes › Quill».
+- Lo que no usa modelo (el servidor MCP: las apps traen el suyo) no aparece en la lista.
+

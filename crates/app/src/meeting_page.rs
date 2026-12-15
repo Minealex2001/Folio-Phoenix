@@ -79,8 +79,10 @@ pub enum MeetingEvent {
     ExportAudio { name: String },
     /// «Preguntar» (Quill, about this meeting).
     Ask(String),
-    /// Quill writes (or writes again) the summary and the speakers' names.
+    /// Quill writes (or writes again) the summary (and the speakers' names when they use the same model).
     Summarize,
+    /// «Pedir nombres a Quill»: only the speakers' names.
+    NameSpeakers,
     /// Open Quill's set-up (no provider yet).
     QuillSetup,
 }
@@ -92,10 +94,20 @@ pub struct QuillMeet {
     pub ready: bool,
     /// Quill has a provider (and is on).
     pub configured: bool,
-    /// Who the transcript is sent to when the provider is not on this computer.
+    /// Who the transcript is sent to for the summary when its model is not on this computer.
     pub cloud: Option<String>,
+    /// The same for the speakers' names.
+    pub names_cloud: Option<String>,
+    /// «Resumen de reuniones», «Nombres de hablantes», «Preguntas sobre una reunión» switched off in Ajustes › Quill.
+    pub summary_off: bool,
+    pub names_off: bool,
+    pub ask_off: bool,
+    /// The summary's job also looks for the names (both use the same model).
+    pub names_in_summary: bool,
     /// This meeting's summary being written, or why it failed.
     pub job: Option<crate::quill::meeting::MeetJobView>,
+    /// The speakers' names being looked for on their own.
+    pub names_job: Option<crate::quill::meeting::MeetJobView>,
 }
 
 /// The questions offered under «Pregunta a Quill sobre esta reunión».
@@ -367,7 +379,7 @@ impl MeetingPage {
 
     fn submit_ask(&mut self, cx: &mut Context<Self>) {
         let q = self.ask.read(cx).value().trim().to_string();
-        if q.is_empty() || self.quill_busy_here() {
+        if q.is_empty() || self.quill_busy_here() || self.quill.ask_off {
             return;
         }
         cx.emit(MeetingEvent::Ask(q));
@@ -1171,6 +1183,8 @@ impl MeetingPage {
         let busy_here = self.quill_busy_here();
         let regen_why: Option<&str> = if !q.configured {
             Some("Configura Quill para que escriba el resumen")
+        } else if q.summary_off {
+            Some(crate::quill::meeting::TASK_OFF)
         } else if !has_text {
             Some("La reunión no tiene transcripción")
         } else if busy_here {
@@ -1456,7 +1470,8 @@ impl MeetingPage {
     /// «Pregunta a Quill sobre esta reunión»: the field, «Preguntar» and three questions to start with. The answer
     /// comes in «Quill en la esquina» (the panel's conversation, with this meeting as its page).
     fn ask_card(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let busy = self.quill_busy_here();
+        let off = self.quill.ask_off;
+        let busy = self.quill_busy_here() || off;
         let empty = self.ask.read(cx).value().trim().is_empty();
         let go = Button::new("ask-go", "Preguntar")
             .primary()
@@ -1479,12 +1494,14 @@ impl MeetingPage {
                 .when(!busy, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
                 .child(SharedString::from(q.clone()))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.quill_busy_here() {
+                    if !this.quill_busy_here() && !this.quill.ask_off {
                         cx.emit(MeetingEvent::Ask(q.clone()));
                     }
                 }))
         }));
-        let note = if busy {
+        let note = if off {
+            "Desactivado en Ajustes › Quill › Modelo y proveedor › Qué usa cada cosa."
+        } else if busy {
             "Podrás preguntar cuando termine de procesarse la reunión."
         } else if !self.quill.configured {
             "Quill conoce la reunión y el resto de la libreta. Al preguntar te ayuda a configurarlo."
@@ -2180,7 +2197,8 @@ impl MeetingPage {
             return None;
         }
         let q = &self.quill;
-        let running = matches!(q.job, Some(crate::quill::meeting::MeetJobView::Running { .. }));
+        let running = matches!(q.job, Some(crate::quill::meeting::MeetJobView::Running { .. })) && q.names_in_summary
+            || matches!(q.names_job, Some(crate::quill::meeting::MeetJobView::Running { .. }));
         let line = div()
             .mx(t.space_4)
             .flex()
@@ -2199,12 +2217,13 @@ impl MeetingPage {
                     .ghost()
                     .sm()
                     .icon(IconName::Sparkles)
-                    .disabled(!q.ready)
-                    .tooltip(match &q.cloud {
-                        Some(c) => format!("Quill lee la transcripción y el evento. Se envía a {c}."),
-                        None => "Quill lee la transcripción y el evento, en este equipo.".to_string(),
+                    .disabled(!q.ready || q.names_off)
+                    .tooltip(match (&q.names_cloud, q.names_off) {
+                        (_, true) => crate::quill::meeting::TASK_OFF.to_string(),
+                        (Some(c), _) => format!("Quill lee la transcripción y el evento. Se envía a {c}."),
+                        (None, _) => "Quill lee la transcripción y el evento, en este equipo.".to_string(),
                     })
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::Summarize))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(MeetingEvent::NameSpeakers))),
             )
             .child(div().flex_1().min_w_0().child("o pulsa un hablante para renombrarlo."))
             .into_any_element()
@@ -2572,6 +2591,7 @@ impl MeetingPage {
             let detail = if quill {
                 match (&self.quill.configured, &self.quill.cloud) {
                     (false, _) => "Configura Quill para que lo escriba.".to_string(),
+                    (true, _) if self.quill.summary_off => format!("{}.", crate::quill::meeting::TASK_OFF),
                     (true, Some(c)) => format!("Pulsa «Escribir el resumen» al terminar: se envía a {c}."),
                     (true, None) => "Quill lo escribe al terminar, en este equipo.".to_string(),
                 }
