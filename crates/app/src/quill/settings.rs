@@ -29,6 +29,8 @@ impl QuillHub {
             super::SettingsPage::Permissions => self.settings_permissions(cx),
             // Drawn by Ajustes itself (`settings_mcp::section`).
             super::SettingsPage::Apps => div().into_any_element(),
+            // Drawn by Ajustes itself (`settings_ext_mcp::section`).
+            super::SettingsPage::External => div().into_any_element(),
         };
         fade_in(div().w_full().child(body), replay_id("quill-settings", page as usize), &t).into_any_element()
     }
@@ -182,6 +184,9 @@ impl QuillHub {
                 .child(list),
         );
 
+        // «Qué usa cada cosa»: the model of each task (`settings_tasks.rs`)
+        col = col.child(self.settings_tasks(&t, cx));
+
         if p.provider == Some(ProviderKind::Embedded) {
             let status = self.engine.status();
             let (s, loaded) = match &status {
@@ -252,6 +257,11 @@ impl QuillHub {
                 });
             }
         }
+        if c.kind == ProviderKind::Copilot {
+            facts.push(c.custom_url().map(|u| u.trim_start_matches("https://").to_string()).unwrap_or_else(|| "github.com".into()));
+            // Ajustes › Quill › Herramientas externas › «Dejar que GitHub Copilot use herramientas»
+            facts.push(if self.prefs.copilot_tools { "con herramientas (te pregunta antes de cada uso)".into() } else { "solo preguntar, sin herramientas".into() });
+        }
         if c.kind.needs_key() {
             facts.push(match keys::known(&c.id) {
                 Some(KeyPlace::Keyring) => "clave guardada".into(),
@@ -316,7 +326,7 @@ impl QuillHub {
             .bg(if on { t.surface_sunken } else { t.bg_content })
             .child(head);
         // Where it sends, said where it is seen: the notice of a provider with no EU option, the region's note.
-        if c.custom_url().is_none() {
+        if c.custom_url().is_none() || c.kind == ProviderKind::Copilot {
             if let Some(n) = super::service::no_eu_notice(c.kind) {
                 card = card.child(Callout::new().tone(folio_ui::surfaces::CalloutTone::Warning).icon(IconName::TriangleAlert).text(n));
             } else if let Some(n) = super::service::provider_note(c.kind, c.region_for()) {
@@ -474,6 +484,10 @@ impl QuillHub {
             models = models.row(SettingsRow::new("Ningún modelo descargado").description("Los modelos del motor de Folio se guardan fuera de las libretas y valen para todas."));
         }
         col = col.child(SettingsSection::new("Modelos en este equipo").child(models));
+        // Hugging Face or the organisation's mirror, and «Importar desde un fichero» (shared with Reuniones)
+        if super::engine_glue::models_dir().is_some() {
+            col = col.child(crate::model_source_ui::section(cx));
+        }
         col.into_any_element()
     }
 }

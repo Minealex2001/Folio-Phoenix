@@ -312,9 +312,12 @@ impl QuillHub {
 
     /// Whether the model of the conversation sees pictures (asked before attaching and before sending).
     pub(crate) fn vision(&self) -> Vision {
-        let Some(kind) = self.prefs.provider else { return Vision::No("Quill no tiene modelo".into()) };
+        // the conversation's model: the chat's, or the one of «Preguntas sobre una reunión»
+        let surface = if self.full { super::service::Surface::Full } else { super::service::Surface::Panel };
+        let Some(setup) = super::backend::ProviderSetup::for_task(&self.prefs, self.chat_task(surface)) else { return Vision::No("Quill no tiene modelo".into()) };
+        let kind = setup.kind;
         let shown = if kind == ProviderKind::Fake { super::backend::fake_as().unwrap_or(kind) } else { kind };
-        let model = self.prefs.model_for(kind);
+        let model = if kind == ProviderKind::Fake { self.prefs.model_for(kind) } else { setup.model };
         let name = if model.is_empty() { shown.label().to_string() } else { super::service::model_display(shown, &model) };
         match shown {
             ProviderKind::Embedded => match super::engine_impl::vision(&model) {

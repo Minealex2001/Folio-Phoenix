@@ -7,7 +7,7 @@ use folio_ui::prelude::*;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};
 
-use super::learn::{effective_kind, is_local};
+use super::learn::memory_kind;
 use super::service::QuillHub;
 
 impl QuillHub {
@@ -17,14 +17,13 @@ impl QuillHub {
         if self.nb.is_some() && !self.mem.loaded {
             self.memory_reload(cx);
         }
-        let provider = effective_kind(&self.prefs).filter(|_| self.prefs.configured());
-        let desc = match provider {
-            None => "Quill está apagado o sin modelo: no aprende nada hasta que lo configures.".to_string(),
-            Some(p) if is_local(p) => "Quill aprende con el modelo de este equipo: nada sale del equipo.".to_string(),
-            Some(p) => format!(
-                "Quill usa {}. Aprende de los chats con el mismo proveedor que ya los vio; de las notas y las reuniones, solo si lo activas sabiendo que su texto sale a ese proveedor.",
-                p.label()
-            ),
+        // Memory only learns with a model on this computer («Qué usa cada cosa», Ajustes › Quill › Modelo y proveedor)
+        let desc = if !self.prefs.configured() {
+            "Quill está apagado o sin modelo: no aprende nada hasta que lo configures.".to_string()
+        } else if memory_kind(&self.prefs).is_none() {
+            "Quill no aprende: «Memoria» no tiene un modelo de este equipo. Elígelo en Modelo y proveedor › Qué usa cada cosa.".to_string()
+        } else {
+            "Quill aprende con un modelo de este equipo: nada sale del equipo.".to_string()
         };
         let total = self.mem.counts.total;
         let open_desc = if self.nb.is_none() {

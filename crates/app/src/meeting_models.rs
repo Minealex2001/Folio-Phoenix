@@ -69,7 +69,7 @@ pub fn state(m: &'static ModelSpec) -> ModelState {
         OnDisk::Ready => ModelState::Ready,
         on => match ended {
             Some(DlState::DiskLow { need, free }) => ModelState::DiskLow((need / 1_000_000) as u32, (free / 1_000_000) as u32),
-            Some(DlState::Failed(e)) => ModelState::Failed(e),
+            Some(DlState::Failed(e)) => ModelState::Failed(crate::model_source::explain_failure(e)),
             _ => match on {
                 OnDisk::Partial(b) => ModelState::Paused(b, m.bytes),
                 _ => ModelState::Missing,
@@ -82,14 +82,40 @@ pub fn state(m: &'static ModelSpec) -> ModelState {
 pub fn download(m: &'static ModelSpec) {
     let Some(dir) = dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
-    let base = std::env::var("FOLIO_MODELS_BASE_URL").unwrap_or_else(|_| models::BASE_URL.into());
     NEXT.lock().unwrap().retain(|n| n.id != m.id);
+    let base = match base_url() {
+        Ok(b) => b,
+        Err(e) => {
+            *ENDED.lock().unwrap() = Some((m.id, DlState::Failed(e)));
+            return;
+        }
+    };
     let old = DL.lock().unwrap().replace(Download::start(&dir, m, &base));
     *ENDED.lock().unwrap() = None;
     if let Some(o) = old {
         // pausing joins the download thread: not on the caller's (UI) thread
         std::thread::spawn(move || drop(o));
     }
+}
+
+/// Whisper's base URL: `FOLIO_MODELS_BASE_URL` (tests), else Hugging Face or the organisation's mirror
+/// (Ajustes › «Origen de los modelos»). The speaker models keep their GitHub URL whatever this says.
+fn base_url() -> Result<String, String> {
+    if let Ok(b) = std::env::var("FOLIO_MODELS_BASE_URL") {
+        return Ok(b);
+    }
+    crate::model_source::endpoint().map(|e| models::base_url_at(&e))
+}
+
+/// Stop the download of `m` if it runs (an import of the same model is about to put it in place).
+pub fn pause_if(m: &ModelSpec) {
+    let mut dl = DL.lock().unwrap();
+    if dl.as_ref().is_some_and(|d| d.model.id == m.id)
+        && let Some(mut d) = dl.take()
+    {
+        d.pause();
+    }
+    NEXT.lock().unwrap().retain(|n| n.id != m.id);
 }
 
 /// Pause the download; what was fetched stays for a later [`download`].
@@ -129,7 +155,8 @@ fn next() -> Option<Download> {
     while !q.is_empty() {
         let m = q.remove(0);
         if models::on_disk(&dir, m) != OnDisk::Ready {
-            return Some(Download::start(&dir, m, models::BASE_URL));
+            // a mirror that is not valid fails at the next «Descargar» with its reason; the queue just stops here
+            return base_url().ok().map(|b| Download::start(&dir, m, &b));
         }
     }
     None

@@ -1,8 +1,8 @@
 //! Who spoke on the system track, worked out when the recording stops (docs/INVESTIGACION_DIARIZACION.md):
 //!
-//! 1. the track is diarized in blocks of [`BLOCK_MS`] so memory stays bounded in long meetings; in each
-//!    block, speakers with little speech join the most similar one, and the block's speakers join the
-//!    meeting's by voice similarity ([`Voices`]);
+//! 1. the track is segmented in blocks of [`BLOCK_MS`] so memory stays bounded in long meetings, each
+//!    block's voice groups get a voice print, and all the prints of the meeting are grouped together
+//!    ([`cluster`]: average linkage, then the small-speaker rule, with an optional expected count);
 //! 2. each system line takes the speaker of its turns; a line where the speaker changes (each side with at
 //!    least [`MIN_PIECE_MS`]) is cut there, cutting in the pause when there is one ([`plan_line`]); the
 //!    session transcribes the pieces again;
@@ -27,15 +27,73 @@ pub type DiarLoader = Box<dyn FnOnce() -> Result<Box<dyn Diarizer>, String> + Se
 
 /// About 20 minutes: 1.1–2 GB were measured for 43 minutes in one go.
 pub const BLOCK_MS: i64 = 20 * 60_000;
-/// Speakers of two blocks are the same person when their voices are at least this similar (cosine of
-/// centroids of up to a minute of speech with CAM++: one person split in two measured 0.58–0.84 on real
-/// call audio; different people up to 0.37 there, but 0.46–0.63 between Windows' female TTS voices).
-pub const JOIN_COS: f32 = 0.5;
-/// Two big speakers of one block this alike are one person.
-pub const SAME_COS: f32 = 0.7;
 /// A line is cut only where both sides have this much speech.
 pub const MIN_PIECE_MS: i64 = 500;
 const RATE: usize = 16_000;
+/// Speech used for one voice print (CAM++ is stable well before this).
+const PRINT_MS: i64 = 60_000;
+
+/// How the meeting's voices are grouped. `Default` is what Folio uses, tuned with
+/// `examples/diarbench.rs` on synthetic calls (docs/INVESTIGACION_DIARIZACION.md, «Banco de pruebas»).
+/// Similarities are cosines of CAM++ voice prints; on real call audio one person measured 0.58–0.84
+/// against themselves and different people up to 0.37 (0.46–0.63 between Windows' female TTS voices,
+/// up to 0.76 between voices of one multi-speaker Piper model). The thresholds sit low for real calls;
+/// the block margin keeps very alike voices apart where the segmentation already separated them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tuning {
+    /// Two groups of speech are one person when their voices are at least this alike (average over
+    /// their pieces, weighted by speech).
+    pub join: f32,
+    /// With an expected number of speakers: while there are more speakers than that, groups this alike
+    /// still join...
+    pub join_over: f32,
+    /// ...and once there are that many or fewer, groups this alike. The same as `join` by default: a
+    /// stricter bar measured worse (the pieces it leaves apart fall to the small-speaker rule).
+    pub join_under: f32,
+    /// A speaker with less speech than this is "small": it joins the most similar bigger one if they
+    /// are at least [`Tuning::small_join`] alike...
+    pub small_ms: i64,
+    pub small_join: f32,
+    /// ...otherwise it stays a speaker of its own if it has this much speech; less, and it joins the
+    /// most similar one anyway (a stray voice print of a few seconds is not a person). In short
+    /// recordings both floors shrink: `small_ms` to a tenth of the speech, `keep_ms` to a twentieth
+    /// (at least 2 s).
+    pub keep_ms: i64,
+    /// Added to the threshold when the two have speech in the same block: the segmentation, which
+    /// compares many short windows, already told them apart there.
+    pub block_margin: f32,
+    /// The same for a small speaker joining a bigger one.
+    pub small_block_margin: f32,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning { join: 0.55, join_over: 0.42, join_under: 0.55, small_ms: 60_000, small_join: 0.45, keep_ms: 15_000, block_margin: 0.15, small_block_margin: 0.1 }
+    }
+}
+
+impl Tuning {
+    /// `name=value,...` over the defaults (the bench's `DIAR_TUNE`; unknown names are an error).
+    pub fn parse(spec: &str) -> Result<Tuning, String> {
+        let mut t = Tuning::default();
+        for kv in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let (k, v) = kv.split_once('=').ok_or(format!("sin «=»: {kv}"))?;
+            let f: f64 = v.trim().parse().map_err(|_| format!("no es un número: {kv}"))?;
+            match k.trim() {
+                "join" => t.join = f as f32,
+                "join_over" => t.join_over = f as f32,
+                "join_under" => t.join_under = f as f32,
+                "small_ms" => t.small_ms = f as i64,
+                "small_join" => t.small_join = f as f32,
+                "keep_ms" => t.keep_ms = f as i64,
+                "block_margin" => t.block_margin = f as f32,
+                "small_block_margin" => t.small_block_margin = f as f32,
+                _ => return Err(format!("ajuste desconocido: {k}")),
+            }
+        }
+        Ok(t)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Turn {
@@ -52,102 +110,172 @@ pub struct Piece {
     pub spk: usize,
 }
 
+/// What the grouping did, for the worker's log: numbers only (never audio, text or names), so that
+/// real calls can be judged later without hearing them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stats {
+    pub blocks: usize,
+    /// The voice groups the blocks found (before grouping them across the meeting).
+    pub groups: usize,
+    pub speakers: usize,
+    pub expected: Option<usize>,
+    /// Small speakers that joined a similar one, kept their own name, or were stray prints.
+    pub small_joined: usize,
+    pub small_kept: usize,
+    pub stray: usize,
+    /// The most alike two final speakers are (high: maybe one person split), and the least alike
+    /// groups that were joined (low: maybe two people merged).
+    pub closest_apart: Option<f32>,
+    pub loosest_join: Option<f32>,
+}
+
+impl std::fmt::Display for Stats {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let c = |v: Option<f32>| v.map_or("-".to_string(), |v| format!("{v:.2}"));
+        write!(
+            f,
+            "bloques {} · grupos {} → hablantes {} (previstos {}) · pequeños: {} unidos, {} propios, {} sueltos · parecido máx. entre hablantes {} · unión más floja {}",
+            self.blocks,
+            self.groups,
+            self.speakers,
+            self.expected.map_or("-".to_string(), |k| k.to_string()),
+            self.small_joined,
+            self.small_kept,
+            self.stray,
+            c(self.closest_apart),
+            c(self.loosest_join)
+        )
+    }
+}
+
 fn cos(a: &[f32], b: &[f32]) -> f32 {
     let (d, na, nb) = a.iter().zip(b).fold((0.0, 0.0, 0.0), |(d, na, nb), (x, y)| (d + x * y, na + x * x, nb + y * y));
     d / (na * nb).sqrt().max(1e-9)
 }
 
-/// Speakers with less than `min_ms` of speech join the most similar big one (or the biggest when their
-/// voice could not be measured), and big ones at least [`SAME_COS`] alike are one person (the clustering
-/// runs at a low threshold so that similar voices stay apart). The target of each speaker.
-pub fn merge_small(ms: &[i64], cents: &[Option<Vec<f32>>], min_ms: i64) -> Vec<usize> {
-    let big: Vec<usize> = (0..ms.len()).filter(|&k| ms[k] >= min_ms && cents[k].is_some()).collect();
-    let biggest = big.iter().copied().max_by_key(|&k| ms[k]);
-    let c = |k: usize| cents[k].as_ref().unwrap();
-    let mut rep: Vec<usize> = (0..ms.len()).collect();
-    let find = |rep: &[usize], mut k: usize| {
-        while rep[k] != k {
-            k = rep[k];
+/// Groups voice groups (speech ms, voice print) into the meeting's speakers: average-linkage
+/// clustering over all of them at once (so one person cut in two by a block, or across blocks, joins
+/// again), then the small-speaker rule. `expected` is a soft prior (see [`Tuning`]): it moves the
+/// threshold, it never forces a count. Groups without a print get `None` (the caller places them).
+/// Speaker ids are 0..n in no particular order.
+pub fn cluster(items: &[(usize, i64, Option<Vec<f32>>)], expected: Option<usize>, t: &Tuning, stats: &mut Stats) -> Vec<Option<usize>> {
+    let ids: Vec<usize> = (0..items.len()).filter(|&i| items[i].2.is_some()).collect();
+    let n = ids.len();
+    let v = |i: usize| items[ids[i]].2.as_deref().unwrap();
+    // a print of more speech counts more, up to what a print holds
+    let w: Vec<f64> = ids.iter().map(|&i| items[i].1.clamp(1, PRINT_MS) as f64).collect();
+    let sim: Vec<Vec<f64>> = (0..n).map(|a| (0..n).map(|b| cos(v(a), v(b)) as f64).collect()).collect();
+    let mut groups: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+    let ms = |g: &[usize]| g.iter().map(|&i| items[ids[i]].1).sum::<i64>();
+    // the segmentation already told apart the voices of one block: joining across it needs more
+    let shared = |a: &[usize], b: &[usize]| a.iter().any(|&x| b.iter().any(|&y| items[ids[x]].0 == items[ids[y]].0));
+    let extra = |a: &[usize], b: &[usize]| if shared(a, b) { t.block_margin } else { 0.0 };
+    let link = |a: &[usize], b: &[usize]| {
+        let (mut s, mut ws) = (0.0, 0.0);
+        for &x in a {
+            for &y in b {
+                s += w[x] * w[y] * sim[x][y];
+                ws += w[x] * w[y];
+            }
         }
-        k
+        (s / ws.max(1e-9)) as f32
     };
-    let mut pairs: Vec<(f32, usize, usize)> = big.iter().flat_map(|&a| big.iter().filter(move |&&b| b > a).map(move |&b| (a, b))).map(|(a, b)| (cos(c(a), c(b)), a, b)).filter(|p| p.0 >= SAME_COS).collect();
-    pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for (_, a, b) in pairs {
-        let (ra, rb) = (find(&rep, a), find(&rep, b));
-        if ra != rb {
-            let (keep, gone) = if ms[ra] >= ms[rb] { (ra, rb) } else { (rb, ra) };
-            rep[gone] = keep;
-        }
-    }
-    (0..ms.len())
-        .map(|k| {
-            let t = if big.is_empty() || big.contains(&k) {
-                k
-            } else {
-                match &cents[k] {
-                    Some(v) => *big.iter().max_by(|a, b| cos(v, c(**a)).total_cmp(&cos(v, c(**b)))).unwrap(),
-                    None => biggest.unwrap(),
-                }
-            };
-            find(&rep, t)
-        })
-        .collect()
-}
-
-/// The meeting's voices so far: a centroid weighted by speech time for each.
-#[derive(Default)]
-pub struct Voices {
-    v: Vec<(Vec<f32>, f32)>,
-}
-
-impl Voices {
-    /// Meeting speaker ids for one block's speakers (voice, speech ms). Best matches first, at most one
-    /// block speaker per meeting speaker (the block already told them apart); the rest are new voices.
-    pub fn join_block(&mut self, block: &[(Option<Vec<f32>>, i64)]) -> Vec<usize> {
-        let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
-        for (i, (c, _)) in block.iter().enumerate() {
-            if let Some(c) = c {
-                for (g, (gc, _)) in self.v.iter().enumerate() {
-                    let s = cos(c, gc);
-                    if s >= JOIN_COS {
-                        pairs.push((s, i, g));
-                    }
+    // in a short recording "small" and "enough to keep" shrink with it (a few seconds can be a person)
+    let total: i64 = items.iter().map(|i| i.1).sum();
+    let small_ms = t.small_ms.min(total / 10);
+    let keep_ms = t.keep_ms.min((total / 20).max(2_000));
+    let mut loosest: Option<f32> = None;
+    // 1. average linkage over every group (the pieces of a quiet person can gather into a speaker)
+    loop {
+        let big: Vec<usize> = (0..groups.len()).filter(|&g| ms(&groups[g]) >= small_ms).collect();
+        let limit = match expected {
+            Some(k) if big.len() > k => t.join_over,
+            Some(_) => t.join_under,
+            None => t.join,
+        };
+        // the pair most over its threshold
+        let mut best: Option<(f32, f32, usize, usize)> = None;
+        for (x, a) in groups.iter().enumerate() {
+            for (y, b) in groups.iter().enumerate().skip(x + 1) {
+                let s = link(a, b);
+                let over = s - limit - extra(a, b);
+                if best.is_none_or(|bb| over > bb.0) {
+                    best = Some((over, s, x, y));
                 }
             }
         }
-        pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let mut ids: Vec<Option<usize>> = vec![None; block.len()];
-        let mut used = vec![false; self.v.len()];
-        for (_, i, g) in pairs {
-            if ids[i].is_none() && !used[g] {
-                ids[i] = Some(g);
-                used[g] = true;
-                let (c, ms) = (block[i].0.as_ref().unwrap(), block[i].1 as f32 / 1000.0);
-                let (gc, w) = &mut self.v[g];
-                gc.iter_mut().zip(c).for_each(|(a, b)| *a += b * ms);
-                *w += ms;
-            }
+        let Some((over, s, x, y)) = best else { break };
+        if over < 0.0 {
+            break;
         }
-        ids.iter()
-            .enumerate()
-            .map(|(i, id)| {
-                id.unwrap_or_else(|| {
-                    let (c, ms) = (&block[i].0, block[i].1 as f32 / 1000.0);
-                    self.v.push((c.as_ref().map(|c| c.iter().map(|x| x * ms).collect()).unwrap_or_default(), ms));
-                    self.v.len() - 1
-                })
-            })
-            .collect()
+        loosest = Some(loosest.map_or(s, |l: f32| l.min(s)));
+        let b = groups.remove(y);
+        groups[x].extend(b);
     }
+    // 2. small speakers: join a similar bigger one; keep their name with enough speech; else stray
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    order.sort_by_key(|&g| std::cmp::Reverse(ms(&groups[g])));
+    let mut target: Vec<usize> = (0..groups.len()).collect();
+    let mut kept: Vec<usize> = Vec::new();
+    for &g in &order {
+        let m = ms(&groups[g]);
+        if m >= small_ms || kept.is_empty() {
+            kept.push(g);
+            continue;
+        }
+        let near = kept.iter().map(|&k| (link(&groups[g], &groups[k]), k)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        let margin = if shared(&groups[g], &groups[near.1]) { t.small_block_margin } else { 0.0 };
+        if near.0 >= t.small_join + margin {
+            target[g] = near.1;
+            stats.small_joined += 1;
+            loosest = Some(loosest.map_or(near.0, |l: f32| l.min(near.0)));
+        } else if m >= keep_ms {
+            kept.push(g);
+            stats.small_kept += 1;
+        } else {
+            target[g] = near.1;
+            stats.stray += 1;
+        }
+    }
+    let mut closest: Option<f32> = None;
+    for (i, &a) in kept.iter().enumerate() {
+        for &b in &kept[i + 1..] {
+            let s = link(&groups[a], &groups[b]);
+            closest = Some(closest.map_or(s, |c: f32| c.max(s)));
+        }
+    }
+    stats.speakers = kept.len();
+    stats.expected = expected;
+    stats.closest_apart = closest;
+    stats.loosest_join = loosest;
+    let mut out = vec![None; items.len()];
+    for (g, members) in groups.iter().enumerate() {
+        let id = kept.iter().position(|&k| k == target[g]).unwrap();
+        for &i in members {
+            out[ids[i]] = Some(id);
+        }
+    }
+    out
 }
 
-/// Diarize a track of `dur_ms`, read in blocks through `read(from_ms, to_ms)`.
-pub fn diarize(d: &mut dyn Diarizer, dur_ms: i64, block_ms: i64, read: &mut dyn FnMut(i64, i64) -> Vec<f32>, progress: &mut dyn FnMut(f32)) -> Result<Vec<Turn>, String> {
+/// One voice group of one block, as the segmentation found it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub block: usize,
+    /// Its turns, in meeting time (ms).
+    pub turns: Vec<(i64, i64)>,
+    pub ms: i64,
+    /// Voice print of up to a minute of its speech; `None` when too short to measure.
+    pub print: Option<Vec<f32>>,
+}
+
+/// The voice groups of a track of `dur_ms`, read in blocks through `read(from_ms, to_ms)`: each block
+/// is segmented on its own (memory stays bounded in long meetings) and each of its groups printed.
+/// Also the number of blocks.
+pub fn groups(d: &mut dyn Diarizer, dur_ms: i64, block_ms: i64, read: &mut dyn FnMut(i64, i64) -> Vec<f32>, progress: &mut dyn FnMut(f32)) -> Result<(Vec<Group>, usize), String> {
     let n = ((dur_ms + block_ms - 1) / block_ms).max(1);
     // equal blocks: no short last block with too little speech to tell voices apart
     let len = dur_ms / n + 1;
-    let mut voices = Voices::default();
     let mut out = Vec::new();
     for b in 0..n {
         let (t0, t1) = (b * len, ((b + 1) * len).min(dur_ms));
@@ -155,30 +283,51 @@ pub fn diarize(d: &mut dyn Diarizer, dur_ms: i64, block_ms: i64, read: &mut dyn 
         let raw = d.turns(&x, &mut |f| progress((b as f32 + f) / n as f32))?;
         let k = raw.iter().map(|t| t.2 + 1).max().unwrap_or(0);
         let cut = |s: f32, e: f32| &x[((s * RATE as f32) as usize).min(x.len())..((e * RATE as f32) as usize).min(x.len())];
-        let ms: Vec<i64> = (0..k).map(|s| raw.iter().filter(|t| t.2 == s).map(|t| ((t.1 - t.0) * 1000.0) as i64).sum()).collect();
-        let cents: Vec<Option<Vec<f32>>> = (0..k)
-            .map(|s| {
-                let mut a = Vec::new();
-                for t in raw.iter().filter(|t| t.2 == s) {
-                    if a.len() > 60 * RATE {
-                        break;
-                    }
-                    a.extend_from_slice(cut(t.0, t.1));
+        for s in 0..k {
+            let mine: Vec<&(f32, f32, usize)> = raw.iter().filter(|t| t.2 == s).collect();
+            let mut a = Vec::new();
+            for t in &mine {
+                if a.len() as i64 > PRINT_MS * RATE as i64 / 1000 {
+                    break;
                 }
-                d.embed(&a)
-            })
-            .collect();
-        // ponytail: a floor of 5 % of the block (2–20 s), tuned on one real excerpt (3.5 min) and short TTS
-        // calls; make it relative to the meeting's speakers if real calls keep splitting one person in two
-        let target = merge_small(&ms, &cents, ((t1 - t0) / 20).clamp(2_000, 20_000));
-        let keep: Vec<usize> = (0..k).filter(|&s| target[s] == s).collect();
-        let block: Vec<(Option<Vec<f32>>, i64)> = keep.iter().map(|&s| (cents[s].clone(), (0..k).filter(|&o| target[o] == s).map(|o| ms[o]).sum())).collect();
-        let ids = voices.join_block(&block);
-        let global: Vec<usize> = (0..k).map(|s| ids[keep.iter().position(|&o| o == target[s]).unwrap()]).collect();
-        out.extend(raw.iter().map(|t| Turn { start_ms: t0 + (t.0 * 1000.0) as i64, end_ms: t0 + (t.1 * 1000.0) as i64, spk: global[t.2] }));
+                a.extend_from_slice(cut(t.0, t.1));
+            }
+            out.push(Group {
+                block: b as usize,
+                turns: mine.iter().map(|t| (t0 + (t.0 * 1000.0) as i64, t0 + (t.1 * 1000.0) as i64)).collect(),
+                ms: mine.iter().map(|t| ((t.1 - t.0) * 1000.0) as i64).sum(),
+                print: d.embed(&a),
+            });
+        }
     }
+    Ok((out, n as usize))
+}
+
+/// Diarize a track of `dur_ms`: [`groups`], then all the prints of the meeting grouped together
+/// ([`cluster`]). `expected`: how many people should be speaking on this track (the event's attendees
+/// minus the owner, who is on the microphone), a hint, not a rule.
+pub fn diarize(d: &mut dyn Diarizer, dur_ms: i64, block_ms: i64, expected: Option<usize>, t: &Tuning, read: &mut dyn FnMut(i64, i64) -> Vec<f32>, progress: &mut dyn FnMut(f32)) -> Result<(Vec<Turn>, Stats), String> {
+    let (gs, blocks) = groups(d, dur_ms, block_ms, read, progress)?;
+    let items: Vec<(usize, i64, Option<Vec<f32>>)> = gs.iter().map(|g| (g.block, g.ms, g.print.clone())).collect();
+    let mut stats = Stats { blocks, groups: gs.len(), ..Default::default() };
+    let ids = cluster(&items, expected, t, &mut stats);
+    // a group without a voice print (too little speech) goes to its block's main speaker
+    let main_of = |b: usize| {
+        let mut per: HashMap<usize, i64> = HashMap::new();
+        for (g, id) in gs.iter().zip(&ids) {
+            if let (Some(id), true) = (id, g.block == b) {
+                *per.entry(*id).or_default() += g.ms;
+            }
+        }
+        per.into_iter().max_by_key(|p| (p.1, std::cmp::Reverse(p.0))).map(|p| p.0)
+    };
+    let any = ids.iter().flatten().next().copied().unwrap_or(0);
+    let mut out: Vec<Turn> = gs.iter().zip(&ids).flat_map(|(g, id)| {
+        let spk = id.or_else(|| main_of(g.block)).unwrap_or(any);
+        g.turns.iter().map(move |&(s, e)| Turn { start_ms: s, end_ms: e, spk })
+    }).collect();
     out.sort_by_key(|t| t.start_ms);
-    Ok(out)
+    Ok((out, stats))
 }
 
 /// How a system line is labelled: one piece (its speaker), or the pieces to cut it into where the speaker
@@ -343,22 +492,72 @@ mod tests {
         Turn { start_ms: s, end_ms: e, spk }
     }
 
-    #[test]
-    fn small_speakers_join_the_most_similar_big_one() {
-        let c = |a: f32, b: f32| Some(vec![a, b]);
-        let target = merge_small(&[60_000, 50_000, 3_000, 2_000], &[c(1., 0.), c(0., 1.), c(0.1, 0.9), None], 10_000);
-        assert_eq!(target, vec![0, 1, 1, 0], "the small voice like speaker 1 joins it; an unmeasured one joins the biggest");
-        assert_eq!(merge_small(&[3_000, 2_000], &[c(1., 0.), c(0., 1.)], 10_000), vec![0, 1], "nothing big: nothing merges");
-        // two big ones with the same voice become the bigger one, and so do the small ones that joined either
-        assert_eq!(merge_small(&[20_000, 60_000, 50_000, 2_000], &[c(1., 0.1), c(1., 0.), c(0., 1.), c(1., 0.2)], 10_000), vec![1, 1, 2, 1]);
+    /// A unit print at `deg` degrees: cos between two prints is cos of the angle between them.
+    fn at(deg: f32) -> Option<Vec<f32>> {
+        let r = deg.to_radians();
+        Some(vec![r.cos(), r.sin()])
+    }
+
+    fn run(items: &[(i64, Option<Vec<f32>>)], expected: Option<usize>, t: &Tuning) -> (Vec<Option<usize>>, Stats) {
+        let mut st = Stats::default();
+        // each group in a block of its own (no block margin)
+        let items: Vec<(usize, i64, Option<Vec<f32>>)> = items.iter().enumerate().map(|(b, (ms, p))| (b, *ms, p.clone())).collect();
+        let ids = cluster(&items, expected, t, &mut st);
+        (ids, st)
     }
 
     #[test]
-    fn blocks_join_by_voice_one_to_one_and_new_voices_are_added() {
-        let mut v = Voices::default();
-        assert_eq!(v.join_block(&[(Some(vec![1., 0., 0.]), 60_000), (Some(vec![0., 1., 0.]), 30_000)]), vec![0, 1]);
-        // the next block lists them in the other order, plus a third voice; two block speakers never share one
-        assert_eq!(v.join_block(&[(Some(vec![0.1, 1., 0.]), 10_000), (Some(vec![1., 0.1, 0.]), 10_000), (Some(vec![0., 0., 1.]), 10_000), (Some(vec![0.9, 0.2, 0.]), 5_000)]), vec![1, 0, 2, 3]);
+    fn one_person_cut_in_pieces_joins_again_across_blocks() {
+        // block 1: A and B; block 2 over-segments A into two groups (cos 0.94 / 0.91 to A) plus B
+        let items = vec![(300_000, at(0.)), (300_000, at(90.)), (120_000, at(20.)), (100_000, at(-25.)), (200_000, at(88.))];
+        let (ids, st) = run(&items, None, &Tuning::default());
+        assert_eq!(ids[0], ids[2]);
+        assert_eq!(ids[0], ids[3], "two groups of one block can be the same person (the old one-to-one matching split them)");
+        assert_eq!(ids[1], ids[4]);
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(st.speakers, 2);
+        assert!(st.closest_apart.unwrap() < 0.3 && st.loosest_join.unwrap() > 0.75, "{st:?}");
+    }
+
+    #[test]
+    fn small_speakers_join_only_who_they_resemble() {
+        let t = Tuning::default();
+        let e = |w: [f32; 5]| Some(w.to_vec());
+        // A, B big; q1 40 s unlike anyone: a quiet person, kept; q2 5 s unlike anyone (0.2 with A): a stray
+        // print, to the most similar; q3 30 s, 0.5 with B (>= small_join, < join): joins B
+        let items = vec![(600_000, e([1., 0., 0., 0., 0.])), (500_000, e([0., 1., 0., 0., 0.])), (40_000, e([0., 0., 1., 0., 0.])), (5_000, e([0.2, 0., 0., 0.98, 0.])), (30_000, e([0., 0.5, 0., 0., 0.866])), (2_000, None)];
+        let (ids, st) = run(&items, None, &t);
+        let all: std::collections::BTreeSet<usize> = ids.iter().flatten().copied().collect();
+        assert_eq!(all.len(), 3, "{ids:?}");
+        assert!(ids[2] != ids[0] && ids[2] != ids[1], "the quiet person keeps a name of their own");
+        assert_eq!(ids[3], ids[0], "a stray 5 s print goes to the most similar speaker");
+        assert_eq!(ids[4], ids[1]);
+        assert_eq!(ids[5], None, "no print: the caller places it");
+        assert_eq!((st.small_joined, st.small_kept, st.stray, st.speakers), (1, 1, 1, 3));
+    }
+
+    #[test]
+    fn the_expected_count_is_a_hint_not_a_rule() {
+        let t = Tuning::default();
+        // three big groups: A, A' (cos 0.5 with A: between join_over and join), B far from both
+        let items = vec![(300_000, at(0.)), (300_000, at(60.)), (300_000, at(150.))];
+        let count = |k| run(&items, k, &t).1.speakers;
+        assert_eq!(count(None), 3, "0.5 is below `join`: apart without a hint");
+        assert_eq!(count(Some(2)), 2, "two expected: the doubtful pair joins");
+        assert_eq!(count(Some(4)), 3, "more expected than voices: nothing is invented");
+        assert_eq!(count(Some(1)), 2, "one expected: B is clearly someone else and stays apart");
+        // with as many speakers as expected, only groups alike enough without a hint still join
+        let items = vec![(300_000, at(0.)), (300_000, at(62.)), (300_000, at(150.))];
+        assert_eq!(run(&items, Some(3), &t).1.speakers, 3, "cos 0.47 is under `join_under`");
+        let items = vec![(300_000, at(0.)), (300_000, at(50.)), (300_000, at(150.))];
+        assert_eq!(run(&items, Some(3), &t).1.speakers, 2, "cos 0.64: one person, whatever the calendar says");
+    }
+
+    #[test]
+    fn tuning_reads_the_bench_knobs() {
+        let t = Tuning::parse("join=0.6, keep_ms=20000").unwrap();
+        assert_eq!((t.join, t.keep_ms, t.small_join), (0.6, 20_000, Tuning::default().small_join));
+        assert!(Tuning::parse("nope=1").is_err());
     }
 
     #[test]
@@ -372,11 +571,12 @@ mod tests {
         }
         let dur = (track.len() / 16) as i64;
         let mut seen = Vec::new();
-        let turns = diarize(&mut testing::Loudness, dur, 30_000, &mut |a, b| track[(a * 16) as usize..(b * 16) as usize].to_vec(), &mut |f| seen.push(f)).unwrap();
+        let (turns, _) = diarize(&mut testing::Loudness, dur, 30_000, None, &Tuning::default(), &mut |a, b| track[(a * 16) as usize..(b * 16) as usize].to_vec(), &mut |f| seen.push(f)).unwrap();
         let at = |ms: i64| turns.iter().find(|t| t.start_ms <= ms && ms < t.end_ms).unwrap().spk;
-        assert_eq!((at(5_000), at(20_000)), (0, 1));
-        assert_eq!((at(35_000), at(50_000)), (1, 0), "block 2 starts with the quiet voice: it keeps its id");
-        assert_eq!((at(65_000), at(80_000)), (1, 0));
+        let (a, b) = (at(5_000), at(20_000));
+        assert_ne!(a, b);
+        assert_eq!((at(35_000), at(50_000)), (b, a), "block 2 starts with the quiet voice: it keeps its id");
+        assert_eq!((at(65_000), at(80_000)), (b, a));
         assert!(seen.windows(2).all(|w| w[0] <= w[1]) && *seen.last().unwrap() == 1.0);
     }
 

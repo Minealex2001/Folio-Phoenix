@@ -10,6 +10,9 @@ description = "Quill's notebook side: chunking, incremental index, hybrid retrie
 folio-core.workspace = true
 folio-store = { path = "../store" }
 folio-llm = { path = "../llm" }
+# Markdown from the model or an MCP client → blocks: the same reader as Markdown import (owner, 2026-12-15: one
+# importer, not two).
+folio-interop = { path = "../interop" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

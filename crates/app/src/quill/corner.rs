@@ -265,6 +265,21 @@ impl QuillHub {
     }
 
     /// Close the small chat (the conversation stays: it is the panel's).
+    /// Open the small chat from outside it (the meeting screen's «Preguntar»): the same entrance, no focus moved.
+    pub(crate) fn open_corner_for(&mut self, cx: &mut Context<Self>) {
+        if self.look.open.is_open() {
+            return;
+        }
+        let hold = tokens(cx).motion_base;
+        self.look.tip = false;
+        self.look.menu.set(false, hold, cx);
+        self.look.badge = false;
+        self.panel_history = false;
+        self.look.open.set(true, hold, cx);
+        self.quill_touch(cx);
+        cx.notify();
+    }
+
     pub(crate) fn close_corner(&mut self, cx: &mut Context<Self>) {
         let hold = tokens(cx).motion_base;
         self.look.open.set(false, hold, cx);

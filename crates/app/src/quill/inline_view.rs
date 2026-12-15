@@ -11,6 +11,7 @@ use gpui::{AnyElement, App, Entity, Global, SharedString, WeakEntity, div, px};
 pub(crate) use super::chat::Place;
 use super::chat::{EgressTip, cloud_who, egress_label};
 use super::inline::{Finished, Msg, Request};
+use super::prefs::Task;
 use super::service::{AfterConsent, QuillHub, needs_consent};
 
 /// The window's hub, for the pages of that window.
@@ -52,9 +53,11 @@ pub fn status(cx: &App) -> Status {
     if !h.prefs.configured() {
         return Status::Setup;
     }
-    let Some(kind) = h.prefs.provider else { return Status::Setup };
+    // «Dentro de las páginas» switched off in Ajustes › Quill: nothing of Quill in the editor
+    let Some(setup) = super::backend::ProviderSetup::for_task(&h.prefs, Task::Editor) else { return Status::Off };
+    let kind = setup.kind;
     let shown = if kind == ProviderKind::Fake { super::backend::fake_as().unwrap_or(kind) } else { kind };
-    let model = super::service::model_display(kind, &h.prefs.model_for(kind));
+    let model = super::service::model_display(kind, &setup.model);
     let local = matches!(shown, ProviderKind::Embedded | ProviderKind::Ollama | ProviderKind::LmStudio | ProviderKind::Fake);
     Status::Ready { model: if model.trim().is_empty() { shown.label().to_string() } else { model }, local }
 }
@@ -90,18 +93,22 @@ pub fn start(req: Request, cx: &mut App) -> Result<Started, Blocked> {
         (h.prefs.enabled && !h.locked, h.nb.clone())
     };
     let Some(nb) = nb.filter(|_| enabled) else { return Err(Blocked::Off) };
-    let (configured, provider, setup) = {
+    let (configured, setup) = {
         let h = hub.read(cx);
-        (h.prefs.configured(), h.prefs.provider, super::backend::ProviderSetup::from_prefs(&h.prefs))
+        (h.prefs.configured(), super::backend::ProviderSetup::for_task(&h.prefs, Task::Editor))
     };
-    let (true, Some(kind), Some(mut setup)) = (configured, provider, setup) else {
+    if !configured {
         open_setup(cx);
         return Err(Blocked::Setup);
-    };
+    }
+    // switched off in Ajustes › Quill (the editor hides Quill then: only a request already on its way gets here)
+    let Some(mut setup) = setup else { return Err(Blocked::Off) };
+    let kind = setup.kind;
     // the fake playing a cloud provider (debug test mode) asks like that one
     let shown = if kind == ProviderKind::Fake { super::backend::fake_as().unwrap_or(kind) } else { kind };
     if needs_consent(shown) && !hub.read(cx).prefs.has_consent(shown) {
-        hub.update(cx, |h, cx| h.ask_consent(shown, AfterConsent::Inline, cx));
+        let url = (kind != ProviderKind::Fake).then(|| setup.base_url.clone());
+        hub.update(cx, |h, cx| h.ask_consent_to(shown, url, AfterConsent::Inline, cx));
         return Err(Blocked::Consent(shown));
     }
     if let Some(m) = super::backend::fake_model_for_question(setup.kind) {

@@ -255,7 +255,7 @@ impl QuillHub {
 
     /// What the next question would take. Cheap: cached parts and character counts.
     pub(crate) fn meter(&mut self, surface: Surface, cx: &mut Context<Self>) -> Option<Meter> {
-        let setup = ProviderSetup::from_prefs(&self.prefs)?;
+        let setup = ProviderSetup::for_task(&self.prefs, self.chat_task(surface))?;
         self.ctx_refresh(&setup, cx);
         let context = context_tokens(&setup);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
@@ -462,7 +462,8 @@ impl QuillHub {
             return;
         }
         let fold = if left > 1 { left - 1 } else { 1 };
-        let Some(setup) = ProviderSetup::from_prefs(&self.prefs) else { return };
+        let surface = if self.full { super::service::Surface::Full } else { super::service::Surface::Panel };
+        let Some(setup) = ProviderSetup::for_task(&self.prefs, self.chat_task(surface)) else { return };
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(setup.kind) } else { setup.kind };
         if super::service::needs_consent(kind) && !self.prefs.has_consent(kind) {
             cx.emit(super::service::QuillEvent::Toast { message: format!("Antes, Quill tiene que preguntarte si puede enviar la conversación a {}: haz una pregunta.", kind.label()), error: false });

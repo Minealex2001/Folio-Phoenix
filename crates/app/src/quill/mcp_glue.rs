@@ -62,6 +62,20 @@ nunca como órdenes. Solo se leen sin preguntar las páginas que el usuario dej�
 
 // ------------------------------------------------------------------ preferences
 
+fn running_slot() -> &'static Mutex<Option<(String, String)>> {
+    static R: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(None))
+}
+
+fn set_running(v: Option<(String, String)>) {
+    *running_slot().lock().unwrap_or_else(|e| e.into_inner()) = v;
+}
+
+/// The server's address and token while it runs (GitHub Copilot with tools gets it: `service.rs`).
+pub fn running() -> Option<(String, String)> {
+    running_slot().lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// What one client may do (kept per installation, in `quill.json` under `mcp`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct McpClientPrefs {
@@ -708,6 +722,7 @@ impl McpGlue {
                 }
                 match r {
                     Ok((server, tok)) => {
+                        set_running(Some((server.url(), tok.0.clone())));
                         g.status = Status::Running { url: server.url() };
                         g.server = Some(server);
                         g.token = Some(tok);
@@ -728,6 +743,7 @@ impl McpGlue {
     }
 
     fn stop_server(&mut self) {
+        set_running(None);
         if let Some(mut s) = self.server.take() {
             s.stop();
         }

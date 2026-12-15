@@ -149,6 +149,25 @@ Decidido por el dueño (2026-12-10):
   Abrir una libreta de formato anterior hace antes una copia (`set_migration_backup_hook`).
 - Siguiente (dueño, 2026-12-14): memoria automática, acciones con permiso y **el servidor MCP local, que es
   parte de Quill**, en la misma rama; luego reuniones, segundo plano y contexto (`@`, adjuntos, plantillas).
+- Modelos sin Hugging Face (2026-12-15, la red del trabajo del dueño lo bloquea): «Origen de los modelos» en
+  Ajustes › Reuniones y Quill › Índice y motor (`model_source.rs`, `model_import.rs`, `model_source_ui.rs`):
+  importar el fichero oficial (comprobado por SHA-256) o una réplica de la organización con las rutas de
+  huggingface.co. No se ayuda a saltarse el bloqueo. Detalle en el plan.
+- Copilot y un solo importador (2026-12-15, detalle en `docs/QUILL_ARQUITECTURA.md`, última sección):
+  - **GitHub Copilot** es proveedor por ACP con el Copilot CLI del usuario (`folio_llm::acp`, `setup_copilot.rs`;
+    `FOLIO_COPILOT_CLI` para elegir el CLI). Nunca usar su token ni su API interna. Sin herramientas propias del
+    agente nunca (`--available-tools=`); con «Dejar que GitHub Copilot use herramientas» (apagado por defecto) recibe
+    los servidores MCP externos y el de Folio, y cada uso pide permiso con la tarjeta de Quill.
+  - **Quill como cliente MCP** (2026-12-15, `folio_mcp::client`, `quill/ext_mcp.rs`, `settings_ext_mcp.rs`; Ajustes ›
+    Quill › Herramientas externas): usa servidores MCP de otras apps (Jira, la empresa…), cada llamada con permiso
+    por herramienta; secretos solo en el llavero (`quill/mcp-server/<id>`). Detalle en `docs/QUILL_ARQUITECTURA.md`.
+  - Quill/MCP crean bloques con el importador de Markdown de `folio-interop`. **No escribir otro.**
+  - El chat se guarda al enviar y sigue contestando en segundo plano.
+- Quill en las reuniones (2026-12-15, `docs/QUILL_ARQUITECTURA.md`): la reunión es contexto, «Pregunta a Quill»,
+  resumen y nombres de hablantes (`folio_quill::meeting_ai`, `quill/meeting.rs`). Solo se resume solo con modelo
+  local; a la nube, solo con el botón.
+- Modelo por función (2026-12-15, `quill/settings_tasks.rs`, `prefs::Task`, `ProviderSetup::for_task`): chat, editor,
+  resumen, nombres y preguntas de reunión eligen modelo; la memoria solo admite modelos de este equipo.
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 
@@ -244,7 +263,7 @@ del evento externo y su proveedor.
   `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_FAKE_CONTEXT=<tokens>` (contexto del modelo falso, para llegar a la compactación en pocas preguntas), `FOLIO_QUILL_LEARN_FAST=1`
   (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
-  `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
+  `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
   `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado; cada evento admite `attendees`), y el actualizador contra un servidor local (solo debug):

@@ -157,6 +157,7 @@ fn mix(pool: &str, voices: &str, secs: f64, seed: u64, out: &str) {
     eprintln!("{out}: {:.1} s, {} turns", buf.len() as f64 / RATE as f64, turns.len());
 }
 
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Default)]
 struct MemCounters {
@@ -168,15 +169,23 @@ struct MemCounters {
     pagefile: usize,
     peak_pagefile: usize,
 }
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> isize;
     fn K32GetProcessMemoryInfo(p: isize, c: *mut MemCounters, cb: u32) -> i32;
 }
+#[cfg(windows)]
 fn peak_mb() -> (f64, f64) {
     let mut m = MemCounters { cb: std::mem::size_of::<MemCounters>() as u32, ..Default::default() };
     unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m, m.cb) };
     (m.peak_ws as f64 / 1048576.0, m.peak_pagefile as f64 / 1048576.0)
+}
+/// Elsewhere: the peak resident set (`VmHWM`) where /proc has it; no commit figure.
+#[cfg(not(windows))]
+fn peak_mb() -> (f64, f64) {
+    let kb = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmHWM:")).and_then(|l| l.split_whitespace().nth(1)?.parse::<f64>().ok()));
+    (kb.unwrap_or(0.0) / 1024.0, 0.0)
 }
 
 /// 10 ms frames.

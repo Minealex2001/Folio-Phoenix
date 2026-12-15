@@ -7,6 +7,7 @@ pub mod types;
 pub use types::*;
 
 // Providers (owner: providers agent).
+pub mod acp;
 pub mod anthropic;
 pub mod fake;
 pub mod gemini;
@@ -42,6 +43,7 @@ pub fn provider_for(cfg: ProviderConfig) -> Box<dyn ChatProvider> {
         ProviderKind::Ollama => Box::new(OllamaNative::new(cfg)),
         ProviderKind::Anthropic => Box::new(AnthropicProvider::new(cfg)),
         ProviderKind::Gemini => Box::new(GeminiProvider::new(cfg)),
+        ProviderKind::Copilot => Box::new(acp::CopilotAcp::new(cfg)),
         ProviderKind::Fake => Box::new(FakeProvider::from_config(&cfg)),
     }
 }

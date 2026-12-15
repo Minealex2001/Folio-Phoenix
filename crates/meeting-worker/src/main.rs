@@ -279,9 +279,9 @@ mod diar {
         ["sherpa-onnx-c-api.dll", "onnxruntime.dll"].iter().all(|d| dir.join(d).is_file())
     }
 
-    /// Clustering threshold. 0.7 (the study's pick) joined three of the four Windows TTS voices into
-    /// one; at 0.5 real call audio splits into many groups, which `speakers::merge_small` folds back
-    /// (a 3.5-minute real excerpt gave the same 4 speakers at 0.5, 0.6 and 0.7).
+    /// sherpa's clustering threshold, inside each block. 0.7 (the study's pick) joined three of the four
+    /// Windows TTS voices into one; at 0.5 a block may split one person into several groups, which
+    /// `speakers::cluster` joins again across the whole meeting (docs/INVESTIGACION_DIARIZACION.md).
     const THRESHOLD: f32 = 0.5;
 
     struct Sherpa {

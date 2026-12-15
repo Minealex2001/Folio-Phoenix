@@ -184,3 +184,133 @@ con el dueño 1 d. **6–8 días.**
 `$env:CARGO_TARGET_DIR='E:\fdz'; ./x.ps1 build --release -p folio-meeting --features diar-spike --example diar`
 y luego `diar kokoro|mix|run` (cabecera de `examples/diar.rs`; variables `DIAR_MERGE`, `DIAR_SHIFT`,
 `DIAR_LIVE`). Los modelos se bajan de las releases de k2-fsa citadas arriba.
+
+## Banco de pruebas y agrupación de toda la reunión (2026-12-15)
+
+Queja del dueño: la separación «a veces junta a varias personas en una y a veces parte a una en dos».
+Diagnóstico sobre el código de entonces: las particiones venían del emparejamiento entre bloques de 20 min
+(voraz, uno a uno, a coseno ≥ 0,5: si un bloque partía a alguien en dos grupos, solo uno podía unirse a la
+persona de la reunión); las fusiones, de la regla del 5 % por bloque (todo grupo por debajo, 2–20 s, se
+unía al más parecido aunque no se pareciera).
+
+### Banco de pruebas
+
+- `crates/meeting/examples/diar_voices.py`: frases de reunión (45 largas y 12 interjecciones, español e
+  inglés) dichas por voces **Piper** (archivos `vits-piper-*` de la release `tts-models` de k2-fsa, con
+  `piper-tts` de PyPI en un entorno virtual). Solo texto sintético: ninguna grabación de nadie.
+- `crates/meeting/examples/diarbench.rs` (`--features diar-spike`):
+  - `mix` hace la llamada: cada participante con su «micrófono» (paso alto 80–250 Hz, paso bajo
+    3,4–7,5 kHz, sala Schroeder de 0,15–0,45 s, ±4 dB), turnos de 1,5–30 s, 15 % de interjecciones de una
+    palabra (la mitad dentro del turno de otro), 15 % de solapes de 0,3–1,5 s, ruido de fondo de unos
+    −50 dBFS y, al final, **Opus 16 kb/s modo VoIP** (`ffmpeg`). Participantes callados con su parte del
+    habla (`voz:0.04`) y `shift=voz[:factor]`: desde el 40 % de la llamada esa voz suena más aguda y rápida
+    (×1,07, o ×1,02), con otro micrófono y 5 dB menos, y sigue siendo la misma persona.
+  - `run` pasa la llamada por **el código de Folio** (`speakers::diarize`, los mismos modelos y bloques que
+    el worker) y puntúa: DER por tramas de 10 ms (asignación óptima, solapes incluidos, sin collar);
+    hablantes hallados frente a reales; **particiones** (una voz real con ≥ 2 etiquetas que son sobre todo
+    suyas, cada una con ≥ 15 % de su habla y ≥ 3 s) y **fusiones** (una etiqueta con ≥ 30 % del habla de
+    dos o más voces), contadas aparte. Guarda en una caché los turnos de sherpa y las huellas por trozo de
+    audio, así que cambiar la agrupación se vuelve a medir en segundos. `DIAR_LEGACY=1` aplica la
+    agrupación anterior a los mismos grupos (reproduce exactamente la línea base), `DIAR_TUNE` cambia los
+    umbrales y `DIAR_DUMP` vuelca cada grupo con su voz real y su huella para analizar parecidos.
+- 14 llamadas (5, 25 y 50 min: los bloques de 20 min se ejercitan con 2 y 3 bloques). **Ajuste** (`t*`):
+  voces `es_ES-davefx`, `es_ES-sharvard` (las dos), `es_MX-ald` y 12 voces de `en_US-libritts_r`.
+  **Reservadas** (`h*`, no usadas para elegir): `es_ES-carlfm`, `es_MX-claude`, `es_AR-daniela` y otras 10
+  voces de `libritts_r`. Casos: `q` = con participantes callados (1,4–5,7 % del habla), `shift` = misma
+  persona con la voz cambiada ×1,07, `mic` = cambio de micrófono ×1,02.
+- Coste: en este contenedor (4 núcleos, sin GPU) sherpa tarda 0,10–0,29 × tiempo real; la caché pesa
+  poco y las llamadas ~550 MB (en `scratchpad`, nunca en el repositorio).
+
+**Cuidado con las voces de `libritts_r`:** son 904 hablantes de un mismo modelo y se parecen mucho entre
+sí: entre personas distintas el coseno de las huellas llega a 0,76 (en las voces Piper de modelos
+distintos, ≤ 0,35; en audio real se midió ≤ 0,37, y una misma persona real 0,58–0,84). Son un caso «voces
+muy parecidas», más difícil que lo normal en ese lado; en el otro (misma persona) el TTS es más fácil que
+la realidad (0,86–0,97). Por eso los umbrales no se subieron hasta donde las separaría siempre: habría
+partido personas reales.
+
+### Qué cambió (`crates/meeting/src/speakers.rs`)
+
+1. **Agrupación de toda la reunión** (`cluster`): los bloques siguen sirviendo para segmentar (memoria
+   acotada, `groups`), pero las huellas de todos los grupos de todos los bloques se agrupan juntas, con
+   enlace medio ponderado por habla (hasta 60 s por huella). Adiós al emparejamiento uno a uno.
+2. **Margen dentro de un bloque** (`block_margin` 0,15): dos grupos que hablan en un mismo bloque ya los
+   separó la segmentación (compara muchas ventanas cortas), así que unirlos pide 0,70 en vez de 0,55. Sin
+   este margen, la agrupación global juntaba las voces parecidas de `libritts` (0 particiones pero 11
+   fusiones, ver la tabla de pasos).
+3. **Hablantes pequeños**: un grupo con menos de 60 s (o de una décima del habla, en llamadas cortas) se
+   une al más parecido solo si se parece (≥ 0,45; ≥ 0,55 si comparten bloque); si no, se queda con nombre
+   propio si tiene ≥ 15 s (o una vigésima parte del habla, mínimo 2 s); lo que quede por debajo es una
+   huella suelta y va al más parecido.
+4. **Número de personas esperado** (opcional): mientras haya más hablantes grandes que los esperados, se
+   unen grupos desde 0,42 (+ el margen de bloque); con los esperados o menos, el umbral normal. Nunca
+   obliga a una cuenta: un esperado de más no inventa a nadie y uno de menos solo une lo que se parece.
+   Un umbral más estricto por debajo de lo esperado midió peor (los trozos que deja sueltos caen en la
+   regla de pequeños).
+5. **Registro sin datos privados**: al terminar, el worker emite un `log` solo con números («hablantes:
+   bloques 3 · grupos 70 → hablantes 5 (previstos -) · pequeños: 4 unidos, 0 propios, 3 sueltos ·
+   parecido máx. entre hablantes 0,62 · unión más floja 0,57»). Un «parecido máx.» alto apunta a una
+   persona partida; una «unión más floja» baja, a dos personas juntas. Nunca audio, texto ni nombres.
+
+Coste de CPU: el mismo (los modelos hacen exactamente las mismas llamadas; agrupar 93 grupos lleva
+milisegundos).
+
+### Resultados (DER · hallados · particiones/fusiones)
+
+| caso | reales | antes | ahora | ahora, esperados bien | esperados +2 | esperados −1 |
+|---|---|---|---|---|---|---|
+| t1 2 voces es, 5 min | 2 | 1,1 % · 2 · 0/0 | 1,1 % · 2 · 0/0 | 1,1 % · 2 · 0/0 | 1,1 % · 2 · 0/0 | 1,1 % · 2 · 0/0 |
+| t2 4 es, una callada, 25 min | 4 | 1,7 % · 4 · 0/0 | 1,7 % · 4 · 0/0 | 1,7 % · 4 · 0/0 | 1,7 % · 4 · 0/0 | 1,7 % · 4 · 0/0 |
+| t3 5 (dos calladas), 50 min | 5 | 4,8 % · 4 · 0/1 | 2,5 % · 5 · 0/0 | 2,5 % · 5 · 0/0 | 2,5 % · 5 · 0/0 | 2,5 % · 5 · 0/0 |
+| t4 3 es, voz cambiada ×1,07, 25 min | 3 | 12,9 % · 4 · 1/0 | 12,9 % · 4 · 1/0 | 1,6 % · 3 · 0/0 | 12,9 % · 4 · 1/0 | 1,6 % · 3 · 0/0 |
+| t5 6 en, una callada (1,7 %), 25 min | 6 | 5,6 % · 5 · 0/2 | 5,9 % · 5 · 0/1 | 5,9 % · 5 · 0/1 | 5,9 % · 5 · 0/1 | 5,9 % · 5 · 0/1 |
+| t6 4 en, cambiada + callada, 50 min | 4 | 17,4 % · 3 · 0/2 | 19,6 % · 4 · 1/1 | 19,6 % · 4 · 1/1 | 19,6 % · 4 · 1/1 | 7,7 % · 3 · 0/1 |
+| t7 8 en, dos calladas, 50 min | 8 | 10,6 % · 8 · 0/2 | 3,6 % · 8 · 0/0 | 3,6 % · 8 · 0/0 | 3,6 % · 8 · 0/0 | 16,9 % · 7 · 0/1 |
+| t8 4 mixtas, cambio de micro ×1,02, 25 min | 4 | 1,9 % · 4 · 0/0 | 1,9 % · 4 · 0/0 | 1,9 % · 4 · 0/0 | 1,9 % · 4 · 0/0 | 1,9 % · 4 · 0/0 |
+| **ajuste, media** | | **7,0 % · 4 mal contados · 1/7** | **6,2 % · 2 · 2/2** | **4,7 % · 1 · 1/2** | 6,2 % · 2 · 2/2 | 4,9 % · 3 · 0/3 |
+| h1 3 es, 5 min | 3 | 1,7 % · 3 · 0/0 | 1,7 % · 3 · 0/0 | 1,7 % · 3 · 0/0 | 1,7 % · 3 · 0/0 | 1,7 % · 3 · 0/0 |
+| h2 4 (es + en callada), 25 min | 4 | 4,2 % · 3 · 0/1 | 1,9 % · 4 · 0/0 | 1,9 % · 4 · 0/0 | 1,9 % · 4 · 0/0 | 1,9 % · 4 · 0/0 |
+| h3 5 en, una callada, 50 min | 5 | 3,6 % · 5 · 0/0 | 3,0 % · 5 · 0/0 | 3,0 % · 5 · 0/0 | 3,0 % · 5 · 0/0 | 25,3 % · 4 · 0/1 |
+| h4 3 en, voz cambiada ×1,07, 25 min | 3 | 20,5 % · 4 · 1/0 | 20,5 % · 4 · 1/0 | 3,2 % · 3 · 0/0 | 20,5 % · 4 · 1/0 | 3,2 % · 3 · 0/0 |
+| h5 6 en, una callada (1,4 %), 25 min | 6 | 14,3 % · 5 · 0/2 | 4,6 % · 6 · 0/0 | 4,6 % · 6 · 0/0 | 4,6 % · 6 · 0/0 | 4,6 % · 6 · 0/0 |
+| h6 4 mixtas, cambio de micro ×1,02, 25 min | 4 | 2,9 % · 4 · 0/0 | 2,9 % · 4 · 0/0 | 2,9 % · 4 · 0/0 | 2,9 % · 4 · 0/0 | 2,9 % · 4 · 0/0 |
+| **reservadas, media** | | **7,9 % · 3 mal contados · 1/3** | **5,8 % · 1 · 1/0** | **2,9 % · 0 · 0/0** | 5,8 % · 1 · 1/0 | 6,6 % · 1 · 0/1 |
+
+Pasos (14 llamadas, sin esperados): antes 7,4 % · 7 mal contados · 2/10; agrupación global + regla de
+pequeños sin margen de bloque 13–15 % · 5 · 0/11–12 (juntaba las voces parecidas); con el margen 0,15
+(lo elegido) **6,0 % · 3 · 3/2**. Rejilla: `join` 0,5/0,55/0,6 × margen 0/0,1/0,15/0,2 × margen de
+pequeños 0/0,1; `small_join` 0,4–0,55, `small_ms` 30/60 s y `keep_ms` 8/15/25 s apenas cambian nada.
+Lo elegido está en el frente de las llamadas de ajuste (menos mal contados, DER a 0,3 puntos del mejor);
+las reservadas se miraron en las tablas de la rejilla, así que no son del todo ciegas.
+
+Lectura:
+
+- **Fusiones**: de 10 a 2. Las dos que quedan son voces `libritts` de 25 s (t5) o callada + cambiada (t6),
+  con huellas a 0,6–0,65 de otra persona: más parecidas que dos personas reales.
+- **Particiones**: las de voz cambiada ×1,07 (t4, t6, h4) siguen sin unirse solas: el cambio es grande
+  (0,53–0,65 con la voz original, dentro del mismo bloque). Con el número de personas esperado se unen
+  (t4, h4). El cambio de micrófono ×1,02 nunca partió a nadie, ni antes ni ahora.
+- **Esperados**: bien puestos, 1 llamada mal contada de 14 (antes 7). Con 2 de más da lo mismo que sin
+  pista. Con 1 de menos une las voces `libritts` más parecidas (h3, t7: peor que sin pista); con voces de
+  modelos distintos (parecido ≤ 0,35) no une a nadie.
+- El DER medio incluye 1–2 % de habla perdida o inventada por la segmentación (igual antes y ahora).
+
+### Sin verificar
+
+- **Llamadas reales**: todo lo de arriba es TTS. El ajuste se apoya en las cifras reales anteriores
+  (misma persona 0,58–0,84, distintas ≤ 0,37) y deja los umbrales bajos por eso; si en llamadas reales
+  sigue partiendo a alguien dentro de un bloque, bajar `block_margin`. El registro «hablantes: …» del worker
+  sirve para juzgarlo sin escuchar nada (hoy la app solo lo escribe en la consola, `[folio] meeting worker`).
+- Sistemas: la agrupación es Rust puro, sin código de sistema. Linux: pruebas de `folio-meeting`, el banco
+  y el worker (`--no-default-features`, solo procesador) compilados y ejecutados aquí. Windows y macOS:
+  sin hacer (ni compilado aquí; la CI lo compilará al subirlo).
+- La pista de asistentes la tiene que mandar la app (ver el plan); sin ella el worker separa como siempre.
+
+Reproducir (Linux; en Windows, con `./x.ps1` y las DLL de sherpa junto al ejemplo):
+
+```
+python -m venv venv && venv/bin/pip install piper-tts
+venv/bin/python crates/meeting/examples/diar_voices.py <voz.onnx> es <pool> es_davefx
+cargo build --release -p folio-meeting --features diar-spike --example diarbench
+diarbench mix <pool> es_davefx,es_sharvM,es_sharvF,es_ald:0.04 25 2 <calls>/t2 opus=16
+diarbench run <calls>/t2.wav <calls>/t2.ref.txt <segmentación.onnx> <campplus.onnx> 4 <caché> [esperados]
+```

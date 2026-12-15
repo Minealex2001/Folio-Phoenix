@@ -125,6 +125,12 @@ fn gb(mib: u64) -> String {
     if g >= 10.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB").replace('.', ",") }
 }
 
+/// Like [`gb`], but never rounded up: 15.6 GB is «15,6 GB», not «16 GB» (said next to a 16 GB minimum).
+fn gb_down(mib: u64) -> String {
+    let g = (mib as f64 / 1024.0 * 10.0).floor() / 10.0;
+    if g.fract() == 0.0 { format!("{g:.0} GB") } else { format!("{g:.1} GB").replace('.', ",") }
+}
+
 pub fn recommend(m: &Machine) -> Recommendation {
     let vram = usable_vram_mib(m);
     let default = catalog::get(catalog::DEFAULT_CHAT);
@@ -134,11 +140,8 @@ pub fn recommend(m: &Machine) -> Recommendation {
         return Recommendation::Recommended { model: default, reason: format!("{} de {gpu_word}: cabe {} entero.", gb(vram), default.name) };
     }
     if vram >= LIGHT_MIN_FREE_MIB && m.ram_mib >= LIGHT_MIN_RAM_MIB {
-        let why = if vram >= DEFAULT_MIN_FREE_MIB {
-            format!("Con {} de memoria del equipo, mejor un modelo ligero.", gb(m.ram_mib))
-        } else {
-            format!("{} de {gpu_word}: no cabe {}, sí uno ligero.", gb(vram), default.name)
-        };
+        // Only the fact (the owner, 2026-12-15: no «no cabe…», no explanation); the recommended model is shown below it.
+        let why = if vram >= DEFAULT_MIN_FREE_MIB { format!("{} de memoria del equipo.", gb(m.ram_mib)) } else { format!("{} de {gpu_word}.", gb(vram)) };
         return Recommendation::Light { model: light, reason: why };
     }
     let no_gpu = if m.unified_memory && vram == 0 {
@@ -157,7 +160,7 @@ pub fn recommend(m: &Machine) -> Recommendation {
             reason: format!("{no_gpu}: el procesador puede encargarse de la memoria y del índice, no del chat. Para chatear usa Ollama, LM Studio o una clave."),
         };
     }
-    Recommendation::Cannot { reason: format!("{no_gpu}; para usar el procesador hacen falta 16 GB de memoria (hay {}).", gb(m.ram_mib)) }
+    Recommendation::Cannot { reason: format!("{no_gpu}; para usar el procesador hacen falta 16 GB de memoria (hay {}).", gb_down(m.ram_mib)) }
 }
 
 // ------------------------------------------------------------------ context levels (Ajustes › Quill)
@@ -335,6 +338,9 @@ mod tests {
         let r = recommend(&pc(vec![dev("Vulkan0", "NVIDIA GeForce RTX 3060", 12288, 11500)], 12, true));
         assert_eq!(id(&r), catalog::LIGHT_CHAT);
         assert!(r.reason().contains("memoria del equipo"));
+        assert_eq!(r.reason(), "12 GB de memoria del equipo.");
+        let r = recommend(&pc(vec![dev("Vulkan0", "NVIDIA GeForce RTX 4060", 8188, 7300)], 32, true));
+        assert_eq!(r.reason(), "7,1 GB de memoria libre en la tarjeta gráfica.");
         // the best of two devices
         assert_eq!(id(&recommend(&pc(vec![dev("Vulkan0", "Intel(R) UHD Graphics 770", 16000, 16000), dev("Vulkan1", "NVIDIA GeForce RTX 4070", 12282, 11000)], 32, true))), catalog::DEFAULT_CHAT);
     }
@@ -356,6 +362,8 @@ mod tests {
         let r = recommend(&pc(vec![], 8, true));
         assert_eq!(id(&r), "cannot");
         assert!(r.reason().contains("16 GB"), "{}", r.reason());
+        assert_eq!(gb_down(15_974), "15,5 GB", "never «hacen falta 16 GB (hay 16 GB)»");
+        assert_eq!(gb_down(8 * 1024), "8 GB");
         let r = recommend(&pc(vec![], 32, false));
         assert_eq!(id(&r), "cannot");
         assert!(r.reason().contains("AVX2"));

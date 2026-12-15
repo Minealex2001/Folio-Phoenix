@@ -31,11 +31,13 @@ pub(crate) mod context;
 // Quill's face (the mascot of the approved mockup) and «Quill en la esquina».
 pub mod corner;
 pub mod mascot;
+// Quill on a meeting: the summary, the speakers' names and the questions of the meeting screen.
+pub mod meeting;
 mod dictation;
 // Several connections and models: the chip's menu, using and removing connections.
 mod connections;
 mod engine_glue;
-mod engine_impl;
+pub(crate) mod engine_impl;
 mod glue;
 pub mod keys;
 // Automatic memory: the learner, Quill › Memoria, «Importar de otra IA» and its section of Ajustes.
@@ -46,13 +48,19 @@ pub mod settings_memory;
 // The local MCP server: the host, its lifecycle and dialogs; Ajustes › Quill › «Conectar otras apps (MCP)».
 pub mod mcp_glue;
 pub mod settings_mcp;
+// Quill using other apps' MCP servers: the client glue and Ajustes › Quill › «Herramientas externas (MCP)».
+pub mod ext_mcp;
+pub mod settings_ext_mcp;
 mod models;
 mod panel;
 pub mod prefs;
 mod screen;
 pub mod service;
 mod settings;
+// «Qué usa cada cosa»: the model of each task (Ajustes › Quill › Modelo y proveedor).
+mod settings_tasks;
 mod setup;
+mod setup_copilot;
 mod temporary;
 pub mod suggest;
 // Quill inside the editor (proposals on a selection, an empty line, `/quill`): logic and its hub glue.
@@ -101,6 +109,7 @@ impl Quill {
         let settings = mk(Place::Settings, cx);
         cx.set_global(SettingsPane(settings.clone()));
         let (mcp, mcp_dialogs) = mcp_glue::create(hub.clone(), cx);
+        settings_ext_mcp::install(hub.clone(), cx);
         Self { hub, panel, full, overlays, corner, settings, mcp, mcp_dialogs }
     }
 }
@@ -119,8 +128,10 @@ pub enum SettingsPage {
     Permissions,
     /// Automatic memory: sources, learning.
     Memory,
-    /// «Conectar otras apps (MCP)».
+    /// «Conectar otras apps (MCP)»: Folio as a server.
     Apps,
+    /// «Herramientas externas (MCP)»: Quill using other apps' servers.
+    External,
     /// The notebook's index, meaning search and the engine's models on disk.
     Index,
 }
@@ -128,7 +139,7 @@ pub enum SettingsPage {
 impl SettingsPage {
     /// The pages offered today, in order.
     pub fn offered() -> &'static [SettingsPage] {
-        &[SettingsPage::General, SettingsPage::Model, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::Index]
+        &[SettingsPage::General, SettingsPage::Model, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Index]
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -137,6 +148,7 @@ impl SettingsPage {
             SettingsPage::Permissions => "Permisos",
             SettingsPage::Memory => "Memoria",
             SettingsPage::Apps => "Conectar otras apps",
+            SettingsPage::External => "Herramientas externas",
             SettingsPage::Index => "Índice y motor",
         }
     }
@@ -148,6 +160,7 @@ impl SettingsPage {
             SettingsPage::Permissions => "permisos permitir siempre nunca acciones cambios",
             SettingsPage::Memory => "memoria recuerdos aprender importar",
             SettingsPage::Apps => "mcp conectar apps claude desktop cursor token cliente",
+            SettingsPage::External => "mcp herramientas externas servidores jira empresa oauth iniciar sesion usar otras apps",
             SettingsPage::Index => "indice busqueda significado motor modelos descargados",
         }
     }

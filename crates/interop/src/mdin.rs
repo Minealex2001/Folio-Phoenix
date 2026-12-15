@@ -83,8 +83,118 @@ struct Builder<'r> {
     skip: bool,
 }
 
+/// The first words of the diagram types Mermaid draws (<https://mermaid.js.org/intro/syntax-reference.html>).
+const MERMAID_STARTS: &[&str] = &[
+    "flowchart", "graph", "sequencediagram", "classdiagram", "statediagram", "statediagram-v2", "erdiagram", "journey",
+    "gantt", "pie", "quadrantchart", "requirementdiagram", "gitgraph", "c4context", "c4container", "c4component",
+    "c4dynamic", "c4deployment", "mindmap", "timeline", "zenuml", "sankey-beta", "xychart-beta", "block-beta",
+    "packet-beta", "kanban", "architecture-beta", "radar-beta",
+];
+
+/// A fence label that names no language.
+fn is_plain_label(low: &str) -> bool {
+    matches!(low, "" | "text" | "txt" | "plain" | "plaintext" | "none" | "nohighlight" | "code")
+}
+
+/// Whether a code block is a Mermaid diagram: its first line that is not blank, a `%%` comment or front matter
+/// starts with a diagram type.
+fn looks_like_mermaid(code: &str) -> bool {
+    let Some(first) = code.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("%%") && *l != "---") else {
+        return false;
+    };
+    let word = first.split(|c: char| c.is_whitespace() || c == ':' || c == ';').next().unwrap_or("").to_ascii_lowercase();
+    MERMAID_STARTS.contains(&word.as_str())
+}
+
+/// The app's id (`crates/app/src/code.rs`, the old app's 32 languages) for a fence label (lower case), with the
+/// usual short names; no label at all is plain text (the app would otherwise show its default, Dart).
+fn code_language(low: &str) -> Option<&'static str> {
+    const IDS: &[&str] = &[
+        "dart", "typescript", "javascript", "python", "json", "yaml", "markdown", "diff", "sql", "bash", "cpp", "java", "kotlin",
+        "rust", "go", "xml", "css", "csharp", "php", "ruby", "swift", "r", "scala", "perl", "objectivec", "powershell",
+        "dockerfile", "toml", "ini", "graphql", "protobuf", "plaintext",
+    ];
+    let id = match low {
+        l if is_plain_label(l) => "plaintext",
+        "ts" | "tsx" => "typescript",
+        "js" | "jsx" | "mjs" | "cjs" => "javascript",
+        "py" => "python",
+        "yml" => "yaml",
+        "md" => "markdown",
+        "sh" | "shell" | "zsh" | "console" => "bash",
+        "c" | "c++" | "h" | "hpp" | "cc" => "cpp",
+        "kt" | "kts" => "kotlin",
+        "rs" => "rust",
+        "golang" => "go",
+        "html" | "xhtml" | "svg" => "xml",
+        "c#" | "cs" => "csharp",
+        "rb" => "ruby",
+        "objc" | "objective-c" => "objectivec",
+        "ps1" | "pwsh" => "powershell",
+        "docker" => "dockerfile",
+        "proto" => "protobuf",
+        other => other,
+    };
+    IDS.iter().copied().find(|x| *x == id)
+}
+
+/// Removes the placeholders Confluence leaves for macros it does not convert to Markdown (its MCP server and its
+/// exports, seen by the owner 2026-12-15): «[anchor macro]» before headings goes, and a line that is only another
+/// macro («[toc macro]») is left out. Code fences are not touched.
+pub(crate) fn drop_confluence_macros(md: &str) -> std::borrow::Cow<'_, str> {
+    if !md.contains(" macro]") {
+        return std::borrow::Cow::Borrowed(md);
+    }
+    let mut out = String::with_capacity(md.len());
+    let mut fence: Option<&str> = None;
+    for line in md.split_inclusive('\n') {
+        let t = line.trim();
+        if let Some(f) = fence {
+            if t.starts_with(f) {
+                fence = None;
+            }
+            out.push_str(line);
+            continue;
+        }
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fence = Some(&t[..3]);
+            out.push_str(line);
+            continue;
+        }
+        let cleaned = ["[anchor macro]", "[Anchor macro]", "[ANCHOR MACRO]"].iter().fold(line.to_string(), |s, p| s.replace(p, ""));
+        let c = cleaned.trim();
+        let only_macro = c.len() > 8
+            && c.starts_with('[')
+            && c.ends_with(" macro]")
+            && c[1..c.len() - 1].chars().all(|ch| ch.is_alphanumeric() || " -_".contains(ch));
+        if only_macro || (c.is_empty() && !t.is_empty()) {
+            continue;
+        }
+        if cleaned.len() == line.len() {
+            out.push_str(line);
+        } else {
+            // «## [anchor macro] 3.1» → «## 3.1»: the space the macro left after the heading marks goes.
+            let marks = c.chars().take_while(|ch| *ch == '#').count();
+            let indent = &line[..line.len() - line.trim_start().len()];
+            out.push_str(indent);
+            if marks > 0 && c[marks..].starts_with(' ') {
+                out.push_str(&c[..marks]);
+                out.push(' ');
+                out.push_str(c[marks..].trim_start());
+            } else {
+                out.push_str(c);
+            }
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Parse a Markdown body (front matter already removed).
 pub fn parse(md: &str, r: &mut dyn Resolver) -> Parsed {
+    let md = &*drop_confluence_macros(md);
     let opts = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -438,15 +548,20 @@ impl Builder<'_> {
                         s.pop();
                     }
                     // ```mermaid is a diagram and ```math an equation (GitHub, GitLab, Obsidian and
-                    // the exports of the old Folio write them this way).
-                    let kind = match lang.to_ascii_lowercase().as_str() {
-                        "mermaid" => "mermaid",
+                    // the exports of the old Folio write them this way). A fence with no language whose
+                    // first line is a Mermaid diagram is one too (Confluence's code macro gives it so).
+                    let low = lang.to_ascii_lowercase();
+                    let kind = match low.as_str() {
+                        "mermaid" | "mmd" => "mermaid",
                         "math" => "equation",
+                        _ if is_plain_label(&low) && looks_like_mermaid(&s) => "mermaid",
                         _ => "code",
                     };
                     let mut extra = Map::new();
-                    if kind == "code" && !lang.is_empty() {
-                        extra.insert("codeLanguage".into(), Value::String(lang));
+                    if kind == "code" {
+                        // The app's id for the usual labels; one it does not know stays as written.
+                        let id = code_language(&low).map(str::to_string).unwrap_or(lang);
+                        extra.insert("codeLanguage".into(), Value::String(id));
                     }
                     self.push_block(Block { id: String::new(), kind: kind.into(), text: s, depth: self.depth(), checked: None, extra });
                 }
@@ -690,6 +805,29 @@ mod tests {
 
     fn kinds(md: &str) -> Vec<(String, String, u32, Option<bool>)> {
         parse(md, &mut Keep).blocks.into_iter().map(|b| (b.kind, b.text, b.depth, b.checked)).collect()
+    }
+
+    /// A Confluence page brought through its MCP server (owner, 2026-12-15): «[anchor macro]» before headings, a
+    /// pipe table and a diagram in a fence with no language.
+    #[test]
+    fn confluence_markdown() {
+        let md = "## [anchor macro]3.1 Estilo y capas\nTexto.\n\n| Capa | Paquete |\n| --- | --- |\n| Web | `web/` |\n\n[toc macro]\n\n### [anchor macro] 3.2 Diagrama\n\n```\nflowchart LR\n  A --> B\n```\n\n```\nSELECT 1\n```\n\n```sh\nls\n```\n\n```groovy\nx\n```\n\n```\n[anchor macro]\n```\n";
+        let b = parse(md, &mut Keep).blocks;
+        let k: Vec<(&str, &str)> = b.iter().map(|b| (b.kind.as_str(), b.text.as_str())).collect();
+        assert_eq!(k[0], ("h2", "3.1 Estilo y capas"));
+        assert_eq!(k[1], ("paragraph", "Texto."));
+        assert_eq!(k[2].0, "table");
+        assert_eq!(crate::table::parse(k[2].1), vec![vec!["Capa", "Paquete"], vec!["Web", "`web/`"]]);
+        assert_eq!(k[3], ("h3", "3.2 Diagrama"));
+        assert_eq!(k[4], ("mermaid", "flowchart LR\n  A --> B"));
+        let lang = |i: usize| b[i].extra.get("codeLanguage").and_then(Value::as_str);
+        assert_eq!((k[5], lang(5)), (("code", "SELECT 1"), Some("plaintext")));
+        assert_eq!(lang(6), Some("bash"));
+        assert_eq!(lang(7), Some("groovy"));
+        // Inside code nothing is touched.
+        assert_eq!(k[8], ("code", "[anchor macro]"));
+        assert_eq!(b.len(), 9);
+        assert_eq!(drop_confluence_macros("sin macros"), "sin macros");
     }
 
     #[test]

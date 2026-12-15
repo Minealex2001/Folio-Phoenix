@@ -45,6 +45,27 @@ impl ProviderSetup {
         Self::resolve(p, super::service::fake_mode())
     }
 
+    /// What `task` uses (Ajustes › Quill › «Qué usa cada cosa»). `None`: switched off or nothing configured.
+    pub fn for_task(p: &QuillPrefs, task: super::prefs::Task) -> Option<Self> {
+        if p.task_is_chat(task) {
+            return Self::from_prefs(p).filter(|_| task == super::prefs::Task::Chat || p.configured());
+        }
+        let (c, model) = p.task_target(task)?;
+        Self::of_connection(p, &c, &model, super::service::fake_mode())
+    }
+
+    /// `model` of the connection `c`.
+    pub fn of_connection(p: &QuillPrefs, c: &super::prefs::Connection, model: &str, fake_ok: bool) -> Option<Self> {
+        let kind = c.kind;
+        if kind == ProviderKind::Fake && !fake_ok {
+            return None;
+        }
+        let model = if kind == ProviderKind::Fake && model.is_empty() { fake_model() } else { model.to_string() };
+        let key = super::keys::KeyRef::of(c);
+        let context = if super::context::has_levels(kind) || kind == ProviderKind::Fake { super::context::chosen_level(p, &c.id) } else { None };
+        Some(Self { kind, base_url: c.base_url(), model, key, context })
+    }
+
     /// The active connection and model.
     pub fn resolve(p: &QuillPrefs, fake_ok: bool) -> Option<Self> {
         let kind = p.provider.filter(|k| *k != ProviderKind::Fake || fake_ok)?;
@@ -63,6 +84,8 @@ impl ProviderSetup {
 fn timeout_for(kind: ProviderKind) -> Duration {
     match kind {
         ProviderKind::Embedded | ProviderKind::Ollama | ProviderKind::LmStudio => Duration::from_secs(180),
+        // an agent: it may think a while between two pieces of the answer
+        ProviderKind::Copilot => Duration::from_secs(120),
         _ => Duration::from_secs(60),
     }
 }
@@ -150,6 +173,10 @@ impl ChatProvider for WithContext {
 /// model picker, a refused key) can be tried against a local stand-in without touching any real service. The rest of
 /// the app (egress line, consent, saved preferences) still sees the real address.
 fn test_wire_url(url: &str) -> String {
+    // (a GitHub host for Copilot is not an API address: never rewritten; see `folio_llm::acp`)
+    if url.ends_with(".ghe.com") {
+        return url.to_string();
+    }
     match (super::service::debug_env("FOLIO_QUILL_TEST_SERVER"), url.strip_prefix("https://")) {
         (Some(server), Some(rest)) => format!("{}/{rest}", server.trim_end_matches('/')),
         _ => url.to_string(),
@@ -212,7 +239,8 @@ pub fn list_models(kind: ProviderKind, base_url: &str, key: Option<&str>) -> Res
         base_url: test_wire_url(base_url),
         model: String::new(),
         api_key: key.map(|k| zeroize::Zeroizing::new(k.to_string())),
-        timeout: Duration::from_secs(8),
+        // Copilot starts its CLI (and a session) to answer
+        timeout: Duration::from_secs(if kind == ProviderKind::Copilot { 30 } else { 8 }),
     };
     let mut list = folio_llm::provider_for(cfg).list_models()?;
     list.sort();
@@ -305,6 +333,145 @@ pub struct HostSetup {
     pub temporary: bool,
     pub rules: std::collections::HashMap<folio_quill::tools::Action, folio_quill::tools::Rule>,
     pub appearance: folio_quill::tools::AppearanceChange,
+    /// Other apps' MCP servers enabled for Quill (`ext_mcp.rs`): their tools are offered with Quill's own.
+    pub external: super::ext_mcp::ExtPrefs,
+    /// GitHub Copilot with «Dejar que Copilot use herramientas»: Folio's local server while it runs (address,
+    /// token). `None` inside `Some`: the switch is on but the server is off.
+    pub copilot_tools: Option<Option<(String, String)>>,
+}
+
+/// GitHub Copilot with tools: the external servers and Folio's own, each use asked through `tx` (blocking: reads the
+/// keyring). The cards and tool rows go to the conversation like Quill's own.
+pub fn copilot_with_tools(
+    setup: &ProviderSetup,
+    ext: &super::ext_mcp::ExtPrefs,
+    folio: Option<(String, String)>,
+    tx: futures::channel::mpsc::UnboundedSender<super::host::HostMsg>,
+    cancel: CancelToken,
+) -> Box<dyn ChatProvider> {
+    use super::host::{ExtAsk, ExtPermAsk, Gate, HostMsg};
+    use folio_llm::acp::{AcpToolEvent, AcpTools, CopilotAcp, PermissionAnswer};
+    use folio_quill::agent::AgentEvent;
+    let servers = super::ext_mcp::copilot_servers(ext);
+    let mut values: Vec<serde_json::Value> = servers.iter().map(|s| s.value.clone()).collect();
+    let mut available: Vec<String> = Vec::new();
+    for s in &servers {
+        if s.available.is_empty() {
+            available.push(s.acp_name.clone());
+        } else {
+            available.extend(s.available.iter().cloned());
+        }
+    }
+    if let Some((url, token)) = folio {
+        values.push(serde_json::json!({ "type": "http", "name": "folio", "url": url, "headers": [{ "name": "Authorization", "value": format!("Bearer {token}") }] }));
+        available.push("folio".into());
+    }
+    // which Folio server each Copilot name is, and the rules as they change during the answer
+    let by_name: std::collections::HashMap<String, super::ext_mcp::ExtServer> =
+        servers.iter().filter_map(|s| Some((s.acp_name.clone(), ext.get(&s.server_id)?.clone()))).collect();
+    let by_name = Arc::new(Mutex::new(by_name));
+    let tainted = Arc::new(AtomicBool::new(false));
+    let (bn, tn, txp, cancel_p) = (by_name.clone(), tainted.clone(), tx.clone(), cancel.clone());
+    let on_permission = Arc::new(move |a: &folio_llm::acp::PermissionAsk| -> Option<PermissionAnswer> {
+        // Folio's own server asks the user itself (reads in the read list, every change with its card).
+        if a.server.as_deref() == Some("folio") {
+            return Some(PermissionAnswer::AllowOnce);
+        }
+        let Some(server) = a.server.as_ref().and_then(|n| bn.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned()) else {
+            return Some(PermissionAnswer::Reject);
+        };
+        let tool = server.tools.iter().find(|t| t.name == a.tool).cloned().unwrap_or_else(|| super::ext_mcp::ExtTool {
+            name: a.tool.clone(),
+            title: None,
+            description: String::new(),
+            schema: serde_json::json!({}),
+            read_only: false,
+            destructive: false,
+            enabled: true,
+            rule: folio_quill::tools::Rule::Ask,
+        });
+        let target = super::ext_mcp::Target { server: server.clone(), tool: tool.clone() };
+        let mut ask = ExtAsk::of(&target, &a.input);
+        ask.via = Some("GitHub Copilot".into());
+        let taint = folio_quill::tools::Taint { meeting_text: false, external: tn.load(Ordering::Relaxed) };
+        let send = |m: HostMsg| {
+            let _ = txp.unbounded_send(m);
+        };
+        let call_id = a.tool_call_id.clone();
+        let allowed = match super::host::gate_external(tool.rule, &tool.label(), &server.label(), taint) {
+            Gate::Refuse(_) => {
+                send(HostMsg::AutoExternal { call_id, ask, allowed: false });
+                false
+            }
+            Gate::Apply(_) => {
+                send(HostMsg::AutoExternal { call_id, ask, allowed: true });
+                true
+            }
+            Gate::Ask { can_always, tainted } => {
+                let (reply, rx) = std::sync::mpsc::channel();
+                send(HostMsg::AskExternal(ExtPermAsk { call_id, ask, tainted, from_app: tainted, can_always, reply }));
+                let d = loop {
+                    if cancel_p.is_cancelled() {
+                        break folio_quill::tools::Decision::No;
+                    }
+                    match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                        Ok(d) => break d,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(_) => break folio_quill::tools::Decision::No,
+                    }
+                };
+                let (keep, allowed) = super::host::after_external(d, tainted);
+                if let Some(r) = keep {
+                    if let Some(s) = bn.lock().unwrap_or_else(|e| e.into_inner()).values_mut().find(|s| s.id == server.id)
+                        && let Some(t) = s.tools.iter_mut().find(|t| t.name == tool.name)
+                    {
+                        t.rule = r;
+                    }
+                    send(HostMsg::ExternalRule { server_id: server.id.clone(), tool: tool.name.clone(), rule: r });
+                }
+                allowed
+            }
+        };
+        if allowed {
+            send(HostMsg::ExternalUsed { server: server.label(), remote: server.is_remote() });
+        }
+        // «Permitir siempre» is kept by Folio, which answers Copilot one call at a time: so it can still ask after
+        // Copilot read another app's data.
+        Some(if allowed { PermissionAnswer::AllowOnce } else { PermissionAnswer::Reject })
+    });
+    let (bn, tn, txt) = (by_name, tainted, tx);
+    let ext_calls: Mutex<std::collections::HashSet<String>> = Mutex::default();
+    let on_tool = Arc::new(move |e: AcpToolEvent| {
+        let ev = match e {
+            AcpToolEvent::Started { id, server, tool, .. } => {
+                let known = server.as_deref().and_then(|n| bn.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned());
+                let who = match (server.as_deref(), &known) {
+                    (Some("folio"), _) => "Folio".to_string(),
+                    (_, Some(s)) => s.label(),
+                    (Some(n), None) => n.to_string(),
+                    (None, None) => "Copilot".to_string(),
+                };
+                let label = known.as_ref().and_then(|s| s.tools.iter().find(|t| t.name == tool)).map(|t| t.label()).unwrap_or_else(|| tool.clone());
+                if server.as_deref().is_some_and(|n| n != "folio") {
+                    ext_calls.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
+                }
+                AgentEvent::ToolStarted { call_id: id, tool: tool.clone(), summary: folio_quill::external::describe(&who, &label) }
+            }
+            AcpToolEvent::Finished { id, ok, text } => {
+                if ok && ext_calls.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+                    // what came back is another app's data: later requests ask even with «Siempre»
+                    tn.store(true, Ordering::Relaxed);
+                }
+                let summary = if ok { "Hecho".to_string() } else { text.chars().take(120).collect::<String>().trim().to_string() };
+                AgentEvent::ToolFinished { call_id: id, ok, summary: if summary.is_empty() { "No se pudo hacer.".into() } else { summary } }
+            }
+        };
+        let _ = txt.unbounded_send(HostMsg::Event(ev));
+    });
+    let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: setup.base_url.clone(), model: setup.model.clone(), api_key: None, timeout: timeout_for(ProviderKind::Copilot) };
+    let tools = AcpTools { mcp_servers: values, available, on_permission, on_tool };
+    // (the CLI is found as for questions without tools: `FOLIO_COPILOT_CLI`, the PATH…)
+    Box::new(CopilotAcp::new(cfg).with_tools(tools))
 }
 
 /// Ask the model with those passages and the registry's tools (reads and changes through `host`), streaming the
@@ -320,18 +487,22 @@ pub fn answer(
     context_tokens: usize,
     summary: Option<String>,
     tools: bool,
+    external: Vec<folio_llm::ToolSpec>,
+    agent_tools: bool,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
     on_event: &mut dyn FnMut(folio_quill::agent::AgentEvent),
 ) -> Result<Answer, LlmError> {
     let today = crate::clock::Clock::now().today();
-    let opts = folio_quill::ask::AskOptions { images, profile, summary, context_tokens: Some(context_tokens as u32), ..folio_quill::ask::AskOptions::for_context(context_tokens) };
-    if !tools {
-        // a small context (Bajo, 4K): the tools' descriptions would take most of it; Quill only answers
+    let opts = folio_quill::ask::AskOptions { images, profile, summary, context_tokens: Some(context_tokens as u32), agent_tools, ..folio_quill::ask::AskOptions::for_context(context_tokens) };
+    if !tools || agent_tools {
+        // a small context (Bajo, 4K): the tools' descriptions would take most of it; Quill only answers. An agent
+        // with its own tools (Copilot) uses them itself.
         return folio_quill::ask::answer_with(provider, question, history, sources, today, &opts, cancel, on_token);
     }
-    let specs = folio_quill::tools::specs();
+    let mut specs = folio_quill::tools::specs();
+    specs.extend(external);
     let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
     if r.tools_unavailable {
         crate::diag::info("quill: modelo sin herramientas", &[]);
@@ -378,6 +549,36 @@ pub struct StoredTurn {
     pub images: Vec<super::attachments::ChatImage>,
     pub pages: Vec<OpenPage>,
     pub open_page: Option<String>,
+    /// How the answer ended (a stopped or failed one is kept too: the question is stored as soon as it is sent).
+    pub ended: Ended,
+}
+
+/// How a stored answer ended.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum Ended {
+    #[default]
+    Done,
+    /// Stopped by the user; the text so far is kept.
+    Cancelled,
+    /// The provider failed (the kind of error and its message), or Folio closed before the answer ended
+    /// (`None`: no kind; the message is [`UNFINISHED`]).
+    Failed(Option<ErrorKind>, String),
+}
+
+/// What Folio says for an answer left half-written when Folio closed (`quill_fail_streaming`) or stored without
+/// its reason.
+pub const UNFINISHED: &str = "Folio se cerró antes de que Quill acabara de contestar. Puedes preguntar otra vez.";
+
+/// Where a turn is kept once its question is stored: the conversation and the answer's message. Filled by the first
+/// of [`begin_turn`] and [`end_turn`] to reach the notebook's writer (they run one after the other there).
+pub type TurnSlot = Arc<Mutex<Option<(String, i64)>>>;
+
+/// The conversation to create for a turn when the chat has none yet.
+#[derive(Clone, Debug, Default)]
+pub struct ConvNew {
+    pub title: String,
+    pub context_page: Option<String>,
+    pub pages: Vec<OpenPage>,
 }
 
 impl StoredTurn {
@@ -399,7 +600,18 @@ impl StoredTurn {
             images: t.images.clone(),
             pages: t.pages.clone(),
             open_page: t.open_page.clone(),
+            ended: Ended::Cancelled,
         }
+    }
+
+    /// A question just sent (no answer yet): what [`begin_turn`] stores.
+    pub fn asked(t: &UiTurn) -> Self {
+        Self { answer: String::new(), ended: Ended::Done, ..Self::stopped(t) }
+    }
+
+    /// A failed answer (`message` is the provider's short Spanish reason).
+    pub fn failed(t: &UiTurn, kind: ErrorKind, message: &str, provider: Option<ProviderKind>) -> Self {
+        Self { answer: t.text.clone(), ended: Ended::Failed(Some(kind), message.to_string()), provider, ..Self::stopped(t) }
     }
 
     pub fn from_answer(question: &str, a: &Answer, sent: Sent) -> Self {
@@ -419,6 +631,7 @@ impl StoredTurn {
             images: Vec::new(),
             pages: Vec::new(),
             open_page: None,
+            ended: Ended::Done,
         }
     }
 
@@ -427,7 +640,11 @@ impl StoredTurn {
             id,
             question: self.question,
             text: self.answer,
-            state: TurnState::Done { citations: self.citations, unknown: self.unknown, egress: self.egress, region: self.region, via: self.via, provider: self.provider, model: self.model, truncated: self.truncated },
+            state: match self.ended {
+                Ended::Done => TurnState::Done { citations: self.citations, unknown: self.unknown, egress: self.egress, region: self.region, via: self.via, provider: self.provider, model: self.model, truncated: self.truncated },
+                Ended::Cancelled => TurnState::Cancelled,
+                Ended::Failed(kind, message) => TurnState::Failed { kind: kind.unwrap_or(ErrorKind::Server), message, provider: self.provider },
+            },
             sent: self.sent,
             stored: true,
             acts: self.acts,
@@ -435,6 +652,7 @@ impl StoredTurn {
             images: self.images,
             pages: self.pages,
             open_page: self.open_page,
+            slot: Default::default(),
         }
     }
 }
@@ -538,8 +756,22 @@ pub fn set_conversation_pages(writer: &WriterHandle, id: &str, pages: &[OpenPage
 }
 
 /// Store a question and its answer; returns the answer's message id (the turn's changes are linked to it).
-pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<i64> {
-    let conv = conv.to_string();
+/// The user's message (pictures stored as attachments of the conversation first) and an empty answer marked
+/// «streaming», in a new conversation when `conv` is `None`. Does nothing when the slot is already filled.
+fn begin_in(s: &mut Store, conv: Option<String>, meta: &ConvNew, t: &StoredTurn, slot: &TurnSlot) -> Result<(String, i64)> {
+    if let Some(done) = slot.lock().map_err(|_| anyhow!("estado de Quill bloqueado"))?.clone() {
+        return Ok(done);
+    }
+    let conv = match conv {
+        Some(c) => c,
+        None => {
+            let mut extra = Map::new();
+            if !meta.pages.is_empty() {
+                extra.insert("pages".into(), pages_json(&meta.pages));
+            }
+            s.quill_create_conversation(&meta.title, CONV_KIND, meta.context_page.as_deref(), &extra)?.id
+        }
+    };
     let mut user_extra = Map::new();
     if !t.pages.is_empty() {
         user_extra.insert("pages".into(), pages_json(&t.pages));
@@ -547,8 +779,18 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
     if let Some(o) = &t.open_page {
         user_extra.insert("openPage".into(), Value::String(o.clone()));
     }
-    let images: Vec<(Option<String>, String, Arc<Vec<u8>>, String)> = t.images.iter().map(|i| (i.hash.clone(), i.mime.clone(), i.data.clone(), i.name())).collect();
-    let mut user = QuillNewMessage {
+    if !t.images.is_empty() {
+        let mut list = Vec::new();
+        for i in &t.images {
+            let hash = match &i.hash {
+                Some(h) => h.clone(),
+                None => s.quill_add_chat_image(&conv, &i.data, &i.mime)?.hash,
+            };
+            list.push(json!({ "hash": hash, "mime": i.mime, "name": i.name() }));
+        }
+        user_extra.insert("images".into(), Value::Array(list));
+    }
+    let user = QuillNewMessage {
         role: "user".into(),
         text: t.question.clone(),
         citations: Value::Array(Vec::new()),
@@ -558,6 +800,23 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
         status: folio_store::QUILL_MSG_DONE.into(),
         extra: user_extra,
     };
+    s.quill_append_message(&conv, &user)?;
+    let answer = QuillNewMessage { role: "assistant".into(), status: folio_store::QUILL_MSG_STREAMING.into(), ..Default::default() };
+    let m = s.quill_append_message(&conv, &answer)?;
+    let done = (conv, m.id);
+    *slot.lock().map_err(|_| anyhow!("estado de Quill bloqueado"))? = Some(done.clone());
+    Ok(done)
+}
+
+/// Stores a question as soon as it is sent (owner, 2026-12-15: leaving Quill before the answer must not lose the
+/// conversation). Returns the conversation and the answer's message.
+pub fn begin_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: StoredTurn, slot: TurnSlot) -> Result<(String, i64)> {
+    job(writer, move |s| begin_in(s, conv, &meta, &t, &slot))
+}
+
+/// Writes the answer into the message [`begin_turn`] left (or stores question and answer now if that never
+/// happened): text, citations, provider, and «done», «cancelled» or «failed».
+pub fn end_turn(writer: &WriterHandle, conv: Option<String>, meta: ConvNew, t: StoredTurn, slot: TurnSlot) -> Result<(String, i64)> {
     let mut extra = Map::new();
     extra.insert("unknown".into(), Value::Bool(t.unknown));
     extra.insert("truncated".into(), Value::Bool(t.truncated));
@@ -579,36 +838,34 @@ pub fn append_turn(writer: &WriterHandle, conv: &str, t: &StoredTurn) -> Result<
     if !t.acts.steps.is_empty() {
         extra.insert("acts".into(), t.acts.to_json());
     }
+    let status = match &t.ended {
+        Ended::Done => folio_store::QUILL_MSG_DONE,
+        Ended::Cancelled => folio_store::QUILL_MSG_CANCELLED,
+        Ended::Failed(kind, m) => {
+            extra.insert("error".into(), Value::String(m.clone()));
+            if let Some(k) = kind {
+                extra.insert("errorKind".into(), Value::String(super::service::error_word(*k).into()));
+            }
+            folio_store::QUILL_MSG_FAILED
+        }
+    };
     let change_ids = t.acts.change_ids();
-    let assistant = QuillNewMessage {
-        role: "assistant".into(),
-        text: t.answer.clone(),
-        citations: folio_quill::ask::citations_to_json(&t.citations),
-        egress: Some(folio_quill::ask::egress_to_json(&t.egress)),
-        provider: t.provider.map(|p| p.id().to_string()),
-        model: Some(t.model.clone()),
-        status: folio_store::QUILL_MSG_DONE.into(),
-        extra,
+    let patch = folio_store::QuillMessagePatch {
+        text: Some(t.answer.clone()),
+        citations: Some(folio_quill::ask::citations_to_json(&t.citations)),
+        egress: Some(Some(folio_quill::ask::egress_to_json(&t.egress))),
+        provider: Some(t.provider.map(|p| p.id().to_string())),
+        model: Some(Some(t.model.clone())),
+        status: Some(status.into()),
+        extra: Some(extra),
     };
     job(writer, move |s| {
-        // the pictures first: stored as attachments of the conversation, the message keeps their hashes
-        if !images.is_empty() {
-            let mut list = Vec::new();
-            for (hash, mime, data, name) in &images {
-                let hash = match hash {
-                    Some(h) => h.clone(),
-                    None => s.quill_add_chat_image(&conv, data, mime)?.hash,
-                };
-                list.push(json!({ "hash": hash, "mime": mime, "name": name }));
-            }
-            user.extra.insert("images".into(), Value::Array(list));
-        }
-        s.quill_append_message(&conv, &user)?;
-        let m = s.quill_append_message(&conv, &assistant)?;
+        let (conv, id) = begin_in(s, conv, &meta, &t, &slot)?;
+        s.quill_update_message(id, &patch)?;
         if !change_ids.is_empty() {
-            s.quill_changes_set_message(&change_ids, m.id)?;
+            s.quill_changes_set_message(&change_ids, id)?;
         }
-        Ok(m.id)
+        Ok((conv, id))
     })
 }
 
@@ -636,9 +893,17 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
             }
             "assistant" => {
                 let Some(q) = question.take() else { continue };
-                if m.status != folio_store::QUILL_MSG_DONE {
-                    continue;
-                }
+                // A stopped or failed answer stays with its question (stored when it was sent); one still marked
+                // «streaming» is being written right now by this Folio (the conversation is then shown from
+                // memory, not from here) or was left by a Folio that closed.
+                let ended = match m.status.as_str() {
+                    folio_store::QUILL_MSG_DONE => Ended::Done,
+                    folio_store::QUILL_MSG_CANCELLED => Ended::Cancelled,
+                    _ => match m.extra.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()) {
+                        Some(e) => Ended::Failed(m.extra.get("errorKind").and_then(Value::as_str).and_then(super::service::error_from_word), e.to_string()),
+                        None => Ended::Failed(None, UNFINISHED.to_string()),
+                    },
+                };
                 let b = |k: &str| m.extra.get(k).and_then(Value::as_bool).unwrap_or(false);
                 let mut acts = super::changes::TurnActs::from_json(m.extra.get("acts"));
                 acts.msg_id = Some(m.id);
@@ -668,6 +933,7 @@ pub fn load_conversation(db: &Path, id: &str) -> Result<Vec<StoredTurn>> {
                     images: std::mem::take(&mut asked.0),
                     pages: std::mem::take(&mut asked.1),
                     open_page: asked.2.take(),
+                    ended,
                 });
             }
             _ => {}

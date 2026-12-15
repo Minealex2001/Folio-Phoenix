@@ -113,7 +113,7 @@ impl QuillHub {
         choice.speakers = false;
         engine.set_choice(choice);
         let language = Some(crate::meeting_prefs::get(cx).language).filter(|l| !l.is_empty() && l != "auto");
-        let cfg = StartConfig { title: "Dictado".into(), language, mic: true, system: false, live_transcript: false };
+        let cfg = StartConfig { title: "Dictado".into(), language, mic: true, system: false, live_transcript: false, expected_speakers: None };
         match engine.start(&cfg) {
             Ok(()) => {}
             Err(EngineError::ModelMissing { name, size_mb }) => {

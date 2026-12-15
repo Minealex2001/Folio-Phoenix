@@ -107,8 +107,9 @@ impl Connection {
     }
 
     /// The user's own address for a provider with a key, if any.
+    /// GitHub Copilot: the GitHub Enterprise host (`https://empresa.ghe.com`), if any.
     pub fn custom_url(&self) -> Option<String> {
-        if !self.kind.needs_key() {
+        if !self.kind.needs_key() && self.kind != ProviderKind::Copilot {
             return None;
         }
         Some(self.url.trim().trim_end_matches('/').to_string()).filter(|u| !u.is_empty())
@@ -134,8 +135,11 @@ impl Connection {
     }
 
     pub fn where_(&self) -> Where {
-        if !self.kind.needs_key() {
+        if !self.kind.is_cloud() {
             return Where::Local;
+        }
+        if self.kind == ProviderKind::Copilot {
+            return Where::OutsideEu;
         }
         if let Some(u) = self.custom_url().filter(|u| !is_official(self.kind, u)) {
             return Where::Own(host_of(&u));
@@ -198,6 +202,14 @@ pub struct QuillPrefs {
     /// The context level chosen per connection (connection id → tokens: 4096, 8192, 16384 or 32768), for Folio's
     /// engine and Ollama (`context.rs`). Missing: the default (the catalogue's for the engine, 8K for Ollama).
     pub context_levels: BTreeMap<String, u32>,
+    /// «Qué usa cada cosa»: the model chosen per task (`Task::id` → choice). Missing: [`QuillPrefs::default_choice`].
+    /// The chat's own choice is `active`, never stored here.
+    pub tasks: BTreeMap<Task, TaskChoice>,
+    /// Ajustes › Quill › «Herramientas externas (MCP)»: other apps' MCP servers Quill may use (`ext_mcp.rs`).
+    pub external: super::ext_mcp::ExtPrefs,
+    /// GitHub Copilot: «Dejar que Copilot use herramientas» (off by default): it gets the external servers and
+    /// Folio's local server, and every use asks (`setup_copilot.rs`, `folio_llm::acp`).
+    pub copilot_tools: bool,
 }
 
 /// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
@@ -250,6 +262,9 @@ impl Default for QuillPrefs {
             rules: BTreeMap::new(),
             corner: CornerPrefs::default(),
             context_levels: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            external: Default::default(),
+            copilot_tools: false,
         }
     }
 }
@@ -431,6 +446,13 @@ impl QuillPrefs {
                 .and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), u32::try_from(v.as_u64()?).ok()?))).collect())
                 .unwrap_or_default(),
+            tasks: v
+                .get("tasks")
+                .and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| Some((Task::from_id(k).filter(|t| *t != Task::Chat)?, TaskChoice::from_json(v)?))).collect())
+                .unwrap_or_default(),
+            external: super::ext_mcp::ExtPrefs::from_json(v.get("externalMcp")),
+            copilot_tools: b("copilotTools", false),
         }
     }
 
@@ -452,6 +474,9 @@ impl QuillPrefs {
             "permissions": self.rules,
             "corner": self.corner.to_json(),
             "contextLevels": self.context_levels,
+            "tasks": self.tasks.iter().map(|(t, c)| (t.id().to_string(), c.to_json())).collect::<serde_json::Map<String, Value>>(),
+            "externalMcp": self.external.to_json(),
+            "copilotTools": self.copilot_tools,
         })
     }
 
@@ -516,6 +541,8 @@ impl QuillPrefs {
         let i = self.connections.iter().position(|c| c.id == id)?;
         let gone = self.connections.remove(i);
         self.context_levels.remove(id);
+        // what each task used of it goes back to its default
+        self.tasks.retain(|_, c| !matches!(c, TaskChoice::Use(a) if a.connection == id));
         self.fix_active();
         self.sync_view();
         Some(gone)
@@ -709,6 +736,219 @@ impl QuillPrefs {
     pub fn configured(&self) -> bool {
         self.enabled
             && self.provider.is_some_and(|p| if p == ProviderKind::Fake { super::service::fake_mode() } else { !self.model_for(p).is_empty() })
+    }
+}
+
+// -- the model of each task («Qué usa cada cosa») ---------------------------------------------------
+
+/// What Quill does with a model (owner, 2026-12-15: «que en cada uno puedas elegir un modelo si quieres»).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Task {
+    Chat,
+    Editor,
+    MeetingSummary,
+    MeetingNames,
+    MeetingQuestions,
+    Memory,
+}
+
+impl Task {
+    pub const ALL: [Task; 6] = [Task::Chat, Task::Editor, Task::MeetingSummary, Task::MeetingNames, Task::MeetingQuestions, Task::Memory];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Task::Chat => "chat",
+            Task::Editor => "editor",
+            Task::MeetingSummary => "meetingSummary",
+            Task::MeetingNames => "meetingNames",
+            Task::MeetingQuestions => "meetingQuestions",
+            Task::Memory => "memory",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.id() == id)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Task::Chat => "Chat",
+            Task::Editor => "Dentro de las páginas",
+            Task::MeetingSummary => "Resumen de reuniones",
+            Task::MeetingNames => "Nombres de hablantes",
+            Task::MeetingQuestions => "Preguntas sobre una reunión",
+            Task::Memory => "Memoria",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Task::Chat => "El panel, la pantalla completa y Quill en la esquina.",
+            Task::Editor => "Lo que Quill escribe o sugiere en el editor.",
+            Task::MeetingSummary => "El resumen, las decisiones y las acciones de una reunión.",
+            Task::MeetingNames => "Quién es cada «Hablante» de una transcripción.",
+            Task::MeetingQuestions => "Lo que preguntas en la pantalla de una reunión.",
+            Task::Memory => "Aprender de los chats, las notas y las reuniones.",
+        }
+    }
+
+    /// Only models that run on this computer.
+    pub fn local_only(self) -> bool {
+        self == Task::Memory
+    }
+
+    /// A meeting's transcript goes to the model.
+    pub fn is_meeting(self) -> bool {
+        matches!(self, Task::MeetingSummary | Task::MeetingNames | Task::MeetingQuestions)
+    }
+}
+
+/// The model a task uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskChoice {
+    /// The chat's model (Memory: only when it runs on this computer).
+    SameAsChat,
+    /// Not used: its buttons say «Desactivado en Ajustes › Quill»; Memory does not learn.
+    Off,
+    Use(Active),
+}
+
+impl TaskChoice {
+    fn from_json(v: &Value) -> Option<Self> {
+        match v {
+            Value::String(s) if s == "same" => Some(Self::SameAsChat),
+            Value::String(s) if s == "off" => Some(Self::Off),
+            Value::Object(o) => Some(Self::Use(Active { connection: o.get("connection")?.as_str()?.to_string(), model: o.get("model")?.as_str()?.to_string() })),
+            _ => None,
+        }
+    }
+    fn to_json(&self) -> Value {
+        match self {
+            Self::SameAsChat => json!("same"),
+            Self::Off => json!("off"),
+            Self::Use(a) => json!({"connection": a.connection, "model": a.model}),
+        }
+    }
+}
+
+/// The provider a connection really talks to (the debug stand-in may be playing a cloud one).
+pub fn effective_kind_of(c: &Connection) -> ProviderKind {
+    match c.kind {
+        ProviderKind::Fake => super::backend::fake_as().unwrap_or(ProviderKind::Fake),
+        k => k,
+    }
+}
+
+/// The connection runs on this computer (Folio's engine, Ollama, LM Studio, the stand-in): what Memory accepts.
+pub fn is_local_connection(c: &Connection) -> bool {
+    super::learn::is_local(effective_kind_of(c))
+}
+
+impl QuillPrefs {
+    /// The choice of `t` as stored, or its default (`engine`: the engine's models on disk). Chat: always
+    /// `SameAsChat` (its model is `active`).
+    pub fn task_choice_with(&self, t: Task, engine: &[String]) -> TaskChoice {
+        if t == Task::Chat {
+            return TaskChoice::SameAsChat;
+        }
+        self.tasks.get(&t).cloned().unwrap_or_else(|| self.default_choice(t, engine))
+    }
+
+    /// Every task follows the chat, except Memory, which only learns on this computer: the chat's model when it
+    /// is local, else the first local model there is, else nothing.
+    pub fn default_choice(&self, t: Task, engine: &[String]) -> TaskChoice {
+        if !t.local_only() {
+            return TaskChoice::SameAsChat;
+        }
+        if self.chat_target().is_some_and(|(c, _)| is_local_connection(&c)) {
+            return TaskChoice::SameAsChat;
+        }
+        match self.local_models(engine).into_iter().next() {
+            Some((c, m)) => TaskChoice::Use(Active { connection: c.id, model: m }),
+            None => TaskChoice::Off,
+        }
+    }
+
+    /// The models on this computer, by connection (the engine's on disk, each local server's saved ones).
+    pub fn local_models(&self, engine: &[String]) -> Vec<(Connection, String)> {
+        let mut out = Vec::new();
+        for c in self.all_connections().into_iter().filter(|c| is_local_connection(c)) {
+            let models: Vec<String> = if c.id == ENGINE_ID {
+                engine.to_vec()
+            } else if c.kind == ProviderKind::Fake && c.models.is_empty() {
+                vec![String::new()]
+            } else {
+                c.models.clone()
+            };
+            out.extend(models.into_iter().map(|m| (c.clone(), m)));
+        }
+        out
+    }
+
+    /// The chat's connection and model (`None`: Quill off or without a model).
+    fn chat_target(&self) -> Option<(Connection, String)> {
+        if !self.configured() {
+            return None;
+        }
+        let a = self.active.as_ref()?;
+        Some((self.connection(&a.connection)?, a.model.clone()))
+    }
+
+    /// The model `a` is still offered by its connection.
+    fn offered(&self, a: &Active, engine: &[String]) -> Option<Connection> {
+        let c = self.connection(&a.connection)?;
+        let ok = if c.id == ENGINE_ID {
+            engine.contains(&a.model)
+        } else {
+            c.is_local_server() || c.kind == ProviderKind::Fake || c.models.contains(&a.model)
+        };
+        ok.then_some(c)
+    }
+
+    /// The connection and model `t` uses (`None`: switched off, or nothing configured). A choice whose connection
+    /// was removed or whose model is no longer offered follows the chat (Memory: does not learn); Memory never
+    /// takes a model that is not on this computer.
+    pub fn task_target(&self, t: Task) -> Option<(Connection, String)> {
+        self.task_target_with(t, &super::connections::engine_models())
+    }
+
+    pub fn task_target_with(&self, t: Task, engine: &[String]) -> Option<(Connection, String)> {
+        if !self.enabled {
+            return None;
+        }
+        let target = match self.task_choice_with(t, engine) {
+            TaskChoice::SameAsChat => self.chat_target(),
+            TaskChoice::Off => None,
+            TaskChoice::Use(a) => match self.offered(&a, engine) {
+                Some(c) => Some((c, a.model)),
+                None if t.local_only() => None,
+                None => self.chat_target(),
+            },
+        };
+        target.filter(|(c, _)| !t.local_only() || is_local_connection(c))
+    }
+
+    /// The task runs with the chat's connection and model.
+    pub fn task_is_chat(&self, t: Task) -> bool {
+        t == Task::Chat || self.task_target(t).is_some_and(|(c, m)| self.is_active(&c.id, &m))
+    }
+
+    /// Choose `choice` for `t` (Chat: use its model, as the chat's chip does). Memory refuses a cloud model.
+    pub fn set_task(&mut self, t: Task, choice: TaskChoice) -> bool {
+        if t == Task::Chat {
+            return match choice {
+                TaskChoice::Use(a) => self.set_active(&a.connection, &a.model),
+                _ => false,
+            };
+        }
+        if let TaskChoice::Use(a) = &choice {
+            match self.connection(&a.connection) {
+                Some(c) if !t.local_only() || is_local_connection(&c) => {}
+                _ => return false,
+            }
+        }
+        self.tasks.insert(t, choice);
+        true
     }
 }
 
@@ -1034,5 +1274,110 @@ mod tests {
         assert_eq!(p.connection(&oa).unwrap().region_for(), Some(Region::Global));
         assert!(p.is_active(&ms, "mistral-small-latest"));
         assert_eq!(p.connections.len(), 2);
+    }
+
+    // -- the model of each task -------------------------------------------------------------------
+
+    fn local(id: &str, kind: ProviderKind, models: &[&str]) -> Connection {
+        Connection { id: id.into(), models: models.iter().map(|m| m.to_string()).collect(), ..Connection::new(kind) }
+    }
+
+    /// Mistral (cloud) for the chat, an Ollama server with one model.
+    fn pair() -> QuillPrefs {
+        let mut p = QuillPrefs { enabled: true, ..Default::default() };
+        p.connections.push(Connection { id: "m".into(), ..cloud(ProviderKind::Mistral, &["mistral-small-latest", "mistral-medium-latest"]) });
+        p.connections.push(local("o", ProviderKind::Ollama, &["qwen3:8b"]));
+        assert!(p.set_active("m", "mistral-small-latest"));
+        p
+    }
+
+    fn ids(t: Option<(Connection, String)>) -> Option<(String, String)> {
+        t.map(|(c, m)| (c.id, m))
+    }
+
+    #[test]
+    fn tasks_follow_the_chat_by_default_but_memory_stays_local() {
+        let p = pair();
+        for t in [Task::Editor, Task::MeetingSummary, Task::MeetingNames, Task::MeetingQuestions] {
+            assert_eq!(p.task_choice_with(t, &[]), TaskChoice::SameAsChat);
+            assert_eq!(ids(p.task_target_with(t, &[])), Some(("m".into(), "mistral-small-latest".into())), "{t:?}");
+        }
+        assert_eq!(ids(p.task_target_with(Task::Chat, &[])), Some(("m".into(), "mistral-small-latest".into())));
+        // the chat is in the cloud: memory takes the first model of this computer (the engine's first)
+        assert_eq!(ids(p.task_target_with(Task::Memory, &[])), Some(("o".into(), "qwen3:8b".into())));
+        assert_eq!(ids(p.task_target_with(Task::Memory, &["qwen3.5-2b".into()])), Some((ENGINE_ID.into(), "qwen3.5-2b".into())));
+        // with no local model at all, memory does not learn
+        let mut q = pair();
+        q.remove_connection("o");
+        assert_eq!(q.task_choice_with(Task::Memory, &[]), TaskChoice::Off);
+        assert!(q.task_target_with(Task::Memory, &[]).is_none());
+        // a local chat model: memory follows it
+        let mut r = pair();
+        assert!(r.set_active("o", "qwen3:8b"));
+        assert_eq!(r.task_choice_with(Task::Memory, &[]), TaskChoice::SameAsChat);
+        assert_eq!(ids(r.task_target_with(Task::Memory, &[])), Some(("o".into(), "qwen3:8b".into())));
+        // Quill off: nothing runs
+        r.enabled = false;
+        assert!(Task::ALL.iter().all(|t| r.task_target_with(*t, &[]).is_none()));
+    }
+
+    #[test]
+    fn a_choice_that_is_gone_falls_back_and_memory_never_goes_to_the_cloud() {
+        let mut p = pair();
+        assert!(p.set_task(Task::MeetingSummary, TaskChoice::Use(Active { connection: "o".into(), model: "qwen3:8b".into() })));
+        assert!(p.set_task(Task::Editor, TaskChoice::Use(Active { connection: "m".into(), model: "mistral-medium-latest".into() })));
+        assert!(p.set_task(Task::MeetingQuestions, TaskChoice::Off));
+        assert_eq!(ids(p.task_target_with(Task::MeetingSummary, &[])), Some(("o".into(), "qwen3:8b".into())));
+        assert_eq!(ids(p.task_target_with(Task::Editor, &[])), Some(("m".into(), "mistral-medium-latest".into())));
+        assert!(p.task_target_with(Task::MeetingQuestions, &[]).is_none());
+        assert!(!p.task_is_chat(Task::Editor) && p.task_is_chat(Task::MeetingNames));
+        // a model no longer offered: back to the chat's
+        p.connections[0].models.retain(|m| m != "mistral-medium-latest");
+        assert_eq!(ids(p.task_target_with(Task::Editor, &[])), Some(("m".into(), "mistral-small-latest".into())));
+        // an engine model no longer on disk: the same
+        p.tasks.insert(Task::MeetingNames, TaskChoice::Use(Active { connection: ENGINE_ID.into(), model: "qwen3.5-2b".into() }));
+        assert_eq!(ids(p.task_target_with(Task::MeetingNames, &["qwen3.5-2b".into()])), Some((ENGINE_ID.into(), "qwen3.5-2b".into())));
+        assert_eq!(ids(p.task_target_with(Task::MeetingNames, &[])), Some(("m".into(), "mistral-small-latest".into())));
+        // memory refuses a cloud model, and a stored one (an edited file) does not learn
+        assert!(!p.set_task(Task::Memory, TaskChoice::Use(Active { connection: "m".into(), model: "mistral-small-latest".into() })));
+        p.tasks.insert(Task::Memory, TaskChoice::Use(Active { connection: "m".into(), model: "mistral-small-latest".into() }));
+        assert!(p.task_target_with(Task::Memory, &[]).is_none());
+        // «Igual que el chat» for memory with the chat in the cloud: no learning either
+        p.tasks.insert(Task::Memory, TaskChoice::SameAsChat);
+        assert!(p.task_target_with(Task::Memory, &[]).is_none());
+        // removing a connection cleans what pointed at it; memory's then does not learn (no local model left)
+        p.tasks.insert(Task::Memory, TaskChoice::Use(Active { connection: "o".into(), model: "qwen3:8b".into() }));
+        p.remove_connection("o");
+        assert!(!p.tasks.contains_key(&Task::MeetingSummary) && !p.tasks.contains_key(&Task::Memory));
+        assert_eq!(ids(p.task_target_with(Task::MeetingSummary, &[])), Some(("m".into(), "mistral-small-latest".into())));
+        assert!(p.task_target_with(Task::Memory, &[]).is_none());
+        // the chat's own row changes the active model
+        assert!(p.set_task(Task::Chat, TaskChoice::Use(Active { connection: "m".into(), model: "mistral-small-latest".into() })));
+        assert!(!p.set_task(Task::Chat, TaskChoice::Off));
+    }
+
+    #[test]
+    fn tasks_are_saved_and_read_back() {
+        let mut p = pair();
+        p.set_task(Task::MeetingSummary, TaskChoice::Use(Active { connection: "o".into(), model: "qwen3:8b".into() }));
+        p.set_task(Task::Editor, TaskChoice::Off);
+        p.set_task(Task::MeetingNames, TaskChoice::SameAsChat);
+        let v = p.to_json();
+        assert_eq!(v["tasks"]["editor"], "off");
+        assert_eq!(v["tasks"]["meetingSummary"]["connection"], "o");
+        let back = QuillPrefs::from_json(&v);
+        assert_eq!(back.tasks, p.tasks);
+        assert_eq!(back, p);
+        // unknown ids, the chat (its model is `active`) and broken values are ignored
+        let mut w = v.clone();
+        w["tasks"]["dictado"] = json!("off");
+        w["tasks"]["chat"] = json!("off");
+        w["tasks"]["memory"] = json!(42);
+        let back = QuillPrefs::from_json(&w);
+        assert_eq!(back.tasks, p.tasks);
+        // a file from before: every task at its default
+        let mut old = v.clone();
+        old.as_object_mut().unwrap().remove("tasks");
+        assert!(QuillPrefs::from_json(&old).tasks.is_empty());
     }
 }

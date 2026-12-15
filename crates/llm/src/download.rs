@@ -60,6 +60,76 @@ pub fn delete(llm_dir: &Path, m: &ModelSpec) -> std::io::Result<()> {
     Ok(())
 }
 
+fn import_path(llm_dir: &Path, m: &ModelSpec) -> PathBuf {
+    llm_dir.join(format!("{}.import", m.file))
+}
+
+/// Install `src`, a copy of `m` the user already has (downloaded elsewhere, from a shared folder…), without the
+/// network: it is copied into `llm_dir` while its SHA-256 is computed, checked against the catalogue and renamed
+/// into place, as a download is. `src` is only read. `done` counts the bytes copied; `cancel` stops the copy and
+/// removes it. `Ok(false)` = cancelled. Blocking: run it off the UI thread.
+pub fn import(llm_dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<bool, String> {
+    let len = std::fs::metadata(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?.len();
+    if len != m.bytes {
+        return Err(format!("El fichero no tiene el tamaño de {} ({} bytes y debería tener {}): está incompleto o es otra versión.", m.name, len, m.bytes));
+    }
+    std::fs::create_dir_all(llm_dir).map_err(|e| format!("No se puede crear la carpeta de modelos: {}", e.kind()))?;
+    if let Some(free) = disk_free(llm_dir)
+        && free < m.bytes + 100_000_000
+    {
+        return Err(format!("No hay espacio: hacen falta {} MB y quedan {} MB.", m.bytes / 1_000_000, free / 1_000_000));
+    }
+    let tmp = import_path(llm_dir, m);
+    let r = copy_hashing(src, &tmp, done, cancel);
+    let sha = match r {
+        Ok(Some(h)) => h,
+        Ok(None) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Ok(false);
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    if sha != m.sha256 {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("El fichero no coincide con la huella SHA-256 de {}: no es el modelo oficial o está dañado. No se ha copiado.", m.name));
+    }
+    std::fs::rename(&tmp, path(llm_dir, m)).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("No se pudo guardar el modelo: {}", e.kind())
+    })?;
+    // a paused download of the same model is no longer needed
+    let _ = std::fs::remove_file(part_path(llm_dir, m));
+    Ok(true)
+}
+
+/// Copy `src` to `to`, returning the SHA-256 of what was copied (`None` when cancelled).
+pub(crate) fn copy_hashing(src: &Path, to: &Path, done: &AtomicU64, cancel: &AtomicBool) -> Result<Option<String>, String> {
+    let mut f = File::open(src).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?;
+    let mut out = File::create(to).map_err(|e| format!("No se puede escribir en la carpeta de modelos: {}", e.kind()))?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut at = 0u64;
+    done.store(0, Ordering::Relaxed);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let n = f.read(&mut buf).map_err(|e| format!("No se puede leer el fichero: {}", e.kind()))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(|e| format!("No se pudo copiar el modelo: {}", e.kind()))?;
+        at += n as u64;
+        done.store(at, Ordering::Relaxed);
+    }
+    out.sync_all().map_err(|e| format!("No se pudo copiar el modelo: {}", e.kind()))?;
+    Ok(Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect()))
+}
+
 pub fn sha256_file(p: &Path) -> std::io::Result<String> {
     let mut f = File::open(p)?;
     let mut h = Sha256::new();
@@ -111,7 +181,8 @@ pub struct Download {
 }
 
 impl Download {
-    /// Start (or resume) downloading `model` from its Hugging Face URL into `llm_dir`.
+    /// Start (or resume) downloading `model` from its Hugging Face URL into `llm_dir` (a mirror: [`Download::start_from`]
+    /// with [`ModelSpec::url_at`]).
     pub fn start(llm_dir: &Path, model: &'static ModelSpec) -> Self {
         Self::start_from(llm_dir, model, &model.url())
     }
@@ -430,6 +501,50 @@ mod tests {
         dl.cancel();
         assert_eq!(dl.state(), DlState::Cancelled);
         assert_eq!(on_disk(root.path(), m), OnDisk::Missing);
+    }
+
+    #[test]
+    fn an_imported_file_is_checked_copied_and_left_where_it_was() {
+        let body: Vec<u8> = (0..3_000_000u32).map(|i| (i * 13 % 251) as u8).collect();
+        let m = spec(&body);
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("descargado.gguf");
+        std::fs::write(&src, &body).unwrap();
+        let d = dir(root.path());
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(part_path(&d, m), [1u8; 10]).unwrap();
+        let (done, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
+        assert_eq!(import(&d, m, &src, &done, &cancel), Ok(true));
+        assert_eq!(on_disk(&d, m), OnDisk::Ready);
+        assert_eq!(std::fs::read(path(&d, m)).unwrap(), body);
+        assert_eq!(std::fs::read(&src).unwrap(), body, "the source is only read");
+        assert_eq!(done.load(Ordering::Relaxed), body.len() as u64);
+        assert!(!part_path(&d, m).exists() && !import_path(&d, m).exists());
+    }
+
+    #[test]
+    fn an_import_with_another_size_or_checksum_or_cancelled_leaves_nothing() {
+        let body = vec![5u8; 200_000];
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("m.gguf");
+        std::fs::write(&src, &body).unwrap();
+        let (done, cancel) = (AtomicU64::new(0), AtomicBool::new(false));
+        let mut short = *spec(&body);
+        short.bytes += 1;
+        assert!(import(root.path(), &short, &src, &done, &cancel).unwrap_err().contains("tamaño"));
+        let mut wrong = *spec(&body);
+        wrong.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+        assert!(import(root.path(), &wrong, &src, &done, &cancel).unwrap_err().contains("SHA-256"));
+        assert_eq!(on_disk(root.path(), &wrong), OnDisk::Missing);
+        cancel.store(true, Ordering::Relaxed);
+        assert_eq!(import(root.path(), spec(&body), &src, &done, &cancel), Ok(false));
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1, "only the source is left");
+    }
+
+    #[test]
+    fn a_mirror_keeps_the_hugging_face_paths() {
+        let m = crate::catalog::get(crate::catalog::TINY_CHAT);
+        assert_eq!(m.url_at("https://artifactory.example/api/huggingfaceml/hf/"), m.url().replace("https://huggingface.co", "https://artifactory.example/api/huggingfaceml/hf"));
     }
 
     #[test]

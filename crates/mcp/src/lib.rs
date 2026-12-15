@@ -42,6 +42,12 @@
 //! - A client name seen for the first time is put to the user through [`McpHost::approve_client`].
 //! - Bodies are limited ([`McpConfig::max_body_bytes`]); nothing from bodies is logged.
 
+//! # Client
+//!
+//! [`client`] is the other direction: Quill using other MCP servers (stdio and Streamable HTTP, both eras,
+//! OAuth). See its module docs.
+
+pub mod client;
 mod http;
 mod protocol;
 mod server;
@@ -236,16 +242,35 @@ pub enum ClientKind {
     /// Cursor `mcp.json` (`~/.cursor/mcp.json` or `.cursor/mcp.json`): `url` + `headers`.
     /// Source: https://cursor.com/docs/context/mcp
     Cursor,
+    /// Claude Code: a command to run in a terminal, `claude mcp add --transport http --scope user …
+    /// --header "Authorization: Bearer …"` (user scope, so no project file carries the token).
+    /// Source: https://code.claude.com/docs/en/mcp (read 2026-12-15).
+    ClaudeCode,
+    /// GitHub Copilot: `copilot mcp add --transport http --header "…" folio <url>`, which writes
+    /// `~/.copilot/mcp-config.json`; VS Code's Copilot chat reads that same file. Copilot Business and Enterprise
+    /// need the organization's «MCP servers in Copilot» policy («disabled by default»).
+    /// Sources: https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers,
+    /// https://code.visualstudio.com/docs/copilot/customization/mcp-servers and
+    /// https://docs.github.com/en/copilot/concepts/context/mcp (read 2026-12-15).
+    Copilot,
     /// URL and header only, for any client that takes a Streamable HTTP server.
     Generic,
 }
 
-/// The JSON a user pastes into a client's configuration (pretty-printed). `url` is
-/// [`McpServer::url`]; the token goes in the clear because these files are how clients store it.
-pub fn client_config_json(kind: ClientKind, url: &str, token: &str) -> String {
+/// What a user pastes to connect a client: the JSON for its configuration file (pretty-printed) or, for the
+/// clients with an `mcp add` command, that command (double quotes: the same line works in PowerShell, cmd, bash
+/// and zsh, as the token is hex and the URL has no spaces). `url` is [`McpServer::url`]; the token goes in the
+/// clear because these files are how clients store it.
+pub fn client_config(kind: ClientKind, url: &str, token: &str) -> String {
     use serde_json::json;
     let bearer = format!("Bearer {token}");
     let value = match kind {
+        ClientKind::ClaudeCode => {
+            return format!("claude mcp add --transport http --scope user folio {url} --header \"Authorization: {bearer}\"");
+        }
+        ClientKind::Copilot => {
+            return format!("copilot mcp add --transport http --header \"Authorization: {bearer}\" folio {url}");
+        }
         ClientKind::ClaudeDesktop => json!({
             "mcpServers": {
                 "folio": {
@@ -270,7 +295,7 @@ pub fn new_token() -> String {
     random_hex(32)
 }
 
-pub(crate) fn random_hex(bytes: usize) -> String {
+pub fn random_hex(bytes: usize) -> String {
     let mut b = vec![0u8; bytes];
     getrandom::fill(&mut b).expect("operating system random generator failed");
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -293,7 +318,7 @@ mod tests {
     fn client_configs_carry_url_and_header() {
         let url = "http://127.0.0.1:45831/mcp";
         let tok = "abc";
-        let cd: serde_json::Value = serde_json::from_str(&client_config_json(ClientKind::ClaudeDesktop, url, tok)).unwrap();
+        let cd: serde_json::Value = serde_json::from_str(&client_config(ClientKind::ClaudeDesktop, url, tok)).unwrap();
         let s = &cd["mcpServers"]["folio"];
         assert_eq!(s["command"], "npx");
         assert_eq!(s["args"][1], "mcp-remote");
@@ -301,11 +326,19 @@ mod tests {
         assert_eq!(s["args"][4], "Authorization:${AUTH_HEADER}");
         assert!(s["args"].as_array().unwrap().iter().all(|a| !a.as_str().unwrap().contains(' ')));
         assert_eq!(s["env"]["AUTH_HEADER"], "Bearer abc");
-        let cu: serde_json::Value = serde_json::from_str(&client_config_json(ClientKind::Cursor, url, tok)).unwrap();
+        let cu: serde_json::Value = serde_json::from_str(&client_config(ClientKind::Cursor, url, tok)).unwrap();
         assert_eq!(cu["mcpServers"]["folio"]["url"], url);
         assert_eq!(cu["mcpServers"]["folio"]["headers"]["Authorization"], "Bearer abc");
-        let g: serde_json::Value = serde_json::from_str(&client_config_json(ClientKind::Generic, url, tok)).unwrap();
+        let g: serde_json::Value = serde_json::from_str(&client_config(ClientKind::Generic, url, tok)).unwrap();
         assert_eq!(g["headers"]["Authorization"], "Bearer abc");
+        assert_eq!(
+            client_config(ClientKind::ClaudeCode, url, tok),
+            "claude mcp add --transport http --scope user folio http://127.0.0.1:45831/mcp --header \"Authorization: Bearer abc\""
+        );
+        assert_eq!(
+            client_config(ClientKind::Copilot, url, tok),
+            "copilot mcp add --transport http --header \"Authorization: Bearer abc\" folio http://127.0.0.1:45831/mcp"
+        );
     }
 
     #[test]

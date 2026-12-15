@@ -92,6 +92,9 @@ pub struct StartConfig {
     pub mic: bool,
     pub system: bool,
     pub live_transcript: bool,
+    /// How many people the calendar event invited, as a hint for separating the voices of the system audio
+    /// (soft: a high count is harmless). `None`: unknown. Filled by `meet_begin`.
+    pub expected_speakers: Option<usize>,
 }
 
 /// Something that happened since the last poll.

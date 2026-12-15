@@ -50,7 +50,7 @@ impl QuillHub {
         // Where it will really go: the address the set-up flow is testing, or the saved one.
         let url = match ask.then {
             AfterConsent::Test => self.setup_target().map(|s| s.base_url).unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
-            AfterConsent::Ask(..) | AfterConsent::Inline => self.prefs.base_url_for(ask.kind),
+            AfterConsent::Ask(..) | AfterConsent::Inline | AfterConsent::Summarize { .. } => ask.url.clone().unwrap_or_else(|| self.prefs.base_url_for(ask.kind)),
         };
         let host = super::prefs::host_of(&url);
         let (region, via) = super::service::endpoint_of(ask.kind, &url);
@@ -76,6 +76,18 @@ impl QuillHub {
                         .child(div().text_size(t.text_sm).text_color(t.text_muted).child(detail.to_string())),
                 )
         };
+        let meeting = matches!(ask.then, AfterConsent::Summarize { .. });
+        let sent_meeting = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_2_5)
+            .p(t.space_3)
+            .rounded(t.radius_md)
+            .bg(t.surface_sunken)
+            .border_1()
+            .border_color(t.border_subtle)
+            .child(item(IconName::FileText, "La transcripción de la reunión".into(), "Entera, en partes si es larga, con los nombres de los hablantes."))
+            .child(item(IconName::Pin, "Tus notas preparadas y los marcadores".into(), "Y los invitados del evento del calendario, si la reunión viene de uno."));
         let sent = div()
             .flex()
             .flex_col()
@@ -88,7 +100,8 @@ impl QuillHub {
             .child(item(IconName::MessageSquare, "Tu pregunta".into(), "Y las anteriores de la misma conversación, para que entienda el hilo."))
             .child(item(IconName::FileText, format!("Unos pocos fragmentos de «{nb}»"), "Los párrafos que Quill encuentre sobre lo que preguntas, no la libreta entera."))
             .child(item(IconName::PanelRight, "Parte de las páginas que añadas".into(), "La página abierta y las que añadas a la conversación con «@» o con «+»."))
-            .child(item(IconName::Image, "Las imágenes que adjuntes".into(), "Solo con la pregunta a la que las adjuntas, reducidas de tamaño."));
+            // a provider that is never given pictures (DeepSeek, Copilot) does not get them
+            .when(ask.kind.sees_images(), |d| d.child(item(IconName::Image, "Las imágenes que adjuntes".into(), "Solo con la pregunta a la que las adjuntas, reducidas de tamaño.")));
         let never = div()
             .flex()
             .items_start()
@@ -102,12 +115,24 @@ impl QuillHub {
             AfterConsent::Ask(..) => "Permitir y preguntar",
             AfterConsent::Test => "Permitir y probar",
             AfterConsent::Inline => "Permitir y escribir",
+            AfterConsent::Summarize { names: true, .. } => "Permitir y buscar los nombres",
+            AfterConsent::Summarize { .. } => "Permitir y escribir el resumen",
         };
         // With the user's own address it goes to that host, not to the provider: say so first.
-        let to = if via.is_some() { host.clone() } else { format!("{name} ({host})") };
-        let d = Dialog::new(format!("Antes de preguntar a {name}"))
+        let to = match (via.is_some(), host.is_empty()) {
+            (true, _) => host.clone(),
+            // no address of its own (GitHub Copilot goes through its CLI)
+            (false, true) => name.to_string(),
+            (false, false) => format!("{name} ({host})"),
+        };
+        let d = Dialog::new(if meeting { format!("Antes de enviar la reunión a {name}") } else { format!("Antes de preguntar a {name}") })
             .subtitle(format!(
-                "Para responder, Quill enviará a {to} lo que hace falta. {name} lo trata según sus condiciones.{}",
+                "Para {}, Quill enviará a {to} lo que hace falta. {name} lo trata según sus condiciones.{}",
+                match ask.then {
+                    AfterConsent::Summarize { names: true, .. } => "buscar los nombres de los hablantes",
+                    AfterConsent::Summarize { .. } => "escribir el resumen",
+                    _ => "responder",
+                },
                 where_note.map(|n| format!(" {n}")).unwrap_or_default()
             ))
             .icon(IconName::Cloud, false)
@@ -116,7 +141,7 @@ impl QuillHub {
             .leaving(!self.consent_presence.is_open())
             .epoch(self.consent_presence.epoch())
             .on_backdrop_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx)))
-            .child(sent)
+            .child(if meeting { sent_meeting } else { sent })
             .child(never)
             .child(div().text_size(t.text_xs).text_color(t.text_faint).child("Se pregunta una vez por proveedor. Puedes retirar el permiso en Ajustes › Quill."))
             .action(Button::new("quill-consent-no", "Cancelar").ghost().on_click(cx.listener(|this, _, _, cx| this.consent_answer(false, cx))))

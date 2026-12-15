@@ -44,7 +44,8 @@ impl Retention {
         Self::ALL.into_iter().find(|r| r.key() == k)
     }
 
-    /// Days the audio is kept; `None` = not deleted by age (Always, and AfterSummary until Quill exists).
+    /// Days the audio is kept; `None` = not deleted by age (Always; AfterSummary deletes it once Quill writes the
+    /// summary, `quill/meeting.rs`).
     pub fn keep_days(self) -> Option<i64> {
         match self {
             Self::Year => Some(365),
@@ -61,7 +62,7 @@ impl Retention {
             Self::Year => "Se borra el audio de más de un año y se conserva la transcripción.",
             Self::Days90 => "Se borra el audio de más de 90 días y se conserva la transcripción.",
             Self::Days30 => "Se borra el audio de más de 30 días y se conserva la transcripción.",
-            Self::AfterSummary => "Se borra el audio cuando Quill escribe el resumen. Hasta que Quill esté disponible, nunca se borra.",
+            Self::AfterSummary => "Se borra el audio cuando Quill escribe el resumen. La transcripción se conserva.",
         }
     }
 }

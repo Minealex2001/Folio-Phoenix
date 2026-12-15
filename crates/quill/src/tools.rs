@@ -116,18 +116,25 @@ pub enum Caller {
 pub struct Taint {
     /// This turn read a meeting transcript (through search or a tool).
     pub meeting_text: bool,
+    /// This turn read the result of an external MCP tool (another app's data: Jira, a company server…).
+    pub external: bool,
 }
 
 impl Taint {
     pub fn any(self) -> bool {
-        self.meeting_text
+        self.meeting_text || self.external
+    }
+
+    /// Only a meeting transcript.
+    pub fn meeting() -> Taint {
+        Taint { meeting_text: true, external: false }
     }
 }
 
 impl Taint {
     /// Both taints together (what a turn read so far plus what one tool read).
     pub fn merge(self, other: Taint) -> Taint {
-        Taint { meeting_text: self.meeting_text || other.meeting_text }
+        Taint { meeting_text: self.meeting_text || other.meeting_text, external: self.external || other.external }
     }
 }
 
@@ -417,8 +424,8 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
         // ---------------------------------------------------------------- changes
         ToolDef {
             name: T_ANADIR_BLOQUES,
-            description: "Añade contenido a una página existente. El contenido va en Markdown sencillo: párrafos, # títulos, - listas, \
-1. listas numeradas, - [ ] casillas, > citas, ``` código y --- separadores. Por defecto se añade al final.",
+            description: "Añade contenido a una página existente. El contenido va en Markdown: párrafos, # títulos, - listas, \
+1. listas numeradas, - [ ] casillas, > citas, tablas con |, ``` código (```mermaid para diagramas) y --- separadores. Por defecto se añade al final.",
             parameters: obj(
                 json!({
                     "pagina": s(PAGE_ARG),

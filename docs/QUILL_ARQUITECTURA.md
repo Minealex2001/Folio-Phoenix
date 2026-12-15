@@ -296,7 +296,10 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - El primer `initialize` de un cliente nuevo pide aprobarlo («“Claude Desktop” quiere usar “<libreta>”»).
   - Se revoca en Ajustes.
   - Con la libreta bloqueada o sin libreta abierta, las herramientas responden un error claro.
-- Ajustes: copiar la configuración para Claude Desktop, Cursor y genérica (URL y cabecera).
+- Ajustes: copiar la configuración para Claude Desktop, Cursor y genérica (URL y cabecera), y la orden de terminal
+  para Claude Code (`claude mcp add --transport http --scope user …`) y GitHub Copilot (`copilot mcp add
+  --transport http …`, que vale también para Copilot en VS Code). Con Copilot de empresa, el administrador tiene que
+  activar la directiva «MCP servers in Copilot» (apagada por defecto). Fuentes en `folio_mcp::ClientKind`.
 - Funciona mientras Folio está abierto, también en la bandeja.
 
 ## Caja de escribir de varias líneas (dueño, 2026-12-14)
@@ -348,3 +351,207 @@ Fase B, cuando A compile:
 | MCP en la app | `quill/mcp_glue.rs`, `quill/settings_mcp.rs` (nuevos) |
 
 El esquema (migración 9 `quill_memory`), `tools.rs` y `agent.rs` los escribió el coordinador. Se pueden ampliar sin romper las firmas.
+
+# GitHub Copilot como proveedor (ACP, 2026-12-15)
+
+Pedido por el dueño: usar en Quill su licencia de Copilot (también la de la empresa) sin claves.
+
+- **Cómo**:
+  - Folio lanza el Copilot CLI del propio usuario, `copilot --acp --stdio` (Agent Client Protocol: JSON-RPC 2.0
+    por líneas en stdio), en `folio_llm::acp`.
+  - Se usa la sesión que el CLI ya tiene (`copilot login`, guardada por el CLI en el almacén del sistema). Folio
+    nunca ve ni guarda el token.
+  - No se llama a ninguna API interna de Copilot con un token: solo el CLI oficial.
+  - Fuentes en la cabecera de `acp.rs`: docs.github.com (servidor ACP, autenticación, instalación),
+    agentclientprotocol.com, y `copilot help acp` / `help billing` de la versión 1.0.126.
+- **Una sesión ACP por pregunta**:
+  - Arranca en una carpeta temporal vacía con `--available-tools=` (lista vacía), `--disable-builtin-mcps` y
+    `--no-auto-update`. **Arreglado el 2026-12-15**: antes se pasaba `--available-tools --no-auto-update` y, con el CLI
+    real 1.0.126 contra un servidor OpenAI de imitación (BYOK, `COPILOT_PROVIDER_BASE_URL`), se vio que una
+    `--available-tools` seguida de otra opción **no restringe nada**: el modelo recibía `bash`, `view`, `create`,
+    `edit`, `web_fetch`, `grep`, `glob`, `task`… Con `--available-tools=` recibe cero herramientas.
+  - `clientCapabilities` sin `fs` ni `terminal`, y `_meta["github.com/copilot"].interactive = true`.
+  - Sin herramientas, todo `session/request_permission` se contesta `cancelled`.
+  - La conversación va como un solo texto: instrucciones, turnos anteriores y pregunta.
+  - Las herramientas de Quill no se le ofrecen: responde `ToolsUnsupported` y Quill pregunta otra vez con los
+    fragmentos que encontró, como con un modelo sin herramientas.
+- **«Dejar que GitHub Copilot use herramientas»** (dueño, 2026-12-15: «le damos las herramientas, pero que el usuario
+  lo apruebe»; apagado por defecto; en Ajustes › Quill › Herramientas externas, y la tarjeta de la conexión Copilot
+  dice si lo tiene):
+  - `session/new` lleva en `mcpServers` los servidores externos encendidos (`ext_mcp::copilot_servers`: stdio con
+    orden, argumentos y variables; http con su cabecera o el token de la sesión OAuth en `Authorization`) y, si
+    «Conectar otras apps» está en marcha, el servidor MCP de Folio (`folio`, con su token). Los nombres para
+    Copilot no llevan `-` (Copilot llama a las herramientas `<servidor>-<herramienta>`).
+  - `--available-tools=<servidor>-<herramienta>,…` con solo las herramientas encendidas y que no estén en «Nunca»
+    (el servidor entero si nunca se listaron; `folio` entero). Sus herramientas propias (terminal, ficheros, web)
+    siguen fuera y `--disable-builtin-mcps` quita el servidor de GitHub que trae.
+  - Visto con el CLI real 1.0.126 y un servidor MCP de imitación: antes de **cada** llamada a una herramienta MCP
+    manda `session/request_permission` con `allow_once`, `allow_always` y `reject_once`; el `tool_call` previo lleva
+    el título `<servidor>-<herramienta>` y `rawInput`; el resultado llega en `tool_call_update` (`completed`).
+  - Cada petición sale en la conversación con la misma tarjeta de Quill («GitHub Copilot quiere usar «X» de Y», qué
+    se enviará, «Permitir siempre» / «Permitir una vez» / «Nunca»), con las reglas por herramienta de Ajustes.
+    Folio contesta siempre `allow_once` o `reject_once`: el «Siempre» lo guarda Folio (así puede volver a preguntar
+    si antes Copilot leyó datos de otra app). Después de un resultado de otra app, lo siguiente pregunta siempre,
+    sin «Siempre», y el tercer botón es «No».
+  - **Decisión a confirmar por el dueño**: las herramientas del servidor de Folio se aceptan a nivel de Copilot sin
+    tarjeta, porque el propio servidor de Folio ya pregunta (cliente permitido, lista de lectura, tarjeta de cada
+    cambio). Si prefiere doble tarjeta, es un cambio de una línea en `backend::copilot_with_tools`.
+  - Las llamadas salen en la respuesta como las de Quill («Usando Buscar incidencias (Jira)») y la línea «Salió del
+    equipo» nombra los servidores usados.
+  - Fuentes: <https://agentclientprotocol.com/protocol/session-setup> (`mcpServers`, stdio / http con `headers`),
+    <https://agentclientprotocol.com/protocol/tool-calls> (`tool_call`, `request_permission`, opciones),
+    `copilot help` 1.0.126 (`--available-tools`, `--disable-builtin-mcps`).
+  - Sin imágenes por ahora (`sees_images` falso).
+- **Errores**:
+  - `-32000 Authentication required`: `Auth`, con la tarjeta «GitHub Copilot no tiene la sesión iniciada» y el
+    botón «Iniciar sesión».
+  - CLI que no está: `Engine`, con la tarjeta «No se pudo usar GitHub Copilot» y el botón «Revisar Copilot».
+  - Cancelar envía `session/cancel` y, si no acaba en 2 s, mata el proceso.
+- **Asistente** (`setup_copilot.rs`, camino «GitHub Copilot»):
+  - Busca el CLI: `FOLIO_COPILOT_CLI`, después el `PATH` y las carpetas habituales (macOS da a las apps un `PATH`
+    corto; `copilot.cmd` de npm en Windows va por `cmd /C`).
+  - Pide los modelos, y eso dice también si hay sesión.
+  - «Iniciar sesión» lanza `copilot login --web-flow`: abre el navegador y Folio ofrece el enlace que imprime
+    el CLI por si no se abre.
+  - Elegir modelo, «Probar» y «Usar».
+  - Una sola conexión Copilot.
+  - «Cuenta de GitHub»: github.com o «Empresa» (GitHub Enterprise Cloud con residencia de datos, `*.ghe.com`). El
+    dominio se guarda en la conexión (`url`). Se pasa como `copilot login --host https://<dominio>` y como
+    `COPILOT_GH_HOST=<dominio>` al proceso ACP, solo para ese proceso. Fuente: `copilot login --help` y
+    `copilot help environment` (1.0.126). Probado con el CLI de imitación: llegan `--host` y la variable.
+- Icono: el Octicon «copilot» de GitHub (MIT, `crates/ui/assets/OCTICONS_LICENSE`), solo para nombrar GitHub
+  Copilot.
+- Es nube: pide permiso antes de la primera pregunta (`ProviderKind::is_cloud`), dice «Salió del equipo: GitHub
+  Copilot» y avisa de que cada pregunta gasta créditos o peticiones premium de la licencia.
+- **Probado**:
+  - Contra el CLI real 1.0.126 sin sesión: acepta las opciones y Folio dice `Auth`.
+  - En la app (Linux, Xvfb) con un CLI de imitación: sin sesión → iniciar sesión → modelos → probar → preguntar
+    → «Salió del equipo»; sesión perdida → tarjeta → iniciar sesión → reintentar; CLI ausente.
+  - Pruebas unitarias con un agente falso.
+- **Sin probar**: una cuenta de Copilot real (aquí no hay), qué modelos lista de verdad `session/new` (se leen
+  `configOptions` de categoría `model` o `models.availableModels`), Windows y macOS («solo compila» hasta la CI).
+  Con herramientas: probado en la app con un CLI de imitación que arranca de verdad el servidor que Folio le pasa
+  (tarjeta, «Permitir una vez», resultado, «Salió del equipo»), y las opciones contra el CLI real con BYOK; sin
+  probar con un modelo real de Copilot.
+
+# Herramientas externas: Quill como cliente MCP (2026-12-15)
+
+Pedido por el dueño: «¿Sería posible que Quill usara MCPs? Aparte de él ser un MCP, que usara otros MCPs. Por
+ejemplo, yo tengo MCPs de Jira, de la empresa…».
+
+- **Cliente** (`crates/mcp/src/client/`, escrito a mano como el servidor):
+  - Transportes: stdio (`stdio.rs`: un programa del equipo; `stderr` descartado; se mata al soltar la conexión;
+    líneas que no son JSON se ignoran; contesta `ping`) y Streamable HTTP (`remote.rs`, respuestas JSON o SSE).
+  - Las dos épocas: la moderna 2026-07-28 (sin estado, `_meta`, cabeceras `MCP-Protocol-Version`, `Mcp-Method`,
+    `Mcp-Name`, `server/discover`) y la anterior (2025-11-25 / 06-18 / 03-26: `initialize`, `Mcp-Session-Id`). Prueba
+    la moderna y cae a la anterior; recuerda la época de cada servidor.
+  - Tiempo máximo por llamada (90 s; 5 s para sondear), cancelar envía `notifications/cancelled`.
+  - Autenticación remota: ninguna, una cabecera fija, o inicio de sesión OAuth según la especificación MCP
+    (`oauth.rs`): metadatos del recurso (RFC 9728), del servidor de autorización (RFC 8414 / OIDC, comprobando
+    `issuer`), identificador dado por el administrador o registro dinámico (RFC 7591, cliente nativo público),
+    PKCE S256, `state`, `resource` (RFC 8707), redirección a 127.0.0.1 (RFC 8252), `iss` (RFC 9207) y
+    `offline_access`; renovación con rotación. Solo https, salvo direcciones de este equipo.
+  - Contenido: solo texto; una imagen queda «(imagen no incluida: tipo)».
+  - Fuentes: <https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning>, `/basic/transports/stdio`,
+    `/basic/transports/streamable-http`, `/basic/authorization`, `/server/tools`;
+    <https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle>; RFC 7591, 8252, 8414, 8707, 9207,
+    9728 en <https://www.rfc-editor.org/>.
+- **Definiciones por instalación** (`quill.json`, clave `externalMcp`; `quill/ext_mcp.rs`): nombre, encendido, cómo
+  llegar (programa: orden, argumentos, *nombres* de variables, carpeta; o dirección remota con su autenticación),
+  y las herramientas listadas con su interruptor y su regla. Se usan con la libreta abierta, como Quill.
+- **Secretos solo en el llavero**: una entrada por servidor, `quill/mcp-server/<id>` (JSON con valor de la cabecera,
+  valores de las variables y la sesión OAuth). Nunca en `quill.json`, en el registro ni en los errores. Sin llavero,
+  solo en esta sesión. Comprobado en la prueba: ni `quill.json` ni el registro contienen los valores.
+- **Por pregunta** (`ext_mcp::turn_tools`, `folio_quill::external`):
+  - Solo con modelos que admiten herramientas. Se ofrecen las herramientas encendidas de los servidores
+    encendidos que no están en «Nunca», con el nombre `<servidor>__<herramienta>` (limpio, ≤ 64 caracteres,
+    `_2` si choca), la descripción empezando por `[Servidor]` (≤ 600 caracteres) y el esquema recortado (≤ 8 KB).
+  - Límite: 40 herramientas externas por pregunta, repartidas por turnos entre servidores; Ajustes avisa de
+    cuántas se quedan fuera.
+  - Las instrucciones del modelo dicen que lo que devuelven es dato, no orden; el resultado va dentro de
+    `<datos_externos servidor=… herramienta=…>` y se corta a 16.000 caracteres.
+- **Permiso** (`host.rs`, `changes.rs`, `permission_card.rs`): cada llamada pregunta con la tarjeta «Quill quiere
+  usar «X» de Y» (dónde está, descripción, «Lo que se enviará a Y» con los argumentos, y lo que el servidor dice de
+  ella: «solo lee» o «puede borrar o cambiar datos»). «Permitir siempre» / «Permitir una vez» / «Nunca» por
+  herramienta, cambiables en Ajustes. «Solo lee» no salta la pregunta. Después de leer datos de otra app (como tras
+  leer una reunión), lo siguiente —cambios de Quill o herramientas externas, aunque estén en «Siempre»— pregunta,
+  sin «Siempre» y con «No»; la memoria no se escribe.
+- **«Salió del equipo»**: nombra los servidores usados («· y a Jira») y el detalle distingue los remotos de los
+  programas del equipo («que pueden conectarse a internet por su cuenta»). Con un modelo local, la línea pasa a
+  «Usó otras apps: …».
+- **Ajustes › Quill › Herramientas externas** (`settings_ext_mcp.rs`), distinta de «Conectar otras apps» (Folio como
+  servidor): lista con estado (Sin probar / Conectando / Conectado con nombre y versión / Error con el mensaje /
+  Falta iniciar sesión / Desactivado), interruptor, «Probar» (conecta y lista), «Iniciar sesión» (OAuth en el
+  navegador, cancelable), «Herramientas» (interruptor y regla por herramienta), «Editar», «Quitar» (pide
+  confirmación y borra los secretos); «Añadir servidor» (Local: orden, argumentos, variables `NOMBRE=valor`,
+  carpeta; Remoto: dirección y autenticación Ninguna / Cabecera / Navegador) y «Pegar configuración» (`mcpServers`
+  de Claude Desktop o Cursor, `servers` o `mcp.servers` de VS Code; el transporte antiguo HTTP+SSE se añade
+  apagado con una nota). Entradas y cambios con las animaciones de `folio_ui::motion` (respetan «Reducir
+  movimiento»).
+- **Pruebas**: `crates/mcp/tests/client.rs` (servidor stdio de imitación en las dos épocas, el servidor MCP de Folio
+  por HTTP, un servidor OAuth de imitación con registro, PKCE, `iss`, SSE, caducidad y rotación); unitarias en
+  `folio-quill` (`external`, `agent`) y en la app (`ext_mcp`, `settings_ext_mcp`, `host`, `changes`). En la app (Linux,
+  Xvfb, `FOLIO_QUILL_FAKE_MODELS` con `fake-tool:Jira__search_issues:{…}`): añadir un servidor stdio de imitación con
+  variable, probar, tarjeta, «Una vez», «Siempre» (la siguiente sin tarjeta), «Nunca», un remoto importado con
+  cabecera, imagen omitida y «Salió del equipo».
+- **Sin probar**: un servidor OAuth real en el navegador (solo el de imitación en las pruebas, sin la interfaz),
+  servidores reales de Jira o de la empresa, Windows y macOS («solo compila» hasta la CI; los programas locales
+  se arrancan con `std::process::Command`, sin nada propio de un sistema).
+
+## Quill en las reuniones (2026-12-15)
+
+El dueño: «Quill no está nada integrado con las reuniones… ni lo de los nombres, ni lo de hacer una pregunta sobre
+la reunión, ni nada». Ahora:
+
+- **Contexto**: en la pantalla de una reunión (`MainView::Meeting`) la página de la reunión es la página abierta de
+  Quill (`quill/glue.rs`). Una cita de un bloque `meeting_note` abre la pantalla de la reunión.
+- **Preguntar** (`meeting_page.rs`): campo, «Preguntar», Intro y tres sugerencias. Abre el chat de la esquina
+  (`corner.rs` `open_corner_for`) con la reunión como contexto; si el chat hablaba de otra página empieza uno nuevo.
+- **Resumen** (`folio_quill::meeting_ai`, `quill/meeting.rs`): resumen, puntos, decisiones, acciones (con responsable
+  y fecha si se dicen) y nombres probables de los hablantes genéricos, en un solo encargo al modelo. La
+  transcripción va como datos en `<datos>`, sin herramientas. Las reuniones largas se resumen por partes y luego se
+  unen. Se guarda en el bloque (`meetingNoteSummary`, `meetingNoteSummaryBy`, `meetingNoteSpeakerHints`, en
+  `meeting.rs`); las acciones que ya son tarea se conservan al regenerar.
+  - Solo se escribe solo al terminar de grabar y **solo con un modelo local**. Con uno en la nube hay que pulsar
+    «Escribir el resumen» (dice a quién se envía) y pasa por el consentimiento del proveedor.
+  - «Regenerar», «Reintentar», «Configurar Quill» si no hay modelo. Bajo el título: quién lo escribió y si salió
+    del equipo.
+  - Retención «Al resumir»: con el resumen escrito se borra el audio (aviso «Se borró el audio: ya está el resumen.»).
+  - Vale también para las reuniones grabadas antes: todo sale de lo guardado en el bloque.
+- **Nombres**: «Quill sugiere: Hablante 1 es Luis» con «Aceptar» (renombra con `rename_speaker`) y «No». Solo se
+  admiten nombres de los asistentes del evento o que aparecen en la transcripción. Sin sugerencia: «Pedir nombres a
+  Quill».
+- `leer_pagina` corta también un bloque enorme (una transcripción larga) a `PAGE_CHARS`.
+- **Probado** en la app (Linux, Xvfb) con el proveedor y el motor de reuniones falsos (`FOLIO_SEED_MEETING=1` con
+  `FOLIO_SEED_DIR` siembra una reunión con un asistente): resumen automático, regenerar sin duplicar tareas,
+  preguntar y sugerencias, Aceptar / No, nube con consentimiento (`FOLIO_QUILL_FAKE_AS=mistral`), «Al resumir»,
+  error y reintento, sin Quill. **Sin probar**: con un modelo real, la cita que abre la reunión, «Reducir
+  movimiento» en estas piezas, Windows y macOS («solo compila» hasta la CI).
+- **Pendiente** (pedido por el dueño): herramientas de Quill sobre reuniones (`listar_reuniones`,
+  `renombrar_hablante`). El modelo por función ya está hecho: ver «Modelo por función».
+
+## Modelo por función (2026-12-15)
+
+El dueño: «no me apetece que en reuniones se envíe todo automáticamente a GitHub Copilot… que en cada uno puedas
+elegir un modelo si quieres y si no, un botón de aplicar todo a todos… Memoria solo local».
+
+- Ajustes › Quill › Modelo y proveedor › **Qué usa cada cosa** (`quill/settings_tasks.rs`): una fila por función
+  (`prefs::Task`): Chat, Dentro de las páginas, Resumen de reuniones, Nombres de hablantes, Preguntas sobre una
+  reunión y Memoria. Cada una: «Igual que el chat», un modelo de cualquier conexión (dice «En este equipo» o «Sale
+  del equipo») o «No usar». La fila Chat es el modelo activo (`active`, el mismo que el chip). «Usar el modelo del
+  chat en todo» pone todo en «Igual que el chat» (la memoria solo si el del chat es local).
+- Datos: `QuillPrefs::tasks` (`quill.json`, clave `tasks`; lo que falta es el valor por defecto). Por defecto todo
+  sigue al chat salvo la memoria: el del chat si es local, si no el primer modelo local, si no no aprende.
+  `task_target` resuelve; una elección cuya conexión se borró o cuyo modelo ya no se ofrece vuelve a «Igual que el
+  chat» (la memoria, a no aprender). La memoria nunca usa un modelo de la nube, aunque lo diga el fichero.
+- Cada trabajo pide `ProviderSetup::for_task`: preguntas del chat (`Chat`, o `MeetingQuestions` si la pregunta es
+  de la pantalla de una reunión o la conversación ya preguntaba por esa reunión y sigue siendo su contexto),
+  compactar (la función de la conversación), editor (`Editor`; apagado, el editor no muestra nada de Quill),
+  resumen (`MeetingSummary`; los nombres van en el mismo encargo si `MeetingNames` usa el mismo modelo, si no
+  van aparte y solo guardan las sugerencias), memoria e «Importar de otra IA» (`Memory`). El permiso de la nube se
+  pide con el proveedor de esa función y su dirección. El resumen automático solo corre si el modelo del resumen
+  es local; los nombres solos, igual.
+- Apagada una función: «Escribir el resumen», «Regenerar», «Pedir nombres a Quill» y la caja de preguntas de la
+  reunión quedan desactivados con «Desactivado en Ajustes › Quill».
+- Lo que no usa modelo (el servidor MCP: las apps traen el suyo) no aparece en la lista.
+

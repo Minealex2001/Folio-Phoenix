@@ -2207,7 +2207,9 @@ dependencies = [
  "getrandom 0.4.4",
  "httparse",
  "serde_json",
+ "sha2",
  "ureq 3.6.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -2234,6 +2236,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "folio-core",
+ "folio-interop",
  "folio-llm",
  "folio-store",
  "serde",

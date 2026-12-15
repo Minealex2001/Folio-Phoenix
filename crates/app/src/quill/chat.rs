@@ -375,10 +375,20 @@ impl QuillHub {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_citation(&cc, cx))),
             );
         }
-        let (icon, mut label, color) = egress_label(egress, place, t);
+        let (mut icon, mut label, mut color) = egress_label(egress, place, t);
         // pictures that went with the question are said on the line itself
         if egress.left_machine() && !turn.images.is_empty() {
             label.push_str(if turn.images.len() == 1 { ", con la imagen" } else { ", con las imágenes" });
+        }
+        // other apps' tools it called (their data went to them)
+        if let Some(apps) = external_apps(turn) {
+            if egress.left_machine() {
+                label.push_str(&format!(" · y a {apps}"));
+            } else {
+                label = format!("Usó otras apps: {apps}");
+                icon = IconName::Puzzle;
+                color = t.warning;
+            }
         }
         // Only an icon in the answer; everything about it on hover.
         let (title, lines, foot) = egress_detail(turn, egress, place, provider, model);
@@ -420,6 +430,14 @@ impl EgressTip {
     }
 }
 
+impl EgressTip {
+    /// Some line would not fit on one row of the card.
+    fn long(&self) -> bool {
+        let n = |x: &SharedString| x.chars().count();
+        n(&self.label) > 40 || n(&self.title) > 48 || self.lines.iter().any(|l| n(l) > 44) || self.foot.as_ref().is_some_and(|f| n(f) > 48)
+    }
+}
+
 impl Render for EgressTip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if folio_ui::overlays::modal_shown(window, cx) {
@@ -430,7 +448,9 @@ impl Render for EgressTip {
             .flex()
             .flex_col()
             .gap(t.space_1)
-            .max_w(px(320.))
+            // GPUI wraps text only inside a known width: a card with long lines gets a fixed one (a maximum alone
+            // let a line run out of the card, owner 2026-12-15).
+            .map(|d| if self.long() { d.w(px(340.)) } else { d.max_w(px(340.)) })
             .px(t.space_3)
             .py(t.space_2_5)
             .rounded(t.radius_md)
@@ -452,14 +472,34 @@ impl Render for EgressTip {
                     .child(Icon::new(self.icon).size(t.icon_sm).color(self.color))
                     .child(self.label.clone()),
             )
-            .when(!self.title.is_empty(), |d| d.child(div().text_color(t.text_muted).child(self.title.clone())));
+            .when(!self.title.is_empty(), |d| d.child(div().w_full().min_w_0().text_color(t.text_muted).child(self.title.clone())));
+        // Every text row takes the card's width so long lines wrap inside it (owner, 2026-12-15: a line ran out
+        // of the card).
         for l in &self.lines {
-            col = col.child(div().flex().gap(t.space_1_5).text_color(t.text_secondary).child(div().text_color(t.text_faint).child("·")).child(div().flex_1().child(l.clone())));
+            col = col.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(t.space_1_5)
+                    .text_color(t.text_secondary)
+                    .child(div().flex_none().text_color(t.text_faint).child("·"))
+                    .child(div().flex_1().min_w_0().child(l.clone())),
+            );
         }
         if let Some(f) = &self.foot {
-            col = col.child(div().pt(t.space_1).text_color(t.text_faint).child(f.clone()));
+            col = col.child(div().w_full().min_w_0().pt(t.space_1).text_color(t.text_faint).child(f.clone()));
         }
         col.into_any_element()
+    }
+}
+
+/// The other apps (external MCP servers) a turn called, as a list for its line.
+fn external_apps(turn: &UiTurn) -> Option<String> {
+    let names: Vec<&str> = turn.acts.external.iter().map(|(s, _)| s.as_str()).collect();
+    match names.len() {
+        0 => None,
+        1 => Some(names[0].to_string()),
+        n => Some(format!("{} y {}", names[..n - 1].join(", "), names[n - 1])),
     }
 }
 
@@ -511,7 +551,23 @@ fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option
             };
             lines.push(format!("El modelo ({}) se ejecutó en este equipo. {read}", if model.is_empty() { "local" } else { model }));
         }
-        let title = if left { format!("Qué salió, hacia {who}:") } else { String::new() };
+        if !turn.acts.external.is_empty() {
+            let remote: Vec<&str> = turn.acts.external.iter().filter(|e| e.1).map(|e| e.0.as_str()).collect();
+            let local: Vec<&str> = turn.acts.external.iter().filter(|e| !e.1).map(|e| e.0.as_str()).collect();
+            if !remote.is_empty() {
+                lines.push(format!("{}o que permitiste enviar a {} (servidores remotos).", if left { "Y, aparte, l" } else { "L" }, remote.join(", ")));
+            }
+            if !local.is_empty() {
+                lines.push(format!("{}o que permitiste enviar a {} (programas de este equipo, que pueden conectarse a internet por su cuenta).", if left && remote.is_empty() { "Y, aparte, l" } else { "L" }, local.join(", ")));
+            }
+        }
+        let title = if left {
+            format!("Qué salió, hacia {who}:")
+        } else if !turn.acts.external.is_empty() {
+            "Qué salió:".to_string()
+        } else {
+            String::new()
+        };
         let foot = left.then(|| format!("Modelo: {model}. El índice de la libreta se hizo en este equipo; no se envió."));
         (title, lines, foot)
     }
@@ -549,6 +605,20 @@ impl QuillHub {
                 );
                 actions.push(setup("quill-fix-key", "Cambiar la clave", Some(SetupPath::Key), cx));
                 (IconName::KeyRound, format!("{name} rechazó la clave"), super::service::EU_KEY_REFUSED.into())
+            }
+            ErrorKind::Auth if provider == Some(ProviderKind::Copilot) => {
+                actions.push(Button::new(("quill-fix-copilot", turn as usize), "Iniciar sesión").sm().icon(IconName::LogIn).on_click(cx.listener(move |this, _, _, cx| this.open_setup(Some(SetupPath::Copilot), cx))).into_any_element());
+                if last {
+                    actions.push(retry("Reintentar", cx));
+                }
+                (IconName::LogIn, "GitHub Copilot no tiene la sesión iniciada".into(), "Inicia sesión con tu cuenta de GitHub y vuelve a preguntar.".into())
+            }
+            ErrorKind::Engine if provider == Some(ProviderKind::Copilot) => {
+                if last {
+                    actions.push(retry("Reintentar", cx));
+                }
+                actions.push(setup("quill-fix-copilot-cli", "Revisar Copilot", Some(SetupPath::Copilot), cx));
+                (IconName::TriangleAlert, "No se pudo usar GitHub Copilot".into(), String::new())
             }
             ErrorKind::Auth => {
                 actions.push(setup("quill-fix-key", "Cambiar la clave", Some(SetupPath::Key), cx));
@@ -609,6 +679,13 @@ impl QuillHub {
                 (IconName::CircleAlert, "No cabe en el modelo".into(), message.trim().to_string())
             }
             ErrorKind::Cancelled => (IconName::Square, "Cancelado".into(), String::new()),
+            // stored when it was sent, and Folio closed before the answer ended
+            ErrorKind::Server if message == super::backend::UNFINISHED => {
+                if last {
+                    actions.push(retry("Preguntar otra vez", cx));
+                }
+                (IconName::CircleAlert, "La respuesta no terminó".into(), String::new())
+            }
             ErrorKind::Server | ErrorKind::BadRequest | ErrorKind::ToolsUnsupported => {
                 if last {
                     actions.push(retry("Reintentar", cx));
@@ -664,7 +741,18 @@ impl QuillHub {
         let too_big = !busy && self.ctx_too_big(surface, cx);
         let blocked = self.compose.loading() || dictating || too_big;
         // The send button: empty → ready → «Detener», each change pops in.
-        let (state, action) = if busy {
+        let elsewhere = self.busy_elsewhere();
+        let (state, action) = if elsewhere {
+            // the other conversation's answer goes on; this one can ask once it is done
+            (
+                0usize,
+                IconButton::new(("quill-send", sid), IconName::ArrowUp)
+                    .filled()
+                    .disabled(true)
+                    .tooltip("Quill está terminando de contestar en otra conversación")
+                    .into_any_element(),
+            )
+        } else if busy {
             (2usize, IconButton::new(("quill-stop", sid), IconName::Square).filled().tooltip("Detener").on_click(cx.listener(|this, _, _, cx| this.cancel(cx))).into_any_element())
         } else {
             (

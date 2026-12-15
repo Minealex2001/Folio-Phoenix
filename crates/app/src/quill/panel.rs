@@ -109,7 +109,8 @@ impl QuillHub {
                 continue;
             }
             let (id1, id2, id3) = (c.id.clone(), c.id.clone(), c.id.clone());
-            let when = crate::clock::relative(&clock, c.updated_at);
+            let answering = self.answering_conv() == Some(c.id.as_str());
+            let when = if answering { "Contestando…".to_string() } else { crate::clock::relative(&clock, c.updated_at) };
             let title = if c.title.trim().is_empty() { "Sin título".to_string() } else { c.title.clone() };
             let group: SharedString = format!("quill-conv-{i}").into();
             rows = rows.child(
@@ -134,7 +135,7 @@ impl QuillHub {
                             .flex()
                             .flex_col()
                             .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(t.text_sm).text_color(if on { t.text_strong } else { t.text }).when(on, |d| d.font_weight(FontWeight::MEDIUM)).child(title))
-                            .child(div().text_size(t.text_2xs).text_color(t.text_faint).child(when)),
+                            .child(div().text_size(t.text_2xs).text_color(if answering { t.accent_text } else { t.text_faint }).child(when)),
                     )
                     .child(
                         div()

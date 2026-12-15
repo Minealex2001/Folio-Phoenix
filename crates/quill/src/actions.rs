@@ -212,102 +212,15 @@ pub enum UndoOutcome {
 
 // ------------------------------------------------------------------ Markdown
 
-fn blk(kind: &str, text: impl Into<String>, depth: u32) -> Block {
-    Block { id: String::new(), kind: kind.into(), text: text.into(), depth, checked: None, extra: Map::new() }
+/// Markdown from the model (or an MCP client) → Folio blocks, with the Markdown importer's reader
+/// ([`folio_interop::markdown_to_blocks`]): headings, lists, to-dos, quotes and callouts, tables, fenced code
+/// (Mermaid and equations as their blocks), dividers and paragraphs. Folio's block text is inline Markdown.
+pub fn markdown_blocks(md: &str) -> Vec<Block> {
+    folio_interop::markdown_to_blocks(md)
 }
 
-/// Simple Markdown → Folio blocks: `#`/`##`/`###` headings, `-`/`*`/`+` bullets, `1.` numbered items,
-/// `- [ ]`/`- [x]` to-dos (two spaces of indent per level), `>` quotes, fenced code (```mermaid → diagram,
-/// ```math → equation), `---` dividers, `|` pipe tables and paragraphs (consecutive lines join). Inline Markdown stays as written:
-/// Folio's block text is inline Markdown.
-pub fn markdown_blocks(md: &str) -> Vec<Block> {
-    let mut out: Vec<Block> = Vec::new();
-    let mut para: Vec<String> = Vec::new();
-    let mut code: Option<(String, Vec<String>)> = None;
-    // A paragraph and a table never run at the same time: each flushes the other.
-    let flush = |para: &mut Vec<String>, out: &mut Vec<Block>| {
-        if let Some(first) = para.first() {
-            let kind = if first.starts_with('|') { "table" } else { "paragraph" };
-            out.push(blk(kind, para.join("\n"), 0));
-            para.clear();
-        }
-    };
-    for raw in md.replace("\r\n", "\n").split('\n') {
-        if let Some((lang, lines)) = &mut code {
-            if raw.trim_start().starts_with("```") {
-                let kind = match lang.to_ascii_lowercase().as_str() {
-                    "mermaid" => "mermaid",
-                    "math" => "equation",
-                    _ => "code",
-                };
-                let mut b = blk(kind, lines.join("\n"), 0);
-                if kind == "code" && !lang.is_empty() {
-                    b.extra.insert("codeLanguage".into(), Value::String(lang.clone()));
-                }
-                out.push(b);
-                code = None;
-            } else {
-                lines.push(raw.to_string());
-            }
-            continue;
-        }
-        let indent = raw.len() - raw.trim_start().len();
-        let depth = (raw[..indent].replace('\t', "  ").len() / 2).min(8) as u32;
-        let line = raw.trim();
-        if line.is_empty() {
-            flush(&mut para, &mut out);
-            continue;
-        }
-        if let Some(lang) = line.strip_prefix("```") {
-            flush(&mut para, &mut out);
-            code = Some((lang.trim().to_string(), Vec::new()));
-            continue;
-        }
-        if line.chars().all(|c| c == '-' || c == '*' || c == '_' || c == ' ') && line.chars().filter(|c| !c.is_whitespace()).count() >= 3 {
-            flush(&mut para, &mut out);
-            out.push(blk("divider", "", 0));
-            continue;
-        }
-        let heading = [("### ", "h3"), ("## ", "h2"), ("# ", "h1")].into_iter().find_map(|(p, k)| line.strip_prefix(p).map(|t| (k, t)));
-        if let Some((k, t)) = heading {
-            flush(&mut para, &mut out);
-            out.push(blk(k, t.trim(), 0));
-            continue;
-        }
-        let item = ["- ", "* ", "+ "].into_iter().find_map(|p| line.strip_prefix(p));
-        if let Some(t) = item {
-            flush(&mut para, &mut out);
-            let low = t.to_ascii_lowercase();
-            if low.starts_with("[ ] ") || low.starts_with("[x] ") || low == "[ ]" || low == "[x]" {
-                let mut b = blk("todo", t.get(4..).unwrap_or("").trim(), depth);
-                b.checked = Some(low.starts_with("[x]"));
-                out.push(b);
-            } else {
-                out.push(blk("bullet", t.trim(), depth));
-            }
-            continue;
-        }
-        let digits = line.chars().take_while(|c| c.is_ascii_digit()).count();
-        if digits > 0 && (line[digits..].starts_with(". ") || line[digits..].starts_with(") ")) {
-            flush(&mut para, &mut out);
-            out.push(blk("numbered", line[digits + 2..].trim(), depth));
-            continue;
-        }
-        if let Some(t) = line.strip_prefix('>') {
-            flush(&mut para, &mut out);
-            out.push(blk("quote", t.trim(), 0));
-            continue;
-        }
-        if para.first().is_some_and(|p| p.starts_with('|')) != line.starts_with('|') {
-            flush(&mut para, &mut out);
-        }
-        para.push(line.to_string());
-    }
-    if let Some((_, lines)) = code {
-        out.push(blk("code", lines.join("\n"), 0));
-    }
-    flush(&mut para, &mut out);
-    out
+fn blk(kind: &str, text: impl Into<String>, depth: u32) -> Block {
+    Block { id: String::new(), kind: kind.into(), text: text.into(), depth, checked: None, extra: Map::new() }
 }
 
 // ------------------------------------------------------------------ helpers
@@ -1329,7 +1242,7 @@ mod tests {
 
     #[test]
     fn markdown_to_blocks() {
-        let md = "# Plan\n\nPrimera línea\nsegunda **línea**\n\n- uno\n  - dos\n- [ ] comprar\n- [x] hecho\n1. a\n2) b\n> cita\n---\n```rust\nfn x() {}\n```\n```mermaid\ngraph TD\n```\n| a | b |\n|---|---|\n| 1 | 2 |\ntras";
+        let md = "# Plan\n\nPrimera línea\nsegunda **línea**\n\n- uno\n  - dos\n- [ ] comprar\n- [x] hecho\n1. a\n2) b\n> cita\n---\n```rust\nfn x() {}\n```\n```mermaid\ngraph TD\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n\ntras";
         let b = markdown_blocks(md);
         let k: Vec<(&str, &str, u32)> = b.iter().map(|b| (b.kind.as_str(), b.text.as_str(), b.depth)).collect();
         assert_eq!(
@@ -1347,7 +1260,7 @@ mod tests {
                 ("divider", "", 0),
                 ("code", "fn x() {}", 0),
                 ("mermaid", "graph TD", 0),
-                ("table", "| a | b |\n|---|---|\n| 1 | 2 |", 0),
+                ("table", r#"{"v":1,"cols":2,"cells":["a","b","1","2"]}"#, 0),
                 ("paragraph", "tras", 0),
             ]
         );

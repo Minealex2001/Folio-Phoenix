@@ -211,11 +211,13 @@ impl McpSettings {
             self.glue.update(cx, |g, cx| g.ensure_token(cx));
             return;
         };
-        let text = folio_mcp::client_config_json(kind, &g.url(), &token);
+        let text = folio_mcp::client_config(kind, &g.url(), &token);
         super::mcp_glue::copy_text(&text, cx);
         let what = match kind {
             ClientKind::ClaudeDesktop => "Configuración para Claude Desktop copiada.",
             ClientKind::Cursor => "Configuración para Cursor copiada.",
+            ClientKind::ClaudeCode => "Orden para Claude Code copiada: pégala en un terminal.",
+            ClientKind::Copilot => "Orden para GitHub Copilot copiada: pégala en un terminal.",
             ClientKind::Generic => "Dirección y cabecera copiadas.",
         };
         self.glue.update(cx, |g, cx| g.toast(what, false, cx));
@@ -254,7 +256,7 @@ impl Render for McpSettings {
         let gl = glue.clone();
         let mut main = SettingsGroup::new().row(
             SettingsRow::new("Servidor MCP local")
-                .description("Deja que Claude Desktop, Cursor y otras apps de este equipo usen la libreta abierta: leen lo que tú elijas y te piden permiso antes de cambiar nada. Solo escucha en este equipo (127.0.0.1).")
+                .description("Deja que Claude Desktop, Claude Code, GitHub Copilot, Cursor y otras apps de este equipo usen la libreta abierta: leen lo que tú elijas y te piden permiso antes de cambiar nada. Solo escucha en este equipo (127.0.0.1).")
                 .control(Switch::new("mcp-on", p.enabled).on_change(move |on, _, cx| gl.update(cx, |g, cx| g.set_enabled(on, cx)))),
         );
         let (s_title, s_desc, chip): (String, String, Option<StatusChip>) = match &status {
@@ -329,10 +331,12 @@ impl Render for McpSettings {
             .gap(t.space_2)
             .child(Button::new("mcp-copy-claude", "Copiar configuración para Claude Desktop").sm().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.copy_config(ClientKind::ClaudeDesktop, cx))))
             .child(Button::new("mcp-copy-cursor", "…para Cursor").sm().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.copy_config(ClientKind::Cursor, cx))))
+            .child(Button::new("mcp-copy-claude-code", "…para Claude Code").sm().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.copy_config(ClientKind::ClaudeCode, cx))))
+            .child(Button::new("mcp-copy-copilot", "…para GitHub Copilot").sm().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.copy_config(ClientKind::Copilot, cx))))
             .child(Button::new("mcp-copy-generic", "…genérica").sm().icon(IconName::Copy).on_click(cx.listener(|this, _, _, cx| this.copy_config(ClientKind::Generic, cx))));
         main = main.row(
             SettingsRow::new("Configuración para tus apps")
-                .description("Pégala en la configuración de la app. Claude Desktop se conecta a través de mcp-remote, que necesita Node.js; Cursor y las demás, directamente.")
+                .description("Pégala en la configuración de la app. Claude Desktop se conecta a través de mcp-remote, que necesita Node.js; Cursor y las demás, directamente. Para Claude Code y GitHub Copilot se copia una orden para el terminal; la de Copilot vale también para Copilot en VS Code. Con Copilot de empresa, el administrador tiene que activar «MCP servers in Copilot».")
                 .below(cfg_buttons),
         );
 
