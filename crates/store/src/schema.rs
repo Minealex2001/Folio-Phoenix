@@ -481,6 +481,50 @@ CREATE INDEX quill_changes_recent ON quill_changes(created_at);
 CREATE TABLE quill_mcp_readable (page_id TEXT PRIMARY KEY, added_at INTEGER NOT NULL) WITHOUT ROWID;
 ";
 
+/// «Voces conocidas» (`voices.rs`, docs/referencia/reuniones-motor.md §4). Inside the notebook, so encrypted with it
+/// and carried by its backups; never exported, never shared between notebooks.
+/// - `voices`: one row per remembered voice: its name, the model that made its print, the print (little-endian f32,
+///   L2-normalised running mean), counts, and where its last sample is (meeting block, page, span in ms).
+/// - `voice_meeting`: one row per separated speaker of a meeting, with its print and what Folio decided.
+const VOICES: &str = "
+CREATE TABLE voices (
+  id           INTEGER PRIMARY KEY,
+  name         TEXT NOT NULL,
+  model        TEXT NOT NULL,              -- embedding model (campp, wespeaker-resnet34...): prints of others never compare
+  vec          BLOB NOT NULL,
+  weight_ms    INTEGER NOT NULL,           -- speech behind the mean
+  prints       INTEGER NOT NULL DEFAULT 1,
+  meetings     INTEGER NOT NULL DEFAULT 1,
+  speech_ms    INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL,
+  heard_at     INTEGER NOT NULL,
+  last_meeting TEXT,                       -- meeting_note block id
+  last_page    TEXT,
+  sample_from  INTEGER,                    -- ms of that recording
+  sample_to    INTEGER
+);
+CREATE TABLE voice_meeting (
+  meeting     TEXT NOT NULL,               -- meeting_note block id
+  speaker     TEXT NOT NULL,               -- the label the engine gave («Hablante 2»)
+  ord         INTEGER NOT NULL,
+  page        TEXT NOT NULL,
+  label       TEXT NOT NULL,               -- the label its lines have now
+  model       TEXT NOT NULL,
+  vec         BLOB NOT NULL,               -- empty once its voice was forgotten
+  speech_ms   INTEGER NOT NULL,
+  sample_from INTEGER,
+  sample_to   INTEGER,
+  state       TEXT NOT NULL,               -- known | proposed | new | named | short
+  voice_id    INTEGER,
+  rejected    TEXT NOT NULL DEFAULT '[]',  -- voice ids the user turned down for it
+  touch       TEXT,                        -- JSON: the voice's counts before this meeting counted in it
+  undo        TEXT,                        -- JSON: what undoes the row's last change
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (meeting, speaker)
+) WITHOUT ROWID;
+CREATE INDEX voice_meeting_voice ON voice_meeting(voice_id);
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "initial", sql: concat!(v1_tables!(), fts_triggers!()) },
     Migration { name: "unique_block_ids", sql: UNIQUE_BLOCK_IDS },
@@ -491,6 +535,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { name: "accounts", sql: ACCOUNTS },
     Migration { name: "quill", sql: QUILL },
     Migration { name: "quill_memory", sql: QUILL_MEMORY },
+    Migration { name: "voices", sql: VOICES },
 ];
 
 pub fn latest_version() -> i64 {

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use folio_meeting::player::Player;
 
 use folio_core::Block;
-use folio_ui::motion::{Edge, Presence, leave, pulse, replay_id, slide_in};
+use folio_ui::motion::{Edge, Presence, leave, pop_in, pulse, replay_id, slide_in};
 use folio_ui::prelude::*;
 use folio_ui::{mix, tokens};
 use gpui::AnimationExt as _;
@@ -30,6 +30,9 @@ use crate::meeting::{
 use crate::meeting_live::{Live, Phase};
 use crate::meetings_ui::{minute_link, speaker_chip, speaker_colors};
 use crate::page::PageView;
+
+#[path = "meeting_page_voices.rs"]
+mod voices_card;
 
 /// The turn's text with the search hits marked. One styled text, so it wraps like the plain one (the hub's
 /// `highlighted` is a row of separate pieces, and a piece never breaks inside).
@@ -85,6 +88,17 @@ pub enum MeetingEvent {
     NameSpeakers,
     /// Open Quill's set-up (no provider yet).
     QuillSetup,
+    /// «Voces conocidas» (`voices.rs`): engine speaker `speaker` was named (its lines already carry `name`); with
+    /// `remember`, its voice is kept in the notebook.
+    VoiceNamed { speaker: String, name: String, remember: bool },
+    /// «Sí» on «¿Es Marta Gil?» (the lines already carry her name).
+    VoiceConfirm { speaker: String, voice_id: i64 },
+    /// «No» on a proposal, or «No es Ana» on a recognised speaker (the lines are back to «Hablante N»).
+    VoiceReject { speaker: String },
+    /// Lines changed label outside naming (merged into another speaker): the rows follow.
+    VoiceRelabel { old: String, new: String },
+    /// «Activar» on «Reconocer voces está apagado».
+    VoicesTurnOn,
 }
 
 /// What Quill can do on the meeting screen, given by the app every tick (`quill/meeting.rs`).
@@ -129,6 +143,10 @@ enum Pop {
     /// Turn `i` being corrected (its words in `seg_field`), and its speaker menu.
     EditSeg(usize),
     SegSpeaker(usize),
+    /// «Otro…» of a speaker in the «Voces» card: the rename menu, under the card's row (its label).
+    VoiceRename(String),
+    /// «⋯» of a recognised speaker in the card (the engine's label).
+    VoiceMenu(String),
 }
 
 enum Row {
@@ -204,6 +222,18 @@ pub struct MeetingPage {
     hint_gone: Vec<meeting::SpeakerHint>,
     /// Bumped when a new summary arrives (its entrance replays).
     sum_epoch: usize,
+    /// «Voces conocidas»: the speakers' voices of this meeting (the app gives them, `voices.rs`).
+    voices: crate::voices::PageVoices,
+    /// «Recordar las voces que nombre» / «Recordar esta voz» (one option, the card's box and the menu's).
+    remember: bool,
+    /// The card opened or folded by hand (`None`: folded once every voice has a name).
+    voices_unfold: Option<bool>,
+    /// Bumped when the card folds / unfolds or names arrive (their entrance replays).
+    voice_epoch: usize,
+    /// Names just recognised: «Reconociendo voces conocidas…» until then, then they come in one by one.
+    voice_arrive: Option<Instant>,
+    /// The speaker whose sample is playing, and the stretch (ms of the recording).
+    voice_play: Option<(String, i64, i64)>,
     _subs: Vec<Subscription>,
 }
 
@@ -340,6 +370,12 @@ impl MeetingPage {
             hint_pres: Presence::new(false),
             hint_gone: Vec::new(),
             sum_epoch: 0,
+            voices: crate::voices::PageVoices::default(),
+            remember: true,
+            voices_unfold: None,
+            voice_epoch: 0,
+            voice_arrive: None,
+            voice_play: None,
             _subs: vec![s1, s2, s3, s4, s5, s6, s7, s8],
         }
     }
@@ -428,6 +464,12 @@ impl MeetingPage {
             self.set_block_and_save(b, cx);
         }
         if accept {
+            // Quill's names remember the voices too (same box as naming by hand)
+            for h in &self.hint_gone.clone() {
+                self.voice_renamed(&h.label, h.name.trim(), cx);
+            }
+        }
+        if accept {
             self.notice = Some((SharedString::from("Nombres de los hablantes cambiados."), Instant::now() + Duration::from_secs(3)));
         }
         cx.notify();
@@ -444,6 +486,7 @@ impl MeetingPage {
             self.selected = None;
             self.pop = Pop::None;
             self.editing_title = false;
+            self.voice_play = None;
         }
         let same = self.page_id == page_id;
         self.page_id = page_id.to_string();
@@ -558,6 +601,7 @@ impl MeetingPage {
                                 p.seek_ms(to);
                                 this.skipped = Some((to, std::time::Instant::now()));
                             }
+                            this.voice_sample_tick();
                             this.follow_playhead();
                             cx.notify();
                             if let Some(e) = this.player.as_ref().and_then(|p| p.error()) {
@@ -1002,7 +1046,7 @@ impl MeetingPage {
     }
 
     fn apply_rename(&mut self, cx: &mut Context<Self>) {
-        let Pop::Speaker(old) = self.pop.clone() else { return };
+        let (Pop::Speaker(old) | Pop::VoiceRename(old)) = self.pop.clone() else { return };
         let new = self.rename.read(cx).value().trim().to_string();
         self.rename_to(&old, &new, cx);
     }
@@ -1012,6 +1056,7 @@ impl MeetingPage {
         if meeting::rename_speaker(&mut b, old, new) {
             self.pop = Pop::None;
             self.set_block_and_save(b, cx);
+            self.voice_renamed(old, new.trim(), cx);
         } else {
             self.rename.update(cx, |f, cx| f.fail(cx));
         }
@@ -1067,6 +1112,50 @@ impl MeetingPage {
     }
 
     // ------------------------------------------------------------------ pieces
+
+    /// The rename menu of speaker `s` (the header's chips and the «Voces» card's «Otro…»): a name, «Recordar esta
+    /// voz» when the speaker has a voice to remember, «Fusionar con» and the event's people.
+    fn speaker_pop(&self, t: &folio_ui::Tokens, s: &str, k: usize, speakers: &[String], id: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let s = s.to_string();
+        let mut p = self.popover(t, id, 260.).p(t.space_2).gap(t.space_2);
+        p = p.child(div().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(format!("Renombrar «{s}»"))));
+        p = p.child(self.rename.clone());
+        if self.can_remember(&s, cx) {
+            let me = cx.entity();
+            p = p.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(t.space_0_5)
+                    .child(Checkbox::new("rename-remember", self.remember).label(crate::voices::text::REMEMBER_POP).on_change(move |v, _, app| {
+                        me.update(app, |this, cx| {
+                            this.remember = v;
+                            cx.notify();
+                        })
+                    }))
+                    .child(div().pl(px(26.)).text_size(t.text_xs).text_color(t.text_faint).child(crate::voices::text::REMEMBER_POP_SUB)),
+            );
+        }
+        p = p.child(div().flex().justify_end().child(Button::new("rename-go", "Renombrar").primary().sm().on_click(cx.listener(|this, _, _, cx| this.apply_rename(cx)))));
+        let others: Vec<String> = speakers.iter().filter(|o| **o != s).cloned().collect();
+        if !others.is_empty() {
+            p = p.child(div().h(px(1.)).bg(t.border_subtle)).child(div().text_size(t.text_xs).text_color(t.text_muted).child("Fusionar con"));
+            for (j, o) in others.into_iter().enumerate() {
+                let (from, to) = (s.clone(), o.clone());
+                p = p.child(self.menu_item(t, SharedString::from(format!("merge-{k}-{j}")), &o, Some(IconName::Users), move |this, cx| this.rename_to(&from, &to, cx), cx));
+            }
+        }
+        let (_, people) = self.speaker_choices();
+        if !people.is_empty() {
+            p = p.child(div().h(px(1.)).bg(t.border_subtle)).child(div().text_size(t.text_xs).text_color(t.text_muted).child("Asistentes del evento"));
+            for (j, o) in people.into_iter().enumerate() {
+                let (from, to) = (s.clone(), o.clone());
+                p = p.child(self.menu_item(t, SharedString::from(format!("ppl-{k}-{j}")), &o, Some(IconName::User), move |this, cx| this.rename_to(&from, &to, cx), cx));
+            }
+        }
+        // (the entrance moves the menu with `relative`: the place is held by an absolute box around it)
+        gpui::deferred(div().absolute().top(px(30.)).left_0().child(pop_in(p, replay_id(id, self.voice_epoch), t))).with_priority(2).into_any_element()
+    }
 
     fn popover(&self, t: &folio_ui::Tokens, id: &'static str, w: f32) -> gpui::Stateful<gpui::Div> {
         div()
@@ -1641,7 +1730,7 @@ impl MeetingPage {
             let name = s.clone();
             props = props.child(
                 div().relative().child(
-                    speaker_chip(t, s, colors[k]).id(SharedString::from(format!("spk-{k}"))).cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                    self.voice_chip(t, s, colors[k], usize::MAX - k).id(SharedString::from(format!("spk-{k}"))).cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
                         this.pop = if this.pop == Pop::Speaker(name.clone()) { Pop::None } else { Pop::Speaker(name.clone()) };
                         // The current name, selected: typing replaces it, an arrow keeps it to edit.
                         this.rename.update(cx, |f, cx| {
@@ -1653,31 +1742,7 @@ impl MeetingPage {
                         }
                         cx.notify();
                     })),
-                ).children((self.pop == Pop::Speaker(s.clone())).then(|| {
-                    let mut p = self.popover(t, "pop-speaker", 250.).p(t.space_2).gap(t.space_2);
-                    p = p.child(div().text_size(t.text_xs).text_color(t.text_muted).child(SharedString::from(format!("Renombrar «{s}»"))));
-                    p = p.child(self.rename.clone());
-                    p = p.child(
-                        div().flex().justify_end().child(Button::new("rename-go", "Renombrar").primary().sm().on_click(cx.listener(|this, _, _, cx| this.apply_rename(cx)))),
-                    );
-                    let others: Vec<String> = speakers.iter().filter(|o| *o != s).cloned().collect();
-                    if !others.is_empty() {
-                        p = p.child(div().h(px(1.)).bg(t.border_subtle)).child(div().text_size(t.text_xs).text_color(t.text_muted).child("Fusionar con"));
-                        for (j, o) in others.into_iter().enumerate() {
-                            let (from, to) = (s.clone(), o.clone());
-                            p = p.child(self.menu_item(t, SharedString::from(format!("merge-{k}-{j}")), &o, Some(IconName::Users), move |this, cx| this.rename_to(&from, &to, cx), cx));
-                        }
-                    }
-                    let (_, people) = self.speaker_choices();
-                    if !people.is_empty() {
-                        p = p.child(div().h(px(1.)).bg(t.border_subtle)).child(div().text_size(t.text_xs).text_color(t.text_muted).child("Asistentes del evento"));
-                        for (j, o) in people.into_iter().enumerate() {
-                            let (from, to) = (s.clone(), o.clone());
-                            p = p.child(self.menu_item(t, SharedString::from(format!("ppl-{k}-{j}")), &o, Some(IconName::User), move |this, cx| this.rename_to(&from, &to, cx), cx));
-                        }
-                    }
-                    gpui::deferred(p).with_priority(2).into_any_element()
-                })),
+                ).children((self.pop == Pop::Speaker(s.clone())).then(|| self.speaker_pop(t, s, k, &speakers, "pop-speaker", cx))),
             );
         }
         let md = self.meeting.as_ref().map(|m| export_markdown(&self.title(), self.when_label().as_deref(), m)).unwrap_or_default();
@@ -2032,7 +2097,7 @@ impl MeetingPage {
                             .flex()
                             .flex_col()
                             .gap(t.space_1)
-                            .children((!prev_same && !s.speaker.is_empty()).then(|| div().flex().child(speaker_chip(t, &s.speaker, color))))
+                            .children((!prev_same && !s.speaker.is_empty()).then(|| div().flex().child(self.voice_chip(t, &s.speaker, color, ix))))
                             .child(div().font_family(t.serif.clone()).text_size(t.text_lg).line_height(t.text_lg * 1.45).text_color(t.text_strong).child(body)),
                     )
                     .children(pencil)
@@ -2249,7 +2314,8 @@ impl MeetingPage {
                 })),
         );
         if live.is_some() && speakers_after_stop(cx) {
-            head = head.child(div().w_full().text_size(t.text_xs).text_color(t.text_faint).child("Las voces de la llamada se separan por hablante al detener la grabación."));
+            let line = if crate::meeting_prefs::get(cx).voices_recognise { crate::voices::text::LIVE } else { "Las voces de la llamada se separan por hablante al detener la grabación." };
+            head = head.child(div().w_full().text_size(t.text_xs).text_color(t.text_faint).child(line));
         }
         if live.is_none() {
             head = head.child(div().w_full().min_w_0().truncate().text_size(t.text_xs).text_color(t.text_faint).child(SharedString::from(match model {
@@ -2272,7 +2338,10 @@ impl MeetingPage {
         }));
         // «Quill sugiere» the names of generic speakers (from the summary job); or a way to ask for them.
         let generic = speakers.iter().any(|(s, _)| folio_quill::meeting_ai::is_generic_speaker(s));
-        let suggest: Option<AnyElement> = if live.is_some() { None } else { self.speaker_suggestion(t, generic, cx) };
+        // «Voces»: the card (it has «Pedir nombres a Quill» itself) or the «apagado» line
+        let voices: Option<AnyElement> = if live.is_some() { None } else { self.voices_card(t, cx) };
+        let card_shown = live.is_none() && !self.voices.rows.is_empty();
+        let suggest: Option<AnyElement> = if live.is_some() { None } else { self.speaker_suggestion(t, generic && !card_shown, cx) };
         let hits_label = if self.query.trim().is_empty() {
             None
         } else if self.hits.is_empty() {
@@ -2379,7 +2448,8 @@ impl MeetingPage {
             .flex_col()
             .gap(t.space_2)
             .child(head)
-            .child(shares)
+            .when(!card_shown, |d| d.child(shares))
+            .children(voices)
             .children(suggest)
             .child(search)
             .child(div().px(t.space_4).child(self.map_bar(t, cx)))
@@ -2580,10 +2650,17 @@ impl MeetingPage {
 
     fn processing_view(&self, t: &folio_ui::Tokens, l: &Live) -> AnyElement {
         let mut steps = div().flex().flex_col().gap(t.space_5);
-        let titles = [("Transcribiendo el audio restante", "fragmentos"), ("Separando a los hablantes", ""), ("Quill escribe el resumen y las acciones", "")];
         for (i, s) in l.steps.iter().enumerate() {
-            let (title, _) = titles[i];
+            let title = match s.step {
+                crate::engine::Step::Transcribe => "Transcribiendo el audio restante",
+                crate::engine::Step::Speakers => "Separando a los hablantes",
+                crate::engine::Step::Voices => "Reconocer voces conocidas",
+                crate::engine::Step::Summary => "Quill escribe el resumen y las acciones",
+            };
             let quill = s.step == crate::engine::Step::Summary;
+            let voices = s.step == crate::engine::Step::Voices;
+            // recognition off: the step is inert (no spinner, no bar), like Quill without a model
+            let off = voices && !l.recognise;
             let detail = if quill {
                 match (&self.quill.configured, &self.quill.cloud) {
                     (false, _) => "Configura Quill para que lo escriba.".to_string(),
@@ -2591,12 +2668,23 @@ impl MeetingPage {
                     (true, Some(c)) => format!("Pulsa «Escribir el resumen» al terminar: se envía a {c}."),
                     (true, None) => "Quill lo escribe al terminar, en este equipo.".to_string(),
                 }
+            } else if voices && l.voices == crate::meeting_live::VoicesStep::None {
+                // nothing to compare: say why instead of a bare «hecho»
+                match (s.done, l.recognise) {
+                    (_, false) => "Apagado en Ajustes › Reuniones: los hablantes salen sin nombre.".to_string(),
+                    (false, true) => "Al terminar de separar a los hablantes.".to_string(),
+                    (true, true) => "Ninguna voz que comparar.".to_string(),
+                }
+            } else if voices && s.done {
+                s.detail.clone()
             } else if s.done {
                 if s.detail.is_empty() { "hecho".into() } else { format!("{} · hecho", s.detail) }
             } else {
                 s.detail.clone()
             };
-            let icon: AnyElement = if s.done {
+            let icon: AnyElement = if off {
+                div().size(px(24.)).rounded_full().border_1().border_color(t.border).flex().items_center().justify_center().child(Icon::new(IconName::Activity).size(t.icon_sm).color(t.text_faint)).into_any_element()
+            } else if s.done {
                 div().size(px(24.)).rounded_full().bg(t.accent_soft).flex().items_center().justify_center().child(Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)).into_any_element()
             } else if quill {
                 div().size(px(24.)).rounded_full().border_1().border_color(t.border).flex().items_center().justify_center().child(Icon::new(IconName::Sparkles).size(t.icon_sm).color(t.text_faint)).into_any_element()
@@ -2615,9 +2703,11 @@ impl MeetingPage {
                             .flex()
                             .flex_col()
                             .gap(t.space_1)
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(if quill { t.text_muted } else { t.text_strong }).child(title))
+                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(if quill || off { t.text_muted } else { t.text_strong }).child(title))
                             .child(div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(detail)))
-                            .children((!quill).then(|| ProgressBar::new(if s.done { 1. } else { s.fraction.unwrap_or(0.) }).tone(Tone::Accent).animated(("meet-step", i)))),
+                            .children(voices.then(|| self.voices_step_names(t, l)).flatten())
+                            .children((voices && !s.done && l.voices != crate::meeting_live::VoicesStep::None).then(|| div().text_size(t.text_xs).text_color(t.text_faint).child(crate::voices::text::PROCESSING)))
+                            .children((!quill && !off).then(|| ProgressBar::new(if s.done { 1. } else { s.fraction.unwrap_or(0.) }).tone(Tone::Accent).animated(("meet-step", i)))),
                     ),
             );
         }

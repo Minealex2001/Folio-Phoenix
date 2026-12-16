@@ -10,6 +10,7 @@
 //! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object;
 //! - [`calls`]: which programs capture from a microphone now (to notice a call starting).
 
+pub mod voices;
 pub mod calls;
 pub mod capture;
 pub mod dsp;

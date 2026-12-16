@@ -60,6 +60,8 @@ mod meeting_audio;
 mod meeting_page;
 mod meeting_popup;
 mod meeting_prefs;
+mod voices;
+mod voices_settings;
 mod meeting_card;
 mod meeting_settings;
 mod meeting_models;

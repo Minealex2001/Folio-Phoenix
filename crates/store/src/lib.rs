@@ -26,6 +26,7 @@ mod secrets;
 mod store;
 mod trash;
 mod trashops;
+mod voices;
 pub mod oldvault;
 mod v1io;
 
@@ -45,6 +46,7 @@ pub use quill_memory::{
     CHANGE_APPLIED, CHANGE_CONFLICT, CHANGE_UNDONE, MEMORY_DELETED_KEEP_MS, MEMORY_SRC_CHAT, MEMORY_SRC_MANUAL, MEMORY_SRC_MEETING, MEMORY_SRC_PAGE, QuillChange,
     QuillMemory, QuillMemoryFilter, QuillNewChange, QuillNewMemory, QuillPageInfo,
 };
+pub use voices::{LEARNING_MEETINGS, MeetingVoice, NameAs, Named, NewMeetingVoice, VOICE_KNOWN, VOICE_NAMED, VOICE_NEW, VOICE_PROPOSED, VOICE_SHORT, Voice, VoicesUndo};
 pub use search::{SearchHit, fts_query};
 pub use store::{MigrationBackupHook, set_migration_backup_hook, BlockPatch, Counts, Inserted, InsertedBlock, OpRecord, Store, StoreOptions, Synchronous, file_sizes};
 pub use history::{

@@ -480,6 +480,7 @@ impl FolioApp {
                             p.set_meeting(&id, &title, b, Clock::now(), cx);
                             p.set_attendees(people, cx);
                             p.set_live(live, cx);
+                            p.set_voices(crate::voices::PageVoices::default(), cx);
                             if let Some(q) = &query {
                                 p.set_query(q, cx);
                             }
@@ -490,6 +491,7 @@ impl FolioApp {
                         if let Some(url) = audio.filter(|_| reload) {
                             this.meet_load_audio(id.clone(), url, cx);
                         }
+                        this.voices_reload_page(false, cx);
                     }
                     None => {
                         // The page has no meeting block: it is just a page.
@@ -591,6 +593,9 @@ impl FolioApp {
             MeetingEvent::Summarize => self.quill_summarize_shown(cx),
             MeetingEvent::NameSpeakers => self.quill_name_speakers_shown(cx),
             MeetingEvent::QuillSetup => self.quill.hub.update(cx, |h, cx| h.open_setup(None, cx)),
+            MeetingEvent::VoiceNamed { .. } | MeetingEvent::VoiceConfirm { .. } | MeetingEvent::VoiceReject { .. } | MeetingEvent::VoiceRelabel { .. } | MeetingEvent::VoicesTurnOn => {
+                self.voices_page_event(ev, cx)
+            }
         }
     }
 
@@ -1058,6 +1063,7 @@ impl FolioApp {
                     live.elapsed_ms = 0;
                     live.mic_on = mic_on;
                     live.system_on = system_on;
+                    live.recognise = { let p = crate::meeting_prefs::get(cx); p.voices_recognise && p.speakers };
                     this.meet.live = Some(live);
                     this.meet.problems.clear();
                     this.cal_meet_recording(event, &page_id, &block_id, cx);
@@ -1327,6 +1333,10 @@ impl FolioApp {
             let src = crate::image::classify(&url);
             // the file itself goes with the notebook's attachment cleanup once nothing refers to it
             let r = crate::attach::on_writer(&writer, move |s| {
+                // «Voces conocidas»: no saved voice plays its sample from this audio any more
+                if let Err(e) = s.voices_audio_gone(&block_id) {
+                    crate::diag::warn("voices: could not let go of the deleted audio's samples", &[("error", crate::diag::err(&e))]);
+                }
                 let h = crate::attach::resolve_hash(s, &src)?;
                 s.remove_attachment_ref(&h, &page_id, &block_id)
             });
@@ -1483,11 +1493,15 @@ impl FolioApp {
                             l.apply(e);
                         }
                         let reminder = l.due_reminder().map(|h| (h, l.title.clone()));
+                        let recognise = l.voices == crate::meeting_live::VoicesStep::Pending;
                         let done = l.phase == Phase::Done;
                         let failed = l.phase == Phase::Failed;
                         if let Some((h, title)) = reminder {
                             let what = if title.trim().is_empty() { "la reunión".to_string() } else { format!("«{}»", title.trim()) };
                             this.toast(format!("Llevas {h} h grabando {what}. Si ya terminó, pulsa Detener."), folio_ui::overlays::ToastTone::Neutral, None, cx);
+                        }
+                        if recognise {
+                            this.voices_recognise_live(cx);
                         }
                         if done {
                             this.meet_finish(cx);
@@ -1526,6 +1540,14 @@ impl FolioApp {
                 return;
             };
             meeting::store_recording(&mut b, &segs, started, dur, &model);
+            // «Voces conocidas»: the recognised speakers' names go on their lines
+            let voices_arrived = match &l.voices {
+                crate::meeting_live::VoicesStep::Done(a) => {
+                    crate::voices::apply_known(&mut b, a);
+                    !a.is_empty()
+                }
+                _ => false,
+            };
             for bm in &bookmarks {
                 meeting::add_bookmark(&mut b, bm);
             }
@@ -1567,6 +1589,9 @@ impl FolioApp {
                     if let Some(u) = url {
                         this.meet_load_audio(page_id.clone(), u, cx);
                     }
+                    if voices_arrived {
+                        this.voices_reload_page(true, cx);
+                    }
                 }
                 this.meet.hub.update(cx, |h, cx| h.set_live(None, cx));
                 this.meet_load(cx);
@@ -1587,7 +1612,7 @@ impl FolioApp {
     }
 
     /// Push the live state to every place that shows it.
-    fn meet_sync_views(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn meet_sync_views(&mut self, cx: &mut Context<Self>) {
         crate::meeting_settings::set_recording_model(if self.meet.busy() { self.meet.engine.model_name() } else { None });
         let live = self.meet.live.clone();
         let info = live.as_ref().filter(|l| l.is_active() || l.phase == Phase::Processing).map(|l| LiveInfo {
@@ -2361,6 +2386,7 @@ impl FolioApp {
                     let mut l = Live::new(page_id.clone(), block_id, title, started, true);
                     l.phase = Phase::Processing;
                     l.elapsed_ms = r.kept_ms;
+                    l.recognise = { let p = crate::meeting_prefs::get(cx); p.voices_recognise && p.speakers };
                     this.meet.live = Some(l);
                     if fresh {
                         this.meet_after_tree_open(page_id, cx);

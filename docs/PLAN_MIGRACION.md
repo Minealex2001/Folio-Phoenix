@@ -1340,6 +1340,43 @@ Por orden de prioridad propuesta. Cada una empieza con su mockup.
   desde el evento del calendario (no toqué `crates/app`). Recompilar el worker (`./x.ps1 worker`).
 - Sin verificar: llamadas reales (las juzga el dueño; el worker deja en su registro solo números para
   valorarlas), Windows y macOS (sin compilar aquí).
+## Voces conocidas (2026-12-16, rama `wip/voces`)
+
+Aprobado por el dueño con la maqueta `crates/ui/mockup/reuniones/voces/` (secciones 1–5). Cambia la decisión antigua
+«sin perfiles de voz entre reuniones» (`docs/referencia/reuniones-motor.md` §4).
+
+- **Qué hace:** al terminar una reunión, las voces del audio del sistema que se parecen a una voz guardada de la libreta
+  salen con su nombre (seguro) o con «¿Es Ana?» y Sí/No (dudoso); las demás, «Hablante N» como siempre. Al nombrar a un
+  hablante, «Recordar esta voz» (marcado por defecto, con el texto de privacidad) guarda su huella; aceptar los nombres de
+  Quill también la recuerda. «⋯ › No es Ana» deshace un reconocimiento y la reunión deja de contar en esa voz. Todo con
+  «Deshacer». La tarjeta «Voces» se pliega cuando todas tienen nombre. Paso nuevo del procesado: «Reconocer voces
+  conocidas» (lo hace la app tras `Finished`, con detalle honrado: apagado, sin voces que comparar, quién salió).
+- **Ajustes › Reuniones › Voces conocidas** (`voices_settings.rs`): tres interruptores (reconocer, ofrecer recordar,
+  buscar primero entre los asistentes; todos encendidos por defecto; atenuados si «Separar hablantes» o el reconocimiento
+  están apagados), lista con renombrar en línea (doble clic; solo cambia las reuniones futuras), «Aprendiendo» (menos de
+  3 reuniones), fusionar dos, olvidar una (con confirmación y Deshacer), olvidar todas (confirmación, sin deshacer),
+  «Escuchar» unos segundos del audio de su última reunión (desactivado si ese audio se borró; no se guarda audio aparte),
+  estados vacío, libreta bloqueada y sin libreta, y el recuadro «Qué se guarda y dónde».
+- **Dónde se guarda:** tablas `voices` y `voice_meeting` (migración «voices», `crates/store/src/voices.rs`) dentro de la
+  base de la libreta: cifradas con ella, dentro de sus copias de seguridad, nunca en las exportaciones (prueba
+  `voices_never_go_into_an_export` en `folio-interop`) ni entre libretas. Una huella es un vector normalizado del modelo
+  que la hizo; las de modelos distintos no se comparan nunca.
+- **Umbrales** (`crates/meeting/src/voices.rs`, comparación por coseno y asignación voraz, sin porcentajes en pantalla):
+  `SURE` 0,70 con `SURE_MARGIN` 0,08 sobre la segunda, `MAYBE` 0,50, `ATTENDEE_BONUS` 0,06, `MIN_SPEECH_MS` 6 s.
+  **Elegidos con datos sintéticos**: hay que comprobarlos con voces reales antes de fiarse.
+- **Protocolo del worker 7:** `Event::Voices { voices }` justo antes de `Finished` (contrato en
+  `crates/meeting/src/proto.rs`; lo emite el worker, `speakers.rs`). Recompilar con `./x.ps1 worker`. Con un worker
+  anterior no llegan huellas y la reunión sale como antes.
+- **Registro:** en inglés, solo recuentos e ids (`voices: recognised speakers=… known=… to_confirm=…`); nunca nombres.
+- Pruebas: `cargo test -p folio-store -p folio-meeting -p folio-core -p folio-interop`, `cargo test -p folio-app`
+  (927, verdes). En la app, bajo Xvfb con `FOLIO_FAKE_MEETING=1` y `FOLIO_FAKE_MEETING_VOICES=a,b~,c` (la letra es la
+  persona; `~` la hace dudosa, `!` con poca voz, `-` sin huellas): tema claro y oscuro, «Reducir movimiento», cada control
+  de la tarjeta y de Ajustes.
+- Sin verificar: voces reales y el worker de verdad (umbrales), el sonido de «Escuchar» (Xvfb no tiene salida de audio:
+  se comprobó el aviso de error), el estado de libreta bloqueada en pantalla, una libreta cifrada por la interfaz.
+  Windows y macOS: sin compilar aquí (no hay código propio de sistema; lo compilará la CI). La voz propia por el audio del sistema queda fuera, por decisión del
+  dueño. Los menús de la página de reunión no se cierran al pulsar fuera (pasa igual con los que ya había).
+
 ## Notas: árbol y cabecera de página (2026-12-15, rama `claude/cool-rubin-rh9yde`)
 
 Pedido por el dueño: las notas iban muy por detrás (sin reordenar, sin carpetas, sin icono, sin descripción,

@@ -216,6 +216,8 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         // (the models section above already repaints while a download runs)
         col = col.child(SettingsSection::new("Hablantes").child(g));
     }
+    // «Voces conocidas» (under «Hablantes»; with the simulated engine too, which separates speakers)
+    col = col.child(crate::voices_settings::section(cx));
 
     // Devices and language
     let lang_ix = LANGS.iter().position(|(k, _)| *k == p.language).unwrap_or(0);
