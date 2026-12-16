@@ -1571,3 +1571,58 @@ Fallos que encontró el dueño usando Tareas y el Kanban:
 
 Probado en Windows con libretas temporales. Sin probar: Ctrl+Z dentro de la descripción, tema claro, «Reducir
 movimiento», macOS y Linux. Sin hacer: prioridades propias (pedido por el dueño como deseo).
+
+## Propuesta: Quill y la web, y guardar una web como página (2026-12-16, sin decidir)
+
+Pedido del dueño: valorar un navegador integrado y que Quill pueda usar la web. Maqueta:
+`crates/ui/mockup/quill/web.html` (cuatro marcos), pendiente de que el dueño la valide.
+
+**Qué hacía la app anterior.** No tenía navegador ni web para la IA. Solo un WebView (`webview_windows`)
+dentro del bloque `embed`, para YouTube y webs incrustadas (`FolioApp/docs/FEATURES.md`, tipos de bloque).
+
+**Navegador integrado: se propone no hacerlo.**
+- GPUI 0.3.0 no tiene WebView. Habría que usar `wry` (WebView2 / WKWebView / WebKitGTK), que pone una
+  ventana nativa encima de la de Folio: los menús y popovers de GPUI quedan debajo, el foco y el teclado se
+  pelean con los de Folio, y en cada sistema se comporta distinto. Con la regla de los tres sistemas es mucho
+  mantenimiento.
+- Un navegador lleva cookies, sesiones, descargas y riesgo de páginas que imitan inicios de sesión, y nadie lo
+  usaría en lugar del suyo.
+- Si hace falta más adelante, `wry` solo para el bloque `embed` (vídeo), como la app anterior.
+
+**1. Guardar una web como página (sin Quill), marco 4.**
+- Entradas: «Nueva página › Desde una web» en el árbol, «Guardar como página» en una cita de Quill y pegar
+  una dirección en una página vacía.
+- Folio descarga la página, se queda con el artículo (sin menús, pies ni anuncios) y lo convierte en bloques
+  con el importador de Markdown de `folio-interop` (`mdin.rs`), el mismo de Quill y el MCP. **No escribir
+  otro.**
+- La página guarda «Fuente» (dirección) y «Guardada» (fecha) como propiedades. Las imágenes se descargan a
+  los adjuntos de la libreta, cifrados si lo está. No se ejecuta JavaScript ni se guardan cookies.
+- Vista previa antes de guardar, con lo que se quitó, y elección de la página padre.
+
+**2. Quill con la web, marcos 1 a 3.**
+- Dos herramientas nuevas en `folio-quill::tools`, de leer (no preguntan):
+  - `leer_web(url)`: descarga y limpia como en el punto 1; devuelve el texto por trozos, envuelto como datos.
+  - `buscar_web(consulta)`: devuelve títulos, direcciones y fragmentos.
+- Ajustes › Quill › Web: «Dejar que Quill use la web», **apagado por defecto**. Buscador: «Solo leer
+  enlaces» (sin buscar), Brave Search o Tavily con la clave del usuario (en el llavero, `quill/web/<id>`),
+  SearXNG propio, o la búsqueda que ya traen OpenAI, Claude y Gemini (no sirve con modelos de este equipo).
+  Además, un servidor MCP de búsqueda conectado como herramienta externa ya funciona hoy.
+- Las webs se citan como las páginas (ficha con el dominio; abrir en el navegador del sistema o «Guardar como
+  página»). La línea de lo que salió del equipo dice la búsqueda y las descargas, aunque el modelo sea local.
+- **Texto ajeno**: leer una web marca el turno como `tools::Taint`, igual que una reunión. Los cambios
+  preguntan aunque la regla sea «Siempre», con el aviso «Has pedido esto después de que Quill leyera una
+  web» y «No» como tercer botón. Lo que pide la propia web se muestra citado como dato y sin «Permitir
+  siempre». La prueba de inyección de `crates/quill` se amplía con una web que pide borrar páginas.
+- **Direcciones locales**: `leer_web` y el punto 1 no abren `localhost`, direcciones de este equipo ni de la
+  red local (IPv4 e IPv6 privadas, enlace local), tampoco tras una redirección ni por un nombre que resuelva
+  a ellas. Sin esto, una web podría hacer que Quill llame al servidor MCP de Folio (`127.0.0.1:45831`). Es el
+  «bloqueo de redirecciones locales» que ya estaba pendiente, y vale también para las imágenes remotas.
+- Límites: tamaño máximo de descarga, tiempo de espera, solo `http`/`https`, y un número máximo de webs por
+  turno.
+
+**Orden propuesto.** Después de la ronda de cierre del acceso anticipado. Primero el punto 1, que es útil sin
+Quill y le da contenido; después las dos herramientas, que reutilizan el registro, los permisos y el `Taint`
+que ya existen. Todo en los tres sistemas desde el principio (no hay nada propio de un sistema).
+
+**Por decidir el dueño:** si se hace; qué buscadores se ofrecen (y cuál «Recomendado»); si «Guardar como
+página» descarga las imágenes siempre o lo pregunta.
