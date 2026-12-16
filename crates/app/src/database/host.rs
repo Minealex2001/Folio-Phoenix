@@ -70,6 +70,12 @@ impl PageView {
     fn on_db_event(&mut self, uid: u64, ev: &DbEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             DbEvent::Write(text) => {
+                if self.hdr.locked {
+                    // a locked page keeps what is stored: the view is put back as the document has it
+                    self.locked_notice(cx);
+                    cx.notify();
+                    return;
+                }
                 let Some(ix) = self.doc.index_of(uid) else { return };
                 if self.doc.blocks[ix].source == *text {
                     return;

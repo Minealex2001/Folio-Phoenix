@@ -470,6 +470,10 @@ impl PageView {
     /// Run a document edit that keeps the selection mode (the page stays unfocused from the
     /// text): mirrors the change into the list like `structural`, but puts no caret anywhere.
     fn structural_quiet<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Doc, u64) -> Option<R>) -> Option<R> {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return None;
+        }
         let old = self.visible_uids();
         let now = self.now_ms();
         let r = edit(&mut self.doc, now)?;

@@ -343,6 +343,10 @@ pub struct TaskPopover {
 impl PageView {
     /// Write `edit` into task block `uid` as one undo step.
     pub(crate) fn edit_task(&mut self, uid: u64, edit: Edit, cx: &mut Context<Self>) -> bool {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return false;
+        }
         let Some(ix) = self.doc.index_of(uid) else { return false };
         let Some(new) = task_block::apply(&self.doc.blocks[ix].source, &edit) else { return false };
         let now = self.now_ms();

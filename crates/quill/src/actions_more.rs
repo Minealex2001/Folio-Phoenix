@@ -338,7 +338,7 @@ fn normalised(key: &str, v: Option<Value>) -> Option<Value> {
     match (key, v) {
         (_, None | Some(Value::Null)) => None,
         ("description", Some(Value::String(s))) => Some(s.trim().to_string()).filter(|s| !s.is_empty()).map(Value::String),
-        ("isFolder" | "fullWidth" | "propsCollapsed", Some(Value::Bool(false))) => None,
+        ("isFolder" | "fullWidth" | "propsCollapsed" | "locked", Some(Value::Bool(false))) => None,
         ("tags", Some(Value::Array(a))) => {
             let mut seen = Vec::<String>::new();
             for t in a.into_iter().filter_map(|t| t.as_str().map(|s| s.trim().to_string())) {

@@ -871,9 +871,9 @@ impl FolioApp {
                     this.new_folder(None, cx);
                 }))),
             MenuKind::PageMore => {
-                let (can_undo, can_redo) = {
+                let (can_undo, can_redo, locked) = {
                     let p = self.page.read(cx);
-                    (p.can_undo(), p.can_redo())
+                    (p.can_undo(), p.can_redo(), p.is_locked())
                 };
                 let section = |label: &'static str, icon: IconName, tab: usize, cx: &mut Context<Self>| {
                     MenuItem::new(label).icon(icon).checked(self.panel.is_open() && self.panel_tab == tab).on_click(cx.listener(move |this, _, _, cx| {
@@ -897,6 +897,11 @@ impl FolioApp {
                     .entry(MenuItem::new("Vista de grafo").icon(IconName::GitBranch).on_click(cx.listener(|this, _, _, cx| {
                         this.close_menu(cx);
                         this.open_graph(cx);
+                    })))
+                    .entry(MenuSeparator)
+                    .entry(MenuItem::new(if locked { "Desbloquear página" } else { "Bloquear página" }).icon(IconName::Lock).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.page.update(cx, |p, cx| p.set_locked(!locked, cx));
                     })))
             }
             MenuKind::BlockType => {

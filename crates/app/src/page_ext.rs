@@ -380,6 +380,7 @@ impl PageView {
             | EditorEvent::PasteBlocks
             | EditorEvent::PasteMarkdown { .. }
             | EditorEvent::QuillSpace => {}
+            EditorEvent::ReadOnly => self.locked_notice(cx),
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
         }
     }

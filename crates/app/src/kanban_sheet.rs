@@ -310,7 +310,7 @@ impl BoardView {
                 window.focus(&this.focus, cx);
             }
             CompositeEvent::Resized | CompositeEvent::Focused => cx.notify(),
-            CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } => {}
+            CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } | CompositeEvent::ReadOnly => {}
         }));
         let sub_new = cx.new(|cx| TextArea::new("kb-sheet-subnew", "Añadir subtarea…", cx).max_chars(200));
         subs.push(cx.subscribe(&sub_new, move |this, f, ev: &FieldEvent, cx| match ev {

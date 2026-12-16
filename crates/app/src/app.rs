@@ -355,6 +355,13 @@ impl FolioApp {
             PageEvent::PageCreated => this.reload_tree(None, cx),
             // the icon or a header field was stored: tree rows and tabs pick up the new icon
             PageEvent::MetaChanged { .. } => this.reload_tree(None, cx),
+            // an edit was tried on a locked page: say so, and offer to unlock it
+            PageEvent::Locked => {
+                let unlock: crate::toasts::ToastFn = Rc::new(|this: &mut FolioApp, cx: &mut Context<FolioApp>| {
+                    this.page.update(cx, |p, cx| p.set_locked(false, cx));
+                });
+                this.toast("Página bloqueada", folio_ui::overlays::ToastTone::Neutral, Some(("Desbloquear", unlock)), cx);
+            }
             PageEvent::BenchFrame => {
                 // Round 1 is the cold open (fonts, glyphs); later rounds reopen
                 // an identical page in the warm app.

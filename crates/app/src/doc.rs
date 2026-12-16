@@ -24,6 +24,9 @@ pub struct Doc {
     ops: Vec<BlockOp>,
     next_uid: u64,
     id_prefix: String,
+    /// A locked page (`locked` in its meta): no edit changes the blocks, whoever asks (typing, Quill, a
+    /// board inside the page). The backstop; the interface hides the controls and says why.
+    pub locked: bool,
 }
 
 /// Result of a structural edit: where the caret goes afterwards.
@@ -45,6 +48,7 @@ impl Doc {
             ops: Vec::new(),
             next_uid,
             id_prefix,
+            locked: false,
         }
     }
 
@@ -80,6 +84,9 @@ impl Doc {
         class: Class,
         now_ms: u64,
     ) {
+        if self.locked {
+            return;
+        }
         let at = at.min(self.blocks.len());
         let end = (at + remove).min(self.blocks.len());
         let inserted_len = new.len();
@@ -92,12 +99,18 @@ impl Doc {
     }
 
     pub fn undo(&mut self) -> Option<Applied<DocBlock>> {
+        if self.locked {
+            return None;
+        }
         let a = self.history.undo(&mut self.blocks)?;
         self.after_apply(&a);
         Some(a)
     }
 
     pub fn redo(&mut self) -> Option<Applied<DocBlock>> {
+        if self.locked {
+            return None;
+        }
         let a = self.history.redo(&mut self.blocks)?;
         self.after_apply(&a);
         Some(a)
@@ -125,6 +138,9 @@ impl Doc {
         coalesce: bool,
         now_ms: u64,
     ) -> bool {
+        if self.locked {
+            return false;
+        }
         let Some(old) = self.blocks.get(ix) else {
             return false;
         };
@@ -160,6 +176,9 @@ impl Doc {
 
     /// Enter at selection `sel` in block `ix`.
     pub fn enter(&mut self, ix: usize, sel: Range<usize>, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let b = self.blocks.get(ix)?;
         if !b.kind.is_text() {
             return None;
@@ -201,6 +220,9 @@ impl Doc {
         prev: Option<usize>,
         now_ms: u64,
     ) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let b = self.blocks.get(ix)?;
         let uid = b.uid;
         let before = Caret { uid, sel: 0..0 };
@@ -254,6 +276,9 @@ impl Doc {
     /// Delete at the end of block `ix`: pull the next block's text in.
     /// `next` is the next *visible* block, which must be adjacent.
     pub fn delete_at_end(&mut self, ix: usize, next: Option<usize>, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let b = self.blocks.get(ix)?;
         let n = next.filter(|&n| n == ix + 1)?;
         let next_block = self.blocks.get(n)?;
@@ -280,6 +305,9 @@ impl Doc {
         after: Caret,
         now_ms: u64,
     ) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let b = self.blocks.get(ix)?;
         let mut nb = b.clone();
         nb.set_kind(kind);
@@ -308,6 +336,9 @@ impl Doc {
     /// give its root depth `depth` (the children keep their offset). One undo
     /// step; the store only sees `Move`s (see `edit::rotation_ops`).
     pub fn move_subtree(&mut self, from: usize, to: usize, depth: u32, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let end = self.subtree_end(from);
         if from >= self.blocks.len() || to > self.blocks.len() {
             return None;
@@ -360,6 +391,9 @@ impl Doc {
         coalesce: bool,
         now_ms: u64,
     ) -> bool {
+        if self.locked {
+            return false;
+        }
         let text = table.encode();
         if !self.edit_text(ix, &text, before, after, coalesce, now_ms) {
             return false;
@@ -370,6 +404,9 @@ impl Doc {
 
     /// Replace block `ix` by `kind` with `text` (slash menu: divider, table, ...).
     pub fn convert_to(&mut self, ix: usize, kind: Kind, text: String, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let uid = self.blocks.get(ix)?.uid;
         let caret = Caret { uid, sel: 0..0 };
         self.convert(ix, kind, false, Some(text), caret.clone(), caret, now_ms)
@@ -377,6 +414,9 @@ impl Doc {
 
     /// Set (or, with `None`, remove) one extra field of block `ix` (`imageWidth`, ...).
     pub fn set_extra(&mut self, ix: usize, key: &str, value: Option<serde_json::Value>, now_ms: u64) -> bool {
+        if self.locked {
+            return false;
+        }
         let Some(b) = self.blocks.get(ix) else { return false };
         if b.extra.get(key) == value.as_ref() {
             return false;
@@ -398,6 +438,9 @@ impl Doc {
 
     /// Set the language of code block `ix` (a picker id). One undo step.
     pub fn set_code_language(&mut self, ix: usize, id: &str, now_ms: u64) -> bool {
+        if self.locked {
+            return false;
+        }
         let Some(b) = self.blocks.get(ix) else { return false };
         if !matches!(b.kind, Kind::Code { .. }) || b.extra.get("codeLanguage").and_then(|v| v.as_str()) == Some(id) {
             return false;
@@ -413,6 +456,9 @@ impl Doc {
 
     /// A copy of block `src` (new id) in place of block `at` (`replace`) or right after it.
     pub fn duplicate_to(&mut self, src: usize, at: usize, replace: bool, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let mut b = self.blocks.get(src)?.clone();
         let fresh = self.new_block(Kind::Paragraph, 0, String::new());
         b.uid = fresh.uid;
@@ -433,6 +479,9 @@ impl Doc {
     /// keep `syncGroupId`. One undo step. The caret goes to the copy of the first root,
     /// with selection `sel`. Returns the range of the new blocks.
     pub fn duplicate_blocks(&mut self, roots: &[usize], sel: Range<usize>, now_ms: u64) -> Option<(Edited, Range<usize>)> {
+        if self.locked {
+            return None;
+        }
         let mut roots: Vec<usize> = roots.iter().copied().filter(|&r| r < self.blocks.len()).collect();
         roots.sort_unstable();
         roots.dedup();
@@ -470,6 +519,9 @@ impl Doc {
     /// step. A page never ends up empty: the last block is replaced by an empty paragraph.
     /// The caret goes to the end of the block above, or to the start of the one below.
     pub fn delete_subtree(&mut self, ix: usize, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         if ix >= self.blocks.len() {
             return None;
         }
@@ -494,6 +546,9 @@ impl Doc {
 
     /// Insert `block` right after index `ix` (`None`: at the start).
     pub fn insert_after(&mut self, ix: Option<usize>, block: DocBlock, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let at = ix.map_or(0, |i| i + 1).min(self.blocks.len());
         let caret = Caret { uid: block.uid, sel: 0..0 };
         let before = Caret { uid: self.blocks.get(at.saturating_sub(1)).map_or(block.uid, |b| b.uid), sel: 0..0 };
@@ -504,6 +559,9 @@ impl Doc {
     /// Tab / Shift+Tab: move the block one level, together with the deeper blocks that
     /// follow it, so the outline under it keeps its shape. One undo step.
     pub fn indent(&mut self, ix: usize, delta: i32, sel: Range<usize>, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let b = self.blocks.get(ix)?;
         let mut depth = ops::indent(&b.kind, b.depth, delta)?;
         if delta > 0 {
@@ -547,6 +605,9 @@ impl Doc {
     /// when everything goes, one empty paragraph is left. The caret goes to the end of the block
     /// above the first root, or to the start of the block below.
     pub fn delete_roots(&mut self, roots: &[usize], now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let ranges = self.root_ranges(roots);
         let first = ranges.first()?.start;
         let last_end = ranges.last()?.end;
@@ -579,6 +640,9 @@ impl Doc {
     /// each under the same rules as [`Doc::indent`] (at most one level under the block above,
     /// never beyond the depth limit); roots that cannot move stay. `None` when none could.
     pub fn indent_roots(&mut self, roots: &[usize], delta: i32, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let mut roots: Vec<usize> = roots.iter().copied().filter(|&r| r < self.blocks.len()).collect();
         roots.sort_unstable();
         roots.dedup();
@@ -628,6 +692,9 @@ impl Doc {
     /// Turn every text block among the blocks of `roots` (children included) into `kind`; other
     /// blocks stay as they are. `None` when nothing changed.
     pub fn convert_roots(&mut self, roots: &[usize], kind: &Kind, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let ranges = self.root_ranges(roots);
         let (lo, hi) = (ranges.first()?.start, ranges.last()?.end);
         let mut run: Vec<DocBlock> = self.blocks[lo..hi].to_vec();
@@ -653,6 +720,9 @@ impl Doc {
     /// rest keep their offset to it. `None` if `to` lies inside a moved subtree or nothing would
     /// change. One undo step; the store only sees `Move`s where it can (see `edit`).
     pub fn move_roots(&mut self, roots: &[usize], to: usize, depth: u32, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let ranges = self.root_ranges(roots);
         let (first, last_end) = (ranges.first()?.start, ranges.last()?.end);
         if to > self.blocks.len() || ranges.iter().any(|r| r.start < to && to < r.end) {
@@ -695,6 +765,9 @@ impl Doc {
     /// next sibling with its subtree. `None` at the edge of the parent (the structure is not
     /// changed by this shortcut), or when the roots are not one run.
     pub fn move_run(&mut self, roots: &[usize], up: bool, sel: Range<usize>, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let ranges = self.root_ranges(roots);
         if ranges.len() != 1 {
             return None;
@@ -740,6 +813,9 @@ impl Doc {
         depth: u32,
         now_ms: u64,
     ) -> Option<(Edited, Range<usize>)> {
+        if self.locked {
+            return None;
+        }
         let base = items.first()?.depth;
         let at = at.min(self.blocks.len());
         let mut new = prepare_blocks(items.to_vec());
@@ -758,6 +834,9 @@ impl Doc {
     }
 
     pub fn toggle_todo(&mut self, ix: usize, now_ms: u64) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let b = self.blocks.get(ix)?;
         if !matches!(b.kind, Kind::Todo) {
             return None;
@@ -778,6 +857,9 @@ impl Doc {
         cursor: usize,
         now_ms: u64,
     ) -> Option<Edited> {
+        if self.locked {
+            return None;
+        }
         let b = self.blocks.get(ix)?;
         let cursor = crate::text::clamp_char(&b.source, cursor);
         let rest = b.source[cursor..].to_string();
@@ -819,6 +901,24 @@ mod tests {
 
     fn texts(d: &Doc) -> Vec<String> {
         d.blocks.iter().map(|b| b.source.clone()).collect()
+    }
+
+    #[test]
+    fn a_locked_doc_refuses_every_edit_and_undo() {
+        let mut d = doc(&[("paragraph", "uno"), ("paragraph", "dos")]);
+        assert!(d.enter(0, 1..1, 1).is_some());
+        d.locked = true;
+        let before = texts(&d);
+        assert!(d.enter(0, 0..0, 2).is_none());
+        assert!(d.delete_subtree(0, 2).is_none());
+        assert!(d.delete_roots(&[0], 2).is_none());
+        assert!(d.toggle_todo(0, 2).is_none());
+        assert!(d.move_subtree(0, 2, 0, 2).is_none());
+        assert!(!d.set_extra(0, "k", Some(serde_json::json!(1)), 2));
+        assert!(d.undo().is_none() && d.redo().is_none());
+        assert_eq!(texts(&d), before);
+        d.locked = false;
+        assert!(d.undo().is_some(), "the history survives the lock");
     }
 
     fn kinds(d: &Doc) -> Vec<String> {

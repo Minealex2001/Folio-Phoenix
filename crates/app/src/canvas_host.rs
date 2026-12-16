@@ -55,6 +55,7 @@ impl PageView {
         for uid in uids {
             let Some(ix) = self.doc.index_of(uid) else { continue };
             let text = self.doc.blocks[ix].source.clone();
+            let locked = self.hdr.locked;
             let view = match self.ext.k.cv.views.get(&uid) {
                 Some((e, _)) => {
                     let e = e.clone();
@@ -68,6 +69,7 @@ impl PageView {
                     e
                 }
             };
+            view.update(cx, |v, _| v.locked = locked);
             // The pictures of its image nodes, from the page's picture cache.
             let urls = view.read(cx).image_urls();
             let mut images = HashMap::new();
@@ -130,6 +132,12 @@ impl PageView {
     fn on_canvas_event(&mut self, uid: u64, ev: &CanvasEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             CanvasEvent::Changed(text) => {
+                if self.hdr.locked {
+                    // a locked page keeps what is stored: the view is put back as the document has it
+                    self.locked_notice(cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(ix) = self.doc.index_of(uid).filter(|&i| is_canvas(&self.doc.blocks[i])) {
                     self.write_canvas_source(ix, text, cx);
                 }

@@ -158,6 +158,8 @@ pub enum EditorEvent {
     OpenLink { url: String },
     /// Space typed in an empty block whose host asked for it (`set_hint`): Quill's prompt bar instead of a space.
     QuillSpace,
+    /// The editor is read-only (`set_read_only`) and something that would change the text was tried.
+    ReadOnly,
 }
 
 /// Keys the editor hands to the page while a menu is open instead of acting on them.
@@ -317,6 +319,8 @@ pub struct TextEditor {
     hint: Option<SharedString>,
     /// Space in an empty text emits `QuillSpace` instead of typing (reset by `load`).
     quill_space: bool,
+    /// A locked page: the text can be selected and copied, nothing changes it.
+    read_only: bool,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -345,6 +349,7 @@ impl TextEditor {
             placeholder: None,
             hint: None,
             quill_space: false,
+            read_only: false,
             _subs: vec![blur],
         }
     }
@@ -367,6 +372,10 @@ impl TextEditor {
     pub fn set_hint(&mut self, hint: Option<SharedString>, quill_space: bool) {
         self.hint = hint;
         self.quill_space = quill_space;
+    }
+
+    pub fn set_read_only(&mut self, on: bool) {
+        self.read_only = on;
     }
 
     pub fn set_smart_paste(&mut self, on: bool) {
@@ -744,6 +753,10 @@ impl TextEditor {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.selected_range.is_empty() {
             let c = self.cursor_offset();
             if c == 0 {
@@ -770,6 +783,10 @@ impl TextEditor {
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.selected_range.is_empty() {
             let c = self.cursor_offset();
             if c >= self.content.len() {
@@ -787,6 +804,10 @@ impl TextEditor {
     }
 
     fn enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.marked_range.is_some() {
             return;
         }
@@ -802,6 +823,10 @@ impl TextEditor {
     }
 
     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             self.code_newline(window, cx);
             return;
@@ -818,6 +843,10 @@ impl TextEditor {
 
     /// Tab / Shift+Tab in a code block.
     fn code_indent(&mut self, outdent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         let before = self.selected_range.clone();
         let Some((new_text, sel)) = code::indent_selection(&self.content, before.clone(), outdent) else { return };
         self.content = new_text;
@@ -836,6 +865,10 @@ impl TextEditor {
     }
 
     fn indent(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             self.code_indent(false, window, cx);
             return;
@@ -848,6 +881,10 @@ impl TextEditor {
     }
 
     fn outdent(&mut self, _: &Outdent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             self.code_indent(true, window, cx);
             return;
@@ -857,6 +894,10 @@ impl TextEditor {
 
     /// Toggle an inline marker (**, *, `  `, ~~) around the selection (the toolbar and the shortcuts).
     pub fn toggle(&mut self, marker: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             return;
         }
@@ -872,6 +913,10 @@ impl TextEditor {
     /// Turn the selection into a Markdown link [text](https://) and select the address
     /// (an empty selection inserts a placeholder text).
     pub fn insert_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             return;
         }
@@ -905,6 +950,10 @@ impl TextEditor {
     }
 
     fn duplicate_block(&mut self, _: &DuplicateBlock, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         cx.emit(EditorEvent::DuplicateBlock);
     }
 
@@ -916,6 +965,10 @@ impl TextEditor {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if !self.selected_range.is_empty() {
             let item = ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string());
             crate::selection::port(cx).write(item, cx);
@@ -929,6 +982,10 @@ impl TextEditor {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         let Some(item) = crate::selection::port(cx).read(cx) else { return };
         if let Some(text) = item.text() {
             let text = text.replace("\r\n", "\n");
@@ -1046,6 +1103,10 @@ impl TextEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         let before = self.selected_range.clone();
         let explicit = range_utf16.is_some();
         let was_composing = self.marked_range.is_some();
@@ -1149,6 +1210,10 @@ impl EntityInputHandler for TextEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         let before = self.selected_range.clone();
         let range = range_utf16
             .as_ref()
