@@ -889,7 +889,7 @@ impl QuillHub {
             rules: folio_quill::tools::Action::ALL.into_iter().map(|a| (a, self.prefs.rule(a))).collect(),
             appearance: super::host::appearance_now(cx),
             external: self.prefs.external.clone(),
-            copilot_tools: (setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools).then(super::mcp_glue::running),
+            copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools,
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
@@ -911,7 +911,7 @@ impl QuillHub {
                 ("open_page", open.is_some().into()),
                 ("temporary", self.chat.temporary.into()),
                 ("vectors", embed.into()),
-                ("copilot_with_tools", host.copilot_tools.is_some().into()),
+                ("copilot_with_tools", host.copilot_tools.into()),
                 ("external_tools", host.external.servers.len().into()),
             ],
         );
@@ -1852,11 +1852,25 @@ fn ask_thread(
         }
     });
     let mut step = |s: &str| send(AskMsg::Step(s.to_string()));
-    let agent_tools = host.copilot_tools.is_some();
-    let made = match host.copilot_tools.clone() {
-        // GitHub Copilot using the external servers and Folio's own, each use asked in the conversation
-        Some(folio) => Ok(backend::copilot_with_tools(&setup, &host.external, folio, htx.clone(), cancel.clone())),
-        None => backend::make_provider(&setup, &engine, &cancel, &mut step),
+    let agent_tools = host.copilot_tools;
+    // GitHub Copilot with tools: Quill's own through a private server for this question (the chat's host, its rules
+    // and cards). If it cannot start, Copilot answers with the external servers only and is told so.
+    let bridge = if agent_tools {
+        match super::copilot_bridge::CopilotBridge::start() {
+            Ok(b) => Some(b),
+            Err(e) => {
+                crate::diag::warn("quill: copilot bridge did not start, Copilot goes without Quill's tools", &[("turn", turn.into()), ("error", crate::diag::text(format!("{e:?}")))]);
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let made = if agent_tools {
+        // each use asked in the conversation
+        Ok(backend::copilot_with_tools(&setup, &host.external, bridge.as_ref().map(|b| b.link()), htx.clone(), cancel.clone()))
+    } else {
+        backend::make_provider(&setup, &engine, &cancel, &mut step)
     };
     let provider = match made {
         Ok(p) => p,
@@ -1965,7 +1979,7 @@ fn ask_thread(
     // Other apps' tools, when the model takes tools and nothing else brings them (Copilot uses its own way).
     let external = if tools && !agent_tools { super::ext_mcp::turn_tools(&host.external) } else { Default::default() };
     let ext_specs = external.specs.clone();
-    let mut chat_host = super::host::ChatHost {
+    let chat_host = super::host::ChatHost {
         db: db.clone(),
         writer: host.writer,
         embedder: embedder.clone(),
@@ -1985,8 +1999,29 @@ fn ask_thread(
         let _ = ev_tx.unbounded_send(super::host::HostMsg::Event(ev));
     };
     crate::diag::debug("quill: request to the model", &[("turn", turn.into()), ("sources_sent", sources.len().into()), ("tools", tools.into()), ("external_agent", agent_tools.into()), ("external_tools", ext_specs.len().into()), ("ms", crate::diag::since(t_all))]);
-    let res = backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, &mut chat_host, &cancel, &mut on_token, &mut on_event);
-    drop(chat_host);
+    // Copilot with tools runs Quill's tools on this host through the bridge; Quill's own loop runs them here
+    let mut local = match &bridge {
+        Some(b) => {
+            b.serve(chat_host, &sources);
+            None
+        }
+        None => Some(chat_host),
+    };
+    let mut no_tools = backend::NoTools;
+    let res = {
+        let found = || bridge.as_ref().map(|b| b.found()).unwrap_or_default();
+        let agent_folio: Option<&dyn Fn() -> Vec<folio_quill::Source>> = if bridge.is_some() { Some(&found) } else { None };
+        let host: &mut dyn folio_quill::agent::ToolHost = match local.as_mut() {
+            Some(h) => h,
+            None => &mut no_tools,
+        };
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, host, &cancel, &mut on_token, &mut on_event)
+    };
+    drop(local);
+    // the server stops and the host (and its sender) goes, so the pump can end
+    if let Some(b) = bridge {
+        drop(b.finish());
+    }
     drop(ev_tx);
     // Copilot with tools keeps senders in its callbacks: the pump only ends once the provider is gone too
     drop(provider);
