@@ -103,6 +103,8 @@ impl Global for SettingsPane {}
 
 impl Quill {
     pub fn new<V: 'static>(cx: &mut Context<V>) -> Self {
+        // Calendar tools read and write local wall times (`folio_quill::actions`).
+        folio_quill::actions::set_local_offset(crate::cal_data::offset_at);
         let hub = cx.new(QuillHub::new);
         let mk = |place: Place, cx: &mut Context<V>| {
             let h = hub.clone();

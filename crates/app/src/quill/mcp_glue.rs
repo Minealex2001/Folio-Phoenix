@@ -605,7 +605,7 @@ impl McpHost for FolioHost {
                     None => json!({"readOnlyHint": true, "openWorldHint": false}),
                     Some(a) => json!({
                         "readOnlyHint": false,
-                        "destructiveHint": matches!(a, Action::Trash | Action::DeleteForever | Action::EditPage),
+                        "destructiveHint": matches!(a, Action::Trash | Action::DeleteForever | Action::EditPage | Action::Calendar),
                         "idempotentHint": false,
                         "openWorldHint": false,
                     }),
@@ -1041,6 +1041,10 @@ impl FolioApp {
             if tree_changed || (page_id.is_some() && page_id == current) {
                 // As after restoring a version: the tree, then the page on screen.
                 self.after_restore(cx);
+            }
+            if page_id.is_none() {
+                // Not a page (an event of the calendar): the screens that show it.
+                self.screens_dirty(cx);
             }
         }
     }

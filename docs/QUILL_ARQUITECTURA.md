@@ -182,16 +182,37 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
 - **Leer, sin preguntar**: `buscar` (búsqueda híbrida del índice, devuelve fragmentos con id de página y bloque),
   `leer_pagina` (texto de la página con el id de cada bloque, por trozos si es larga), `listar_paginas` (árbol o
   hijos de una página), `listar_tareas` (filtros: pendientes, con fecha, de una página), `listar_eventos` (rango de
-  fechas), `recordar` (busca en la memoria).
+  fechas), `recordar` (busca en la memoria), `listar_papelera` (lo que hay en la papelera, cuándo se fue y adónde
+  volvería), `enlaces_pagina` (qué páginas enlazan a una y a cuáles enlaza ella, solo títulos e ids), `historial_pagina`
+  (las versiones guardadas de una página, con su id para `restaurar_version`) y `listar_calendarios` (propios y de
+  cuentas). Para un cliente MCP limitado a unas páginas, `enlaces_pagina` e `historial_pagina` de otra se niegan.
+  (2026-12-16, `read_more.rs`.)
 - **Cambiar, con permiso** (tipo de acción entre paréntesis, `tools::Action`):
-  - `anadir_bloques`, `editar_bloque`, `borrar_bloques` (EditPage).
+  - `anadir_bloques`, `editar_bloque`, `borrar_bloques`, `mover_bloques` (dentro de la página), `cambiar_tipo_bloque`
+    (solo entre tipos de texto: párrafo, títulos, listas, casilla, cita, aviso, desplegable, código) y
+    `restaurar_version` (devuelve la página a una versión del historial, como «Restaurar» del panel; antes guarda la
+    de ahora) (EditPage).
     - Los bloques nuevos se dan en Markdown simple y se convierten a bloques de Folio con el importador de `folio-interop`.
   - `crear_pagina` (CreatePage).
-  - `renombrar_pagina`, `mover_pagina`, `cambiar_icono` (OrganizePages).
+  - `renombrar_pagina`, `mover_pagina`, `cambiar_icono`, `cambiar_propiedades_pagina` (descripción, etiquetas, ancho
+    completo y valor de las propiedades que la página ya tiene; no crea propiedades nuevas) (OrganizePages).
   - `crear_tarea`, `actualizar_tarea` (Tasks).
-  - `mover_a_papelera` (Trash).
+  - `crear_evento`, `editar_evento`, `borrar_evento` (Calendar, «Calendario»; 2026-12-16):
+    - Solo en los calendarios propios de la libreta. Los de cuentas (CalDAV, iCloud, Microsoft) y las suscripciones
+      se niegan con un mensaje que manda al Calendario: sus cambios los envía `cal_sync`, que las herramientas no
+      alcanzan.
+    - En un evento que se repite no se adivina: sin `alcance` (`serie`, `solo_esta`, `esta_y_siguientes`) y, si no
+      es la serie, `repeticion` (el día), se niega. Usa `folio-core::calendar::series` como la ficha.
+    - Las horas son locales: la app da su zona con `actions::set_local_offset` al crear Quill.
+  - `mover_a_papelera`, `restaurar_pagina` (solo las que se fueron solas a la papelera: una que se fue con su madre
+    vuelve restaurando la madre) (Trash, «Papelera»).
   - `borrar_para_siempre`, `vaciar_papelera` (DeleteForever).
   - `cambiar_apariencia` (Appearance: solo tema, acento y tipo de letra de los títulos).
+- **Contextos pequeños** (2026-12-16, `tools::specs_for_context`): con menos de 16K el chat ofrece solo
+  `tools::COMPACT_TOOLS` (las lecturas y cambios de antes más `crear_evento` y `listar_calendarios`); desde 16K, todas.
+  Cada esquema ocupa sitio que en 8K hace falta para la conversación: con todas, una charla larga en 8K se resumía
+  entera. El medidor (`context.rs`, `instructions_tokens`) cuenta el mismo conjunto y la tarjeta del nivel lo avisa.
+  El servidor MCP siempre ofrece todas.
 - **Nunca**: ajustes de seguridad (bloqueo, cifrado, contraseñas, claves, cuentas), ajustes de Quill (proveedor,
   permisos, memoria, MCP), nada fuera de la libreta abierta, nada del sistema. Si se lo piden, lo dice y explica dónde
   lo cambia el usuario.
@@ -226,7 +247,10 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - Comprueba el texto de los bloques que Quill escribió, el nombre que puso o el sitio adonde movió.
   - Si cambió después, no pisa nada: ofrece «Ver historial», que abre la página en esa instantánea.
 - «Borrar para siempre» no se deshace (la tarjeta lo dice).
-- «Mover a la papelera» se deshace restaurando.
+- «Mover a la papelera» se deshace restaurando; «Sacar de la papelera», volviendo a mandarla.
+- Los cambios de eventos guardan el evento entero antes y después; deshacer solo si sigue igual que lo dejó Quill.
+- Sin hacer: `duplicar_pagina`. La app no tiene «Duplicar página» y copiar bloques en crudo duplicaría referencias
+  (reuniones, adjuntos, bases de datos) que no son copiables.
 - Tras aplicar o deshacer, la página abierta se recarga como tras restaurar una versión (`reopen_current`).
   - El árbol se recarga si cambió un título, un icono o un sitio.
 - No hay vista de «actividad de Quill».

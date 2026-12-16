@@ -308,7 +308,8 @@ pub struct ChatSummary {
 #[derive(Default)]
 pub struct CtxState {
     /// Tokens of the system prompt with tools and of the tool schemas, for a day (the date is in the prompt).
-    instructions: Option<(i64, usize, usize)>,
+    /// (day, context, with the tools, without them)
+    instructions: Option<(i64, usize, usize, usize)>,
     /// Tokens of the user's profile in the notebook (refreshed in the background).
     profile: usize,
     profile_for: Option<(std::path::PathBuf, usize)>,
@@ -385,10 +386,10 @@ impl QuillHub {
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
         let today = crate::clock::Clock::now().today();
         let (with_tools, without) = match self.ctx.instructions {
-            Some((d, a, b)) if d == today => (a, b),
+            Some((d, c, a, b)) if d == today && c == context => (a, b),
             _ => {
-                let (a, b) = (instructions_tokens(true), instructions_tokens(false));
-                self.ctx.instructions = Some((today, a, b));
+                let (a, b) = (instructions_tokens(true, context), instructions_tokens(false, context));
+                self.ctx.instructions = Some((today, context, a, b));
                 (a, b)
             }
         };
@@ -855,8 +856,10 @@ impl QuillHub {
         let info = fade_in(info, replay_id(format!("quill-ctx-info-{}", c.id), cur_i), t);
         card = card.child(slider).child(info);
         let reserve = folio_quill::ask::AskOptions::for_context(current as usize).max_tokens as usize;
-        if instructions_tokens(true) + reserve + TOOLS_MIN_FREE > current as usize {
+        if instructions_tokens(true, current as usize) + reserve + TOOLS_MIN_FREE > current as usize {
             card = card.child(div().text_size(t.text_xs).text_color(t.warning).child("En este nivel Quill solo responde: sus herramientas no caben, así que no puede cambiar nada de la libreta."));
+        } else if (current as usize) < folio_quill::tools::FULL_TOOLS_MIN_CONTEXT {
+            card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child("En este nivel Quill usa solo sus herramientas más comunes; el historial, los enlaces, sacar páginas de la papelera o cambiar eventos piden un nivel más alto."));
         }
         if c.kind == ProviderKind::Ollama {
             card = card.child(div().text_size(t.text_xs).text_color(t.text_faint).child("Ollama carga el modelo con este contexto en la primera pregunta (options.num_ctx)."));
@@ -984,7 +987,7 @@ impl QuillHub {
 /// profile, the question with its images, each source, the summary and each earlier turn.
 #[allow(clippy::too_many_arguments)]
 pub fn need_for(context: usize, question: &str, sources: &[folio_quill::Source], images: usize, kind: ProviderKind, profile: &[folio_quill::memory::ProfileFact], summary: Option<&str>, history: &[Turn], tools: bool) -> Need {
-    let mut fixed = instructions_tokens(tools);
+    let mut fixed = instructions_tokens(tools, context);
     if !profile.is_empty() {
         fixed += budget::tokens(&folio_quill::prompt::profile_block(profile)) + budget::tokens(folio_quill::prompt::REMINDER);
     }
@@ -1001,11 +1004,12 @@ pub fn need_for(context: usize, question: &str, sources: &[folio_quill::Source],
     }
 }
 
-/// The system prompt (with the tools' descriptions, or the one without them) in tokens.
-pub fn instructions_tokens(tools: bool) -> usize {
+/// The system prompt (with the descriptions of the tools a turn offers at this context, or without tools) in tokens.
+/// The tools are those of `folio_quill::tools::specs_for_context`: a small context gets the compact set.
+pub fn instructions_tokens(tools: bool, context: usize) -> usize {
     let today = crate::clock::Clock::now().today();
     if tools {
-        budget::tokens(&folio_quill::prompt::system_prompt_tools(today)) + budget::tools_tokens(&folio_quill::tools::specs()) + budget::MESSAGE_OVERHEAD
+        budget::tokens(&folio_quill::prompt::system_prompt_tools(today)) + budget::tools_tokens(&folio_quill::tools::specs_for_context(context)) + budget::MESSAGE_OVERHEAD
     } else {
         budget::tokens(&folio_quill::prompt::system_prompt(today)) + budget::MESSAGE_OVERHEAD
     }

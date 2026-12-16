@@ -58,6 +58,7 @@ pub fn action_icon(a: Action) -> IconName {
         Action::CreatePage => IconName::FileText,
         Action::OrganizePages => IconName::Folder,
         Action::Tasks => IconName::SquareCheck,
+        Action::Calendar => IconName::Calendar,
         Action::Trash => IconName::Trash2,
         Action::DeleteForever => IconName::Trash2,
         Action::Appearance => IconName::SlidersHorizontal,
@@ -66,6 +67,21 @@ pub fn action_icon(a: Action) -> IconName {
 
 /// «Quill quiere editar una página»…
 pub fn card_title(plan: &Plan) -> String {
+    use folio_quill::tools as t;
+    let specific = match plan.tool.as_str() {
+        t::T_MOVER_BLOQUES => Some("Quill quiere mover bloques de una página"),
+        t::T_CAMBIAR_TIPO_BLOQUE => Some("Quill quiere cambiar el tipo de un bloque"),
+        t::T_RESTAURAR_PAGINA => Some("Quill quiere sacar una página de la papelera"),
+        t::T_CAMBIAR_PROPIEDADES => Some("Quill quiere cambiar la cabecera de una página"),
+        t::T_RESTAURAR_VERSION => Some("Quill quiere restaurar una versión de una página"),
+        t::T_CREAR_EVENTO => Some("Quill quiere crear un evento"),
+        t::T_EDITAR_EVENTO => Some("Quill quiere cambiar un evento"),
+        t::T_BORRAR_EVENTO => Some("Quill quiere borrar un evento"),
+        _ => None,
+    };
+    if let Some(s) = specific {
+        return s.into();
+    }
     match (&plan.action, &plan.preview) {
         (Action::DeleteForever, Preview::Pages { pages, .. }) if pages.len() != 1 => format!("Quill quiere borrar para siempre {} páginas", pages.len()),
         (Action::DeleteForever, _) => "Quill quiere borrar para siempre una página".into(),
@@ -77,6 +93,7 @@ pub fn card_title(plan: &Plan) -> String {
         (Action::OrganizePages, Preview::Move { .. }) => "Quill quiere mover una página".into(),
         (Action::OrganizePages, _) => "Quill quiere cambiar el icono de una página".into(),
         (Action::Tasks, _) => "Quill quiere cambiar tus tareas".into(),
+        (Action::Calendar, _) => "Quill quiere cambiar tu calendario".into(),
         (Action::Appearance, _) => "Quill quiere cambiar un ajuste".into(),
     }
 }

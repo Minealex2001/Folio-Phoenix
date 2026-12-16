@@ -87,7 +87,8 @@ impl QuillHub {
             Action::CreatePage => "Páginas nuevas, como una agenda o un resumen.",
             Action::OrganizePages => "Renombrar, mover o cambiar el icono de una página.",
             Action::Tasks => "Crear tareas, completarlas, cambiar su fecha o su prioridad.",
-            Action::Trash => "Se puede recuperar desde la papelera.",
+            Action::Calendar => "Crear, cambiar o borrar eventos de los calendarios propios de la libreta. Los de cuentas, no.",
+            Action::Trash => "Mover páginas a la papelera o sacarlas de ella. Se pueden recuperar.",
             Action::DeleteForever => "Vaciar la papelera o borrar una página sin papelera. No se puede deshacer.",
             Action::Appearance => "Solo el tema, el color de acento y la letra de los títulos.",
         };

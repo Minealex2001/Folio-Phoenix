@@ -559,7 +559,8 @@ pub fn answer(
         let none = Vec::new;
         return folio_quill::ask::answer_with_more(provider, question, history, sources, today, &opts, agent_folio.unwrap_or(&none), cancel, on_token);
     }
-    let mut specs = folio_quill::tools::specs();
+    // The same set the context meter counts (`context.rs`): a small context gets the compact one.
+    let mut specs = folio_quill::tools::specs_for_context(context_tokens);
     specs.extend(external);
     let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
     if r.tools_unavailable {
