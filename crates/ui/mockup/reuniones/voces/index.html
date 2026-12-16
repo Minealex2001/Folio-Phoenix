@@ -1269,7 +1269,7 @@ function meetingPage(m,id){
 function playBtn(dis){return `<button class="pl" ${dis?'disabled title="El audio de esta reunión ya se borró"':'title="Escuchar unos segundos de esta voz"'} aria-label="Escuchar una muestra">${ic('play',12)}<svg class="ring" viewBox="0 0 28 28"><circle cx="14" cy="14" r="13"/></svg></button><span class="eq"><i></i><i></i><i></i></span>`}
 function vocRow(m,k,id,anim,dl){
   const s=m.spk[k];let body='',st='',cls='';
-  const used=Object.values(m.spk).map(x=>['sure','named','confirmed'].includes(x.state)?x.name:null).filter(Boolean);
+  const used=Object.values(m.spk).map(x=>['sure','named','confirmed'].includes(x.state)?x.name:x.state==='maybe'?x.guess:null).filter(Boolean);
   const free=m.attendees.filter(a=>!used.includes(a)&&!(s.state==='unknown'&&s.refused&&s.refused.includes(a)));
   const picks=`<div class="picks">${free.map(a=>`<button class="pk ev" data-pick="${esc(a)}" title="${esc(a)} · asistente del evento">${ic('user',12)}${esc(a.split(' ')[0])}</button>`).join('')}<button class="pk" data-other title="Escribir otro nombre">${ic('pencil',12)}Otro…</button></div>`;
   if(s.state==='sure'){st=`<span class="st">${ic('audio-lines',13)}${s.name.endsWith('o')?'Reconocido':'Reconocida'} por la voz</span>`}
@@ -1283,9 +1283,9 @@ function renderVoc(win,m,id,anim){
   const host=$(`#${id}-voc`,win);const ks=Object.keys(m.spk).filter(k=>k!=='tu');
   const pending=ks.filter(k=>['unknown','maybe'].includes(m.spk[k].state));
   const sure=ks.filter(k=>['sure','confirmed'].includes(m.spk[k].state)).length;
-  const meta=id==='m2'?`${sure} de ${ks.length} reconocidas · con los asistentes del evento`:`${ks.length} voces sin nombre · «Tú» es tu micrófono`;
+  const meta=id==='m2'?`${sure} de ${ks.length} reconocidas`:`${ks.length} voces sin nombre · «Tú» es tu micrófono`;
   const shut=host.dataset.shut==='1';
-  host.innerHTML=`<div class="voc ${shut?'shut':''}"><div class="voc-h">${ic('audio-lines',15,'lead')}<b>Voces</b><span class="meta">${pending.length?meta:'Todas tienen nombre'}</span><button class="iconbtn" data-fold title="Plegar">${ic('chevron-down',14)}</button></div>
+  host.innerHTML=`<div class="voc ${shut?'shut':''}"><div class="voc-h">${ic('audio-lines',15,'lead')}<b>Voces</b><span class="meta" title="${id==='m2'?'Comparadas primero con los asistentes del evento':''}">${pending.length?meta:'Todas tienen nombre'}</span><button class="iconbtn" data-fold title="Plegar">${ic('chevron-down',14)}</button></div>
     <div class="voc-b"><div>${ks.map((k,i)=>vocRow(m,k,id,anim,i*50)).join('')}
     <div class="voc-f"><button class="cbrow" data-remember><span class="cb" aria-checked="${m.remember}">${ic('check',11)}</span><span>Recordar las voces que nombre<small>Solo en esta libreta, cifradas</small></span></button>${id==='m1'?`<button class="btn xs ghost">${ic('sparkles',12)}Pedir nombres a Quill</button>`:''}</div></div></div>
     ${!pending.length?`<div class="done">${ic('circle-check',14)}<span class="names">${ks.map(k=>chip(m,k,'nopop')).join('')}</span></div>`:''}</div>`;
@@ -1394,8 +1394,9 @@ function replayNames(){
   later(1100,()=>{
     m2=real;renderVoc(win,m2,'m2',true);
     ['a','c','b'].forEach((k,j)=>later(j*260,()=>swapChips(win,m2,k,true)));
+    wireMeeting(win,m2,'m2');
   });
-  wireMeeting(win,m2,'m2');
+  win.onclick=null;
 }
 const tabs1=()=>`<div class="vtab on">${ic('video',15)}<span>Llamada de diseño</span></div><div class="vtab">${ic('file-text',15)}<span>Hoja de ruta 2027</span></div>`;
 const tabs2=()=>`<div class="vtab on">${ic('video',15)}<span>Revisión semanal</span></div><div class="vtab">${ic('video',15)}<span>Llamada de diseño</span></div>`;
