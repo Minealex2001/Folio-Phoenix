@@ -271,7 +271,7 @@ impl QuillHub {
         if c.kind == ProviderKind::Copilot {
             facts.push(c.custom_url().map(|u| u.trim_start_matches("https://").to_string()).unwrap_or_else(|| "github.com".into()));
             // Ajustes › Quill › Herramientas externas › «Dejar que GitHub Copilot use herramientas»
-            facts.push(if self.prefs.copilot_tools { "con herramientas (te pregunta antes de cada uso)".into() } else { "solo preguntar, sin herramientas".into() });
+            facts.push(if self.prefs.copilot_tools { "con las herramientas de Quill (los cambios, con tus permisos)".into() } else { "solo preguntar, sin herramientas".into() });
         }
         if c.kind.needs_key() {
             facts.push(match keys::known(&c.id) {

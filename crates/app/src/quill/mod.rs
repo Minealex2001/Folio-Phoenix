@@ -50,6 +50,8 @@ pub mod mcp_glue;
 pub mod settings_mcp;
 // Quill using other apps' MCP servers: the client glue and Ajustes › Quill › «Herramientas externas (MCP)».
 pub mod ext_mcp;
+// Quill's own tools for GitHub Copilot inside Quill: a private MCP server per question on the chat's host.
+pub mod copilot_bridge;
 pub mod settings_ext_mcp;
 mod models;
 mod panel;

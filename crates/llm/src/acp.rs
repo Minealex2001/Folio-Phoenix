@@ -35,8 +35,19 @@
 //! model as `<server>-<tool>`), built-in tools included in the filter.
 //!
 //! With [`AcpTools`] («Dejar que Copilot use herramientas», off by default) `session/new` carries the MCP servers the
-//! app passes (the external servers enabled for Quill and Folio's own local server) and only their tools are
-//! available; Copilot's shell and file tools stay off. Every `session/request_permission` goes to
+//! app passes (the external servers enabled for Quill and Quill's own tools, served for the question by a private
+//! Folio server on 127.0.0.1 with a random token: the app's `quill/copilot_bridge.rs`) and only their tools are
+//! available; Copilot's shell and file tools stay off. While Folio's server serves a call (it may wait for the user on
+//! a permission card) [`AcpTools::busy`] is above zero and Copilot's silence does not count as a timeout.
+//!
+//! The user's own Copilot configuration: «MCP servers from different sources are merged in priority order (highest
+//! first). When servers share a name, the higher-priority source takes precedence», with `~/.copilot/mcp-config.json`
+//! last (<https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference>, «MCP server
+//! loading priority», read 2026-12-16; the page does not say where the `mcpServers` of ACP `session/new` rank). Ajustes
+//! offers `copilot mcp add … folio …` to connect Folio's external server to Copilot, so a server named `folio` may be in
+//! that file: Quill's bridge is named `folioquill` (`folio_quill::prompt::AGENT_SERVER`) so it never shares a name,
+//! `--available-tools=` lists only the servers Folio passes, and `--disable-mcp-server=folio` («Disable a specific MCP
+//! server», same page) keeps the user's one from even being connected during Quill's questions. Every `session/request_permission` goes to
 //! [`AcpTools::on_permission`] (the app shows Quill's permission card and answers with one of the options the agent
 //! offered: `allow_once`, `allow_always` only if offered, `reject_once`), and `tool_call` / `tool_call_update`
 //! notifications to [`AcpTools::on_tool`]. Seen with 1.0.126: Copilot asks before every MCP tool call, with the
@@ -316,6 +327,9 @@ pub struct AcpTools {
     /// was stopped or the request cannot be shown.
     pub on_permission: Arc<dyn Fn(&PermissionAsk) -> Option<PermissionAnswer> + Send + Sync>,
     pub on_tool: Arc<dyn Fn(AcpToolEvent) + Send + Sync>,
+    /// How many tool calls Folio is serving now (its own MCP server may wait for the user on a permission card):
+    /// while it is above zero, Copilot's silence is not counted against the provider's timeout.
+    pub busy: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl AcpTools {
@@ -352,7 +366,16 @@ impl CopilotAcp {
     pub fn args(&self) -> Vec<String> {
         let names = self.tools.as_ref().map(|t| if t.available.is_empty() { t.names() } else { t.available.clone() }).unwrap_or_default();
         // attached value: a separate one is not read as the list (module docs)
-        let mut args = vec!["--acp".to_string(), "--stdio".to_string(), format!("--available-tools={}", names.join(",")), "--disable-builtin-mcps".to_string(), "--no-auto-update".to_string()];
+        // `--disable-mcp-server=folio`: Folio's external server, if the user added it to Copilot himself with the command
+        // Ajustes gives (`copilot mcp add … folio …`), is not even connected (module docs)
+        let mut args = vec![
+            "--acp".to_string(),
+            "--stdio".to_string(),
+            format!("--available-tools={}", names.join(",")),
+            "--disable-builtin-mcps".to_string(),
+            format!("--disable-mcp-server={USER_FOLIO_SERVER}"),
+            "--no-auto-update".to_string(),
+        ];
         let model = self.cfg.model.trim();
         if !model.is_empty() && model != DEFAULT_MODEL {
             args.push("--model".into());
@@ -395,6 +418,11 @@ impl CopilotAcp {
         }
     }
 }
+
+/// The name Ajustes › Quill › «Conectar otras apps» suggests for Folio's external server in the user's own Copilot
+/// configuration (`folio_mcp::client_config(ClientKind::Copilot, …)`). Never connected from Quill: Quill's own tools
+/// reach Copilot through the app's bridge, under another name.
+pub const USER_FOLIO_SERVER: &str = "folio";
 
 /// What the model picker offers when Copilot lists none: Copilot's own choice (its default or «auto»).
 pub const DEFAULT_MODEL: &str = "default";
@@ -850,6 +878,11 @@ impl Session {
             let line = match self.lines.recv_timeout(Duration::from_millis(100)) {
                 Ok(l) => l,
                 Err(RecvTimeoutError::Timeout) => {
+                    // a tool call of Folio's own server waiting for the user (a card) is not Copilot being silent
+                    if self.tools.as_ref().is_some_and(|t| t.busy.load(std::sync::atomic::Ordering::SeqCst) > 0) {
+                        idle = Instant::now();
+                        continue;
+                    }
                     if idle.elapsed() > self.timeout {
                         folio_log::warn("llm: GitHub Copilot not responding", &[("pid", self.child.id().into()), ("method", folio_log::text(method)), ("wait_s", self.timeout.as_secs().into())]);
                         return Err(LlmError::new(ErrorKind::Network, "GitHub Copilot tardó demasiado en responder.").with_detail(format!("no CLI messages in {} s waiting for the reply to {method}", self.timeout.as_secs())));
@@ -1202,7 +1235,7 @@ read l
         assert_eq!(prompt["method"], "session/prompt");
         assert!(prompt["params"]["prompt"][0]["text"].as_str().unwrap().ends_with("Usuario:\nHola"));
         let args = std::fs::read_to_string(format!("{}.args", log.display())).unwrap();
-        assert_eq!(args.trim(), "--acp --stdio --available-tools= --disable-builtin-mcps --no-auto-update --model gpt-x");
+        assert_eq!(args.trim(), "--acp --stdio --available-tools= --disable-builtin-mcps --disable-mcp-server=folio --no-auto-update --model gpt-x");
         assert_eq!(std::fs::read_to_string(format!("{}.host", log.display())).unwrap().trim(), "empresa.ghe.com");
         // Quill's own tools are not offered: it asks again without them
         let with_tools = ChatRequest { tools: vec![ToolSpec { name: "x".into(), description: String::new(), parameters: json!({}) }], ..Default::default() };
@@ -1244,14 +1277,15 @@ read l
         let events: Arc<Mutex<Vec<AcpToolEvent>>> = Arc::default();
         let (a2, e2) = (asked.clone(), events.clone());
         let tools = AcpTools {
-            mcp_servers: vec![json!({"name": "jira", "command": "jira-mcp", "args": [], "env": []}), json!({"type": "http", "name": "folio", "url": "http://127.0.0.1:1/mcp", "headers": []})],
+            mcp_servers: vec![json!({"name": "jira", "command": "jira-mcp", "args": [], "env": []}), json!({"type": "http", "name": "folioquill", "url": "http://127.0.0.1:1/mcp", "headers": []})],
             // per tool, as Folio passes them when the tools were listed
-            available: vec!["jira-search".into(), "folio".into()],
+            available: vec!["jira-search".into(), "folioquill".into()],
             on_permission: Arc::new(move |a| {
                 a2.lock().unwrap().push(a.clone());
                 Some(PermissionAnswer::AllowAlways)
             }),
             on_tool: Arc::new(move |e| e2.lock().unwrap().push(e)),
+            busy: Arc::default(),
         };
         let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: String::new(), model: String::new(), api_key: None, timeout: Duration::from_secs(10) };
         let p = CopilotAcp::with_cli(cfg, script.clone()).with_tools(tools);
@@ -1259,7 +1293,7 @@ read l
         p.chat(&ChatRequest { messages: vec![msg(Role::User, "Busca")], ..Default::default() }, &CancelToken::new(), &mut |e| if let ChatEvent::Token(t) = e { out.push_str(&t) }).unwrap();
         assert_eq!(out, "Hecho");
         let args = std::fs::read_to_string(format!("{}.args", log.display())).unwrap();
-        assert_eq!(args.trim(), "--acp --stdio --available-tools=jira-search,folio --disable-builtin-mcps --no-auto-update");
+        assert_eq!(args.trim(), "--acp --stdio --available-tools=jira-search,folioquill --disable-builtin-mcps --disable-mcp-server=folio --no-auto-update");
         let new: Value = serde_json::from_str(&std::fs::read_to_string(format!("{}.new", log.display())).unwrap()).unwrap();
         assert_eq!(new["params"]["mcpServers"][0]["name"], "jira");
         assert_eq!(new["params"]["mcpServers"][1]["type"], "http");
@@ -1274,6 +1308,49 @@ read l
         let ev = events.lock().unwrap().clone();
         assert_eq!(ev[0], AcpToolEvent::Started { id: "c1".into(), server: Some("jira".into()), tool: "search".into(), input: json!({"q": "x"}) });
         assert_eq!(ev[1], AcpToolEvent::Finished { id: "c1".into(), ok: true, text: "PROJ-1".into() });
+    }
+
+    /// While Folio serves a tool call (a card waiting for the user), Copilot's silence is not a timeout.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_call_waiting_for_the_user_is_not_a_timeout() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("copilot");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+read l; echo '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}}'
+read l; echo '{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s1"}}'
+read l
+sleep 3
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Listo"}}}}'
+echo '{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}'
+read l
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tools = |busy: Arc<AtomicUsize>| AcpTools {
+            mcp_servers: vec![json!({"type": "http", "name": "folioquill", "url": "http://127.0.0.1:1/mcp", "headers": []})],
+            available: vec!["folioquill".into()],
+            on_permission: Arc::new(|_| Some(PermissionAnswer::AllowOnce)),
+            on_tool: Arc::new(|_| {}),
+            busy,
+        };
+        let cfg = || ProviderConfig { kind: ProviderKind::Copilot, base_url: String::new(), model: String::new(), api_key: None, timeout: Duration::from_secs(1) };
+        let req = ChatRequest { messages: vec![msg(Role::User, "hola")], ..Default::default() };
+        // nobody waiting: three seconds of silence is too long
+        let idle = CopilotAcp::with_cli(cfg(), script.clone()).with_tools(tools(Arc::default()));
+        assert_eq!(idle.chat(&req, &CancelToken::new(), &mut |_| {}).unwrap_err().kind, ErrorKind::Network);
+        // a card waiting: the answer arrives
+        let busy = Arc::new(AtomicUsize::new(1));
+        let waiting = CopilotAcp::with_cli(cfg(), script.clone()).with_tools(tools(busy.clone()));
+        let mut out = String::new();
+        waiting.chat(&req, &CancelToken::new(), &mut |e| if let ChatEvent::Token(t) = e { out.push_str(&t) }).unwrap();
+        assert_eq!(out, "Listo");
+        busy.store(0, Ordering::SeqCst);
     }
 
     #[cfg(unix)]

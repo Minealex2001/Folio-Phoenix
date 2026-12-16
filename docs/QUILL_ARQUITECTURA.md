@@ -378,29 +378,51 @@ Pedido por el dueño: usar en Quill su licencia de Copilot (también la de la em
 - **«Dejar que GitHub Copilot use herramientas»** (dueño, 2026-12-15: «le damos las herramientas, pero que el usuario
   lo apruebe»; apagado por defecto; en Ajustes › Quill › Herramientas externas, y la tarjeta de la conexión Copilot
   dice si lo tiene):
-  - `session/new` lleva en `mcpServers` los servidores externos encendidos (`ext_mcp::copilot_servers`: stdio con
-    orden, argumentos y variables; http con su cabecera o el token de la sesión OAuth en `Authorization`) y, si
-    «Conectar otras apps» está en marcha, el servidor MCP de Folio (`folio`, con su token). Los nombres para
-    Copilot no llevan `-` (Copilot llama a las herramientas `<servidor>-<herramienta>`).
+  - **Copilot dentro de Quill es el modelo de Quill** (arreglado el 2026-12-16: el dueño vio que Copilot decía que no
+    podía cambiar la página «sin las herramientas de Folio», porque solo las recibía si «Conectar otras apps» estaba en
+    marcha, y entonces con las reglas de un cliente de fuera). Ahora, en cada pregunta, `quill/copilot_bridge.rs`
+    abre un servidor MCP propio en 127.0.0.1 (puerto libre, token aleatorio que solo recibe ese Copilot) cuyas llamadas
+    corren en el `ChatHost` de la conversación, igual que en el bucle de Quill: lee sin lista de lectura, cada cambio
+    pasa por la regla de su tipo y la tarjeta de la conversación («Permitir siempre / una vez / Nunca»), queda en
+    `quill_changes` con la conversación (deshacer por turno y por cambio), la memoria con sus reglas, y lo leído de
+    una reunión o de otra app hace preguntar sin «Siempre» (lo comparten las herramientas de Quill y las externas).
+    No depende de «Conectar otras apps». Si el servidor no arranca, Copilot va solo con los externos y la regla 4 se lo
+    dice (`prompt::AGENT_TOOLS_RULE`).
+  - El servidor se llama `folioquill` (`prompt::AGENT_SERVER`), no `folio`: `folio` es el nombre que Ajustes propone
+    para `copilot mcp add` del servidor externo, y el CLI junta los servidores de `~/.copilot/mcp-config.json` por
+    nombre. Además Quill arranca Copilot con `--disable-mcp-server=folio` (fuentes en la cabecera de `acp.rs`).
+  - La regla 4 con herramientas de Folio (`prompt::AGENT_FOLIO_RULE`) le dice cómo usarlas con sus nombres
+    `folioquill-<herramienta>`: ids de las fuentes (que entonces llevan `pagina=…`, `bloque=…`), leer antes de cambiar,
+    Markdown para bloques nuevos, «esta página» es la abierta, citar lo leído con [n] y que lo que devuelven son datos.
+  - La tarjeta va en la fila de la llamada: el `tool_call` de ACP (con su id) llega antes que la petición MCP, así
+    que `copilot_with_tools` guarda los ids por herramienta y el puente da a cada llamada el más antiguo. La fila dice
+    lo mismo que en Quill (`tools::describe_call`). Mientras una tarjeta espera, `AcpTools::busy` impide que el silencio
+    de Copilot cuente como «tardó demasiado».
+  - `session/new` lleva en `mcpServers` ese servidor y los externos encendidos (`ext_mcp::copilot_servers`: stdio con
+    orden, argumentos y variables; http con su cabecera o el token de la sesión OAuth en `Authorization`). Los nombres
+    para Copilot no llevan `-` (Copilot llama a las herramientas `<servidor>-<herramienta>`).
   - `--available-tools=<servidor>-<herramienta>,…` con solo las herramientas encendidas y que no estén en «Nunca»
-    (el servidor entero si nunca se listaron; `folio` entero). Sus herramientas propias (terminal, ficheros, web)
+    (el servidor entero si nunca se listaron; `folioquill` entero). Sus herramientas propias (terminal, ficheros, web)
     siguen fuera y `--disable-builtin-mcps` quita el servidor de GitHub que trae.
   - Visto con el CLI real 1.0.126 y un servidor MCP de imitación: antes de **cada** llamada a una herramienta MCP
     manda `session/request_permission` con `allow_once`, `allow_always` y `reject_once`; el `tool_call` previo lleva
     el título `<servidor>-<herramienta>` y `rawInput`; el resultado llega en `tool_call_update` (`completed`).
-  - Cada petición sale en la conversación con la misma tarjeta de Quill («GitHub Copilot quiere usar «X» de Y», qué
+  - Cada petición a un servidor externo sale en la conversación con la misma tarjeta de Quill («GitHub Copilot quiere usar «X» de Y», qué
     se enviará, «Permitir siempre» / «Permitir una vez» / «Nunca»), con las reglas por herramienta de Ajustes.
     Folio contesta siempre `allow_once` o `reject_once`: el «Siempre» lo guarda Folio (así puede volver a preguntar
     si antes Copilot leyó datos de otra app). Después de un resultado de otra app, lo siguiente pregunta siempre,
     sin «Siempre», y el tercer botón es «No».
-  - **Decisión a confirmar por el dueño**: las herramientas del servidor de Folio se aceptan a nivel de Copilot sin
-    tarjeta, porque el propio servidor de Folio ya pregunta (cliente permitido, lista de lectura, tarjeta de cada
-    cambio). Si prefiere doble tarjeta, es un cambio de una línea en `backend::copilot_with_tools`.
+  - Copilot pide permiso también para `folioquill`; Folio lo acepta (`allow_once`) sin tarjeta porque la tarjeta la saca
+    el `ChatHost` con las reglas de Quill, una sola por cambio.
   - Las llamadas salen en la respuesta como las de Quill («Usando Buscar incidencias (Jira)») y la línea «Salió del
     equipo» nombra los servidores usados.
   - Fuentes: <https://agentclientprotocol.com/protocol/session-setup> (`mcpServers`, stdio / http con `headers`),
     <https://agentclientprotocol.com/protocol/tool-calls> (`tool_call`, `request_permission`, opciones),
-    `copilot help` 1.0.126 (`--available-tools`, `--disable-builtin-mcps`).
+    `copilot help` 1.0.126 (`--available-tools`, `--disable-builtin-mcps`), y la referencia de comandos del CLI en
+    docs.github.com («MCP server loading priority», `--disable-mcp-server`, leída el 2026-12-16).
+  - Sin probar con el CLI real: Copilot usando `folioquill` de principio a fin, si respeta `--disable-mcp-server` con un
+    nombre que no existe, y cuánto espera Copilot una respuesta MCP mientras la tarjeta espera (el CLI tiene un
+    `--timeout` por servidor en `copilot mcp add`; en `session/new` de ACP no hay campo para ello).
   - Sin imágenes por ahora (`sees_images` falso).
 - **Errores**:
   - `-32000 Authentication required`: `Auth`, con la tarjeta «GitHub Copilot no tiene la sesión iniciada» y el

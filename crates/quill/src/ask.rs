@@ -31,11 +31,14 @@ pub struct AskOptions {
     /// The model is an agent that brings its own tools (GitHub Copilot with «Dejar que Copilot use herramientas»):
     /// rule 4 says it may use them and that Folio asks first ([`crate::prompt::AGENT_TOOLS_RULE`]).
     pub agent_tools: bool,
+    /// With `agent_tools`: the agent also has Quill's own tools (served by Folio, [`crate::prompt::AGENT_SERVER`]), so
+    /// rule 4 is [`crate::prompt::AGENT_FOLIO_RULE`] and the sources carry their ids (`pagina=…`, `bloque=…`).
+    pub agent_folio: bool,
 }
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), agent_tools: false }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), agent_tools: false, agent_folio: false }
     }
 }
 
@@ -73,11 +76,35 @@ pub fn answer_with(
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
 ) -> Result<Answer, LlmError> {
+    answer_with_more(provider, question, history, sources, today, opts, &Vec::new, cancel, on_token)
+}
+
+/// [`answer_with`] for an agent that reads with Folio's tools while it answers: `more()`, asked once the answer is
+/// complete, gives what those reads found (numbered after `sources`), so their `[n]` markers become citations too.
+#[allow(clippy::too_many_arguments)]
+pub fn answer_with_more(
+    provider: &dyn ChatProvider,
+    question: &str,
+    history: &[Turn],
+    sources: &[Source],
+    today: i64,
+    opts: &AskOptions,
+    more: &dyn Fn() -> Vec<Source>,
+    cancel: &CancelToken,
+    on_token: &mut dyn FnMut(&str),
+) -> Result<Answer, LlmError> {
     let mut messages = build_messages(question, history, sources, today, opts.history_chars);
     if opts.agent_tools
         && let Some(sys) = messages.first_mut().filter(|m| m.role == folio_llm::Role::System)
     {
-        sys.content = crate::prompt::with_agent_tools(&sys.content);
+        sys.content = crate::prompt::with_agent_tools(&sys.content, opts.agent_folio);
+    }
+    if opts.agent_tools
+        && opts.agent_folio
+        && let Some(last) = messages.last_mut().filter(|m| m.role == folio_llm::Role::User)
+    {
+        // the ids the agent needs to change something with Folio's tools
+        last.content = format!("{}\n\nPregunta: {}", crate::prompt::sources_block_ids(sources), question.trim());
     }
     crate::prompt::add_profile(&mut messages, &opts.profile);
     add_summary(&mut messages, opts.summary.as_deref());
@@ -103,7 +130,9 @@ pub fn answer_with(
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
-    let (text, citations, unknown) = postprocess(&raw, sources);
+    let extra = more();
+    let all: Vec<Source> = if extra.is_empty() { sources.to_vec() } else { sources.iter().cloned().chain(extra).collect() };
+    let (text, citations, unknown) = postprocess(&raw, &all);
     Ok(Answer { text, citations, unknown, provider: provider.kind(), model: provider.model().to_string(), egress: provider.egress(), truncated: done.truncated })
 }
 
@@ -320,6 +349,47 @@ mod tests {
         assert_eq!(c.iter().map(|c| c.n).collect::<Vec<_>>(), vec![2, 3, 1]);
         assert!(!u);
         assert_eq!(c[0].source.page_id.as_deref(), Some("p2"));
+    }
+
+    /// An agent answering with Folio's tools: rule 4 names them, the sources carry their ids, and what its reads found
+    /// (numbered after the sources) is cited too.
+    #[test]
+    fn agent_with_folio_tools_gets_ids_and_cites_its_reads() {
+        use folio_llm::ChatDone;
+        use std::sync::Mutex;
+        struct Rec(Mutex<Vec<folio_llm::Message>>);
+        impl ChatProvider for Rec {
+            fn kind(&self) -> ProviderKind {
+                ProviderKind::Copilot
+            }
+            fn egress(&self) -> Egress {
+                Egress::Cloud { provider: ProviderKind::Copilot }
+            }
+            fn model(&self) -> &str {
+                "x"
+            }
+            fn chat(&self, req: &ChatRequest, _c: &CancelToken, on: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
+                *self.0.lock().unwrap() = req.messages.clone();
+                on(ChatEvent::Token("Sí [1] y también [2].".into()));
+                Ok(ChatDone::default())
+            }
+            fn list_models(&self) -> Result<Vec<String>, LlmError> {
+                Ok(Vec::new())
+            }
+        }
+        let p = Rec(Mutex::default());
+        let opts = AskOptions { agent_tools: true, agent_folio: true, ..AskOptions::default() };
+        let a = answer_with_more(&p, "¿y?", &[], &[src(1)], 20_000, &opts, &|| vec![src(2)], &CancelToken::new(), &mut |_| {}).unwrap();
+        assert_eq!(a.citations.iter().map(|c| c.n).collect::<Vec<_>>(), vec![1, 2]);
+        let m = p.0.lock().unwrap().clone();
+        assert!(m[0].content.contains("folioquill-leer_pagina") && !m[0].content.contains("Solo puedes leer"));
+        assert!(m.last().unwrap().content.contains("pagina=\"p1\""), "{}", m.last().unwrap().content);
+        // without Folio's tools: no ids, rule 4 says it cannot change the notebook, a read it did not make is not cited
+        let opts = AskOptions { agent_tools: true, ..AskOptions::default() };
+        let a = answer_with(&p, "¿y?", &[], &[src(1)], 20_000, &opts, &CancelToken::new(), &mut |_| {}).unwrap();
+        assert_eq!(a.citations.len(), 1);
+        let m = p.0.lock().unwrap().clone();
+        assert!(m[0].content.contains("no puedes crear") && !m.last().unwrap().content.contains("pagina="));
     }
 
     #[test]

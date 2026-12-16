@@ -647,7 +647,8 @@ pub struct CopilotServer {
 
 /// The external servers for Copilot (blocking: reads the keyring and may refresh a sign-in).
 pub fn copilot_servers(prefs: &ExtPrefs) -> Vec<CopilotServer> {
-    let mut used: Vec<String> = vec!["folio".into()];
+    // (`folio`: the name Ajustes suggests for Folio's external server in the user's own Copilot set-up; the other, Quill's own tools)
+    let mut used: Vec<String> = vec!["folio".into(), folio_quill::prompt::AGENT_SERVER.into()];
     let mut out = Vec::new();
     for s in prefs.servers.iter().filter(|s| s.enabled) {
         let base = external::server_slug(&s.name).replace('-', "_").to_lowercase();
