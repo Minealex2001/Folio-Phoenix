@@ -138,6 +138,8 @@ pub struct SettingsView {
     /// «Integraciones» of the open notebook (the app owns it; see `integrations_view.rs`).
     pub(crate) integ: Option<Entity<crate::integrations_view::IntegrationsView>>,
     integ_sub: Option<Subscription>,
+    /// Ajustes › Reuniones › Grabación: the open device dropdown (see `meeting_settings.rs`).
+    pub(crate) dev_menu: crate::meeting_settings::DeviceMenu,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -188,6 +190,7 @@ impl SettingsView {
             crash_note: Default::default(),
             integ: None,
             integ_sub: None,
+            dev_menu: Default::default(),
         };
         let hold = tokens(cx).motion_base;
         me.presence.set(true, hold, cx);
@@ -670,7 +673,7 @@ impl SettingsView {
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
-            Cat::Meetings => SettingsSection::new(crate::meeting_settings::settings_page(cx).label()).child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
+            Cat::Meetings => SettingsSection::new(crate::meeting_settings::settings_page(cx).label()).child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), &self.dev_menu, cx)).into_any_element(),
             // Each sub-page of «Quill e IA» on its own (the sidebar lists them under it).
             Cat::Quill => {
                 let page = crate::quill::settings_page(cx);
