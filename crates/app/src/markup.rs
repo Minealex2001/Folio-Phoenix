@@ -28,6 +28,26 @@ pub struct Seg {
     pub marker: bool,
     /// The label of a page mention drawn folded (set by `fold::Fold`, never by `parse`).
     pub chip: bool,
+    /// An inline formula `\( … \)` (the whole source is one segment, with `marks.math`): how the
+    /// editor shows it. `parse` says `Code`; the editor's display decides the rest.
+    pub math: Math,
+}
+
+/// How a formula's segment is drawn in the block being edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Math {
+    /// Not a formula.
+    #[default]
+    No,
+    /// Its source, as text (the caret is in it): with this opacity (255 = opaque), which rises
+    /// while the source fades in.
+    Code(u8),
+    /// Its source, dimmed: the drawing is on its way.
+    Pending,
+    /// Its source with a wavy red line: it does not draw (the message is in a tooltip).
+    Error,
+    /// Invisible placeholder text the width of the drawing, which is painted over it.
+    Drawn,
 }
 
 /// A link `[text](url)` or page mention `[@Title](folio://open/id)` of the source, with the two
@@ -60,6 +80,8 @@ pub struct Parsed {
     pub constructs: Vec<Construct>,
     /// Links and mentions with an address, in source order, none spanning a line break.
     pub links: Vec<LinkSpan>,
+    /// Inline formulas `\( … \)`, whole (delimiters included), in source order, one line each.
+    pub maths: Vec<Range<usize>>,
 }
 
 struct Parser<'a> {
@@ -69,6 +91,7 @@ struct Parser<'a> {
     segs: Vec<Seg>,
     constructs: Vec<Construct>,
     links: Vec<LinkSpan>,
+    maths: Vec<Range<usize>>,
     _text: &'a str,
 }
 
@@ -88,6 +111,7 @@ pub fn parse(text: &str) -> Parsed {
         segs: Vec::new(),
         constructs: Vec::new(),
         links: Vec::new(),
+        maths: Vec::new(),
         _text: text,
     };
     p.range(0, n, Marks::default(), false, 0);
@@ -98,7 +122,7 @@ pub fn parse(text: &str) -> Parsed {
         }
         if let Some(last) = segs.last_mut() {
             let last: &mut Seg = last;
-            if last.marks == s.marks && last.link == s.link && last.marker == s.marker {
+            if last.marks == s.marks && last.link == s.link && last.marker == s.marker && !s.marks.math {
                 last.range.end = s.range.end;
                 continue;
             }
@@ -109,6 +133,7 @@ pub fn parse(text: &str) -> Parsed {
         segs,
         constructs: p.constructs,
         links: p.links,
+        maths: p.maths,
     }
 }
 
@@ -140,8 +165,30 @@ fn find_code_close(chars: &[char], start: usize, n: usize, end: usize) -> Option
     None
 }
 
+/// For `\(` at `i`: the index just past the closing `\)` of an inline formula (on one line, not
+/// blank; `\\` inside is a pair). Same rule as the core parser's.
+pub(crate) fn find_math_close(chars: &[char], i: usize, end: usize) -> Option<usize> {
+    if i + 1 >= end || chars[i] != '\\' || chars[i + 1] != '(' {
+        return None;
+    }
+    let mut j = i + 2;
+    while j + 1 < end {
+        match chars[j] {
+            // A code span binds tighter: `\(a` b\)` is no formula.
+            '\n' | '`' => return None,
+            '\\' if chars[j + 1] == ')' => {
+                return chars[i + 2..j].iter().any(|c| !c.is_whitespace()).then_some(j + 2);
+            }
+            '\\' => j += 2,
+            _ => j += 1,
+        }
+    }
+    None
+}
+
 fn skip_special(chars: &[char], i: usize, end: usize) -> Option<usize> {
     match chars[i] {
+        '\\' if find_math_close(chars, i, end).is_some() => find_math_close(chars, i, end),
         '\\' if i + 1 < end && is_punct(chars[i + 1]) => Some(i + 2),
         '`' => {
             let n = run_len(chars, i, end, '`');
@@ -321,6 +368,7 @@ impl Parser<'_> {
                 link,
                 marker,
                 chip: false,
+                math: Math::No,
             });
         }
     }
@@ -342,6 +390,17 @@ impl Parser<'_> {
         while i < end {
             let c = self.chars[i];
             match c {
+                '\\' if find_math_close(&self.chars, i, end).is_some() => {
+                    let after = find_math_close(&self.chars, i, end).unwrap_or(i + 2);
+                    self.emit(lit, i, marks, link, false);
+                    let mut m = marks;
+                    m.math = true;
+                    let range = self.offs[i]..self.offs[after];
+                    self.maths.push(range.clone());
+                    self.segs.push(Seg { range, marks: m, link, marker: false, chip: false, math: Math::Code(255) });
+                    i = after;
+                    lit = i;
+                }
                 '\\' if i + 1 < end && is_punct(self.chars[i + 1]) => {
                     self.emit(lit, i, marks, link, false);
                     self.emit(i, i + 1, marks, link, true);
@@ -605,6 +664,35 @@ pub fn toggle_marker(text: &str, sel: Range<usize>, marker: &str) -> (String, Ra
     (out, inner.start + m..inner.end + m)
 }
 
+/// The ∑ button and the `/` command: wrap the selection in `\( … \)` (the caret goes after it, so
+/// the formula is drawn at once), or with an empty selection insert `\(\)` with the caret inside.
+/// Inside a formula (caret or selection) it is unwrapped instead, its source selected.
+pub fn toggle_math(text: &str, sel: Range<usize>) -> (String, Range<usize>) {
+    let sel = crate::text::clamp_char(text, sel.start.min(sel.end))..crate::text::clamp_char(text, sel.start.max(sel.end));
+    let parsed = parse(text);
+    let inside = |m: &&Range<usize>| {
+        if sel.is_empty() { m.start < sel.start && sel.start < m.end } else { m.start <= sel.start && sel.end <= m.end }
+    };
+    if let Some(m) = parsed.maths.iter().find(inside) {
+        let inner = m.start + 2..m.end - 2;
+        let out = format!("{}{}{}", &text[..m.start], &text[inner.clone()], &text[m.end..]);
+        return (out, m.start..m.start + inner.len());
+    }
+    if sel.is_empty() {
+        let c = sel.start;
+        if text[..c].ends_with("\\(") && text[c..].starts_with("\\)") {
+            let out = format!("{}{}", &text[..c - 2], &text[c + 2..]);
+            return (out, c - 2..c - 2);
+        }
+        let out = format!("{}\\(\\){}", &text[..c], &text[c..]);
+        return (out, c + 2..c + 2);
+    }
+    let inner = trim_range(text, &sel);
+    let out = format!("{}\\({}\\){}", &text[..inner.start], &text[inner.clone()], &text[inner.end..]);
+    let after = inner.end + 4;
+    (out, after..after)
+}
+
 // ---------------------------------------------------------------------------
 // Splitting inside a formatted run
 // ---------------------------------------------------------------------------
@@ -660,6 +748,7 @@ mod tests {
             if let Some(last) = out.last_mut()
                 && last.1 == s.marks
                 && last.2 == s.link
+                && !s.marks.math
             {
                 last.0.push_str(t);
                 continue;
@@ -701,6 +790,10 @@ mod tests {
         "line one\n**line** two\n",
         "* a *b* c",
         "a*b*c **",
+        r"a \(x^2\) b \(y\)\(z\) c",
+        r"**b \(a*b*c\) d** [l \(]\) y](u) `\(c\)` \\(e\)",
+        r"\(unclosed and \( \) and \(a\\) and \(ok \\ x\)",
+        "\\(across\nlines\\)",
     ];
 
     #[test]
@@ -713,7 +806,7 @@ mod tests {
 
     #[test]
     fn matches_core_on_random_inputs() {
-        let alphabet: Vec<char> = "ab *_~`[]()<u>/\\\n😀é日".chars().collect();
+        let alphabet: Vec<char> = "ab *_~`[]()<u>/\\\\((\n😀é日".chars().collect();
         let mut state = 0x1234_5678_9abc_def0u64;
         for _ in 0..4000 {
             let mut s = String::new();
@@ -825,6 +918,54 @@ mod tests {
         assert_eq!((l.as_str(), r.as_str()), ("*a*", "*b*"));
         let (l, r) = split_text("*abc*", 3);
         assert_eq!((l.as_str(), r.as_str()), ("*ab*", "*c*"));
+    }
+
+    #[test]
+    fn inline_maths_parse() {
+        let src = r"a \(x^2\) b `\(c\)` \(\) \(d\";
+        let p = parse(src);
+        assert_eq!(p.maths, vec![2..9]);
+        // One that would close inside a code span is no formula.
+        assert!(parse(r"\(x + `\(no\)`").maths.is_empty());
+        let seg = p.segs.iter().find(|s| s.marks.math).unwrap();
+        assert_eq!((seg.range.clone(), seg.math, seg.marker), (2..9, Math::Code(255), false));
+        // Several per line, each its own segment; one inside bold keeps the bold.
+        let p = parse(r"**\(a\)\(b\)** \(c\)");
+        assert_eq!(p.maths, vec![2..7, 7..12, 15..20]);
+        assert_eq!(p.segs.iter().filter(|s| s.marks.math).count(), 3);
+        assert!(p.segs.iter().filter(|s| s.marks.math).take(2).all(|s| s.marks.bold));
+        // A link label with a formula holding `]`: still one link, its label has the formula.
+        let p = parse(r"[x \(]\) y](https://e.com) z");
+        assert_eq!(p.links.len(), 1);
+        assert_eq!(p.maths, vec![3..8]);
+        // Escapes stay escapes; an escaped backslash before `(` is not a formula.
+        assert!(parse(r"\\(x\) \*a\*").maths.is_empty());
+        // A click on the display (marker-free) text maps into the formula's source.
+        let src = r"**a** \(x\)";
+        let p = parse(src);
+        assert_eq!(display_to_source(&p, src, 2), 6);
+        assert_eq!(display_to_source(&p, src, 4), 8);
+    }
+
+    #[test]
+    fn toggle_math_wraps_inserts_and_unwraps() {
+        let (t, s) = toggle_math("area pi r^2 here", 5..11);
+        assert_eq!(t, r"area \(pi r^2\) here");
+        assert_eq!(s, 15..15, "caret after the formula");
+        let (t, s) = toggle_math("ab", 1..1);
+        assert_eq!(t, r"a\(\)b");
+        assert_eq!(s, 3..3);
+        // Again in the empty pair: removed.
+        assert_eq!(toggle_math(&t, s), ("ab".into(), 1..1));
+        // Inside a formula (caret or selection): unwrapped, its source selected.
+        let src = r"x \(a+b\) y";
+        assert_eq!(toggle_math(src, 5..5), ("x a+b y".into(), 2..5));
+        assert_eq!(toggle_math(src, 4..7), ("x a+b y".into(), 2..5));
+        assert_eq!(toggle_math(src, 2..9), ("x a+b y".into(), 2..5));
+        // At its edges the caret is outside: a new pair.
+        assert_eq!(toggle_math(src, 9..9).0, r"x \(a+b\)\(\) y");
+        let _ = toggle_math("é", 1..1);
+        let _ = toggle_math("", 0..0);
     }
 
     #[test]

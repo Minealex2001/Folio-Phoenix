@@ -16,6 +16,7 @@
 //! - `tags`: array of strings, trimmed, no duplicates.
 //! - `fullWidth`: `true` (absent = normal width).
 //! - `propsCollapsed`: `true` (absent = the properties section is open).
+//! - `locked`: `true` (absent = editable): a locked page is read-only for every writer of the app.
 
 use anyhow::{Result, bail};
 use folio_core::PageMeta;
@@ -25,7 +26,7 @@ use serde_json::{Map, Value};
 use crate::store::{Store, extra_from_sql, log_op};
 
 /// The `extra` keys `set_page_field` accepts.
-pub const PAGE_FIELDS: &[&str] = &["description", "cover", "isFolder", "properties", "tags", "fullWidth", "propsCollapsed"];
+pub const PAGE_FIELDS: &[&str] = &["description", "cover", "isFolder", "properties", "tags", "fullWidth", "propsCollapsed", "locked"];
 
 /// Property types of the previous Folio, in its order.
 pub const PROPERTY_TYPES: &[&str] = &["text", "number", "date", "select", "status", "url", "checkbox", "multi_select"];
@@ -43,7 +44,7 @@ fn check(key: &str, v: &Value) -> Result<()> {
             matches!(o.get("kind").and_then(Value::as_str), Some("color" | "image"))
                 && o.get("value").is_some_and(Value::is_string)
         }),
-        "isFolder" | "fullWidth" | "propsCollapsed" => v.is_boolean(),
+        "isFolder" | "fullWidth" | "propsCollapsed" | "locked" => v.is_boolean(),
         "properties" => v.as_array().is_some_and(|a| {
             a.iter().all(|p| {
                 p.get("id").is_some_and(Value::is_string)
@@ -69,7 +70,7 @@ fn normalise(key: &str, v: Option<Value>) -> Option<Value> {
             let s = s.trim().to_string();
             (!s.is_empty()).then_some(Value::String(s))
         }
-        ("isFolder" | "fullWidth" | "propsCollapsed", Some(Value::Bool(false))) => None,
+        ("isFolder" | "fullWidth" | "propsCollapsed" | "locked", Some(Value::Bool(false))) => None,
         ("tags", Some(Value::Array(a))) => {
             let mut seen = Vec::<String>::new();
             for t in a.into_iter().filter_map(|t| t.as_str().map(|s| s.trim().to_string())) {
@@ -109,6 +110,11 @@ impl Store {
             trashed_at: trashed.and_then(|t| serde_json::from_str::<Value>(&t).ok()),
             extra: extra_from_sql(extra)?,
         }))
+    }
+
+    /// The page is locked (`locked: true`); a missing page counts as unlocked.
+    pub fn page_locked(&self, page_id: &str) -> Result<bool> {
+        Ok(self.page_meta(page_id)?.is_some_and(|m| m.extra.get("locked").and_then(Value::as_bool) == Some(true)))
     }
 
     /// Set (or with `None`, remove) one of `PAGE_FIELDS` in the page's meta. Empty values
@@ -233,6 +239,19 @@ mod tests {
         assert!(s.set_page_field(&p.id, "properties", Some(json!([{"id": "1", "name": "n", "type": "text", "visibility": "sometimes"}]))).is_err());
         s.set_page_field(&p.id, "properties", Some(json!([{"id": "1", "name": "Etiquetas", "type": "multi_select", "value": ["a"], "visibility": "hideEmpty"}]))).unwrap();
         s.set_page_field(&p.id, "propsCollapsed", Some(json!(true))).unwrap();
+    }
+
+    #[test]
+    fn locking_a_page_is_stored_and_unlocking_removes_the_key() {
+        let (_d, mut s) = store();
+        let p = s.create_page(None, "A").unwrap();
+        assert!(!s.page_locked(&p.id).unwrap());
+        s.set_page_field(&p.id, "locked", Some(json!(true))).unwrap();
+        assert!(s.page_locked(&p.id).unwrap());
+        assert!(s.set_page_field(&p.id, "locked", Some(json!("si"))).is_err());
+        s.set_page_field(&p.id, "locked", Some(json!(false))).unwrap();
+        assert!(!s.page_meta(&p.id).unwrap().unwrap().extra.contains_key("locked"));
+        assert!(!s.page_locked("nope").unwrap());
     }
 
     #[test]

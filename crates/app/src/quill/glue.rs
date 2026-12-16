@@ -288,7 +288,8 @@ impl FolioApp {
             let h = self.quill.hub.read(cx);
             let panel_quill = self.panel.is_open() && self.panel_tab == super::TAB_QUILL;
             let page_id = page.as_ref().map(|p| p.page_id.as_str());
-            self.quill_available(cx) && !full && !panel_quill && h.prefs.corner.shown_on(page_id)
+            // (modo zen leaves only the page)
+            self.quill_available(cx) && !full && !panel_quill && self.zen.is_none() && h.prefs.corner.shown_on(page_id)
         };
         let inset = self.side_inset(cx);
         let docked = self.page_chrome() && self.quill.hub.read(cx).prefs.corner.in_rail;

@@ -418,6 +418,23 @@ fn set_status(m: &mut Map<String, Value>, status: &str) {
 
 /// Check a change call and build what the card shows. `Err` is a Spanish message for the model.
 pub fn plan(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, String> {
+    let p = plan_inner(store, call, ctx)?;
+    refuse_if_locked(store, &p)?;
+    Ok(p)
+}
+
+/// A locked page (`locked` in its meta) is read-only for Quill and MCP too: every change that names a page is refused here
+/// (and again in `apply`, in case it was locked while the card waited for an answer).
+fn refuse_if_locked(store: &Store, plan: &Plan) -> Result<(), String> {
+    let Some(id) = &plan.page_id else { return Ok(()) };
+    if store.page_locked(id).map_err(db_err)? {
+        let title = live_page_title(store, id).unwrap_or_default();
+        return Err(format!("La página «{}» está bloqueada: el usuario tiene que desbloquearla antes de que se pueda cambiar.", short(&title)));
+    }
+    Ok(())
+}
+
+fn plan_inner(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, String> {
     let def = tools::find(&call.name).ok_or_else(|| format!("No existe la herramienta «{}».", call.name))?;
     let action = def.action.ok_or_else(|| format!("«{}» solo lee: no hace falta permiso.", call.name))?;
     let m = object_args(call)?;
@@ -965,6 +982,7 @@ fn applied(plan: &Plan, undo: Undo, snapshot_id: Option<i64>, page_id: Option<St
 
 /// Make the change (the user allowed it). Takes the page's history snapshot first.
 pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
+    refuse_if_locked(store, plan)?;
     match &plan.op {
         Op::AddBlocks { page_id, after, blocks } => {
             live_page_title(store, page_id)?;

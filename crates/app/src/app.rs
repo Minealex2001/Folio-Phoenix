@@ -54,7 +54,10 @@ actions!(
         CancelTrash,
         CloseTab,
         NextTab,
-        PrevTab, ToggleQuill
+        PrevTab, ToggleQuill,
+        ToggleZen,
+        NavBack,
+        NavForward
     ]
 );
 
@@ -78,6 +81,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("p"), OpenSearch, Some(ROOT_CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("j"), ToggleQuill, Some(ROOT_CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("w"), CloseTab, Some(ROOT_CONTEXT)),
+        KeyBinding::new("f11", ToggleZen, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::nav_history::keys(cfg!(target_os = "macos")).0, NavBack, Some(ROOT_CONTEXT)),
+        KeyBinding::new(crate::nav_history::keys(cfg!(target_os = "macos")).1, NavForward, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-tab", NextTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("ctrl-shift-tab", PrevTab, Some(ROOT_CONTEXT)),
         KeyBinding::new("delete", TrashSelected, Some(SIDEBAR_CONTEXT)),
@@ -266,7 +272,27 @@ pub struct FolioApp {
     /// Pending (debounced) push of the page list to the page view, for `@` mentions.
     dir_task: Option<Task<()>>,
     _status_task: Option<Task<()>>,
+    /// Back and forward through the pages and screens shown (`nav_history.rs`).
+    pub(crate) nav: crate::nav_history::NavHistory,
+    /// A visit is waiting to be noted (once the current change has settled).
+    nav_pending: bool,
+    /// Modo zen: only the page, full screen (never kept across restarts).
+    pub(crate) zen: Option<Zen>,
+    /// Last time the mouse moved in zen: the exit button shows for a moment after it.
+    pub(crate) zen_moved: Option<Instant>,
+    /// The pointer is over the exit button (it does not fade then).
+    pub(crate) zen_hover: bool,
+    zen_fade: Option<Task<()>>,
 }
+
+/// Modo zen is on.
+pub(crate) struct Zen {
+    /// Zen put the window in full screen (leaving zen restores it; a window already full stays so).
+    made_fullscreen: bool,
+}
+
+/// How long the zen exit button stays after the mouse stops.
+pub(crate) const ZEN_EXIT_SHOWN: Duration = Duration::from_secs(2);
 
 /// Run store code, turning both errors and panics into a displayable message.
 fn guarded<T>(f: impl FnOnce() -> anyhow::Result<T>) -> Result<T, String> {
@@ -362,6 +388,13 @@ impl FolioApp {
                     ("Abrir", f)
                 });
                 this.toast(message.clone(), tone, action, cx);
+            }
+            // an edit was tried on a locked page: say so, and offer to unlock it
+            PageEvent::Locked => {
+                let unlock: crate::toasts::ToastFn = Rc::new(|this: &mut FolioApp, cx: &mut Context<FolioApp>| {
+                    this.page.update(cx, |p, cx| p.set_locked(false, cx));
+                });
+                this.toast("Página bloqueada", folio_ui::overlays::ToastTone::Neutral, Some(("Desbloquear", unlock)), cx);
             }
             PageEvent::BenchFrame => {
                 // Round 1 is the cold open (fonts, glyphs); later rounds reopen
@@ -474,6 +507,12 @@ impl FolioApp {
             op_task: None,
             dir_task: None,
             _status_task: None,
+            nav: Default::default(),
+            nav_pending: false,
+            zen: None,
+            zen_moved: None,
+            zen_hover: false,
+            zen_fade: None,
         };
         match startup.source {
             Source::Stress(n) => this.start_stress(n, cx),
@@ -792,6 +831,8 @@ impl FolioApp {
             let ids: HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
             self.expanded.retain(|id| ids.contains(id.as_str()));
         }
+        let ids: HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
+        self.nav.retain_pages(|id| ids.contains(id));
         self.recompute_visible();
     }
 
@@ -872,11 +913,12 @@ impl FolioApp {
             self.show_folder(ix, cx);
             return;
         }
-        self.show_page_view(cx);
         let Some(ix) = self.rows.iter().position(|r| r.id == id) else {
+            // (the screen stays until the page is known: back and forward never see a page that was not opened)
             self.reload_tree(Some(OpenAfter { id: id.to_string(), dest, block, edit_title }), cx);
             return;
         };
+        self.show_page_view(cx);
         let title = self.rows[ix].display_title();
         let already_shown = self.current_page_id() == Some(id);
         if already_shown && block.is_none() && !edit_title {
@@ -1026,6 +1068,7 @@ impl FolioApp {
                 Err(e) => p.set_error(format!("No se pudo cargar esta página: {e}"), cx),
             });
         }));
+        self.nav_note(cx);
         cx.notify();
     }
 
@@ -1325,5 +1368,136 @@ impl FolioApp {
             let id = self.rows[ix].id.clone();
             self.go_to(&id, Dest::Current, None, false, cx);
         }
+    }
+}
+
+// -- back and forward, modo zen --------------------------------------------------------------------
+
+impl FolioApp {
+    /// Where back and forward would come back to now (a version preview or a meeting are not places).
+    fn nav_here(&self) -> Option<crate::nav_history::Place> {
+        use crate::nav_history::Place;
+        use crate::screens::MainView;
+        match self.screens.main {
+            MainView::Page => self.current_page_id().map(|id| Place::Page(id.to_string())),
+            MainView::Preview | MainView::Meeting => None,
+            m => Some(Place::Screen(m)),
+        }
+    }
+
+    /// The page or screen shown changed: noted once everything of this change has happened (opening a page
+    /// passes through the page view with the old tab first; only where it ends counts).
+    pub(crate) fn nav_note(&mut self, cx: &mut Context<Self>) {
+        if self.nav_pending {
+            return;
+        }
+        self.nav_pending = true;
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                this.nav_pending = false;
+                let (back, fwd) = (this.nav.can_back(), this.nav.can_forward());
+                if let Some(place) = this.nav_here() {
+                    this.nav.visit(place);
+                }
+                if (back, fwd) != (this.nav.can_back(), this.nav.can_forward()) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+    }
+
+    /// Back (`-1`) or forward (`1`). Never under a dialog, a menu or the search.
+    pub(crate) fn nav_step(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::nav_history::Place;
+        use crate::screens::MainView;
+        if self.menu.is_open() || self.search.is_some() || self.trash_target.is_some() || folio_ui::overlays::modal_shown(window, cx) {
+            return;
+        }
+        let Some(place) = self.nav.step(delta).cloned() else { return };
+        crate::diag::debug("nav: step", &[("delta", (delta as i64).into())]);
+        match place {
+            // (its tab, if it has one, remembers its scroll)
+            Place::Page(id) => self.go_to(&id, Dest::Current, None, false, cx),
+            Place::Screen(MainView::Trash) => self.open_trash(window, cx),
+            Place::Screen(view) => self.show_main(view, cx),
+        }
+        cx.notify();
+    }
+
+    /// Zen only covers a page.
+    fn zen_fits(&self) -> bool {
+        self.screens.main == crate::screens::MainView::Page && self.current_page_id().is_some()
+    }
+
+    pub(crate) fn zen_toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.zen.is_some() {
+            self.zen_leave(window, cx);
+        } else if self.zen_fits() {
+            let made_fullscreen = !window.is_fullscreen();
+            if made_fullscreen {
+                window.toggle_fullscreen();
+            }
+            crate::diag::info("zen: on", &[("fullscreen", made_fullscreen.into())]);
+            self.zen = Some(Zen { made_fullscreen });
+            self.page.update(cx, |p, cx| p.set_zen(true, cx));
+            self.zen_mouse_moved(cx);
+            self.zen_keep_keys(window, cx);
+            self.quill_tick(cx);
+            cx.notify();
+        }
+    }
+
+    /// The keys go to the page unless it has them already: after a menu the focus is left on a layer that is
+    /// gone, and then no shortcut of the window (F11 to leave zen) is reached.
+    fn zen_keep_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.page.read(cx).focus_handle.clone();
+        if !focus.contains_focused(window, cx) {
+            window.focus(&focus, cx);
+        }
+    }
+
+    pub(crate) fn zen_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(zen) = self.zen.take() else { return };
+        // A window the user took out of full screen meanwhile stays as it is.
+        if zen.made_fullscreen && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        crate::diag::info("zen: off", &[]);
+        self.zen_moved = None;
+        self.zen_hover = false;
+        self.zen_fade = None;
+        self.page.update(cx, |p, cx| p.set_zen(false, cx));
+        self.zen_keep_keys(window, cx);
+        self.quill_tick(cx);
+        cx.notify();
+    }
+
+    /// Every frame: zen ends when the page goes (another screen, no tab, the notebook locked).
+    pub(crate) fn zen_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.zen.is_some() && !self.zen_fits() {
+            self.zen_leave(window, cx);
+        }
+    }
+
+    /// The mouse moved in zen: the exit button shows, and fades once it has been still for a moment.
+    pub(crate) fn zen_mouse_moved(&mut self, cx: &mut Context<Self>) {
+        if self.zen.is_none() {
+            return;
+        }
+        let was_shown = self.zen_exit_shown();
+        self.zen_moved = Some(Instant::now());
+        if !was_shown {
+            cx.notify();
+        }
+        self.zen_fade = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ZEN_EXIT_SHOWN).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
+    }
+
+    pub(crate) fn zen_exit_shown(&self) -> bool {
+        self.zen_hover || self.zen_moved.is_some_and(|m| m.elapsed() < ZEN_EXIT_SHOWN)
     }
 }

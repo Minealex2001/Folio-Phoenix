@@ -40,6 +40,10 @@ pub struct Fold {
     links: Vec<LinkSpan>,
     /// Their hidden parts, in source order.
     hid: Vec<Hid>,
+    /// Inline formulas drawn folded (nothing of their source is hidden: `inline_math` swaps it for
+    /// placeholder text of the same length), as spans with `\(` for `open` and `\)` for `close`.
+    /// For the caret they are one unit like a folded link (`inside`, `ending_at`...).
+    maths: Vec<LinkSpan>,
 }
 
 impl Fold {
@@ -59,9 +63,36 @@ impl Fold {
                 before += range.len();
             }
         }
-        Fold { links: folded, hid }
+        Fold { links: folded, hid, maths: Vec::new() }
     }
 
+    /// Also fold the inline formulas `maths` (whole source ranges) without an anchor strictly inside.
+    pub fn with_maths(mut self, maths: &[Range<usize>], anchors: &[usize]) -> Fold {
+        self.maths = maths
+            .iter()
+            .filter(|m| m.len() >= 4 && !anchors.iter().any(|&a| m.start < a && a < m.end))
+            .map(|m| LinkSpan {
+                full: m.clone(),
+                open: m.start..m.start + 2,
+                close: m.end - 2..m.end,
+                url: m.start + 2..m.end - 2,
+                mention: false,
+            })
+            .collect();
+        self
+    }
+
+    /// The folded formulas (whole source ranges).
+    pub fn maths(&self) -> impl Iterator<Item = &Range<usize>> {
+        self.maths.iter().map(|m| &m.full)
+    }
+
+    /// Folded links and formulas: what the caret treats as one unit.
+    fn units(&self) -> impl Iterator<Item = &LinkSpan> {
+        self.links.iter().chain(&self.maths)
+    }
+
+    /// Nothing hidden (folded formulas hide nothing).
     pub fn is_empty(&self) -> bool {
         self.hid.is_empty()
     }
@@ -173,17 +204,17 @@ impl Fold {
     /// The folded link whose source strictly contains `i` (a target inside it is not a place the
     /// caret may stop at while the link is folded).
     pub fn inside(&self, i: usize) -> Option<&LinkSpan> {
-        self.links.iter().find(|l| l.full.start < i && i < l.full.end)
+        self.units().find(|l| l.full.start < i && i < l.full.end)
     }
 
-    /// The folded link that ends exactly at `i`.
+    /// The folded link or formula that ends exactly at `i`.
     pub fn ending_at(&self, i: usize) -> Option<&LinkSpan> {
-        self.links.iter().find(|l| l.full.end == i)
+        self.units().find(|l| l.full.end == i)
     }
 
-    /// The folded link that starts exactly at `i`.
+    /// The folded link or formula that starts exactly at `i`.
     pub fn starting_at(&self, i: usize) -> Option<&LinkSpan> {
-        self.links.iter().find(|l| l.full.start == i)
+        self.units().find(|l| l.full.start == i)
     }
 
     /// The folded link whose label covers display offset `d`.
@@ -366,6 +397,23 @@ mod tests {
         // Unfolded: untouched.
         let u = Fold::new(&p.links, &[6]);
         assert_ne!(u.display_text(src), disp);
+    }
+
+    #[test]
+    fn formulas_are_units_for_the_caret_and_hide_nothing() {
+        let src = r"ab \(x\) [l](u) cd"; // formula 3..8, link 9..15
+        let p = parse(src);
+        let f = Fold::new(&p.links, &[0]).with_maths(&p.maths, &[0]);
+        assert_eq!(f.display_text(src), r"ab \(x\) l cd", "the formula's source stays (its placeholder has its length)");
+        assert_eq!(f.maths().cloned().collect::<Vec<_>>(), vec![3..8]);
+        assert_eq!(f.ending_at(8).map(|l| l.close.start), Some(6));
+        assert_eq!(f.starting_at(3).map(|l| l.open.end), Some(5));
+        assert_eq!(f.snap_out(5, -1), 3);
+        assert_eq!(f.snap_out(5, 1), 8);
+        // An anchor inside unfolds it; at its edges it stays folded.
+        assert_eq!(Fold::default().with_maths(&p.maths, &[5]).maths().count(), 0);
+        assert_eq!(Fold::default().with_maths(&p.maths, &[3, 8]).maths().count(), 1);
+        assert!(Fold::default().with_maths(&p.maths, &[0]).is_empty());
     }
 
     #[test]

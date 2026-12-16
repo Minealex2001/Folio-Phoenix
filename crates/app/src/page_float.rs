@@ -111,6 +111,7 @@ impl PageView {
             .child(ToolbarButton::new("ff-italic", IconName::Italic).tooltip("Cursiva").on_click(fmt(Format::Italic)))
             .child(ToolbarButton::new("ff-code", IconName::Code).tooltip("Código en línea").on_click(fmt(Format::Code)))
             .child(ToolbarButton::new("ff-link", IconName::Link).tooltip("Enlace").on_click(fmt(Format::Link)))
+            .child(ToolbarButton::new("ff-math", IconName::Sigma).tooltip("Ecuación en línea").on_click(fmt(Format::Math)))
             .child(ToolbarSeparator)
             .child(ToolbarButton::new("ff-kind", IconName::Type).tooltip("Convertir en").on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
                 if let Some((uid, _)) = this.editing_block() {

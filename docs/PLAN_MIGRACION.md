@@ -1659,3 +1659,27 @@ como en los navegadores; listas largas no, desplegables.
 
 Sin verificar: buscadores y Gemini/Claude con claves reales; libreta cifrada con imágenes; «Reducir movimiento»;
 cancelar un guardado (no se puede todavía); macOS y Linux solo compilan.
+
+## Editor y ventana: zen, historial, pegar Markdown, embeds, bloquear página y matemáticas en línea (2026-12-16, rama `claude/editor-zen-historial`)
+
+- **Modo zen** (F11 o menú «…» › «Modo zen»): solo la página, a 740 px y centrada, con pantalla completa del sistema
+  (se restaura al salir); botón «Salir del modo zen» que aparece al mover el ratón. Al cambiar de pantalla se sale.
+- **Historial atrás/adelante** (`nav_history.rs`): páginas y pantallas, tope 100. Botones ← → junto a las pestañas,
+  botones laterales del ratón, Alt+←/→ (Cmd+[ / Cmd+] en macOS). No guarda la vista previa de una versión ni la página
+  de una reunión. `kdrive.ps1` tiene `xback:x,y` / `xfwd:x,y` (botones laterales por PostMessage).
+- **Pegar Markdown de varias líneas**: crea bloques con `folio_interop::markdown_to_blocks` (página y columnas); la
+  prosa de varias líneas sigue siendo texto (`paste::looks_like_markdown`). Prueba: escribir `<<pastemd>>` con
+  `FOLIO_TEST_CLIPBOARD=memory` y `FOLIO_TEST_PASTE_TEXT`.
+- **Embeds con vista previa** (`embed_preview.rs`): YouTube, Vimeo y Spotify por oEmbed, Open Graph para el resto.
+  GPUI no tiene vista web: es una tarjeta rica que abre en el navegador, no un reproductor. Con «imágenes remotas»
+  apagado no descarga nada hasta pulsar «Cargar vista previa». Pegar una URL ofrece «Insertar con vista previa».
+- **Bloquear página** (`locked` en los metadatos, sin migración): no se edita nada de la página; aviso con
+  «Desbloquear»; candado en la cabecera. Quill y MCP rechazan cambiarla (`actions::plan`/`apply`).
+- **Matemáticas en línea** `\( … \)` (`inline_math.rs`): se dibuja con `folio_formula` cuando el cursor está fuera,
+  sobre un hueco invisible del mismo largo en bytes (GPUI no admite objetos dentro de una línea). Botón ∑ y `/`
+  «Ecuación en línea». La app antigua solo insertaba los marcadores.
+- Probado en Windows con los guiones. Para el dueño: Ctrl+V real, Alt+flechas, botones 4/5 de un ratón real, «Reducir
+  movimiento». macOS y Linux: solo compila. Pendiente: las fracciones en línea salen pequeñas (se encogen a la
+  altura de la línea); el primer clic en una fórmula de un bloque no editado deja el cursor al lado; con imágenes
+  remotas encendidas cargan todos los embeds de la página a la vez; F11 muy seguido puede dejar la pantalla completa;
+  Quill puede deshacer un cambio suyo en una página que se bloqueó después.

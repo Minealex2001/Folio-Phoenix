@@ -95,6 +95,8 @@ pub enum CompositeEvent {
     Insert(Vec<Block>),
     /// The view's height may have changed.
     Resized,
+    /// Something that would change the text was tried while the page is locked.
+    ReadOnly,
     /// An inner block started being edited.
     Focused,
     /// Escape: back to the page.
@@ -310,6 +312,11 @@ impl CompositeView {
 
     /// The page's text for the block (after undo, redo or any change from outside). Keeps the
     /// edited inner block (by id) when it is still there.
+    /// A locked page: the inner text can be selected and copied, not changed.
+    pub fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.editor.update(cx, |e, _| e.set_read_only(on));
+    }
+
     pub fn set_source(&mut self, source: &str, window: &mut Window, cx: &mut Context<Self>) {
         if source == self.source {
             return;
@@ -528,6 +535,7 @@ impl CompositeView {
             | EditorEvent::PasteImage { .. }
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::DragOutOfText(_) => {}
+            EditorEvent::ReadOnly => cx.emit(CompositeEvent::ReadOnly),
         }
     }
 
@@ -1438,15 +1446,23 @@ impl PageView {
                 _ => None,
             })
             .collect();
+        let locked = self.hdr.locked;
         self.ext.composites.retain(|u, (_, mode, _)| live.iter().any(|(lu, lm, _)| lu == u && lm == mode));
         for (uid, mode, src) in live {
             match self.ext.composites.get(&uid) {
                 Some((v, _, _)) => {
                     let v = v.clone();
-                    v.update(cx, |v, cx| v.set_source(&src, window, cx));
+                    v.update(cx, |v, cx| {
+                        v.set_source(&src, window, cx);
+                        v.set_locked(locked, cx);
+                    });
                 }
                 None => {
-                    let v = cx.new(|cx| CompositeView::new(mode, src, window, cx));
+                    let v = cx.new(|cx| {
+                        let mut v = CompositeView::new(mode, src, window, cx);
+                        v.set_locked(locked, cx);
+                        v
+                    });
                     let sub = cx.subscribe_in(&v, window, move |this, _, ev: &CompositeEvent, window, cx| this.on_composite_event(uid, ev, window, cx));
                     self.ext.composites.insert(uid, (v, mode, sub));
                 }
@@ -1488,6 +1504,12 @@ impl PageView {
     fn on_composite_event(&mut self, uid: u64, ev: &CompositeEvent, window: &mut Window, cx: &mut Context<Self>) {
         match ev {
             CompositeEvent::Write { json, typing } => {
+                if self.hdr.locked {
+                    // a locked page keeps what is stored: the view is put back as the document has it
+                    self.locked_notice(cx);
+                    cx.notify();
+                    return;
+                }
                 let Some(ix) = self.doc.index_of(uid) else { return };
                 let now = self.now_ms();
                 if !typing {
@@ -1503,6 +1525,7 @@ impl PageView {
                 }
             }
             CompositeEvent::Seal => self.doc.history.seal(),
+            CompositeEvent::ReadOnly => self.locked_notice(cx),
             CompositeEvent::Resized => self.remeasure_uid(uid),
             CompositeEvent::Focused => {
                 // Another block may have been edited, or blocks selected: that ends.

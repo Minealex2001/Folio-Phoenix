@@ -11,10 +11,12 @@
 //! structure (Enter, Backspace at the start, Tab, ...) is reported as an
 //! [`EditorEvent`] and carried out by the page.
 
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
+    AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Context, CursorStyle, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     FontStyle, FontWeight, GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, Size,
@@ -24,7 +26,8 @@ use gpui::{
 
 use crate::code::{self, Tok, Token};
 use crate::fold::Fold;
-use crate::markup::{self, LinkSpan, Parsed, Seg};
+use crate::inline_math::{self, Look};
+use crate::markup::{self, LinkSpan, Math, Parsed, Seg};
 use crate::text;
 use crate::theme::Theme;
 
@@ -158,6 +161,8 @@ pub enum EditorEvent {
     OpenLink { url: String },
     /// Space typed in an empty block whose host asked for it (`set_hint`): Quill's prompt bar instead of a space.
     QuillSpace,
+    /// The editor is read-only (`set_read_only`) and something that would change the text was tried.
+    ReadOnly,
 }
 
 /// Keys the editor hands to the page while a menu is open instead of acting on them.
@@ -290,6 +295,17 @@ impl TextLayout {
             Err(_) => None,
         }
     }
+
+    /// The folded (drawn) formula exactly under `p` (relative to the origin), as a source range.
+    fn math_at(&self, p: Point<Pixels>) -> Option<Range<usize>> {
+        if self.fold.maths().next().is_none() || p.y < Pixels::ZERO || self.lines.is_empty() {
+            return None;
+        }
+        let (k, local_y) = self.line_at(p);
+        let i = self.lines[k].index_for_position(point(p.x, local_y), self.line_height).ok()?;
+        let ix = self.fold.disp_to_src(self.starts[k] + i);
+        self.fold.maths().find(|m| m.start <= ix && ix < m.end).cloned()
+    }
 }
 
 pub struct TextEditor {
@@ -317,7 +333,54 @@ pub struct TextEditor {
     hint: Option<SharedString>,
     /// Space in an empty text emits `QuillSpace` instead of typing (reset by `load`).
     quill_space: bool,
+    /// A locked page: the text can be selected and copied, nothing changes it.
+    read_only: bool,
+    /// Formulas whose source the caret opened or left lately (they fade), see [`MathAnim`].
+    math_anim: RefCell<MathAnim>,
+    /// How long those fades last (zero with «Reducir movimiento»), from the tokens of the last layout.
+    motion: Cell<Duration>,
+    /// Widths of the placeholders' glyphs in the editor's font, from the last layout.
+    glyphs: Cell<inline_math::Widths>,
     _subs: Vec<gpui::Subscription>,
+}
+
+/// Which formulas show their source (the caret is in them) and which changed lately: a formula the
+/// caret enters fades its source in; one it leaves fades its drawing in.
+#[derive(Default)]
+struct MathAnim {
+    /// Start offsets of the formulas showing their source.
+    open: Vec<usize>,
+    /// (start offset, now folded, since when).
+    changes: Vec<(usize, bool, Instant)>,
+    /// A block was just loaded: what shows now shows without a fade.
+    fresh: bool,
+}
+
+impl MathAnim {
+    fn update(&mut self, open: Vec<usize>, folded: &[usize], dur: Duration) {
+        let now = Instant::now();
+        self.changes.retain(|c| now.duration_since(c.2) < dur);
+        if !self.fresh && !dur.is_zero() {
+            for &s in open.iter().filter(|s| !self.open.contains(s)) {
+                self.changes.retain(|c| c.0 != s);
+                self.changes.push((s, false, now));
+            }
+            for &s in self.open.iter().filter(|s| !open.contains(s) && folded.contains(s)) {
+                self.changes.retain(|c| c.0 != s);
+                self.changes.push((s, true, now));
+            }
+        }
+        self.fresh = false;
+        self.open = open;
+    }
+
+    /// How far the fade of the formula at `start` is (1: done).
+    fn progress(&self, start: usize, folded: bool, dur: Duration) -> f32 {
+        match self.changes.iter().find(|c| c.0 == start && c.1 == folded) {
+            Some(c) if !dur.is_zero() => (c.2.elapsed().as_secs_f32() / dur.as_secs_f32()).clamp(0., 1.),
+            _ => 1.,
+        }
+    }
 }
 
 impl EventEmitter<EditorEvent> for TextEditor {}
@@ -345,6 +408,10 @@ impl TextEditor {
             placeholder: None,
             hint: None,
             quill_space: false,
+            read_only: false,
+            math_anim: RefCell::new(MathAnim { fresh: true, ..Default::default() }),
+            motion: Cell::new(Duration::ZERO),
+            glyphs: Cell::new(inline_math::last_widths()),
             _subs: vec![blur],
         }
     }
@@ -367,6 +434,10 @@ impl TextEditor {
     pub fn set_hint(&mut self, hint: Option<SharedString>, quill_space: bool) {
         self.hint = hint;
         self.quill_space = quill_space;
+    }
+
+    pub fn set_read_only(&mut self, on: bool) {
+        self.read_only = on;
     }
 
     pub fn set_smart_paste(&mut self, on: bool) {
@@ -429,24 +500,93 @@ impl TextEditor {
     /// Which links are folded for the current selection: all but those with the caret, a selection
     /// end or the composition strictly inside. Block text only (not titles, not code).
     fn fold(&self) -> Fold {
-        if !self.smart_paste || self.code.is_some() || self.parsed.links.is_empty() {
+        if !self.folds() || (self.parsed.links.is_empty() && self.parsed.maths.is_empty()) {
             return Fold::default();
         }
         let mut anchors = vec![self.selected_range.start, self.selected_range.end];
         if let Some(m) = &self.marked_range {
             anchors.extend([m.start, m.end]);
         }
-        Fold::new(&self.parsed.links, &anchors)
+        Fold::new(&self.parsed.links, &anchors).with_maths(&self.parsed.maths, &anchors)
+    }
+
+    /// Links and formulas fold in block text only (not titles, not code).
+    fn folds(&self) -> bool {
+        self.smart_paste && self.code.is_none()
     }
 
     fn display(&self) -> Display {
         let fold = self.fold();
+        let mut text = fold.display_text(&self.content).into_owned();
+        let mut segs = fold.display_segs(&self.parsed.segs);
+        let mut maths = Vec::new();
+        let mut animating = false;
+        if self.folds() && !self.parsed.maths.is_empty() {
+            let folded: Vec<usize> = fold.maths().map(|m| m.start).collect();
+            let open: Vec<usize> = self.parsed.maths.iter().map(|m| m.start).filter(|s| !folded.contains(s)).collect();
+            let dur = self.motion.get();
+            let mut anim = self.math_anim.borrow_mut();
+            anim.update(open, &folded, dur);
+            for m in &self.parsed.maths {
+                let d = fold.map_range(m);
+                let src = &self.content[m.clone()];
+                let look = if !folded.contains(&m.start) {
+                    let p = anim.progress(m.start, false, dur);
+                    animating |= p < 1.;
+                    Math::Code((p * 255.).round() as u8)
+                } else {
+                    match inline_math::look(src) {
+                        Look::Ready(w) => match inline_math::placeholder(src.len(), w, &self.glyphs.get()) {
+                            Some(ph) if text.get(d.clone()).is_some() => {
+                                text.replace_range(d.clone(), &ph);
+                                let p = anim.progress(m.start, true, dur);
+                                animating |= p < 1.;
+                                maths.push((m.clone(), MathMark::Draw(src.to_string(), p)));
+                                Math::Drawn
+                            }
+                            _ => Math::Code(255),
+                        },
+                        Look::Pending => {
+                            maths.push((m.clone(), MathMark::Ask(src.to_string())));
+                            Math::Pending
+                        }
+                        Look::Failed(msg) => {
+                            maths.push((m.clone(), MathMark::Tip(msg)));
+                            Math::Error
+                        }
+                    }
+                };
+                if let Some(s) = segs.iter_mut().find(|s| s.range == d) {
+                    s.math = look;
+                }
+            }
+        }
         Display {
-            text: fold.display_text(&self.content).into_owned(),
-            segs: fold.display_segs(&self.parsed.segs),
+            text,
+            segs,
             marked: self.marked_range.as_ref().map(|r| fold.map_range(r)),
             fold,
+            maths,
+            animating,
         }
+    }
+
+    /// Wrap the selection in `\( … \)`, insert an empty formula or unwrap one (the ∑ button, `/`).
+    pub fn toggle_math(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
+        if self.code.is_some() {
+            return;
+        }
+        let before = self.selected_range.clone();
+        let (new_text, sel) = markup::toggle_math(&self.content, before.clone());
+        self.content = new_text;
+        self.selected_range = sel;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.changed(before, false, true, window, cx);
     }
 
     pub fn selection(&self) -> Range<usize> {
@@ -468,6 +608,7 @@ impl TextEditor {
         self.content = text;
         self.hint = None;
         self.quill_space = false;
+        self.math_anim.borrow_mut().fresh = true;
         self.reparse();
         let a = text::snap_down(&self.content, sel.start.min(sel.end));
         let b = text::snap_down(&self.content, sel.start.max(sel.end));
@@ -744,6 +885,10 @@ impl TextEditor {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.selected_range.is_empty() {
             let c = self.cursor_offset();
             if c == 0 {
@@ -770,6 +915,10 @@ impl TextEditor {
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.selected_range.is_empty() {
             let c = self.cursor_offset();
             if c >= self.content.len() {
@@ -787,6 +936,10 @@ impl TextEditor {
     }
 
     fn enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.marked_range.is_some() {
             return;
         }
@@ -802,6 +955,10 @@ impl TextEditor {
     }
 
     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             self.code_newline(window, cx);
             return;
@@ -818,6 +975,10 @@ impl TextEditor {
 
     /// Tab / Shift+Tab in a code block.
     fn code_indent(&mut self, outdent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         let before = self.selected_range.clone();
         let Some((new_text, sel)) = code::indent_selection(&self.content, before.clone(), outdent) else { return };
         self.content = new_text;
@@ -836,6 +997,10 @@ impl TextEditor {
     }
 
     fn indent(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             self.code_indent(false, window, cx);
             return;
@@ -848,6 +1013,10 @@ impl TextEditor {
     }
 
     fn outdent(&mut self, _: &Outdent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             self.code_indent(true, window, cx);
             return;
@@ -857,6 +1026,10 @@ impl TextEditor {
 
     /// Toggle an inline marker (**, *, `  `, ~~) around the selection (the toolbar and the shortcuts).
     pub fn toggle(&mut self, marker: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             return;
         }
@@ -872,6 +1045,10 @@ impl TextEditor {
     /// Turn the selection into a Markdown link [text](https://) and select the address
     /// (an empty selection inserts a placeholder text).
     pub fn insert_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if self.code.is_some() {
             return;
         }
@@ -905,6 +1082,10 @@ impl TextEditor {
     }
 
     fn duplicate_block(&mut self, _: &DuplicateBlock, _: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         cx.emit(EditorEvent::DuplicateBlock);
     }
 
@@ -916,6 +1097,10 @@ impl TextEditor {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         if !self.selected_range.is_empty() {
             let item = ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string());
             crate::selection::port(cx).write(item, cx);
@@ -929,6 +1114,10 @@ impl TextEditor {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         let Some(item) = crate::selection::port(cx).read(cx) else { return };
         if let Some(text) = item.text() {
             let text = text.replace("\r\n", "\n");
@@ -981,7 +1170,14 @@ impl TextEditor {
             cx.emit(EditorEvent::OpenLink { url });
             return;
         }
-        let ix = self.index_for_mouse(ev.position);
+        let mut ix = self.index_for_mouse(ev.position);
+        // A click on a drawn formula opens it for editing (the caret goes in after `\(`).
+        if ev.click_count <= 1
+            && !ev.modifiers.shift
+            && let Some(m) = self.valid_layout().and_then(|l| l.math_at(ev.position - l.bounds.origin))
+        {
+            ix = m.start + 2;
+        }
         match ev.click_count {
             0 | 1 => {
                 self.is_selecting = true;
@@ -1046,6 +1242,10 @@ impl TextEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         let before = self.selected_range.clone();
         let explicit = range_utf16.is_some();
         let was_composing = self.marked_range.is_some();
@@ -1149,6 +1349,10 @@ impl EntityInputHandler for TextEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
         let before = self.selected_range.clone();
         let range = range_utf16
             .as_ref()
@@ -1296,6 +1500,20 @@ struct Display {
     text: String,
     segs: Vec<Seg>,
     marked: Option<Range<usize>>,
+    /// Folded formulas (source ranges) and what goes over them.
+    maths: Vec<(Range<usize>, MathMark)>,
+    /// A formula is fading: draw again next frame.
+    animating: bool,
+}
+
+/// What goes over a folded formula of the block being edited.
+enum MathMark {
+    /// Its drawing (source), with this opacity.
+    Draw(String, f32),
+    /// Its source shows: ask for its drawing (source).
+    Ask(String),
+    /// It does not draw: the message.
+    Tip(SharedString),
 }
 
 /// Everything needed to turn the preview segments into `TextRun`s.
@@ -1306,6 +1524,8 @@ struct RunStyle {
     marker: Hsla,
     link: Hsla,
     code_bg: Hsla,
+    /// The wavy line under a formula that does not draw.
+    error: Hsla,
     mono: SharedString,
     /// Colour of each highlighted code run, indexed by `Tok as usize`.
     tok_colors: [Hsla; 7],
@@ -1320,6 +1540,7 @@ impl RunStyle {
             marker: theme.marker,
             link: theme.link,
             code_bg: theme.inline_code_bg,
+            error: theme.error,
             mono: theme.mono.clone(),
             tok_colors: [
                 Tok::Keyword,
@@ -1388,6 +1609,21 @@ impl RunStyle {
                         thickness: px(1.),
                         color: None,
                     });
+                }
+            }
+            match seg.math {
+                Math::No => {}
+                Math::Code(a) => color.a *= a as f32 / 255.,
+                Math::Pending => color = self.marker,
+                Math::Error => {
+                    underline = Some(UnderlineStyle { thickness: px(1.), color: Some(self.error), wavy: true });
+                }
+                // Invisible placeholder: the drawing is painted over it.
+                Math::Drawn => {
+                    color = gpui::transparent_black();
+                    background_color = None;
+                    underline = None;
+                    strikethrough = None;
                 }
             }
         }
@@ -1504,6 +1740,8 @@ struct Prepaint {
     layout: TextLayout,
     selection: Vec<PaintQuad>,
     cursor: Option<PaintQuad>,
+    /// Drawings of the folded formulas and the tooltips of those that fail.
+    maths: Vec<AnyElement>,
 }
 
 fn shape_lines(
@@ -1557,6 +1795,9 @@ impl Element for EditorElement {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         let editor = self.editor.read(cx);
+        let t = folio_ui::tokens(cx);
+        editor.motion.set(if t.reduce_motion { Duration::ZERO } else { t.motion_base });
+        editor.glyphs.set(inline_math::measure(window));
         let Display { text, segs, marked, .. } = editor.display();
         let code = editor.code.as_ref().map(|c| (c.wrap, c.tokens.clone()));
         let no_wrap = code.as_ref().is_some_and(|c| !c.0);
@@ -1745,10 +1986,31 @@ impl Element for EditorElement {
             })
             .collect();
 
+        // Formulas: their drawings over the placeholders, tooltips over those that fail.
+        let mut marks = Vec::new();
+        for (m, mark) in std::mem::take(&mut display.maths) {
+            let a = bounds.origin + layout.position_for_index(m.start);
+            let b = bounds.origin + layout.position_for_index(m.end);
+            match mark {
+                MathMark::Draw(src, opacity) => marks.push((a, b, inline_math::Mark::Draw { src, opacity })),
+                MathMark::Tip(msg) => marks.push((a, b, inline_math::Mark::Tip { msg })),
+                MathMark::Ask(src) => {
+                    let _ = inline_math::image(&src, f32::from(font_size), style.color, window.scale_factor());
+                }
+            }
+        }
+        let id = self.editor.entity_id().as_u64();
+        let maths = inline_math::overlay(id, marks, f32::from(font_size), line_height, style.color, window, cx);
+        if display.animating {
+            let e = self.editor.clone();
+            window.on_next_frame(move |_, cx| e.update(cx, |_, cx| cx.notify()));
+        }
+
         Prepaint {
             layout,
             selection,
             cursor: cursor_quad,
+            maths,
         }
     }
 
@@ -1812,6 +2074,9 @@ impl Element for EditorElement {
             line.paint(origin, lh, gpui::TextAlign::Left, None, window, cx)
                 .ok();
         }
+        for el in prepaint.maths.iter_mut() {
+            el.paint(window, cx);
+        }
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
         {
@@ -1837,6 +2102,7 @@ mod tests {
             marker: gpui::white(),
             link: gpui::red(),
             code_bg: gpui::blue(),
+            error: gpui::red(),
             mono: "Mono".into(),
             tok_colors: [gpui::red(); 7],
         }

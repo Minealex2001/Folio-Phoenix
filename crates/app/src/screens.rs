@@ -206,6 +206,7 @@ impl FolioApp {
         }
         // Quill's button follows at once (the tick would move it a moment later).
         self.quill_tick(cx);
+        self.nav_note(cx);
         cx.notify();
     }
 
@@ -295,6 +296,8 @@ impl FolioApp {
         self.screens.calendar = None;
         self.screens.calendar_sub = None;
         self.screens.cal_sync.update(cx, |s, cx| s.stop(cx));
+        // Back and forward start again with the next notebook (or after unlocking).
+        self.nav.clear();
     }
 
     /// The notebook is open: its calendars of accounts and subscriptions sync from now on.

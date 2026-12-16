@@ -786,3 +786,26 @@ fn voices_never_go_into_an_export() {
     }
     assert!(files >= 3, "{files}");
 }
+
+#[test]
+fn inline_maths_survive_every_export_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = store(dir.path(), "a.folio");
+    let src = r"Área \(\pi r^2\) y **\(a*b\)** con [enlace \(x\)](https://e.com) y \(sin cerrar";
+    a.insert_pages(&[page("m", None, "Mates", vec![b("paragraph", src, 0, json!({}))])], &|| false).unwrap();
+    let md = dir.path().join("m.md");
+    let r = export_to(&a, ExportFormat::Markdown, ExportScope::Page("m".into()), &md, false);
+    let f = if r.output.is_file() { r.output.clone() } else { md.clone() };
+    let text = std::fs::read_to_string(&f).unwrap();
+    assert!(text.contains(src), "{text}");
+    let h = dir.path().join("m.html");
+    export_to(&a, ExportFormat::Html, ExportScope::Page("m".into()), &h, false);
+    let html = std::fs::read_to_string(&h).unwrap();
+    // As text, with the delimiters (a page with MathJax would draw them). A formula in a link is its
+    // own span, so it gets its own <a> to the same address, like bold inside a link.
+    assert!(html.contains(r"\(\pi r^2\)") && html.contains(r"<strong>\(a*b\)</strong>"), "{html}");
+    assert!(html.contains(r#"<a href="https://e.com">\(x\)</a>"#), "{html}");
+    let p = dir.path().join("m.pdf");
+    export_to(&a, ExportFormat::Pdf, ExportScope::Page("m".into()), &p, false);
+    assert!(std::fs::read(&p).unwrap().starts_with(b"%PDF"));
+}

@@ -143,6 +143,8 @@ pub struct CanvasView {
     pub(crate) doc: CanvasDoc,
     /// The block text could not be read: shown, never overwritten.
     pub(crate) error: Option<String>,
+    /// The page is locked: the canvas can be looked at, panned and zoomed, nothing changes.
+    pub(crate) locked: bool,
     /// The block text the view's data matches.
     synced: String,
     pub(crate) full: bool,
@@ -205,6 +207,7 @@ impl CanvasView {
         let mut v = Self {
             doc: CanvasDoc::default(),
             error: None,
+            locked: false,
             synced: String::from("\u{0}"),
             full: false,
             focus: cx.focus_handle(),
@@ -317,7 +320,7 @@ impl CanvasView {
     }
 
     pub(crate) fn read_only(&self) -> bool {
-        self.error.is_some()
+        self.error.is_some() || self.locked
     }
 
     // ------------------------------------------------------------------ saving

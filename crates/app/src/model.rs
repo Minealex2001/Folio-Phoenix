@@ -365,7 +365,7 @@ pub fn inline_runs(text: &str) -> (Arc<str>, Vec<InlineRun>) {
         display.push_str(&span.text);
         let end = display.len();
         let m = span.marks;
-        let formatted = m.bold || m.italic || m.code || m.strike || m.underline;
+        let formatted = m.bold || m.italic || m.code || m.strike || m.underline || m.math;
         if (formatted || span.link.is_some()) && end > start {
             runs.push(InlineRun {
                 range: start..end,

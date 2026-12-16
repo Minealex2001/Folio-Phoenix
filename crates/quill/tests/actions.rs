@@ -494,3 +494,22 @@ fn can_read_hides_content_not_pages() {
     let r = run_read(&s, &call(tools::T_BUSCAR, json!({"consulta": "tortilla"})), &all);
     assert_eq!(r.sources.len(), 2, "{}", r.content);
 }
+
+#[test]
+fn a_locked_page_refuses_every_change_to_it_until_unlocked() {
+    let (_d, mut s) = store();
+    let (p, ids) = page(&mut s, None, "Fija", &[blk("paragraph", "Uno"), blk("paragraph", "Dos")]);
+    let ask = |s: &Store| actions::plan(s, &call(tools::T_EDITAR_BLOQUE, json!({"bloque": ids[0], "texto": "Cambio"})), &ctx());
+    // planned while open, then the page is locked before the answer: apply refuses too
+    let early = ask(&s).unwrap();
+    s.set_page_field(&p, "locked", Some(json!(true))).unwrap();
+    let e = ask(&s).unwrap_err();
+    assert!(e.contains("bloqueada"), "{e}");
+    assert!(actions::plan(&s, &call(tools::T_ANADIR_BLOQUES, json!({"pagina": "Fija", "markdown": "x"})), &ctx()).unwrap_err().contains("bloqueada"));
+    assert!(actions::plan(&s, &call(tools::T_BORRAR_BLOQUES, json!({"bloques": [ids[1]]})), &ctx()).unwrap_err().contains("bloqueada"));
+    assert!(actions::apply(&mut s, &early).unwrap_err().contains("bloqueada"));
+    assert_eq!(texts(&s, &p), vec!["paragraph:Uno", "paragraph:Dos"]);
+    s.set_page_field(&p, "locked", Some(json!(false))).unwrap();
+    plan_apply(&mut s, tools::T_EDITAR_BLOQUE, json!({"bloque": ids[0], "texto": "Cambio"}));
+    assert_eq!(texts(&s, &p)[0], "paragraph:Cambio");
+}

@@ -383,6 +383,7 @@ impl PageView {
             | EditorEvent::PasteBlocks
             | EditorEvent::PasteMarkdown { .. }
             | EditorEvent::QuillSpace => {}
+            EditorEvent::ReadOnly => self.locked_notice(cx),
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
         }
     }
@@ -1029,6 +1030,7 @@ impl PageView {
                     paste::Choice::Link => PopItem { label: "Enlace".into(), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Image => PopItem { label: "Imagen".into(), icon: IconName::Image, act: PopAct::Url(c) },
                     paste::Choice::Bookmark => PopItem { label: "Marcador".into(), icon: IconName::Link, act: PopAct::Url(c) },
+                    paste::Choice::Embed => PopItem { label: "Insertar con vista previa".into(), icon: IconName::Play, act: PopAct::Url(c) },
                     paste::Choice::Page => PopItem { label: "Guardar como página".into(), icon: IconName::FileText, act: PopAct::Url(c) },
                     paste::Choice::Text => PopItem { label: "Solo la dirección".into(), icon: IconName::Type, act: PopAct::Url(c) },
                 })
@@ -1071,6 +1073,7 @@ impl PageView {
                 match paste::text_for(choice, &url) {
                     Some(md) => self.replace_trigger_text(md, window, cx),
                     None if choice == paste::Choice::Bookmark => self.url_to_bookmark(url, window, cx),
+                    None if choice == paste::Choice::Embed => self.url_to_embed(url, window, cx),
                     None if choice == paste::Choice::Page => self.url_to_page(url, window, cx),
                     None => self.url_to_image(url, window, cx),
                 }
@@ -1245,6 +1248,12 @@ impl PageView {
                 let date = slash::date_text(secs);
                 let new = format!("{}{date}{}", &text[..start], &text[end..]);
                 let pos = start + date.len();
+                doc.edit_text(ix, &new, sel, pos..pos, false, now);
+                Some(Edited { caret: Caret { uid, sel: pos..pos } })
+            }
+            SlashAction::InlineEquation => {
+                let new = format!("{}\\(\\){}", &text[..start], &text[end..]);
+                let pos = start + 2;
                 doc.edit_text(ix, &new, sel, pos..pos, false, now);
                 Some(Edited { caret: Caret { uid, sel: pos..pos } })
             }
