@@ -57,7 +57,7 @@ impl<'a> ReadCtx<'a> {
         Self { embedder: None, today, offset_at: &utc, can_read: None, cancel }
     }
 
-    fn readable(&self, page_id: Option<&str>) -> bool {
+    pub(crate) fn readable(&self, page_id: Option<&str>) -> bool {
         match (self.can_read, page_id) {
             (Some(f), Some(p)) => f(p),
             _ => true,
@@ -65,11 +65,11 @@ impl<'a> ReadCtx<'a> {
     }
 }
 
-fn arg<'a>(m: &'a serde_json::Map<String, Value>, k: &str) -> &'a str {
+pub(crate) fn arg<'a>(m: &'a serde_json::Map<String, Value>, k: &str) -> &'a str {
     m.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("")
 }
 
-fn arg_n(m: &serde_json::Map<String, Value>, k: &str, default: usize, max: usize) -> usize {
+pub(crate) fn arg_n(m: &serde_json::Map<String, Value>, k: &str, default: usize, max: usize) -> usize {
     m.get(k)
         .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.max(0.0) as u64)).or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
         .map(|n| (n as usize).clamp(1, max))
@@ -112,6 +112,7 @@ pub fn pages_targeted(store: &Store, call: &ToolCall) -> Vec<String> {
             let p = arg(m, "pagina");
             if p.is_empty() { Vec::new() } else { resolve_page(store, p, false).map(|p| vec![p.id]).unwrap_or_default() }
         }
+        other if crate::read_more::handles(other) => crate::read_more::pages_targeted(store, other, m),
         _ => Vec::new(),
     }
 }
@@ -121,12 +122,12 @@ pub fn block_readable(b: &Block) -> String {
     chunk_page("", "", std::slice::from_ref(b), &ChunkCtx::default()).into_iter().map(|c| c.text).collect::<Vec<_>>().join("\n")
 }
 
-fn result(meta: Value, body: String, sources: Vec<Source>) -> ToolOutcome {
+pub(crate) fn result(meta: Value, body: String, sources: Vec<Source>) -> ToolOutcome {
     let taint = Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting), external: false };
     ToolOutcome { content: format!("{meta}\n{body}"), ok: true, sources, taint, change: None }
 }
 
-fn numbered(mut v: Vec<Source>) -> Vec<Source> {
+pub(crate) fn numbered(mut v: Vec<Source>) -> Vec<Source> {
     crate::renumber(&mut v);
     v
 }
@@ -147,6 +148,7 @@ pub fn run_read(store: &Store, call: &ToolCall, ctx: &ReadCtx) -> ToolOutcome {
         tools::T_LISTAR_TAREAS => listar_tareas(store, m, ctx),
         tools::T_LISTAR_EVENTOS => listar_eventos(store, m, ctx),
         tools::T_RECORDAR => recordar(store, m, ctx),
+        other if crate::read_more::handles(other) => crate::read_more::run(store, other, m, ctx),
         other => Err(match tools::find(other) {
             Some(_) => format!("«{other}» cambia la libreta: no es una herramienta de lectura."),
             None => format!("No existe la herramienta «{other}»."),
