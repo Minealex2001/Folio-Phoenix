@@ -589,6 +589,17 @@ impl PageView {
     }
 
     /// The width of the page shown, without animating (it was opened, or a version was restored).
+    /// Modo zen on or off: the column glides to 740 px (or back).
+    pub fn set_zen(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.zen == on {
+            return;
+        }
+        self.zen = on;
+        self.rows_dirty = true;
+        self.list_state.remeasure();
+        cx.notify();
+    }
+
     pub fn set_full_width_now(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.hdr.full_width == on {
             return;

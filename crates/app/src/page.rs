@@ -277,6 +277,8 @@ pub struct PageView {
     pub state: PageState,
     pub(crate) doc: Doc,
     pub(crate) page_id: Option<String>,
+    /// Modo zen (the window's, `app.rs`): the text column is 740 px and «Ancho completo» waits.
+    pub(crate) zen: bool,
     /// Indices into `doc.blocks` currently shown (children of collapsed
     /// toggles hidden); ascending.
     pub(crate) visible: Vec<usize>,
@@ -334,6 +336,8 @@ pub struct PageView {
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
+/// The text column in modo zen (as in the previous Folio).
+const ZEN_WIDTH: f32 = 740.;
 const HEADER_ROWS: usize = 1;
 const FOOTER_ROWS: usize = 1;
 /// Height of the strip under a table that holds the add row / column buttons.
@@ -467,6 +471,7 @@ impl PageView {
             state: PageState::Empty("Select a page".into()),
             doc: Doc::new(Vec::new(), None),
             page_id: None,
+            zen: false,
             visible: Vec::new(),
             list_state,
             timings: None,
@@ -1936,7 +1941,7 @@ impl PageView {
         // row's spring glides between the two widths, keyed by the page's width epoch so a page that
         // opens wide is wide at once).
         let pad2 = f32::from(theme.content_pad_x) * 2.;
-        let normal = f32::from(theme.content_max_width) + pad2;
+        let normal = if self.zen { ZEN_WIDTH } else { f32::from(theme.content_max_width) } + pad2;
         let wide_block = wide.then_some(1180. + pad2);
         let list_w = self.hdr.list_w.get();
         let column = div()
@@ -1948,7 +1953,7 @@ impl PageView {
             column,
             ("page-width", key.wrapping_add(self.hdr.width_epoch.wrapping_mul(1_000_003))),
             tk,
-            self.hdr.full_width,
+            self.hdr.full_width && !self.zen,
             tk.motion_slow,
             0.,
             move |d, v| d.max_w(px(crate::page_header::row_max_width(normal, wide_block, list_w, v))),

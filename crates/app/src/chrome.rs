@@ -9,7 +9,7 @@ use folio_ui::prelude::*;
 use folio_ui::{Appearance, TitleFont, Tokens, tokens};
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, Styled, Window, canvas, div, point,
+    ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point,
     px, uniform_list,
 };
 
@@ -410,7 +410,32 @@ impl FolioApp {
             strip = strip.trailing(bar);
         }
         strip
+            .leading(self.render_nav_buttons(cx))
             .on_new_tab(cx.listener(|this, _, _, cx| this.new_page(None, Dest::NewTab, cx)))
+            .into_any_element()
+    }
+
+    /// ← → before the tabs: back and forward through what was shown (`nav_history.rs`).
+    fn render_nav_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (back, fwd) = crate::nav_history::keys(cfg!(target_os = "macos"));
+        let caps = |k: &str| crate::wording::shortcut(&k.replace("cmd-", "Mod+").replace("alt-", "Alt+").replace("left", "←").replace("right", "→"));
+        div()
+            .flex()
+            .items_center()
+            .child(
+                IconButton::new("nav-back", IconName::ArrowLeft)
+                    .sm()
+                    .tooltip(format!("Atrás ({})", caps(back)))
+                    .disabled(!self.nav.can_back())
+                    .on_click(cx.listener(|this, _, window, cx| this.nav_step(-1, window, cx))),
+            )
+            .child(
+                IconButton::new("nav-forward", IconName::ArrowRight)
+                    .sm()
+                    .tooltip(format!("Adelante ({})", caps(fwd)))
+                    .disabled(!self.nav.can_forward())
+                    .on_click(cx.listener(|this, _, window, cx| this.nav_step(1, window, cx))),
+            )
             .into_any_element()
     }
 
@@ -648,7 +673,7 @@ impl FolioApp {
         let t = tokens(cx);
         let column = if self.panel.is_open() && self.side_panel_shown() { f32::from(t.side_panel_width) } else { 0. };
         let rail = if self.page_chrome() { f32::from(t.panel_rail_width) } else { 0. };
-        column + rail
+        if self.zen.is_some() { 0. } else { column + rail }
     }
 
     fn render_panel_column(&self, t: &Tokens, link_count: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -903,6 +928,10 @@ impl FolioApp {
                         this.close_menu(cx);
                         this.page.update(cx, |p, cx| p.set_locked(!locked, cx));
                     })))
+                    .entry(MenuItem::new("Modo zen").icon(IconName::Maximize2).shortcut("F11").checked(self.zen.is_some()).on_click(cx.listener(|this, _, window, cx| {
+                        this.close_menu(cx);
+                        this.zen_toggle(window, cx);
+                    })))
             }
             MenuKind::BlockType => {
                 let current = self.menu_block.and_then(|_| self.page.read(cx).editing_block()).map(|(_, k)| k);
@@ -1003,6 +1032,30 @@ impl FolioApp {
         )
     }
 
+    /// Modo zen's way out, top right: it shows while the mouse moves and fades once it is still.
+    fn render_zen_exit(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.zen.as_ref()?;
+        let shown = self.zen_exit_shown();
+        let button = div()
+            .id("zen-exit")
+            .on_hover(cx.listener(|this, hover: &bool, _, cx| {
+                this.zen_hover = *hover;
+                if !*hover {
+                    this.zen_mouse_moved(cx);
+                }
+            }))
+            .child(
+                Button::new("zen-exit-button", "Salir del modo zen")
+                    .ghost()
+                    .sm()
+                    .icon(IconName::Minimize2)
+                    .tooltip("Salir del modo zen (F11)")
+                    .on_click(cx.listener(|this, _, window, cx| this.zen_leave(window, cx))),
+            );
+        let layer = div().absolute().top(t.space_3).right(t.space_4).child(button);
+        Some(folio_ui::motion::tween_bool(layer, "zen-exit-fade", t, shown, if shown { t.motion_base } else { t.motion_slower }, 0., |d, v| d.opacity(v.clamp(0., 1.))).into_any_element())
+    }
+
     /// Development shortcuts (debug builds only): Ctrl+Alt+T look, F title font, A accent, M reduced motion.
     fn debug_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = ev.keystroke.modifiers;
@@ -1049,8 +1102,29 @@ impl Render for FolioApp {
             self.search = None;
         }
 
+        self.zen_follow(window, cx);
+        // Modo zen: everything but the page folds away (0 shown, 1 gone).
+        let z = folio_ui::motion::glided_bool("zen", &t, self.zen.is_some(), t.motion_slow, 0., window, cx).clamp(0., 1.);
+        let gone = self.zen.is_some() && z >= 0.999;
+        let fold = |el: AnyElement, wide: Option<Pixels>, high: Option<Pixels>| -> Option<AnyElement> {
+            if gone {
+                return None;
+            }
+            if z <= 0. {
+                return Some(el);
+            }
+            let mut d = div().flex_none().overflow_hidden().opacity(1. - z);
+            if let Some(w) = wide {
+                d = d.h_full().w(w * (1. - z)).child(div().h_full().w(w).child(el));
+            } else if let Some(h) = high {
+                d = d.w_full().max_h(h * (1. - z)).child(el);
+            }
+            Some(d.into_any_element())
+        };
+
         self.tree_frame(window, cx);
         let sidebar = self.render_sidebar(&t, cx);
+        let sidebar = fold(sidebar, Some(t.sidebar_width), None);
         let mut main = div()
             .flex_1()
             .min_w_0()
@@ -1058,7 +1132,7 @@ impl Render for FolioApp {
             .flex()
             .flex_col()
             .bg(t.bg_content)
-            .child(self.render_tabs(cx, &t));
+            .children(fold(self.render_tabs(cx, &t), None, Some(t.tab_strip_height)));
         let view = window.viewport_size();
         let area = gpui::size(view.width - t.sidebar_width, view.height - t.tab_strip_height - t.status_bar_height);
         main = match self.render_screen(area, cx) {
@@ -1068,11 +1142,11 @@ impl Render for FolioApp {
                 Some(e) => main.child(e),
                 None => {
                     let top = if crate::prefs::FormatBar::current(cx).top() { self.render_toolbar(cx) } else { self.render_path(&t, cx) };
-                    main.child(top).child(self.page.clone())
+                    main.children(fold(top, None, Some(t.toolbar_height + px(1.)))).child(self.page.clone())
                 }
             },
         };
-        let main = main.child(self.render_status(&t, cx));
+        let main = main.children(fold(self.render_status(&t, cx), None, Some(t.status_bar_height)));
         // In a narrow window the column goes over the page instead of squeezing it.
         let panel = self.side_panel_shown().then(|| self.render_panel(&t, cx));
         let panel = panel.map(|p| {
@@ -1083,6 +1157,11 @@ impl Render for FolioApp {
                 p
             }
         });
+        let inset = {
+            let column = if self.panel.is_open() { t.side_panel_width } else { px(0.) };
+            column + if self.page_chrome() { t.panel_rail_width } else { px(0.) }
+        };
+        let panel = panel.and_then(|p| fold(p, Some(inset), None));
 
         let mut root = div()
             .key_context(ROOT_CONTEXT)
@@ -1119,7 +1198,16 @@ impl Render for FolioApp {
                     cx.stop_propagation();
                 }
             }))
-            .on_mouse_move(cx.listener(|this, _, _, _| this.sec.touch()))
+            .on_mouse_move(cx.listener(|this, _, _, cx| {
+                this.sec.touch();
+                this.zen_mouse_moved(cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::app::ToggleZen, window, cx| this.zen_toggle(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::app::NavBack, window, cx| this.nav_step(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::app::NavForward, window, cx| this.nav_step(1, window, cx)))
+            // The mouse's side buttons, as in a browser.
+            .on_mouse_down(gpui::MouseButton::Navigate(gpui::NavigationDirection::Back), cx.listener(|this, _, window, cx| this.nav_step(-1, window, cx)))
+            .on_mouse_down(gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward), cx.listener(|this, _, window, cx| this.nav_step(1, window, cx)))
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, _| this.sec.touch()))
             .on_scroll(cx.listener(|this, _, _, _| this.sec.touch()))
             .size_full()
@@ -1130,11 +1218,14 @@ impl Render for FolioApp {
             .text_color(t.text)
             .font_family(t.sans.clone())
             .text_size(t.text_md)
-            .child(sidebar)
+            .children(sidebar)
             .child(main)
             .children(panel);
         if cfg!(debug_assertions) {
             root = root.on_key_down(cx.listener(Self::debug_key));
+        }
+        if let Some(exit) = self.render_zen_exit(&t, cx) {
+            root = root.child(exit);
         }
         if let Some(menu) = self.render_menu(&t, cx) {
             root = root.child(menu);

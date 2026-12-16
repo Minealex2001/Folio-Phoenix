@@ -139,6 +139,7 @@ mod table;
 mod chrome;
 mod prefs;
 mod tabs;
+mod nav_history;
 mod tree;
 mod tree_dnd;
 mod tree_state;
