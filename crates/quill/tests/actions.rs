@@ -458,7 +458,10 @@ fn can_read_hides_content_not_pages() {
     let (_d, mut s) = store();
     let (open, _) = page(&mut s, None, "Pública", &[blk("paragraph", "Receta de tortilla")]);
     let (secret, _) = page(&mut s, None, "Privada", &[blk("paragraph", "Receta secreta de tortilla")]);
-    let (_, _) = page(&mut s, Some(&secret), "Hija privada", &[blk("todo", "Comprar huevos")]);
+    // a to-do with a priority is a task (a plain checklist item is not)
+    let mut todo = blk("todo", "Comprar huevos");
+    todo.extra.insert("priority".into(), json!("high"));
+    let (_, _) = page(&mut s, Some(&secret), "Hija privada", &[todo]);
     index(&mut s);
     let cancel = CancelToken::new();
     let allowed = open.clone();
