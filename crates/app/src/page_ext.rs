@@ -1027,6 +1027,7 @@ impl PageView {
                     paste::Choice::Link => PopItem { label: "Enlace".into(), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Image => PopItem { label: "Imagen".into(), icon: IconName::Image, act: PopAct::Url(c) },
                     paste::Choice::Bookmark => PopItem { label: "Marcador".into(), icon: IconName::Link, act: PopAct::Url(c) },
+                    paste::Choice::Embed => PopItem { label: "Insertar con vista previa".into(), icon: IconName::Play, act: PopAct::Url(c) },
                     paste::Choice::Text => PopItem { label: "Solo la dirección".into(), icon: IconName::Type, act: PopAct::Url(c) },
                 })
                 .collect(),
@@ -1068,6 +1069,7 @@ impl PageView {
                 match paste::text_for(choice, &url) {
                     Some(md) => self.replace_trigger_text(md, window, cx),
                     None if choice == paste::Choice::Bookmark => self.url_to_bookmark(url, window, cx),
+                    None if choice == paste::Choice::Embed => self.url_to_embed(url, window, cx),
                     None => self.url_to_image(url, window, cx),
                 }
             }

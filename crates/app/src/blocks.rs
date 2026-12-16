@@ -151,6 +151,8 @@ pub struct RowCtx<'a> {
     pub dir: Option<std::sync::Arc<Directory>>,
     /// Data for the bookmark, file, media, breadcrumb and contents cards (see `kinds::row_ui`).
     pub kinds: Option<crate::kinds::KindUi>,
+    /// "Reducir movimiento" (the cards' fades and the skeleton pulse stand still).
+    pub still: bool,
 }
 
 /// What an image block needs to draw itself.

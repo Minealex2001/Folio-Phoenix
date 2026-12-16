@@ -95,6 +95,7 @@ mod attach;
 mod appearance;
 mod block_cards;
 mod bookmark;
+mod embed_preview;
 mod file_block;
 mod kinds;
 mod database;

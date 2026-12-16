@@ -1007,7 +1007,16 @@ impl PageView {
                         Shape::Image { chrome: gap2 + 8. + cap, natural, factor: self.image_factor(b) }
                     }
                 }
-                Kind::Other(_) => crate::block_cards::shape(b, &m, gap2),
+                Kind::Other(n) => {
+                    // An embed whose site may be asked (setting on, or this card allowed) starts loading.
+                    if matches!(&**n, "embed" | "spotify") {
+                        let u = crate::embed_preview::block_url(b);
+                        if crate::attach::is_http_url(&u) && self.remote_ok(&u) {
+                            crate::embed_preview::request(&u);
+                        }
+                    }
+                    crate::block_cards::shape(b, &m, gap2)
+                }
             };
             // A block with an appearance: bigger text and a background take more room.
             let shape = crate::appearance::adjust_shape(shape, &crate::appearance::of(b));
@@ -1917,6 +1926,7 @@ impl PageView {
                     copied: self.ext.copied == Some(block.uid),
                     dir: self.ext.dir.clone(),
                     kinds: crate::kinds::row_ui(self, block),
+                    still: tk.reduce_motion,
                 },
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
@@ -2163,6 +2173,12 @@ impl Render for PageView {
                                 p.start_image_loads(reqs, cx);
                             })
                             .ok();
+                        });
+                    }
+                    if crate::embed_preview::has_pending() {
+                        let w = weak.clone();
+                        cx.defer(move |cx| {
+                            w.update(cx, |p, cx| p.start_embed_loads(cx)).ok();
                         });
                     }
                     if !view.read(cx).ext.k.pending.borrow().is_empty() {

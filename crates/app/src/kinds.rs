@@ -530,6 +530,19 @@ impl PageView {
         });
     }
 
+    /// The pasted URL becomes an embed card with a preview (this empty block is converted).
+    pub(crate) fn url_to_embed(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.editing_ix() else { return };
+        self.close_slash(cx);
+        self.structural(window, cx, move |doc, now| {
+            let u = url.clone();
+            let j = replace_with(doc, ix, "embed", String::new(), &move |extra: &mut Map<String, Value>| {
+                extra.insert("url".into(), Value::from(u.clone()));
+            }, now)?;
+            Some(trailing_paragraph(doc, j, now))
+        });
+    }
+
     /// Ask for the address of bookmark / embed block `uid`.
     pub(crate) fn open_address_popover(&mut self, uid: u64, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.doc.index_of(uid) else { return };
