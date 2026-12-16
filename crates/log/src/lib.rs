@@ -636,6 +636,52 @@ pub fn error(event: &'static str, fields: &[(&'static str, Value)]) {
     log(Level::Error, event, fields)
 }
 
+/// One warning per cause and window instead of one per attempt: a background loop that keeps failing
+/// for the same reason (a model that will not load, a server that keeps refusing) writes its first line,
+/// then nothing for that cause until the window ends; the next line it writes says how many were left out
+/// (`repeated`). The cause is a technical key (a model id and an error kind), never user text.
+pub struct Throttle {
+    window: Duration,
+    seen: Mutex<Vec<(String, Instant, u32)>>,
+}
+
+impl Throttle {
+    pub const fn new(window: Duration) -> Self {
+        Self { window, seen: Mutex::new(Vec::new()) }
+    }
+
+    /// `Some(n)` when a line for `cause` should be written now (`n` = lines left out since the last one),
+    /// `None` when it should be left out.
+    pub fn check(&self, cause: &str) -> Option<u32> {
+        let Ok(mut seen) = self.seen.lock() else { return Some(0) };
+        let now = Instant::now();
+        match seen.iter_mut().find(|(c, _, _)| c == cause) {
+            Some((_, at, skipped)) if now.duration_since(*at) < self.window => {
+                *skipped += 1;
+                None
+            }
+            Some((_, at, skipped)) => {
+                *at = now;
+                Some(std::mem::take(skipped))
+            }
+            None => {
+                if seen.len() >= 64 {
+                    seen.remove(0);
+                }
+                seen.push((cause.to_string(), now, 0));
+                Some(0)
+            }
+        }
+    }
+
+    /// Forget `cause` (it was fixed: the next failure is news again).
+    pub fn clear(&self, cause: &str) {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.retain(|(c, _, _)| c != cause);
+        }
+    }
+}
+
 /// The last `n` lines of the log (the current file and, if it is short, the ones before), scrubbed again
 /// in case a name was registered after they were written.
 pub fn tail_of(dir: &Path, n: usize) -> Vec<String> {
@@ -860,6 +906,19 @@ mod tests {
         let e = Outer(std::io::Error::other("conexión rechazada"));
         let Value::Text(t) = err_chain(&e) else { panic!() };
         assert_eq!(t, "descargar el modelo: conexión rechazada");
+    }
+
+    #[test]
+    fn throttle_writes_once_per_cause_and_window() {
+        let t = Throttle::new(Duration::from_millis(200));
+        assert_eq!(t.check("embed:server"), Some(0));
+        assert_eq!(t.check("embed:server"), None);
+        assert_eq!(t.check("embed:server"), None);
+        assert_eq!(t.check("embed:engine"), Some(0), "another cause is news");
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(t.check("embed:server"), Some(2), "says how many were left out");
+        t.clear("embed:server");
+        assert_eq!(t.check("embed:server"), Some(0));
     }
 
     #[test]

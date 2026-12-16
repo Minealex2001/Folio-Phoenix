@@ -243,3 +243,35 @@ fn real_engine() {
     }
     eprintln!("idle unload after {:.1} s (idle 3 s), llama-server {} gone", t.elapsed().as_secs_f64(), ep.pid);
 }
+
+/// The owner's bug with the real server and EmbeddingGemma 2 (only the embedding model is needed, at
+/// `download::path(<FOLIO_TEST_MODELS_DIR>/llm, embeddinggemma-2-q8_0)`): inputs of 2900-3600 tokens (links,
+/// base64, CJK) that llama-server used to refuse with the whole batch («input (N tokens) is too large to
+/// process…», HTTP 500) are now cut to fit and embedded, and the prose next to them keeps its vector.
+#[test]
+#[ignore]
+fn real_long_inputs_are_cut_to_fit() {
+    let paths = EnginePaths::locate().expect("FOLIO_LLM_WORKER / FOLIO_LLAMA_DIR");
+    let em = embed_model();
+    let path = download::path(&models_dir(), em);
+    assert!(path.is_file(), "the embedding model at {}", path.display());
+    let engine = Engine::new(paths);
+    let e = EngineEmbedder::new(engine.clone(), em, &path).unwrap().with_options(LoadOptions { gpu_layers: gpu_layers(), ..LoadOptions::for_model(em) });
+    let prose = "Reunión con el equipo de ventas el martes para revisar el presupuesto.".to_string();
+    let texts = vec![
+        prose.clone(),
+        "https://example.org/a/b?c=d&e=f#".repeat(200),
+        "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3".repeat(120),
+        "索引の断片".repeat(900),
+    ];
+    let t = Instant::now();
+    let v = e.embed_each(&texts, false, &CancelToken::new()).unwrap();
+    eprintln!("4 texts (3 longer than the slot), load included: {:.2} s", t.elapsed().as_secs_f64());
+    assert!(v.iter().all(Option::is_some), "{:?}", v.iter().map(Option::is_some).collect::<Vec<_>>());
+    // the prose vector is the one it gets alone (the batch did not change it)
+    let alone = e.embed(&[prose], false, &CancelToken::new()).unwrap();
+    assert!(cosine(v[0].as_ref().unwrap(), &alone[0]) > 0.999);
+    // a long question is cut, never refused
+    assert_eq!(e.embed(&texts[1..2], true, &CancelToken::new()).unwrap().len(), 1);
+    engine.shutdown();
+}

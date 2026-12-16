@@ -541,6 +541,36 @@ pub trait Embedder: Send + Sync {
     fn dim(&self) -> usize;
     /// `query` selects the query prefix of the model (EmbeddingGemma/Qwen3 use different ones for queries and documents).
     fn embed(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError>;
+
+    /// One result per text, for the indexer: `None` for a text this model refuses (too long even cut down,
+    /// or rejected as a bad request), so one bad text never costs the others their vectors. `Err` only when
+    /// the model itself fails (not loaded, crashed, cancelled): everything is tried again later.
+    ///
+    /// The default asks for the whole batch and, if the model refuses it for a reason that belongs to one
+    /// input ([`ErrorKind::ContextTooLong`], [`ErrorKind::BadRequest`]), asks again one text at a time.
+    fn embed_each(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Option<Vec<f32>>>, LlmError> {
+        match self.embed(texts, query, cancel) {
+            Ok(v) => Ok(v.into_iter().map(Some).collect()),
+            Err(e) if is_input_error(e.kind) => {
+                let mut out = Vec::with_capacity(texts.len());
+                for t in texts {
+                    match self.embed(std::slice::from_ref(t), query, cancel) {
+                        Ok(mut v) if v.len() == 1 => out.push(v.pop()),
+                        Ok(v) => return Err(LlmError::new(ErrorKind::Server, "El modelo de búsqueda devolvió vectores que no encajan.").with_detail(format!("embeddings: {} vectors for 1 text", v.len()))),
+                        Err(e) if is_input_error(e.kind) => out.push(None),
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(out)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// An embedding error that belongs to one input (the others can still be embedded), not to the model.
+pub fn is_input_error(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::ContextTooLong | ErrorKind::BadRequest)
 }
 
 #[cfg(test)]

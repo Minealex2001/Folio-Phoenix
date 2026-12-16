@@ -44,6 +44,7 @@ pub struct StepReport {
 /// What one embedding step did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EmbedReport {
+    /// Chunks settled: vectors stored, or marked as refused by the model.
     pub embedded: usize,
     /// Nothing was left to embed for this model.
     pub done: bool,
@@ -184,40 +185,79 @@ pub fn embed_fetch(store: &mut Store, model: &str, batch: usize) -> Result<Optio
     }))
 }
 
-/// Step 2 (store NOT locked): run the model. Checks the answer's shape.
-pub fn embed_compute(job: &EmbedJob, embedder: &dyn Embedder, cancel: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError> {
+/// What the model gave for a job: one entry per text, `None` for a text it refused even cut down.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EmbedOutcome {
+    pub vectors: Vec<Option<Vec<f32>>>,
+}
+
+impl EmbedOutcome {
+    pub fn refused(&self) -> usize {
+        self.vectors.iter().filter(|v| v.is_none()).count()
+    }
+}
+
+/// Failures of the embedding model: one line per model and kind every ten minutes (the app asks again
+/// every few seconds while the model is down).
+static FAILURES: folio_log::Throttle = folio_log::Throttle::new(Duration::from_secs(600));
+
+/// Step 2 (store NOT locked): run the model, one result per text ([`Embedder::embed_each`]: a text it
+/// refuses costs only its own vector). Checks the answer's shape. `Err` means the model itself failed:
+/// nothing is stored and the same chunks are tried again on a later step.
+pub fn embed_compute(job: &EmbedJob, embedder: &dyn Embedder, cancel: &CancelToken) -> Result<EmbedOutcome, LlmError> {
     if cancel.is_cancelled() {
         return Err(LlmError::cancelled());
     }
     let t = Instant::now();
-    let v = match embedder.embed(&job.texts, false, cancel) {
+    let cause = |e: &LlmError| format!("{}:{:?}", job.model, e.kind);
+    let v = match embedder.embed_each(&job.texts, false, cancel) {
         Ok(v) => v,
         Err(e) => {
             // The caller may swallow this (a failing embedding model only costs the meaning search): say why here.
             if e.kind != folio_llm::ErrorKind::Cancelled {
-                folio_log::warn(
-                    "quill: index: embedding model failed",
-                    &[("model", folio_log::text(&job.model)), ("texts", job.texts.len().into()), ("kind", folio_log::text(format!("{:?}", e.kind))), ("message", folio_log::text(&e.message)), ("detail", e.detail.as_deref().map(folio_log::text).into()), ("ms", folio_log::since(t))],
-                );
+                match FAILURES.check(&cause(&e)) {
+                    Some(skipped) => folio_log::warn(
+                        "quill: index: embedding model failed",
+                        &[("model", folio_log::text(&job.model)), ("texts", job.texts.len().into()), ("kind", folio_log::text(format!("{:?}", e.kind))), ("message", folio_log::text(&e.message)), ("detail", e.detail.as_deref().map(folio_log::text).into()), ("ms", folio_log::since(t)), ("repeated", skipped.into())],
+                    ),
+                    None => folio_log::debug("quill: index: embedding model failed again", &[("kind", folio_log::text(format!("{:?}", e.kind)))]),
+                }
             }
             return Err(e);
         }
     };
-    if v.len() != job.texts.len() || v.iter().any(|x| x.len() != embedder.dim()) {
+    if v.len() != job.texts.len() || v.iter().flatten().any(|x| x.len() != embedder.dim()) {
         folio_log::warn(
             "quill: index: embedding model returned an unexpected shape",
-            &[("model", folio_log::text(&job.model)), ("requested", job.texts.len().into()), ("received", v.len().into()), ("expected_dim", embedder.dim().into()), ("got_dim", v.first().map(|x| x.len()).into())],
+            &[("model", folio_log::text(&job.model)), ("requested", job.texts.len().into()), ("received", v.len().into()), ("expected_dim", embedder.dim().into()), ("got_dim", v.iter().flatten().next().map(|x| x.len()).into())],
         );
         return Err(LlmError::new(folio_llm::ErrorKind::Server, "El modelo de embeddings devolvió una respuesta inesperada"));
     }
-    folio_log::debug("quill: index: vectors computed", &[("model", folio_log::text(&job.model)), ("texts", job.texts.len().into()), ("ms", folio_log::since(t))]);
-    Ok(v)
+    let out = EmbedOutcome { vectors: v };
+    folio_log::debug("quill: index: vectors computed", &[("model", folio_log::text(&job.model)), ("texts", job.texts.len().into()), ("refused", out.refused().into()), ("ms", folio_log::since(t))]);
+    Ok(out)
 }
 
-/// Step 3 (store locked): store the vectors (chunks deleted meanwhile are skipped).
-pub fn embed_store(store: &mut Store, job: &EmbedJob, dim: usize, vectors: Vec<Vec<f32>>) -> Result<usize> {
-    let pairs: Vec<(i64, Vec<f32>)> = job.ids.iter().copied().zip(vectors).collect();
-    store.quill_put_vectors(&job.model, dim, &pairs)
+/// Step 3 (store locked): store the vectors, and mark the chunks the model refused so they are not offered
+/// again until their text or the model changes ([`Store::quill_mark_unembeddable`]; they stay in the word
+/// search). Chunks deleted meanwhile are skipped. Returns how many chunks were settled (stored or marked):
+/// non-zero means the indexer made progress.
+pub fn embed_store(store: &mut Store, job: &EmbedJob, dim: usize, outcome: EmbedOutcome) -> Result<usize> {
+    let mut pairs: Vec<(i64, Vec<f32>)> = Vec::with_capacity(job.ids.len());
+    let mut refused: Vec<i64> = Vec::new();
+    for (id, v) in job.ids.iter().copied().zip(outcome.vectors) {
+        match v {
+            Some(v) => pairs.push((id, v)),
+            None => refused.push(id),
+        }
+    }
+    let stored = store.quill_put_vectors(&job.model, dim, &pairs)?;
+    let marked = if refused.is_empty() { 0 } else { store.quill_mark_unembeddable(&job.model, &refused)? };
+    if marked > 0 {
+        // Once per chunk ever: a marked chunk is not offered again.
+        folio_log::warn("quill: index: chunks the embedding model refused, left to word search", &[("model", folio_log::text(&job.model)), ("chunks", marked.into()), ("chunk_ids", folio_log::text(format!("{refused:?}")))]);
+    }
+    Ok(stored + marked)
 }
 
 /// The three steps with a store the caller owns (the store stays borrowed while the model runs: use

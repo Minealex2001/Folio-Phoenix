@@ -2,7 +2,14 @@
 //! `llama/llama-server[.exe]` into a temporary folder). Never shipped.
 //!
 //! The "model" is a text file of `key=value` lines: `dim=768` (embedding size), `slow_ms=N` (time before
-//! `/health` says ok), `oom=1` (fails to load as out of memory), `crash_after_ms=N` (dies after it was ready).
+//! `/health` says ok), `oom=1` (fails to load as out of memory), `crash_after_ms=N` (dies after it was ready),
+//! `tokenize=0` (no `/tokenize`, like an older server), `undercount=1` (`/tokenize` says half the tokens, so
+//! the client's cut is refused), `poison=<text>` (any input containing it is refused as too large).
+//!
+//! Tokens: one per character, plus two (BOS/EOS) with `add_special`, as the embedding counts them. Like
+//! llama-server b12977 (`tools/server/server-context.cpp`), an embedding input longer than the micro-batch
+//! (`-ub`) fails the **whole** request with HTTP 500 and
+//! `{"error":{"code":500,"message":"input (N tokens) is too large to process. increase the physical batch size (current batch size: B)","type":"server_error"}}`.
 //! It refuses to start if any `LLAMA_ARG_*` variable reached it (the worker must scrub them), checks the API
 //! key from `LLAMA_API_KEY`, and serves `/health`, `/v1/embeddings` (`--embedding` only) and a streamed
 //! `/v1/chat/completions` (one token every 20 ms, `max_tokens` of them).
@@ -41,6 +48,8 @@ fn main() {
     let key = std::env::var("LLAMA_API_KEY").expect("key in the environment");
     let embedding = a.iter().any(|x| x == "--embedding");
     let dim = num("dim").unwrap_or(8) as usize;
+    let ubatch: usize = arg("-ub").and_then(|v| v.parse().ok()).unwrap_or(512);
+    let tok = Tok { enabled: num("tokenize") != Some(0), undercount: num("undercount") == Some(1), poison: cfg.get("poison").cloned(), ubatch };
     let ready_at = Instant::now() + Duration::from_millis(num("slow_ms").unwrap_or(0));
     if let Some(ms) = num("crash_after_ms") {
         std::thread::spawn(move || {
@@ -57,17 +66,26 @@ fn main() {
     });
     for s in l.incoming().flatten() {
         let key = key.clone();
+        let tok = tok.clone();
         std::thread::spawn(move || {
-            let _ = serve(s, &key, embedding, dim, ready_at);
+            let _ = serve(s, &key, embedding, dim, ready_at, &tok);
         });
     }
+}
+
+#[derive(Clone)]
+struct Tok {
+    enabled: bool,
+    undercount: bool,
+    poison: Option<String>,
+    ubatch: usize,
 }
 
 fn respond(s: &mut TcpStream, code: u16, body: &str) -> std::io::Result<()> {
     write!(s, "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
-fn serve(mut s: TcpStream, key: &str, embedding: bool, dim: usize, ready_at: Instant) -> std::io::Result<()> {
+fn serve(mut s: TcpStream, key: &str, embedding: bool, dim: usize, ready_at: Instant, tok: &Tok) -> std::io::Result<()> {
     let mut r = BufReader::new(s.try_clone()?);
     let mut first = String::new();
     r.read_line(&mut first)?;
@@ -105,6 +123,13 @@ fn serve(mut s: TcpStream, key: &str, embedding: bool, dim: usize, ready_at: Ins
                 serde_json::Value::Array(v) => v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect(),
                 _ => vec![],
             };
+            for t in &inputs {
+                let n = t.chars().count() + 2;
+                if n > tok.ubatch || tok.poison.as_deref().is_some_and(|p| t.contains(p)) {
+                    let msg = format!("input ({n} tokens) is too large to process. increase the physical batch size (current batch size: {})", tok.ubatch);
+                    return respond(&mut s, 500, &serde_json::json!({"error": {"code": 500, "message": msg, "type": "server_error"}}).to_string());
+                }
+            }
             let data: Vec<serde_json::Value> = inputs
                 .iter()
                 .enumerate()
@@ -131,6 +156,14 @@ fn serve(mut s: TcpStream, key: &str, embedding: bool, dim: usize, ready_at: Ins
             let end = serde_json::json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}], "usage": {"prompt_tokens": 5, "completion_tokens": n}});
             write!(s, "data: {end}\n\ndata: [DONE]\n\n")?;
             s.flush()
+        }
+        "/tokenize" if tok.enabled => {
+            let t = body["content"].as_str().unwrap_or("");
+            let mut n = t.chars().count() + if body["add_special"].as_bool().unwrap_or(false) { 2 } else { 0 };
+            if tok.undercount {
+                n /= 2;
+            }
+            respond(&mut s, 200, &serde_json::json!({"tokens": vec![1; n]}).to_string())
         }
         "/v1/models" => respond(&mut s, 200, r#"{"object":"list","data":[{"id":"fake","object":"model"}]}"#),
         _ => respond(&mut s, 404, r#"{"error":{"message":"not found"}}"#),

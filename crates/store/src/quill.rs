@@ -80,6 +80,8 @@ pub struct QuillStats {
     pub chunks: i64,
     /// Chunks with a vector of the model asked about.
     pub vectorised: i64,
+    /// Chunks that model refused (see [`Store::quill_mark_unembeddable`]): word search only.
+    pub unembeddable: i64,
     pub dirty: i64,
 }
 
@@ -545,7 +547,7 @@ impl Store {
 
     // ------------------------------------------------------------------ vectors
 
-    /// Up to `limit` chunks without a vector of `model`.
+    /// Up to `limit` chunks without a vector of `model` (nor a mark that it refused them).
     pub fn quill_chunks_missing_vectors(&self, model: &str, limit: usize) -> Result<Vec<QuillChunkRow>> {
         let mut st = self.conn.prepare_cached(&format!(
             "SELECT {CHUNK_COLS} FROM quill_chunks c
@@ -577,10 +579,31 @@ impl Store {
         Ok(n)
     }
 
+    /// Record that `model` cannot embed these chunks (it refused them even cut down): a row of
+    /// `quill_vectors` with `dim = 0` and no vector, so [`Self::quill_chunks_missing_vectors`] stops offering
+    /// them and the indexer moves on. They are asked for again only when their text changes (a changed chunk
+    /// is a new row: the mark goes with the old one) or the model does ([`Self::quill_drop_other_vectors`]).
+    /// Never read as a vector. Chunks deleted meanwhile are skipped. Returns how many were marked.
+    pub fn quill_mark_unembeddable(&mut self, model: &str, ids: &[i64]) -> Result<usize> {
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut n = 0;
+        {
+            let mut ins = tx.prepare_cached(
+                "INSERT INTO quill_vectors(chunk_id, model, dim, vec) SELECT ?1, ?2, 0, x'' WHERE EXISTS (SELECT 1 FROM quill_chunks WHERE id = ?1)
+                 ON CONFLICT(chunk_id, model) DO NOTHING",
+            )?;
+            for id in ids {
+                n += ins.execute(params![id, model])?;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
     /// Call `f(chunk_id, vector)` for every vector of `model` of a live chunk. Stops early if `f` returns false.
     pub fn quill_for_each_vector(&self, model: &str, f: &mut dyn FnMut(i64, &[f32]) -> bool) -> Result<()> {
         let mut st = self.conn.prepare_cached(&format!(
-            "SELECT v.chunk_id, v.vec FROM quill_vectors v JOIN quill_chunks c ON c.id = v.chunk_id WHERE v.model = ?1 AND {LIVE}"
+            "SELECT v.chunk_id, v.vec FROM quill_vectors v JOIN quill_chunks c ON c.id = v.chunk_id WHERE v.model = ?1 AND v.dim > 0 AND {LIVE}"
         ))?;
         let mut q = st.query([model])?;
         let mut buf: Vec<f32> = Vec::new();
@@ -598,6 +621,7 @@ impl Store {
 
     /// A cheap fingerprint of the vectors of `model` (count, max and sum of chunk ids): it changes whenever a
     /// vector is added or removed, so an in-memory copy knows it is stale. Reads only the covering index.
+    /// (Refusal marks count too: a copy reloaded for one of them is only a wasted read.)
     pub fn quill_vector_stamp(&self, model: &str) -> Result<(i64, i64, i64)> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*), COALESCE(MAX(chunk_id), 0), COALESCE(SUM(chunk_id), 0) FROM quill_vectors WHERE model = ?1",
@@ -611,14 +635,18 @@ impl Store {
         Ok(self.conn.execute("DELETE FROM quill_vectors WHERE model <> ?1", [keep])?)
     }
 
-    /// Chunks, chunks with a vector of `model` (0 if `None`), sources waiting.
+    /// Chunks, chunks with a vector of `model` and chunks it refused (0 if `None`), sources waiting.
     pub fn quill_stats(&self, model: Option<&str>) -> Result<QuillStats> {
         let chunks = self.conn.query_row("SELECT COUNT(*) FROM quill_chunks", [], |r| r.get(0))?;
-        let vectorised = match model {
-            Some(m) => self.conn.query_row("SELECT COUNT(*) FROM quill_vectors WHERE model = ?1", [m], |r| r.get(0))?,
-            None => 0,
+        let (vectorised, unembeddable) = match model {
+            Some(m) => self.conn.query_row(
+                "SELECT COALESCE(SUM(dim > 0), 0), COALESCE(SUM(dim = 0), 0) FROM quill_vectors WHERE model = ?1",
+                [m],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?,
+            None => (0, 0),
         };
-        Ok(QuillStats { chunks, vectorised, dirty: self.quill_dirty_count()? })
+        Ok(QuillStats { chunks, vectorised, unembeddable, dirty: self.quill_dirty_count()? })
     }
 
     // ------------------------------------------------------------------ conversations
@@ -914,6 +942,40 @@ mod tests {
         assert_eq!(seen, vec![(ids[1], vec![0.0, 1.0])]);
         assert_eq!(s.quill_search("gamma", 5).unwrap().len(), 1);
         assert_eq!(s.quill_search("alfa", 5).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn refused_chunks_are_left_alone_until_their_text_or_the_model_changes() {
+        let (_d, mut s) = store();
+        let p = s.create_page(None, "P").unwrap();
+        let d = s.quill_dirty_batch(1).unwrap().remove(0);
+        s.quill_replace_source(&d, &[chunk(&p.id, "alfa"), chunk(&p.id, "beta")]).unwrap();
+        let ids: Vec<i64> = s.quill_chunks_of_page(&p.id).unwrap().iter().map(|r| r.id).collect();
+        s.quill_put_vectors("m", 2, &[(ids[0], vec![1.0, 0.0])]).unwrap();
+        assert_eq!(s.quill_mark_unembeddable("m", &[ids[1], 999]).unwrap(), 1, "deleted chunks are skipped");
+        assert_eq!(s.quill_mark_unembeddable("m", &[ids[0]]).unwrap(), 0, "a real vector is never replaced by a mark");
+        assert!(s.quill_chunks_missing_vectors("m", 10).unwrap().is_empty(), "not offered again");
+        let st = s.quill_stats(Some("m")).unwrap();
+        assert_eq!((st.vectorised, st.unembeddable), (1, 1));
+        let mut seen = Vec::new();
+        s.quill_for_each_vector("m", &mut |id, _| {
+            seen.push(id);
+            true
+        })
+        .unwrap();
+        assert_eq!(seen, vec![ids[0]], "a mark is never read as a vector");
+        // another model: asked again
+        assert_eq!(s.quill_chunks_missing_vectors("other", 10).unwrap().len(), 2);
+        // its text changed: a new row, asked again
+        s.quill_mark_dirty("page", &p.id).unwrap();
+        let d = s.quill_dirty_batch(1).unwrap().remove(0);
+        s.quill_replace_source(&d, &[chunk(&p.id, "alfa"), chunk(&p.id, "beta corregida")]).unwrap();
+        assert_eq!(s.quill_chunks_missing_vectors("m", 10).unwrap().len(), 1);
+        assert_eq!(s.quill_stats(Some("m")).unwrap().unembeddable, 0);
+        // the model changed: the marks go with its vectors
+        s.quill_mark_unembeddable("m", &s.quill_chunks_missing_vectors("m", 10).unwrap().iter().map(|r| r.id).collect::<Vec<_>>()).unwrap();
+        s.quill_drop_other_vectors("other").unwrap();
+        assert_eq!(s.quill_chunks_missing_vectors("m", 10).unwrap().len(), 2);
     }
 
     #[test]
