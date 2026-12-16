@@ -497,6 +497,8 @@ impl WorkerEngine {
                 }
                 self.out.push(EngineEvent::Problem(p));
             }
+            // «Voces conocidas» consumes these (wip); until then only counted.
+            Event::Voices { voices } => diag::debug("meetings: voice prints received", &[("speakers", voices.len().into())]),
             Event::Finished { lines, audio, duration_ms, model } => {
                 let Some(s) = self.session.take() else { return };
                 diag::info("meetings: engine finished", &[("lines", lines.len().into()), ("duration_ms", duration_ms.into()), ("with_audio", audio.is_some().into()), ("model", diag::text(&model)), ("mode", diag::text(format!("{:?}", s.mode)))]);

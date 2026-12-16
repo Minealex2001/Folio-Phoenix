@@ -194,6 +194,11 @@ pub struct WriterHandle {
 }
 
 impl WriterHandle {
+    /// Whether both handles talk to the same writer thread (a notebook locked and unlocked gets a new one).
+    pub fn same(&self, other: &WriterHandle) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
     /// Open the store at `path` (it must exist) and start the writer thread.
     pub fn spawn(path: &Path, opts: WriterOptions) -> Result<Self> {
         // With the remembered key for an unlocked encrypted notebook, a plain open otherwise.
@@ -744,6 +749,17 @@ fn execute(store: &mut Store, it: Item, sh: &Shared, opts: &WriterOptions) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_new_writer_is_not_the_same_writer() {
+        let (_dir, path, _) = setup();
+        let a = WriterHandle::spawn(&path, fast()).unwrap();
+        assert!(a.same(&a.clone()));
+        a.shutdown(Duration::from_secs(5));
+        let b = WriterHandle::spawn(&path, fast()).unwrap();
+        assert!(!a.same(&b), "after locking and unlocking, holders of the old handle must notice");
+        b.shutdown(Duration::from_secs(5));
+    }
+
     use super::*;
     use folio_core::Block;
     use serde_json::Map;

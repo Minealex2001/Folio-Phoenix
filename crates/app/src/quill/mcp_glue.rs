@@ -932,7 +932,9 @@ impl McpGlue {
             _ => false,
         };
         let changed = !same_nb || st.locked != locked;
-        if !same_nb {
+        // The same notebook may come back with a new writer (locked and unlocked): always take the live one.
+        let new_writer = matches!((&st.nb, &nb), (Some(a), Some(b)) if !a.writer.same(&b.writer));
+        if !same_nb || new_writer {
             st.nb = nb;
         }
         st.locked = locked;

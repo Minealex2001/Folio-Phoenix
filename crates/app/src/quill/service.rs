@@ -453,6 +453,19 @@ impl QuillHub {
     /// The notebook opened or closed (`None`). Another notebook never sees this one's conversation.
     pub fn set_notebook(&mut self, nb: Option<NbCtx>, cx: &mut Context<Self>) {
         if self.nb == nb {
+            // The same notebook with a new writer (locked and unlocked: the old writer is shut down). Everything
+            // that talks to the notebook moves to the new one; the conversation stays.
+            if let (Some(old), Some(new)) = (self.nb.as_mut(), nb) {
+                if !old.writer.same(&new.writer) {
+                    crate::diag::info("quill: notebook writer replaced", &[]);
+                    old.writer = new.writer;
+                    self.stop_indexer();
+                    self.start_indexer(cx);
+                    self.learner.stop();
+                    self.learn_sync(cx);
+                    cx.notify();
+                }
+            }
             return;
         }
         self.cancel(cx);
