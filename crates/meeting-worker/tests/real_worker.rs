@@ -379,7 +379,8 @@ fn speakers_on_synthetic_calls() {
         return;
     };
     let (model, pool, spk) = (PathBuf::from(model), PathBuf::from(pool), PathBuf::from(spk));
-    let speakers = folio_meeting::proto::SpeakerModels { segmentation: spk.join("pyannote-segmentation-3-0.onnx"), embedding: spk.join("3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx") };
+    // `FOLIO_TEST_C1=<folder>`: pyannote community-1 first (sherpa stays the fallback)
+    let speakers = folio_meeting::proto::SpeakerModels { segmentation: spk.join("pyannote-segmentation-3-0.onnx"), embedding: spk.join("3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"), community1: std::env::var_os("FOLIO_TEST_C1").map(PathBuf::from) };
     let all = ["pablo", "helena", "zira", "laura"];
     // real call audio (no reference): only counts, never the text
     if let Some(real) = std::env::var_os("FOLIO_TEST_DIAR_REAL") {
@@ -398,6 +399,9 @@ fn speakers_on_synthetic_calls() {
             }
         }
         let log: Vec<String> = w.seen.iter().filter_map(|e| if let Event::Log { message } = e { Some(message.clone()) } else { None }).collect();
+        // «Voces conocidas»: one print per named speaker, just before `finished`
+        let voices: Vec<(String, String, usize, i64, Option<(i64, i64)>)> = w.seen.iter().find_map(|e| if let Event::Voices { voices } = e { Some(voices.iter().map(|v| (v.speaker.clone(), v.model.clone(), v.vector.len(), v.speech_ms / 1000, v.sample)).collect()) } else { None }).unwrap_or_default();
+        eprintln!("[real] voces {voices:?}");
         eprintln!("[real] líneas {before} -> {}; segundos por hablante {:?}; {log:?}; pico {peak:.0} MB", lines.len(), per.iter().map(|p| (p.0.clone(), p.1 / 1000)).collect::<Vec<_>>());
         return;
     }

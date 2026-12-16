@@ -22,7 +22,10 @@ use serde_json::Value;
 /// separates without it.
 /// 7: `voices` (one voice print per separated speaker, sent just before `finished`), for «Voces
 /// conocidas». An older app ignores it; with an older worker no voice is recognised.
-pub const PROTOCOL: u32 = 7;
+/// 8: `community1` in `speakers` (the folder of the pyannote community-1 models): the worker separates
+/// with them and keeps segmentation 3.0 + CAM++ as the fallback. Optional: an older worker ignores it and
+/// separates as before; an older app does not send it.
+pub const PROTOCOL: u32 = 8;
 
 /// Key of `meta` (in `start`, or sent later with `meta`) with how many people should be heard on the
 /// system track: the calendar event's attendees minus the owner, who is on the microphone. A soft hint
@@ -105,11 +108,15 @@ pub struct StartArgs {
     pub speakers: Option<SpeakerModels>,
 }
 
-/// The two model files of speaker separation (pyannote segmentation 3.0 and CAM++).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// The model files of speaker separation: pyannote segmentation 3.0 and CAM++ (the block engine, always
+/// there as the fallback) and, when downloaded, the folder of pyannote community-1 (preferred).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SpeakerModels {
     pub segmentation: PathBuf,
     pub embedding: PathBuf,
+    /// Folder with the files of [`crate::models::COMMUNITY1_MODELS`] (protocol 8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community1: Option<PathBuf>,
 }
 
 fn yes() -> bool {
@@ -321,7 +328,7 @@ mod tests {
             language: Some("es".into()),
             live: true,
             meta: serde_json::json!({"page": "p1"}),
-            speakers: Some(SpeakerModels { segmentation: "s.onnx".into(), embedding: "e.onnx".into() }),
+            speakers: Some(SpeakerModels { segmentation: "s.onnx".into(), embedding: "e.onnx".into(), community1: Some("c1".into()) }),
         });
         let s = serde_json::to_string(&c).unwrap();
         assert!(!s.contains('\n') && s.contains(r#""cmd":"start""#), "{s}");

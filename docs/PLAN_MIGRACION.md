@@ -323,6 +323,17 @@ Reglas comunes:
 
 **Objetivo.** Resolver el motivo principal de la migración: que grabar y transcribir no bloquee la app y dé buena calidad.
 
+**Worker en Linux: sherpa-onnx compartido (2026-12-16).** En Linux el worker abortaba al transcribir (`free(): invalid
+pointer` dentro de `whisper_tokenize`, también con los hablantes apagados y desde antes de la diarización). Causa: las
+bibliotecas estáticas precompiladas de sherpa-onnx están hechas con GCC 11 y el ABI antiguo de `std::string`
+(`_GLIBCXX_USE_CXX11_ABI=0`); enlazadas en el worker, sus copias de `std::__detail::_Scanner<char>` (mismo nombre en los
+dos ABI) sustituían a las de whisper.cpp (GCC del sistema, ABI nuevo). Arreglo: en Linux sherpa-onnx va como bibliotecas
+compartidas (`libsherpa-onnx-c-api.so`, `libonnxruntime.so`, junto al worker con run path `$ORIGIN`; solo exportan la API C).
+El AppImage y `tools/linux/install.sh` las copian; la CI (`worker-linux`) falla si vuelve a entrar código del ABI antiguo.
+Prueba de principio a fin con voces sintéticas (Piper): `tools/linux/worker-e2e.sh`. macOS sigue estático: libc++ tiene un
+solo ABI de cadenas, así que este choque no se da allí (las copias repetidas de plantillas se funden igual, pero con la misma
+disposición); sin probar en un Mac.
+
 **Incluye.**
 - Crate `folio-audio`: captura del micrófono y del audio del sistema en streaming, mezcla de ambas fuentes.
 - Segmentación por detección de actividad de voz.
@@ -1376,6 +1387,23 @@ Aprobado por el dueño con la maqueta `crates/ui/mockup/reuniones/voces/` (secci
   se comprobó el aviso de error), el estado de libreta bloqueada en pantalla, una libreta cifrada por la interfaz.
   Windows y macOS: sin compilar aquí (no hay código propio de sistema; lo compilará la CI). La voz propia por el audio del sistema queda fuera, por decisión del
   dueño. Los menús de la página de reunión no se cierran al pulsar fuera (pasa igual con los que ya había).
+
+## Separación de hablantes: pyannote community-1 en grabaciones reales (2026-12-16)
+
+- Decisión del dueño: cambiar a pyannote speaker-diarization-community-1 (con speakrs, Rust en CPU) solo si gana
+  en grabaciones **reales**. Detalle y tablas en `docs/INVESTIGACION_DIARIZACION.md`, sección «Grabaciones
+  reales…»; cifras en `crates/meeting/eval/2026-12-16/`.
+- Medido en AMI (4 reuniones) y VoxConverse (4 ficheros con 4–9 hablantes), en limpio y en Opus 16 kb/s. **No
+  gana**: DER exclusivo sin collar, todo junto, 17,9 → 18,1 en limpio y 18,4 → 19,3 en Opus. En AMI gana por poco
+  y cuenta mejor a las personas; en VoxConverse pierde. Además va unas 5× más lento. GitLab en YouTube no se
+  pudo: YouTube bloquea la descarga.
+- **Sigue el motor actual.** community-1 queda en el código detrás de la feature `community1` del worker, apagada
+  (`crates/meeting/src/community1.rs`, `COMMUNITY1_MODELS` con SHA-256); el worker distribuido no lo lleva.
+- Entra igualmente: protocolo 8 (`SpeakerModels.community1`, opcional; un worker sin la feature lo ignora y lo
+  registra), respaldo automático si un motor falla (`Diarizer::fallback`) y el evento `voices` (protocolo 7)
+  con una huella por hablante (`campp`, media de CAM++ por hablante, normalizada) y una muestra limpia de 2–5 s.
+- Worker probado de principio a fin en Linux con un tramo real de AMI (con el arreglo de 14beb82). Windows y
+  macOS: sin hacer.
 
 ## Notas: árbol y cabecera de página (2026-12-15, rama `claude/cool-rubin-rh9yde`)
 

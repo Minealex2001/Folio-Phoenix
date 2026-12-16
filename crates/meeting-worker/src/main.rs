@@ -266,20 +266,32 @@ fn loader(model: PathBuf, want_gpu: bool) -> Loader {
     })
 }
 
-/// Speaker separation with sherpa-onnx, on the processor (docs/INVESTIGACION_DIARIZACION.md).
+/// Speaker separation on the processor (docs/INVESTIGACION_DIARIZACION.md): sherpa-onnx (segmentation 3.0 +
+/// CAM++, in blocks). A worker built with the `community1` feature tries pyannote community-1 through
+/// speakrs first when the app sends its models, with sherpa as the fallback; off by default, because on
+/// real recordings (AMI, VoxConverse, 2026-12-16) it did not beat sherpa.
 mod diar {
+    #[cfg(feature = "community1")]
+    use folio_meeting::community1::Community1;
     use folio_meeting::proto::SpeakerModels;
     use folio_meeting::speakers::{DiarLoader, Diarizer};
     use sherpa_onnx::{OfflineSpeakerDiarization, OfflineSpeakerDiarizationConfig, SpeakerEmbeddingExtractor, SpeakerEmbeddingExtractorConfig};
 
-    /// Windows: its DLLs are next to the worker (they are delay-loaded: without them the worker still
-    /// records). macOS and Linux link it statically.
-    #[cfg(not(windows))]
+    /// On Windows sherpa needs its DLLs ([`sherpa_ready`]); community-1, when built in, needs nothing
+    /// beside the worker.
     pub fn available() -> bool {
+        cfg!(feature = "community1") || sherpa_ready()
+    }
+
+    /// Windows: sherpa's DLLs are next to the worker (they are delay-loaded: without them the worker still
+    /// records, and calling into sherpa would end the process). macOS links it statically; Linux loads its
+    /// two shared libraries at start from the worker's folder (`$ORIGIN`), so a worker that runs has them.
+    #[cfg(not(windows))]
+    fn sherpa_ready() -> bool {
         true
     }
     #[cfg(windows)]
-    pub fn available() -> bool {
+    fn sherpa_ready() -> bool {
         let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return false };
         ["sherpa-onnx-c-api.dll", "onnxruntime.dll"].iter().all(|d| dir.join(d).is_file())
     }
@@ -292,30 +304,62 @@ mod diar {
     struct Sherpa {
         sd: OfflineSpeakerDiarization,
         ex: SpeakerEmbeddingExtractor,
+        note: Option<String>,
     }
 
+    /// Without the `community1` feature: sherpa, whatever the app sends (protocol 8's `community1` is
+    /// ignored, with a note in the log).
+    #[cfg(not(feature = "community1"))]
     pub fn loader(m: SpeakerModels, threads: i32) -> DiarLoader {
         Box::new(move || {
-            let emb = Some(m.embedding.to_string_lossy().into_owned());
-            let mut cfg = OfflineSpeakerDiarizationConfig::default();
-            cfg.segmentation.pyannote.model = Some(m.segmentation.to_string_lossy().into_owned());
-            cfg.segmentation.num_threads = threads;
-            cfg.segmentation.provider = Some("cpu".into());
-            cfg.embedding.model = emb.clone();
-            cfg.embedding.num_threads = threads;
-            cfg.embedding.provider = Some("cpu".into());
-            // calibration knob for tests: `FOLIO_DIAR_THRESHOLD`
-            cfg.clustering.threshold = std::env::var("FOLIO_DIAR_THRESHOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(THRESHOLD);
-            let sd = OfflineSpeakerDiarization::create(&cfg).ok_or("no se pudieron cargar los modelos de hablantes")?;
-            let ex = SpeakerEmbeddingExtractor::create(&SpeakerEmbeddingExtractorConfig { model: emb, num_threads: threads, provider: Some("cpu".into()), ..Default::default() }).ok_or("no se pudo cargar el modelo de voz")?;
-            Ok(Box::new(Sherpa { sd, ex }) as Box<dyn Diarizer>)
+            let note = m.community1.as_ref().map(|_| "community-1 not in this build; using segmentation-3.0 + cam++".to_string());
+            sherpa(&m, threads, note)
         })
+    }
+
+    /// community-1 first (when `m.community1` is given and loads), sherpa otherwise; the sherpa loader
+    /// always rides along as the fallback.
+    #[cfg(feature = "community1")]
+    pub fn loader(m: SpeakerModels, threads: i32) -> DiarLoader {
+        Box::new(move || {
+            let Some(dir) = &m.community1 else { return sherpa(&m, threads, None) };
+            match Community1::load(dir) {
+                Ok(c) => {
+                    let fb = m.clone();
+                    Ok(Box::new(c.with_fallback(Box::new(move || sherpa(&fb, threads, None)))) as Box<dyn Diarizer>)
+                }
+                Err(e) => sherpa(&m, threads, Some(format!("community-1 not loaded ({e}); using segmentation-3.0 + cam++"))),
+            }
+        })
+    }
+
+    fn sherpa(m: &SpeakerModels, threads: i32, note: Option<String>) -> Result<Box<dyn Diarizer>, String> {
+        if !sherpa_ready() {
+            return Err("faltan las bibliotecas de separación de hablantes junto al motor".into());
+        }
+        let emb = Some(m.embedding.to_string_lossy().into_owned());
+        let mut cfg = OfflineSpeakerDiarizationConfig::default();
+        cfg.segmentation.pyannote.model = Some(m.segmentation.to_string_lossy().into_owned());
+        cfg.segmentation.num_threads = threads;
+        cfg.segmentation.provider = Some("cpu".into());
+        cfg.embedding.model = emb.clone();
+        cfg.embedding.num_threads = threads;
+        cfg.embedding.provider = Some("cpu".into());
+        // calibration knob for tests: `FOLIO_DIAR_THRESHOLD`
+        cfg.clustering.threshold = std::env::var("FOLIO_DIAR_THRESHOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(THRESHOLD);
+        let sd = OfflineSpeakerDiarization::create(&cfg).ok_or("no se pudieron cargar los modelos de hablantes")?;
+        let ex = SpeakerEmbeddingExtractor::create(&SpeakerEmbeddingExtractorConfig { model: emb, num_threads: threads, provider: Some("cpu".into()), ..Default::default() }).ok_or("no se pudo cargar el modelo de voz")?;
+        Ok(Box::new(Sherpa { sd, ex, note }))
     }
 
     impl Diarizer for Sherpa {
         fn turns(&mut self, x: &[f32], progress: &mut dyn FnMut(f32)) -> Result<Vec<(f32, f32, usize)>, String> {
             let r = self.sd.process_with_callback(x, |a, b| progress(a as f32 / b.max(1) as f32)).ok_or("la separación de hablantes falló")?;
             Ok(r.sort_by_start_time().iter().map(|s| (s.start, s.end, s.speaker.max(0) as usize)).collect())
+        }
+
+        fn take_note(&mut self) -> Option<String> {
+            self.note.take()
         }
 
         fn embed(&mut self, x: &[f32]) -> Option<Vec<f32>> {

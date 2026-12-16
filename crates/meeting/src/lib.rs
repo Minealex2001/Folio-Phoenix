@@ -13,6 +13,8 @@
 pub mod voices;
 pub mod calls;
 pub mod capture;
+#[cfg(feature = "community1")]
+pub mod community1;
 pub mod dsp;
 pub mod journal;
 pub mod models;

@@ -20,7 +20,44 @@ pub trait Diarizer: Send {
     fn turns(&mut self, samples: &[f32], progress: &mut dyn FnMut(f32)) -> Result<Vec<(f32, f32, usize)>, String>;
     /// Voice embedding of some speech; `None` when it is too short.
     fn embed(&mut self, samples: &[f32]) -> Option<Vec<f32>>;
+    /// `true` for an engine that separates a whole recording by itself (its own clustering over all of
+    /// it, one speaker at a time, as pyannote community-1): [`separate`] hands it the track in passes of
+    /// up to [`WHOLE_MS`] and keeps its turns as they are. `false`: the block flow ([`groups`] + [`cluster`]).
+    fn whole(&self) -> bool {
+        false
+    }
+    /// After [`Diarizer::turns`] on a whole engine: each speaker's voice print, by speaker id (to join
+    /// passes and for «Voces conocidas»).
+    fn prints(&mut self) -> Vec<Option<Vec<f32>>> {
+        Vec::new()
+    }
+    /// Stable id of the model that makes this engine's prints (`VoicePrint::model`): prints of different
+    /// models never compare. Never a path.
+    fn model(&self) -> &'static str {
+        MODEL_CAMPP
+    }
+    /// The engine to use instead when this one fails (the block-based one), at most once.
+    fn fallback(&mut self) -> Option<Box<dyn Diarizer>> {
+        None
+    }
+    /// Something the log should know about how the engine was loaded (e.g. why the preferred one was
+    /// not), taken once. Numbers and error texts only, never audio or names.
+    fn take_note(&mut self) -> Option<String> {
+        None
+    }
 }
+
+/// [`Diarizer::model`] of the block engine (sherpa-onnx CAM++ VoxCeleb, 192 values).
+pub const MODEL_CAMPP: &str = "campp";
+/// [`Diarizer::model`] of pyannote community-1 (WeSpeaker ResNet34, 256 values).
+pub const MODEL_WESPEAKER: &str = "wespeaker-resnet34";
+
+/// A whole engine gets the track in passes of at most this long (about 2 h): its clustering compares
+/// every voice slice with every other, so memory grows with the square of the length. Passes are joined
+/// by their speakers' prints ([`STITCH`]).
+pub const WHOLE_MS: i64 = 120 * 60_000;
+/// Two speakers of different passes of a whole engine are one person at this cosine of their prints.
+pub const STITCH: f32 = 0.6;
 
 /// Loads the models, on the session's thread, only when they are needed.
 pub type DiarLoader = Box<dyn FnOnce() -> Result<Box<dyn Diarizer>, String> + Send>;
@@ -114,6 +151,8 @@ pub struct Piece {
 /// real calls can be judged later without hearing them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
+    /// The engine's [`Diarizer::model`] (which engine ran: the fallback shows here).
+    pub engine: &'static str,
     pub blocks: usize,
     /// The voice groups the blocks found (before grouping them across the meeting).
     pub groups: usize,
@@ -134,7 +173,8 @@ impl std::fmt::Display for Stats {
         let c = |v: Option<f32>| v.map_or("-".to_string(), |v| format!("{v:.2}"));
         write!(
             f,
-            "blocks {} · groups {} → speakers {} (expected {}) · small: {} joined, {} kept, {} stray · max similarity between speakers {} · loosest join {}",
+            "engine {} · blocks {} · groups {} → speakers {} (expected {}) · small: {} joined, {} kept, {} stray · max similarity between speakers {} · loosest join {}",
+            if self.engine.is_empty() { "-" } else { self.engine },
             self.blocks,
             self.groups,
             self.speakers,
@@ -303,13 +343,36 @@ pub fn groups(d: &mut dyn Diarizer, dur_ms: i64, block_ms: i64, read: &mut dyn F
     Ok((out, n as usize))
 }
 
-/// Diarize a track of `dur_ms`: [`groups`], then all the prints of the meeting grouped together
-/// ([`cluster`]). `expected`: how many people should be speaking on this track (the event's attendees
-/// minus the owner, who is on the microphone), a hint, not a rule.
+/// The result of [`separate`]: turns (speaker ids 0..n) and each speaker's voice print, by id.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Separated {
+    pub turns: Vec<Turn>,
+    pub stats: Stats,
+    /// L2-normalised; `None` for a speaker too short to measure.
+    pub prints: Vec<Option<Vec<f32>>>,
+    /// [`Diarizer::model`] of the engine that made them.
+    pub model: &'static str,
+}
+
+/// [`separate`] without the prints (the benches).
 pub fn diarize(d: &mut dyn Diarizer, dur_ms: i64, block_ms: i64, expected: Option<usize>, t: &Tuning, read: &mut dyn FnMut(i64, i64) -> Vec<f32>, progress: &mut dyn FnMut(f32)) -> Result<(Vec<Turn>, Stats), String> {
+    separate(d, dur_ms, block_ms, expected, t, read, progress).map(|s| (s.turns, s.stats))
+}
+
+/// Diarize a track of `dur_ms`. A whole engine ([`Diarizer::whole`]) gets it in passes of up to
+/// [`WHOLE_MS`] ([`separate_whole`]); otherwise [`groups`] in blocks of `block_ms`, then all the prints of
+/// the meeting grouped together ([`cluster`]). `expected`: how many people should be speaking on this
+/// track (the event's attendees minus the owner, who is on the microphone), a hint, not a rule (the
+/// whole engine has no such knob: it only goes to the log).
+pub fn separate(d: &mut dyn Diarizer, dur_ms: i64, block_ms: i64, expected: Option<usize>, t: &Tuning, read: &mut dyn FnMut(i64, i64) -> Vec<f32>, progress: &mut dyn FnMut(f32)) -> Result<Separated, String> {
+    if d.whole() {
+        let mut s = separate_whole(d, dur_ms, WHOLE_MS, read, progress)?;
+        s.stats.expected = expected;
+        return Ok(s);
+    }
     let (gs, blocks) = groups(d, dur_ms, block_ms, read, progress)?;
     let items: Vec<(usize, i64, Option<Vec<f32>>)> = gs.iter().map(|g| (g.block, g.ms, g.print.clone())).collect();
-    let mut stats = Stats { blocks, groups: gs.len(), ..Default::default() };
+    let mut stats = Stats { engine: d.model(), blocks, groups: gs.len(), ..Default::default() };
     let ids = cluster(&items, expected, t, &mut stats);
     // a group without a voice print (too little speech) goes to its block's main speaker
     let main_of = |b: usize| {
@@ -327,7 +390,151 @@ pub fn diarize(d: &mut dyn Diarizer, dur_ms: i64, block_ms: i64, expected: Optio
         g.turns.iter().map(move |&(s, e)| Turn { start_ms: s, end_ms: e, spk })
     }).collect();
     out.sort_by_key(|t| t.start_ms);
-    Ok((out, stats))
+    // each speaker's print: the groups' prints averaged by speech (CAM++ prints are compared by cosine)
+    let n = out.iter().map(|t| t.spk + 1).max().unwrap_or(0);
+    let mut sums: Vec<Option<(Vec<f32>, f32)>> = vec![None; n];
+    for (g, id) in gs.iter().zip(&ids) {
+        if let (Some(id), Some(p)) = (id, &g.print) {
+            let w = g.ms.clamp(1, PRINT_MS) as f32;
+            let p = normalized(p);
+            match &mut sums[*id] {
+                Some((v, ws)) => {
+                    v.iter_mut().zip(&p).for_each(|(a, b)| *a += b * w);
+                    *ws += w;
+                }
+                slot => *slot = Some((p.iter().map(|x| x * w).collect(), w)),
+            }
+        }
+    }
+    let prints = sums.into_iter().map(|s| s.map(|(v, _)| normalized(&v))).collect();
+    Ok(Separated { turns: out, stats, prints, model: d.model() })
+}
+
+fn normalized(v: &[f32]) -> Vec<f32> {
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
+    v.iter().map(|x| x / n).collect()
+}
+
+/// A whole engine over a track of `dur_ms`, in equal passes of at most `pass_ms` (one, for meetings up to
+/// two hours). Each pass's speakers join the meeting's speaker with the most alike print (cosine ≥
+/// [`STITCH`], each meeting speaker at most once per pass: the engine already told a pass's voices
+/// apart); the rest are new speakers. Turns as the engine gave them (one speaker at a time).
+pub fn separate_whole(d: &mut dyn Diarizer, dur_ms: i64, pass_ms: i64, read: &mut dyn FnMut(i64, i64) -> Vec<f32>, progress: &mut dyn FnMut(f32)) -> Result<Separated, String> {
+    let n = ((dur_ms + pass_ms - 1) / pass_ms).max(1);
+    let len = dur_ms / n + 1;
+    // meeting speakers: print sum (weighted by speech) and speech
+    let mut voices: Vec<(Option<Vec<f32>>, i64)> = Vec::new();
+    let mut out: Vec<Turn> = Vec::new();
+    let mut groups = 0;
+    let mut loosest: Option<f32> = None;
+    for b in 0..n {
+        let (t0, t1) = (b * len, ((b + 1) * len).min(dur_ms));
+        let x = read(t0, t1);
+        let raw = d.turns(&x, &mut |f| progress((b as f32 + f) / n as f32))?;
+        drop(x);
+        let prints = d.prints();
+        let k = raw.iter().map(|t| t.2 + 1).max().unwrap_or(0);
+        groups += k;
+        let ms: Vec<i64> = (0..k).map(|s| raw.iter().filter(|t| t.2 == s).map(|t| ((t.1 - t.0) * 1000.0) as i64).sum()).collect();
+        let print = |s: usize| prints.get(s).cloned().flatten().map(|p| normalized(&p));
+        // best pairs first, one to one
+        let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+        for s in 0..k {
+            if let Some(p) = print(s) {
+                for (g, (v, _)) in voices.iter().enumerate() {
+                    if let Some(v) = v {
+                        let c = cos(&p, v);
+                        if c >= STITCH {
+                            pairs.push((c, s, g));
+                        }
+                    }
+                }
+            }
+        }
+        pairs.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut to: Vec<Option<usize>> = vec![None; k];
+        let mut used = vec![false; voices.len()];
+        for (c, s, g) in pairs {
+            if to[s].is_none() && !used[g] {
+                to[s] = Some(g);
+                used[g] = true;
+                loosest = Some(loosest.map_or(c, |l: f32| l.min(c)));
+            }
+        }
+        for s in 0..k {
+            let w = ms[s].max(1) as f32;
+            let g = match to[s] {
+                Some(g) => g,
+                None => {
+                    voices.push((None, 0));
+                    voices.len() - 1
+                }
+            };
+            if let Some(p) = print(s) {
+                let v = voices[g].0.get_or_insert_with(|| vec![0.0; p.len()]);
+                v.iter_mut().zip(&p).for_each(|(a, b)| *a += b * w);
+            }
+            voices[g].1 += ms[s];
+            to[s] = Some(g);
+        }
+        out.extend(raw.iter().map(|t| Turn { start_ms: t0 + (t.0 * 1000.0) as i64, end_ms: t0 + (t.1 * 1000.0) as i64, spk: to[t.2].unwrap() }));
+    }
+    out.sort_by_key(|t| t.start_ms);
+    let mut closest: Option<f32> = None;
+    for (i, a) in voices.iter().enumerate() {
+        for b in &voices[i + 1..] {
+            if let (Some(a), Some(b)) = (&a.0, &b.0) {
+                let c = cos(a, b);
+                closest = Some(closest.map_or(c, |x: f32| x.max(c)));
+            }
+        }
+    }
+    let stats = Stats { engine: d.model(), blocks: n as usize, groups, speakers: voices.len(), closest_apart: closest, loosest_join: loosest, ..Default::default() };
+    let prints = voices.into_iter().map(|(v, _)| v.map(|v| normalized(&v))).collect();
+    Ok(Separated { turns: out, stats, prints, model: d.model() })
+}
+
+/// About 5 s where only `spk` talks, for «Escuchar»: the middle of its longest stretch with nobody else
+/// (at least 2 s). `None` when it never talks alone that long.
+pub fn clean_sample(turns: &[Turn], spk: usize) -> Option<(i64, i64)> {
+    const WANT: i64 = 5_000;
+    const MIN: i64 = 2_000;
+    let mut best: Option<(i64, i64)> = None;
+    for t in turns.iter().filter(|t| t.spk == spk) {
+        // this turn minus every other speaker's turns
+        let mut free = vec![(t.start_ms, t.end_ms)];
+        for o in turns.iter().filter(|o| o.spk != spk && o.end_ms > t.start_ms && o.start_ms < t.end_ms) {
+            free = free.into_iter().flat_map(|(a, b)| [(a, b.min(o.start_ms)), (a.max(o.end_ms), b)]).filter(|(a, b)| b > a).collect();
+        }
+        for (a, b) in free {
+            if b - a >= MIN && best.is_none_or(|(x, y)| b - a > y - x) {
+                best = Some((a, b));
+            }
+        }
+    }
+    best.map(|(a, b)| {
+        let mid = (a + b) / 2;
+        let half = WANT.min(b - a) / 2;
+        (mid - half, mid + half)
+    })
+}
+
+/// «Voces conocidas»: one print per «Hablante N» that made it onto the lines (`names`: speaker id → its
+/// label, from [`label_named`]), with how much it spoke and a clean sample.
+pub fn voices(sep: &Separated, names: &[(usize, String)]) -> Vec<crate::proto::VoicePrint> {
+    names
+        .iter()
+        .filter_map(|(id, name)| {
+            let vector = sep.prints.get(*id)?.clone()?;
+            Some(crate::proto::VoicePrint {
+                speaker: name.clone(),
+                model: sep.model.to_string(),
+                vector,
+                speech_ms: sep.turns.iter().filter(|t| t.spk == *id).map(|t| t.end_ms - t.start_ms).sum(),
+                sample: clean_sample(&sep.turns, *id),
+            })
+        })
+        .collect()
 }
 
 /// How a system line is labelled: one piece (its speaker), or the pieces to cut it into where the speaker
@@ -402,6 +609,11 @@ pub fn plan_line(start_ms: i64, end_ms: i64, turns: &[Turn]) -> Vec<Piece> {
 /// has, the line stays whole with the speaker of its longest piece). Speakers are named «Hablante N» in
 /// order of first appearance. Sorted by time.
 pub fn label(lines: Vec<Line>, plans: &[Vec<Piece>], texts: &HashMap<(i64, i64), String>) -> Vec<Line> {
+    label_named(lines, plans, texts).0
+}
+
+/// [`label`], and which speaker id got which name (in order of first appearance).
+pub fn label_named(lines: Vec<Line>, plans: &[Vec<Piece>], texts: &HashMap<(i64, i64), String>) -> (Vec<Line>, Vec<(usize, String)>) {
     let mut out: Vec<(Line, Option<usize>)> = Vec::new();
     for (l, p) in lines.into_iter().zip(plans) {
         match p.len() {
@@ -423,7 +635,8 @@ pub fn label(lines: Vec<Line>, plans: &[Vec<Piece>], texts: &HashMap<(i64, i64),
     }
     out.sort_by_key(|(l, _)| (l.start_ms, l.lane.index()));
     let mut order: Vec<usize> = Vec::new();
-    out.into_iter()
+    let lines = out
+        .into_iter()
         .map(|(mut l, s)| {
             if let Some(s) = s {
                 let i = order.iter().position(|&o| o == s).unwrap_or_else(|| {
@@ -434,7 +647,9 @@ pub fn label(lines: Vec<Line>, plans: &[Vec<Piece>], texts: &HashMap<(i64, i64),
             }
             l
         })
-        .collect()
+        .collect();
+    let names = order.iter().enumerate().map(|(i, &s)| (s, format!("Hablante {}", i + 1))).collect();
+    (lines, names)
 }
 
 #[cfg(test)]
@@ -479,6 +694,54 @@ pub mod testing {
         fn embed(&mut self, x: &[f32]) -> Option<Vec<f32>> {
             let v = voice(x)?;
             Some(if v == 0 { vec![1.0, 0.0] } else { vec![0.0, 1.0] })
+        }
+    }
+
+    /// [`Loudness`] as a whole engine (as community-1): the same turns, and as prints a one-hot of the
+    /// loud or quiet voice, scaled (a whole engine's prints need not be normalised).
+    pub struct LoudnessWhole {
+        prints: Vec<Option<Vec<f32>>>,
+        pub fail: bool,
+    }
+
+    impl LoudnessWhole {
+        pub fn new(fail: bool) -> Self {
+            LoudnessWhole { prints: Vec::new(), fail }
+        }
+    }
+
+    pub const MODEL_TEST: &str = "test-whole";
+
+    impl Diarizer for LoudnessWhole {
+        fn turns(&mut self, x: &[f32], progress: &mut dyn FnMut(f32)) -> Result<Vec<(f32, f32, usize)>, String> {
+            if self.fail {
+                return Err("broken on purpose".into());
+            }
+            let t = Loudness.turns(x, progress)?;
+            let k = t.iter().map(|t| t.2 + 1).max().unwrap_or(0);
+            self.prints = (0..k)
+                .map(|s| {
+                    let (a, b) = t.iter().find(|t| t.2 == s).map(|t| (t.0, t.1)).unwrap();
+                    let v = voice(&x[((a * 16_000.0) as usize).min(x.len())..((b * 16_000.0) as usize).min(x.len())]).unwrap();
+                    Some(if v == 0 { vec![3.0, 0.0] } else { vec![0.0, 2.0] })
+                })
+                .collect();
+            Ok(t)
+        }
+        fn embed(&mut self, _: &[f32]) -> Option<Vec<f32>> {
+            None
+        }
+        fn whole(&self) -> bool {
+            true
+        }
+        fn prints(&mut self) -> Vec<Option<Vec<f32>>> {
+            std::mem::take(&mut self.prints)
+        }
+        fn model(&self) -> &'static str {
+            MODEL_TEST
+        }
+        fn fallback(&mut self) -> Option<Box<dyn Diarizer>> {
+            Some(Box::new(Loudness))
         }
     }
 }
@@ -578,6 +841,56 @@ mod tests {
         assert_eq!((at(35_000), at(50_000)), (b, a), "block 2 starts with the quiet voice: it keeps its id");
         assert_eq!((at(65_000), at(80_000)), (b, a));
         assert!(seen.windows(2).all(|w| w[0] <= w[1]) && *seen.last().unwrap() == 1.0);
+    }
+
+    #[test]
+    fn a_whole_engine_keeps_its_turns_and_joins_passes_by_print() {
+        // A loud, B quiet, A loud, B quiet... 4 × 15 s; passes of 30 s: each pass numbers its voices anew
+        let seg = |amp: f32, ms: usize| (0..ms * 16).map(|i| (i as f32 * 0.09).sin() * amp).collect::<Vec<f32>>();
+        let mut track = Vec::new();
+        for (a, b) in [(0.4, 0.1), (0.1, 0.4)] {
+            track.extend(seg(a, 15_000));
+            track.extend(seg(b, 15_000));
+        }
+        let dur = (track.len() / 16) as i64;
+        let mut d = testing::LoudnessWhole::new(false);
+        let sep = separate_whole(&mut d, dur, 30_000, &mut |a, b| track[(a * 16) as usize..((b * 16) as usize).min(track.len())].to_vec(), &mut |_| {}).unwrap();
+        let at = |ms: i64| sep.turns.iter().find(|t| t.start_ms <= ms && ms < t.end_ms).unwrap().spk;
+        assert_ne!(at(5_000), at(20_000));
+        assert_eq!((at(35_000), at(50_000)), (at(20_000), at(5_000)), "the second pass starts with the quiet voice: it keeps its id");
+        assert_eq!((sep.stats.blocks, sep.stats.groups, sep.stats.speakers, sep.model), (2, 4, 2, testing::MODEL_TEST));
+        assert_eq!(sep.prints[at(5_000)], Some(vec![1.0, 0.0]), "normalised");
+        // through `separate`: the whole engine skips blocks and grouping, the hint only goes to the log
+        let sep2 = separate(&mut testing::LoudnessWhole::new(false), dur, BLOCK_MS, Some(5), &Tuning::default(), &mut |a, b| track[(a * 16) as usize..((b * 16) as usize).min(track.len())].to_vec(), &mut |_| {}).unwrap();
+        assert_eq!((sep2.stats.blocks, sep2.stats.speakers, sep2.stats.expected), (1, 2, Some(5)));
+    }
+
+    #[test]
+    fn voices_carry_name_model_print_speech_and_a_clean_sample() {
+        let turns = vec![t(0, 8_000, 0), t(7_000, 9_000, 1), t(9_000, 10_000, 1), t(20_000, 21_000, 2)];
+        // 0: alone from 0 to 7 s → a 5 s sample in the middle; 1: alone only in two 1 s stretches; 2: 1 s
+        assert_eq!(clean_sample(&turns, 0), Some((1_000, 6_000)));
+        assert_eq!(clean_sample(&turns, 1), None);
+        assert_eq!(clean_sample(&turns, 2), None);
+        assert_eq!(clean_sample(&[t(0, 3_000, 4)], 4), Some((0, 3_000)), "shorter than 5 s: all of it");
+        let sep = Separated { turns, stats: Stats::default(), prints: vec![Some(vec![1.0, 0.0]), None, Some(vec![0.0, 1.0])], model: MODEL_WESPEAKER };
+        let v = voices(&sep, &[(2, "Hablante 1".into()), (0, "Hablante 2".into()), (1, "Hablante 3".into())]);
+        assert_eq!(v.len(), 2, "no print, no voice");
+        assert_eq!((v[0].speaker.as_str(), v[0].model.as_str(), v[0].speech_ms, v[0].sample), ("Hablante 1", MODEL_WESPEAKER, 1_000, None));
+        assert_eq!((v[1].speaker.as_str(), v[1].vector.clone(), v[1].speech_ms, v[1].sample), ("Hablante 2", vec![1.0, 0.0], 8_000, Some((1_000, 6_000))));
+    }
+
+    #[test]
+    fn block_engine_prints_are_the_speakers_mean_print() {
+        let seg = |amp: f32, ms: usize| (0..ms * 16).map(|i| (i as f32 * 0.09).sin() * amp).collect::<Vec<f32>>();
+        let mut track = seg(0.4, 15_000);
+        track.extend(seg(0.1, 15_000));
+        let dur = (track.len() / 16) as i64;
+        let sep = separate(&mut testing::Loudness, dur, BLOCK_MS, None, &Tuning::default(), &mut |a, b| track[(a * 16) as usize..((b * 16) as usize).min(track.len())].to_vec(), &mut |_| {}).unwrap();
+        assert_eq!(sep.model, MODEL_CAMPP);
+        let loud = sep.turns.iter().find(|t| t.start_ms < 1_000).unwrap().spk;
+        assert_eq!(sep.prints[loud], Some(vec![1.0, 0.0]));
+        assert_eq!(sep.prints[1 - loud], Some(vec![0.0, 1.0]));
     }
 
     #[test]

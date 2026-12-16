@@ -1,0 +1,16 @@
+{"engine":"speakrs","file":"ES2004a","dur_min":17.5,"wall_s":511.4,"rtf":0.487,"peak_mb":398,"speakers":5}
+{"engine":"folio-sherpa","file":"ES2004a","dur_min":17.5,"wall_s":246.7,"rtf":0.235,"peak_mb":609,"speakers":4}
+{"engine":"folio-sherpa","file":"ES2004a","dur_min":17.5,"wall_s":221.3,"rtf":0.211,"peak_mb":616,"speakers":4}
+{"engine":"folio-sherpa","file":"IS1009a","dur_min":14.0,"wall_s":112.2,"rtf":0.134,"peak_mb":518,"speakers":4}
+{"engine":"folio-sherpa","file":"IS1009a","dur_min":14.0,"wall_s":168.7,"rtf":0.201,"peak_mb":554,"speakers":4}
+{"engine":"folio-sherpa","file":"TS3003a","dur_min":25.1,"wall_s":142.2,"rtf":0.094,"peak_mb":786,"speakers":3}
+{"engine":"folio-sherpa","file":"TS3003a","dur_min":25.1,"wall_s":301.8,"rtf":0.200,"peak_mb":811,"speakers":3}
+{"engine":"folio-sherpa","file":"EN2002a","dur_min":35.7,"wall_s":558.7,"rtf":0.261,"peak_mb":1030,"speakers":4}
+{"engine":"folio-sherpa","file":"EN2002a","dur_min":35.7,"wall_s":409.1,"rtf":0.191,"peak_mb":967,"speakers":4}
+{"engine":"speakrs","file":"ES2004a","dur_min":17.5,"wall_s":537.7,"rtf":0.512,"peak_mb":398,"speakers":5}
+{"engine":"speakrs","file":"IS1009a","dur_min":14.0,"wall_s":751.6,"rtf":0.896,"peak_mb":382,"speakers":4}
+{"engine":"speakrs","file":"IS1009a","dur_min":14.0,"wall_s":543.4,"rtf":0.648,"peak_mb":381,"speakers":4}
+{"engine":"speakrs","file":"TS3003a","dur_min":25.1,"wall_s":848.8,"rtf":0.564,"peak_mb":434,"speakers":4}
+{"engine":"speakrs","file":"TS3003a","dur_min":25.1,"wall_s":1008.7,"rtf":0.670,"peak_mb":434,"speakers":4}
+{"engine":"speakrs","file":"EN2002a","dur_min":35.7,"wall_s":1629.4,"rtf":0.760,"peak_mb":502,"speakers":4}
+{"engine":"speakrs","file":"EN2002a","dur_min":35.7,"wall_s":1752.8,"rtf":0.818,"peak_mb":502,"speakers":4}

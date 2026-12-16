@@ -151,6 +151,7 @@ impl Core {
     fn finish(mut self, duration_ms: i64, segs: &[(u32, i64, u32)]) {
         self.wait_all();
         let mut lines = std::mem::take(&mut self.lines);
+        let mut voices = Vec::new();
         match self.diar.take().filter(|_| lines.iter().any(|l| l.lane == Lane::System)) {
             Some(load) => {
                 (self.emit)(Event::Progress { step: Step::Speakers, done: 0, total: 100 });
@@ -159,9 +160,10 @@ impl Core {
                 let keep = lines.clone();
                 // never lose or block a recording over this: any failure (or panic) keeps "Otros"
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.separate(load, keep, duration_ms, segs))) {
-                    Ok(Ok(l)) => {
+                    Ok(Ok((l, v))) => {
                         (self.emit)(Event::Log { message: format!("speakers: {} in {} ms", count_speakers(&l), t0.elapsed().as_millis()) });
                         lines = l;
+                        voices = v;
                     }
                     Ok(Err(e)) => (self.emit)(Event::Log { message: format!("speakers: {e}; falling back to \"Others\"") }),
                     Err(_) => (self.emit)(Event::Log { message: "speakers: internal failure; falling back to \"Others\"".into() }),
@@ -179,6 +181,10 @@ impl Core {
             }
         };
         let _ = self.journal.add(&Rec::Finished { duration_ms, audio: audio.as_ref().map(|_| FINAL_AUDIO.to_string()), model: self.model_name.clone() }, true);
+        // «Voces conocidas»: one print per «Hablante N», just before `finished` (protocol 7)
+        if !voices.is_empty() {
+            (self.emit)(Event::Voices { voices });
+        }
         (self.emit)(Event::Finished { lines, audio, duration_ms, model: self.model_name.clone() });
     }
 }
@@ -187,7 +193,7 @@ impl Core {
     /// Name the system track's voices: diarize it in blocks, cut the lines where the speaker changes and
     /// transcribe the pieces again (cleaner than cutting the text at Whisper's word times, ±0.3–0.5 s).
     /// Progress 0–80 % for the voices, 80–100 % for the pieces.
-    fn separate(&mut self, load: DiarLoader, lines: Vec<Line>, duration_ms: i64, segs: &[(u32, i64, u32)]) -> Result<Vec<Line>, String> {
+    fn separate(&mut self, load: DiarLoader, lines: Vec<Line>, duration_ms: i64, segs: &[(u32, i64, u32)]) -> Result<(Vec<Line>, Vec<crate::proto::VoicePrint>), String> {
         let emit = self.emit.clone();
         let mut last = 0;
         let mut step = move |p: u32| {
@@ -200,10 +206,25 @@ impl Core {
         let dir = self.dir.clone();
         // the app's hint, as the journal has it now (`start` or a later `meta`; also after a crash)
         let expected = journal::read(&dir).ok().and_then(|s| crate::proto::expected_speakers(&s.meta));
-        let (turns, stats) = speakers::diarize(d.as_mut(), duration_ms, speakers::BLOCK_MS, expected, &speakers::Tuning::default(), &mut |a, b| read_track(&dir, segs, Lane::System, a, b), &mut |f| step((f * 80.0) as u32))?;
-        drop(d);
+        if let Some(note) = d.take_note() {
+            (self.emit)(Event::Log { message: format!("speakers: {note}") });
+        }
+        let mut read = |a: i64, b: i64| read_track(&dir, segs, Lane::System, a, b);
+        let sep = match speakers::separate(d.as_mut(), duration_ms, speakers::BLOCK_MS, expected, &speakers::Tuning::default(), &mut read, &mut |f| step((f * 80.0) as u32)) {
+            Ok(s) => s,
+            // the preferred engine failed: the block engine, once, before giving up on names
+            Err(e) => match d.fallback() {
+                Some(mut fb) => {
+                    (self.emit)(Event::Log { message: format!("speakers: {} failed ({e}); using {}", d.model(), fb.model()) });
+                    drop(d);
+                    speakers::separate(fb.as_mut(), duration_ms, speakers::BLOCK_MS, expected, &speakers::Tuning::default(), &mut read, &mut |f| step((f * 80.0) as u32))?
+                }
+                None => return Err(e),
+            },
+        };
         // numbers only (privacy): how the voices were grouped, to judge real calls without hearing them
-        (self.emit)(Event::Log { message: format!("speakers: {stats}") });
+        (self.emit)(Event::Log { message: format!("speakers: {}", sep.stats) });
+        let turns = sep.turns.clone();
         if turns.is_empty() {
             return Err("no se encontraron voces en la pista del sistema".into());
         }
@@ -231,7 +252,9 @@ impl Core {
             }
         }
         step(100);
-        Ok(speakers::label(lines, &plans, &texts))
+        let (lines, names) = speakers::label_named(lines, &plans, &texts);
+        let voices = speakers::voices(&sep, &names);
+        Ok((lines, voices))
     }
 }
 

@@ -1,0 +1,8 @@
+{"ref":"ami92","hyp":"ami92.c1.rttm","collar":0,"der":21.07,"miss":12.05,"fa":3.32,"conf":5.70,"ref_spk":16,"hyp_spk":17,"ref_big":16,"hyp_big":16,"splits":0,"merges":3,"scored_min":92.3}
+{"ref":"ami92","hyp":"ami92.c1.rttm","collar":0.25,"der":14.29,"miss":8.83,"fa":1.61,"conf":3.86,"ref_spk":16,"hyp_spk":17,"ref_big":16,"hyp_big":16,"splits":0,"merges":1,"scored_min":72.6}
+{"ref":"ami92","hyp":"ami92.c1.excl.rttm","collar":0,"der":26.26,"miss":21.35,"fa":1.78,"conf":3.12,"ref_spk":16,"hyp_spk":17,"ref_big":16,"hyp_big":16,"splits":0,"merges":2,"scored_min":92.3}
+{"ref":"ami92","hyp":"ami92.c1.excl.rttm","collar":0.25,"der":18.11,"miss":15.23,"fa":0.91,"conf":1.97,"ref_spk":16,"hyp_spk":17,"ref_big":16,"hyp_big":16,"splits":0,"merges":1,"scored_min":72.6}
+{"ref":"ami92","hyp":"ami92.folio.rttm","collar":0,"der":22.62,"miss":14.26,"fa":3.62,"conf":4.74,"ref_spk":16,"hyp_spk":15,"ref_big":16,"hyp_big":15,"splits":0,"merges":4,"scored_min":92.3}
+{"ref":"ami92","hyp":"ami92.folio.rttm","collar":0.25,"der":15.02,"miss":10.18,"fa":1.81,"conf":3.03,"ref_spk":16,"hyp_spk":15,"ref_big":16,"hyp_big":15,"splits":0,"merges":3,"scored_min":72.6}
+{"ref":"ami92","hyp":"ami92.folio.excl.rttm","collar":0,"der":27.09,"miss":20.88,"fa":2.21,"conf":4.00,"ref_spk":16,"hyp_spk":15,"ref_big":16,"hyp_big":15,"splits":0,"merges":2,"scored_min":92.3}
+{"ref":"ami92","hyp":"ami92.folio.excl.rttm","collar":0.25,"der":18.39,"miss":14.69,"fa":1.16,"conf":2.54,"ref_spk":16,"hyp_spk":15,"ref_big":16,"hyp_big":15,"splits":0,"merges":2,"scored_min":72.6}

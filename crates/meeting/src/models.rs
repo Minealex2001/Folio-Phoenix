@@ -80,6 +80,39 @@ pub const SPEAKER_MODELS: [ModelSpec; 2] = [
     },
 ];
 
+/// Folder (inside the models folder) of pyannote speaker-diarization-community-1 as speakrs loads it on
+/// the processor ([`COMMUNITY1_MODELS`]).
+pub const COMMUNITY1_DIR: &str = "pyannote-community-1";
+
+macro_rules! c1 {
+    ($id:literal, $file:literal, $name:literal, $label:literal, $bytes:literal, $sha:literal) => {
+        ModelSpec { id: $id, file: concat!("pyannote-community-1/", $file), name: $name, label: $label, bytes: $bytes, sha256: $sha, url: Some(concat!("https://huggingface.co/avencera/speakrs-models/resolve/67f963b6a1d94fcd4678948237b3cc8bd69bf1d8/", $file)), unpack: None }
+    };
+}
+
+/// pyannote speaker-diarization-community-1 (CC-BY-4.0, © pyannote / CNRS; segmentation 3.0 is MIT,
+/// WeSpeaker ResNet34 VoxCeleb and the VBx PLDA come with the pipeline under CC-BY-4.0), as exported for
+/// speakrs' native processor engine (the `avencera/speakrs-models` repository at the revision speakrs
+/// 0.8.1 pins). The preferred speaker separation since 2026-12-16 (docs/INVESTIGACION_DIARIZACION.md,
+/// «Grabaciones reales»); [`SPEAKER_MODELS`] stay as the fallback. Sizes and SHA-256 from the
+/// repository's file list, checked against the downloaded files.
+pub const COMMUNITY1_MODELS: [ModelSpec; 9] = [
+    c1!("c1-segmentation", "segmentation-3.0.safetensors", "Segmentación de voces (pyannote community-1)", "Dónde habla alguien", 5_897_576, "88e7883cf56f679170e162419efddf970f929915281ebce80e351c42b5a7115d"),
+    c1!("c1-embedding", "wespeaker-multimask-tail.safetensors", "Huella de voz (WeSpeaker ResNet34)", "Quién habla", 26_527_656, "b97b090ceebcf10924732ad4552a2d867d76d38dcc1409a13687a6ba71ff1ef3"),
+    c1!("c1-min-samples", "wespeaker-voxceleb-resnet34.min_num_samples.txt", "Ajuste de la huella de voz", "Parámetro", 4, "e4df891c484d7abb985dadf539fa1883a646dab6337af5cae4159c587b7050cc"),
+    c1!("c1-plda-lda", "plda_lda.npy", "Agrupación de voces (PLDA, 1/6)", "Parámetros", 131_200, "e20c9b012bebd1aabda5a38a127e63a43cf35debdc502715fc143e2fb6bc3c4b"),
+    c1!("c1-plda-tr", "plda_tr.npy", "Agrupación de voces (PLDA, 2/6)", "Parámetros", 131_200, "e700b68cb319de3fafb5fa093eb9222c23c447084741f8d3a533640d425510ee"),
+    c1!("c1-plda-mu", "plda_mu.npy", "Agrupación de voces (PLDA, 3/6)", "Parámetros", 1_152, "d286d48acf99bbc1ed1502fed0a3e361ae5626ce1870c8be9f7397c5e47886c6"),
+    c1!("c1-plda-psi", "plda_psi.npy", "Agrupación de voces (PLDA, 4/6)", "Parámetros", 1_152, "d7128c9ed2f28a9781971805131129f077c04f948e2df12e52dcdb99f2b4e5f5"),
+    c1!("c1-plda-mean1", "plda_mean1.npy", "Agrupación de voces (PLDA, 5/6)", "Parámetros", 2_176, "e424c0c352182aa8e0f555dec1f3b30e29a20b9ed6b25d339f112af92e51e36f"),
+    c1!("c1-plda-mean2", "plda_mean2.npy", "Agrupación de voces (PLDA, 6/6)", "Parámetros", 640, "6f6fb708a2037197b5b84ffeaa8f140cb878088fbecd6ab042ad26a7691bd2cf"),
+];
+
+/// The community-1 folder inside `dir` when all its files are there.
+pub fn community1_dir(dir: &Path) -> Option<PathBuf> {
+    COMMUNITY1_MODELS.iter().all(|m| on_disk(dir, m) == OnDisk::Ready).then(|| dir.join(COMMUNITY1_DIR))
+}
+
 pub fn by_id(id: &str) -> Option<&'static ModelSpec> {
     CATALOG.iter().find(|m| m.id == id)
 }
@@ -173,7 +206,8 @@ fn import_inner(dir: &Path, m: &ModelSpec, src: &Path, done: &AtomicU64, cancel:
     if len != m.bytes {
         return Err(format!("El fichero no tiene el tamaño de {} ({} bytes y debería tener {}): está incompleto o es otra versión.", m.name, len, m.bytes));
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("No se puede crear la carpeta de modelos: {}", e.kind()))?;
+    // a model can live in a folder of its own (community-1)
+    std::fs::create_dir_all(path(dir, m).parent().unwrap_or(dir)).map_err(|e| format!("No se puede crear la carpeta de modelos: {}", e.kind()))?;
     if let Some(free) = crate::sys::disk_free(dir)
         && free < m.bytes + 100_000_000
     {
@@ -313,7 +347,7 @@ fn fetch(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
 }
 
 fn fetch_inner(dir: &Path, m: &ModelSpec, url: &str, sh: &Shared) -> DlState {
-    if let Err(e) = std::fs::create_dir_all(dir) {
+    if let Err(e) = std::fs::create_dir_all(path(dir, m).parent().unwrap_or(dir)) {
         return DlState::Failed(format!("No se puede crear {}: {e}", dir.display()));
     }
     let part = part_path(dir, m);
@@ -469,6 +503,39 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
+
+    #[test]
+    fn community1_files_live_in_their_folder_and_are_complete_only_together() {
+        let ids: std::collections::BTreeSet<&str> = COMMUNITY1_MODELS.iter().map(|m| m.id).collect();
+        assert_eq!(ids.len(), COMMUNITY1_MODELS.len());
+        for m in &COMMUNITY1_MODELS {
+            let name = m.file.strip_prefix("pyannote-community-1/").expect("in its folder");
+            assert_eq!(m.url.unwrap().rsplit('/').next().unwrap(), name, "{}", m.id);
+            assert_eq!(m.sha256.len(), 64);
+            assert!(m.unpack.is_none());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(community1_dir(dir.path()), None);
+        std::fs::create_dir_all(dir.path().join(COMMUNITY1_DIR)).unwrap();
+        for m in &COMMUNITY1_MODELS[1..] {
+            std::fs::write(path(dir.path(), m), vec![0u8; m.bytes as usize]).unwrap();
+        }
+        assert_eq!(community1_dir(dir.path()), None, "one file missing");
+        let m = &COMMUNITY1_MODELS[0];
+        std::fs::write(path(dir.path(), m), vec![0u8; m.bytes as usize]).unwrap();
+        assert_eq!(community1_dir(dir.path()), Some(dir.path().join(COMMUNITY1_DIR)));
+    }
+
+    #[test]
+    fn a_model_in_a_folder_is_imported_into_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("min.txt");
+        std::fs::write(&src, b"400\n").unwrap();
+        let spec = ModelSpec { sha256: "e4df891c484d7abb985dadf539fa1883a646dab6337af5cae4159c587b7050cc", ..COMMUNITY1_MODELS[2] };
+        let models = dir.path().join("models");
+        assert!(import_inner(&models, &spec, &src, &AtomicU64::new(0), &AtomicBool::new(false)).unwrap());
+        assert_eq!(std::fs::read(path(&models, &spec)).unwrap(), b"400\n");
+    }
 
     #[test]
     fn the_catalogue_is_sane_and_the_choice_follows_the_hardware() {

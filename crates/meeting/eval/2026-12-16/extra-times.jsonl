@@ -1,0 +1,4 @@
+{"engine":"speakrs","file":"ami92","dur_min":92.3,"wall_s":4865.9,"rtf":0.879,"peak_mb":818,"speakers":17}
+{"engine":"folio-sherpa","file":"ami92","dur_min":92.3,"wall_s":384.9,"rtf":0.070,"peak_mb":1348,"speakers":15}
+{"engine":"speakrs","file":"IS1009a","dur_min":14.0,"wall_s":355.0,"rtf":0.423,"peak_mb":381,"speakers":4,"note":"unloaded"}
+{"engine":"folio-sherpa","file":"IS1009a","dur_min":14.0,"wall_s":66.0,"rtf":0.079,"peak_mb":518,"speakers":4,"note":"unloaded"}
