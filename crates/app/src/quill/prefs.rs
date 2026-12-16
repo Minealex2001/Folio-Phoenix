@@ -212,6 +212,8 @@ pub struct QuillPrefs {
     /// GitHub Copilot: «Dejar que Copilot use herramientas» (off by default): it gets the external servers and
     /// Folio's local server, and every use asks (`setup_copilot.rs`, `folio_llm::acp`).
     pub copilot_tools: bool,
+    /// Ajustes › Quill › Web (`web_tools.rs`): off by default.
+    pub web: super::web_tools::WebPrefs,
 }
 
 /// «Quill en la esquina»: on by default; «Ocultar siempre» turns it off, «Ocultar en esta página» lists the page.
@@ -271,6 +273,7 @@ impl Default for QuillPrefs {
             tasks: BTreeMap::new(),
             external: Default::default(),
             copilot_tools: false,
+            web: Default::default(),
         }
     }
 }
@@ -464,6 +467,7 @@ impl QuillPrefs {
                 .unwrap_or_default(),
             external: super::ext_mcp::ExtPrefs::from_json(v.get("externalMcp")),
             copilot_tools: b("copilotTools", false),
+            web: super::web_tools::WebPrefs::from_json(v.get("web")),
         }
     }
 
@@ -489,6 +493,7 @@ impl QuillPrefs {
             "tasks": self.tasks.iter().map(|(t, c)| (t.id().to_string(), c.to_json())).collect::<serde_json::Map<String, Value>>(),
             "externalMcp": self.external.to_json(),
             "copilotTools": self.copilot_tools,
+            "web": self.web.to_json(),
         })
     }
 

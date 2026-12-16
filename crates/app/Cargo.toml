@@ -28,6 +28,8 @@ folio-llm = { path = "../llm" }
 folio-quill = { path = "../quill" }
 # Quill's local MCP server (protocol, transport, security); the app supplies the tools (quill/mcp_glue.rs).
 folio-mcp = { path = "../mcp" }
+# Web pages and search for Quill and «Guardar como página» (crates/web).
+folio-web = { path = "../web" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

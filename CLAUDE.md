@@ -183,6 +183,10 @@ Decidido por el dueño (2026-12-10):
   por mensaje y sin «Poner a cero». Copilot, con `/context` y `/usage` (sin probar con el CLI real).
 - Modelo por función (2026-12-15, `quill/settings_tasks.rs`, `prefs::Task`, `ProviderSetup::for_task`): chat, editor,
   resumen, nombres y preguntas de reunión eligen modelo; la memoria solo admite modelos de este equipo.
+- **Quill y la web** (2026-12-16, detalle en el plan, «Quill y la web… Hecho»): crate `crates/web` (`folio-web`: descarga
+  sin direcciones locales, artículo a Markdown, búsqueda, catálogos de buscadores). Solo buscadores con API oficial y la
+  clave del usuario; nunca leer páginas de resultados de Google, Bing… «Buscar en …» abre el navegador con el buscador
+  elegido en Ajustes › General o en el primer uso (sin preseleccionar). «Guardar como página»: `web_save.rs`.
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 

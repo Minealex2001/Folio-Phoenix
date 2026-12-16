@@ -53,6 +53,9 @@ pub mod ext_mcp;
 // Quill's own tools for GitHub Copilot inside Quill: a private MCP server per question on the chat's host.
 pub mod copilot_bridge;
 pub mod settings_ext_mcp;
+// Quill and the web: `buscar_web` / `leer_web` and Ajustes › Quill › Web.
+pub mod web_tools;
+pub mod settings_web;
 mod models;
 mod panel;
 pub mod prefs;
@@ -118,6 +121,7 @@ impl Quill {
         cx.set_global(SettingsPane(settings.clone()));
         let (mcp, mcp_dialogs) = mcp_glue::create(hub.clone(), cx);
         settings_ext_mcp::install(hub.clone(), cx);
+        settings_web::install(hub.clone(), cx);
         Self { hub, panel, full, overlays, corner, settings, mcp, mcp_dialogs }
     }
 }
@@ -144,12 +148,14 @@ pub enum SettingsPage {
     Index,
     /// «Consumo»: tokens per connection, today and this month, and the soft limits (`settings_usage.rs`).
     Usage,
+    /// «Web»: let Quill read and search the web (`settings_web.rs`).
+    Web,
 }
 
 impl SettingsPage {
     /// The pages offered today, in order.
     pub fn offered() -> &'static [SettingsPage] {
-        &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Index]
+        &[SettingsPage::General, SettingsPage::Model, SettingsPage::Usage, SettingsPage::Permissions, SettingsPage::Memory, SettingsPage::Apps, SettingsPage::External, SettingsPage::Web, SettingsPage::Index]
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -161,6 +167,7 @@ impl SettingsPage {
             SettingsPage::External => "Herramientas externas",
             SettingsPage::Index => "Índice y motor",
             SettingsPage::Usage => "Consumo",
+            SettingsPage::Web => "Web",
         }
     }
     /// Extra words for the Ajustes search.
@@ -174,6 +181,7 @@ impl SettingsPage {
             SettingsPage::External => "mcp herramientas externas servidores jira empresa oauth iniciar sesion usar otras apps",
             SettingsPage::Index => "indice busqueda significado motor modelos descargados",
             SettingsPage::Usage => "consumo tokens gasto creditos limite coste factura uso aviso mes",
+            SettingsPage::Web => "web internet buscar buscador navegador enlaces brave searxng qwant ecosia staan tavily kagi",
         }
     }
 }

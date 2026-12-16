@@ -70,6 +70,8 @@ pub enum DevicePane {
     Copies,
     Lock,
     System,
+    /// The search engine of «Buscar en…».
+    Search,
 }
 
 /// What a skill of the introduction shows with Quill's body.

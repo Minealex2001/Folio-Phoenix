@@ -26,10 +26,47 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(crate::icon::icon_bytes(path).map(Cow::Borrowed))
+        Ok(crate::icon::icon_bytes(path).or_else(|| engine_logo(path)).map(Cow::Borrowed))
     }
 
     fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
         Ok(crate::IconName::ALL.iter().map(|i| SharedString::from(i.path())).collect())
+    }
+}
+
+/// Search-engine logos (full colour, so draw them with `img("search-engines/<id>.svg")`, not `svg()`).
+/// Sources and trademark note: `assets/search-engines/SOURCES.md`.
+macro_rules! engine_logos {
+    ($($id:literal),*) => {
+        #[cfg(test)]
+        const ENGINE_LOGO_IDS: &[&str] = &[$($id),*];
+        fn engine_logo(path: &str) -> Option<&'static [u8]> {
+            Some(match path.strip_prefix("search-engines/")?.strip_suffix(".svg")? {
+                $($id => include_bytes!(concat!("../assets/search-engines/", $id, ".svg")),)*
+                _ => return None,
+            })
+        }
+    };
+}
+
+engine_logos!(
+    "mojeek", "qwant", "good", "metager", "swisscows", "startpage", "ecosia", "lilo", "brave", "duckduckgo", "kagi",
+    "searxng", "google", "bing", "yahoo", "yandex", "baidu", "marginalia", "seznam", "naver", "coccoc", "perplexity", "chatgpt", "you", "phind", "copilot", "staan", "linkup", "tavily", "exa"
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_engine_logo_loads_and_looks_like_svg() {
+        assert_eq!(ENGINE_LOGO_IDS.len(), 30);
+        for id in ENGINE_LOGO_IDS {
+            let b = Assets.load(&format!("search-engines/{id}.svg")).unwrap().unwrap_or_else(|| panic!("{id}: missing"));
+            let t = std::str::from_utf8(&b).unwrap();
+            assert!(t.trim_start().starts_with("<svg"), "{id}: not an svg");
+            assert!(t.contains("viewBox="), "{id}: no viewBox");
+            assert!(!t.contains("<script"), "{id}: script");
+        }
     }
 }

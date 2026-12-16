@@ -169,7 +169,7 @@ pub fn run_turn(
     let offered: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
     let mut sources = input.sources.clone();
     let mut next_n = sources.iter().map(|s| s.n).max().unwrap_or(0) + 1;
-    let mut taint = input.taint.merge(Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting), external: false });
+    let mut taint = input.taint.merge(Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting), web: sources.iter().any(|s| s.kind == SourceKind::Web), ..Taint::NONE });
     let mut tools_unavailable = false;
     let mut hit_max_steps = false;
     let mut changes: Vec<ChangeRef> = Vec::new();
@@ -177,6 +177,10 @@ pub fn run_turn(
     let mut rounds = 0usize;
     let mut truncated;
     let mut step = 0usize;
+    // the provider's own web search (every round may search)
+    let mut web_cites: Vec<folio_llm::WebCitation> = Vec::new();
+    let mut web_searches = 0u32;
+    let mut entry_point: Option<String> = None;
     loop {
         if cancel.is_cancelled() {
             return Err(LlmError::cancelled());
@@ -225,6 +229,15 @@ pub fn run_turn(
             return Err(LlmError::cancelled());
         }
         truncated = done.truncated;
+        web_searches += done.web_searches;
+        for c in &done.web_citations {
+            if !web_cites.iter().any(|w| w.url == c.url) {
+                web_cites.push(c.clone());
+            }
+        }
+        if done.search_entry_point_html.is_some() {
+            entry_point = done.search_entry_point_html.clone();
+        }
         if done.tool_calls.is_empty() || req.tools.is_empty() {
             texts.push(text);
             break;
@@ -242,7 +255,8 @@ pub fn run_turn(
             if cancel.is_cancelled() {
                 return Err(LlmError::cancelled());
             }
-            let own = tools::find(&call.name).is_some();
+            // Quill's own: the registry and the web tools (offered only when the user turned the web on).
+            let own = tools::find(&call.name).is_some() || crate::web::is_web(&call.name);
             let summary = if own { tools::describe_call(call) } else { host.describe(call).unwrap_or_else(|| call.name.clone()) };
             if !offered.contains(&call.name) {
                 folio_log::warn("quill: model asked for a tool that was not offered", &[("tool", folio_log::text(&call.name)), ("is_quill_tool", own.into()), ("valid_json", call.valid_json.into())]);
@@ -267,7 +281,7 @@ pub fn run_turn(
                 }
                 next_n = out.sources.iter().map(|s| s.n).max().unwrap_or(offset) + 1;
             }
-            taint = taint.merge(out.taint).merge(Taint { meeting_text: out.sources.iter().any(|s| s.kind == SourceKind::Meeting), external: false });
+            taint = taint.merge(out.taint).merge(Taint { meeting_text: out.sources.iter().any(|s| s.kind == SourceKind::Meeting), web: out.sources.iter().any(|s| s.kind == SourceKind::Web), ..Taint::NONE });
             let summary = if out.ok { "Hecho".to_string() } else { error_message(&out.content) };
             on_event(AgentEvent::ToolFinished { call_id: call.id.clone(), ok: out.ok, summary });
             if let Some(c) = out.change.clone() {
@@ -283,7 +297,19 @@ pub fn run_turn(
         Some(t) => t.to_string(),
         None => texts.iter().rev().map(|t| t.trim()).find(|t| !t.is_empty()).unwrap_or("").to_string(),
     };
-    let (mut text, citations, unknown) = postprocess(&raw, &sources);
+    let (mut text, mut citations, unknown) = postprocess(&raw, &sources);
+    // The pages the provider's own search used: sources of the turn, always listed with the answer (their terms).
+    let native_search = (!web_cites.is_empty() || web_searches > 0).then(|| {
+        for c in &web_cites {
+            let s = Source::web(&c.url, &c.title, &c.title);
+            let s = Source { n: next_n, ..s };
+            next_n += 1;
+            citations.push(crate::Citation { n: s.n, source: s.clone() });
+            sources.push(s);
+        }
+        taint = taint.merge(Taint::web());
+        crate::NativeSearch { engine: provider.kind().native_web_search().unwrap_or("la búsqueda del proveedor").to_string(), searches: web_searches, entry_point_html: entry_point.clone(), google_grounded: entry_point.is_some() }
+    });
     if hit_max_steps {
         text = format!("{}\n\n{}", text, note_max_steps()).trim().to_string();
     }
@@ -292,8 +318,8 @@ pub fn run_turn(
     }
     folio_log::debug(
         "quill: tool turn finished",
-        &[("rounds", rounds.into()), ("changes", changes.len().into()), ("sources_total", sources.len().into()), ("tools_unavailable", tools_unavailable.into()), ("max_rounds", hit_max_steps.into()), ("truncated", truncated.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into())],
+        &[("rounds", rounds.into()), ("changes", changes.len().into()), ("sources_total", sources.len().into()), ("tools_unavailable", tools_unavailable.into()), ("max_rounds", hit_max_steps.into()), ("truncated", truncated.into()), ("after_meeting", taint.meeting_text.into()), ("after_other_app", taint.external.into()), ("after_web", taint.web.into())],
     );
-    let answer = Answer { text, citations, unknown, provider: provider.kind(), model: provider.model().to_string(), egress: provider.egress(), truncated };
+    let answer = Answer { text, citations, unknown, provider: provider.kind(), model: provider.model().to_string(), egress: provider.egress(), truncated, native_search };
     Ok(TurnResult { answer, sources, taint, tools_unavailable, rounds, hit_max_steps, changes })
 }

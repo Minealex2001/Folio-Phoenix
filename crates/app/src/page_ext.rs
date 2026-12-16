@@ -71,6 +71,9 @@ pub struct BlockMenu {
     pub kind: MenuKind,
 }
 
+/// What the block says while «Guardar como página» downloads.
+pub(crate) const WEB_SAVING: &str = "Guardando la web…";
+
 /// What the menu under the caret is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopMode {
@@ -1026,6 +1029,7 @@ impl PageView {
                     paste::Choice::Link => PopItem { label: "Enlace".into(), icon: IconName::Link, act: PopAct::Url(c) },
                     paste::Choice::Image => PopItem { label: "Imagen".into(), icon: IconName::Image, act: PopAct::Url(c) },
                     paste::Choice::Bookmark => PopItem { label: "Marcador".into(), icon: IconName::Link, act: PopAct::Url(c) },
+                    paste::Choice::Page => PopItem { label: "Guardar como página".into(), icon: IconName::FileText, act: PopAct::Url(c) },
                     paste::Choice::Text => PopItem { label: "Solo la dirección".into(), icon: IconName::Type, act: PopAct::Url(c) },
                 })
                 .collect(),
@@ -1067,6 +1071,7 @@ impl PageView {
                 match paste::text_for(choice, &url) {
                     Some(md) => self.replace_trigger_text(md, window, cx),
                     None if choice == paste::Choice::Bookmark => self.url_to_bookmark(url, window, cx),
+                    None if choice == paste::Choice::Page => self.url_to_page(url, window, cx),
                     None => self.url_to_image(url, window, cx),
                 }
             }
@@ -1089,6 +1094,59 @@ impl PageView {
             doc.edit_text(ix, &new, sel, pos..pos, false, now);
             Some(Edited { caret: Caret { uid, sel: pos..pos } })
         });
+    }
+
+    /// «Guardar como página»: the block shows a progress line while a background thread downloads the article and
+    /// makes the subpage; then the line becomes a link to it (or to the web, if it failed).
+    fn url_to_page(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(uid), Some(writer)) = (self.editing, self.writer.clone()) else {
+            self.close_slash(cx);
+            return;
+        };
+        let parent = self.page_id.clone();
+        self.replace_trigger_text(WEB_SAVING.into(), window, cx);
+        let u = url.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let r = cx.background_spawn(async move { crate::web_save::save_web_page(&writer, parent.as_deref(), &u, &|| false) }).await;
+            this.update_in(cx, |p, window, cx| p.finish_web_save(uid, url, r, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// The download ended: swap the progress line (if it is still there) for the result and tell the user.
+    fn finish_web_save(&mut self, uid: u64, url: String, r: Result<crate::web_save::Saved, String>, window: &mut Window, cx: &mut Context<Self>) {
+        let (md, notice) = match &r {
+            Ok(s) => {
+                cx.emit(PageEvent::PageCreated);
+                (mention::markdown(&s.title, &s.id).trim_end().to_string(), PageEvent::Notice { message: "Guardada como página".into(), error: false, open: Some(s.id.clone()) })
+            }
+            Err(m) => (paste::text_for(paste::Choice::Link, &url).unwrap_or(url), PageEvent::Notice { message: m.clone(), error: true, open: None }),
+        };
+        if let Some(ix) = self.doc.index_of(uid)
+            && self.doc.blocks[ix].source == WEB_SAVING
+        {
+            let end = WEB_SAVING.len();
+            let pos = md.len();
+            let edit = move |doc: &mut Doc, now: u64| {
+                let ix = doc.index_of(uid)?;
+                doc.edit_text(ix, &md, 0..end, pos..pos, false, now);
+                Some(Edited { caret: Caret { uid, sel: pos..pos } })
+            };
+            if self.editing == Some(uid) {
+                self.structural(window, cx, edit);
+            } else {
+                // The user went on writing elsewhere: change the line without taking the caret.
+                let old = self.visible_uids();
+                let now = self.now_ms();
+                if edit(&mut self.doc, now).is_some() {
+                    self.sync_rows(&old);
+                    self.remeasure_uid(uid);
+                    self.content_changed(cx);
+                }
+            }
+        }
+        cx.emit(notice);
+        cx.notify();
     }
 
     /// The pasted URL becomes a picture block (this empty block is converted).

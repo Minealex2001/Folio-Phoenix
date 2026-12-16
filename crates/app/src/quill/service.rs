@@ -45,6 +45,10 @@ pub enum QuillEvent {
     Pressed,
     /// Ajustes › Quill.
     OpenSettings,
+    /// A page was made from a web (`save_web`): a toast with «Abrir».
+    PageSaved { message: String, page_id: String },
+    /// The browser search engine was picked from a «Buscar en la web…» button: store it in the app settings.
+    BrowserSearchChosen(folio_web::engines::BrowserEngine),
     /// A short message for the toasts.
     Toast { message: String, error: bool },
     /// Quill changed (or undid) something: reload the page if it is open, the tree if `tree_changed`.
@@ -291,6 +295,9 @@ pub struct QuillHub {
     // -- memory (learn.rs, memory_view.rs, memory_import.rs) --
     pub(crate) mem: super::memory_view::MemState,
     pub(crate) learner: super::learn::Learner,
+    /// «Buscar en la web…» with no browser engine chosen: the picker, and the search waiting for it.
+    pub(crate) browser_picker: Option<(Entity<crate::settings_browser_search::EnginePicker>, gpui::Subscription)>,
+    pub(crate) browser_query: String,
     // -- attachments and dictation (attachments.rs, dictation.rs) --
     pub(crate) compose: super::attachments::Compose,
     pub(crate) dictation: super::dictation::Dictation,
@@ -437,6 +444,8 @@ impl QuillHub {
             convs_task: None,
             mem: super::memory_view::MemState::new(cx),
             learner: Default::default(),
+            browser_picker: None,
+            browser_query: String::new(),
             compose: Default::default(),
             dictation: Default::default(),
             dictation_model: None,
@@ -451,6 +460,26 @@ impl QuillHub {
     // -- context from the app ------------------------------------------------------------------
 
     /// The notebook opened or closed (`None`). Another notebook never sees this one's conversation.
+    /// «Guardar como página» on a web citation: download it and make it a page under the open one (or at the top).
+    pub(crate) fn save_web(&mut self, url: String, cx: &mut Context<Self>) {
+        let Some(nb) = self.nb.clone() else { return };
+        let parent = self.open_page.as_ref().map(|p| p.page_id.clone());
+        crate::diag::info("quill: web: saving a cited page", &[("site", crate::diag::text(folio_quill::web::site(&url))), ("under_open_page", parent.is_some().into())]);
+        cx.emit(QuillEvent::Toast { message: "Guardando la web como página…".into(), error: false });
+        cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { crate::web_save::save_web_page(&nb.writer, parent.as_deref(), &url, &|| false) }).await;
+            this.update(cx, |_, cx| match r {
+                Ok(s) => {
+                    cx.emit(QuillEvent::Changed { page_id: None, tree_changed: true });
+                    cx.emit(QuillEvent::PageSaved { message: format!("Guardada como página: «{}»", s.title), page_id: s.id });
+                }
+                Err(m) => cx.emit(QuillEvent::Toast { message: m, error: true }),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn set_notebook(&mut self, nb: Option<NbCtx>, cx: &mut Context<Self>) {
         if self.nb == nb {
             // The same notebook with a new writer (locked and unlocked: the old writer is shut down). Everything
@@ -903,6 +932,7 @@ impl QuillHub {
             appearance: super::host::appearance_now(cx),
             external: self.prefs.external.clone(),
             copilot_tools: setup.kind == ProviderKind::Copilot && self.prefs.copilot_tools,
+            web: self.prefs.web.clone(),
         };
         let (region, via) = endpoint_of(setup.kind, &setup.base_url);
         let kind = if setup.kind == ProviderKind::Fake { backend::fake_as().unwrap_or(ProviderKind::Fake) } else { setup.kind };
@@ -1057,6 +1087,9 @@ impl QuillHub {
                         ("left_device", a.egress.left_machine().into()),
                     ],
                 );
+                if let Some(ns) = &a.native_search {
+                    t.acts.used_native(ns);
+                }
                 let mut stored = StoredTurn::from_answer(&t.question, &a, t.sent.clone());
                 stored.acts = t.acts.clone();
                 stored.images = t.images.clone();
@@ -1451,7 +1484,11 @@ impl QuillHub {
 
     pub fn open_citation(&mut self, c: &Citation, cx: &mut Context<Self>) {
         let s = &c.source;
-        if let Some(id) = s.memory_id() {
+        if let Some(url) = s.web_url() {
+            // a web page opens in the system browser (web_save: «Guardar como página» is offered on the chip)
+            crate::diag::info("quill: web citation opened", &[("site", crate::diag::text(folio_quill::web::site(url)))]);
+            crate::kinds::open_url(cx, url);
+        } else if let Some(id) = s.memory_id() {
             // memory: a cited memory opens Quill › Memoria on it
             self.open_memory(Some(id), cx);
         } else if let Some(ev) = &s.event_id {
@@ -1991,7 +2028,30 @@ fn ask_thread(
     };
     // Other apps' tools, when the model takes tools and nothing else brings them (Copilot uses its own way).
     let external = if tools && !agent_tools { super::ext_mcp::turn_tools(&host.external) } else { Default::default() };
-    let ext_specs = external.specs.clone();
+    // The web (Ajustes › Quill › Web), only for Quill's own loop: never to Copilot's bridge nor to MCP clients.
+    let web = if tools && !agent_tools { super::web_tools::WebTurn::resolve(&host.web, setup.kind) } else { Default::default() };
+    let mut ext_specs = external.specs.clone();
+    ext_specs.extend(web.specs());
+    // «La búsqueda de tu proveedor»: Gemini can't search in a request with function tools, so it searches first in
+    // a request of its own and its findings are web sources of the turn; the others search inside the turn.
+    let native_name = web.native.clone();
+    let mut research: Option<folio_quill::web::Research> = None;
+    let native_flag = web.native.is_some() && setup.kind != folio_llm::ProviderKind::Gemini;
+    if web.native.is_some() && setup.kind == folio_llm::ProviderKind::Gemini {
+        let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolStarted { call_id: "native-search".into(), tool: "native-search".into(), summary: format!("Buscando en la web con {}", web.native.as_deref().unwrap_or("")) }));
+        let r = folio_quill::web::research(provider.as_ref(), &question, &cancel);
+        let ok = r.is_ok();
+        match r {
+            Ok(r) if !r.citations.is_empty() => {
+                let first = sources.iter().map(|s| s.n).max().unwrap_or(0) + 1;
+                sources.extend(r.sources(first));
+                research = Some(r);
+            }
+            Ok(_) => {}
+            Err(e) => crate::diag::warn("quill: web: provider search failed", &[("turn", turn.into()), ("provider", setup.kind.id().into()), ("message", crate::diag::text(&e.message)), ("detail", e.detail.as_deref().map(crate::diag::text).into())]),
+        }
+        let _ = htx.unbounded_send(super::host::HostMsg::Event(folio_quill::agent::AgentEvent::ToolFinished { call_id: "native-search".into(), ok, summary: if ok { "Hecho".into() } else { "No se pudo buscar".into() } }));
+    }
     let chat_host = super::host::ChatHost {
         db: db.clone(),
         writer: host.writer,
@@ -2003,6 +2063,7 @@ fn ask_thread(
         cancel: cancel.clone(),
         tx: htx.clone(),
         external,
+        web,
     };
     let ev_tx = htx;
     let mut on_event = |ev: folio_quill::agent::AgentEvent| {
@@ -2028,8 +2089,20 @@ fn ask_thread(
             Some(h) => h,
             None => &mut no_tools,
         };
-        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, host, &cancel, &mut on_token, &mut on_event)
+        backend::answer(provider.as_ref(), &question, &history, &sources, images, memory.profile, context, summary, tools, ext_specs, agent_tools, agent_folio, native_flag, host, &cancel, &mut on_token, &mut on_event)
     };
+    // the separate search's pages are always listed with the answer (Google's terms), and its suggestions shown
+    let res = res.map(|mut a| {
+        if let Some(r) = research {
+            for s in sources.iter().filter(|s| s.web_url().is_some_and(|u| r.citations.iter().any(|c| c.url == u))) {
+                if !a.citations.iter().any(|c| c.source.web_url() == s.web_url()) {
+                    a.citations.push(folio_quill::Citation { n: s.n, source: s.clone() });
+                }
+            }
+            a.native_search = Some(folio_quill::NativeSearch { engine: native_name.clone().unwrap_or_default(), searches: r.searches.max(1), entry_point_html: r.entry_point_html, google_grounded: true });
+        }
+        a
+    });
     drop(local);
     // the server stops and the host (and its sender) goes, so the pump can end
     if let Some(b) = bridge {

@@ -123,30 +123,44 @@ pub enum Caller {
 }
 
 /// Where the content that led to a call came from, so «Permitir siempre» does not apply when the turn read
-/// text Quill does not trust to give orders (a meeting transcript today; the web later).
+/// text Quill does not trust to give orders (a meeting transcript, another app's data, a web page).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Taint {
     /// This turn read a meeting transcript (through search or a tool).
     pub meeting_text: bool,
     /// This turn read the result of an external MCP tool (another app's data: Jira, a company server…).
     pub external: bool,
+    /// This turn read a web page or search results (`leer_web`, `buscar_web`).
+    pub web: bool,
 }
 
 impl Taint {
+    pub const NONE: Taint = Taint { meeting_text: false, external: false, web: false };
+
     pub fn any(self) -> bool {
-        self.meeting_text || self.external
+        self.meeting_text || self.external || self.web
     }
 
     /// Only a meeting transcript.
     pub fn meeting() -> Taint {
-        Taint { meeting_text: true, external: false }
+        Taint { meeting_text: true, ..Taint::NONE }
+    }
+
+    /// Only another app's data.
+    pub fn app() -> Taint {
+        Taint { external: true, ..Taint::NONE }
+    }
+
+    /// Only the web.
+    pub fn web() -> Taint {
+        Taint { web: true, ..Taint::NONE }
     }
 }
 
 impl Taint {
     /// Both taints together (what a turn read so far plus what one tool read).
     pub fn merge(self, other: Taint) -> Taint {
-        Taint { meeting_text: self.meeting_text || other.meeting_text, external: self.external || other.external }
+        Taint { meeting_text: self.meeting_text || other.meeting_text, external: self.external || other.external, web: self.web || other.web }
     }
 }
 
@@ -840,6 +854,7 @@ pub fn describe_call(call: &ToolCall) -> String {
         T_CREAR_EVENTO => format!("Crear el evento {}", quoted(arg_str(call, "titulo"))),
         T_EDITAR_EVENTO => "Cambiar un evento".into(),
         T_BORRAR_EVENTO => "Borrar un evento".into(),
+        n if crate::web::is_web(n) => crate::web::describe_call(call),
         _ => "Herramienta desconocida".into(),
     }
 }

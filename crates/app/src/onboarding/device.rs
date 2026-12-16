@@ -11,6 +11,8 @@ use crate::first_run::test_pick;
 use crate::quick_unlock::{self, Availability};
 use crate::sec_dialogs::{DialogEvent, DialogKind};
 use crate::wording;
+use folio_web::engines::BrowserEngine;
+use gpui::{FontWeight, ObjectFit, img, relative};
 
 const EVERY: [(u32, &str); 3] = [(360, "Cada 6 h"), (1440, "Cada día"), (10_080, "Cada semana")];
 /// The end of the lock slider: never by itself.
@@ -34,6 +36,7 @@ impl Onboarding {
             DevicePane::Copies => self.copies_pane(t, cx),
             DevicePane::Lock => self.lock_pane(t, cx),
             DevicePane::System => self.system_pane(t, cx),
+            DevicePane::Search => self.search_pane(t, cx),
         }
     }
 
@@ -227,4 +230,125 @@ impl Onboarding {
         ];
         div().flex().flex_col().gap(t.space_3).child(parts::rows(t, rows)).child(parts::tip(t, IconName::ShieldCheck, "Sin cuenta y sin estadísticas de uso.")).into_any_element()
     }
+
+    // -- search engine ------------------------------------------------------------------------------
+
+    pub(super) fn pick_engine(&mut self, b: BrowserEngine, cx: &mut Context<Self>) {
+        crate::diag::info("onboarding: browser search engine chosen", &[("engine", b.id().into())]);
+        self.change(|s| s.browser_search = Some(b.id().to_string()), cx);
+        self.say("Apuntado. Ese abro cuando pulses «Buscar en…».", Some(Gesture::Happy), cx);
+    }
+
+    /// A choice screen: the main engines in a random order, nothing preselected, and «Más buscadores» for the rest.
+    /// Compact tiles (logo and name); what the pointed-at (or chosen) engine is, on one line under the grid.
+    fn search_pane(&mut self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.settings.browser_engine();
+        let mut tiles: Vec<AnyElement> = self.engines.clone().into_iter().map(|b| self.engine_tile(b, current == Some(b), t, cx)).collect();
+        // «Más buscadores»: the chosen one shows here when it is one of the rest
+        let other = current.filter(|b| !self.engines.contains(b));
+        let (picker, at) = (self.picker.clone(), self.more_at.clone());
+        let more = parts::control(t, "onb-se-more")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(TILE_H))
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .px(t.space_2)
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(if other.is_some() { t.accent } else { t.border })
+            .bg(if other.is_some() { t.accent_faint } else { t.bg_content })
+            .hover(|s| s.border_color(if other.is_some() { t.accent } else { t.border_strong }))
+            .child(crate::settings_browser_search::spot(self.more_at.clone()))
+            .child(match other {
+                Some(b) => img(SharedString::from(b.logo())).flex_none().size(px(LOGO)).object_fit(ObjectFit::Contain).into_any_element(),
+                None => Icon::new(IconName::Ellipsis).size(t.icon_md).color(t.text_muted).into_any_element(),
+            })
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_meta).font_weight(FontWeight::SEMIBOLD).text_color(if other.is_some() { t.text_strong } else { t.text_secondary }).child(other.map(|b| b.name()).unwrap_or("Más…")))
+            .children(other.is_none().then(|| Icon::new(IconName::ChevronDown).size(t.icon_xs).color(t.text_faint)))
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if *over && this.engine_over.is_some() {
+                    this.engine_over = None;
+                    cx.notify();
+                }
+            }))
+            .on_click(move |_, w, cx| {
+                let b = at.get();
+                picker.update(cx, |p, cx| p.toggle(b, false, current, w, cx));
+            });
+        tiles.push(more.into_any_element());
+        let mut grid = div().flex().flex_col().gap(t.space_1_5);
+        let mut it = tiles.into_iter().peekable();
+        while it.peek().is_some() {
+            let mut row = div().flex().gap(t.space_1_5);
+            for _ in 0..COLUMNS {
+                row = row.child(it.next().unwrap_or_else(|| div().flex_1().into_any_element()));
+            }
+            grid = grid.child(row);
+        }
+        // what the engine under the pointer (or the chosen one) is: its line and its tags, never cut
+        let about = self.engine_over.or(current);
+        let info = div()
+            .min_h(px(44.))
+            .flex()
+            .flex_col()
+            .gap(t.space_1)
+            .text_size(t.text_meta)
+            .line_height(relative(t.line_normal))
+            .text_color(t.text_muted)
+            .child(match about {
+                Some(b) => div().child(format!("{} · {}", b.name(), b.note())).into_any_element(),
+                None => div().child("Pasa por uno para ver qué hace con tu búsqueda. Más… abre Europa, regionales e IA.").into_any_element(),
+            })
+            .children(about.map(|b| div().flex().flex_wrap().gap(t.space_1).children(b.tags().iter().map(|tag| crate::settings_browser_search::tag_pill(tag.label(), t)))));
+        let info = match about {
+            Some(b) => fade_in(info, SharedString::from(format!("onb-se-about-{}", b.id())), t).into_any_element(),
+            None => info.into_any_element(),
+        };
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .gap(t.space_2_5)
+            .child(div().flex().flex_col().gap(t.space_0_5).child(div().text_size(t.text_md).font_weight(FontWeight::SEMIBOLD).text_color(t.text_strong).child("¿Con qué buscas en la web?")).child(parts::sub(t, "Lo uso cuando pulsas «Buscar en…». Se abre en tu navegador; Folio no ve los resultados.")))
+            .child(grid)
+            .child(info)
+            .child(self.picker.clone());
+        if current.is_some_and(|b| b.needs_url()) {
+            col = col.child(crate::settings_browser_search::server_block("onb-searx-in", self.search_server.clone(), self.settings.browser_search_server.as_deref(), t));
+        }
+        col.into_any_element()
+    }
+
+    fn engine_tile(&self, b: BrowserEngine, on: bool, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        parts::control(t, SharedString::from(format!("onb-se-{}", b.id())))
+            .flex_1()
+            .min_w_0()
+            .h(px(TILE_H))
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .px(t.space_2)
+            .rounded(t.radius_md)
+            .border_1()
+            .border_color(if on { t.accent } else { t.border })
+            .bg(if on { t.accent_faint } else { t.bg_content })
+            .hover(|s| s.border_color(if on { t.accent } else { t.border_strong }))
+            .child(img(SharedString::from(b.logo())).flex_none().size(px(LOGO)).object_fit(ObjectFit::Contain))
+            .child(div().flex_1().min_w_0().truncate().text_size(t.text_meta).font_weight(FontWeight::SEMIBOLD).text_color(if on { t.text_strong } else { t.text_secondary }).child(b.name().trim_start_matches("Microsoft ")))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                let next = if *over { Some(b) } else if this.engine_over == Some(b) { None } else { return };
+                if this.engine_over != next {
+                    this.engine_over = next;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.pick_engine(b, cx)))
+            .into_any_element()
+    }
 }
+
+const COLUMNS: usize = 3;
+const TILE_H: f32 = 40.;
+const LOGO: f32 = 20.;

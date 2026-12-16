@@ -1572,7 +1572,7 @@ Fallos que encontró el dueño usando Tareas y el Kanban:
 Probado en Windows con libretas temporales. Sin probar: Ctrl+Z dentro de la descripción, tema claro, «Reducir
 movimiento», macOS y Linux. Sin hacer: prioridades propias (pedido por el dueño como deseo).
 
-## Propuesta: Quill y la web, y guardar una web como página (2026-12-16, sin decidir)
+## Propuesta: Quill y la web, y guardar una web como página (2026-12-16; decidido y hecho, ver «Hecho» al final)
 
 Pedido del dueño: valorar un navegador integrado y que Quill pueda usar la web. Maqueta:
 `crates/ui/mockup/quill/web.html` (cuatro marcos), pendiente de que el dueño la valide.
@@ -1626,3 +1626,36 @@ que ya existen. Todo en los tres sistemas desde el principio (no hay nada propio
 
 **Por decidir el dueño:** si se hace; qué buscadores se ofrecen (y cuál «Recomendado»); si «Guardar como
 página» descarga las imágenes siempre o lo pregunta.
+
+### Hecho (2026-12-16, rama `claude/editor-zen-historial`)
+
+Decisiones del dueño: sin navegador integrado; «Guardar como página» es una opción del menú al pegar un enlace (no un
+diálogo); buscadores europeos, privados y normales; nada preseleccionado (tampoco Google): se elige en el primer uso,
+como en los navegadores; listas largas no, desplegables.
+
+- `crates/web` (`folio-web`): descarga segura (`guard.rs`: sin direcciones locales ni privadas, también tras DNS y
+  redirecciones; `fetch.rs`: límites de tamaño y tiempo, sin cookies ni JS), artículo a Markdown (`article.rs`,
+  dom_smoothie + htmd), búsqueda (`search.rs`) y catálogos (`engines.rs`). En debug, `FOLIO_WEB_TEST_ALLOW_LOCAL=1`
+  deja leer de 127.0.0.1 para probar.
+- Buscadores de Quill (API oficial con la clave del usuario, `quill/web/<id>` en el llavero): Staan (Qwant + Ecosia),
+  Mojeek, Brave, Kagi, SearXNG, Tavily, Exa, Perplexity, You.com, Linkup. Sin API para terceros: Google (cerrada a
+  clientes nuevos), Bing (retirada en 2025), DuckDuckGo, Startpage; leer sus páginas de resultados va contra sus
+  condiciones y no se hace. Staan, sin documentación pública legible: petición copiada de Open WebUI, sin probar con
+  clave real.
+- «La búsqueda de tu proveedor de Quill» (`folio_llm`, `native_web_search`): Gemini (Google, en una petición aparte
+  porque no admite herramientas a la vez) y Claude. OpenAI (Folio usa Chat Completions) y Mistral (solo en su API de
+  agentes): no. Condiciones de Google: lo de Gemini no pasa a la memoria ni se guarda como página; sus «sugerencias de
+  búsqueda» se muestran como botones con sus enlaces (aproximación: Folio no pinta su HTML).
+- Quill: `buscar_web` y `leer_web` (`crates/quill/src/web.rs`, `app/src/quill/web_tools.rs`), solo con el interruptor
+  de Ajustes › Quill › Web encendido (apagado por defecto); fuentes web citadas; lo leído en la web cuenta como
+  contaminación (los cambios después preguntan siempre, sin «Permitir siempre»); nunca por MCP ni Copilot.
+- «Buscar en …»: abre la búsqueda en el navegador del usuario (Folio no lee esa página). 26 buscadores
+  (`BrowserEngine`, secciones Recomendados, Privacidad y, en «Más buscadores», Europa, Regionales y Con IA; etiquetas
+  «Índice propio», «Usa Bing»…). Desplegable en Ajustes › General (`settings_browser_search.rs`) y pestaña «Buscador»
+  en «En tu equipo» del primer uso (cuadrícula en orden al azar). Logos en `crates/ui/assets/search-engines/`
+  (fuentes en `SOURCES.md`; el de Phind, dibujado).
+- «Guardar como página» (`web_save.rs`): al pegar un enlace y en las fuentes web de Quill; subpágina con «Fuente» y
+  «Guardada», imágenes en los adjuntos (cifradas si la libreta lo está).
+
+Sin verificar: buscadores y Gemini/Claude con claves reales; libreta cifrada con imágenes; «Reducir movimiento»;
+cancelar un guardado (no se puede todavía); macOS y Linux solo compilan.

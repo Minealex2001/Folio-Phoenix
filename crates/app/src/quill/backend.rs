@@ -351,6 +351,8 @@ pub struct HostSetup {
     /// bridge (`copilot_bridge.rs`, Quill's chat rules; it does not need «Conectar otras apps»), and the external
     /// servers enabled for Quill go to Copilot directly.
     pub copilot_tools: bool,
+    /// Ajustes › Quill › Web: `buscar_web` / `leer_web` for Quill's own loop (`web_tools.rs`).
+    pub web: super::web_tools::WebPrefs,
 }
 
 /// No tools here: GitHub Copilot with tools reaches Quill's through the bridge, not through `answer`'s loop.
@@ -437,8 +439,8 @@ pub fn copilot_with_tools(
             }
             Gate::Ask { can_always, tainted } => {
                 let (reply, rx) = std::sync::mpsc::channel();
-                let from_app = taint.external && !taint.meeting_text;
-                send(HostMsg::AskExternal(ExtPermAsk { call_id, ask, tainted, from_app, can_always, reply }));
+                let from = super::host::TaintFrom::of(taint);
+                send(HostMsg::AskExternal(ExtPermAsk { call_id, ask, tainted, from, can_always, reply }));
                 let d = loop {
                     if cancel_p.is_cancelled() {
                         break folio_quill::tools::Decision::No;
@@ -500,7 +502,7 @@ pub fn copilot_with_tools(
             AcpToolEvent::Finished { id, ok, text } => {
                 if ok && ext_calls.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
                     // what came back is another app's data: later requests ask even with «Siempre»
-                    tn.add(folio_quill::tools::Taint { meeting_text: false, external: true });
+                    tn.add(folio_quill::tools::Taint::app());
                 }
                 let summary = if ok {
                     "Hecho".to_string()
@@ -537,6 +539,7 @@ pub fn answer(
     external: Vec<folio_llm::ToolSpec>,
     agent_tools: bool,
     agent_folio: Option<&dyn Fn() -> Vec<Source>>,
+    native_web_search: bool,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
@@ -550,6 +553,7 @@ pub fn answer(
         context_tokens: Some(context_tokens as u32),
         agent_tools,
         agent_folio: agent_tools && agent_folio.is_some(),
+        native_web_search,
         ..folio_quill::ask::AskOptions::for_context(context_tokens)
     };
     if !tools || agent_tools {

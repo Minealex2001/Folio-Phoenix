@@ -28,6 +28,8 @@ pub enum Choice {
     Image,
     /// The block becomes a bookmark card (address and host; no page is downloaded).
     Bookmark,
+    /// The block becomes a link to a new subpage with the web's article (`web_save.rs`).
+    Page,
     /// The URL as typed.
     Text,
 }
@@ -96,6 +98,7 @@ pub fn choices(url: &str) -> Vec<Choice> {
         v.push(Choice::Image);
     }
     v.push(Choice::Bookmark);
+    v.push(Choice::Page);
     v.push(Choice::Text);
     v
 }
@@ -105,7 +108,7 @@ pub fn text_for(choice: Choice, url: &str) -> Option<String> {
     match choice {
         Choice::Link => Some(link_markdown(host_of(url).unwrap_or(url), url)),
         Choice::Text => Some(url.to_string()),
-        Choice::Image | Choice::Bookmark => None,
+        Choice::Image | Choice::Bookmark | Choice::Page => None,
     }
 }
 
@@ -203,8 +206,8 @@ mod tests {
 
     #[test]
     fn menu_offers_only_what_can_be_shown() {
-        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Bookmark, Choice::Text]);
-        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Image, Choice::Bookmark, Choice::Text]);
+        assert_eq!(choices("https://e.com/page"), [Choice::Link, Choice::Bookmark, Choice::Page, Choice::Text]);
+        assert_eq!(choices("https://e.com/a.png"), [Choice::Link, Choice::Image, Choice::Bookmark, Choice::Page, Choice::Text]);
         assert_eq!(text_for(Choice::Link, "https://www.e.com/page"), Some("[www.e.com](https://www.e.com/page)".into()));
         assert_eq!(text_for(Choice::Text, "https://e.com"), Some("https://e.com".into()));
         assert_eq!(text_for(Choice::Image, "https://e.com/a.png"), None);

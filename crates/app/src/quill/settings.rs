@@ -32,6 +32,7 @@ impl QuillHub {
             super::SettingsPage::Apps => div().into_any_element(),
             // Drawn by Ajustes itself (`settings_ext_mcp::section`).
             super::SettingsPage::External => div().into_any_element(),
+            super::SettingsPage::Web => super::settings_web::section(cx),
         };
         fade_in(div().w_full().child(body), replay_id("quill-settings", page as usize), &t).into_any_element()
     }

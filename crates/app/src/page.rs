@@ -58,6 +58,24 @@ fn landed_glow(el: AnyElement, uid: u64, epoch: usize, tk: &folio_ui::Tokens) ->
     .into_any_element()
 }
 
+/// The line of «Guardar como página» while the web downloads: a turning circle and the text breathing; with
+/// «Reducir movimiento», both still.
+fn web_saving(el: AnyElement, uid: u64, tk: &folio_ui::Tokens) -> AnyElement {
+    let spinner = folio_ui::Icon::new(folio_ui::IconName::LoaderCircle).size(tk.icon_sm).color(tk.accent).spin(true);
+    let text = div().flex_1().min_w_0().child(el);
+    let text = if tk.reduce_motion {
+        text.opacity(0.7).into_any_element()
+    } else {
+        text.with_animation(
+            gpui::ElementId::Name(format!("websaving{uid}").into()),
+            gpui::Animation::new(Duration::from_millis(1400)).repeat().with_easing(gpui::ease_in_out),
+            |d, v| d.opacity(0.55 + 0.45 * (1. - (v * 2. - 1.).abs())),
+        )
+        .into_any_element()
+    };
+    div().flex().items_center().gap(px(6.)).child(div().flex_none().pl(px(2.)).child(spinner)).child(text).into_any_element()
+}
+
 actions!(folio_page, [Undo, Redo]);
 
 const CONTEXT: &str = "FolioPage";
@@ -109,6 +127,8 @@ pub enum PageEvent {
     /// The page's icon or one of its header fields (description, cover, properties, tags) was
     /// stored: tree rows and tabs show the new icon.
     MetaChanged { page_id: String },
+    /// A background job of the page ended: a toast (`open`: a page it offers to open).
+    Notice { message: String, error: bool, open: Option<String> },
 }
 
 /// Inline formatting the toolbar can apply.
@@ -1883,6 +1903,7 @@ impl PageView {
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
             let el = self.quill_row(block, el, weak, cx);
+            let el = if block.source == crate::page_ext::WEB_SAVING { web_saving(el, block.uid, tk) } else { el };
             match self.landed {
                 Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
                 _ => el,

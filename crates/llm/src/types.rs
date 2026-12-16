@@ -99,6 +99,26 @@ impl ProviderKind {
         // Copilot: Folio sends it text only for now (ACP image blocks not wired).
         !matches!(self, Self::DeepSeek | Self::Copilot)
     }
+    /// The provider's own web search, when Folio can use it with the API it speaks to that provider
+    /// ([`ChatRequest::native_web_search`]): the engine's name for the user. Read in the docs (2026-12-16):
+    /// - Gemini: `google_search` tool of `generateContent`, <https://ai.google.dev/gemini-api/docs/google-search>.
+    /// - Anthropic: server tool `web_search_20250305`,
+    ///   <https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool>.
+    /// - OpenAI: `None`. Folio speaks Chat Completions, where search only exists with dedicated search models
+    ///   (`gpt-5-search-api`, which always search); the `web_search` tool is in the Responses API
+    ///   (<https://developers.openai.com/api/docs/guides/tools-web-search>). Using it means a second client.
+    /// - Mistral: `None`. `web_search` is a built-in of the Agents/Conversations API, not of Chat Completions
+    ///   (<https://docs.mistral.ai/agents/connectors/websearch/>), which is what Folio uses.
+    /// - Meta, DeepSeek, local servers and Copilot (ACP, its own tools are always off): `None`.
+    /// - Fake: «la búsqueda de prueba» only in debug builds with `FOLIO_QUILL_FAKE_NATIVE_SEARCH=1`.
+    pub fn native_web_search(self) -> Option<&'static str> {
+        match self {
+            Self::Gemini => Some("Google (por Gemini)"),
+            Self::Anthropic => Some("la búsqueda de Claude"),
+            Self::Fake if crate::fake::native_search_enabled() => Some("la búsqueda de prueba"),
+            _ => None,
+        }
+    }
     /// Questions leave this computer (a cloud API or Copilot): asked before the first use.
     pub fn is_cloud(self) -> bool {
         self.needs_key() || self == Self::Copilot
@@ -399,12 +419,34 @@ pub struct ChatRequest {
     /// native `options.num_ctx` (the level of Ajustes › Quill). `None`: the server's own. Folio's engine gets it at
     /// load time (`LoadOptions::ctx`, llama-server `-c`) and the cloud has a fixed one, so the others ignore it.
     pub context_tokens: Option<u32>,
+    /// Let the provider search the web with its own official tool (Gemini «Grounding with Google Search»,
+    /// Claude's web search). Only where [`ProviderKind::native_web_search`] is `Some`; elsewhere it is ignored (and
+    /// logged). The sources come back in [`ChatDone::web_citations`].
+    pub native_web_search: bool,
 }
 
 impl Default for ChatRequest {
     fn default() -> Self {
-        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new(), context_tokens: None }
+        Self { messages: Vec::new(), max_tokens: 1024, temperature: 0.2, tools: Vec::new(), context_tokens: None, native_web_search: false }
     }
+}
+
+/// A web page the provider's own search used for the answer ([`ChatRequest::native_web_search`]). `url` is kept as
+/// the provider gave it (Gemini gives redirect links on `vertexaisearch.cloud.google.com`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebCitation {
+    pub url: String,
+    pub title: String,
+}
+
+/// Adds a citation unless its URL is already there (order of first use is kept).
+pub(crate) fn push_citation(list: &mut Vec<WebCitation>, url: &str, title: &str) {
+    let url = url.trim();
+    if url.is_empty() || list.iter().any(|c| c.url == url) {
+        return;
+    }
+    let title = if title.trim().is_empty() { url } else { title.trim() };
+    list.push(WebCitation { url: url.to_string(), title: title.to_string() });
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -430,6 +472,16 @@ pub struct ChatDone {
     pub truncated: bool,
     /// Tool calls of this turn, complete (streamed pieces already joined), in order. Empty = a final answer.
     pub tool_calls: Vec<ToolCall>,
+    /// The pages the provider's own web search used ([`ChatRequest::native_web_search`]), by URL, in order of first
+    /// use. The provider's terms ask to show them with the answer.
+    pub web_citations: Vec<WebCitation>,
+    /// Searches the provider ran: its own count when it gives one, else 1 if citations came back, else 0.
+    pub web_searches: u32,
+    /// Gemini only: Google's «Search Suggestions» (`searchEntryPoint.renderedContent`, HTML + CSS). The Gemini API
+    /// terms (<https://ai.google.dev/gemini-api/terms>, «Grounding with Google Search») only allow showing a grounded
+    /// answer together with its Search Suggestions, unmodified, to the user who asked; so when this is `Some` the
+    /// UI must show it with the answer (and not change it). Never logged.
+    pub search_entry_point_html: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -35,7 +35,7 @@ fn part(name: &str, tab: usize) -> Part {
         "password" => Part::Password,
         "key" => Part::Key,
         "look" => Part::Look(tab),
-        "device" => Part::Device([DevicePane::Copies, DevicePane::Lock, DevicePane::System][tab.min(2)]),
+        "device" => Part::Device([DevicePane::Copies, DevicePane::Lock, DevicePane::System, DevicePane::Search][tab.min(3)]),
         "meet" => Part::Meet(tab),
         "quill" => Part::Quill(tab),
         "done" => Part::Done,

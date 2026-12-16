@@ -157,6 +157,11 @@ pub struct Settings {
     pub nav: NavLayout,
     /// The head of Home: landscape, colours, motion or the user's picture.
     pub home: crate::home_header::HomeHeaderPrefs,
+    /// «Abrir búsquedas en el navegador con» (Ajustes › General): `folio_web::engines::BrowserEngine::id`; `None`:
+    /// not chosen yet.
+    pub browser_search: Option<String>,
+    /// The user's SearXNG address, when that is the browser search engine.
+    pub browser_search_server: Option<String>,
 }
 
 /// The week starts the user can pick, as weekday numbers (Monday = 0).
@@ -224,6 +229,8 @@ impl Default for Settings {
             format_bar: FormatBar::Float,
             nav: NavLayout::Row,
             home: Default::default(),
+            browser_search: None,
+            browser_search_server: None,
         }
     }
 }
@@ -254,6 +261,8 @@ impl Settings {
             "textBar": self.format_bar.key(),
             "sidebarNav": NAV_LAYOUTS.iter().find(|(l, ..)| *l == self.nav).map(|(_, k, _)| *k),
             "homeHeader": self.home.to_json(),
+            "browserSearch": self.browser_search,
+            "browserSearchServer": self.browser_search_server,
         })
     }
 
@@ -296,8 +305,16 @@ impl Settings {
             s.nav = l;
         }
         s.home = v.get("homeHeader").map(crate::home_header::HomeHeaderPrefs::from_json).unwrap_or_default();
+        s.browser_search_server = v.get("browserSearchServer").and_then(Value::as_str).map(str::trim).filter(|u| !u.is_empty()).map(str::to_string);
+        s.browser_search = v.get("browserSearch").and_then(Value::as_str).filter(|e| folio_web::engines::BrowserEngine::from_id(e).is_some()).map(str::to_string);
         s.first_run = v.get("onboarding").and_then(FirstRunMark::from_json);
         s
+    }
+
+    /// Where a search opens in the user's browser (Quill's «Buscar en …»).
+    /// `None`: not chosen yet (no default: the user picks it, like a browser asks).
+    pub fn browser_engine(&self) -> Option<folio_web::engines::BrowserEngine> {
+        self.browser_search.as_deref().and_then(folio_web::engines::BrowserEngine::from_id)
     }
 
     pub fn path(dir: &Path) -> PathBuf {

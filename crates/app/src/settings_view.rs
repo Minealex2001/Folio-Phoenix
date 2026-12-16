@@ -489,7 +489,8 @@ impl SettingsView {
         let calendar = SettingsSection::new("Calendario").child(SettingsGroup::new().row(
             SettingsRow::new("La semana empieza en").description("Vale para el mes, la semana y los minicalendarios.").control(week),
         ));
-        div().flex().flex_col().gap(t.space_6).child(bg).child(calendar).child(self.crash_section(t, cx)).child(welcome).into_any_element()
+        let browser = crate::settings_browser_search::section(s.browser_search_server.clone(), cx);
+        div().flex().flex_col().gap(t.space_6).child(bg).child(calendar).child(browser).child(self.crash_section(t, cx)).child(welcome).into_any_element()
     }
 
     fn editor_pane(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {

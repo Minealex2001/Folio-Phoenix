@@ -26,6 +26,10 @@
 //! every message. Words are compared lowercased, without accents, ignoring words shorter than four letters and
 //! a short list of Spanish function words. Tokens are streamed word by word with [`FakeProvider::with_delay`]
 //! between them (10 ms by default).
+//!
+//! Native web search (debug builds, `FOLIO_QUILL_FAKE_NATIVE_SEARCH=1`): [`ProviderKind::native_web_search`] says
+//! «la búsqueda de prueba» and a final answer to a request with [`ChatRequest::native_web_search`] comes with two
+//! citations ([`fake_web_citations`]) and `web_searches: 1`. No network.
 
 use std::time::{Duration, Instant};
 
@@ -33,6 +37,19 @@ use crate::types::*;
 
 /// The «I don't know» answer. Must stay equal to `folio_quill::prompt::UNKNOWN`.
 pub const UNKNOWN: &str = "No lo sé: la libreta no lo dice.";
+
+/// `FOLIO_QUILL_FAKE_NATIVE_SEARCH=1` in a debug build.
+pub(crate) fn native_search_enabled() -> bool {
+    cfg!(debug_assertions) && std::env::var("FOLIO_QUILL_FAKE_NATIVE_SEARCH").is_ok_and(|v| v == "1")
+}
+
+/// The citations of the fake native search.
+pub fn fake_web_citations() -> Vec<WebCitation> {
+    vec![
+        WebCitation { url: "https://example.org/a".into(), title: "Ejemplo A".into() },
+        WebCitation { url: "https://example.org/b".into(), title: "Ejemplo B".into() },
+    ]
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FakeScript {
@@ -285,18 +302,13 @@ impl ChatProvider for FakeProvider {
                     }
                 })
                 .collect();
-            return Ok(ChatDone {
-                usage: Some(Usage { prompt_tokens, completion_tokens: calls.len() as u32 }),
-                ttft_ms: None,
-                truncated: false,
-                tool_calls,
-            });
+            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: calls.len() as u32 }), tool_calls, ..Default::default() });
         }
         // A compaction request (folio-quill's `budget::summarize`): a deterministic summary, whatever the script
         // (except errors and `fake-slow`, so a slow or failing compaction can be tried too).
         if let Some(summary) = Self::summary_for(&req.messages).filter(|_| !matches!(self.script, FakeScript::Error(_) | FakeScript::Slow)) {
             let n = self.stream(&summary, cancel, started, &mut ttft, on_event)?;
-            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: n }), ttft_ms: ttft, truncated: false, tool_calls: Vec::new() });
+            return Ok(ChatDone { usage: Some(Usage { prompt_tokens, completion_tokens: n }), ttft_ms: ttft, ..Default::default() });
         }
         let completion_tokens = match &self.script {
             FakeScript::Error(kind) => return Err(fake_error(*kind)),
@@ -326,11 +338,14 @@ impl ChatProvider for FakeProvider {
             }
             FakeScript::Tools(_) => self.stream(&Self::answer_after_tools(&req.messages), cancel, started, &mut ttft, on_event)?,
         };
+        let searched = req.native_web_search && ProviderKind::Fake.native_web_search().is_some();
         Ok(ChatDone {
             usage: Some(Usage { prompt_tokens, completion_tokens }),
             ttft_ms: ttft,
             truncated: self.script == FakeScript::Truncated,
-            tool_calls: Vec::new(),
+            web_citations: if searched { fake_web_citations() } else { Vec::new() },
+            web_searches: u32::from(searched),
+            ..Default::default()
         })
     }
 

@@ -355,6 +355,14 @@ impl FolioApp {
             PageEvent::PageCreated => this.reload_tree(None, cx),
             // the icon or a header field was stored: tree rows and tabs pick up the new icon
             PageEvent::MetaChanged { .. } => this.reload_tree(None, cx),
+            PageEvent::Notice { message, error, open } => {
+                let tone = if *error { folio_ui::overlays::ToastTone::Danger } else { folio_ui::overlays::ToastTone::Neutral };
+                let action = open.clone().map(|id| {
+                    let f: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| this.go_to(&id, Dest::Current, None, false, cx));
+                    ("Abrir", f)
+                });
+                this.toast(message.clone(), tone, action, cx);
+            }
             PageEvent::BenchFrame => {
                 // Round 1 is the cold open (fonts, glyphs); later rounds reopen
                 // an identical page in the warm app.

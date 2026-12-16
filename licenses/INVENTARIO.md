@@ -10,10 +10,10 @@ Sistemas: x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin, x86
 
 | Binario | Windows | macOS | Linux |
 |---|---|---|---|
-| folio | 409 | 445 | 564 |
+| folio | 435 | 471 | 588 |
 | folio-meeting-worker | 68 | 68 | 65 |
 | folio-llm-worker | 29 | 27 | 27 |
-| total (sin repetir) | | | 638 crates |
+| total (sin repetir) | | | 662 crates |
 
 ## Licencias elegidas (crates)
 
@@ -21,19 +21,19 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 
 | Licencia | Crates |
 |---|---|
-| Apache-2.0 | 38 |
+| Apache-2.0 | 40 |
 | Apache-2.0 AND MIT | 1 |
 | BSD-2-Clause | 1 |
 | BSD-3-Clause | 13 |
 | BSD-3-Clause OR MIT | 1 |
 | CC0-1.0 | 1 |
 | CDLA-Permissive-2.0 | 1 |
-| ISC | 3 |
+| ISC | 4 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |
-| MIT | 534 |
+| MIT | 551 |
 | MIT OR Apache-2.0 | 17 |
-| MPL-2.0 | 2 |
+| MPL-2.0 | 6 |
 | Unicode-3.0 | 25 |
 | Unlicense | 3 |
 | Zlib | 4 |
@@ -101,9 +101,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | base64 | 0.22.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/marshallpierce/rust-base64 |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/marshallpierce/rust-base64 |
 | base64ct | 1.8.3 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/formats |
-| bit-set | 0.11.1 | Apache-2.0 OR MIT | linux | folio | https://github.com/contain-rs/bit-vec |
+| bit-set | 0.11.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/contain-rs/bit-vec |
 | bit-set | 0.8.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/contain-rs/bit-set |
-| bit-vec | 0.10.2 | Apache-2.0 OR MIT | linux | folio | https://github.com/contain-rs/bit-vec |
+| bit-vec | 0.10.2 | Apache-2.0 OR MIT | todos | folio | https://github.com/contain-rs/bit-vec |
 | bit-vec | 0.8.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/contain-rs/bit-vec |
 | bit_field | 0.10.4 | MIT OR Apache-2.0 | todos | folio | https://github.com/phil-opp/rust-bit-field |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/bitflags/bitflags |
@@ -156,6 +156,8 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | todos | folio | https://github.com/crossbeam-rs/crossbeam |
 | crunchy | 0.2.4 | MIT | linux | folio | https://github.com/eira-fransham/crunchy |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/traits |
+| cssparser | 0.38.0 | MPL-2.0 | todos | folio | https://github.com/servo/rust-cssparser |
+| cssparser-macros | 0.7.1 | MPL-2.0 | todos | folio | https://github.com/servo/rust-cssparser |
 | ctor | 1.0.14 | Apache-2.0 OR MIT | macos | folio | https://github.com/mmastrac/linktime |
 | ctr | 0.10.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/block-modes |
 | ctutils | 0.4.9 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/utils |
@@ -173,13 +175,18 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/yaahc/displaydoc |
 | dlib | 0.5.3 | MIT | linux | folio | https://github.com/elinorbgr/dlib |
 | document-features | 0.2.12 | MIT OR Apache-2.0 | linux | folio | https://github.com/slint-ui/document-features |
+| dom_query | 0.30.0 | MIT | todos | folio | https://github.com/niklak/dom_query |
+| dom_smoothie | 0.20.0 | MIT | todos | folio | https://github.com/niklak/dom_smoothie |
 | downcast-rs | 1.2.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/marcianx/downcast-rs |
 | dpi | 0.1.2 | Apache-2.0 AND MIT | linux, macos | folio | https://github.com/rust-windowing/winit |
+| dtoa | 1.0.11 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/dtoa |
+| dtoa-short | 0.3.5 | MPL-2.0 | todos | folio | https://github.com/upsuper/dtoa-short |
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | windows | folio | https://gitlab.com/kornelski/dunce |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/dyn-clone |
 | ecb | 0.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/block-modes |
 | ed25519 | 3.0.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/signatures |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | todos | folio | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek |
+| ego-tree | 0.11.1 | ISC | todos | folio | https://github.com/rust-scraper/ego-tree |
 | either | 1.19.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/rayon-rs/either |
 | emojis | 0.9.1 | (MIT OR Apache-2.0) AND Unicode-3.0 | todos | folio | https://github.com/rossmacarthur/emojis |
 | encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | todos | folio | https://github.com/hsivonen/encoding_rs |
@@ -202,6 +209,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | fdeflate | 0.3.7 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/fdeflate |
 | filedescriptor | 0.8.3 | MIT | linux | folio | https://github.com/wezterm/wezterm |
 | fixedbitset | 0.5.9 | MIT OR Apache-2.0 | linux | folio | https://github.com/petgraph/fixedbitset |
+| flagset | 0.4.7 | Apache-2.0 | todos | folio | https://github.com/enarx/flagset |
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | todos | folio | https://github.com/rust-lang/flate2-rs |
 | float-cmp | 0.9.0 | MIT | todos | folio | https://github.com/mikedilger/float-cmp |
 | float-ord | 0.3.2 | MIT  OR  Apache-2.0 | linux, macos | folio | https://github.com/notriddle/rust-float-ord |
@@ -234,6 +242,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | ghash | 0.6.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/universal-hashes |
 | gif | 0.14.2 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/image-gif |
 | gimli | 0.34.0 | MIT OR Apache-2.0 | linux, macos | folio | https://github.com/gimli-rs/gimli |
+| gjson | 0.8.1 | MIT | todos | folio | https://github.com/tidwall/gjson.rs |
 | gl-context-loader | 0.1.10 | Apache-2.0 OR MIT | todos | folio | https://github.com/fschutt/gl-context-loader |
 | glow | 0.18.0 | MIT OR Apache-2.0 OR Zlib | linux | folio | https://github.com/grovesNL/glow |
 | glyph-names | 0.2.0 | BSD-3-Clause | todos | folio | https://github.com/yeslogic/glyph-names |
@@ -270,6 +279,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | hex | 0.4.3 | MIT OR Apache-2.0 | linux | folio | https://github.com/KokaKiwi/rust-hex |
 | hkdf | 0.13.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/KDFs/ |
 | hmac | 0.13.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/MACs |
+| htmd | 0.8.0 | Apache-2.0 | todos | folio | https://github.com/letmutex/htmd |
+| html-escape | 0.2.15 | MIT | todos | folio | https://github.com/magiclen/html-escape |
+| html5ever | 0.40.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/html5ever |
 | http | 1.6.0 | MIT OR Apache-2.0 | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/hyperium/http |
 | http-body | 1.1.0 | MIT | todos | folio | https://github.com/hyperium/http-body |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/seanmonstar/httparse |
@@ -332,6 +344,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | mach2 | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 | macos | folio, folio-meeting-worker | https://github.com/JohnTitor/mach2 |
 | macro_rules_attribute | 0.2.3 | Apache-2.0 OR MIT OR Zlib | linux | folio | https://github.com/danielhenrymantilla/macro_rules_attribute-rs |
 | macro_rules_attribute-proc_macro | 0.2.3 | Apache-2.0 OR MIT OR Zlib | linux | folio | https://github.com/danielhenrymantilla/macro_rules_attribute-rs |
+| markup5ever | 0.40.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/html5ever |
 | md-5 | 0.11.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/RustCrypto/hashes |
 | memchr | 2.8.4 | Unlicense OR MIT | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/BurntSushi/memchr |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/RazrFalcon/memmap2-rs |
@@ -346,6 +359,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | multiversion_no_op | 1.0.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/hsivonen/multiversion_no_op |
 | naga | 31.0.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/gfx-rs/wgpu |
 | naga-types | 31.0.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/gfx-rs/wgpu |
+| new_debug_unreachable | 1.0.6 | MIT | todos | folio | https://github.com/mbrubeck/rust-debug-unreachable |
 | nix | 0.32.0 | MIT | macos | folio | https://github.com/nix-rust/nix |
 | nom | 8.0.0 | MIT | todos | folio, folio-meeting-worker | https://github.com/rust-bakery/nom |
 | notify-rust | 4.19.0 | MIT OR Apache-2.0 | linux, macos | folio | https://github.com/hoodie/notify-rust |
@@ -405,9 +419,13 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | petgraph | 0.8.3 | MIT OR Apache-2.0 | linux | folio | https://github.com/petgraph/petgraph |
 | phc | 0.6.1 | Apache-2.0 OR MIT | todos | folio | https://github.com/RustCrypto/formats |
 | phf | 0.13.1 | MIT | todos | folio | https://github.com/rust-phf/rust-phf |
+| phf | 0.14.0 | MIT | todos | folio | https://github.com/rust-phf/rust-phf |
 | phf_generator | 0.13.1 | MIT | todos | folio | https://github.com/rust-phf/rust-phf |
+| phf_generator | 0.14.0 | MIT | todos | folio | https://github.com/rust-phf/rust-phf |
 | phf_macros | 0.13.1 | MIT | todos | folio | https://github.com/rust-phf/rust-phf |
+| phf_macros | 0.14.0 | MIT | todos | folio | https://github.com/rust-phf/rust-phf |
 | phf_shared | 0.13.1 | MIT | todos | folio | https://github.com/rust-phf/rust-phf |
+| phf_shared | 0.14.0 | MIT | todos | folio | https://github.com/rust-phf/rust-phf |
 | pico-args | 0.5.0 | MIT | todos | folio | https://github.com/RazrFalcon/pico-args |
 | pin-project | 1.2.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/taiki-e/pin-project |
 | pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | todos | folio | https://github.com/taiki-e/pin-project |
@@ -425,6 +443,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | potential_utf | 0.1.6 | Unicode-3.0 | todos | folio | https://github.com/unicode-org/icu4x |
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/jhpratt/powerfmt |
 | ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | todos | folio | https://github.com/cryptocorrosion/cryptocorrosion |
+| precomputed-hash | 0.1.1 | MIT | todos | folio | https://github.com/emilio/precomputed-hash |
 | presser | 0.3.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/EmbarkStudios/presser |
 | printpdf | 0.13.1 | MIT AND BSD-3-Clause | todos | folio | https://github.com/fschutt/printpdf |
 | proc-macro-crate | 3.5.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/bkchr/proc-macro-crate |
@@ -489,6 +508,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | secret-service | 5.2.0 | MIT OR Apache-2.0 | linux | folio | https://github.com/hwchen/secret-service-rs.git |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | macos | folio | https://github.com/kornelski/rust-security-framework |
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | macos | folio | https://github.com/kornelski/rust-security-framework |
+| selectors | 0.41.0 | MPL-2.0 | todos | folio | https://github.com/servo/stylo |
 | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | linux | folio | https://github.com/Voultapher/self_cell |
 | semver | 1.0.28 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/semver |
 | serde | 1.0.230 | MIT OR Apache-2.0 | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/serde-rs/serde |
@@ -499,6 +519,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | todos | folio, folio-llm-worker, folio-meeting-worker | https://github.com/serde-rs/json |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 | linux | folio | https://github.com/dtolnay/serde-repr |
 | serde_urlencoded | 0.7.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/nox/serde_urlencoded |
+| servo_arc | 0.5.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/stylo |
 | sha1_smol | 1.0.1 | BSD-3-Clause | linux, windows | folio | https://github.com/mitsuhiko/sha1-smol |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | todos | folio, folio-meeting-worker | https://github.com/RustCrypto/hashes |
 | sherpa-onnx | 2.0.4 | Apache-2.0 | todos | folio-meeting-worker | https://github.com/k2-fsa/sherpa-onnx |
@@ -523,6 +544,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/storyyeller/stable_deref_trait |
 | static_assertions | 1.1.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/nvzqz/static-assertions-rs |
 | strict-num | 0.1.1 | MIT | todos | folio | https://github.com/RazrFalcon/strict-num |
+| string_cache | 0.11.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/string-cache |
 | stringprep | 0.1.5 | MIT OR Apache-2.0 | todos | folio | https://github.com/sfackler/rust-stringprep |
 | strum | 0.28.0 | MIT | todos | folio | https://github.com/Peternator7/strum |
 | strum_macros | 0.28.0 | MIT | todos | folio | https://github.com/Peternator7/strum |
@@ -540,6 +562,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | target-features | 0.1.6 | MIT OR Apache-2.0 | todos | folio | https://github.com/calebzulawski/target-features |
 | task-local | 0.1.1 | MIT OR Apache-2.0 | linux | folio | https://github.com/BugenZhao/task-local |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/Stebalien/tempfile |
+| tendril | 0.5.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/html5ever |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/thiserror |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/thiserror |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | todos | folio | https://github.com/dtolnay/thiserror |
@@ -598,6 +621,7 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | wayland-scanner | 0.31.11 | MIT | linux | folio | https://github.com/smithay/wayland-rs |
 | wayland-sys | 0.31.11 | MIT | linux | folio | https://github.com/smithay/wayland-rs |
 | web-time | 1.1.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/daxpedda/web-time |
+| web_atoms | 0.3.0 | MIT OR Apache-2.0 | todos | folio | https://github.com/servo/html5ever |
 | webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | todos | folio, folio-meeting-worker | https://github.com/rustls/webpki-roots |
 | weezl | 0.1.12 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/weezl |
 | weezl | 0.2.1 | MIT OR Apache-2.0 | todos | folio | https://github.com/image-rs/weezl |
@@ -747,11 +771,13 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | linux |
 | folio | nom | 7.1.3 | MIT | linux |
 | folio | openssl-src | 300.6.1+3.6.3 | MIT/Apache-2.0 | todos |
+| folio | phf_codegen | 0.14.0 | MIT | todos |
 | folio | pkg-config | 0.3.34 | MIT OR Apache-2.0 | todos |
 | folio | rustc_version | 0.4.1 | MIT OR Apache-2.0 | todos |
 | folio | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | todos |
 | folio | shlex | 1.3.0 | MIT OR Apache-2.0 | linux |
 | folio | shlex | 2.0.1 | MIT OR Apache-2.0 | todos |
+| folio | string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | todos |
 | folio | system-deps | 7.0.8 | MIT OR Apache-2.0 | linux |
 | folio | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | linux |
 | folio | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | todos |
@@ -759,6 +785,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio | vcpkg | 0.2.15 | MIT/Apache-2.0 | todos |
 | folio | version-compare | 0.2.1 | MIT | linux |
 | folio | version_check | 0.9.5 | MIT/Apache-2.0 | todos |
+| folio | vswhom | 0.1.0 | MIT | todos |
+| folio | vswhom-sys | 0.1.3 | MIT | todos |
+| folio | winreg | 0.56.0 | MIT | todos |
 | folio-meeting-worker | annotate-snippets | 0.11.5 | MIT OR Apache-2.0 | linux |
 | folio-meeting-worker | anstyle | 1.0.15 | MIT OR Apache-2.0 | linux |
 | folio-meeting-worker | bindgen | 0.72.1 | BSD-3-Clause | todos |
@@ -798,7 +827,6 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-meeting-worker | ureq | 2.12.1 | MIT OR Apache-2.0 | todos |
 | folio-meeting-worker | version-compare | 0.2.1 | MIT | linux |
 | folio-meeting-worker | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | todos |
-| folio-meeting-worker | xattr | 1.7.0 | MIT OR Apache-2.0 | todos |
 | folio-meeting-worker | zopfli | 0.8.4 | Apache-2.0 | todos |
 | folio-meeting-worker | zstd | 0.14.5 | BSD-3-Clause | todos |
 | folio-meeting-worker | zstd-safe | 8.4.0 | BSD-3-Clause | todos |
@@ -827,11 +855,13 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | linux |
 | folio-llm-worker | nom | 7.1.3 | MIT | linux |
 | folio-llm-worker | openssl-src | 300.6.1+3.6.3 | MIT/Apache-2.0 | todos |
+| folio-llm-worker | phf_codegen | 0.14.0 | MIT | todos |
 | folio-llm-worker | pkg-config | 0.3.34 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | rustc_version | 0.4.1 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | shlex | 1.3.0 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | shlex | 2.0.1 | MIT OR Apache-2.0 | todos |
+| folio-llm-worker | string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | todos |
 | folio-llm-worker | system-deps | 7.0.8 | MIT OR Apache-2.0 | linux |
 | folio-llm-worker | target-lexicon | 0.13.5 | Apache-2.0 WITH LLVM-exception | linux |
 | folio-llm-worker | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | todos |
@@ -839,6 +869,9 @@ La que se aplica cuando el crate ofrece varias (orden de `about.toml`).
 | folio-llm-worker | vcpkg | 0.2.15 | MIT/Apache-2.0 | todos |
 | folio-llm-worker | version-compare | 0.2.1 | MIT | linux |
 | folio-llm-worker | version_check | 0.9.5 | MIT/Apache-2.0 | todos |
+| folio-llm-worker | vswhom | 0.1.0 | MIT | todos |
+| folio-llm-worker | vswhom-sys | 0.1.3 | MIT | todos |
+| folio-llm-worker | winreg | 0.56.0 | MIT | todos |
 
 ## Dependencias opcionales que no se compilan
 

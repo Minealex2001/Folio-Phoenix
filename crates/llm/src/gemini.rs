@@ -40,6 +40,22 @@
 //! `<signature>`. When the model gave no id (Gemini 2.x and older), a generated one (prefix
 //! `folio_call_`) is used and never sent to Gemini (calls and responses are then matched by order and name, as
 //! those models do). Function calls arrive whole in one part (arguments are not streamed unless asked for).
+//!
+//! # Grounding with Google Search ([`ChatRequest::native_web_search`])
+//!
+//! References read (2026-12-16):
+//! - <https://ai.google.dev/gemini-api/docs/google-search> (now <https://aistudio.google.com/docs/google-search.md?generate-content=true>):
+//!   `tools: [{"google_search": {}}]`; the candidate carries `groundingMetadata` with `webSearchQueries[]`,
+//!   `searchEntryPoint.renderedContent` (HTML + CSS of the Search Suggestions), `groundingChunks[].web.{uri,title}`
+//!   and `groundingSupports[]`. `webSearchQueries` «isn't a billing count» but it is the count Google gives.
+//! - Combining it with function calling: <https://aistudio.google.com/docs/tool-combination.md?generate-content=true>
+//!   — Preview, Gemini 3 and later only, needs `toolConfig.includeServerSideToolInvocations` and the `VALIDATED`
+//!   mode, and every returned part (`toolCall`, `toolResponse`, each with its `thoughtSignature`) must go back
+//!   unchanged on every later turn or the model errors out. Folio's history can't carry those parts, so **when the
+//!   request has function tools `google_search` is not sent** (logged at debug): the caller searches in a request
+//!   of its own without tools (the terms allow reusing a grounded result in a function-call refinement).
+//! - Terms: <https://ai.google.dev/gemini-api/terms> («Grounding with Google Search»): a grounded answer may only be
+//!   shown with its Search Suggestions, unmodified, to the user who asked → [`ChatDone::search_entry_point_html`].
 
 use serde_json::{Value, json};
 
@@ -91,6 +107,11 @@ impl GeminiProvider {
                 .map(|t| json!({ "name": t.name, "description": t.description, "parameters": t.parameters }))
                 .collect();
             body["tools"] = json!([{ "functionDeclarations": decls }]);
+            if req.native_web_search {
+                folio_log::debug("gemini: google_search not sent, the request has function tools", &[("tools", req.tools.len().into())]);
+            }
+        } else if req.native_web_search {
+            body["tools"] = json!([{ "google_search": {} }]);
         }
         if !system.is_empty() {
             body["systemInstruction"] = json!({ "parts": [{ "text": system.join("\n\n") }] });
@@ -119,7 +140,7 @@ impl ChatProvider for GeminiProvider {
             body: self.body(req),
         };
         let who = Who { tools: !req.tools.is_empty(), ..self.who() };
-        let parser = Box::new(GeminiParser { who: who.clone(), usage: None, finish: None, any_text: false, calls: Vec::new() });
+        let parser = Box::new(GeminiParser { who: who.clone(), usage: None, finish: None, any_text: false, calls: Vec::new(), web: Grounding::default() });
         sse::run_stream(who, self.cfg.timeout, post, None, parser, cancel, on_event)
     }
 
@@ -264,6 +285,34 @@ struct GeminiParser {
     finish: Option<String>,
     any_text: bool,
     calls: Vec<ToolCall>,
+    web: Grounding,
+}
+
+/// What `groundingMetadata` said over the stream (it may come in several chunks; everything is merged).
+#[derive(Default)]
+struct Grounding {
+    citations: Vec<WebCitation>,
+    queries: Vec<String>,
+    entry_point: Option<String>,
+}
+
+impl Grounding {
+    fn add(&mut self, meta: &Value) {
+        for chunk in meta.get("groundingChunks").and_then(|c| c.as_array()).into_iter().flatten() {
+            if let Some(web) = chunk.get("web") {
+                let s = |k: &str| web.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+                push_citation(&mut self.citations, s("uri"), s("title"));
+            }
+        }
+        for q in meta.get("webSearchQueries").and_then(|q| q.as_array()).into_iter().flatten().filter_map(|q| q.as_str()) {
+            if !q.trim().is_empty() && !self.queries.iter().any(|x| x == q) {
+                self.queries.push(q.to_string());
+            }
+        }
+        if let Some(html) = meta.pointer("/searchEntryPoint/renderedContent").and_then(|h| h.as_str()).filter(|h| !h.trim().is_empty()) {
+            self.entry_point = Some(html.to_string());
+        }
+    }
 }
 
 impl StreamParser for GeminiParser {
@@ -317,6 +366,9 @@ impl StreamParser for GeminiParser {
                     }
                 }
             }
+            if let Some(meta) = cand.get("groundingMetadata") {
+                self.web.add(meta);
+            }
             if let Some(f) = cand.get("finishReason").and_then(|f| f.as_str()) {
                 self.finish = Some(f.to_string());
             }
@@ -325,7 +377,11 @@ impl StreamParser for GeminiParser {
     }
 
     fn finish(self: Box<Self>, _eof_without_stop: bool) -> Result<Finished, LlmError> {
-        let done = |truncated: bool, calls: Vec<ToolCall>, usage: Option<Usage>| Ok(Finished { usage, truncated, tool_calls: calls });
+        let web = self.web;
+        let searches = (!web.queries.is_empty()).then_some(web.queries.len() as u32);
+        let done = |truncated: bool, calls: Vec<ToolCall>, usage: Option<Usage>| {
+            Ok(Finished { usage, truncated, tool_calls: calls, web_citations: web.citations, web_searches: searches, search_entry_point_html: web.entry_point })
+        };
         match self.finish.as_deref() {
             None => Err(self.who.cut_by(&"el flujo terminó sin motivo de fin")),
             Some("STOP") | Some("MAX_TOKENS") | Some("FINISH_REASON_UNSPECIFIED") => {

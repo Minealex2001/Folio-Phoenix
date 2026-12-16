@@ -290,8 +290,12 @@ pub fn chat_text(msgs: &[folio_store::QuillMessage], current: ProviderKind) -> O
     if !is_local(current) && msgs.iter().filter(|m| m.role == "assistant").any(|m| m.provider.as_deref() != Some(current.id())) {
         return None;
     }
+    // Answers grounded with Google Search may only stay in the user's chat history (Gemini API terms): neither
+    // they nor their question are learnt.
+    let grounded = |m: &folio_store::QuillMessage| m.extra.get("acts").and_then(|a| a.get("web")).and_then(|w| w.get("grounded")).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let skip: Vec<bool> = (0..msgs.len()).map(|i| grounded(&msgs[i]) || (msgs[i].role == "user" && msgs.get(i + 1).is_some_and(grounded))).collect();
     let mut out = String::new();
-    for m in msgs.iter().filter(|m| m.status == folio_store::QUILL_MSG_DONE) {
+    for m in msgs.iter().enumerate().filter(|(i, m)| m.status == folio_store::QUILL_MSG_DONE && !skip[*i]).map(|(_, m)| m) {
         let who = if m.role == "user" { "Usuario" } else { "Quill" };
         out.push_str(&format!("{who}: {}\n", m.text.trim()));
     }
@@ -956,6 +960,10 @@ mod tests {
         let msgs = vec![msg("user", "¿Quién lleva Faro?", None), msg("assistant", "Lucía.", Some("ollama"))];
         assert_eq!(chat_text(&msgs, ProviderKind::Embedded).as_deref(), Some("Usuario: ¿Quién lleva Faro?\nQuill: Lucía.\n"));
         assert!(chat_text(&msgs, ProviderKind::OpenAi).is_none(), "a cloud provider never gets a chat another one answered");
+        let mut g = msgs.clone();
+        g[1].extra.insert("acts".into(), serde_json::json!({"web": {"grounded": true}}));
+        let text = chat_text(&g, ProviderKind::Ollama).unwrap_or_default();
+        assert!(!text.contains(g[1].text.trim()) && !text.contains(g[0].text.trim()), "a grounded answer and its question are not learnt");
         let msgs = vec![msg("user", "Hola", None), msg("assistant", "Hola.", Some("openai"))];
         assert!(chat_text(&msgs, ProviderKind::OpenAi).is_some());
     }

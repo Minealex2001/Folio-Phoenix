@@ -30,6 +30,25 @@
 //! - Streaming (link above): `content_block_start` with `{"type":"tool_use","id","name","input":{}}`, then
 //!   `input_json_delta` deltas whose `partial_json` pieces join into the input JSON (the first may be empty; an
 //!   empty total means `{}`), then `content_block_stop`. Calls are kept in block order.
+//!
+//! # Web search ([`ChatRequest::native_web_search`])
+//!
+//! References read (2026-12-16):
+//! - <https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool>: server tool
+//!   `{"type":"web_search_20250305","name":"web_search","max_uses":N}` next to client tools. The basic version is
+//!   used: the later ones (`_20260209`, `_20260318`) add dynamic filtering through code execution, which is not
+//!   ZDR-eligible by default and not on every model. The API runs the searches; the stream has a
+//!   `server_tool_use` block (`name: "web_search"`) and a `web_search_tool_result` block (results, or an error
+//!   object: the search failing is still a 200); text cites with `web_search_result_location` citations
+//!   (`url`, `title`, `cited_text`); `usage.server_tool_use.web_search_requests` counts the searches.
+//!   «When displaying API outputs directly to end users, citations must be included to the original source.»
+//!   An organization admin can disable it: the request then fails with a 400 `invalid_request_error`.
+//! - Streaming of citations: <https://platform.claude.com/docs/en/build-with-claude/citations> («Streaming
+//!   support»): `content_block_delta` with `{"type":"citations_delta","citation":{…}}`.
+//! - `pause_turn`: a long search turn can stop with it and continue only by sending the paused assistant content
+//!   back unchanged. Folio's history does not keep server blocks (`server_tool_use`, `web_search_tool_result` with
+//!   `encrypted_content`), so they are dropped from later requests (the model then no longer sees those results,
+//!   no error) and `pause_turn` is reported as `truncated`, which the agent continues like a cut answer.
 
 use serde_json::{Value, json};
 
@@ -37,6 +56,8 @@ use crate::sse::{self, Finished, Flow, HttpPost, SseEvent, StreamParser, Who};
 use crate::types::*;
 
 const API_VERSION: &str = "2023-06-01";
+/// Searches allowed per request (`max_uses`): single facts take 1–3 according to the docs.
+const WEB_SEARCH_MAX_USES: u32 = 3;
 
 #[derive(Debug, Clone)]
 pub struct AnthropicProvider {
@@ -86,6 +107,13 @@ impl AnthropicProvider {
                 .collect();
             body["tools"] = json!(tools);
         }
+        if req.native_web_search {
+            let tool = json!({ "type": "web_search_20250305", "name": "web_search", "max_uses": WEB_SEARCH_MAX_USES });
+            match body.get_mut("tools").and_then(Value::as_array_mut) {
+                Some(tools) => tools.push(tool),
+                None => body["tools"] = json!([tool]),
+            }
+        }
         serde_json::to_vec(&body).unwrap_or_default()
     }
 }
@@ -106,7 +134,7 @@ impl ChatProvider for AnthropicProvider {
     fn chat(&self, req: &ChatRequest, cancel: &CancelToken, on_event: &mut dyn FnMut(ChatEvent)) -> Result<ChatDone, LlmError> {
         let post = HttpPost { url: format!("{}/messages", self.cfg.base_url), headers: self.headers(), body: self.body(req) };
         let who = Who { tools: !req.tools.is_empty(), ..self.who() };
-        let parser = Box::new(AnthropicParser { who: who.clone(), input: None, output: None, stop_reason: None, calls: Vec::new() });
+        let parser = Box::new(AnthropicParser { who: who.clone(), input: None, output: None, stop_reason: None, calls: Vec::new(), citations: Vec::new(), searches: None, search_blocks: 0 });
         sse::run_stream(who, self.cfg.timeout, post, None, parser, cancel, on_event)
     }
 
@@ -228,6 +256,27 @@ struct AnthropicParser {
     stop_reason: Option<String>,
     /// `tool_use` blocks being streamed: (block index, id, name, input JSON so far).
     calls: Vec<(u64, String, String, String)>,
+    citations: Vec<WebCitation>,
+    /// `usage.server_tool_use.web_search_requests`.
+    searches: Option<u32>,
+    /// `server_tool_use` blocks of `web_search` (the count when usage does not say).
+    search_blocks: u32,
+}
+
+impl AnthropicParser {
+    fn cite(&mut self, c: &Value) {
+        if c.get("type").and_then(|t| t.as_str()) == Some("web_search_result_location") {
+            let s = |k: &str| c.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+            push_citation(&mut self.citations, s("url"), s("title"));
+        }
+    }
+    fn usage(&mut self, u: &Value) {
+        self.output = sse::as_u32(u.get("output_tokens")).or(self.output);
+        self.input = sse::as_u32(u.get("input_tokens")).or(self.input);
+        if let Some(n) = u.pointer("/server_tool_use/web_search_requests").and_then(|n| n.as_u64()) {
+            self.searches = Some(n.min(u32::MAX as u64) as u32);
+        }
+    }
 }
 
 impl StreamParser for AnthropicParser {
@@ -236,14 +285,20 @@ impl StreamParser for AnthropicParser {
         let ty = v.get("type").and_then(|t| t.as_str()).or(ev.event.as_deref()).unwrap_or("");
         match ty {
             "message_start" => {
-                if let Some(u) = v.pointer("/message/usage") {
-                    self.input = sse::as_u32(u.get("input_tokens")).or(self.input);
-                    self.output = sse::as_u32(u.get("output_tokens")).or(self.output);
+                if let Some(u) = v.pointer("/message/usage").cloned() {
+                    self.usage(&u);
                 }
             }
             "content_block_start" => {
                 let block = v.get("content_block").cloned().unwrap_or(Value::Null);
-                if block.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                let kind = block.get("type").and_then(|t| t.as_str());
+                if kind == Some("server_tool_use") && block.get("name").and_then(|n| n.as_str()) == Some("web_search") {
+                    self.search_blocks += 1;
+                }
+                for c in block.get("citations").and_then(|c| c.as_array()).into_iter().flatten() {
+                    self.cite(c);
+                }
+                if kind == Some("tool_use") {
                     let index = v.get("index").and_then(|i| i.as_u64()).unwrap_or(self.calls.len() as u64);
                     let id = block.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
                     let name = block.get("name").and_then(|n| n.as_str()).unwrap_or_default().to_string();
@@ -276,6 +331,11 @@ impl StreamParser for AnthropicParser {
                             emit(ChatEvent::Reasoning(t.to_string()));
                         }
                     }
+                    Some("citations_delta") => {
+                        if let Some(c) = delta.get("citation") {
+                            self.cite(c);
+                        }
+                    }
                     _ => {} // signature_delta, future ones
                 }
             }
@@ -283,10 +343,9 @@ impl StreamParser for AnthropicParser {
                 if let Some(r) = v.pointer("/delta/stop_reason").and_then(|r| r.as_str()) {
                     self.stop_reason = Some(r.to_string());
                 }
-                if let Some(u) = v.get("usage") {
+                if let Some(u) = v.get("usage").cloned() {
                     // Cumulative counts (streaming docs).
-                    self.output = sse::as_u32(u.get("output_tokens")).or(self.output);
-                    self.input = sse::as_u32(u.get("input_tokens")).or(self.input);
+                    self.usage(&u);
                 }
             }
             "message_stop" => return Ok(Flow::Stop),
@@ -311,6 +370,15 @@ impl StreamParser for AnthropicParser {
             .filter(|c| !c.2.is_empty())
             .map(|(_, id, name, input)| sse::tool_call(if id.is_empty() { sse::generated_call_id() } else { id }, name, input))
             .collect();
-        Ok(Finished { usage, truncated: self.stop_reason.as_deref() == Some("max_tokens"), tool_calls })
+        let searches = self.searches.or((self.search_blocks > 0).then_some(self.search_blocks));
+        Ok(Finished {
+            usage,
+            // ponytail: `pause_turn` counted as a cut (the agent continues); resending the paused content as is needs the server blocks in the history.
+            truncated: matches!(self.stop_reason.as_deref(), Some("max_tokens") | Some("pause_turn")),
+            tool_calls,
+            web_citations: self.citations,
+            web_searches: searches,
+            search_entry_point_html: None,
+        })
     }
 }
