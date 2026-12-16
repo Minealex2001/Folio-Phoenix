@@ -52,7 +52,10 @@
 //! offered: `allow_once`, `allow_always` only if offered, `reject_once`), and `tool_call` / `tool_call_update`
 //! notifications to [`AcpTools::on_tool`]. Seen with 1.0.126: Copilot asks before every MCP tool call, with the
 //! options `allow_once`, `allow_always`, `reject_once`; its `tool_call` title is `<server>-<tool>`, the permission's
-//! is the bare tool name (the call id links both).
+//! is the tool's MCP `title` if it has one, else its bare name (the call id links both, so Folio takes the name from
+//! the `tool_call`). Seen with the real CLI 1.0.127 against `folio_mcp`'s server, 2026-12-16 (BYOK stand-in model):
+//! the order is `tool_call` → `session/request_permission` → the MCP `tools/call`; Copilot speaks the 2026-07-28 era
+//! (`server/discover`) and puts the ACP call id in the call's `params._meta["com.github.copilot/toolCallId"]`.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};

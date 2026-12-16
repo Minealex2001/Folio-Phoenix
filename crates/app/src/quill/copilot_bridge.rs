@@ -33,6 +33,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Where Copilot CLI puts its ACP tool call id in an MCP `tools/call` (`params._meta`).
+pub const COPILOT_CALL_ID: &str = "com.github.copilot/toolCallId";
+
 /// Copilot's ids of the calls to Folio's tools it announced and whose MCP request has not arrived yet, per tool, oldest
 /// first.
 #[derive(Default)]
@@ -45,6 +48,17 @@ impl PendingCalls {
     }
 
     /// The id of the oldest announced call of `tool` (`None`: none announced).
+    /// Copilot named the call itself (`_meta`): forget it in the queue, wherever it is.
+    pub fn take(&self, tool: &str, id: &str) {
+        let mut m = lock(&self.0);
+        if let Some(q) = m.get_mut(tool) {
+            q.retain(|x| x != id);
+            if q.is_empty() {
+                m.remove(tool);
+            }
+        }
+    }
+
     pub fn pop(&self, tool: &str) -> Option<String> {
         let mut m = lock(&self.0);
         let q = m.get_mut(tool)?;
@@ -203,11 +217,24 @@ impl McpHost for BridgeHost {
         descriptors()
     }
 
-    fn call_tool(&self, _client: &ClientInfo, name: &str, args: Value) -> ToolResult {
+    fn call_tool(&self, client: &ClientInfo, name: &str, args: Value) -> ToolResult {
+        self.call_tool_with_meta(client, name, args, None)
+    }
+
+    fn call_tool_with_meta(&self, _client: &ClientInfo, name: &str, args: Value, meta: Option<&Value>) -> ToolResult {
         let st = &self.0;
         st.busy.fetch_add(1, Ordering::SeqCst);
         let _busy = Busy(st.busy.clone());
-        let announced = st.pending.pop(name);
+        // Copilot CLI 1.0.127 says which ACP call this is in `_meta` (seen against the real CLI, 2026-12-16); older ones
+        // do not, and then the queue of announced calls (tool_call comes before the MCP call) gives it.
+        let named = meta.and_then(|m| m.get(COPILOT_CALL_ID)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        let announced = match named {
+            Some(id) => {
+                st.pending.take(name, &id);
+                Some(id)
+            }
+            None => st.pending.pop(name),
+        };
         let matched = announced.is_some();
         let id = announced.unwrap_or_else(|| format!("{}-{}", folio_quill::prompt::AGENT_SERVER, st.fresh.fetch_add(1, Ordering::Relaxed)));
         crate::diag::debug("quill: copilot bridge: tool call", &[("tool", crate::diag::text(name)), ("matched_announced_call", matched.into())]);
@@ -262,6 +289,12 @@ mod tests {
         assert_eq!(p.pop("anadir_bloques"), None);
         assert_eq!(p.pop("leer_pagina").as_deref(), Some("a"));
         assert_eq!(p.pop("leer_pagina").as_deref(), Some("c"));
+        assert_eq!(p.pop("leer_pagina"), None);
+        // named in `_meta`: taken out of the queue wherever it is
+        p.push("leer_pagina", "d".into());
+        p.push("leer_pagina", "e".into());
+        p.take("leer_pagina", "e");
+        assert_eq!(p.pop("leer_pagina").as_deref(), Some("d"));
         assert_eq!(p.pop("leer_pagina"), None);
         assert_eq!(failure_line("{\"error\":\"No existe esa página.\"}"), "No existe esa página.");
         assert_eq!(failure_line("  "), "No se pudo hacer.");
@@ -337,9 +370,11 @@ mod tests {
         let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
         let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"recordar") && names.contains(&"guardar_recuerdo") && names.contains(&"anadir_bloques"), "{names:?}");
-        // Copilot announced the change (ACP `tool_call`) before its request arrives
+        // Copilot announced the change (ACP `tool_call`) before its request arrives, and names it in `_meta` (CLI 1.0.127):
+        // the id in `_meta` wins and leaves the queue
         link.state.pending.push(tools::T_ANADIR_BLOQUES, "copilot-call-7".into());
-        let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"anadir_bloques","arguments":{"pagina": page, "markdown": "Desde Copilot"}}}));
+        let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"anadir_bloques","arguments":{"pagina": page, "markdown": "Desde Copilot"},"_meta":{COPILOT_CALL_ID: "copilot-call-7"}}}));
+        assert_eq!(link.state.pending.pop(tools::T_ANADIR_BLOQUES), None);
         assert_eq!(v["result"]["isError"], false, "{v}");
         // a read: no list of readable pages, no card
         let (_, _, v) = post(Some(&sid), json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"leer_pagina","arguments":{"pagina": page}}}));

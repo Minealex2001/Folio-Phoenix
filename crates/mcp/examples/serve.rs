@@ -27,6 +27,10 @@ impl McpHost for Echo {
     fn call_tool(&self, _: &ClientInfo, _: &str, args: Value) -> ToolResult {
         ToolResult::ok(args["text"].as_str().unwrap_or_default().to_string())
     }
+    fn call_tool_with_meta(&self, c: &ClientInfo, name: &str, args: Value, meta: Option<&Value>) -> ToolResult {
+        eprintln!("call {name} meta {}", meta.map(Value::to_string).unwrap_or_default());
+        self.call_tool(c, name, args)
+    }
     fn on_request(&self, e: &RequestEvent) {
         eprintln!("{} {:?} -> {} in {:?}", e.method, e.tool, e.status, e.elapsed);
     }

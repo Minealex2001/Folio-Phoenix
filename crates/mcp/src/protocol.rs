@@ -323,7 +323,7 @@ fn call_tool(shared: &Shared, client: &ClientInfo, msg: &Msg) -> Result<(Value, 
     }
     let args_bytes = args.to_string().len();
     let t = Instant::now();
-    let r = shared.host.call_tool(client, name, args);
+    let r = shared.host.call_tool_with_meta(client, name, args, params.get("_meta"));
     // Arguments and result can hold notebook text: only their sizes.
     let fields = [
         ("tool", folio_log::text(name)),
