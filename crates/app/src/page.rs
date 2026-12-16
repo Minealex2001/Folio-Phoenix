@@ -120,6 +120,8 @@ pub enum Format {
     Italic,
     Code,
     Link,
+    /// Inline formula `\( … \)`.
+    Math,
 }
 
 /// Block types offered by the toolbar's select.
@@ -778,6 +780,7 @@ impl PageView {
             Format::Italic => e.toggle("*", window, cx),
             Format::Code => e.toggle("`", window, cx),
             Format::Link => e.insert_link(window, cx),
+            Format::Math => e.toggle_math(window, cx),
         });
     }
 

@@ -175,6 +175,14 @@ fn commands() -> Vec<CommandDesc> {
             insert("template_button"),
         ),
         command("insert-date", "Fecha de hoy", "Inserta la fecha actual", "date fecha hoy today", Inline, CommandTarget::Inline),
+        command(
+            "inline-equation",
+            "Ecuación en línea",
+            "Fórmula LaTeX dentro del texto",
+            "inline equation ecuacion linea formula latex math matematicas tex katex",
+            Inline,
+            CommandTarget::Inline,
+        ),
         command("duplicate-previous", "Duplicar bloque anterior", "Copia el bloque de arriba", "duplicate duplicar copiar", Inline, CommandTarget::Action),
         // Quill inside the editor: the host offers them only while Quill is on.
         command("quill", "Quill", "Pide que escriba aquí", "quill ia ai asistente escribir redactar", Advanced, CommandTarget::Action),

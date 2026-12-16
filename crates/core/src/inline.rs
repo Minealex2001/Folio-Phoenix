@@ -17,7 +17,7 @@ fn push(out: &mut Vec<Span>, text: String, marks: Marks, link: &Option<String>) 
         return;
     }
     if let Some(last) = out.last_mut() {
-        if last.marks == marks && last.link == *link {
+        if last.marks == marks && last.link == *link && !marks.math {
             last.text.push_str(&text);
             return;
         }
@@ -58,9 +58,32 @@ fn find_code_close(chars: &[char], start: usize, n: usize, end: usize) -> Option
     None
 }
 
-/// If `i` starts an escape or a code span, the index just past it.
+/// For `\(` at `i`: the index just past the closing `\)` of an inline formula `\( … \)` (on one
+/// line, not blank). Inside, `\\` is skipped as a pair, so `\\)` does not close it. Same rule as
+/// the editor's `markup::find_math_close`.
+pub(crate) fn find_math_close(chars: &[char], i: usize, end: usize) -> Option<usize> {
+    if i + 1 >= end || chars[i] != '\\' || chars[i + 1] != '(' {
+        return None;
+    }
+    let mut j = i + 2;
+    while j + 1 < end {
+        match chars[j] {
+            // A code span binds tighter: `\(a` b\)` is no formula.
+            '\n' | '`' => return None,
+            '\\' if chars[j + 1] == ')' => {
+                return chars[i + 2..j].iter().any(|c| !c.is_whitespace()).then_some(j + 2);
+            }
+            '\\' => j += 2,
+            _ => j += 1,
+        }
+    }
+    None
+}
+
+/// If `i` starts an inline formula, an escape or a code span, the index just past it.
 fn skip_special(chars: &[char], i: usize, end: usize) -> Option<usize> {
     match chars[i] {
+        '\\' if find_math_close(chars, i, end).is_some() => find_math_close(chars, i, end),
         '\\' if i + 1 < end && is_punct(chars[i + 1]) => Some(i + 2),
         '`' => {
             let n = run_len(chars, i, end, '`');
@@ -251,6 +274,14 @@ fn parse_range(
     while i < end {
         let c = chars[i];
         match c {
+            '\\' if find_math_close(chars, i, end).is_some() => {
+                let after = find_math_close(chars, i, end).unwrap_or(i + 2);
+                flush!();
+                let mut m = marks;
+                m.math = true;
+                push(out, chars[i..after].iter().collect(), m, &link);
+                i = after;
+            }
             '\\' if i + 1 < end && is_punct(chars[i + 1]) => {
                 lit.push(chars[i + 1]);
                 i += 2;
@@ -361,4 +392,42 @@ fn parse_range(
         }
     }
     flush!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn maths(text: &str) -> Vec<String> {
+        parse(text).into_iter().filter(|s| s.marks.math).map(|s| s.text).collect()
+    }
+
+    #[test]
+    fn inline_maths_are_whole_spans() {
+        assert_eq!(maths(r"a \(x^2\) b"), [r"\(x^2\)"]);
+        // One that would close inside a code span is no formula.
+        assert!(maths(r"\(x + `\(no\)`").is_empty());
+        // Several on a line, side by side: never merged.
+        assert_eq!(maths(r"\(a\)\(b\) y \(c\)"), [r"\(a\)", r"\(b\)", r"\(c\)"]);
+        // `\\` inside is a pair: `\\)` does not close.
+        assert_eq!(maths(r"\(a \\ b\)"), [r"\(a \\ b\)"]);
+        assert!(maths(r"\(a\\)").is_empty());
+        // Unclosed, blank, across a line break, escaped backslash: not maths (escapes as before).
+        assert!(maths(r"\(x").is_empty());
+        assert_eq!(parse(r"\(x").iter().map(|s| s.text.as_str()).collect::<String>(), "(x");
+        assert!(maths(r"\( \)").is_empty());
+        assert!(maths("\\(a\nb\\)").is_empty());
+        assert!(maths(r"\\(x\)").is_empty());
+        // Inside code it is code.
+        assert!(maths(r"`\(x\)`").is_empty());
+        // Mixed with bold and links: the formula keeps the marks around it and hides its `*`.
+        let s = parse(r"**b \(a*b*c\) d** [l \(y\)](u)");
+        let m: Vec<_> = s.iter().filter(|s| s.marks.math).collect();
+        assert_eq!(m.len(), 2);
+        assert!(m[0].marks.bold && m[0].text == r"\(a*b*c\)");
+        assert_eq!(m[1].link.as_deref(), Some("u"));
+        // A `]` inside a formula does not end a link label.
+        let s = parse(r"[x \(]\) y](u)");
+        assert!(s.iter().all(|s| s.link.as_deref() == Some("u")), "{s:?}");
+    }
 }

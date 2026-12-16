@@ -1193,6 +1193,12 @@ impl PageView {
                 doc.edit_text(ix, &new, sel, pos..pos, false, now);
                 Some(Edited { caret: Caret { uid, sel: pos..pos } })
             }
+            SlashAction::InlineEquation => {
+                let new = format!("{}\\(\\){}", &text[..start], &text[end..]);
+                let pos = start + 2;
+                doc.edit_text(ix, &new, sel, pos..pos, false, now);
+                Some(Edited { caret: Caret { uid, sel: pos..pos } })
+            }
             SlashAction::DuplicatePrev => {
                 let src = ix.checked_sub(1)?;
                 if text::is_blank(&now_text) {

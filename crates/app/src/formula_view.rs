@@ -222,7 +222,7 @@ fn hash_of<T: Hash>(v: &T) -> u64 {
     h.finish()
 }
 
-fn rgba(c: Hsla) -> Rgba {
+pub(crate) fn rgba(c: Hsla) -> Rgba {
     let c: gpui::Rgba = c.into();
     let u = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
     Rgba::new(u(c.r), u(c.g), u(c.b), u(c.a))
@@ -321,7 +321,7 @@ impl Cache {
 /// The bitmap for gpui (straight BGRA). On a dark page the thin strokes of light glyphs read
 /// fainter than gpui's own text, which boosts their contrast: the partly covered pixels get the
 /// same kind of lift (coverage^0.8).
-fn to_render_image(bmp: &folio_formula::Bitmap, dark: bool) -> Option<Arc<RenderImage>> {
+pub(crate) fn to_render_image(bmp: &folio_formula::Bitmap, dark: bool) -> Option<Arc<RenderImage>> {
     let mut px = bmp.to_bgra();
     if dark {
         let lift: [u8; 256] = std::array::from_fn(|a| ((a as f32 / 255.).powf(0.8) * 255.).round() as u8);

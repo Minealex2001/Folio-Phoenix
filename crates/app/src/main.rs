@@ -151,6 +151,7 @@ mod doc;
 mod edit;
 mod editor;
 mod fold;
+mod inline_math;
 mod heights;
 mod history;
 mod history_model;

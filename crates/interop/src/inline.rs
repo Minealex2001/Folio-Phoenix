@@ -23,14 +23,14 @@ pub fn to_folio(spans: &[Span]) -> String {
 }
 
 fn common(a: &Marks, b: &Marks) -> Marks {
-    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, code: false }
+    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, code: false, math: false }
 }
 
 fn shift_spaces(spans: &[Span]) -> Vec<Span> {
     let none = Marks::default();
     let mut out = Vec::new();
     for (i, s) in spans.iter().enumerate() {
-        if s.marks.code || s.marks == none {
+        if s.marks.code || s.marks.math || s.marks == none {
             out.push(s.clone());
             continue;
         }
@@ -162,7 +162,10 @@ fn write_marks(spans: &[Span], esc: bool) -> String {
                 stack.push(k);
             }
         }
-        if s.marks.code {
+        if s.marks.math {
+            // The formula's source as written (\( … \)): escaping it would turn it into text.
+            out.push_str(&s.text);
+        } else if s.marks.code {
             out.push_str(&code(&s.text));
         } else if esc {
             out.push_str(&escape(&s.text));
