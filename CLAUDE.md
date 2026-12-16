@@ -167,7 +167,8 @@ Decidido por el dueño (2026-12-10):
   - **GitHub Copilot** es proveedor por ACP con el Copilot CLI del usuario (`folio_llm::acp`, `setup_copilot.rs`;
     `FOLIO_COPILOT_CLI` para elegir el CLI). Nunca usar su token ni su API interna. Sin herramientas propias del
     agente nunca (`--available-tools=`); con «Dejar que GitHub Copilot use herramientas» (apagado por defecto) recibe
-    los servidores MCP externos y el de Folio, y cada uso pide permiso con la tarjeta de Quill.
+    los servidores MCP externos y las herramientas de Quill por un servidor MCP privado por pregunta
+    (`quill/copilot_bridge.rs`, servidor `folioquill`); cada uso pide permiso con la tarjeta de Quill (2026-12-16).
   - **Quill como cliente MCP** (2026-12-15, `folio_mcp::client`, `quill/ext_mcp.rs`, `settings_ext_mcp.rs`; Ajustes ›
     Quill › Herramientas externas): usa servidores MCP de otras apps (Jira, la empresa…), cada llamada con permiso
     por herramienta; secretos solo en el llavero (`quill/mcp-server/<id>`). Detalle en `docs/QUILL_ARQUITECTURA.md`.
@@ -274,7 +275,7 @@ del evento externo y su proveedor.
 - Variables de entorno de prueba: `FOLIO_AUTO_NOTEBOOK=1`, `FOLIO_START_VIEW=tasks|graph|calendar|meetings`,
   `FOLIO_TEST_ONB_SCENE=<parte>[:pestaña]` (la escena del primer uso suelta; teclas en `onb_scene/preview.rs`),
   `FOLIO_TEST_PICK_HOME_IMAGE=<fichero>` y `FOLIO_TEST_HOME_HOUR=<hora>[,<horas por segundo>]` (cabecera de Inicio),
-  `FOLIO_FAKE_MEETING=1` (motor simulado, solo debug; con `FOLIO_FAKE_MEETING_RECOVER=1` ofrece una
+  `FOLIO_FAKE_MEETING=1` (motor simulado, solo debug; `FOLIO_FAKE_MEETING_VOICES=a,b~,c` da huellas de voz falsas para «Voces conocidas»; con `FOLIO_FAKE_MEETING_RECOVER=1` ofrece una
   grabación recuperable, con `FOLIO_FAKE_MEETING_PROBLEM` simula un fallo o, con `=silent`, audio del sistema
   sin señal, y con `FOLIO_FAKE_MEETING_AUDIO=1` deja un WAV sintético para reproducir, saltar silencios y
   recortar), `FOLIO_MEETING_FILES`,
@@ -374,7 +375,11 @@ Sin verificar o verde:
   día, con mejoras para más adelante: no reabrirla sin que la pida): al detener, el audio del sistema se separa en
   «Hablante 1..N» (`crates/meeting/src/speakers.rs`, sherpa-onnx en CPU, bloques de 20 min, líneas
   partidas donde cambia la voz; interruptor «Separar hablantes» en Ajustes › Reuniones; umbral con
-  `FOLIO_DIAR_THRESHOLD`; protocolo del worker en versión 3). Folio queda en la bandeja (`tray.rs`,
+  `FOLIO_DIAR_THRESHOLD`; protocolo del worker en versión 3). 2026-12-16: pyannote community-1 comparado con
+  grabaciones reales (AMI, VoxConverse) no gana; sherpa sigue por defecto (cifras en `crates/meeting/eval/`).
+  «Voces conocidas» (aprobada por el dueño, revierte «sin perfiles de voz»): huellas por libreta, cifradas
+  (`crates/store/src/voices.rs`, `crates/meeting/src/voices.rs`, `voices.rs`, `voices_settings.rs`); protocolo 8.
+  Ajustes › Reuniones va en subpáginas (`meeting_settings::MeetingsPage`). Folio queda en la bandeja (`tray.rs`,
   `shell.rs`, `instance.rs`, `autostart.rs`). Queda para el dueño: una llamada real larga con más de
   cuatro personas, grabación en vivo, el icono y el menú de la bandeja con ratón de verdad, «Bloquear
   ahora» desde la bandeja y el arranque real con Windows.
