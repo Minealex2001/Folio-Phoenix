@@ -107,6 +107,9 @@ pub struct Marks {
     pub code: bool,
     pub strike: bool,
     pub underline: bool,
+    /// Inline maths `\( … \)`: the span's text is the whole source, delimiters included (never
+    /// merged with a neighbour, so each formula is one span).
+    pub math: bool,
 }
 
 /// A run of plain text with uniform formatting.

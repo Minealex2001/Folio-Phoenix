@@ -440,6 +440,7 @@ impl StreamParser for OpenAiParser {
             usage: self.usage,
             truncated: matches!(self.finish.as_deref(), Some("length") | Some("model_length")),
             tool_calls,
+            ..Default::default()
         })
     }
 }

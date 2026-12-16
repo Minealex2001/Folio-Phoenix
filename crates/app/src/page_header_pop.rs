@@ -29,6 +29,11 @@ impl PageView {
         if !matches!(self.state, crate::page::PageState::Ready) {
             return;
         }
+        // On a locked page only the page's own menu opens (every other popover edits something).
+        if self.hdr.locked && !matches!(pop, HeaderPop::Options) {
+            self.locked_notice(cx);
+            return;
+        }
         // A description being typed is kept; the popover takes the focus from the editor.
         if self.editing_title && self.hdr.target == crate::page_header::HeaderText::Description {
             self.commit_description(cx);
@@ -354,12 +359,16 @@ impl PageView {
                 cx.notify();
             }
             HeaderPop::Options => {
-                let n = 1 + usize::from(!self.hdr.meta.props.is_empty());
+                let has_props = !self.hdr.meta.props.is_empty();
+                let n = 2 + usize::from(has_props);
                 match key {
                     "up" => self.hdr.list_sel = self.hdr.list_sel.saturating_sub(1),
                     "down" => self.hdr.list_sel = (self.hdr.list_sel + 1).min(n - 1),
                     "enter" => {
-                        if self.hdr.list_sel == 0 {
+                        if self.hdr.list_sel == n - 1 {
+                            let on = !self.hdr.locked;
+                            self.set_locked(on, cx);
+                        } else if self.hdr.list_sel == 0 {
                             self.toggle_full_width(cx);
                         } else {
                             let on = !self.hdr.meta.props_collapsed;
@@ -456,7 +465,8 @@ impl PageView {
                             this.close_header_pop(false, cx);
                         })),
                 );
-                if !self.hdr.meta.props.is_empty() {
+                let has_props = !self.hdr.meta.props.is_empty();
+                if has_props {
                     let folded = self.hdr.meta.props_collapsed;
                     menu = menu.entry(
                         MenuItem::new(if folded { "Mostrar propiedades" } else { "Plegar propiedades" })
@@ -469,6 +479,17 @@ impl PageView {
                             })),
                     );
                 }
+                let locked = self.hdr.locked;
+                menu = menu.entry(
+                    MenuItem::new(if locked { "Desbloquear página" } else { "Bloquear página" })
+                        .id("page-lock")
+                        .icon(IconName::Lock)
+                        .selected(self.hdr.list_sel == 1 + usize::from(has_props))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_locked(!locked, cx);
+                            this.close_header_pop(false, cx);
+                        })),
+                );
                 // Notion's footer: when the page was last edited.
                 let clock = crate::clock::Clock::now();
                 let edited = self

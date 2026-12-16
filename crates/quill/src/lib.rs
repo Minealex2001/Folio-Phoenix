@@ -18,6 +18,7 @@ pub mod read_more;
 pub mod read_tools;
 pub mod retrieve;
 pub mod tools;
+pub mod web;
 
 use folio_llm::{Egress, ProviderKind};
 
@@ -30,6 +31,8 @@ pub enum SourceKind {
     Meeting,
     /// A memory of Quill (`quill_memories`): the citation opens Quill › Memoria on it ([`Source::memory_id`]).
     Memory,
+    /// A web page Quill read (`leer_web`): its address is [`Source::web_url`]; the citation opens it in the browser.
+    Web,
 }
 
 impl SourceKind {
@@ -40,6 +43,7 @@ impl SourceKind {
             Self::Event => "event",
             Self::Meeting => "meeting",
             Self::Memory => "memory",
+            Self::Web => "web",
         }
     }
     pub fn from_id(s: &str) -> Option<Self> {
@@ -49,6 +53,7 @@ impl SourceKind {
             "event" => Self::Event,
             "meeting" => Self::Meeting,
             "memory" => Self::Memory,
+            "web" => Self::Web,
             _ => return None,
         })
     }
@@ -82,6 +87,17 @@ impl Source {
     /// A memory as a source: its id goes in `block_id` (memories have no page; see [`Source::memory_id`]).
     pub fn memory(id: i64, title: impl Into<String>, text: impl Into<String>) -> Self {
         Source { n: 0, kind: SourceKind::Memory, page_id: None, block_id: Some(id.to_string()), event_id: None, title: title.into(), text: text.into(), from_open_page: false, attached: false, dates: String::new() }
+    }
+
+    /// A web page as a source: its address goes in `block_id` (web pages have no page; see [`Source::web_url`]),
+    /// `title` is the page's title (or its site).
+    pub fn web(url: impl Into<String>, title: impl Into<String>, text: impl Into<String>) -> Self {
+        Source { n: 0, kind: SourceKind::Web, page_id: None, block_id: Some(url.into()), event_id: None, title: title.into(), text: text.into(), from_open_page: false, attached: false, dates: String::new() }
+    }
+
+    /// The address a [`SourceKind::Web`] source stands for.
+    pub fn web_url(&self) -> Option<&str> {
+        if self.kind == SourceKind::Web { self.block_id.as_deref() } else { None }
     }
 
     /// The memory a [`SourceKind::Memory`] source stands for.
@@ -130,4 +146,20 @@ pub struct Answer {
     pub model: String,
     pub egress: Egress,
     pub truncated: bool,
+    /// The provider searched the web by itself this turn (`ChatRequest::native_web_search`); its pages are among
+    /// the citations.
+    pub native_search: Option<NativeSearch>,
+}
+
+/// What a provider's own web search did in a turn.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct NativeSearch {
+    /// The engine, as shown («Google (por Gemini)»).
+    pub engine: String,
+    pub searches: u32,
+    /// Gemini: Google's «Search Suggestions» (HTML), to show with the answer, unmodified.
+    pub entry_point_html: Option<String>,
+    /// Grounded with Google Search (Gemini): the terms only allow keeping it in this user's chat history (no
+    /// memory, no «Guardar como página»).
+    pub google_grounded: bool,
 }

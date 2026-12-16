@@ -42,6 +42,7 @@ pub(super) fn tab(step: Step, tab: usize, pane: DevicePane) -> &'static str {
             DevicePane::Copies => "Una copia a tiempo arregla muchos disgustos.",
             DevicePane::Lock => "¿Cuándo echo el candado?",
             DevicePane::System => "Cómo me porto en tu equipo.",
+            DevicePane::Search => "Cuando busques en la web, ¿con qué lo abro? Los resultados, ni los miro.",
         },
         Step::Meet => pick(&["Con qué oído escucho.", "De dónde sale el sonido y cuánto lo guardo.", "Cuándo te aviso."]),
         Step::Quill => pick(&["¿Con qué quieres que piense?", "Lo que recuerdo de un día para otro.", "Hasta dónde me dejas llegar."]),

@@ -1,0 +1,21 @@
+[package]
+name = "folio-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The web for Quill: safe page download (no local network), article extraction to Markdown, search"
+
+[dependencies]
+folio-log.workspace = true
+serde_json.workspace = true
+# HTTPS client with rustls, the same ureq the rest of Folio uses. Blocking: callers run it on a background thread.
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+# URL parsing for the SSRF guard. MIT OR Apache-2.0.
+url = "2"
+# Charset decoding of downloaded pages (already in the lockfile). (Apache-2.0 OR MIT) AND BSD-3-Clause.
+encoding_rs = "0.8"
+# Readability port: finds the article in a page. MIT.
+dom_smoothie = "0.20"
+# HTML to Markdown. Apache-2.0.
+htmd = "0.8"

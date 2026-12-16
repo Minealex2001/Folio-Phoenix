@@ -60,6 +60,28 @@ impl FolioApp {
                     s.update(cx, |s, cx| s.open_quill(cx));
                 }
             }
+            QuillEvent::PageSaved { message, page_id } => {
+                let id = page_id.clone();
+                let f: crate::toasts::ToastFn = std::rc::Rc::new(move |this: &mut FolioApp, cx: &mut Context<FolioApp>| this.go_to(&id, Dest::Current, None, false, cx));
+                self.toast(message.clone(), folio_ui::overlays::ToastTone::Neutral, Some(("Abrir", f)), cx);
+            }
+            QuillEvent::BrowserSearchChosen(b) => {
+                let id = Some(b.id().to_string());
+                self.settings.browser_search = id.clone();
+                cx.set_global(crate::prefs::PrefsGlobal(self.settings.clone()));
+                if let Some(dir) = &self.settings_dir
+                    && let Err(e) = self.settings.save(dir)
+                {
+                    crate::diag::error("settings: could not save the settings", &[("error", crate::diag::err(&e))]);
+                }
+                // Ajustes, if open, keeps its own copy
+                if let Some(s) = self.sec.settings.clone() {
+                    s.update(cx, |s, cx| {
+                        s.settings.browser_search = id;
+                        cx.notify();
+                    });
+                }
+            }
             QuillEvent::Toast { message, error } => {
                 if *error {
                     self.toast_error(message.clone(), cx);
@@ -266,7 +288,8 @@ impl FolioApp {
             let h = self.quill.hub.read(cx);
             let panel_quill = self.panel.is_open() && self.panel_tab == super::TAB_QUILL;
             let page_id = page.as_ref().map(|p| p.page_id.as_str());
-            self.quill_available(cx) && !full && !panel_quill && h.prefs.corner.shown_on(page_id)
+            // (modo zen leaves only the page)
+            self.quill_available(cx) && !full && !panel_quill && self.zen.is_none() && h.prefs.corner.shown_on(page_id)
         };
         let inset = self.side_inset(cx);
         let docked = self.page_chrome() && self.quill.hub.read(cx).prefs.corner.in_rail;

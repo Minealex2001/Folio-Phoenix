@@ -114,6 +114,12 @@ pub(crate) struct HeaderUi {
     pub width_task: Option<gpui::Task<()>>,
     /// Width of the page list, measured before the list lays out (rows cannot ask the list itself).
     pub list_w: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The page is locked (`locked`): read-only for everything (see `Doc::locked`). Known once the meta is read.
+    pub locked: bool,
+    /// The «Bloqueada» chip, kept mounted while it fades out.
+    pub lock: Presence,
+    /// When «Página bloqueada» was last offered (one notice per burst of keys, not one per key).
+    pub notice_at: Option<std::time::Instant>,
 }
 
 impl HeaderUi {
@@ -146,9 +152,15 @@ impl HeaderUi {
             width_epoch: 0,
             width_task: None,
             list_w: Default::default(),
+            locked: false,
+            lock: Presence::new(false),
+            notice_at: None,
         }
     }
 }
+
+/// A locked page offers its notice at most this often.
+const NOTICE_EVERY: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// The column's maximum width with «Ancho completo» (no limit in practice: the list's width wins).
 pub(crate) const FULL_WIDTH_MAX: f32 = 100_000.;
@@ -325,6 +337,8 @@ impl PageView {
         self.hdr.cover_hover = false;
         self.hdr.props_hover = false;
         self.hdr.props_task = None;
+        self.hdr.lock = Presence::new(false);
+        self.apply_locked(false, cx);
         self.load_header_meta(cx);
     }
 
@@ -359,6 +373,9 @@ impl PageView {
                         let wide = p.hdr.meta.full_width;
                         p.set_full_width_now(wide, cx);
                         p.hdr.loaded = true;
+                        let locked = meta.extra.get("locked").and_then(Value::as_bool) == Some(true);
+                        p.hdr.lock = Presence::new(locked);
+                        p.apply_locked(locked, cx);
                         // the icon may have changed since the tree was read (a restored version)
                         p.emoji = meta
                             .emoji
@@ -499,8 +516,62 @@ impl PageView {
         .detach();
     }
 
+    // -- locking ----------------------------------------------------------------------------
+
+    /// Make the page read-only (or editable again) in memory: the document (the backstop for every edit),
+    /// the text editor (it still selects and copies) and the header. Nothing is stored here.
+    pub(crate) fn apply_locked(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on && self.editing_title && self.hdr.target == HeaderText::Description {
+            self.commit_description(cx);
+        }
+        self.hdr.locked = on;
+        self.doc.locked = on;
+        if let Some((editor, _)) = &self.editor {
+            editor.update(cx, |e, _| e.set_read_only(on));
+        }
+        self.header_changed(cx);
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.hdr.locked
+    }
+
+    /// «Bloquear página» / «Desbloquear página»: stored in `locked`, animated chip in the header.
+    pub(crate) fn set_locked(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.hdr.locked == on || !matches!(self.state, PageState::Ready) {
+            return;
+        }
+        if on {
+            // a title being typed is stored before the page stops listening to it
+            if self.editing_title && self.hdr.target == HeaderText::Title {
+                self.end_title_editing(None, cx);
+            }
+            self.doc.history.seal();
+        }
+        let hold = folio_ui::tokens(cx).motion_base;
+        self.hdr.lock.set(on, hold, cx);
+        self.apply_locked(on, cx);
+        self.save_field("locked", on.then_some(Value::Bool(true)), cx);
+        crate::diag::info(if on { "page: locked" } else { "page: unlocked" }, &[]);
+        cx.notify();
+    }
+
+    /// Something that would change the locked page was tried: the window says so (once in a few seconds).
+    pub(crate) fn locked_notice(&mut self, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        if self.hdr.notice_at.is_some_and(|t| now.duration_since(t) < NOTICE_EVERY) {
+            return;
+        }
+        self.hdr.notice_at = Some(now);
+        cx.emit(PageEvent::Locked);
+    }
+
     /// Set or remove the page icon.
     pub(crate) fn set_page_emoji(&mut self, emoji: Option<String>, cx: &mut Context<Self>) {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return;
+        }
         let emoji = emoji
             .map(|e| e.trim().to_string())
             .filter(|e| !e.is_empty());
@@ -518,6 +589,17 @@ impl PageView {
     }
 
     /// The width of the page shown, without animating (it was opened, or a version was restored).
+    /// Modo zen on or off: the column glides to 740 px (or back).
+    pub fn set_zen(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.zen == on {
+            return;
+        }
+        self.zen = on;
+        self.rows_dirty = true;
+        self.list_state.remeasure();
+        cx.notify();
+    }
+
     pub fn set_full_width_now(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.hdr.full_width == on {
             return;
@@ -614,6 +696,10 @@ impl PageView {
     }
 
     pub(crate) fn set_cover(&mut self, cover: Option<Cover>, cx: &mut Context<Self>) {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return;
+        }
         if self.hdr.meta.cover == cover {
             return;
         }
@@ -627,6 +713,10 @@ impl PageView {
         f: impl FnOnce(&mut Prop),
         cx: &mut Context<Self>,
     ) {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return;
+        }
         let Some(p) = self.hdr.meta.props.iter_mut().find(|p| p.id == id) else {
             return;
         };
@@ -651,6 +741,10 @@ impl PageView {
         cx: &mut Context<Self>,
     ) {
         if !matches!(self.state, PageState::Ready) {
+            return;
+        }
+        if self.hdr.locked {
+            self.locked_notice(cx);
             return;
         }
         if self.editing_title {
@@ -686,6 +780,9 @@ impl PageView {
         let Some(draft) = self.hdr.desc_draft.take() else {
             return;
         };
+        if self.hdr.locked {
+            return;
+        }
         let clean = draft.replace(['\n', '\r'], " ").trim().to_string();
         let new = (!clean.is_empty()).then_some(clean);
         if new != self.hdr.meta.description {
@@ -949,6 +1046,7 @@ impl PageView {
                 })
             };
         let m = &self.hdr.meta;
+        let locked = self.hdr.locked;
         let row = div()
             .h(tk.control_sm)
             .min_w_0()
@@ -956,7 +1054,7 @@ impl PageView {
             .flex()
             .items_center()
             .gap(tk.space_1)
-            .when(self.emoji.is_none(), |d| {
+            .when(self.emoji.is_none() && !locked, |d| {
                 d.child(action(
                     "hdr-add-icon",
                     IconName::Smile,
@@ -964,7 +1062,7 @@ impl PageView {
                     Some(HeaderPop::Icon),
                 ))
             })
-            .when(m.cover.is_none() && self.hdr.loaded, |d| {
+            .when(m.cover.is_none() && self.hdr.loaded && !locked, |d| {
                 d.child(action(
                     "hdr-add-cover",
                     IconName::Image,
@@ -973,7 +1071,7 @@ impl PageView {
                 ))
             })
             .when(
-                m.description.is_none() && self.hdr.loaded && self.hdr.desc_draft.is_none(),
+                m.description.is_none() && self.hdr.loaded && self.hdr.desc_draft.is_none() && !locked,
                 |d| {
                     d.child(action(
                         "hdr-add-desc",
@@ -983,7 +1081,7 @@ impl PageView {
                     ))
                 },
             )
-            .when(self.hdr.loaded, |d| {
+            .when(self.hdr.loaded && !locked, |d| {
                 d.child(action(
                     "hdr-add-prop",
                     IconName::Plus,
@@ -1022,10 +1120,45 @@ impl PageView {
             .when(matches!(self.state, PageState::Ready), |d| d.child(more));
         // Only transparent when hidden: the buttons sit inside the header, so the pointer on them means
         // the header is hovered and they show (and a fade-out needs them painted).
-        folio_ui::motion::tween_bool(row, "hdr-actions", tk, show, tk.motion_base, 0., |d, v| {
+        let row = folio_ui::motion::tween_bool(row, "hdr-actions", tk, show, tk.motion_base, 0., |d, v| {
             d.opacity(v)
-        })
-        .into_any_element()
+        });
+        // The «Bloqueada» chip is always there (it does not fade with the hover), left of the «…» button.
+        div()
+            .relative()
+            .w_full()
+            .child(row)
+            .children(self.render_lock_chip(weak, tk))
+            .into_any_element()
+    }
+
+    /// «Bloqueada»: the lock in the header; clicking it unlocks the page.
+    fn render_lock_chip(&self, weak: &WeakEntity<Self>, tk: &Tokens) -> Option<AnyElement> {
+        if !self.hdr.lock.mounted() {
+            return None;
+        }
+        let w = weak.clone();
+        let chip = stop_press(
+            folio_ui::tap("hdr-lock")
+                .h(tk.control_sm)
+                .px(tk.space_2)
+                .flex()
+                .items_center()
+                .gap(tk.space_1_5)
+                .rounded(tk.radius_sm)
+                .text_size(tk.text_sm)
+                .text_color(tk.text_muted)
+                .cursor_pointer()
+                .hover(|s| s.bg(tk.surface_hover).text_color(tk.text))
+                .child(Icon::new(IconName::Lock).size(tk.icon_sm).color(tk.text_muted))
+                .child("Bloqueada"),
+        )
+        .tooltip(folio_ui::primitives::Tooltip::text("Clic para desbloquear la página"))
+        .on_click(move |_, _, cx| {
+            w.update(cx, |p, cx| p.set_locked(false, cx)).ok();
+        });
+        let chip = folio_ui::motion::tween_bool(chip, "hdr-lock-fade", tk, self.hdr.lock.is_open(), tk.motion_base, 0., |d, v| d.opacity(v));
+        Some(div().absolute().top_0().right(tk.control_sm + tk.space_1).child(chip).into_any_element())
     }
 
     /// «N propiedades ocultas» in the hover row when every property is hidden (the section is not
@@ -1150,8 +1283,9 @@ impl PageView {
             },
         };
         // «Cambiar portada» / «Quitar portada», bottom right, while the band is hovered.
-        let show = self.hdr.cover_hover
-            || matches!(self.hdr.pop, Some((HeaderPop::Cover, _))) && self.hdr.presence.is_open();
+        let show = !self.hdr.locked
+            && (self.hdr.cover_hover
+            || matches!(self.hdr.pop, Some((HeaderPop::Cover, _))) && self.hdr.presence.is_open());
         let btn = |id: &'static str, label: &'static str, remove: bool| {
             let w = weak.clone();
             stop_press(
@@ -1379,8 +1513,9 @@ impl PageView {
             w.update(cx, |p, cx| p.open_header_pop(HeaderPop::AddProp, at, window, cx)).ok();
         });
         // On hover only (Notion's pattern); its place is kept so nothing moves when it appears.
-        let show_add = self.hdr.props_hover
-            || matches!(self.hdr.pop, Some((HeaderPop::AddProp, _))) && self.hdr.presence.is_open();
+        let show_add = !self.hdr.locked
+            && (self.hdr.props_hover
+                || matches!(self.hdr.pop, Some((HeaderPop::AddProp, _))) && self.hdr.presence.is_open());
         body = body.child(folio_ui::motion::tween_bool(
             add,
             "props-add-fade",

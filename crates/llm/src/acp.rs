@@ -485,7 +485,7 @@ impl ChatProvider for CopilotAcp {
         match reason {
             "cancelled" => Err(LlmError::cancelled()),
             "refusal" => Err(LlmError::new(ErrorKind::BadRequest, "GitHub Copilot no quiso responder a esta pregunta.").with_detail("stopReason refusal")),
-            _ => Ok(ChatDone { usage: None, ttft_ms: ttft, truncated: matches!(reason, "max_tokens" | "max_turn_requests"), tool_calls: Vec::new() }),
+            _ => Ok(ChatDone { ttft_ms: ttft, truncated: matches!(reason, "max_tokens" | "max_turn_requests"), ..Default::default() }),
         }
     }
 

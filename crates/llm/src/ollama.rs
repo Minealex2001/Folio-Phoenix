@@ -215,7 +215,7 @@ fn stream_on_helper(
             }
         }
     }
-    Ok(Finished { usage: parser.usage, truncated: parser.truncated, tool_calls: parser.calls })
+    Ok(Finished { usage: parser.usage, truncated: parser.truncated, tool_calls: parser.calls, ..Default::default() })
 }
 
 impl ChatProvider for OllamaNative {
@@ -272,7 +272,7 @@ impl ChatProvider for OllamaNative {
                         return Err(LlmError::cancelled());
                     }
                     let f = result?;
-                    return Ok(ChatDone { usage: f.usage, ttft_ms, truncated: f.truncated, tool_calls: f.tool_calls });
+                    return Ok(f.into_done(ttft_ms));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {

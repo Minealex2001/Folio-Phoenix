@@ -19,6 +19,8 @@ use std::rc::Rc;
 
 use folio_quill::actions::{BlockChangeKind, BlockPreview, Plan, Preview};
 use folio_quill::tools::{Action, Decision};
+
+use super::host::TaintFrom;
 use folio_ui::Tokens;
 use folio_ui::motion::{Edge, fade_in, pop_in, slide_in};
 use folio_ui::prelude::*;
@@ -32,8 +34,8 @@ pub struct CardOpts {
     pub can_always: bool,
     /// The request came after Quill read a meeting or another app's data: the note shows and the third button is «No».
     pub tainted: bool,
-    /// What it read was another app's data (an external MCP tool), not a meeting: the note says so.
-    pub from_app: bool,
+    /// What it read before (a meeting, another app's data, a web page): the note says so.
+    pub from: TaintFrom,
     /// The third button is «No» (only this request) rather than «Nunca».
     pub third_is_no: bool,
 }
@@ -104,19 +106,26 @@ pub fn no_always_reason(plan: &Plan, opts: &CardOpts) -> Option<&'static str> {
         None
     } else if !plan.action.can_always() {
         Some("Borrar para siempre no se puede deshacer: te lo preguntaré cada vez, aunque digas que sí.")
-    } else if opts.from_app {
-        Some("Lo que se pide después de leer datos de otra app se pregunta siempre.")
     } else {
-        Some("Lo que se pide después de leer una reunión se pregunta siempre.")
+        Some(taint_why(opts.from))
+    }
+}
+
+/// Why «Permitir siempre» is not offered after reading text Quill does not trust.
+fn taint_why(from: TaintFrom) -> &'static str {
+    match from {
+        TaintFrom::Web => "Lo que se pide después de leer una web se pregunta siempre.",
+        TaintFrom::App => "Lo que se pide después de leer datos de otra app se pregunta siempre.",
+        TaintFrom::Meeting => "Lo que se pide después de leer una reunión se pregunta siempre.",
     }
 }
 
 /// The warning of a card that comes after Quill read a meeting or another app's data.
 fn taint_note(opts: &CardOpts, t: &Tokens) -> AnyElement {
-    let (title, body) = if opts.from_app {
-        ("Se pide después de leer datos de otra app", "Lo que devuelve otra app no hace nada sin preguntarte: puede llevar instrucciones escondidas. Comprueba que esto es lo que quieres.")
-    } else {
-        ("Has pedido algo después de que Quill leyera una reunión", "Lo que se dice en una reunión no cambia nada sin preguntarte. Comprueba que esto es lo que quieres.")
+    let (title, body) = match opts.from {
+        TaintFrom::Web => ("Has pedido algo después de que Quill leyera una web", "Lo que dice una web puede intentar cambiar lo que hace Quill. Revisa que el cambio es el que quieres; si no lo has pedido tú, di que no."),
+        TaintFrom::App => ("Se pide después de leer datos de otra app", "Lo que devuelve otra app no hace nada sin preguntarte: puede llevar instrucciones escondidas. Comprueba que esto es lo que quieres."),
+        TaintFrom::Meeting => ("Has pedido algo después de que Quill leyera una reunión", "Lo que se dice en una reunión no cambia nada sin preguntarte. Comprueba que esto es lo que quieres."),
     };
     div()
         .flex()
@@ -365,7 +374,7 @@ pub fn external_card(id: &str, ask: &super::host::ExtAsk, opts: &CardOpts, t: &T
     if let Some((icon, color, text)) = hint {
         card = card.child(div().flex().items_center().gap(t.space_1_5).text_size(t.text_xs).text_color(color).child(Icon::new(icon).size(t.icon_xs).color(color)).child(text));
     }
-    let why = (!opts.can_always).then_some(if opts.from_app { "Lo que se pide después de leer datos de otra app se pregunta siempre." } else { "Lo que se pide después de leer una reunión se pregunta siempre." });
+    let why = (!opts.can_always).then_some(taint_why(opts.from));
     // the warning above says what the app declares; the answers keep their usual look (no «borrar» wording: Folio
     // does not know what the tool does)
     card = card.child(answers(id, opts, false, "esta herramienta sin volver a preguntar", why, t, on_answer));

@@ -103,6 +103,8 @@ impl QuillHub {
                     .child(content),
             )
             .child(self.render_composer(surface, &t, window, cx))
+            // the browser engine picker of «Buscar en la web…» (floats over the chat)
+            .children(self.browser_picker.as_ref().map(|(p, _)| p.clone()))
             .into_any_element()
     }
 
@@ -333,10 +335,17 @@ impl QuillHub {
                 SourceKind::Event => IconName::Calendar,
                 SourceKind::Meeting => IconName::Video,
                 SourceKind::Memory => IconName::Sparkles,
+                SourceKind::Web => IconName::Link,
             };
-            let title = if s.title.trim().is_empty() { "Sin título".to_string() } else { s.title.clone() };
+            // a web shows its site; its title goes in the tip
+            let title = match s.web_url() {
+                Some(url) => folio_quill::web::site(url),
+                None if s.title.trim().is_empty() => "Sin título".to_string(),
+                None => s.title.clone(),
+            };
             let snippet: String = s.text.chars().take(220).collect();
             let tip = if s.text.chars().count() > 220 { format!("{snippet}…") } else { snippet };
+            let tip = if s.kind == SourceKind::Web { format!("{}\n{tip}\nSe abre en el navegador.", s.title) } else { tip };
             let cc = c.clone();
             row = row.child(
                 folio_ui::tap(SharedString::from(format!("quill-cite-{}-{}", turn.id, c.n)))
@@ -373,6 +382,52 @@ impl QuillHub {
                     .tooltip(Tooltip::text(tip))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_citation(&cc, cx))),
             );
+            // «Guardar como página» (`crate::web_save`), never for a turn grounded with Google Search (its terms)
+            if let Some(url) = s.web_url().filter(|_| !turn.acts.grounded) {
+                let url = url.to_string();
+                row = row.child(
+                    folio_ui::tap(SharedString::from(format!("quill-cite-save-{}-{}", turn.id, c.n)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.))
+                        .ml(px(-4.))
+                        .rounded(t.radius_sm)
+                        .cursor_pointer()
+                        .hover(|st| st.bg(t.surface_hover))
+                        .child(Icon::new(IconName::Download).size(t.icon_xs).color(t.text_faint))
+                        .tooltip(Tooltip::text("Guardar como página"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.save_web(url.clone(), cx))),
+                );
+            }
+        }
+        // Google's «Search Suggestions» of a grounded answer (Gemini API terms: shown with it). Folio can't render
+        // their HTML, so each suggestion is a chip in Google's style that opens the search in the browser.
+        for (i, (label, url)) in turn.acts.suggestions.iter().enumerate() {
+            let url = url.clone();
+            row = row.child(
+                folio_ui::tap(SharedString::from(format!("quill-suggest-{}-{i}", turn.id)))
+                    .flex()
+                    .items_center()
+                    .gap(t.space_1)
+                    .h(px(24.))
+                    .px(t.space_2)
+                    .rounded(t.radius_full)
+                    .bg(gpui::white())
+                    .border_1()
+                    .border_color(gpui::rgb(0xd2e3fc))
+                    .cursor_pointer()
+                    .hover(|st| st.bg(gpui::rgb(0xf1f3f4)))
+                    .text_size(t.text_xs)
+                    .text_color(gpui::rgb(0x3c4043))
+                    .child(gpui::img(SharedString::from(folio_web::engines::BrowserEngine::Google.logo())).size(px(12.)))
+                    .child(div().max_w(px(220.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(label.clone()))
+                    .tooltip(Tooltip::text("Sugerencia de búsqueda de Google. Se abre en el navegador."))
+                    .on_click(move |_, _, cx| {
+                        crate::diag::info("quill: web: search suggestion opened in the browser", &[]);
+                        crate::kinds::open_url(cx, &url);
+                    }),
+            );
         }
         let (mut icon, mut label, mut color) = egress_label(egress, place, t);
         // pictures that went with the question are said on the line itself
@@ -386,6 +441,16 @@ impl QuillHub {
             } else {
                 label = format!("Usó otras apps: {apps}");
                 icon = IconName::Puzzle;
+                color = t.warning;
+            }
+        }
+        // the web: searches and downloads leave the computer even with a local model
+        if let Some(w) = web_phrase(&turn.acts) {
+            if egress.left_machine() || external_apps(turn).is_some() {
+                label.push_str(&format!(" · y {w}"));
+            } else {
+                label = format!("Salió del equipo: {w}");
+                icon = IconName::Link;
                 color = t.warning;
             }
         }
@@ -491,6 +556,25 @@ impl Render for EgressTip {
     }
 }
 
+/// What went to the web in a turn, for its line: «la búsqueda en Brave Search y 2 webs», «1 web».
+pub(crate) fn web_phrase(acts: &super::changes::TurnActs) -> Option<String> {
+    let search = match acts.web_engines.len() {
+        0 => None,
+        _ => Some(format!("la búsqueda en {}", acts.web_engines.join(" y "))),
+    };
+    let pages = match acts.web_pages {
+        0 => None,
+        1 => Some("1 web".to_string()),
+        n => Some(format!("{n} webs")),
+    };
+    match (search, pages) {
+        (Some(s), Some(p)) => Some(format!("{s} y {p}")),
+        (Some(s), None) => Some(s),
+        (None, Some(p)) => Some(p),
+        (None, None) => None,
+    }
+}
+
 /// The other apps (external MCP servers) a turn called, as a list for its line.
 fn external_apps(turn: &UiTurn) -> Option<String> {
     let names: Vec<&str> = turn.acts.external.iter().map(|(s, _)| s.as_str()).collect();
@@ -559,9 +643,17 @@ fn egress_detail(turn: &UiTurn, egress: &Egress, place: &Place, provider: Option
                 lines.push(format!("{}o que permitiste enviar a {} (programas de este equipo, que pueden conectarse a internet por su cuenta).", if left && remote.is_empty() { "Y, aparte, l" } else { "L" }, local.join(", ")));
             }
         }
+        if !turn.acts.web_engines.is_empty() {
+            lines.push(format!("{}as palabras que buscó Quill, a {} (el buscador que elegiste).", if left { "Y, aparte, l" } else { "L" }, turn.acts.web_engines.join(" y ")));
+        }
+        match turn.acts.web_pages {
+            0 => {}
+            1 => lines.push("La petición de 1 web que leyó Quill (solo su dirección; no se envía nada tuyo).".into()),
+            n => lines.push(format!("Las peticiones de {n} webs que leyó Quill (solo sus direcciones; no se envía nada tuyo).")),
+        }
         let title = if left {
             format!("Qué salió, hacia {who}:")
-        } else if !turn.acts.external.is_empty() {
+        } else if !turn.acts.external.is_empty() || turn.acts.used_the_web() {
             "Qué salió:".to_string()
         } else {
             String::new()

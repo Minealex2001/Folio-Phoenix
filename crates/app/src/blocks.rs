@@ -64,10 +64,36 @@ fn rich_text_of(
         // Keep one line of height for empty blocks.
         return (div().child(SharedString::from(" ")).into_any_element(), None);
     }
+    // Inline formulas: drawn over placeholders of the same length (offsets stay; see `inline_math`).
+    let (shown, maths) = if runs.iter().any(|r| r.marks.math) {
+        let (t, items) = crate::inline_math::read_only(display, runs.iter().filter(|r| r.marks.math).map(|r| r.range.clone()));
+        (SharedString::from(t), items)
+    } else {
+        (SharedString::from(display.clone()), Vec::new())
+    };
+    let math_style = |range: &std::ops::Range<usize>| {
+        use crate::inline_math::ItemLook;
+        let it = maths.iter().find(|i| i.range == *range)?;
+        Some(match &it.look {
+            // Invisible (a highlight colour blends over the text colour: fade it out instead).
+            ItemLook::Drawn => HighlightStyle { fade_out: Some(1.), ..Default::default() },
+            ItemLook::Pending => HighlightStyle { color: Some(theme.text_faint), ..Default::default() },
+            ItemLook::Failed(_) => HighlightStyle {
+                underline: Some(UnderlineStyle { thickness: px(1.), color: Some(theme.error), wavy: true }),
+                ..Default::default()
+            },
+            ItemLook::Source => HighlightStyle::default(),
+        })
+    };
     let highlights: Vec<_> = runs
         .iter()
         .map(|run| {
             let m = run.marks;
+            if m.math
+                && let Some(style) = math_style(&run.range)
+            {
+                return (run.range.clone(), style);
+            }
             if run.mention.is_some() {
                 // A chip: tinted, no underline; muted when the page is gone.
                 let missing = mentions.iter().any(|s| s.orig.start <= run.range.start && s.new == run.range && s.missing);
@@ -105,10 +131,15 @@ fn rich_text_of(
         .filter(|r| r.marks.code)
         .map(|r| (r.range.clone(), theme.mono.clone()))
         .collect();
-    let text = StyledText::new(SharedString::from(display.clone()))
-        .with_highlights(highlights)
-        .with_font_family_overrides(mono);
+    let text = StyledText::new(shown).with_highlights(highlights).with_font_family_overrides(mono);
     let layout = text.layout().clone();
+    let text = if maths.is_empty() {
+        text.into_any_element()
+    } else {
+        let id = std::sync::Arc::as_ptr(display) as *const u8 as usize as u64;
+        let color = muted_strike.then_some(theme.text_faint);
+        crate::inline_math::MathText::new(text.into_any_element(), layout.clone(), maths, id, color).into_any_element()
+    };
     let el = if muted_strike {
         div()
             .text_color(theme.text_faint)
@@ -151,6 +182,8 @@ pub struct RowCtx<'a> {
     pub dir: Option<std::sync::Arc<Directory>>,
     /// Data for the bookmark, file, media, breadcrumb and contents cards (see `kinds::row_ui`).
     pub kinds: Option<crate::kinds::KindUi>,
+    /// "Reducir movimiento" (the cards' fades and the skeleton pulse stand still).
+    pub still: bool,
 }
 
 /// What an image block needs to draw itself.

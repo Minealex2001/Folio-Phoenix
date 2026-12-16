@@ -114,6 +114,14 @@ pub struct TurnActs {
     pub msg_id: Option<i64>,
     /// External MCP servers called in the turn (name, remote), for the «salió del equipo» line.
     pub external: Vec<(String, bool)>,
+    /// Search engines the turn sent a search to (by name), for the «salió del equipo» line.
+    pub web_engines: Vec<String>,
+    /// Web pages the turn downloaded.
+    pub web_pages: usize,
+    /// Google's «Search Suggestions» of a grounded answer (text, address), shown with it as chips.
+    pub suggestions: Vec<(String, String)>,
+    /// Grounded with Google Search (Gemini): never learnt by the memory, no «Guardar como página».
+    pub grounded: bool,
 }
 
 impl TurnActs {
@@ -149,14 +157,14 @@ impl TurnActs {
 
     /// A card arrives for a call.
     pub fn ask(&mut self, a: PermAsk) {
-        let opts = CardOpts { can_always: a.can_always, tainted: a.tainted, from_app: a.from_app, third_is_no: super::host::third_is_no(a.plan.action, a.tainted) };
+        let opts = CardOpts { can_always: a.can_always, tainted: a.tainted, from: a.from, third_is_no: super::host::third_is_no(a.plan.action, a.tainted) };
         let card = Card { subject: Subject::Action(a.plan.action), live: Some(LiveCard { body: LiveBody::Plan(a.plan), opts, reply: a.reply }), resolution: None };
         self.put_card(a.call_id, card);
     }
 
     /// A card arrives for an external tool.
     pub fn ask_external(&mut self, a: ExtPermAsk) {
-        let opts = CardOpts { can_always: a.can_always, tainted: a.tainted, from_app: a.from_app, third_is_no: a.tainted };
+        let opts = CardOpts { can_always: a.can_always, tainted: a.tainted, from: a.from, third_is_no: a.tainted };
         let subject = Subject::External { server: a.ask.server.clone(), tool: a.ask.tool_label.clone() };
         let card = Card { subject, live: Some(LiveCard { body: LiveBody::External(a.ask), opts, reply: a.reply }), resolution: None };
         self.put_card(a.call_id, card);
@@ -180,6 +188,29 @@ impl TurnActs {
         if !self.external.iter().any(|(s, _)| s == server) {
             self.external.push((server.to_string(), remote));
         }
+    }
+
+    /// A web search was sent or a page downloaded.
+    pub fn used_web(&mut self, u: &super::web_tools::WebUse) {
+        match u {
+            super::web_tools::WebUse::Search(e) if !self.web_engines.contains(e) => self.web_engines.push(e.clone()),
+            super::web_tools::WebUse::Search(_) => {}
+            super::web_tools::WebUse::Page => self.web_pages += 1,
+        }
+    }
+
+    /// Something left the computer through the web this turn.
+    /// The provider searched by itself (`Answer::native_search`).
+    pub fn used_native(&mut self, ns: &folio_quill::NativeSearch) {
+        self.used_web(&super::web_tools::WebUse::Search(ns.engine.clone()));
+        self.grounded |= ns.google_grounded;
+        if let Some(html) = &ns.entry_point_html {
+            self.suggestions = folio_quill::web::entry_point_links(html);
+        }
+    }
+
+    pub fn used_the_web(&self) -> bool {
+        !self.web_engines.is_empty() || self.web_pages > 0
     }
 
     /// The user answered: the card collapses and its thread goes on. Returns false if it was not waiting.
@@ -276,7 +307,7 @@ impl TurnActs {
             })
             .collect();
         let external: Vec<Value> = self.external.iter().map(|(s, r)| json!({"server": s, "remote": r})).collect();
-        json!({"steps": steps, "external": external})
+        json!({"steps": steps, "external": external, "web": {"engines": self.web_engines, "pages": self.web_pages, "grounded": self.grounded, "suggestions": self.suggestions}})
     }
 
     pub fn from_json(v: Option<&Value>) -> Self {
@@ -286,6 +317,12 @@ impl TurnActs {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(|e| Some((e.get("server")?.as_str()?.to_string(), e.get("remote").and_then(Value::as_bool).unwrap_or(true)))).collect())
             .unwrap_or_default();
+        // turns stored before the web have none
+        let web = v.and_then(|v| v.get("web"));
+        out.web_engines = web.and_then(|w| w.get("engines")).and_then(Value::as_array).map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        out.web_pages = web.and_then(|w| w.get("pages")).and_then(Value::as_u64).unwrap_or(0) as usize;
+        out.grounded = web.and_then(|w| w.get("grounded")).and_then(Value::as_bool).unwrap_or(false);
+        out.suggestions = web.and_then(|w| w.get("suggestions")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
         let Some(steps) = v.and_then(|v| v.get("steps")).and_then(Value::as_array) else { return out };
         for (i, s) in steps.iter().enumerate() {
             let state = if s.get("ok").and_then(Value::as_bool).unwrap_or(false) {
@@ -443,6 +480,11 @@ impl QuillHub {
                     a.used_external(&server, remote);
                 }
             }
+            HostMsg::WebUsed(u) => {
+                if let Some(a) = self.acts_of(turn) {
+                    a.used_web(&u);
+                }
+            }
         }
         cx.notify();
     }
@@ -578,6 +620,32 @@ impl QuillHub {
     // -- drawing --
 
     /// The tool rows and the cards, before the answer's text.
+    /// «Buscar en la web…»: the engine picker at `at`; the pick is stored (app settings) and `query` opens with it.
+    fn pick_browser(&mut self, query: String, at: gpui::Point<gpui::Pixels>, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        use crate::settings_browser_search::{EnginePicker, PickerEvent};
+        self.browser_query = query;
+        if self.browser_picker.is_none() {
+            let p = cx.new(EnginePicker::new);
+            let sub = cx.subscribe(&p, |this: &mut Self, _, ev: &PickerEvent, cx| {
+                let PickerEvent::Picked(b) = ev;
+                let b = *b;
+                crate::diag::info("quill: web: browser search engine chosen", &[("engine", b.id().into())]);
+                cx.emit(QuillEvent::BrowserSearchChosen(b));
+                let server = cx.try_global::<crate::prefs::PrefsGlobal>().and_then(|g| g.0.browser_search_server.clone());
+                match b.url(&this.browser_query, server.as_deref()) {
+                    Some(url) => crate::kinds::open_url(cx, &url),
+                    // SearXNG with no address yet: its field is in Ajustes › General
+                    None => cx.emit(QuillEvent::Toast { message: "Escribe la dirección de tu servidor SearXNG en Ajustes › General.".into(), error: false }),
+                }
+                cx.notify();
+            });
+            self.browser_picker = Some((p, sub));
+        }
+        if let Some((p, _)) = &self.browser_picker {
+            p.update(cx, |p, cx| p.open(at, None, window, cx));
+        }
+    }
+
     pub(crate) fn render_steps(&mut self, turn: &UiTurn, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
         if turn.acts.steps.is_empty() {
             return None;
@@ -601,6 +669,47 @@ impl QuillHub {
                 // A refused change says why on its card's line; the model's message would repeat it.
                 if let (StepState::Failed(m), None) = (&s.state, &s.card) {
                     row = row.child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(t.text_xs).text_color(t.text_faint).child(format!("· {m}")));
+                }
+                // a web search: «Buscar en <buscador>» opens the same words in the user's browser, with the engine
+                // chosen in Ajustes › General (Folio never reads that page)
+                if let Some(q) = folio_quill::web::searched_query(&s.line) {
+                    let (browser, server) = cx.try_global::<crate::prefs::PrefsGlobal>().map(|g| (g.0.browser_engine(), g.0.browser_search_server.clone())).unwrap_or((None, None));
+                    let button = folio_ui::tap(SharedString::from(format!("quill-step-browser-{}-{i}", turn.id)))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(t.space_1)
+                        .h(px(20.))
+                        .px(t.space_1_5)
+                        .rounded(t.radius_sm)
+                        .border_1()
+                        .border_color(t.border_subtle)
+                        .text_size(t.text_xs)
+                        .text_color(t.text_faint);
+                    let live = |b: folio_ui::Tap| b.cursor_pointer().hover(|st| st.bg(t.surface_hover).text_color(t.text_secondary));
+                    row = row.child(match browser {
+                        // not chosen yet: a small menu picks it (stored for next time) and the search opens
+                        None => {
+                            let q = q.to_string();
+                            live(button.child(Icon::new(IconName::Search).size(t.icon_xs).color(t.text_faint)).child("Buscar en la web…"))
+                                .tooltip(Tooltip::text("Elige con qué buscador abrir las búsquedas en tu navegador."))
+                                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| this.pick_browser(q.clone(), ev.position(), window, cx)))
+                        }
+                        Some(browser) => {
+                            let c = t.text_faint;
+                            let button = button
+                                .child(super::settings_web::logo_img(browser.logo(), 12., move || Icon::new(IconName::Search).size(px(12.)).color(c).into_any_element()))
+                                .child(format!("Buscar en {}", browser.name()));
+                            // SearXNG without a valid address: the button stays, disabled, and says why
+                            match browser.url(q, server.as_deref()) {
+                                Some(url) => live(button).on_click(move |_, _, cx| {
+                                    crate::diag::info("quill: web: search opened in the browser", &[("engine", browser.id().into())]);
+                                    crate::kinds::open_url(cx, &url);
+                                }),
+                                None => button.opacity(0.5).tooltip(Tooltip::text("Falta la dirección de tu servidor SearXNG en Ajustes › General.")),
+                            }
+                        }
+                    });
                 }
                 col = col.child(fade_in(row, replay_id(SharedString::from(format!("quill-step-{}-{i}", turn.id)), 0), t));
             }
@@ -835,7 +944,7 @@ mod tests {
             op: folio_quill::actions::Op::Rename { page_id: "p".into(), before: "A".into(), after: "X".into() },
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        a.ask(PermAsk { call_id: "c1".into(), plan: plan.clone(), tainted: true, from_app: false, can_always: false, reply: tx });
+        a.ask(PermAsk { call_id: "c1".into(), plan: plan.clone(), tainted: true, from: Default::default(), can_always: false, reply: tx });
         assert!(a.waiting());
         // a tainted card: «Nunca» becomes «No», nothing kept
         assert!(a.answer("c1", Decision::Never));
@@ -845,7 +954,7 @@ mod tests {
         // stopping refuses what still waits
         let (tx, _rx2) = std::sync::mpsc::channel();
         a.on_event(&AgentEvent::ToolStarted { call_id: "c2".into(), tool: "x".into(), summary: "y".into() });
-        a.ask(PermAsk { call_id: "c2".into(), plan, tainted: false, from_app: false, can_always: true, reply: tx });
+        a.ask(PermAsk { call_id: "c2".into(), plan, tainted: false, from: Default::default(), can_always: true, reply: tx });
         a.cancel_cards();
         assert_eq!(a.steps[1].card.as_ref().unwrap().resolution, Some(Resolution::Cancelled));
         // kept with the answer and read back
@@ -873,7 +982,7 @@ mod tests {
             via: None,
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        a.ask_external(ExtPermAsk { call_id: "e1".into(), ask: ask.clone(), tainted: false, from_app: false, can_always: true, reply: tx });
+        a.ask_external(ExtPermAsk { call_id: "e1".into(), ask: ask.clone(), tainted: false, from: Default::default(), can_always: true, reply: tx });
         assert!(a.waiting());
         assert!(a.answer("e1", Decision::AllowAlways));
         assert_eq!(rx.recv().unwrap(), Decision::AllowAlways);
@@ -883,6 +992,17 @@ mod tests {
         a.auto_external("e2", &ask, false);
         let back = TurnActs::from_json(Some(&a.to_json()));
         assert_eq!(back.external, vec![("Jira".to_string(), true)]);
+        assert!(!back.used_the_web());
+        // the web: engines once each, pages counted; kept with the answer
+        use super::super::web_tools::WebUse;
+        for u in [WebUse::Search("Brave Search".into()), WebUse::Page, WebUse::Search("Brave Search".into()), WebUse::Page] {
+            a.used_web(&u);
+        }
+        let back = TurnActs::from_json(Some(&a.to_json()));
+        assert_eq!((back.web_engines.clone(), back.web_pages), (vec!["Brave Search".to_string()], 2));
+        let mut old = a.to_json();
+        old.as_object_mut().unwrap().remove("web");
+        assert!(!TurnActs::from_json(Some(&old)).used_the_web(), "a turn stored before the web loads without it");
         assert_eq!(back.steps[0].card.as_ref().unwrap().subject, Subject::External { server: "Jira".into(), tool: "search".into() });
         assert_eq!(back.steps[0].card.as_ref().unwrap().resolution, Some(Resolution::Decided(Decision::AllowAlways)));
         assert_eq!(back.steps[1].card.as_ref().unwrap().resolution, Some(Resolution::AutoNever));

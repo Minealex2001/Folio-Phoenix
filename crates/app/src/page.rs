@@ -58,6 +58,24 @@ fn landed_glow(el: AnyElement, uid: u64, epoch: usize, tk: &folio_ui::Tokens) ->
     .into_any_element()
 }
 
+/// The line of «Guardar como página» while the web downloads: a turning circle and the text breathing; with
+/// «Reducir movimiento», both still.
+fn web_saving(el: AnyElement, uid: u64, tk: &folio_ui::Tokens) -> AnyElement {
+    let spinner = folio_ui::Icon::new(folio_ui::IconName::LoaderCircle).size(tk.icon_sm).color(tk.accent).spin(true);
+    let text = div().flex_1().min_w_0().child(el);
+    let text = if tk.reduce_motion {
+        text.opacity(0.7).into_any_element()
+    } else {
+        text.with_animation(
+            gpui::ElementId::Name(format!("websaving{uid}").into()),
+            gpui::Animation::new(Duration::from_millis(1400)).repeat().with_easing(gpui::ease_in_out),
+            |d, v| d.opacity(0.55 + 0.45 * (1. - (v * 2. - 1.).abs())),
+        )
+        .into_any_element()
+    };
+    div().flex().items_center().gap(px(6.)).child(div().flex_none().pl(px(2.)).child(spinner)).child(text).into_any_element()
+}
+
 actions!(folio_page, [Undo, Redo]);
 
 const CONTEXT: &str = "FolioPage";
@@ -109,6 +127,10 @@ pub enum PageEvent {
     /// The page's icon or one of its header fields (description, cover, properties, tags) was
     /// stored: tree rows and tabs show the new icon.
     MetaChanged { page_id: String },
+    /// A background job of the page ended: a toast (`open`: a page it offers to open).
+    Notice { message: String, error: bool, open: Option<String> },
+    /// Something that would change a locked page was tried: the window offers to unlock it.
+    Locked,
 }
 
 /// Inline formatting the toolbar can apply.
@@ -118,6 +140,8 @@ pub enum Format {
     Italic,
     Code,
     Link,
+    /// Inline formula `\( … \)`.
+    Math,
 }
 
 /// Block types offered by the toolbar's select.
@@ -275,6 +299,8 @@ pub struct PageView {
     pub state: PageState,
     pub(crate) doc: Doc,
     pub(crate) page_id: Option<String>,
+    /// Modo zen (the window's, `app.rs`): the text column is 740 px and «Ancho completo» waits.
+    pub(crate) zen: bool,
     /// Indices into `doc.blocks` currently shown (children of collapsed
     /// toggles hidden); ascending.
     pub(crate) visible: Vec<usize>,
@@ -332,6 +358,8 @@ pub struct PageView {
 }
 
 /// Rows before/after the blocks: the title header and a bottom spacer.
+/// The text column in modo zen (as in the previous Folio).
+const ZEN_WIDTH: f32 = 740.;
 const HEADER_ROWS: usize = 1;
 const FOOTER_ROWS: usize = 1;
 /// Height of the strip under a table that holds the add row / column buttons.
@@ -465,6 +493,7 @@ impl PageView {
             state: PageState::Empty("Select a page".into()),
             doc: Doc::new(Vec::new(), None),
             page_id: None,
+            zen: false,
             visible: Vec::new(),
             list_state,
             timings: None,
@@ -666,6 +695,7 @@ impl PageView {
     pub fn set_blocks(&mut self, blocks: Vec<DocBlock>, load: Duration, cx: &mut Context<Self>) {
         let t0 = Instant::now();
         self.doc = Doc::new(blocks, self.page_id.as_deref());
+        self.doc.locked = self.hdr.locked;
         self.reset_ext(cx);
         self.editing = None;
         self.editing_title = false;
@@ -757,6 +787,10 @@ impl PageView {
 
     /// Apply inline formatting to the edited block's selection.
     pub fn format(&mut self, what: Format, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return;
+        }
         if !self.editing_block().is_some_and(|(_, k)| k.is_text()) {
             return;
         }
@@ -766,11 +800,16 @@ impl PageView {
             Format::Italic => e.toggle("*", window, cx),
             Format::Code => e.toggle("`", window, cx),
             Format::Link => e.insert_link(window, cx),
+            Format::Math => e.toggle_math(window, cx),
         });
     }
 
     /// Change the type of block `uid` (the toolbar's select and list buttons).
     pub fn set_block_kind(&mut self, uid: u64, choice: BlockChoice, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return;
+        }
         let Some(ix) = self.doc.index_of(uid) else { return };
         let kind = choice.kind();
         let b = &self.doc.blocks[ix];
@@ -991,7 +1030,16 @@ impl PageView {
                         Shape::Image { chrome: gap2 + 8. + cap, natural, factor: self.image_factor(b) }
                     }
                 }
-                Kind::Other(_) => crate::block_cards::shape(b, &m, gap2),
+                Kind::Other(n) => {
+                    // An embed whose site may be asked (setting on, or this card allowed) starts loading.
+                    if matches!(&**n, "embed" | "spotify") {
+                        let u = crate::embed_preview::block_url(b);
+                        if crate::attach::is_http_url(&u) && self.remote_ok(&u) {
+                            crate::embed_preview::request(&u);
+                        }
+                    }
+                    crate::block_cards::shape(b, &m, gap2)
+                }
             };
             // A block with an appearance: bigger text and a background take more room.
             let shape = crate::appearance::adjust_shape(shape, &crate::appearance::of(b));
@@ -1071,6 +1119,10 @@ impl PageView {
     }
 
     pub fn toggle_todo(&mut self, uid: u64, cx: &mut Context<Self>) {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return;
+        }
         let Some(ix) = self.doc.index_of(uid) else {
             return;
         };
@@ -1102,6 +1154,8 @@ impl PageView {
         let sub = cx.subscribe_in(&editor, window, |this, _, ev: &EditorEvent, window, cx| {
             this.on_editor_event(ev, window, cx);
         });
+        let locked = self.hdr.locked;
+        editor.update(cx, |e, _| e.set_read_only(locked));
         self.editor = Some((editor.clone(), sub));
         editor
     }
@@ -1293,6 +1347,10 @@ impl PageView {
         if !matches!(self.state, PageState::Ready) {
             return;
         }
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return;
+        }
         if let Some(prev) = self.editing.take() {
             self.finish_block(prev);
         }
@@ -1398,6 +1456,10 @@ impl PageView {
     }
 
     pub(crate) fn on_editor_event(&mut self, ev: &EditorEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(ev, EditorEvent::ReadOnly) {
+            self.locked_notice(cx);
+            return;
+        }
         if self.editing_title {
             self.on_title_event(ev, window, cx);
             return;
@@ -1416,6 +1478,12 @@ impl PageView {
                 self.refresh_slash(cx);
                 #[cfg(debug_assertions)]
                 self.debug_paste_hook(cx);
+                // Debug builds: typing `<<pastemd>>` runs a real Ctrl+V (the test clipboard,
+                // `FOLIO_TEST_CLIPBOARD=memory` + `FOLIO_TEST_PASTE_TEXT`), which cannot be typed by the UI tests.
+                #[cfg(debug_assertions)]
+                if self.editor_state(cx).is_some_and(|(t, _)| t.ends_with("<<pastemd>>")) {
+                    window.dispatch_action(Box::new(crate::editor::Paste), cx);
+                }
             }
             EditorEvent::MenuKey(key) => self.on_menu_key(*key, window, cx),
             EditorEvent::PasteImage { bytes } => {
@@ -1428,6 +1496,9 @@ impl PageView {
             EditorEvent::DragOutOfText(pos) => self.drag_out_of_text(*pos, window, cx),
             EditorEvent::PasteBlocks => {
                 self.paste_blocks(window, cx);
+            }
+            EditorEvent::PasteMarkdown { text } => {
+                self.insert_blocks(folio_interop::markdown_to_blocks(text), window, cx);
             }
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
             EditorEvent::QuillSpace => {
@@ -1446,6 +1517,7 @@ impl PageView {
                 self.refresh_slash(cx);
             }
             EditorEvent::Escape => self.end_editing(Some(window), cx),
+            EditorEvent::ReadOnly => {}
             EditorEvent::Blurred => {
                 // (the Quill menu's field took the focus: the selection it is about stays loaded)
                 if self.editing.is_some() && !self.quill_holds_editor() {
@@ -1513,6 +1585,10 @@ impl PageView {
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Doc, u64) -> Option<Edited>,
     ) -> bool {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return false;
+        }
         let old = self.visible_uids();
         let now = self.now_ms();
         let was_editing = self.editing;
@@ -1623,7 +1699,7 @@ impl PageView {
     }
 
     pub(crate) fn can_edit_blocks(&self) -> bool {
-        matches!(self.state, PageState::Ready) && !self.editing_title
+        matches!(self.state, PageState::Ready) && !self.editing_title && !self.hdr.locked
     }
 
     pub(crate) fn after_history(
@@ -1661,6 +1737,9 @@ impl PageView {
 
     /// A page with no blocks gets its first (empty paragraph) block.
     pub(crate) fn create_first_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hdr.locked {
+            return;
+        }
         if !self.doc.blocks.is_empty() {
             return;
         }
@@ -1870,10 +1949,12 @@ impl PageView {
                     copied: self.ext.copied == Some(block.uid),
                     dir: self.ext.dir.clone(),
                     kinds: crate::kinds::row_ui(self, block),
+                    still: tk.reduce_motion,
                 },
             );
             let el = self.decorate_row(block.uid, block_ix, el, weak, theme, tk);
             let el = self.quill_row(block, el, weak, cx);
+            let el = if block.source == crate::page_ext::WEB_SAVING { web_saving(el, block.uid, tk) } else { el };
             match self.landed {
                 Some((uid, epoch)) if uid == block.uid => landed_glow(el, uid, epoch, tk),
                 _ => el,
@@ -1894,7 +1975,7 @@ impl PageView {
         // row's spring glides between the two widths, keyed by the page's width epoch so a page that
         // opens wide is wide at once).
         let pad2 = f32::from(theme.content_pad_x) * 2.;
-        let normal = f32::from(theme.content_max_width) + pad2;
+        let normal = if self.zen { ZEN_WIDTH } else { f32::from(theme.content_max_width) } + pad2;
         let wide_block = wide.then_some(1180. + pad2);
         let list_w = self.hdr.list_w.get();
         let column = div()
@@ -1906,7 +1987,7 @@ impl PageView {
             column,
             ("page-width", key.wrapping_add(self.hdr.width_epoch.wrapping_mul(1_000_003))),
             tk,
-            self.hdr.full_width,
+            self.hdr.full_width && !self.zen,
             tk.motion_slow,
             0.,
             move |d, v| d.max_w(px(crate::page_header::row_max_width(normal, wide_block, list_w, v))),
@@ -2116,6 +2197,12 @@ impl Render for PageView {
                                 p.start_image_loads(reqs, cx);
                             })
                             .ok();
+                        });
+                    }
+                    if crate::embed_preview::has_pending() {
+                        let w = weak.clone();
+                        cx.defer(move |cx| {
+                            w.update(cx, |p, cx| p.start_embed_loads(cx)).ok();
                         });
                     }
                     if !view.read(cx).ext.k.pending.borrow().is_empty() {

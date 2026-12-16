@@ -34,11 +34,13 @@ pub struct AskOptions {
     /// With `agent_tools`: the agent also has Quill's own tools (served by Folio, [`crate::prompt::AGENT_SERVER`]), so
     /// rule 4 is [`crate::prompt::AGENT_FOLIO_RULE`] and the sources carry their ids (`pagina=…`, `bloque=…`).
     pub agent_folio: bool,
+    /// Let the provider search the web by itself in this turn (`ChatRequest::native_web_search`; Claude, the fake).
+    pub native_web_search: bool,
 }
 
 impl Default for AskOptions {
     fn default() -> Self {
-        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), agent_tools: false, agent_folio: false }
+        Self { max_tokens: 4096, temperature: 0.2, history_chars: usize::MAX, summary: None, context_tokens: None, images: Vec::new(), profile: Vec::new(), agent_tools: false, agent_folio: false, native_web_search: false }
     }
 }
 
@@ -133,7 +135,7 @@ pub fn answer_with_more(
     let extra = more();
     let all: Vec<Source> = if extra.is_empty() { sources.to_vec() } else { sources.iter().cloned().chain(extra).collect() };
     let (text, citations, unknown) = postprocess(&raw, &all);
-    Ok(Answer { text, citations, unknown, provider: provider.kind(), model: provider.model().to_string(), egress: provider.egress(), truncated: done.truncated })
+    Ok(Answer { text, citations, unknown, provider: provider.kind(), model: provider.model().to_string(), egress: provider.egress(), truncated: done.truncated, native_search: None })
 }
 
 /// One question with tools: the same prompt as [`answer_with`] (with the tool rules and the ids of the sources),
@@ -163,6 +165,12 @@ pub fn answer_with_tools(
     {
         sys.content.insert_str(at + crate::prompt::TOOL_RULES.len(), &format!("\n{}", crate::prompt::EXTERNAL_TOOL_RULES));
     }
+    if tools.iter().any(|t| crate::web::is_web(&t.name))
+        && let Some(sys) = messages.first_mut().filter(|m| m.role == folio_llm::Role::System)
+        && let Some(at) = sys.content.find(crate::prompt::TOOL_RULES)
+    {
+        sys.content.insert_str(at + crate::prompt::TOOL_RULES.len(), &format!("\n{}", crate::prompt::WEB_TOOL_RULES));
+    }
     let summary = opts.summary.as_deref().map(crate::budget::summary_block).unwrap_or_default();
     let input = TurnInput {
         request: ChatRequest {
@@ -170,6 +178,7 @@ pub fn answer_with_tools(
             max_tokens: opts.max_tokens,
             temperature: opts.temperature,
             context_tokens: opts.context_tokens,
+            native_web_search: opts.native_web_search,
             ..Default::default()
         },
         sources: sources.to_vec(),

@@ -1571,3 +1571,115 @@ Fallos que encontró el dueño usando Tareas y el Kanban:
 
 Probado en Windows con libretas temporales. Sin probar: Ctrl+Z dentro de la descripción, tema claro, «Reducir
 movimiento», macOS y Linux. Sin hacer: prioridades propias (pedido por el dueño como deseo).
+
+## Propuesta: Quill y la web, y guardar una web como página (2026-12-16; decidido y hecho, ver «Hecho» al final)
+
+Pedido del dueño: valorar un navegador integrado y que Quill pueda usar la web. Maqueta:
+`crates/ui/mockup/quill/web.html` (cuatro marcos), pendiente de que el dueño la valide.
+
+**Qué hacía la app anterior.** No tenía navegador ni web para la IA. Solo un WebView (`webview_windows`)
+dentro del bloque `embed`, para YouTube y webs incrustadas (`FolioApp/docs/FEATURES.md`, tipos de bloque).
+
+**Navegador integrado: se propone no hacerlo.**
+- GPUI 0.3.0 no tiene WebView. Habría que usar `wry` (WebView2 / WKWebView / WebKitGTK), que pone una
+  ventana nativa encima de la de Folio: los menús y popovers de GPUI quedan debajo, el foco y el teclado se
+  pelean con los de Folio, y en cada sistema se comporta distinto. Con la regla de los tres sistemas es mucho
+  mantenimiento.
+- Un navegador lleva cookies, sesiones, descargas y riesgo de páginas que imitan inicios de sesión, y nadie lo
+  usaría en lugar del suyo.
+- Si hace falta más adelante, `wry` solo para el bloque `embed` (vídeo), como la app anterior.
+
+**1. Guardar una web como página (sin Quill), marco 4.**
+- Entradas: «Nueva página › Desde una web» en el árbol, «Guardar como página» en una cita de Quill y pegar
+  una dirección en una página vacía.
+- Folio descarga la página, se queda con el artículo (sin menús, pies ni anuncios) y lo convierte en bloques
+  con el importador de Markdown de `folio-interop` (`mdin.rs`), el mismo de Quill y el MCP. **No escribir
+  otro.**
+- La página guarda «Fuente» (dirección) y «Guardada» (fecha) como propiedades. Las imágenes se descargan a
+  los adjuntos de la libreta, cifrados si lo está. No se ejecuta JavaScript ni se guardan cookies.
+- Vista previa antes de guardar, con lo que se quitó, y elección de la página padre.
+
+**2. Quill con la web, marcos 1 a 3.**
+- Dos herramientas nuevas en `folio-quill::tools`, de leer (no preguntan):
+  - `leer_web(url)`: descarga y limpia como en el punto 1; devuelve el texto por trozos, envuelto como datos.
+  - `buscar_web(consulta)`: devuelve títulos, direcciones y fragmentos.
+- Ajustes › Quill › Web: «Dejar que Quill use la web», **apagado por defecto**. Buscador: «Solo leer
+  enlaces» (sin buscar), Brave Search o Tavily con la clave del usuario (en el llavero, `quill/web/<id>`),
+  SearXNG propio, o la búsqueda que ya traen OpenAI, Claude y Gemini (no sirve con modelos de este equipo).
+  Además, un servidor MCP de búsqueda conectado como herramienta externa ya funciona hoy.
+- Las webs se citan como las páginas (ficha con el dominio; abrir en el navegador del sistema o «Guardar como
+  página»). La línea de lo que salió del equipo dice la búsqueda y las descargas, aunque el modelo sea local.
+- **Texto ajeno**: leer una web marca el turno como `tools::Taint`, igual que una reunión. Los cambios
+  preguntan aunque la regla sea «Siempre», con el aviso «Has pedido esto después de que Quill leyera una
+  web» y «No» como tercer botón. Lo que pide la propia web se muestra citado como dato y sin «Permitir
+  siempre». La prueba de inyección de `crates/quill` se amplía con una web que pide borrar páginas.
+- **Direcciones locales**: `leer_web` y el punto 1 no abren `localhost`, direcciones de este equipo ni de la
+  red local (IPv4 e IPv6 privadas, enlace local), tampoco tras una redirección ni por un nombre que resuelva
+  a ellas. Sin esto, una web podría hacer que Quill llame al servidor MCP de Folio (`127.0.0.1:45831`). Es el
+  «bloqueo de redirecciones locales» que ya estaba pendiente, y vale también para las imágenes remotas.
+- Límites: tamaño máximo de descarga, tiempo de espera, solo `http`/`https`, y un número máximo de webs por
+  turno.
+
+**Orden propuesto.** Después de la ronda de cierre del acceso anticipado. Primero el punto 1, que es útil sin
+Quill y le da contenido; después las dos herramientas, que reutilizan el registro, los permisos y el `Taint`
+que ya existen. Todo en los tres sistemas desde el principio (no hay nada propio de un sistema).
+
+**Por decidir el dueño:** si se hace; qué buscadores se ofrecen (y cuál «Recomendado»); si «Guardar como
+página» descarga las imágenes siempre o lo pregunta.
+
+### Hecho (2026-12-16, rama `claude/editor-zen-historial`)
+
+Decisiones del dueño: sin navegador integrado; «Guardar como página» es una opción del menú al pegar un enlace (no un
+diálogo); buscadores europeos, privados y normales; nada preseleccionado (tampoco Google): se elige en el primer uso,
+como en los navegadores; listas largas no, desplegables.
+
+- `crates/web` (`folio-web`): descarga segura (`guard.rs`: sin direcciones locales ni privadas, también tras DNS y
+  redirecciones; `fetch.rs`: límites de tamaño y tiempo, sin cookies ni JS), artículo a Markdown (`article.rs`,
+  dom_smoothie + htmd), búsqueda (`search.rs`) y catálogos (`engines.rs`). En debug, `FOLIO_WEB_TEST_ALLOW_LOCAL=1`
+  deja leer de 127.0.0.1 para probar.
+- Buscadores de Quill (API oficial con la clave del usuario, `quill/web/<id>` en el llavero): Staan (Qwant + Ecosia),
+  Mojeek, Brave, Kagi, SearXNG, Tavily, Exa, Perplexity, You.com, Linkup. Sin API para terceros: Google (cerrada a
+  clientes nuevos), Bing (retirada en 2025), DuckDuckGo, Startpage; leer sus páginas de resultados va contra sus
+  condiciones y no se hace. Staan, sin documentación pública legible: petición copiada de Open WebUI, sin probar con
+  clave real.
+- «La búsqueda de tu proveedor de Quill» (`folio_llm`, `native_web_search`): Gemini (Google, en una petición aparte
+  porque no admite herramientas a la vez) y Claude. OpenAI (Folio usa Chat Completions) y Mistral (solo en su API de
+  agentes): no. Condiciones de Google: lo de Gemini no pasa a la memoria ni se guarda como página; sus «sugerencias de
+  búsqueda» se muestran como botones con sus enlaces (aproximación: Folio no pinta su HTML).
+- Quill: `buscar_web` y `leer_web` (`crates/quill/src/web.rs`, `app/src/quill/web_tools.rs`), solo con el interruptor
+  de Ajustes › Quill › Web encendido (apagado por defecto); fuentes web citadas; lo leído en la web cuenta como
+  contaminación (los cambios después preguntan siempre, sin «Permitir siempre»); nunca por MCP ni Copilot.
+- «Buscar en …»: abre la búsqueda en el navegador del usuario (Folio no lee esa página). 26 buscadores
+  (`BrowserEngine`, secciones Recomendados, Privacidad y, en «Más buscadores», Europa, Regionales y Con IA; etiquetas
+  «Índice propio», «Usa Bing»…). Desplegable en Ajustes › General (`settings_browser_search.rs`) y pestaña «Buscador»
+  en «En tu equipo» del primer uso (cuadrícula en orden al azar). Logos en `crates/ui/assets/search-engines/`
+  (fuentes en `SOURCES.md`; el de Phind, dibujado).
+- «Guardar como página» (`web_save.rs`): al pegar un enlace y en las fuentes web de Quill; subpágina con «Fuente» y
+  «Guardada», imágenes en los adjuntos (cifradas si la libreta lo está).
+
+Sin verificar: buscadores y Gemini/Claude con claves reales; libreta cifrada con imágenes; «Reducir movimiento»;
+cancelar un guardado (no se puede todavía); macOS y Linux solo compilan.
+
+## Editor y ventana: zen, historial, pegar Markdown, embeds, bloquear página y matemáticas en línea (2026-12-16, rama `claude/editor-zen-historial`)
+
+- **Modo zen** (F11 o menú «…» › «Modo zen»): solo la página, a 740 px y centrada, con pantalla completa del sistema
+  (se restaura al salir); botón «Salir del modo zen» que aparece al mover el ratón. Al cambiar de pantalla se sale.
+- **Historial atrás/adelante** (`nav_history.rs`): páginas y pantallas, tope 100. Botones ← → junto a las pestañas,
+  botones laterales del ratón, Alt+←/→ (Cmd+[ / Cmd+] en macOS). No guarda la vista previa de una versión ni la página
+  de una reunión. `kdrive.ps1` tiene `xback:x,y` / `xfwd:x,y` (botones laterales por PostMessage).
+- **Pegar Markdown de varias líneas**: crea bloques con `folio_interop::markdown_to_blocks` (página y columnas); la
+  prosa de varias líneas sigue siendo texto (`paste::looks_like_markdown`). Prueba: escribir `<<pastemd>>` con
+  `FOLIO_TEST_CLIPBOARD=memory` y `FOLIO_TEST_PASTE_TEXT`.
+- **Embeds con vista previa** (`embed_preview.rs`): YouTube, Vimeo y Spotify por oEmbed, Open Graph para el resto.
+  GPUI no tiene vista web: es una tarjeta rica que abre en el navegador, no un reproductor. Con «imágenes remotas»
+  apagado no descarga nada hasta pulsar «Cargar vista previa». Pegar una URL ofrece «Insertar con vista previa».
+- **Bloquear página** (`locked` en los metadatos, sin migración): no se edita nada de la página; aviso con
+  «Desbloquear»; candado en la cabecera. Quill y MCP rechazan cambiarla (`actions::plan`/`apply`).
+- **Matemáticas en línea** `\( … \)` (`inline_math.rs`): se dibuja con `folio_formula` cuando el cursor está fuera,
+  sobre un hueco invisible del mismo largo en bytes (GPUI no admite objetos dentro de una línea). Botón ∑ y `/`
+  «Ecuación en línea». La app antigua solo insertaba los marcadores.
+- Probado en Windows con los guiones. Para el dueño: Ctrl+V real, Alt+flechas, botones 4/5 de un ratón real, «Reducir
+  movimiento». macOS y Linux: solo compila. Pendiente: las fracciones en línea salen pequeñas (se encogen a la
+  altura de la línea); el primer clic en una fórmula de un bloque no editado deja el cursor al lado; con imágenes
+  remotas encendidas cargan todos los embeds de la página a la vez; F11 muy seguido puede dejar la pantalla completa;
+  Quill puede deshacer un cambio suyo en una página que se bloqueó después.

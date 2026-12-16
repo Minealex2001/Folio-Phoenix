@@ -1,0 +1,227 @@
+//! Quill's web tools (docs/PLAN_MIGRACION.md, «Quill y la web»): `buscar_web` and `leer_web`. Only their
+//! definitions, the line shown while they run and how a long page is cut; the app runs them (`folio-web`) and only
+//! offers them when the user turned the web on in Ajustes › Quill › Web. They are not in the registry
+//! ([`crate::tools::all`]): the MCP server and the Copilot bridge never offer them.
+//!
+//! Both read (never ask). What they return is a `<fuente tipo="web">` ([`crate::prompt::web_block`]) and taints the
+//! turn ([`crate::tools::Taint::web`]): a change after it always asks.
+
+use folio_llm::{CancelToken, ChatProvider, ChatRequest, LlmError, ToolCall, ToolSpec};
+
+use crate::Source;
+use serde_json::{Value, json};
+
+pub const T_BUSCAR_WEB: &str = "buscar_web";
+pub const T_LEER_WEB: &str = "leer_web";
+
+/// Characters of a page given to the model in one `leer_web` call; the rest with `desde`.
+pub const PAGE_PIECE_CHARS: usize = 12_000;
+
+/// Whether `name` is one of the web tools.
+pub fn is_web(name: &str) -> bool {
+    name == T_BUSCAR_WEB || name == T_LEER_WEB
+}
+
+/// The tools a turn offers: `leer_web` always (once the web is on), `buscar_web` only with a search engine.
+pub fn specs(search: bool) -> Vec<ToolSpec> {
+    let mut v = Vec::new();
+    if search {
+        v.push(ToolSpec {
+            name: T_BUSCAR_WEB.into(),
+            description: "Busca en internet con el buscador que eligió el usuario. Devuelve títulos, direcciones y fragmentos; \
+para leer una página entera usa leer_web con su dirección. Úsala solo si la libreta no basta para responder."
+                .into(),
+            parameters: json!({"type": "object", "properties": {
+                "consulta": {"type": "string", "description": "Qué buscar, con palabras clave."},
+                "limite": {"type": "integer", "description": "1-10; 6 por defecto."}
+            }, "required": ["consulta"]}),
+        });
+    }
+    v.push(ToolSpec {
+        name: T_LEER_WEB.into(),
+        description: "Descarga una página web (http o https) y devuelve su artículo como texto, sin menús ni anuncios. Si es \
+larga devuelve un trozo y dice desde qué carácter seguir. No abre direcciones de este equipo ni de la red local."
+            .into(),
+        parameters: json!({"type": "object", "properties": {
+            "url": {"type": "string", "description": "La dirección completa, con https://."},
+            "desde": {"type": "integer", "description": "Carácter desde el que seguir una página larga (0 = el principio)."}
+        }, "required": ["url"]}),
+    });
+    v
+}
+
+/// The site of an address, without `www.` («https://www.sqlite.org/releaselog» → «sqlite.org»).
+pub fn site(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit_once('@').map(|(_, h)| h).unwrap_or(host);
+    host.strip_prefix("www.").unwrap_or(host).to_lowercase()
+}
+
+/// A short Spanish line for the steps in the chat. Only the site of a URL, never its path or query.
+pub fn describe_call(call: &ToolCall) -> String {
+    let arg = |k: &str| call.arguments.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
+    match call.name.as_str() {
+        T_BUSCAR_WEB => {
+            let q: String = arg("consulta").chars().take(SEARCH_LINE_CHARS).collect();
+            format!("{SEARCH_LINE_PREFIX}{q}»")
+        }
+        T_LEER_WEB => {
+            let s = site(&arg("url"));
+            if s.is_empty() { "Leyendo una web".into() } else { format!("Leyendo {s}") }
+        }
+        _ => call.name.clone(),
+    }
+}
+
+/// How a `buscar_web` step starts; the query follows, then `»` ([`searched_query`] reads it back).
+pub const SEARCH_LINE_PREFIX: &str = "Buscando en la web «";
+const SEARCH_LINE_CHARS: usize = 120;
+
+/// The query of a `buscar_web` step line (also of a stored one), for «Buscar en <buscador>» (the app opens it in
+/// the user's browser with the engine chosen in Ajustes › Quill › Web).
+pub fn searched_query(line: &str) -> Option<&str> {
+    line.strip_prefix(SEARCH_LINE_PREFIX)?.strip_suffix('»').map(str::trim).filter(|q| !q.is_empty())
+}
+
+/// What a separate grounded search found ([`research`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Research {
+    /// The provider's summary of what it found.
+    pub text: String,
+    pub citations: Vec<folio_llm::WebCitation>,
+    pub searches: u32,
+    pub entry_point_html: Option<String>,
+}
+
+impl Research {
+    /// The research as web sources numbered from `first`: the summary goes with the first page it used (a model
+    /// citing it cites that page), the others carry their title.
+    pub fn sources(&self, first: u32) -> Vec<Source> {
+        self.citations
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let text = if i == 0 { self.text.clone() } else { c.title.clone() };
+                Source { n: first + i as u32, ..Source::web(&c.url, &c.title, text) }
+            })
+            .collect()
+    }
+}
+
+const RESEARCH_PROMPT: &str = "Busca en la web lo necesario para responder a la pregunta del usuario. Resume en español lo que encuentres, con datos concretos, fechas y cifras, sin inventar nada. Si la web no lo dice, dilo.";
+
+/// The provider's own web search as a request of its own, without tools (Gemini can't search in a request that
+/// also has function tools): its findings become web sources of the turn ([`Research::sources`]).
+pub fn research(provider: &dyn ChatProvider, question: &str, cancel: &CancelToken) -> Result<Research, LlmError> {
+    let req = ChatRequest {
+        messages: vec![folio_llm::Message::system(RESEARCH_PROMPT), folio_llm::Message::user(question)],
+        max_tokens: 2048,
+        temperature: 0.2,
+        native_web_search: true,
+        ..Default::default()
+    };
+    let mut text = String::new();
+    let done = provider.chat(&req, cancel, &mut |ev| {
+        if let folio_llm::ChatEvent::Token(t) = ev {
+            text.push_str(&t);
+        }
+    })?;
+    folio_log::info("quill: web: provider search done", &[("provider", provider.kind().id().into()), ("searches", done.web_searches.into()), ("citations", done.web_citations.len().into()), ("chars", text.chars().count().into())]);
+    Ok(Research { text: text.trim().to_string(), citations: done.web_citations, searches: done.web_searches, entry_point_html: done.search_entry_point_html })
+}
+
+/// The suggestions of Google's «Search Suggestions» HTML (`searchEntryPoint.renderedContent`): each link's text and
+/// address, in order. Folio can't render that HTML, so it shows these as chips that open in the browser.
+pub fn entry_point_links(html: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(a) = rest.find("<a") {
+        rest = &rest[a + 2..];
+        let Some(end) = rest.find("</a>") else { break };
+        let tag = &rest[..end];
+        rest = &rest[end + 4..];
+        let Some(h) = tag.find("href=\"") else { continue };
+        let href = &tag[h + 6..];
+        let Some(q) = href.find('"') else { continue };
+        let url = href[..q].replace("&amp;", "&");
+        let Some(gt) = tag.find('>') else { continue };
+        let label: String = strip_tags(&tag[gt + 1..]).split_whitespace().collect::<Vec<_>>().join(" ");
+        if url.starts_with("https://") && !label.is_empty() {
+            out.push((html_unescape(&label), url));
+        }
+    }
+    out
+}
+
+fn strip_tags(s: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in s.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => inside = false,
+            c if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn html_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// The piece of a page from character `from`, at most `max` characters, cut at a paragraph or line end when there is
+/// one in the last third. Returns the piece and where the next one starts (`None`: the page ends here).
+pub fn piece(text: &str, from: usize, max: usize) -> (String, Option<usize>) {
+    let chars: Vec<char> = text.chars().collect();
+    if from >= chars.len() {
+        return (String::new(), None);
+    }
+    let end = (from + max).min(chars.len());
+    if end == chars.len() {
+        return (chars[from..].iter().collect(), None);
+    }
+    let min_cut = from + max * 2 / 3;
+    let window: String = chars[min_cut..end].iter().collect();
+    let at = |b: usize, len: usize| min_cut + window[..b].chars().count() + len;
+    let cut = window.rfind("\n\n").map(|b| at(b, 2)).or_else(|| window.rfind('\n').map(|b| at(b, 1))).unwrap_or(end);
+    (chars[from..cut].iter().collect(), Some(cut))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_lines_and_pieces() {
+        assert!(is_web(T_LEER_WEB) && is_web(T_BUSCAR_WEB) && !is_web("buscar"));
+        assert!(crate::tools::find(T_LEER_WEB).is_none(), "not in the closed registry");
+        assert_eq!(specs(false).len(), 1);
+        assert_eq!(specs(true).len(), 2);
+        assert_eq!(site("https://www.SQLite.org/releaselog?x=1"), "sqlite.org");
+        assert_eq!(site("http://user@host.example:8080/a"), "host.example:8080");
+        let call = |name: &str, args: Value| ToolCall { id: "c".into(), name: name.into(), raw: args.to_string(), arguments: args, valid_json: true };
+        assert_eq!(describe_call(&call(T_LEER_WEB, json!({"url": "https://sqlite.org/secret/path?q=1"}))), "Leyendo sqlite.org");
+        assert_eq!(describe_call(&call(T_BUSCAR_WEB, json!({"consulta": "SQLite"}))), "Buscando en la web «SQLite»");
+        assert_eq!(crate::tools::describe_call(&call(T_LEER_WEB, json!({"url": "https://a.org"}))), "Leyendo a.org");
+
+        assert_eq!(searched_query("Buscando en la web «SQLite 3.50»"), Some("SQLite 3.50"));
+        assert_eq!(searched_query("Leyendo sqlite.org"), None);
+        let html = r#"<style>.chip{}</style><div class="carousel"><a class="chip" href="https://www.google.com/search?q=sqlite&amp;client=x">sqlite <b>3.50</b></a><a class="chip" href="javascript:x">no</a></div>"#;
+        assert_eq!(entry_point_links(html), vec![("sqlite 3.50".to_string(), "https://www.google.com/search?q=sqlite&client=x".to_string())]);
+
+        let text = format!("{}\n\n{}", "a".repeat(80), "b".repeat(80));
+        let (p, next) = piece(&text, 0, 100);
+        assert_eq!(p, format!("{}\n\n", "a".repeat(80)));
+        assert_eq!(next, Some(82));
+        let (p2, next2) = piece(&text, 82, 100);
+        assert_eq!(p2, "b".repeat(80));
+        assert_eq!(next2, None);
+        assert_eq!(piece("abc", 5, 10), (String::new(), None));
+        // no break: a hard cut
+        let (p3, n3) = piece(&"x".repeat(30), 0, 10);
+        assert_eq!((p3.len(), n3), (10, Some(10)));
+    }
+}

@@ -30,7 +30,7 @@ use std::io::{self, BufRead};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::types::{CancelToken, ChatDone, ChatEvent, ErrorKind, LlmError, ToolCall, Usage};
+use crate::types::{CancelToken, ChatDone, ChatEvent, ErrorKind, LlmError, ToolCall, Usage, WebCitation};
 
 /// How often the calling thread checks the cancel flag while a request runs.
 pub(crate) const POLL: Duration = Duration::from_millis(20);
@@ -405,6 +405,25 @@ pub(crate) struct Finished {
     pub usage: Option<Usage>,
     pub truncated: bool,
     pub tool_calls: Vec<ToolCall>,
+    pub web_citations: Vec<WebCitation>,
+    /// The provider's own count of searches, when it gave one.
+    pub web_searches: Option<u32>,
+    pub search_entry_point_html: Option<String>,
+}
+
+impl Finished {
+    pub(crate) fn into_done(self, ttft_ms: Option<u64>) -> ChatDone {
+        let web_searches = self.web_searches.unwrap_or(u32::from(!self.web_citations.is_empty()));
+        ChatDone {
+            usage: self.usage,
+            ttft_ms,
+            truncated: self.truncated,
+            tool_calls: self.tool_calls,
+            web_citations: self.web_citations,
+            web_searches,
+            search_entry_point_html: self.search_entry_point_html,
+        }
+    }
 }
 
 /// A complete [`ToolCall`] from its id, name and the arguments text as streamed. Empty arguments mean `{}` (a
@@ -507,7 +526,7 @@ pub(crate) fn run_stream(
                     return Err(LlmError::cancelled());
                 }
                 let f = result?;
-                return Ok(ChatDone { usage: f.usage, ttft_ms, truncated: f.truncated, tool_calls: f.tool_calls });
+                return Ok(f.into_done(ttft_ms));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {

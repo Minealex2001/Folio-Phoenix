@@ -333,7 +333,7 @@ pub fn tidy_summary(raw: &str, truncated: bool) -> String {
 /// Summarise `turns` (oldest first, answers with their sources' titles: [`answer_with_titles`]) on top of
 /// `previous`, with the same provider the conversation uses. Blocking; cancellable with `cancel`.
 pub fn summarize(provider: &dyn ChatProvider, previous: Option<&str>, turns: &[Turn], context_tokens: Option<u32>, cancel: &CancelToken) -> Result<String, LlmError> {
-    let req = ChatRequest { messages: summary_messages(previous, turns), max_tokens: (SUMMARY_MAX_TOKENS + 300) as u32, temperature: 0.1, tools: Vec::new(), context_tokens };
+    let req = ChatRequest { messages: summary_messages(previous, turns), max_tokens: (SUMMARY_MAX_TOKENS + 300) as u32, temperature: 0.1, tools: Vec::new(), context_tokens, native_web_search: false };
     let mut raw = String::new();
     let done = provider.chat(&req, cancel, &mut |ev| {
         if let ChatEvent::Token(t) = ev {

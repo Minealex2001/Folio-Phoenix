@@ -58,6 +58,8 @@ pub enum SlashAction {
     TemplateButton,
     /// Inline command: insert today's date as text.
     InsertDate,
+    /// Inline command: an inline formula `\(\)` with the caret inside.
+    InlineEquation,
     /// Inline command: duplicate the previous block.
     DuplicatePrev,
     /// Quill writes here (the prompt bar in the page).
@@ -97,6 +99,7 @@ const NATIVE: &[(&str, SlashAction, IconName)] = &[
     ("folio.command.columns", SlashAction::Columns, IconName::PanelLeft),
     ("folio.command.template-button", SlashAction::TemplateButton, IconName::Layers),
     ("folio.command.insert-date", SlashAction::InsertDate, IconName::Calendar),
+    ("folio.command.inline-equation", SlashAction::InlineEquation, IconName::Sigma),
     ("folio.command.duplicate-previous", SlashAction::DuplicatePrev, IconName::Copy),
     ("folio.command.quill", SlashAction::Quill, IconName::Quill),
     ("folio.command.quill-translate-page", SlashAction::QuillTranslatePage, IconName::Languages),

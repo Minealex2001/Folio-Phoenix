@@ -147,7 +147,7 @@ impl CopilotBridge {
     /// From now on the calls run on `host`. `sources`: what the question already gives the model (their numbers come
     /// first; a meeting among them taints the turn, as in Quill's own loop).
     pub fn serve(&self, host: ChatHost, sources: &[Source]) {
-        self.state.taint.add(Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting), external: false });
+        self.state.taint.add(Taint { meeting_text: sources.iter().any(|s| s.kind == SourceKind::Meeting), ..Taint::NONE });
         lock(&self.state.found).1 = sources.iter().map(|s| s.n).max().unwrap_or(0) + 1;
         *lock(&self.state.cancel) = Some(host.cancel.clone());
         *lock(&self.state.host) = Some(host);
@@ -256,7 +256,7 @@ impl McpHost for BridgeHost {
             found.1 = out.sources.iter().map(|s| s.n).max().unwrap_or(offset) + 1;
             found.0.extend(out.sources.iter().cloned());
         }
-        st.taint.add(out.taint.merge(Taint { meeting_text: out.sources.iter().any(|s| s.kind == SourceKind::Meeting), external: false }));
+        st.taint.add(out.taint.merge(Taint { meeting_text: out.sources.iter().any(|s| s.kind == SourceKind::Meeting), ..Taint::NONE }));
         ToolResult { text: out.content, is_error: !out.ok }
     }
 
@@ -332,6 +332,7 @@ mod tests {
             cancel: CancelToken::new(),
             tx,
             external: Default::default(),
+            web: Default::default(),
         };
         let bridge = CopilotBridge::start().unwrap();
         let link = bridge.link();
@@ -406,7 +407,7 @@ mod tests {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<HostMsg>();
         let mut rules = std::collections::HashMap::new();
         rules.insert(Action::EditPage, folio_quill::tools::Rule::Always);
-        let host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules, cancel: CancelToken::new(), tx, external: Default::default() };
+        let host = ChatHost { db: info.db.clone(), writer, embedder: None, conversation_id: None, temporary: false, appearance: Default::default(), rules, cancel: CancelToken::new(), tx, external: Default::default(), web: Default::default() };
         let bridge = CopilotBridge::start().unwrap();
         let link = bridge.link();
         bridge.serve(host, &[]);
@@ -414,7 +415,7 @@ mod tests {
             let mut asks = Vec::new();
             while let Some(m) = futures::executor::block_on(futures::StreamExt::next(&mut rx)) {
                 if let HostMsg::Ask(a) = m {
-                    asks.push((a.can_always, a.tainted, a.from_app));
+                    asks.push((a.can_always, a.tainted, a.from == crate::quill::host::TaintFrom::App));
                     let _ = a.reply.send(Decision::No);
                 }
             }
@@ -426,7 +427,7 @@ mod tests {
         let r = host.call_tool(&c, tools::T_ANADIR_BLOQUES, json!({"pagina": page, "markdown": "uno"}));
         assert!(!r.is_error, "{}", r.text);
         // Copilot read another app's data
-        link.state.taint.add(Taint { meeting_text: false, external: true });
+        link.state.taint.add(Taint::app());
         let r = host.call_tool(&c, tools::T_ANADIR_BLOQUES, json!({"pagina": page, "markdown": "dos"}));
         assert!(r.is_error, "refused with «No»");
         drop(host);

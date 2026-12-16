@@ -71,9 +71,13 @@ impl ChatProvider for Logged {
                 ("tools", req.tools.len().into()),
                 ("max_tokens", req.max_tokens.into()),
                 ("context", req.context_tokens.into()),
+                ("native_web_search", req.native_web_search.into()),
                 ("streaming", true.into()),
             ],
         );
+        if req.native_web_search && self.kind.native_web_search().is_none() {
+            folio_log::debug("llm: native web search not supported by this provider, ignored", &[("provider", self.kind.id().into())]);
+        }
         let mut answer_chars = 0usize;
         let r = self.inner.chat(req, cancel, &mut |ev| {
             if let ChatEvent::Token(t) = &ev {
@@ -100,6 +104,8 @@ impl ChatProvider for Logged {
                         ("tokens_out", done.usage.map(|u| u.completion_tokens).into()),
                         ("answer_chars", answer_chars.into()),
                         ("calls", done.tool_calls.len().into()),
+                        ("web_searches", done.web_searches.into()),
+                        ("web_citations", done.web_citations.len().into()),
                         ("first_token_ms", done.ttft_ms.into()),
                         ("ms", folio_log::since(started)),
                     ],

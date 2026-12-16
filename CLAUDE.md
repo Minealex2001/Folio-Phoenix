@@ -183,6 +183,10 @@ Decidido por el dueño (2026-12-10):
   por mensaje y sin «Poner a cero». Copilot, con `/context` y `/usage` (sin probar con el CLI real).
 - Modelo por función (2026-12-15, `quill/settings_tasks.rs`, `prefs::Task`, `ProviderSetup::for_task`): chat, editor,
   resumen, nombres y preguntas de reunión eligen modelo; la memoria solo admite modelos de este equipo.
+- **Quill y la web** (2026-12-16, detalle en el plan, «Quill y la web… Hecho»): crate `crates/web` (`folio-web`: descarga
+  sin direcciones locales, artículo a Markdown, búsqueda, catálogos de buscadores). Solo buscadores con API oficial y la
+  clave del usuario; nunca leer páginas de resultados de Google, Bing… «Buscar en …» abre el navegador con el buscador
+  elegido en Ajustes › General o en el primer uso (sin preseleccionar). «Guardar como página»: `web_save.rs`.
 - **Folio en segundo plano (bandeja, cerrar a bandeja, abrir al inicio) y la detección de llamadas son
   funciones de Folio, no de Quill**: van en los ajustes de la app y de Reuniones. Son requisito de Quill.
 
@@ -287,6 +291,7 @@ del evento externo y su proveedor.
   `fake-tool-loop:`, `fake-notools`, `fake-error-tools`), `FOLIO_QUILL_FAKE_TAINT`, `FOLIO_QUILL_FAKE_CONTEXT=<tokens>` (contexto del modelo falso, para llegar a la compactación en pocas preguntas), `FOLIO_QUILL_LEARN_FAST=1`
   (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
+  `FOLIO_TEST_OEMBED=http://127.0.0.1:<puerto>` (solo debug: las consultas oEmbed de la vista previa de `embed`/`spotify` van a `/youtube`, `/vimeo` y `/spotify` de un servidor local; ver `embed_preview.rs`),
   `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
   `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
@@ -469,6 +474,10 @@ Sin verificar o verde:
   árbol, carpetas, renombrar en línea, icono, portada, descripción, propiedades y etiquetas en la cabecera.
   Probado en Linux bajo Xvfb; Windows y macOS sin probar.
 - **Grafo:** estados de error, vacío y bloqueo.
+- **Editor y ventana** (2026-12-16, `claude/editor-zen-historial`, detalle en el plan): modo zen (F11), historial
+  atrás/adelante (`nav_history.rs`), pegar Markdown como bloques, embeds con vista previa (`embed_preview.rs`,
+  `FOLIO_TEST_OEMBED`), bloquear página (`locked`) y matemáticas en línea `\( \)` (`inline_math.rs`). Ctrl+V,
+  Alt+flechas y botones 4/5 del ratón los prueba el dueño; `kdrive.ps1` añade `xback:`/`xfwd:`.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes
 remotas y bloqueo de redirecciones locales, «Abrir al inicio», papelera de libretas, reproductor de medios.

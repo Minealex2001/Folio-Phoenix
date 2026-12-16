@@ -801,17 +801,23 @@ impl RenderOnce for Tab {
 pub struct TabStrip {
     tabs: Vec<AnyElement>,
     new_tab: Option<Handler>,
+    leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
 }
 
 impl TabStrip {
     /// Empty strip.
     pub fn new() -> Self {
-        Self { tabs: Vec::new(), new_tab: None, trailing: None }
+        Self { tabs: Vec::new(), new_tab: None, leading: None, trailing: None }
     }
     /// Append a tab.
     pub fn tab(mut self, tab: Tab) -> Self {
         self.tabs.push(tab.into_any_element());
+        self
+    }
+    /// Controls before the first tab (back and forward).
+    pub fn leading(mut self, el: impl IntoElement) -> Self {
+        self.leading = Some(el.into_any_element());
         self
     }
     /// Show the "+" button; the callback opens a new tab.
@@ -847,6 +853,7 @@ impl RenderOnce for TabStrip {
             .bg(t.bg_chrome)
             .border_b_1()
             .border_color(t.border_subtle)
+            .when_some(self.leading, |d, el| d.child(div().flex_none().flex().items_center().mr(t.space_1).child(el)))
             .child(div().min_w_0().flex().items_center().gap(t.space_0_5).children(self.tabs))
             .when_some(self.new_tab, |d, h| {
                 d.child(

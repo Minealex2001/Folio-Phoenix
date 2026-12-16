@@ -116,7 +116,13 @@ pub fn port(cx: &mut App) -> Rc<dyn ClipboardPort> {
     let memory = std::env::var("FOLIO_TEST_CLIPBOARD").is_ok_and(|v| v == "memory");
     #[cfg(not(debug_assertions))]
     let memory = false;
-    let p: Rc<dyn ClipboardPort> = if memory { Rc::new(MemoryClipboard::default()) } else { Rc::new(SystemClipboard) };
+    let p: Rc<dyn ClipboardPort> = if memory {
+        // Test hook: the memory clipboard starts with the text of `FOLIO_TEST_PASTE_TEXT`.
+        let start = std::env::var_os("FOLIO_TEST_PASTE_TEXT").and_then(|f| std::fs::read_to_string(f).ok()).map(ClipboardItem::new_string);
+        Rc::new(MemoryClipboard(RefCell::new(start)))
+    } else {
+        Rc::new(SystemClipboard)
+    };
     cx.set_global(PortGlobal(p.clone()));
     p
 }
@@ -464,6 +470,10 @@ impl PageView {
     /// Run a document edit that keeps the selection mode (the page stays unfocused from the
     /// text): mirrors the change into the list like `structural`, but puts no caret anywhere.
     fn structural_quiet<R>(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Doc, u64) -> Option<R>) -> Option<R> {
+        if self.hdr.locked {
+            self.locked_notice(cx);
+            return None;
+        }
         let old = self.visible_uids();
         let now = self.now_ms();
         let r = edit(&mut self.doc, now)?;
@@ -581,6 +591,12 @@ impl PageView {
             Some(c) if c.text == normalise(&text) => c.blocks.clone(),
             _ => return false,
         };
+        self.insert_blocks(items, window, cx)
+    }
+
+    /// Insert `items` after the selection (or after the block being edited; an empty block is
+    /// replaced): blocks copied inside Folio, or pasted Markdown.
+    pub(crate) fn insert_blocks(&mut self, items: Vec<Block>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if items.is_empty() {
             return false;
         }

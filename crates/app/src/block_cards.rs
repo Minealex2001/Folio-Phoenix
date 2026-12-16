@@ -2,7 +2,7 @@
 //! equation, breadcrumb and table of contents, plus the honest placeholder for kinds that are
 //! still to come (kanban, canvas, ...). `blocks.rs` calls [`render`] for every `Kind::Other`.
 
-use gpui::{AnyElement, IntoElement, MouseButton, ObjectFit, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{AnimationExt as _, AnyElement, IntoElement, MouseButton, ObjectFit, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use folio_ui::{Icon, IconName};
 
@@ -50,7 +50,8 @@ pub fn shape(b: &DocBlock, m: &Metrics, gap2: f32) -> Shape {
             let bm = crate::bookmark::read(b);
             Shape::Fixed(gap2 + 8. + BOOKMARK_H + if bm.description.is_some() { BOOKMARK_DESC } else { 0. })
         }
-        "file" | "audio" | "video" | "embed" | "spotify" => Shape::Fixed(gap2 + 8. + CARD_H),
+        "embed" | "spotify" => Shape::Fixed(gap2 + 8. + crate::embed_preview::height(&crate::embed_preview::block_url(b))),
+        "file" | "audio" | "video" => Shape::Fixed(gap2 + 8. + CARD_H),
         "child_page" => Shape::Fixed(gap2 + 8. + 40.),
         "equation" | "mermaid" => crate::formula_view::shape(b, m, gap2),
         "breadcrumb" => Shape::Fixed(gap2 + 8. + 28.),
@@ -393,46 +394,223 @@ pub fn embed_service(url: &str) -> Option<&'static str> {
 }
 
 fn embed_card(name: &str, block: &DocBlock, rc: &RowCtx<'_>, theme: &Theme) -> AnyElement {
+    use crate::embed_preview::{self as ep, Media, State};
     let (uid, ix) = (block.uid, rc.block_ix);
-    let url = block.extra.get("url").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let url = ep::block_url(block);
     let host = crate::paste::host_of(&url).map(|h| h.trim_start_matches("www.").to_string());
     let service = embed_service(&url);
-    let title = {
+    let fallback_title = {
         let t = block.source.trim();
         if !t.is_empty() { t.to_string() } else { service.map(str::to_string).or_else(|| host.clone()).unwrap_or_else(|| kind_label(name).to_string()) }
     };
-    let sub = match (&host, service) {
-        (Some(h), Some(s)) => format!("{s} · {h}"),
-        (Some(h), None) => h.clone(),
-        _ => "Sin dirección: haz clic para escribirla".to_string(),
-    };
+    let icon = if name == "spotify" || service == Some("Spotify") { IconName::Music } else { IconName::Play };
     let page = rc.page.clone();
-    let openable = crate::attach::is_http_url(&url);
-    let empty = url.is_empty();
-    shell(theme, ("embed", ix))
-        .h(px(CARD_H))
-        .when(openable || empty, |d| d.cursor_pointer().hover(|s| s.bg(theme.chip)))
-        .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
-        .on_click(move |ev, window, cx| {
-            if empty {
+    let open = {
+        let page = page.clone();
+        move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
+            page.update(cx, |p, cx| p.open_card_url(uid, cx)).ok();
+        }
+    };
+    // No address yet: a dashed card that asks for it.
+    if url.is_empty() {
+        return shell(theme, ("embed", ix))
+            .h(px(CARD_H))
+            .border_dashed()
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.chip))
+            .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
+            .on_click(move |ev, window, cx| {
                 let at = ev.position();
                 page.update(cx, |p, cx| p.open_address_popover(uid, at, window, cx)).ok();
-            } else {
-                page.update(cx, |p, cx| p.open_card_url(uid, cx)).ok();
-            }
-        })
-        .child(icon_tile(if name == "spotify" || service == Some("Spotify") { IconName::Music } else { IconName::Play }, theme))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
+            })
+            .child(icon_tile(icon, theme))
+            .child(div().flex_1().min_w_0().truncate().child("Sin dirección: haz clic para escribirla"))
+            .into_any_element();
+    }
+    let openable = crate::attach::is_http_url(&url);
+    let site = |provider: Option<&str>| match (provider, &host) {
+        (Some(p), Some(h)) if !h.to_ascii_lowercase().contains(&p.to_ascii_lowercase()) => format!("{p} · {h}"),
+        (Some(p), _) => p.to_string(),
+        (None, Some(h)) => match service {
+            Some(s) => format!("{s} · {h}"),
+            None => h.clone(),
+        },
+        _ => String::new(),
+    };
+    let ext_icon = || Icon::new(IconName::ExternalLink).size(theme.icon_size).color(theme.text_faint);
+    let still = rc.still;
+    // One line or three of text with an icon tile: no picture, loading refused or failed.
+    let text_card = |h: f32, title: String, lines: Vec<String>, action: Option<gpui::Stateful<gpui::Div>>| {
+        let mut col = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().truncate().text_size(theme.body_size).text_color(theme.text_strong).child(SharedString::from(title)));
+        for (n, l) in lines.into_iter().enumerate() {
+            col = col.child(div().truncate().text_color(theme.text_faint).when(n > 0, |d| d.text_size(theme.small_size * 0.92)).child(SharedString::from(l)));
+        }
+        folio_ui::tap(("embed", ix))
+            .w_full()
+            .my(px(4.))
+            .px(px(14.))
+            .h(px(h))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .rounded(theme.radius)
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
+            .text_size(theme.small_size)
+            .text_color(theme.text_muted)
+            .when(openable, |d| d.cursor_pointer().hover(|s| s.bg(theme.chip)))
+            .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
+            .on_click(open.clone())
+            .child(icon_tile(icon, theme))
+            .child(col)
+            .children(action)
+            .when(openable, |d| d.child(ext_icon()))
+            .into_any_element()
+    };
+    if !openable {
+        return text_card(CARD_H, fallback_title, vec![host.clone().unwrap_or_else(|| "Solo se abren direcciones http y https".into())], None);
+    }
+    match ep::state(&url) {
+        // Nothing was asked of the site: remote content is off and this card was not allowed.
+        None => {
+            let u = url.clone();
+            let btn = button(("embed-load", ix), "Cargar vista previa", IconName::Download, true, theme).on_click(move |_, _, cx| {
+                let u = u.clone();
+                page.update(cx, |p, cx| p.allow_embed(u, cx)).ok();
+            });
+            text_card(
+                ep::TEXT_H,
+                fallback_title,
+                vec![host.clone().unwrap_or_default(), format!("Se conectará a {} para cargar la vista previa", host.as_deref().unwrap_or("el sitio"))],
+                Some(btn),
+            )
+        }
+        Some(State::Failed) => {
+            let u = url.clone();
+            let btn = button(("embed-retry", ix), "Reintentar", IconName::RefreshCw, false, theme).on_click(move |_, _, cx| {
+                let u = u.clone();
+                page.update(cx, |p, cx| p.retry_embed(u, cx)).ok();
+            });
+            text_card(ep::COMPACT_H, fallback_title, vec!["No se pudo cargar la vista previa".into()], Some(btn))
+        }
+        Some(State::Loading) => {
+            let bar = |w: f32, h: f32| div().w(px(w)).max_w_full().h(px(h)).rounded(px(4.)).bg(theme.divider);
+            let body = div()
+                .w_full()
                 .flex()
                 .flex_col()
-                .child(div().truncate().text_size(theme.body_size).text_color(theme.text_strong).child(SharedString::from(title)))
-                .child(div().truncate().text_color(theme.text_faint).child(SharedString::from(sub))),
-        )
-        .when(openable, |d| d.child(Icon::new(IconName::ExternalLink).size(theme.icon_size).color(theme.text_faint)))
-        .into_any_element()
+                .child(div().w_full().aspect_ratio(16. / 9.).bg(theme.divider))
+                .child(div().h(px(ep::STRIP_H)).px(px(14.)).flex().flex_col().justify_center().gap(px(8.)).child(bar(260., 12.)).child(bar(140., 10.)));
+            let skeleton = div().w_full().overflow_hidden().rounded(theme.radius).bg(theme.surface).border_1().border_color(theme.border).child(body);
+            let skeleton = if still {
+                skeleton.into_any_element()
+            } else {
+                skeleton
+                    .with_animation(
+                        ("embed-skeleton", ix),
+                        gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat().with_easing(gpui::pulsating_between(0.55, 1.0)),
+                        |e, v| e.opacity(v),
+                    )
+                    .into_any_element()
+            };
+            div().w_full().max_w(px(ep::THUMB_W)).my(px(4.)).child(skeleton).into_any_element()
+        }
+        Some(State::Ready(r)) => {
+            let p = &r.preview;
+            let title = p.title.clone().unwrap_or(fallback_title);
+            let author = (p.kind != Media::Web).then(|| p.detail.clone()).flatten();
+            let provider = p.provider.clone().or_else(|| service.map(str::to_string));
+            let mut sub = site(provider.as_deref());
+            if let Some(a) = &author {
+                sub = format!("{a} · {sub}");
+            }
+            if p.thumbnail_url.is_none() {
+                let mut lines = Vec::new();
+                if let Some(d) = p.detail.clone().filter(|_| p.kind == Media::Web) {
+                    lines.push(d);
+                }
+                lines.push(sub);
+                return text_card(ep::TEXT_H, title, lines, None);
+            }
+            let picture = match &r.image {
+                Some(img) => {
+                    let el = gpui::img(img.clone()).size_full().object_fit(ObjectFit::Cover);
+                    if still {
+                        el.into_any_element()
+                    } else {
+                        div()
+                            .size_full()
+                            .child(el)
+                            .with_animation(("embed-fade", ix), gpui::Animation::new(std::time::Duration::from_millis(260)).with_easing(gpui::ease_out_quint()), |e, v| e.opacity(v))
+                            .into_any_element()
+                    }
+                }
+                None => div().size_full().flex().items_center().justify_center().bg(theme.chip).into_any_element(),
+            };
+            let play = (p.kind == Media::Video).then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(px(48.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(gpui::hsla(0., 0., 0., 0.6))
+                            .child(Icon::new(IconName::Play).size(px(22.)).color(gpui::hsla(0., 0., 1., 0.95))),
+                    )
+            });
+            folio_ui::tap(("embed", ix))
+                .w_full()
+                .max_w(px(ep::THUMB_W))
+                .my(px(4.))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(theme.radius)
+                .bg(theme.surface)
+                .border_1()
+                .border_color(theme.border)
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.chip))
+                .on_mouse_down(MouseButton::Right, menu_handler(rc, uid))
+                .on_click(open)
+                .child(div().relative().w_full().aspect_ratio(16. / 9.).overflow_hidden().bg(theme.chip).child(picture).children(play))
+                .child(
+                    div()
+                        .h(px(ep::STRIP_H))
+                        .px(px(14.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .text_size(theme.small_size)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().text_size(theme.body_size).text_color(theme.text_strong).child(SharedString::from(title)))
+                                .child(div().truncate().text_color(theme.text_faint).child(SharedString::from(sub))),
+                        )
+                        .child(ext_icon()),
+                )
+                .into_any_element()
+        }
+    }
 }
 
 // ------------------------------------------------------------------ child page, breadcrumb, toc

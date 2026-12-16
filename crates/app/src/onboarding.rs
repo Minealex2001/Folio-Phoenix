@@ -171,9 +171,9 @@ fn step_counter(mode: Mode, encrypted: bool, imported: bool, step: Step) -> Opti
 /// The tabs of «En tu equipo»: copies need a notebook on disk, the lock one that is encrypted.
 fn device_panes(notebook: bool, encrypted: bool) -> &'static [DevicePane] {
     match (notebook, encrypted) {
-        (true, true) => &[DevicePane::Copies, DevicePane::Lock, DevicePane::System],
-        (true, false) => &[DevicePane::Copies, DevicePane::System],
-        (false, _) => &[DevicePane::System],
+        (true, true) => &[DevicePane::Copies, DevicePane::Lock, DevicePane::System, DevicePane::Search],
+        (true, false) => &[DevicePane::Copies, DevicePane::System, DevicePane::Search],
+        (false, _) => &[DevicePane::System, DevicePane::Search],
     }
 }
 
@@ -186,6 +186,7 @@ fn tab_names(step: Step, notebook: bool, encrypted: bool) -> Vec<&'static str> {
                 DevicePane::Copies => "Copias",
                 DevicePane::Lock => "Bloqueo",
                 DevicePane::System => "Sistema",
+                DevicePane::Search => "Buscador",
             })
             .collect(),
         Step::Meet => vec!["Transcribir", "Audio", "Avisos"],
@@ -323,6 +324,15 @@ pub struct Onboarding {
     /// The way picked in «Cerebro» (None: Quill stays as it is).
     brain: Option<crate::quill::setup::Path>,
     act: Act,
+    // -- Buscador
+    /// The main engines in this run's random order (no favourite, like a browser's choice screen).
+    engines: Vec<folio_web::engines::BrowserEngine>,
+    picker: Entity<crate::settings_browser_search::EnginePicker>,
+    search_server: Entity<TextField>,
+    /// Where «Más buscadores» was drawn (the list opens under it).
+    more_at: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
+    /// The engine under the pointer (its line shows under the grid).
+    engine_over: Option<folio_web::engines::BrowserEngine>,
     // -- the scene
     scene: Entity<Scene>,
     scene_was: Option<SceneState>,
@@ -359,6 +369,22 @@ impl Onboarding {
         subs.push(cx.subscribe(&resume_pw, |this, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => this.next(cx),
             _ => cx.notify(),
+        }));
+        let picker = cx.new(crate::settings_browser_search::EnginePicker::new);
+        subs.push(cx.subscribe(&picker, |this, _, ev: &crate::settings_browser_search::PickerEvent, cx| {
+            let crate::settings_browser_search::PickerEvent::Picked(b) = ev;
+            this.pick_engine(*b, cx);
+        }));
+        let search_server = cx.new(|cx| TextField::plain("onb-searx", "https://searx.example.org", cx).max_chars(400));
+        search_server.update(cx, |f, cx| f.set_value(settings.browser_search_server.as_deref().unwrap_or_default(), cx));
+        subs.push(cx.subscribe(&search_server, |this, f, ev: &FieldEvent, cx| {
+            if matches!(ev, FieldEvent::Changed | FieldEvent::Submit) {
+                let v = f.read(cx).value().trim().to_string();
+                let v = (!v.is_empty()).then_some(v);
+                if this.settings.browser_search_server != v {
+                    this.change(|s| s.browser_search_server = v, cx);
+                }
+            }
         }));
         let scene = cx.new(Scene::new);
         // (the scene's own timers, and Quill's set-up, which answers through the hub)
@@ -432,6 +458,11 @@ impl Onboarding {
             hub,
             brain: None,
             act: Act::default(),
+            engines: crate::settings_browser_search::shuffled_main(),
+            picker,
+            search_server,
+            more_at: Default::default(),
+            engine_over: None,
             scene,
             scene_was: None,
             skill: None,
@@ -549,6 +580,8 @@ impl Onboarding {
         match self.step {
             Step::Password => requirements(self.pw1.read(cx).value(), self.pw2.read(cx).value()).ok(),
             Step::Key => self.key_saved,
+            // a choice screen: no engine is chosen for the user («Dejar como está» leaves it unchosen)
+            Step::Device if self.device_pane(self.tab) == DevicePane::Search => self.settings.browser_engine().is_some(),
             _ => true,
         }
     }
@@ -1079,7 +1112,8 @@ impl Onboarding {
     /// A text field has the keyboard.
     fn typing(&self, window: &Window, cx: &gpui::App) -> bool {
         let h = self.hub.read(cx);
-        [&self.name, &self.pw1, &self.pw2, &self.resume_pw, &h.key_field, &h.url_field, &h.ghe_field].into_iter().any(|f| f.read(cx).has_focus(window))
+        [&self.name, &self.pw1, &self.pw2, &self.resume_pw, &self.search_server, &h.key_field, &h.url_field, &h.ghe_field].into_iter().any(|f| f.read(cx).has_focus(window))
+            || self.picker.read(cx).has_focus(window, cx)
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1311,7 +1345,7 @@ mod tests {
 
     #[test]
     fn continue_and_back_go_tab_by_tab() {
-        for (step, n) in [(Step::Look, 4), (Step::Device, 3), (Step::Meet, 3), (Step::Quill, 3)] {
+        for (step, n) in [(Step::Look, 4), (Step::Device, 4), (Step::Meet, 3), (Step::Quill, 3)] {
             let tabs = tab_names(step, true, true).len();
             assert_eq!(tabs, n, "{step:?}");
             let walk = |from: usize, forward: bool| {
@@ -1331,11 +1365,11 @@ mod tests {
 
     #[test]
     fn the_lock_tab_is_only_for_an_encrypted_notebook() {
-        assert_eq!(tab_names(Step::Device, true, true), ["Copias", "Bloqueo", "Sistema"]);
-        assert_eq!(tab_names(Step::Device, true, false), ["Copias", "Sistema"]);
+        assert_eq!(tab_names(Step::Device, true, true), ["Copias", "Bloqueo", "Sistema", "Buscador"]);
+        assert_eq!(tab_names(Step::Device, true, false), ["Copias", "Sistema", "Buscador"]);
         assert_eq!(device_panes(true, false)[1], DevicePane::System);
         // replay with no notebook open
-        assert_eq!(tab_names(Step::Device, false, false), ["Sistema"]);
+        assert_eq!(tab_names(Step::Device, false, false), ["Sistema", "Buscador"]);
     }
 
     #[test]

@@ -180,6 +180,12 @@ impl PageView {
     }
 
     pub(crate) fn on_board_event(&mut self, uid: u64, ev: &BoardEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A locked page's board can be looked at and opened full screen, nothing else; the board is put back as stored.
+        if self.hdr.locked && !matches!(ev, BoardEvent::OpenPage { .. } | BoardEvent::Fullscreen(_)) {
+            self.locked_notice(cx);
+            self.refresh_boards(window, cx);
+            return;
+        }
         match ev {
             BoardEvent::Config(e) => self.board_config(uid, e, cx),
             BoardEvent::Edit { key, edits } => {
