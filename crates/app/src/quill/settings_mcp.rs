@@ -432,9 +432,9 @@ impl Render for McpSettings {
             (Some(n), false) => {
                 let has = !self.readable.is_empty();
                 let mut head = SettingsRow::new(format!("Lo que pueden leer en «{}»", n.name)).description(if has {
-                    "Las apps leen estas páginas y sus subpáginas sin preguntar. Para el resto, Folio te pregunta.".to_string()
+                    "Las apps ven los títulos de todas las páginas y leen estas, con sus subpáginas, sin preguntar. Para leer otra, Folio te pregunta la primera vez.".to_string()
                 } else {
-                    "Nada todavía: cada vez que una app quiera leer una página, Folio te preguntará.".to_string()
+                    "Nada todavía. Las apps ven los títulos de todas las páginas; la primera vez que quieran leer una, Folio te pregunta.".to_string()
                 });
                 let mut ctl = div().flex().gap(t.space_2).child(Button::new("mcp-read-add", "Añadir página…").sm().icon(IconName::Plus).on_click(cx.listener(|this, _, window, cx| {
                     let motion = tokens(cx).motion_base;

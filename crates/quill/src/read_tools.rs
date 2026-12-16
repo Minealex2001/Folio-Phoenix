@@ -7,7 +7,11 @@
 //! (lists of pages) inside `<datos>`. Every result says which [`Source`]s it read (citations) and its
 //! [`Taint`] (a meeting transcript was read).
 //!
-//! `can_read` hides pages (and their tasks and passages) an MCP client may not read.
+//! `can_read` (an MCP client's read list) hides the CONTENT of the pages the client may not read yet, never that they
+//! exist: `listar_paginas` lists every page (marking those it would have to ask for), `buscar` names the pages that
+//! match without their text and `listar_tareas` counts their tasks per page. Reading one of them (`leer_pagina`, or
+//! `listar_tareas` with that page) is what makes the host ask the user (owner, 2026-12-16: «el MCP tiene que poder
+//! ver todas las páginas y cuando intente leer una, ahí pide permiso»).
 
 use std::collections::HashMap;
 
@@ -42,7 +46,7 @@ pub struct ReadCtx<'a> {
     pub today: i64,
     /// The local zone's UTC offset (ms) at a UTC instant (ms).
     pub offset_at: &'a dyn Fn(i64) -> i64,
-    /// Pages the caller may read (MCP allowlist). `None`: everything.
+    /// Pages whose content the caller may read (MCP read list). `None`: everything.
     pub can_read: Option<&'a dyn Fn(&str) -> bool>,
     pub cancel: &'a CancelToken,
 }
@@ -103,12 +107,13 @@ pub fn resolve_page(store: &Store, name: &str, trashed: bool) -> Result<QuillPag
     }
 }
 
-/// The pages a read call targets by name (`leer_pagina`, and `listar_paginas`/`listar_tareas` with a
-/// page), so an MCP host can ask before reading one outside its list. Unknown names give nothing.
+/// The pages whose content a read call targets by name (`leer_pagina`, and `listar_tareas` with a page), so an MCP
+/// host can ask before reading one outside its list. Unknown names give nothing. (`listar_paginas` with a page
+/// only shows titles: it reads nothing.)
 pub fn pages_targeted(store: &Store, call: &ToolCall) -> Vec<String> {
     let Ok(m) = object_args(call) else { return Vec::new() };
     match call.name.as_str() {
-        tools::T_LEER_PAGINA | tools::T_LISTAR_PAGINAS | tools::T_LISTAR_TAREAS => {
+        tools::T_LEER_PAGINA | tools::T_LISTAR_TAREAS => {
             let p = arg(m, "pagina");
             if p.is_empty() { Vec::new() } else { resolve_page(store, p, false).map(|p| vec![p.id]).unwrap_or_default() }
         }
@@ -165,12 +170,34 @@ fn buscar(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) -> R
     let limit = arg_n(m, "limite", 8, 20);
     let opts = RetrieveOptions { max_sources: limit * 2, ..RetrieveOptions::default() };
     let found = retrieve(store, ctx.embedder, q, None, &opts, ctx.cancel).map_err(failed("No se pudo buscar en la libreta."))?;
-    let mut v: Vec<Source> = found.into_iter().filter(|s| ctx.readable(s.page_id.as_deref())).take(limit).collect();
-    v = numbered(v);
-    if v.is_empty() {
-        return Ok(result(json!({"herramienta": tools::T_BUSCAR, "fragmentos": 0}), "No se encontró nada en la libreta.".into(), v));
+    // Passages of pages the caller may not read yet: only which pages they are, so it can ask to read them.
+    let mut v: Vec<Source> = Vec::new();
+    let mut hidden: Vec<(String, String)> = Vec::new();
+    for s in found {
+        match s.page_id.as_deref() {
+            Some(pid) if !ctx.readable(Some(pid)) => {
+                if hidden.len() < limit && !hidden.iter().any(|(id, _)| id == pid) {
+                    let title = store.quill_page_info(pid).ok().flatten().map(|p| p.title).unwrap_or_else(|| s.title.clone());
+                    hidden.push((pid.to_string(), title));
+                }
+            }
+            _ if v.len() < limit => v.push(s),
+            _ => {}
+        }
     }
-    Ok(result(json!({"herramienta": tools::T_BUSCAR, "fragmentos": v.len()}), sources_block_ids(&v), v))
+    v = numbered(v);
+    let meta = json!({"herramienta": tools::T_BUSCAR, "fragmentos": v.len(), "paginas_sin_permiso": hidden.len()});
+    if v.is_empty() && hidden.is_empty() {
+        return Ok(result(meta, "No se encontró nada en la libreta.".into(), v));
+    }
+    let mut body = if v.is_empty() { String::new() } else { sources_block_ids(&v) };
+    if !hidden.is_empty() {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        body.push_str(&hidden_pages_block(tools::T_BUSCAR, "También coinciden estas páginas, que aún no puedes leer:", &hidden));
+    }
+    Ok(result(meta, body, v))
 }
 
 /// `text` cut to at most `max` bytes at a line boundary when there is one in its second half (else at a char
@@ -184,6 +211,17 @@ fn cut_block(text: &str, max: usize) -> String {
         end = nl;
     }
     format!("{}\n(cortado: la reunión sigue; pregunta por un momento concreto)", &text[..end])
+}
+
+/// What a caller sees of pages it may not read yet: title and id, and how to ask (MCP clients).
+fn hidden_pages_block(tool: &str, intro: &str, pages: &[(String, String)]) -> String {
+    let mut lines = vec![intro.to_string()];
+    for (id, title) in pages {
+        let title = if title.trim().is_empty() { "Sin título" } else { title.as_str() };
+        lines.push(format!("- {title} (id: {id})"));
+    }
+    lines.push(format!("Para ver su contenido, llama a {} con su id: Folio le pedirá permiso al usuario.", tools::T_LEER_PAGINA));
+    data_block(tool, &lines.join("\n"))
 }
 
 fn leer_pagina(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCtx) -> Result<ToolOutcome, String> {
@@ -244,13 +282,11 @@ fn listar_paginas(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadC
         (None, 0)
     } else {
         let p = resolve_page(store, parent, false)?;
-        if !ctx.readable(Some(&p.id)) {
-            return Err("No tienes permiso para leer esa página.".into());
-        }
         (Some(p.id), 1)
     };
     let mut lines = Vec::new();
     let mut total = 0usize;
+    let mut locked = 0usize;
     for e in &tree {
         let par = e.meta.parent_id.as_deref().filter(|p| !p.is_empty());
         if let Some(pid) = &parent_id {
@@ -258,19 +294,23 @@ fn listar_paginas(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadC
                 continue;
             }
         }
-        if !ctx.readable(Some(&e.meta.id)) {
-            continue;
-        }
         total += 1;
+        let ask = !ctx.readable(Some(&e.meta.id));
+        locked += usize::from(ask);
         if lines.len() < MAX_LISTED_PAGES {
             let depth = if parent_id.is_some() { 0 } else { e.depth as usize };
             let icon = e.meta.emoji.as_deref().map(|i| format!("{i} ")).unwrap_or_default();
-            lines.push(format!("{}- {icon}{} (id: {})", "  ".repeat(depth), e.meta.title, e.meta.id));
+            let mark = if ask { " · pide permiso al leerla" } else { "" };
+            lines.push(format!("{}- {icon}{} (id: {}){mark}", "  ".repeat(depth), e.meta.title, e.meta.id));
         }
     }
     let _ = base_depth;
     let body = if lines.is_empty() { data_block(tools::T_LISTAR_PAGINAS, "(no hay páginas)") } else { data_block(tools::T_LISTAR_PAGINAS, &lines.join("\n")) };
-    Ok(result(json!({"herramienta": tools::T_LISTAR_PAGINAS, "paginas": total, "mostradas": lines.len(), "de": parent_id}), body, Vec::new()))
+    let mut meta = json!({"herramienta": tools::T_LISTAR_PAGINAS, "paginas": total, "mostradas": lines.len(), "de": parent_id});
+    if ctx.can_read.is_some() {
+        meta["sin_permiso_de_lectura"] = json!(locked);
+    }
+    Ok(result(meta, body, Vec::new()))
 }
 
 fn task_filter(s: &str) -> Option<TaskFilter> {
@@ -328,10 +368,25 @@ fn listar_tareas(store: &Store, m: &serde_json::Map<String, Value>, ctx: &ReadCt
         store.tasks_in_page(&p.id, filter, &today)
     }
     .map_err(failed("No se pudieron leer las tareas."))?;
-    let all: Vec<&TaskItem> = tasks.iter().filter(|t| ctx.readable(Some(&t.page_id))).collect();
+    let (all, unreadable): (Vec<&TaskItem>, Vec<&TaskItem>) = tasks.iter().partition(|t| ctx.readable(Some(&t.page_id)));
+    // Tasks of pages the caller may not read yet: how many, on which page (title and id), never their text.
+    let mut hidden: Vec<(String, String, usize)> = Vec::new();
+    for t in &unreadable {
+        match hidden.iter_mut().find(|h| h.0 == t.page_id) {
+            Some(h) => h.2 += 1,
+            None => hidden.push((t.page_id.clone(), t.page_title.clone(), 1)),
+        }
+    }
     let v = numbered(all.iter().take(limit).map(|t| task_source(t)).collect());
-    let meta = json!({"herramienta": tools::T_LISTAR_TAREAS, "tareas": all.len(), "mostradas": v.len(), "hoy": today});
-    let body = if v.is_empty() { "No hay tareas con ese filtro.".to_string() } else { sources_block_ids(&v) };
+    let meta = json!({"herramienta": tools::T_LISTAR_TAREAS, "tareas": all.len(), "mostradas": v.len(), "hoy": today, "tareas_sin_permiso": unreadable.len()});
+    let mut body = if v.is_empty() && hidden.is_empty() { "No hay tareas con ese filtro.".to_string() } else if v.is_empty() { String::new() } else { sources_block_ids(&v) };
+    if !hidden.is_empty() {
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        let pages: Vec<(String, String)> = hidden.iter().take(30).map(|(id, title, n)| (id.clone(), format!("{} ({n} {})", if title.trim().is_empty() { "Sin título" } else { title }, if *n == 1 { "tarea" } else { "tareas" }))).collect();
+        body.push_str(&hidden_pages_block(tools::T_LISTAR_TAREAS, "Hay más tareas con ese filtro en páginas que aún no puedes leer:", &pages));
+    }
     Ok(result(meta, body, v))
 }
 

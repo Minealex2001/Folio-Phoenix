@@ -286,10 +286,16 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
 - Métodos: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
 - Versiones de protocolo: las que diga la especificación oficial vigente (leerla y citarla).
 - Herramientas: las mismas del registro.
-  - Las de leer respetan la lista de lectura de la libreta (`quill_mcp_readable`; una página cubre sus hijas).
-  - Fuera de la lista, Folio pregunta «Denegar» / «Permitir solo esta vez» / «Permitir y recordar».
-  - `buscar` omite lo que no se puede leer.
+  - **Ver todo, leer con permiso** (dueño, 2026-12-16: «el MCP tiene que poder ver todas las páginas y cuando intente
+    leer una, ahí pide permiso»): el cliente ve el título y el id de todas las páginas (`listar_paginas`, también las
+    hijas de cualquiera, marcando las que pedirían permiso), `buscar` nombra las páginas que coinciden aunque no estén en
+    la lista (título e id, sin texto) y `listar_tareas` cuenta por página las tareas de las que no puede leer.
+  - Leer el contenido de una página fuera de la lista de lectura (`quill_mcp_readable`; una página cubre sus hijas), con
+    `leer_pagina` o `listar_tareas` de esa página, pregunta en Folio «Denegar» / «Solo esta vez» / «Permitir». «Permitir»
+    (el principal) la añade a la lista; se quita en Ajustes.
   - Las páginas creadas por el cliente se añaden solas a la lista.
+  - Solo para otras apps, `pagina_abierta`: la página que el usuario tiene abierta (id, título y ruta), para que
+    entiendan «esta página». Leerla pide permiso como cualquier otra. (Quill ya la recibe como contexto.)
 - Las de cambiar piden permiso con la misma tarjeta, en un diálogo de Folio.
   - La regla «Siempre» de un cliente es suya, no la del chat.
 - **Clientes**:
