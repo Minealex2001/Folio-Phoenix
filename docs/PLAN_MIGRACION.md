@@ -1486,3 +1486,23 @@ importación de Notion real de punta a punta.
   tarjetas, desbloqueo rápido, elegir otro dispositivo de audio, cancelar la descarga desde la píldora, Ollama, LM Studio y
   Copilot conectados, llavero y proveedor reales, «Reducir movimiento» en la despedida, macOS y Linux.
 - Pendiente: el Folio pequeño no enseña la imagen propia de Inicio.
+
+## Tareas: qué es una tarea, hoja de detalle y fechas (2026-12-16, rama `arreglo/tareas`)
+
+Fallos que encontró el dueño usando Tareas y el Kanban:
+
+- **Qué cuenta como tarea.** Una casilla suelta (`todo`) ya no es una tarea: no sale en Tareas, ni en Inicio, ni en el
+  contador. Lo son los bloques `task` (los del tablero incluidos) y las casillas a las que se les puso fecha o
+  prioridad. El bloque `todo` se llama «Casilla» en los menús. La captura rápida crea siempre un bloque `task`;
+  lo capturado antes sin fecha era un `todo` y se queda solo en su página.
+- **Estado** no hacía nada porque su menú se pintaba debajo de la hoja: la hoja es ahora la capa más baja.
+- **Barra espaciadora:** las teclas de la tarjeta solo valen con el foco en el tablero y la hoja cerrada.
+- **Fechas:** selector de día y hora (`task_when.rs`) para fecha límite e inicio, también en las subtareas y en el
+  menú de detalles de la tarea en la página. Sigue admitiendo texto («mañana 9:30»).
+- **Descripción:** editor de bloques dentro de la tarea (`CompositeView`, `Mode::Document`), crece con el contenido.
+  Se guarda como Markdown en `description` (lo que leen la app antigua, Quill y la búsqueda) y, si eso no basta
+  para recuperar los bloques, también en `descriptionBlocks`. Manda el texto si los dos no coinciden.
+- **Prioridad:** se pueden elegir los cinco niveles que ya guardaba el formato.
+
+Probado en Windows con libretas temporales. Sin probar: Ctrl+Z dentro de la descripción, tema claro, «Reducir
+movimiento», macOS y Linux. Sin hacer: prioridades propias (pedido por el dueño como deseo).

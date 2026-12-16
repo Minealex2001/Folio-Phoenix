@@ -323,7 +323,9 @@ del evento externo y su proveedor.
 - Editor: `page.rs`, `fold.rs` (enlaces y menciones plegados), `block_cards.rs`.
 - Captura rápida: `capture.rs`, `dateparse.rs` (Ctrl+Shift+T).
 - Tareas y Kanban: `tasks.rs`, `kanban.rs`, `kanban_board.rs`, `kanban_sheet.rs`, `kanban_view.rs`. Las
-  tarjetas son los bloques `task` de la página; en una página con tablero no se muestran como filas.
+  tarjetas son los bloques `task` de la página; en una página con tablero no se muestran como filas. Una casilla
+  suelta (`todo`) **no es una tarea** salvo que tenga fecha o prioridad (dueño, 2026-12-16). Día y hora: `task_when.rs`;
+  descripción de la tarea: `CompositeView` en `Mode::Document`. La hoja va en la capa 0 para que sus menús salgan encima.
 - Calendario: `calendar_view.rs`, `cal_data.rs`, `cal_composer.rs`; núcleo en `folio-core::calendar`;
   tablas `cal_calendars`, `cal_events`, `cal_sources`, `cal_source_items` (migración 6).
 - Registro y avisos de fallo: crate `crates/log` (`folio-log`; en la app `crate::diag` lo reexporta), que

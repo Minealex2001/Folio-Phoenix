@@ -72,6 +72,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(crate::keys::cmd!("z"), Undo, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("y"), Redo, Some(CONTEXT)),
         KeyBinding::new(crate::keys::cmd!("shift-z"), Redo, Some(CONTEXT)),
+        // A task's description, also where there is no page around it (the Tasks screen).
+        KeyBinding::new(crate::keys::cmd!("z"), Undo, Some(crate::composite_view::DOCUMENT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("y"), Redo, Some(crate::composite_view::DOCUMENT_CONTEXT)),
+        KeyBinding::new(crate::keys::cmd!("shift-z"), Redo, Some(crate::composite_view::DOCUMENT_CONTEXT)),
     ]);
     crate::selection::bind_keys(cx);
     crate::page_quill::bind_keys(cx);
@@ -207,7 +211,7 @@ impl BlockChoice {
             Kind::H3 => "Título 3",
             Kind::Bullet => "Lista",
             Kind::Numbered(_) => "Lista numerada",
-            Kind::Todo => "Tarea",
+            Kind::Todo => "Casilla",
             Kind::Quote => "Cita",
             Kind::Callout { .. } => "Aviso",
             Kind::Toggle => "Desplegable",

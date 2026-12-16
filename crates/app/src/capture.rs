@@ -33,7 +33,7 @@ pub fn bind_keys(cx: &mut gpui::App) {
 /// A block to append to the Inbox.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewTask {
-    /// Block kind: `todo` or `task`.
+    /// Block kind: always `task` (a plain checklist item is not a task and would not show in Tasks).
     pub kind: &'static str,
     /// Block text: the title, or the task JSON.
     pub text: String,
@@ -49,7 +49,7 @@ impl NewTask {
         let parsed = parse(line, today, skip);
         // Only a date, a time, or the like and no words: keep the line as the title.
         if parsed.is_plain() || parsed.title.is_empty() {
-            return Some(NewTask { kind: "todo", text: line.to_string() });
+            return Some(NewTask { kind: "task", text: parse("", today, &[]).task_json(line) });
         }
         Some(NewTask { kind: "task", text: parsed.task_json(&parsed.title) })
     }
@@ -275,9 +275,9 @@ mod tests {
     }
 
     #[test]
-    fn plain_line_stays_a_todo() {
+    fn a_plain_line_is_a_task_with_only_a_title() {
         let t = NewTask::from_line("  Comprar pan  ", today(), &[]).unwrap();
-        assert_eq!(t, NewTask { kind: "todo", text: "Comprar pan".into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Comprar pan","status":"todo"}"#.into() });
         assert_eq!(NewTask::from_line("   ", today(), &[]), None);
     }
 
@@ -295,12 +295,12 @@ mod tests {
     }
 
     #[test]
-    fn removing_every_chip_gives_back_a_plain_todo_with_all_the_words() {
+    fn removing_every_chip_gives_back_a_plain_task_with_all_the_words() {
         let line = "Llamar mañana p1";
         let keys: Vec<String> = parse(line, today(), &[]).parts.iter().map(Part::key).collect();
         assert_eq!(keys.len(), 2);
         let t = NewTask::from_line(line, today(), &keys).unwrap();
-        assert_eq!(t, NewTask { kind: "todo", text: line.into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"Llamar mañana p1","status":"todo"}"#.into() });
         // removing only the date keeps the rest and the date words in the title
         let t = NewTask::from_line(line, today(), &keys[..1]).unwrap();
         let v: serde_json::Value = serde_json::from_str(&t.text).unwrap();
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn a_line_with_only_a_date_keeps_it_as_the_title() {
         let t = NewTask::from_line("mañana", today(), &[]).unwrap();
-        assert_eq!(t, NewTask { kind: "todo", text: "mañana".into() });
+        assert_eq!(t, NewTask { kind: "task", text: r#"{"v":4,"title":"mañana","status":"todo"}"#.into() });
     }
 
     #[test]

@@ -551,7 +551,7 @@ impl PageView {
             crate::field::FieldEvent::Escape => this.close_block_menu(cx),
             crate::field::FieldEvent::Changed => {}
         });
-        self.ext.k.task_pop = Some(crate::task_view::TaskPopover { field: field.clone(), _sub: sub });
+        self.ext.k.task_pop = Some(crate::task_view::TaskPopover { field: field.clone(), month: (1970, 1), scroll: gpui::ScrollHandle::new(), _sub: sub });
         self.open_block_menu(uid, MenuKind::Address, at, cx);
         // The popover layer takes the focus when it first renders; the field takes it after that.
         cx.spawn_in(window, async move |this, cx| {

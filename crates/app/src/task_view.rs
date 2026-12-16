@@ -23,6 +23,7 @@ use crate::page::{PageEvent, PageView, RowTarget};
 use crate::page_ext::MenuKind;
 use crate::task_block::{self, Edit, Status, TaskData};
 use crate::theme::Theme;
+use crate::task_when::{self, WhenAct};
 use crate::{markup, text};
 
 /// Height of the meta row (chips) and the gap above it, in px.
@@ -333,6 +334,9 @@ fn recurrence_label(r: &str) -> &'static str {
 /// What the task popover keeps between frames.
 pub struct TaskPopover {
     pub field: Entity<TextField>,
+    /// Month shown by the date picker, and its time list.
+    pub month: (i64, u32),
+    pub scroll: gpui::ScrollHandle,
     pub _sub: Subscription,
 }
 
@@ -443,7 +447,7 @@ impl PageView {
         let Some(ix) = self.doc.index_of(uid) else { return };
         let Some(t) = task_block::parse(&self.doc.blocks[ix].source) else { return };
         // The popover takes the keyboard: the title editor lets go without ending the edit.
-        let field = cx.new(|cx| TextField::plain("task-date", "Fecha: 24/12, 2026-12-24, mañana, +3", cx));
+        let field = cx.new(|cx| TextField::plain("task-date", "O escríbela: mañana 9:30", cx));
         let sub = cx.subscribe(&field, move |this, f, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit => {
                 let today = Clock::now().today();
@@ -451,8 +455,10 @@ impl PageView {
                 if typed.trim().is_empty() {
                     this.edit_task(uid, Edit::Due(None), cx);
                     this.close_block_menu(cx);
-                } else if let Some(d) = task_block::parse_date_input(&typed, today) {
-                    this.edit_task(uid, Edit::Due(Some(d)), cx);
+                } else if let Some((day, time)) = task_block::parse_when_input(&typed, today) {
+                    let (d0, t0) = task_block::split_stamp(this.task_due(uid).as_deref());
+                    let day = day.or(d0).unwrap_or_else(|| task_block::iso_in(today, 0));
+                    this.set_task_due(uid, Some(task_block::join_stamp(&day, time.or(t0).as_deref())), cx);
                     this.close_block_menu(cx);
                 } else {
                     f.update(cx, |f, cx| f.fail(cx));
@@ -461,7 +467,15 @@ impl PageView {
             FieldEvent::Escape => this.close_block_menu(cx),
             FieldEvent::Changed => {}
         });
-        self.ext.k.task_pop = Some(TaskPopover { field: field.clone(), _sub: sub });
+        self.ext.k.task_pop = Some(TaskPopover {
+            field: field.clone(),
+            month: task_when::first_month(t.due_date().as_deref(), Clock::now().today()),
+            scroll: gpui::ScrollHandle::new(),
+            _sub: sub,
+        });
+        if let Some(p) = &self.ext.k.task_pop {
+            task_when::reveal_time(&p.scroll, t.due_time());
+        }
         self.open_block_menu(uid, MenuKind::Task, at, cx);
         // The popover layer takes the focus when it first renders; the field takes it after that.
         cx.spawn_in(window, async move |this, cx| {
@@ -475,15 +489,42 @@ impl PageView {
         .detach();
     }
 
+    fn task_due(&self, uid: u64) -> Option<String> {
+        task_block::parse(&self.doc.blocks[self.doc.index_of(uid)?].source)?.due
+    }
+
+    /// Store the due date of task `uid` (day and time in one undo step).
+    fn set_task_due(&mut self, uid: u64, stamp: Option<String>, cx: &mut Context<Self>) {
+        if self.task_due(uid) == stamp {
+            return;
+        }
+        let Some(id) = self.doc.index_of(uid).map(|ix| self.doc.blocks[ix].id.clone()) else { return };
+        self.board_edit(&id, &task_block::due_edits(stamp.as_deref()), cx);
+    }
+
+    fn on_task_when(&mut self, uid: u64, act: WhenAct, cx: &mut Context<Self>) {
+        if let Some(stamp) = task_when::after(self.task_due(uid).as_deref(), &act, Clock::now().today()) {
+            self.set_task_due(uid, stamp, cx);
+        }
+        if let Some(p) = self.ext.k.task_pop.as_mut() {
+            match &act {
+                WhenAct::Month(by) => p.month = task_when::shift_month(p.month, *by),
+                WhenAct::Day(d) => p.month = task_when::first_month(Some(d), 0),
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+
     /// The popover element (called by the block menu renderer).
     pub(crate) fn render_task_popover(&self, uid: u64, pos: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ix = self.doc.index_of(uid)?;
         let t = task_block::parse(&self.doc.blocks[ix].source)?;
-        let field = self.ext.k.task_pop.as_ref()?.field.clone();
+        let state = self.ext.k.task_pop.as_ref()?;
+        let field = state.field.clone();
         let tk = tokens(cx).clone();
         let clock = Clock::now();
         let today = clock.today();
-        let cur_due = t.due_date();
         let option = |id: (&'static str, usize), label: SharedString, selected: bool, edit: Edit, cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -502,17 +543,11 @@ impl PageView {
                     this.close_block_menu(cx);
                 }))
         };
-        let quick: [(&str, Option<String>); 4] = [
-            ("Hoy", Some(task_block::iso_in(today, 0))),
-            ("Mañana", Some(task_block::iso_in(today, 1))),
-            ("Próxima semana", Some(task_block::next_week(today))),
-            ("Quitar", None),
-        ];
-        let mut dates = div().flex().flex_wrap().gap(tk.space_1);
-        for (n, (label, date)) in quick.into_iter().enumerate() {
-            let selected = date.is_some() && date == cur_due || date.is_none() && cur_due.is_none();
-            dates = dates.child(option(("task-q", n), label.into(), selected && label != "Quitar", Edit::Due(date), cx));
-        }
+        let me = cx.entity().downgrade();
+        let on = std::rc::Rc::new(move |a: WhenAct, _: &mut Window, cx: &mut App| {
+            me.update(cx, |p, cx| p.on_task_when(uid, a, cx)).ok();
+        });
+        let dates = task_when::panel("task-when", t.due.as_deref(), state.month, today, &state.scroll, field.into_any_element(), on, cx);
         let mut prios = div().flex().flex_wrap().gap(tk.space_1);
         prios = prios.child(option(("task-p", 9), "Ninguna".into(), t.priority.is_none(), Edit::Priority(None), cx));
         for (n, (stored, label)) in task_block::PRIORITY_CHOICES.into_iter().enumerate() {
@@ -524,10 +559,8 @@ impl PageView {
             states = states.child(option(("task-s", n), s.label().into(), t.status == s, Edit::Status(s), cx));
         }
         let pop = Popover::new()
-            .width(tk.menu_width + tk.space_8)
             .child(SectionLabel::new("Fecha"))
             .child(dates)
-            .child(div().w_full().child(field))
             .child(SectionLabel::new("Prioridad"))
             .child(prios)
             .child(SectionLabel::new("Estado"))

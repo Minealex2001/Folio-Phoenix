@@ -5,6 +5,8 @@
 //! not know are left alone), so a block that was not touched is never rewritten and one that was
 //! keeps everything the old app, the Tasks screen and the v1 export read. Pure logic, no GPUI.
 
+use folio_core::Block;
+use folio_interop::composite;
 use folio_store::TaskPriority;
 use folio_store::queries::{days_from_civil, iso_date, normalize_due};
 use serde_json::{Map, Value};
@@ -80,6 +82,9 @@ pub struct TaskData {
     pub column: Option<String>,
     /// `description`: free text, may span lines.
     pub description: String,
+    /// `descriptionBlocks`: the description as blocks, when it holds more than plain paragraphs (see
+    /// [`TaskData::description_doc`]).
+    pub description_blocks: Vec<Block>,
     /// `startDate` as stored.
     pub start: Option<String>,
     /// `blockedReason`.
@@ -97,6 +102,16 @@ impl TaskData {
     pub fn due_time(&self) -> Option<&str> {
         let d = self.due.as_deref()?;
         d.get(10..)?.strip_prefix('T')?.get(..5).filter(|t| t.as_bytes()[2] == b':')
+    }
+
+    /// The description as blocks to edit (never empty). The stored blocks count only while they still say what
+    /// `description` says: that text may have been changed by something that does not know them (the old app,
+    /// Quill), and then the text wins.
+    pub fn description_doc(&self) -> Vec<Block> {
+        if !self.description_blocks.is_empty() && blocks_text(&self.description_blocks) == self.description {
+            return self.description_blocks.clone();
+        }
+        text_blocks(&self.description)
     }
 
     pub fn has_description(&self) -> bool {
@@ -204,6 +219,7 @@ pub fn parse(raw: &str) -> Option<TaskData> {
         subtasks,
         column: str_of(&m, "columnId").map(str::trim).filter(|c| !c.is_empty()).map(str::to_string),
         description: str_of(&m, "description").unwrap_or("").to_string(),
+        description_blocks: m.get("descriptionBlocks").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
         start: str_of(&m, "startDate").map(str::trim).filter(|d| !d.is_empty()).map(str::to_string),
         blocked_reason: str_of(&m, "blockedReason").unwrap_or("").to_string(),
         time_spent: int_of(&m, "timeSpentMinutes"),
@@ -237,7 +253,10 @@ pub enum Edit {
     Recurrence(Option<&'static str>),
     /// Free text; empty removes `description`, as the old app does.
     Description(String),
-    /// `None` removes the start date (a `YYYY-MM-DD` date otherwise).
+    /// The description as blocks: `description` gets them as Markdown lines (what the old app, Quill and search
+    /// read) and `descriptionBlocks` the blocks themselves when that text does not give them back exactly.
+    DescriptionDoc(Vec<Block>),
+    /// `None` removes the start date (`YYYY-MM-DD`, or with a `THH:MM` time part).
     Start(Option<String>),
     /// `HH:MM` for the due date (needs one; `None` drops the time and keeps the day).
     DueTime(Option<String>),
@@ -390,6 +409,14 @@ pub fn apply(raw: &str, edit: &Edit) -> Option<String> {
             }
         },
         Edit::Description(d) => put(&mut m, "description", (!d.trim().is_empty()).then(|| Value::from(d.as_str()))),
+        Edit::DescriptionDoc(blocks) => {
+            let text = blocks_text(blocks);
+            let blank = blocks.iter().all(|b| b.text.trim().is_empty() && b.kind == "paragraph");
+            // Plain lines of text come back the same from `description` alone.
+            let plain = blank || same_blocks(&text_blocks(&text), blocks);
+            put(&mut m, "description", (!blank).then(|| Value::from(text)));
+            put(&mut m, "descriptionBlocks", if plain { None } else { serde_json::to_value(blocks).ok() });
+        }
         Edit::Start(d) => put(&mut m, "startDate", d.as_deref().map(Value::from)),
         Edit::DueTime(t) => {
             // The time belongs to a day: without a due date there is nothing to change.
@@ -464,8 +491,76 @@ pub fn priority_label(p: TaskPriority) -> &'static str {
     }
 }
 
-/// The three values the old block menu offers.
-pub const PRIORITY_CHOICES: [(&str, &str); 3] = [("low", "Baja"), ("medium", "Media"), ("high", "Alta")];
+/// Every priority a task can have, from least to most.
+pub const PRIORITY_CHOICES: [(&str, &str); 5] = [("lowest", "Mínima"), ("low", "Baja"), ("medium", "Media"), ("high", "Alta"), ("highest", "Máxima")];
+
+/// The edits that store `stamp` (a day, with or without a time) as the due date.
+pub fn due_edits(stamp: Option<&str>) -> Vec<Edit> {
+    let (day, time) = split_stamp(stamp);
+    if day.is_none() { vec![Edit::Due(None)] } else { vec![Edit::Due(day), Edit::DueTime(time)] }
+}
+
+/// Whether two descriptions say the same (block ids do not count: they are new on every read).
+pub fn same_blocks(a: &[Block], b: &[Block]) -> bool {
+    let body = |b: &Block| (b.kind.clone(), b.text.clone(), b.checked, b.extra.clone());
+    a.iter().map(body).eq(b.iter().map(body))
+}
+
+/// Blocks of a description as text: one Markdown line per block.
+pub fn blocks_text(blocks: &[Block]) -> String {
+    crate::composite_view::inner_lines(blocks).join("\n").trim_end().to_string()
+}
+
+/// A stored description as blocks. Plain text: one paragraph per line, exactly as written; text with Markdown
+/// (lists, headings, code…) goes through the Markdown importer.
+pub fn text_blocks(text: &str) -> Vec<Block> {
+    let id = || composite::new_inner_id("desc");
+    if text.trim().is_empty() {
+        return vec![composite::inner_block(id(), "paragraph", "")];
+    }
+    let read = folio_interop::markdown_to_blocks(text);
+    let markdown = read.iter().any(|b| b.kind != "paragraph") && read.iter().all(|b| composite::column_kind_ok(&b.kind));
+    if !markdown {
+        return text.lines().map(|l| composite::inner_block(id(), "paragraph", l)).collect();
+    }
+    read.into_iter()
+        .map(|mut b| {
+            b.id = id();
+            b.depth = 0;
+            b
+        })
+        .collect()
+}
+
+/// Split a stored date (`YYYY-MM-DD`, with or without a `THH:MM` part) into its day and its time.
+pub fn split_stamp(raw: Option<&str>) -> (Option<String>, Option<String>) {
+    let Some(raw) = raw else { return (None, None) };
+    let time = raw.get(10..).and_then(|r| r.strip_prefix('T')).and_then(|r| r.get(..5)).filter(|t| t.as_bytes()[2] == b':');
+    (normalize_due(raw), time.map(str::to_string))
+}
+
+/// The stored form of a day and an optional time.
+pub fn join_stamp(day: &str, time: Option<&str>) -> String {
+    match time {
+        Some(t) => format!("{day}T{t}"),
+        None => day.to_string(),
+    }
+}
+
+/// A date, a time or both, typed by the user (`mañana 9:30`, `24/12`, `18:00`): what was given of each.
+pub fn parse_when_input(input: &str, today: i64) -> Option<(Option<String>, Option<String>)> {
+    let s = input.trim();
+    if let Some(d) = parse_date_input(s, today) {
+        return Some((Some(d), None));
+    }
+    let timed = |t: &str| if t.contains(':') || t.to_lowercase().contains('h') { parse_time_input(t) } else { None };
+    if let Some(t) = timed(s) {
+        return Some((None, Some(t)));
+    }
+    let (d, t) = s.rsplit_once(char::is_whitespace)?;
+    let d = d.trim().trim_end_matches(" a las").trim();
+    Some((Some(parse_date_input(d, today)?), Some(timed(t)?)))
+}
 
 /// `today` (a day count) plus `n` days as `YYYY-MM-DD`.
 pub fn iso_in(today: i64, n: i64) -> String {
@@ -551,6 +646,52 @@ pub fn parse_time_input(input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_description_keeps_its_blocks_and_stays_readable_as_text() {
+        let b = |kind: &str, text: &str| composite::inner_block(format!("id-{text}"), kind, text);
+        // Plain lines: only `description`, as the old app writes it, and back exactly.
+        let plain = apply("", &Edit::DescriptionDoc(vec![b("paragraph", "uno"), b("paragraph", ""), b("paragraph", "dos")])).unwrap();
+        let v = val(&plain);
+        assert_eq!(v["description"], "uno\n\ndos");
+        assert!(v.get("descriptionBlocks").is_none());
+        let doc = parse(&plain).unwrap().description_doc();
+        assert_eq!(doc.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(), ["uno", "", "dos"]);
+        // Lists, headings and boxes: the text alone gives them back.
+        let mut done = b("todo", "llamar");
+        done.checked = Some(true);
+        let mut blocks = vec![b("h2", "Plan"), done, b("bullet", "punto")];
+        let rich = apply(&plain, &Edit::DescriptionDoc(blocks.clone())).unwrap();
+        assert_eq!(val(&rich)["description"], "## Plan\n- [x] llamar\n- punto");
+        assert!(same_blocks(&parse(&rich).unwrap().description_doc(), &blocks));
+        // What the text cannot say is kept as blocks.
+        blocks[2].extra.insert("color".into(), Value::from("rojo"));
+        let rich = apply(&plain, &Edit::DescriptionDoc(blocks.clone())).unwrap();
+        assert_eq!(val(&rich)["description"], "## Plan\n- [x] llamar\n- punto");
+        assert_eq!(parse(&rich).unwrap().description_doc(), blocks);
+        // Changed by something that only knows the text: the text wins.
+        let outside = apply(&rich, &Edit::Description("- otra".into())).unwrap();
+        let doc = parse(&outside).unwrap().description_doc();
+        assert_eq!((doc.len(), doc[0].kind.as_str(), doc[0].text.as_str()), (1, "bullet", "otra"));
+        // Emptied: both keys go.
+        let none = val(&apply(&rich, &Edit::DescriptionDoc(vec![b("paragraph", "")])).unwrap());
+        assert!(none.get("description").is_none() && none.get("descriptionBlocks").is_none());
+    }
+
+    #[test]
+    fn typed_dates_with_a_time() {
+        let today = days_from_civil(2026, 12, 16);
+        let w = |s: &str| parse_when_input(s, today);
+        let d = |a: &str| Some(a.to_string());
+        assert_eq!(w("mañana 9:30"), Some((d("2026-12-17"), d("09:30"))));
+        assert_eq!(w("24/12 a las 18h"), Some((d("2026-12-24"), d("18:00"))));
+        assert_eq!(w("24/12"), Some((d("2026-12-24"), None)));
+        assert_eq!(w("7:05"), Some((None, d("07:05"))));
+        assert_eq!(w("pronto"), None);
+        assert_eq!(split_stamp(Some("2026-12-17T09:30:00")), (d("2026-12-17"), d("09:30")));
+        assert_eq!(split_stamp(Some("2026-12-17")), (d("2026-12-17"), None));
+        assert_eq!(join_stamp("2026-12-17", Some("09:30")), "2026-12-17T09:30");
+    }
 
     #[test]
     fn typed_minutes_and_times() {

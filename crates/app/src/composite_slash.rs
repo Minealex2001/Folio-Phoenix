@@ -276,7 +276,7 @@ mod tests {
         let labels = |q: &str| filter(q, &none).iter().map(|i| i.label).collect::<Vec<_>>();
         assert!(labels("titulo").starts_with(&["Título 1", "Título 2", "Título 3"]));
         assert_eq!(labels("latex"), vec!["Ecuación"]);
-        assert_eq!(labels("todo"), vec!["Tarea"]);
+        assert_eq!(labels("todo"), vec!["Casilla"]);
         assert!(labels("tabla").is_empty(), "no tables in a column");
         assert!(labels("kanban").is_empty());
         let mut recent = HashMap::new();

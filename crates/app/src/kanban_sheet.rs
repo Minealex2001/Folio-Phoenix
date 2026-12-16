@@ -7,9 +7,8 @@
 
 use std::collections::HashSet;
 
-use folio_store::TaskPriority;
-use folio_ui::motion::{Edge, anim, present, replay_id, slide_in};
-use folio_ui::overlays::floating;
+use folio_ui::motion::{Edge, Presence, anim, present, replay_id, slide_in};
+use folio_ui::overlays::{Popover, floating, floating_presence};
 use folio_ui::primitives::{Avatar, Checkbox, ControlSize, Switch};
 use folio_ui::{Icon, IconName, Tokens, mix};
 use gpui::{
@@ -17,56 +16,67 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 
-use crate::clock::{long_date, short_date};
+use crate::clock::{compact_date, parse_iso};
+use crate::composite_view::{self, CompositeEvent, CompositeView, Mode};
 use crate::editor::{EditorEvent, TextEditor};
 use crate::field::{FieldEvent, TextField};
 use crate::textarea::TextArea;
 use crate::kanban::{self, Card, ConfigEdit, Group, Sort, Preset};
 use crate::kanban_board::{BoardEvent, BoardView, Host, MenuState, to_argb, tint_color};
 use crate::task_block::{self, Edit, Status, Subtask, TaskData};
+use crate::task_when::{self, WhenAct};
 use crate::theme::Theme;
 
 /// The single-line text fields of the sheet (task ones, and those of the open subtask).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldKind {
-    Start,
-    DueTime,
     Reason,
     Spent,
     Estimate,
     Points,
     Rule,
-    SubStart,
-    SubDue,
     SubTime,
 }
+
+/// The dates a picker can be open on (the `Sub*` ones are those of the expanded subtask).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhenKind {
+    Start,
+    Due,
+    SubStart,
+    SubDue,
+}
+
+/// The open day and time picker.
+pub struct WhenPop {
+    pub kind: WhenKind,
+    pub at: Point<Pixels>,
+    /// Month shown.
+    pub month: (i64, u32),
+}
+
+/// How long typing in the description may go unsaved.
+const DESC_SAVE: std::time::Duration = std::time::Duration::from_millis(700);
 
 /// What a field shows for the stored data.
 fn field_text(kind: FieldKind, d: &TaskData, sub: Option<&Subtask>) -> String {
     let pts = |p: f64| if p.fract() == 0. { format!("{}", p as i64) } else { format!("{p}") };
     match kind {
-        FieldKind::Start => d.start.clone().unwrap_or_default(),
-        FieldKind::DueTime => d.due_time().unwrap_or("").to_string(),
         FieldKind::Reason => d.blocked_reason.clone(),
         FieldKind::Spent => d.time_spent.map(task_block::fmt_minutes).unwrap_or_default(),
         FieldKind::Estimate => d.estimate.map(task_block::fmt_minutes).unwrap_or_default(),
         FieldKind::Points => d.story_points.map(pts).unwrap_or_default(),
         FieldKind::Rule => d.recurring_rule.clone().unwrap_or_default(),
-        FieldKind::SubStart => sub.and_then(|s| s.start.clone()).unwrap_or_default(),
-        FieldKind::SubDue => sub.and_then(|s| s.due.clone()).unwrap_or_default(),
         FieldKind::SubTime => sub.and_then(|s| s.time_spent).map(task_block::fmt_minutes).unwrap_or_default(),
     }
 }
 
 /// The edit a typed value stands for (`sub` is the subtask the `Sub*` kinds act on); `Err` when
 /// the text is not valid for that field.
-fn field_edit(kind: FieldKind, text: &str, today: i64, sub: usize) -> Result<Edit, ()> {
+fn field_edit(kind: FieldKind, text: &str, sub: usize) -> Result<Edit, ()> {
     let t = text.trim();
-    let date = || if t.is_empty() { Ok(None) } else { task_block::parse_date_input(t, today).map(Some).ok_or(()) };
     let mins = || if t.is_empty() { Ok(None) } else { task_block::parse_minutes(t).map(Some).ok_or(()) };
     Ok(match kind {
-        FieldKind::Start => Edit::Start(date()?),
-        FieldKind::DueTime => Edit::DueTime(if t.is_empty() { None } else { Some(task_block::parse_time_input(t).ok_or(())?) }),
         FieldKind::Reason => Edit::BlockedReason(t.to_string()),
         FieldKind::Spent => Edit::TimeSpent(mins()?),
         FieldKind::Estimate => Edit::Estimate(mins()?),
@@ -76,8 +86,6 @@ fn field_edit(kind: FieldKind, text: &str, today: i64, sub: usize) -> Result<Edi
             Some(t.replace(',', ".").parse::<f64>().ok().filter(|p| p.is_finite() && *p >= 0.).ok_or(())?)
         }),
         FieldKind::Rule => Edit::RecurringRule(Some(t.to_string()).filter(|r| !r.is_empty())),
-        FieldKind::SubStart => Edit::SubStart(sub, date()?),
-        FieldKind::SubDue => Edit::SubDue(sub, date()?),
         FieldKind::SubTime => Edit::SubTime(sub, mins()?),
     })
 }
@@ -122,12 +130,21 @@ pub struct SubDetail {
 pub struct Sheet {
     pub key: String,
     pub title: Entity<TextEditor>,
-    pub date: Entity<TextField>,
+    /// The date picker: what it is open on, its presence, the typed date and the time list's scroll.
+    pub when: Option<WhenPop>,
+    pub when_presence: Presence,
+    pub when_field: Entity<TextField>,
+    pub when_scroll: ScrollHandle,
     pub assignee: Entity<TextField>,
     pub tag: Entity<TextField>,
     pub fields: Vec<FieldSlot>,
-    pub description: Entity<TextEditor>,
+    /// The description, edited as a small page of blocks.
+    pub description: Entity<CompositeView>,
+    /// The stored description last shown, and the last one this sheet wrote.
     pub shown_desc: String,
+    pub sent_desc: Option<String>,
+    /// Pending save of what is being typed in the description.
+    pub desc_save: Option<gpui::Task<()>>,
     pub sub_new: Entity<TextArea>,
     pub rows: Vec<SubRow>,
     pub detail: Option<SubDetail>,
@@ -228,22 +245,23 @@ impl BoardView {
                 let _ = &k;
             }
         }));
-        let date = cx.new(|cx| TextField::plain("kb-sheet-date", "24/12, mañana, +3", cx));
-        let k = key.clone();
-        subs.push(cx.subscribe(&date, move |this, f, ev: &FieldEvent, cx| match ev {
+        let when_field = cx.new(|cx| TextField::plain("kb-when-typed", "O escríbela: mañana 9:30", cx).max_chars(40));
+        subs.push(cx.subscribe_in(&when_field, window, move |this, f, ev: &FieldEvent, window, cx| match ev {
             FieldEvent::Submit => {
-                let today = this.data.clock.today();
                 let typed = f.read(cx).value().to_string();
-                if typed.trim().is_empty() {
-                    this.edit_card(&k, vec![Edit::Due(None)], cx);
-                } else if let Some(d) = task_block::parse_date_input(&typed, today) {
-                    this.edit_card(&k, vec![Edit::Due(Some(d))], cx);
-                    f.update(cx, |f, cx| f.clear(cx));
-                } else {
-                    f.update(cx, |f, cx| f.fail(cx));
+                match task_block::parse_when_input(&typed, this.data.clock.today()) {
+                    Some((day, time)) => {
+                        // Both at once, so it is one undo step.
+                        let cur = this.when_now();
+                        let (d0, t0) = task_block::split_stamp(cur.as_deref());
+                        let day = day.or(d0).unwrap_or_else(|| this.data.clock.today_iso());
+                        this.write_when(Some(task_block::join_stamp(&day, time.or(t0).as_deref())), cx);
+                        this.close_when(window, cx);
+                    }
+                    None => f.update(cx, |f, cx| f.fail(cx)),
                 }
             }
-            FieldEvent::Escape => this.close_sheet(cx),
+            FieldEvent::Escape => this.close_when(window, cx),
             FieldEvent::Changed => {}
         }));
         let assignee_field = cx.new(|cx| TextField::plain("kb-sheet-assignee", "Sin asignar", cx).max_chars(40));
@@ -273,8 +291,6 @@ impl BoardView {
         // The fields that show a stored value.
         let mut fields = Vec::new();
         for (kind, id, hint, max) in [
-            (FieldKind::Start, "kb-sheet-start", "Sin fecha de inicio", 24),
-            (FieldKind::DueTime, "kb-sheet-dtime", "Sin hora, ej. 09:30", 8),
             (FieldKind::Reason, "kb-sheet-reason", "¿Qué la bloquea?", 200),
             (FieldKind::Spent, "kb-sheet-spent", "Ej. 1h 30m", 12),
             (FieldKind::Estimate, "kb-sheet-est", "Ej. 2h", 12),
@@ -285,17 +301,16 @@ impl BoardView {
             let entity = self.make_field(id, hint, max, &shown, kind, &mut subs, cx);
             fields.push(FieldSlot { kind, entity, shown });
         }
-        let description = self.quiet_editor(&data.description, window, cx);
-        subs.push(cx.subscribe_in(&description, window, |this, ed, ev: &EditorEvent, window, cx| match ev {
-            // Enter is a new line here; the text is kept when the focus leaves.
-            EditorEvent::Enter => ed.update(cx, |e, cx| e.insert_text("\n", window, cx)),
-            EditorEvent::Blurred => this.commit_description(cx),
-            EditorEvent::Moved => this.take_focus(ed, window, cx),
-            EditorEvent::Escape => {
+        let description = cx.new(|cx| CompositeView::new(Mode::Document, composite_view::document_source(data.description_doc()), window, cx));
+        subs.push(cx.subscribe_in(&description, window, |this, _, ev: &CompositeEvent, window, cx| match ev {
+            CompositeEvent::Write { typing: true, .. } => this.save_description_soon(cx),
+            CompositeEvent::Write { .. } | CompositeEvent::Seal => this.commit_description(cx),
+            CompositeEvent::Done => {
                 this.commit_description(cx);
                 window.focus(&this.focus, cx);
             }
-            _ => {}
+            CompositeEvent::Resized | CompositeEvent::Focused => cx.notify(),
+            CompositeEvent::Insert(_) | CompositeEvent::Leave { .. } => {}
         }));
         let sub_new = cx.new(|cx| TextArea::new("kb-sheet-subnew", "Añadir subtarea…", cx).max_chars(200));
         subs.push(cx.subscribe(&sub_new, move |this, f, ev: &FieldEvent, cx| match ev {
@@ -312,12 +327,17 @@ impl BoardView {
         self.sheet = Some(Sheet {
             key,
             title: editor,
-            date,
+            when: None,
+            when_presence: Presence::new(false),
+            when_field,
+            when_scroll: ScrollHandle::new(),
             assignee: assignee_field,
             tag,
             fields,
             description,
             shown_desc: data.description.clone(),
+            sent_desc: None,
+            desc_save: None,
             sub_new,
             rows: Vec::new(),
             detail: None,
@@ -375,11 +395,196 @@ impl BoardView {
     }
 
     fn commit_description(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = &self.sheet else { return };
-        let (key, text) = (s.key.clone(), s.description.read(cx).text().trim_end().to_string());
-        if self.card(&key).is_some_and(|c| c.data.description.trim_end() != text) {
-            self.edit_card(&key, vec![Edit::Description(text)], cx);
+        let Some(s) = self.sheet.as_mut() else { return };
+        s.desc_save = None;
+        let (key, blocks) = (s.key.clone(), composite_view::document_blocks(s.description.read(cx).source()));
+        if self.card(&key).is_some_and(|c| !task_block::same_blocks(&c.data.description_doc(), &blocks)) {
+            let text = task_block::blocks_text(&blocks);
+            if let Some(s) = self.sheet.as_mut() {
+                s.sent_desc = Some(text);
+            }
+            self.edit_card(&key, vec![Edit::DescriptionDoc(blocks)], cx);
         }
+    }
+
+    /// Typing in the description: saved when it pauses.
+    fn save_description_soon(&mut self, cx: &mut Context<Self>) {
+        let task = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DESC_SAVE).await;
+            this.update(cx, |b, cx| b.commit_description(cx)).ok();
+        });
+        if let Some(s) = self.sheet.as_mut() {
+            s.desc_save = Some(task);
+        }
+    }
+
+    // ------------------------------------------------------------------ dates
+
+    /// The stored date `kind` of the sheet's task (or of its expanded subtask).
+    fn stamp_of(&self, kind: WhenKind) -> Option<String> {
+        let s = self.sheet.as_ref()?;
+        let d = &self.card(&s.key)?.data;
+        let sub = || d.subtasks.get(self.sub_index(&s.detail.as_ref()?.key)?);
+        match kind {
+            WhenKind::Start => d.start.clone(),
+            WhenKind::Due => d.due.clone(),
+            WhenKind::SubStart => sub()?.start.clone(),
+            WhenKind::SubDue => sub()?.due.clone(),
+        }
+    }
+
+    /// The stored date the open picker is on.
+    fn when_now(&self) -> Option<String> {
+        self.stamp_of(self.sheet.as_ref()?.when.as_ref()?.kind)
+    }
+
+    fn open_when(&mut self, kind: WhenKind, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let cur = self.stamp_of(kind);
+        let (day, time) = task_block::split_stamp(cur.as_deref());
+        let month = task_when::first_month(day.as_deref(), self.data.clock.today());
+        let hold = folio_ui::tokens(cx).motion_base;
+        self.menu = None;
+        let Some(s) = self.sheet.as_mut() else { return };
+        s.when_field.update(cx, |f, cx| f.clear(cx));
+        task_when::reveal_time(&s.when_scroll, time.as_deref());
+        s.when = Some(WhenPop { kind, at, month });
+        s.when_presence.set(true, hold, cx);
+        cx.notify();
+    }
+
+    fn close_when(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hold = folio_ui::tokens(cx).motion_base;
+        if let Some(s) = self.sheet.as_mut() {
+            s.when_presence.set(false, hold, cx);
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Store the date the picker is on.
+    fn write_when(&mut self, stamp: Option<String>, cx: &mut Context<Self>) {
+        let Some(kind) = self.sheet.as_ref().and_then(|s| s.when.as_ref()).map(|w| w.kind) else { return };
+        self.write_stamp(kind, stamp, cx);
+    }
+
+    fn write_stamp(&mut self, kind: WhenKind, stamp: Option<String>, cx: &mut Context<Self>) {
+        let Some(s) = &self.sheet else { return };
+        let key = s.key.clone();
+        if self.stamp_of(kind) == stamp {
+            return;
+        }
+        let ix = s.detail.as_ref().and_then(|d| self.sub_index(&d.key));
+        let edits: Vec<Edit> = match kind {
+            WhenKind::Start => vec![Edit::Start(stamp)],
+            WhenKind::Due => task_block::due_edits(stamp.as_deref()),
+            WhenKind::SubStart => ix.map(|i| Edit::SubStart(i, stamp)).into_iter().collect(),
+            WhenKind::SubDue => ix.map(|i| Edit::SubDue(i, stamp)).into_iter().collect(),
+        };
+        self.edit_card(&key, edits, cx);
+    }
+
+    fn on_when(&mut self, act: WhenAct, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(stamp) = task_when::after(self.when_now().as_deref(), &act, self.data.clock.today()) {
+            self.write_when(stamp, cx);
+        }
+        if let Some(w) = self.sheet.as_mut().and_then(|s| s.when.as_mut()) {
+            match &act {
+                WhenAct::Month(by) => w.month = task_when::shift_month(w.month, *by),
+                WhenAct::Day(d) => w.month = task_when::first_month(Some(d), 0),
+                _ => {}
+            }
+        }
+        if act == WhenAct::Clear {
+            self.close_when(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The open picker, over the sheet.
+    pub(crate) fn render_when(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let s = self.sheet.as_ref()?;
+        let w = s.when.as_ref()?;
+        let cur = self.when_now();
+        let me = cx.entity().downgrade();
+        let on = {
+            let me = me.clone();
+            std::rc::Rc::new(move |a: WhenAct, window: &mut Window, cx: &mut gpui::App| {
+                me.update(cx, |b, cx| b.on_when(a, window, cx)).ok();
+            })
+        };
+        let body = task_when::panel("kb-when", cur.as_deref(), w.month, self.data.clock.today(), &s.when_scroll, s.when_field.clone().into_any_element(), on, cx);
+        // A real press must not take the focus from the layer before the click lands.
+        let body = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(Popover::new().child(body));
+        floating_presence(
+            w.at,
+            body,
+            &s.when_presence,
+            move |window, cx| {
+                me.update(cx, |b, cx| b.close_when(window, cx)).ok();
+            },
+            cx,
+        )
+    }
+
+    /// The button that shows a date and opens its picker, and the cross that removes it.
+    fn when_button(&self, t: &Tokens, kind: WhenKind, empty: &'static str, overdue: bool, cx: &Context<Self>) -> AnyElement {
+        let (day, time) = task_block::split_stamp(self.stamp_of(kind).as_deref());
+        let year = folio_store::queries::civil_from_days(self.data.clock.today()).0;
+        let text = day.as_deref().and_then(parse_iso).map(|n| {
+            let week = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"][crate::clock::weekday(n)];
+            let date = format!("{week}, {}", compact_date(n, year));
+            match &time {
+                Some(tm) => format!("{date} · {tm}"),
+                None => date,
+            }
+        });
+        let set = text.is_some();
+        let fg = if overdue {
+            t.danger_text
+        } else if set {
+            t.text
+        } else {
+            t.text_faint
+        };
+        let hover = t.surface_raised_hover;
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space_1)
+            .child(
+                folio_ui::tap(SharedString::from(format!("kb-when-{kind:?}")))
+                    .h(px(30.))
+                    .px(t.space_2_5)
+                    .flex()
+                    .items_center()
+                    .gap(t.space_2)
+                    .rounded(t.radius_sm)
+                    .border_1()
+                    .border_color(if overdue { t.danger_border } else { t.border })
+                    .text_size(t.text_sm)
+                    .text_color(fg)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(Icon::new(IconName::Calendar).size(t.icon_sm).color(if overdue { t.danger } else { t.text_faint }))
+                    .child(SharedString::from(text.unwrap_or_else(|| empty.to_string())))
+                    .when(overdue, |d| d.child("· Vencida"))
+                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| this.open_when(kind, ev.position(), cx))),
+            )
+            .when(set, |d| {
+                d.child(
+                    folio_ui::tap(SharedString::from(format!("kb-when-x-{kind:?}")))
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(t.radius_sm)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .child(Icon::new(IconName::X).size(t.icon_xs).color(t.text_faint))
+                        .on_click(cx.listener(move |this, _, _, cx| this.write_stamp(kind, None, cx))),
+                )
+            })
+            .into_any_element()
     }
 
     fn sub_index(&self, key: &str) -> Option<usize> {
@@ -413,7 +618,7 @@ impl BoardView {
     fn field_of(&self, kind: FieldKind) -> Option<(Entity<TextArea>, usize)> {
         let s = self.sheet.as_ref()?;
         match kind {
-            FieldKind::SubStart | FieldKind::SubDue | FieldKind::SubTime => {
+            FieldKind::SubTime => {
                 let det = s.detail.as_ref()?;
                 let slot = det.fields.iter().find(|f| f.kind == kind)?;
                 Some((slot.entity.clone(), self.sub_index(&det.key)?))
@@ -426,11 +631,10 @@ impl BoardView {
     fn commit_field(&mut self, kind: FieldKind, cx: &mut Context<Self>) {
         let Some((f, ix)) = self.field_of(kind) else { return };
         let Some(key) = self.sheet.as_ref().map(|s| s.key.clone()) else { return };
-        let today = self.data.clock.today();
-        match field_edit(kind, f.read(cx).value(), today, ix) {
+        match field_edit(kind, f.read(cx).value(), ix) {
             Ok(edit) => {
                 let stored = self.card(&key).map(|c| field_text(kind, &c.data, c.data.subtasks.get(ix))).unwrap_or_default();
-                if field_edit(kind, &stored, today, ix).as_ref() != Ok(&edit) {
+                if field_edit(kind, &stored, ix).as_ref() != Ok(&edit) {
                     self.edit_card(&key, vec![edit], cx);
                 }
             }
@@ -442,13 +646,13 @@ impl BoardView {
     pub(crate) fn flush_fields(&mut self, cx: &mut Context<Self>) {
         let Some(s) = &self.sheet else { return };
         let Some(card) = self.card(&s.key) else { return };
-        let (key, d, today) = (s.key.clone(), card.data.clone(), self.data.clock.today());
+        let (key, d) = (s.key.clone(), card.data.clone());
         let mut edits = Vec::new();
         let mut pending = |kind: FieldKind, f: &Entity<TextArea>, ix: usize, sub: Option<&Subtask>| {
             let typed = f.read(cx).value().to_string();
             let stored = field_text(kind, &d, sub);
-            if let Ok(e) = field_edit(kind, &typed, today, ix)
-                && field_edit(kind, &stored, today, ix).as_ref() != Ok(&e)
+            if let Ok(e) = field_edit(kind, &typed, ix)
+                && field_edit(kind, &stored, ix).as_ref() != Ok(&e)
             {
                 edits.push(e);
             }
@@ -472,6 +676,10 @@ impl BoardView {
         self.commit_description(cx);
         self.commit_sub_desc(cx);
         let hold = folio_ui::tokens(cx).motion_base;
+        if let Some(s) = self.sheet.as_mut() {
+            s.when_presence.set(false, hold, cx);
+        }
+        self.menu = None;
         self.sheet_presence.set(false, hold, cx);
         cx.notify();
     }
@@ -536,8 +744,6 @@ impl BoardView {
         let mut subs = Vec::new();
         let mut fields = Vec::new();
         for (kind, id, hint, max) in [
-            (FieldKind::SubStart, "kb-sub-start", "Sin inicio", 24),
-            (FieldKind::SubDue, "kb-sub-due", "Sin fecha, ej. mañana", 24),
             (FieldKind::SubTime, "kb-sub-time", "Ej. 30m", 12),
         ] {
             let shown = field_text(kind, &d, Some(&sub));
@@ -586,7 +792,21 @@ impl BoardView {
                 }
             }
         };
-        reload(&s.description, &mut s.shown_desc, &d.description, window, cx);
+        if s.shown_desc != d.description {
+            s.shown_desc = d.description.clone();
+            // What this sheet wrote coming back is not news (more may have been typed since).
+            if s.sent_desc.as_deref() != Some(d.description.as_str()) {
+                let src = composite_view::document_source(d.description_doc());
+                s.desc_save = None;
+                s.description.update(cx, |v, cx| v.set_source(&src, window, cx));
+            }
+            s.sent_desc = None;
+        }
+        s.description.update(cx, |v, cx| {
+            if v.is_editing() {
+                v.sync_focus(window, cx);
+            }
+        });
         let keys = row_keys(&d.subtasks);
         let mut old = std::mem::take(&mut s.rows);
         let mut rows = Vec::new();
@@ -663,7 +883,6 @@ impl BoardView {
         let _ = theme;
         let d = &card.data;
         let clock = self.data.clock;
-        let today = clock.today();
         let today_iso = clock.today_iso();
         let key = card.key.clone();
         let weak = cx.entity().downgrade();
@@ -746,65 +965,14 @@ impl BoardView {
         // Prioridad.
         let mut prio = div().flex().flex_wrap().gap(t.space_1);
         let cur = d.priority.map(kanban::priority_key);
-        let level = |p: Option<TaskPriority>| p.map(|p| match p {
-            TaskPriority::Highest | TaskPriority::High => "high",
-            TaskPriority::Medium => "medium",
-            TaskPriority::Low | TaskPriority::Lowest => "low",
-        });
-        for (i, (stored, text)) in [("", "Ninguna"), ("low", "Baja"), ("medium", "Media"), ("high", "Alta")].into_iter().enumerate() {
-            let on = if stored.is_empty() { cur.is_none() } else { level(d.priority) == Some(stored) };
-            let p = if stored.is_empty() { None } else { Some(stored) };
-            prio = prio.child(qd(format!("kb-sp-{i}").into(), text, on).on_click(edit(&key, vec![Edit::Priority(p)])));
+        prio = prio.child(qd("kb-sp-none".into(), "Ninguna", cur.is_none()).on_click(edit(&key, vec![Edit::Priority(None)])));
+        for (stored, text) in task_block::PRIORITY_CHOICES {
+            prio = prio.child(qd(format!("kb-sp-{stored}").into(), text, cur == Some(stored)).on_click(edit(&key, vec![Edit::Priority(Some(stored))])));
         }
-        // Fecha límite (and its time).
-        let due = d.due_date();
-        let mut dates = div().flex().flex_wrap().gap(t.space_1);
-        let quick: [(&str, Option<String>); 4] = [
-            ("Hoy", Some(task_block::iso_in(today, 0))),
-            ("Mañana", Some(task_block::iso_in(today, 1))),
-            ("Lunes", Some(task_block::next_week(today))),
-            ("Sin fecha", None),
-        ];
-        for (i, (text, date)) in quick.into_iter().enumerate() {
-            let on = if date.is_none() { due.is_none() } else { date == due };
-            dates = dates.child(qd(format!("kb-sd-{i}").into(), text, on).on_click(edit(&key, vec![Edit::Due(date)])));
-        }
-        let overdue = !d.done() && due.as_deref().is_some_and(|x| x < today_iso.as_str());
-        let due_line = due.as_deref().and_then(crate::clock::parse_iso).map(|day| {
-            div()
-                .flex()
-                .items_center()
-                .gap(t.space_2)
-                .text_size(t.text_sm)
-                .text_color(t.text)
-                .flex_wrap()
-                .child(SharedString::from(short_date(day, 0)))
-                .children(d.due_time().map(|tm| SharedString::from(format!("a las {tm}"))))
-                .when(overdue, |d| {
-                    d.child(
-                        div()
-                            .px(t.space_1_5)
-                            .py(px(1.))
-                            .rounded(t.radius_xs)
-                            .border_1()
-                            .border_color(t.danger_border)
-                            .bg(t.danger_soft)
-                            .text_size(t.text_xs)
-                            .text_color(t.danger_text)
-                            .child("Vencida"),
-                    )
-                })
-                .into_any_element()
-        });
-        let _ = long_date;
-        let date_block = div()
-            .flex()
-            .flex_col()
-            .gap(t.space_1_5)
-            .child(dates)
-            .children(due_line)
-            .child(div().w_full().child(sheet.date.clone()))
-            .when(due.is_some(), |c| c.child(field(FieldKind::DueTime)));
+        // Fecha límite e inicio: each a button that opens the day and time picker.
+        let overdue = !d.done() && d.due_date().is_some_and(|x| x.as_str() < today_iso.as_str());
+        let due_ctl = self.when_button(t, WhenKind::Due, "Elegir fecha y hora", overdue, cx);
+        let start_ctl = self.when_button(t, WhenKind::Start, "Elegir fecha y hora", false, cx);
         // Asignado.
         let assignee = div()
             .flex()
@@ -875,22 +1043,8 @@ impl BoardView {
             .when(d.blocked, |c| {
                 c.child(slide_in(div().w_full().child(field(FieldKind::Reason)), "kb-sheet-reason-in", t, Edge::Top, px(6.), t.motion_base))
             });
-        // Descripción.
-        let desc_empty = sheet.description.read(cx).text().is_empty();
-        let desc = div()
-            .relative()
-            .w_full()
-            .min_h(px(76.))
-            .px(t.space_2_5)
-            .py(t.space_2)
-            .rounded(t.radius_sm)
-            .border_1()
-            .border_color(t.border)
-            .bg(t.surface_sunken)
-            .text_size(t.text_md)
-            .on_mouse_down(MouseButton::Left, focus_on_press(sheet.description.clone(), cx))
-            .child(sheet.description.clone())
-            .when(desc_empty, |c| c.child(div().absolute().top(t.space_2).left(t.space_2_5).text_color(t.text_faint).child("Añade una descripción…")));
+        // Descripción: a small page inside the task, without a box and as tall as what it holds.
+        let desc = div().w_full().min_h(px(96.)).child(sheet.description.clone());
         let crumb = card.page.as_ref().map(|p| p.1.clone()).or_else(|| self.data.subtitle.clone());
         let body = div()
             .id("kb-sheet-body")
@@ -922,8 +1076,8 @@ impl BoardView {
                     .child(desc)
                     .child(row(t, label(t, IconName::CircleCheck, "Estado"), status_ctl.into_any_element()))
                     .child(row(t, label(t, IconName::Target, "Prioridad"), prio.into_any_element()))
-                    .child(row(t, label(t, IconName::Calendar, "Fecha límite"), date_block.into_any_element()))
-                    .child(row(t, label(t, IconName::Calendar, "Inicio"), field(FieldKind::Start)))
+                    .child(row(t, label(t, IconName::Calendar, "Fecha límite"), due_ctl))
+                    .child(row(t, label(t, IconName::Calendar, "Inicio"), start_ctl))
                     .child(row(t, label(t, IconName::User, "Asignado"), assignee.into_any_element()))
                     .child(row(t, label(t, IconName::Tag, "Etiquetas"), tags.into_any_element()))
                     .child(row(t, label(t, IconName::RefreshCw, "Repetición"), rep.into_any_element()))
@@ -1012,8 +1166,9 @@ impl BoardView {
             (gpui::point(vp.width, px(0.)), gpui::Anchor::TopRight, width, vp.height)
         };
         Some(
-            gpui::deferred(gpui::anchored().position(at).anchor(anchor).child(div().w(w).h(h).child(panel)))
-                .with_priority(4)
+            // The lowest of the layers: its own menus, pickers and `/` menu (priority 1 and up) go over it.
+            gpui::deferred(gpui::anchored().position(at).anchor(anchor).child(div().occlude().w(w).h(h).child(panel)))
+                .with_priority(0)
                 .into_any_element(),
         )
     }
@@ -1141,17 +1296,11 @@ impl BoardView {
             div().w_full().children(e).into_any_element()
         };
         let key = self.sheet.as_ref().map(|x| x.key.clone()).unwrap_or_default();
-        let level = s.priority.map(|p| match p {
-            TaskPriority::Highest | TaskPriority::High => "high",
-            TaskPriority::Medium => "medium",
-            TaskPriority::Low | TaskPriority::Lowest => "low",
-        });
+        let cur = s.priority.map(kanban::priority_key);
         let mut prio = div().flex().flex_wrap().gap(t.space_1);
-        for (j, (stored, text)) in [("", "Ninguna"), ("low", "Baja"), ("medium", "Media"), ("high", "Alta")].into_iter().enumerate() {
-            let on = if stored.is_empty() { s.priority.is_none() } else { level == Some(stored) };
-            let p = if stored.is_empty() { None } else { Some(stored) };
+        for (j, (stored, text)) in std::iter::once((None, "Ninguna")).chain(task_block::PRIORITY_CHOICES.map(|(k, l)| (Some(k), l))).enumerate() {
             let k = key.clone();
-            prio = prio.child(chip(t, format!("kb-ssp-{j}").into(), text, on).on_click(cx.listener(move |this, _, _, cx| this.edit_card(&k, vec![Edit::SubPriority(i, p)], cx))));
+            prio = prio.child(chip(t, format!("kb-ssp-{j}").into(), text, cur == stored).on_click(cx.listener(move |this, _, _, cx| this.edit_card(&k, vec![Edit::SubPriority(i, stored)], cx))));
         }
         let empty = det.desc.read(cx).text().is_empty();
         let desc = div()
@@ -1178,8 +1327,8 @@ impl BoardView {
             .border_l_2()
             .border_color(t.border_subtle)
             .child(kv("Prioridad", prio.into_any_element()))
-            .child(kv("Inicio", field(FieldKind::SubStart)))
-            .child(kv("Vence", field(FieldKind::SubDue)))
+            .child(kv("Inicio", self.when_button(t, WhenKind::SubStart, "Elegir fecha y hora", false, cx)))
+            .child(kv("Vence", self.when_button(t, WhenKind::SubDue, "Elegir fecha y hora", false, cx)))
             .child(kv("Dedicado", field(FieldKind::SubTime)))
             .child(desc);
         slide_in(panel, replay_id(format!("kb-sub-det-{}", det.key), 0), t, Edge::Top, px(6.), t.motion_base).into_any_element()
@@ -1192,9 +1341,12 @@ impl BoardView {
         let weak = cx.entity().downgrade();
         let close = {
             let w = weak.clone();
-            move |_: &mut Window, cx: &mut gpui::App| {
+            move |window: &mut Window, cx: &mut gpui::App| {
                 w.update(cx, |b, cx| {
                     if b.menu.take().is_some() {
+                        if b.sheet_key().is_some() {
+                            window.focus(&b.focus, cx);
+                        }
                         cx.notify();
                     }
                 })
@@ -1222,6 +1374,10 @@ impl BoardView {
                 .on_click(move |_, window, cx| {
                     w.update(cx, |b, cx| {
                         b.menu = None;
+                        if b.sheet_key().is_some() {
+                            // The menu had the keyboard: give it back, or Escape would no longer close the sheet.
+                            window.focus(&b.focus, cx);
+                        }
                         act(b, window, cx);
                         cx.notify();
                     })
