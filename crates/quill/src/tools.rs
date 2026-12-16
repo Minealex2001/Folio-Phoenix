@@ -23,17 +23,27 @@ pub enum Action {
     OrganizePages,
     /// Create tasks, mark them done or not, change their date.
     Tasks,
-    /// Move a page to the trash (it can be restored).
+    /// Move a page to the trash, or bring one back from it (it can always be restored).
     Trash,
     /// Delete for ever (a page in the trash, or empty the trash). Always asks; no «siempre», no «nunca» kept.
     DeleteForever,
     /// Appearance settings only: theme, accent, title font. Never security, accounts, keys or Quill's own.
     Appearance,
+    /// Create, change or delete events of the notebook's own calendars (never an account's).
+    Calendar,
 }
 
 impl Action {
-    pub const ALL: [Action; 7] =
-        [Action::EditPage, Action::CreatePage, Action::OrganizePages, Action::Tasks, Action::Trash, Action::DeleteForever, Action::Appearance];
+    pub const ALL: [Action; 8] = [
+        Action::EditPage,
+        Action::CreatePage,
+        Action::OrganizePages,
+        Action::Tasks,
+        Action::Calendar,
+        Action::Trash,
+        Action::DeleteForever,
+        Action::Appearance,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -44,6 +54,7 @@ impl Action {
             Action::Trash => "trash",
             Action::DeleteForever => "delete_forever",
             Action::Appearance => "appearance",
+            Action::Calendar => "calendar",
         }
     }
 
@@ -58,9 +69,10 @@ impl Action {
             Action::CreatePage => "Crear páginas",
             Action::OrganizePages => "Organizar páginas",
             Action::Tasks => "Tareas",
-            Action::Trash => "Mover a la papelera",
+            Action::Trash => "Papelera",
             Action::DeleteForever => "Borrar para siempre",
             Action::Appearance => "Apariencia",
+            Action::Calendar => "Calendario",
         }
     }
 
@@ -320,6 +332,26 @@ pub const T_MOVER_A_PAPELERA: &str = "mover_a_papelera";
 pub const T_BORRAR_PARA_SIEMPRE: &str = "borrar_para_siempre";
 pub const T_VACIAR_PAPELERA: &str = "vaciar_papelera";
 pub const T_CAMBIAR_APARIENCIA: &str = "cambiar_apariencia";
+// reads and changes added later (read_more.rs, actions_more.rs)
+pub const T_LISTAR_PAPELERA: &str = "listar_papelera";
+pub const T_ENLACES_PAGINA: &str = "enlaces_pagina";
+pub const T_HISTORIAL_PAGINA: &str = "historial_pagina";
+pub const T_LISTAR_CALENDARIOS: &str = "listar_calendarios";
+pub const T_MOVER_BLOQUES: &str = "mover_bloques";
+pub const T_CAMBIAR_TIPO_BLOQUE: &str = "cambiar_tipo_bloque";
+pub const T_RESTAURAR_PAGINA: &str = "restaurar_pagina";
+pub const T_CAMBIAR_PROPIEDADES: &str = "cambiar_propiedades_pagina";
+pub const T_RESTAURAR_VERSION: &str = "restaurar_version";
+pub const T_CREAR_EVENTO: &str = "crear_evento";
+pub const T_EDITAR_EVENTO: &str = "editar_evento";
+pub const T_BORRAR_EVENTO: &str = "borrar_evento";
+
+/// Values of `cambiar_tipo_bloque.tipo` (the text kinds of the editor's «Convertir en»).
+pub const BLOCK_TYPES: [&str; 11] = ["parrafo", "titulo1", "titulo2", "titulo3", "lista", "lista_numerada", "casilla", "cita", "aviso", "desplegable", "codigo"];
+/// Values of `alcance` for an event of a series.
+pub const EVENT_SCOPES: [&str; 3] = ["serie", "solo_esta", "esta_y_siguientes"];
+/// Values of `crear_evento.repetir`.
+pub const REPEATS: [&str; 6] = ["no", "diaria", "laborables", "semanal", "mensual", "anual"];
 
 /// Values of `listar_tareas.filtro`.
 pub const TASK_FILTERS: [&str; 7] = ["pendientes", "hechas", "todas", "hoy", "atrasadas", "proximos_7_dias", "sin_fecha"];
@@ -340,11 +372,32 @@ fn en(desc: &str, values: &[&str]) -> Value {
     json!({"type": "string", "description": desc, "enum": values})
 }
 
+fn strings(desc: &str) -> Value {
+    json!({"type": "array", "items": {"type": "string"}, "description": desc})
+}
+
+/// A parameter whose name says it all (no description: the schemas count against small contexts).
+fn plain(ty: &str) -> Value {
+    json!({"type": ty})
+}
+
+fn plain_enum(values: &[&str]) -> Value {
+    json!({"type": "string", "enum": values})
+}
+
+fn plain_strings() -> Value {
+    json!({"type": "array", "items": {"type": "string"}})
+}
+
 fn obj(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required})
 }
 
-const PAGE_ARG: &str = "Id de la página (el que dan las fuentes o las herramientas). También vale su título exacto si es único.";
+const DAY: &str = "AAAA-MM-DD.";
+const HOUR: &str = "HH:MM.";
+const EVENT_ARG: &str = "Id (evento=… de listar_eventos).";
+
+const PAGE_ARG: &str = "Id de la página, o su título exacto si es único.";
 
 fn build() -> Vec<ToolDef> {
     vec![
@@ -352,16 +405,15 @@ fn build() -> Vec<ToolDef> {
         ToolDef {
             name: T_BUSCAR,
             description: "Busca en toda la libreta (páginas, tareas, reuniones y eventos) por palabras o por significado. \
-Devuelve fragmentos con el id de su página y de sus bloques. Úsala antes de responder si las fuentes no bastan, o para encontrar \
-el id de una página o bloque que quieras cambiar.",
-            parameters: obj(json!({"consulta": s("Qué buscar, en lenguaje natural o con palabras clave."), "limite": int("Máximo de fragmentos (1-20, por defecto 8).")}), &["consulta"]),
+Devuelve fragmentos con el id de su página y de sus bloques: úsala si las fuentes no bastan o para encontrar lo que quieras cambiar.",
+            parameters: obj(json!({"consulta": s("Qué buscar, en lenguaje natural o con palabras clave."), "limite": int("1-20; 8 por defecto.")}), &["consulta"]),
             action: None,
         },
         ToolDef {
             name: T_LEER_PAGINA,
             description: "Lee una página entera: su título y cada bloque con su id, su tipo y su texto, en orden. Si la página es larga \
 devuelve un trozo y dice desde qué bloque seguir.",
-            parameters: obj(json!({"pagina": s(PAGE_ARG), "desde": int("Número del primer bloque a leer (0 = el principio). Úsalo para seguir leyendo una página larga.")}), &["pagina"]),
+            parameters: obj(json!({"pagina": s(PAGE_ARG), "desde": int("Primer bloque a leer (0 = el principio), para seguir una página larga.")}), &["pagina"]),
             action: None,
         },
         ToolDef {
@@ -377,7 +429,7 @@ devuelve un trozo y dice desde qué bloque seguir.",
                 json!({
                     "filtro": en("Qué tareas: pendientes (por defecto), hechas, todas, hoy, atrasadas, proximos_7_dias o sin_fecha.", &TASK_FILTERS),
                     "pagina": s("Solo las de esta página (id o título). Vacío: todas."),
-                    "limite": int("Máximo de tareas (1-100, por defecto 30)."),
+                    "limite": int("1-100; 30 por defecto."),
                 }),
                 &[],
             ),
@@ -395,7 +447,7 @@ devuelve un trozo y dice desde qué bloque seguir.",
         ToolDef {
             name: T_RECORDAR,
             description: "Busca en la memoria de Quill (lo que ha aprendido del usuario en chats, notas y reuniones).",
-            parameters: obj(json!({"consulta": s("De qué quieres acordarte."), "limite": int("Máximo de recuerdos (1-20, por defecto 8).")}), &["consulta"]),
+            parameters: obj(json!({"consulta": s("De qué quieres acordarte."), "limite": int("1-20; 8 por defecto.")}), &["consulta"]),
             action: None,
         },
         ToolDef {
@@ -419,6 +471,30 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
             name: T_OLVIDAR_RECUERDO,
             description: "Olvida un recuerdo de la memoria de Quill porque el usuario lo pide o porque ya no es cierto y no hay nada que lo sustituya.",
             parameters: obj(json!({"id": int("Id del recuerdo (atributo recuerdo=… de una fuente de memoria).")}), &["id"]),
+            action: None,
+        },
+        ToolDef {
+            name: T_LISTAR_PAPELERA,
+            description: "Lista la papelera: id de cada página y cuándo se tiró.",
+            parameters: obj(json!({}), &[]),
+            action: None,
+        },
+        ToolDef {
+            name: T_ENLACES_PAGINA,
+            description: "Qué páginas enlazan a una página y a cuáles enlaza ella.",
+            parameters: obj(json!({"pagina": s(PAGE_ARG)}), &["pagina"]),
+            action: None,
+        },
+        ToolDef {
+            name: T_HISTORIAL_PAGINA,
+            description: "Versiones guardadas de una página, de la más nueva a la más antigua, con su id (para restaurar_version).",
+            parameters: obj(json!({"pagina": s(PAGE_ARG), "limite": int("1-50; 20 por defecto.")}), &["pagina"]),
+            action: None,
+        },
+        ToolDef {
+            name: T_LISTAR_CALENDARIOS,
+            description: "Lista los calendarios con su id y si Quill puede cambiar sus eventos.",
+            parameters: obj(json!({}), &[]),
             action: None,
         },
         // ---------------------------------------------------------------- changes
@@ -453,9 +529,9 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
             description: "Crea una página nueva con su contenido. El título debe describir el contenido.",
             parameters: obj(
                 json!({
-                    "titulo": s("Título de la página."),
+                    "titulo": plain("string"),
                     "markdown": s("Contenido inicial en Markdown sencillo (puede ir vacío)."),
-                    "padre": s("Id o título de la página dentro de la que crearla. Vacío: en la raíz."),
+                    "padre": s("Id o título de la página madre. Vacío: la raíz."),
                     "icono": s("Un emoji para la página (opcional)."),
                 }),
                 &["titulo"],
@@ -465,7 +541,7 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
         ToolDef {
             name: T_RENOMBRAR_PAGINA,
             description: "Cambia el título de una página.",
-            parameters: obj(json!({"pagina": s(PAGE_ARG), "titulo": s("El título nuevo.")}), &["pagina", "titulo"]),
+            parameters: obj(json!({"pagina": s(PAGE_ARG), "titulo": plain("string")}), &["pagina", "titulo"]),
             action: Some(Action::OrganizePages),
         },
         ToolDef {
@@ -474,7 +550,7 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
             parameters: obj(
                 json!({
                     "pagina": s(PAGE_ARG),
-                    "destino": s("Id o título de la página que será su nueva página madre. Vacío: la raíz de la libreta."),
+                    "destino": s("Id o título de la nueva página madre. Vacío: la raíz."),
                     "despues_de": s("Id de la página hermana tras la que colocarla. Vacío: al final."),
                 }),
                 &["pagina"],
@@ -495,7 +571,7 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
                     "pagina": s(PAGE_ARG),
                     "titulo": s("Qué hay que hacer."),
                     "vence": s("Fecha límite, AAAA-MM-DD (opcional)."),
-                    "prioridad": en("Prioridad (opcional).", &PRIORITIES),
+                    "prioridad": plain_enum(&PRIORITIES),
                     "descripcion": s("Detalles (opcional)."),
                     "despues_de": s("Id del bloque tras el que insertarla. Vacío: al final."),
                 }),
@@ -511,8 +587,8 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
                     "bloque": s("Id del bloque de la tarea o casilla."),
                     "hecha": {"type": "boolean", "description": "true: hecha; false: pendiente."},
                     "estado": en("Estado de una tarea (en_curso solo para tareas, no casillas).", &TASK_STATES),
-                    "titulo": s("Título nuevo."),
-                    "vence": s("Fecha límite nueva, AAAA-MM-DD. Cadena vacía: quitar la fecha."),
+                    "titulo": plain("string"),
+                    "vence": s("AAAA-MM-DD; vacía: quitar la fecha."),
                     "prioridad": {"type": "string", "description": "Prioridad nueva; «ninguna» la quita.", "enum": ["urgente", "alta", "media", "baja", "muy_baja", "ninguna"]},
                 }),
                 &["bloque"],
@@ -542,13 +618,110 @@ concreto, pasa su id en «sustituye» en vez de guardar uno nuevo.",
             description: "Cambia la apariencia de Folio: tema, color de acento o letra de los títulos. Nada más: ningún otro ajuste se puede cambiar.",
             parameters: obj(
                 json!({
-                    "tema": en("Tema.", &["oscuro", "claro", "sistema"]),
-                    "acento": en("Color de acento.", &["lima", "ambar", "azul", "violeta"]),
+                    "tema": plain_enum(&["oscuro", "claro", "sistema"]),
+                    "acento": plain_enum(&["lima", "ambar", "azul", "violeta"]),
                     "letra_titulos": en("Letra de los títulos de página: serif (con serifa) o sans (sin serifa).", &["serif", "sans"]),
                 }),
                 &[],
             ),
             action: Some(Action::Appearance),
+        },
+        ToolDef {
+            name: T_MOVER_BLOQUES,
+            description: "Cambia de sitio bloques dentro de su página, en el orden en que estaban.",
+            parameters: obj(
+                json!({
+                    "bloques": strings("Ids, de la misma página."),
+                    "despues_de": s("Id del bloque tras el que ponerlos, o principio, o final (por defecto)."),
+                }),
+                &["bloques"],
+            ),
+            action: Some(Action::EditPage),
+        },
+        ToolDef {
+            name: T_CAMBIAR_TIPO_BLOQUE,
+            description: "Convierte un bloque de texto en otro tipo conservando su texto.",
+            parameters: obj(json!({"bloque": s("Id del bloque."), "tipo": plain_enum(&BLOCK_TYPES)}), &["bloque", "tipo"]),
+            action: Some(Action::EditPage),
+        },
+        ToolDef {
+            name: T_RESTAURAR_PAGINA,
+            description: "Saca una página de la papelera (con sus subpáginas) y la devuelve a su sitio.",
+            parameters: obj(json!({"pagina": s("Id (de listar_papelera).")}), &["pagina"]),
+            action: Some(Action::Trash),
+        },
+        ToolDef {
+            name: T_CAMBIAR_PROPIEDADES,
+            description: "Cambia la cabecera de una página: descripción (vacía: quitarla), etiquetas, ancho completo o valores de sus propiedades.",
+            parameters: obj(
+                json!({
+                    "pagina": s(PAGE_ARG),
+                    "descripcion": plain("string"),
+                    "anadir_etiquetas": plain_strings(),
+                    "quitar_etiquetas": plain_strings(),
+                    "ancho_completo": plain("boolean"),
+                    "propiedades": {
+                        "type": "array",
+                        "description": "Propiedades que ya tiene. Casilla: sí/no; fecha: AAAA-MM-DD; varias opciones: con comas.",
+                        "items": obj(json!({"nombre": plain("string"), "valor": plain("string")}), &["nombre", "valor"]),
+                    },
+                }),
+                &["pagina"],
+            ),
+            action: Some(Action::OrganizePages),
+        },
+        ToolDef {
+            name: T_RESTAURAR_VERSION,
+            description: "Devuelve una página a una versión (id de historial_pagina); la de ahora queda guardada.",
+            parameters: obj(json!({"version": plain("integer")}), &["version"]),
+            action: Some(Action::EditPage),
+        },
+        ToolDef {
+            name: T_CREAR_EVENTO,
+            description: "Crea un evento en un calendario propio. Sin horas: todo el día (fecha_fin si dura varios); sin hora_fin: una hora.",
+            parameters: obj(
+                json!({
+                    "titulo": plain("string"),
+                    "fecha": s(DAY),
+                    "hora_inicio": s(HOUR),
+                    "hora_fin": s(HOUR),
+                    "fecha_fin": s(DAY),
+                    "calendario": s("Id o nombre; por defecto, el primero."),
+                    "lugar": plain("string"),
+                    "notas": plain("string"),
+                    "repetir": plain_enum(&REPEATS),
+                }),
+                &["titulo", "fecha"],
+            ),
+            action: Some(Action::Calendar),
+        },
+        ToolDef {
+            name: T_EDITAR_EVENTO,
+            description: "Cambia un evento de un calendario propio; solo lo que indiques (vacío quita lugar o notas). Si se repite, alcance es \
+obligatorio y, si no es la serie, repeticion dice qué día.",
+            parameters: obj(
+                json!({
+                    "evento": s(EVENT_ARG),
+                    "alcance": plain_enum(&EVENT_SCOPES),
+                    "repeticion": s(DAY),
+                    "titulo": plain("string"),
+                    "fecha": s(DAY),
+                    "hora_inicio": s(HOUR),
+                    "hora_fin": s(HOUR),
+                    "todo_el_dia": plain("boolean"),
+                    "lugar": plain("string"),
+                    "notas": plain("string"),
+                    "calendario": s("Id o nombre."),
+                }),
+                &["evento"],
+            ),
+            action: Some(Action::Calendar),
+        },
+        ToolDef {
+            name: T_BORRAR_EVENTO,
+            description: "Borra un evento de un calendario propio. Si se repite, alcance y repeticion como en editar_evento.",
+            parameters: obj(json!({"evento": s(EVENT_ARG), "alcance": plain_enum(&EVENT_SCOPES), "repeticion": s(DAY)}), &["evento"]),
+            action: Some(Action::Calendar),
         },
     ]
 }
@@ -572,6 +745,47 @@ pub fn to_spec(t: &ToolDef) -> ToolSpec {
 /// Every tool as provider specs.
 pub fn specs() -> Vec<ToolSpec> {
     all().iter().map(to_spec).collect()
+}
+
+/// From this context (tokens) a chat turn offers the whole registry; below it, [`COMPACT_TOOLS`] only.
+pub const FULL_TOOLS_MIN_CONTEXT: usize = 16_000;
+
+/// The tools a chat turn offers in a small context (8K): the reads and changes asked for most. Every schema costs
+/// room that a small context needs for the conversation and the sources; the rest (history, links, trash, the
+/// header, moving blocks, editing events…) comes from 16K. The MCP server always offers everything.
+pub const COMPACT_TOOLS: [&str; 23] = [
+    T_BUSCAR,
+    T_LEER_PAGINA,
+    T_LISTAR_PAGINAS,
+    T_LISTAR_TAREAS,
+    T_LISTAR_EVENTOS,
+    T_RECORDAR,
+    T_GUARDAR_RECUERDO,
+    T_OLVIDAR_RECUERDO,
+    T_ANADIR_BLOQUES,
+    T_EDITAR_BLOQUE,
+    T_BORRAR_BLOQUES,
+    T_CREAR_PAGINA,
+    T_RENOMBRAR_PAGINA,
+    T_MOVER_PAGINA,
+    T_CAMBIAR_ICONO,
+    T_CREAR_TAREA,
+    T_ACTUALIZAR_TAREA,
+    T_CREAR_EVENTO,
+    T_MOVER_A_PAPELERA,
+    T_BORRAR_PARA_SIEMPRE,
+    T_VACIAR_PAPELERA,
+    T_CAMBIAR_APARIENCIA,
+    T_LISTAR_CALENDARIOS,
+];
+
+/// The tools a chat turn offers to a model with this context (tokens): everything from
+/// [`FULL_TOOLS_MIN_CONTEXT`], [`COMPACT_TOOLS`] below.
+pub fn specs_for_context(context_tokens: usize) -> Vec<ToolSpec> {
+    if context_tokens >= FULL_TOOLS_MIN_CONTEXT {
+        return specs();
+    }
+    all().iter().filter(|t| COMPACT_TOOLS.contains(&t.name)).map(to_spec).collect()
 }
 
 /// Only the reads (a turn where changes are off, e.g. an MCP client without write access).
@@ -614,6 +828,18 @@ pub fn describe_call(call: &ToolCall) -> String {
         T_BORRAR_PARA_SIEMPRE => "Borrar para siempre".into(),
         T_VACIAR_PAPELERA => "Vaciar la papelera".into(),
         T_CAMBIAR_APARIENCIA => "Cambiar la apariencia".into(),
+        T_LISTAR_PAPELERA => "Mirando la papelera".into(),
+        T_ENLACES_PAGINA => "Mirando los enlaces de una página".into(),
+        T_HISTORIAL_PAGINA => "Mirando el historial de una página".into(),
+        T_LISTAR_CALENDARIOS => "Mirando los calendarios".into(),
+        T_MOVER_BLOQUES => "Mover bloques".into(),
+        T_CAMBIAR_TIPO_BLOQUE => "Cambiar el tipo de un bloque".into(),
+        T_RESTAURAR_PAGINA => "Sacar una página de la papelera".into(),
+        T_CAMBIAR_PROPIEDADES => "Cambiar la cabecera de una página".into(),
+        T_RESTAURAR_VERSION => "Restaurar una versión".into(),
+        T_CREAR_EVENTO => format!("Crear el evento {}", quoted(arg_str(call, "titulo"))),
+        T_EDITAR_EVENTO => "Cambiar un evento".into(),
+        T_BORRAR_EVENTO => "Borrar un evento".into(),
         _ => "Herramienta desconocida".into(),
     }
 }
@@ -656,7 +882,7 @@ mod tests {
     #[test]
     fn registry_is_closed_and_well_formed() {
         let names: Vec<&str> = all().iter().map(|t| t.name).collect();
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 33);
         let mut dedup = names.clone();
         dedup.sort();
         dedup.dedup();
@@ -668,11 +894,21 @@ mod tests {
             assert!(!t.description.is_empty());
             assert_eq!(to_spec(t).name, t.name);
         }
-        assert_eq!(all().iter().filter(|t| t.is_read()).count(), 6);
+        assert_eq!(all().iter().filter(|t| t.is_read()).count(), 10);
         assert_eq!(find(T_VACIAR_PAPELERA).unwrap().action, Some(Action::DeleteForever));
         assert!(find("delete_everything").is_none());
-        assert_eq!(read_specs().len(), 6);
-        assert_eq!(specs().len(), 21);
+        assert_eq!(read_specs().len(), 10);
+        // small contexts: a subset of the registry, the whole registry from 16K
+        assert_eq!(specs_for_context(8192).len(), COMPACT_TOOLS.len());
+        assert!(COMPACT_TOOLS.iter().all(|n| find(n).is_some()));
+        assert_eq!(specs_for_context(FULL_TOOLS_MIN_CONTEXT).len(), all().len());
+        assert_eq!(specs().len(), 33);
+        assert_eq!(find(T_CREAR_EVENTO).unwrap().action, Some(Action::Calendar));
+        assert_eq!(Action::from_id("calendar"), Some(Action::Calendar));
+        assert!(Action::Calendar.can_always());
+        for a in Action::ALL {
+            assert_eq!(Action::from_id(a.id()), Some(a));
+        }
         assert!(is_memory_write(T_GUARDAR_RECUERDO) && is_memory_write(T_OLVIDAR_RECUERDO) && !is_memory_write(T_RECORDAR));
     }
 
@@ -694,5 +930,10 @@ mod tests {
     fn describing_calls_shows_little() {
         let c = ToolCall { id: "1".into(), name: T_BUSCAR.into(), arguments: json!({"consulta": "presupuesto"}), raw: String::new(), valid_json: true };
         assert_eq!(describe_call(&c), "Buscando «presupuesto»");
+        // every tool of the registry has its own line
+        for t in all() {
+            let c = ToolCall { id: "1".into(), name: t.name.into(), arguments: json!({}), raw: String::new(), valid_json: true };
+            assert_ne!(describe_call(&c), "Herramienta desconocida", "{}", t.name);
+        }
     }
 }

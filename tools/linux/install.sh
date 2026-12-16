@@ -8,7 +8,13 @@ BIN="${1:-target/release/folio}"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 mkdir -p "$HOME/.local/bin" "$DATA/applications" "$DATA/mime/packages"
 install -m 755 "$BIN" "$HOME/.local/bin/folio"
-[ -f "$(dirname "$BIN")/folio-meeting-worker" ] && install -m 755 "$(dirname "$BIN")/folio-meeting-worker" "$HOME/.local/bin/"
+if [ -f "$(dirname "$BIN")/folio-meeting-worker" ]; then
+    install -m 755 "$(dirname "$BIN")/folio-meeting-worker" "$HOME/.local/bin/"
+    # its sherpa-onnx libraries go next to it (it looks for them in its own folder)
+    for l in libsherpa-onnx-c-api.so libonnxruntime.so; do
+        if [ -f "$(dirname "$BIN")/$l" ]; then install -m 644 "$(dirname "$BIN")/$l" "$HOME/.local/bin/"; fi
+    done
+fi
 sed "s|^Exec=folio|Exec=$HOME/.local/bin/folio|" tools/linux/folio.desktop > "$DATA/applications/folio.desktop"
 cp tools/linux/folio-mime.xml "$DATA/mime/packages/folio.xml"
 # The icon (Icon=folio in the launcher), rendered from assets/icon/folio.svg when cargo is at hand.

@@ -577,3 +577,52 @@ fn bench_vectors_20k() {
     assert_eq!(a, b);
     println!("BENCH vectors: store 20k×768 in {put:?}; top-40 from the store {from_store:?}/query; cache load {load:?}, top-40 in memory {in_memory:?}/query (incl. stamp check)");
 }
+
+/// The owner's bug at the index level: a chunk the embedding model refuses used to fail the whole batch,
+/// so the same chunks were sent again on every step, forever. Now the others get their vectors, the bad
+/// one is recorded and not sent again, and it is sent again once its text changes.
+#[test]
+fn a_chunk_the_model_refuses_costs_only_its_own_vector_and_is_not_retried() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    /// Refuses (like llama-server, the whole request) any batch with a text containing «VENENO».
+    struct Picky {
+        calls: AtomicUsize,
+    }
+    impl Embedder for Picky {
+        fn model_id(&self) -> &str {
+            "picky"
+        }
+        fn dim(&self) -> usize {
+            2
+        }
+        fn embed(&self, t: &[String], _: bool, _: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if t.iter().any(|x| x.contains("VENENO")) {
+                return Err(LlmError::new(folio_llm::ErrorKind::ContextTooLong, "demasiado largo").with_detail("embeddings: HTTP 500: input (3300 tokens) is too large to process"));
+            }
+            Ok(t.iter().map(|_| vec![1.0, 0.0]).collect())
+        }
+    }
+    let (_d, mut s) = store();
+    page(&mut s, "Uno", &["Primera nota."]);
+    let (bad, bad_blocks) = page(&mut s, "Dos", &["Esto lleva VENENO dentro."]);
+    page(&mut s, "Tres", &["Tercera nota."]);
+    index(&mut s);
+    let e = Picky { calls: AtomicUsize::new(0) };
+    let r = embed_step(&mut s, &e, 16, &CancelToken::new()).unwrap();
+    assert_eq!(r.embedded, 3, "two vectors stored and one chunk marked: progress");
+    let st = s.quill_stats(Some("picky")).unwrap();
+    assert_eq!((st.vectorised, st.unembeddable), (2, 1));
+    // nothing left to do: the bad chunk is not sent again
+    let calls = e.calls.load(Ordering::SeqCst);
+    assert!(embed_step(&mut s, &e, 16, &CancelToken::new()).unwrap().done);
+    assert_eq!(e.calls.load(Ordering::SeqCst), calls, "no request at all");
+    // it is still found by its words
+    assert_eq!(titles(&ask(&s, "veneno")), vec!["Dos"]);
+    // its text changed: asked again, and embedded
+    s.update_block_text(&bad, &bad_blocks[0], "Ahora está limpia.").unwrap();
+    Indexer::new().run_to_end(&mut s, 10).unwrap();
+    assert_eq!(embed_step(&mut s, &e, 16, &CancelToken::new()).unwrap().embedded, 1);
+    let st = s.quill_stats(Some("picky")).unwrap();
+    assert_eq!((st.vectorised, st.unembeddable), (3, 0));
+}

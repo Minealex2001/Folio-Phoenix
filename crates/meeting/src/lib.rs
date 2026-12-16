@@ -10,8 +10,11 @@
 //! - [`player`]: playback for the meeting page; [`sys`]: disk space, privacy switch, Job Object;
 //! - [`calls`]: which programs capture from a microphone now (to notice a call starting).
 
+pub mod voices;
 pub mod calls;
 pub mod capture;
+#[cfg(feature = "community1")]
+pub mod community1;
 pub mod dsp;
 pub mod journal;
 pub mod models;

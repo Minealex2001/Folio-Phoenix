@@ -314,3 +314,200 @@ cargo build --release -p folio-meeting --features diar-spike --example diarbench
 diarbench mix <pool> es_davefx,es_sharvM,es_sharvF,es_ald:0.04 25 2 <calls>/t2 opus=16
 diarbench run <calls>/t2.wav <calls>/t2.ref.txt <segmentación.onnx> <campplus.onnx> 4 <caché> [esperados]
 ```
+
+## Grabaciones reales: pyannote community-1 (speakrs) frente al motor actual (2026-12-16)
+
+Decisión del dueño: cambiar al motor de pyannote **speaker-diarization-community-1** solo si gana en
+grabaciones **reales**; las pruebas sintéticas no valen como prueba. Rama `wip/diarizacion`.
+
+### Resultado
+
+**No gana con claridad: sigue el motor actual** (sherpa-onnx 2.0.4, segmentación 3.0 + CAM++, agrupación de
+Folio, bloques de 20 min). community-1 queda integrado detrás de la feature `community1` del worker,
+**apagada**: el worker que se distribuye no lleva speakrs ni sus modelos.
+
+- **AMI** (4 reuniones, 92 min): gana por poco. DER exclusivo, que es lo que usa Folio (una etiqueta por
+  línea), sin collar: limpio 25,8 → 24,9 y Opus 26,3 → 26,0. Confusión 3,9 → 2,9. Acierta el número de
+  personas en 4 de 4 reuniones (el actual, en 3: en TS3003a junta a dos).
+- **VoxConverse** (4 ficheros, 77 min, 4–9 hablantes): pierde. DER exclusivo sin collar: limpio 8,4 → 10,0 y Opus 9,1 → 11,3; con collar de 0,25 s, 4,3 → 6,4 y 5,2 → 7,8. En uedkc
+  parte a una persona (8–9 hablantes de 7, confusión 9 frente a 3), y con Opus pierde más habla.
+- **Todo junto** (8 grabaciones, 169 min): DER exclusivo sin collar 17,9 → 18,1 en limpio y 18,4 → 19,3 en
+  Opus; con collar, 11,5 → 12,3 y 12,3 → 13,7.
+- Va **unas 5× más lento**: con la máquina sin otra carga, IS1009a da RTF 0,42 frente a 0,08 (en la tabla,
+  0,4–1,1 frente a 0,1–0,36, con 4 núcleos compartidos). Además no da avance intermedio. Gasta menos memoria: 380–500 MB frente a 520–1.030 MB del actual (en 92 min, 818 frente a 1.348 MB).
+
+### Qué se midió
+
+- **AMI Meeting Corpus** (CC BY 4.0), conjunto de prueba, audio Mix-Headset de la réplica oficial
+  (`groups.inf.ed.ac.uk/ami/AMICorpusMirror`): ES2004a, IS1009a, TS3003a y EN2002a (14–36 min, 4 personas).
+  Referencias RTTM y UEM «only_words» de `BUTSpeechFIT/AMI-diarization-setup` (Apache-2.0).
+- **VoxConverse** (CC BY 4.0), prueba, ficheros con ≥ 4 hablantes y ≥ 10 min: uedkc, jrfaz, zqidv y vdlvr.
+  El zip oficial de audio responde 401, así que el audio sale de la réplica de Hugging Face
+  `diarizers-community/voxconverse` (mismos ficheros, CC BY 4.0) y los RTTM oficiales, de `joonson/voxconverse`.
+  Los RTTM de VoxConverse no traen UEM: se puntúa todo el fichero.
+- Cada fichero también en **Opus 16 kb/s modo VoIP** (`ffmpeg`, 48 kHz y vuelta a 16 kHz mono), como una
+  llamada.
+- **Reuniones de GitLab en YouTube**: no se pudo. YouTube respondió 429 y «Sign in to confirm you're not a
+  bot» a yt-dlp; no intenté saltármelo (sin cookies ni rodeos).
+- Puntuación (`crates/meeting/examples/diareval.rs score`): DER por tramas de 10 ms, asignación óptima
+  (húngaro), solapes puntuados, UEM, collar de md-eval (±0,25 s). Coincide exactamente con pyannote.metrics
+  (ES2004a: 18,64 / 11,23). «Excl.» = salida exclusiva (en el solape se queda quien tenía la palabra), que es
+  lo que recibe `plan_line`: es la comparación justa para Folio. «Solap.» = la salida con solapes.
+  Hablantes «grandes»: ≥ 2 % del habla o 15 s.
+- Motor actual: `speakers::diarize` con los mismos modelos, bloques y umbrales que el worker (4 hilos).
+  community-1: speakrs 0.8.1 en CPU (`OwnedDiarizationPipeline`, configuración por defecto, sin número de
+  personas). Memoria = `VmHWM` del proceso. Contenedor Linux de 4 núcleos compartido con otros trabajos: el
+  RTF es orientativo.
+
+### Tabla
+
+| Grabación | Versión | Motor | DER sin collar | DER 0,25 s | Fallo | FA | Confusión | Hablantes ref/hallados (grandes) |
+|---|---|---|---|---|---|---|---|---|
+| EN2002a | limpio | c1 (solap.) | 22.0 | 15.5 | 13.4 | 2.9 | 5.8 | 4/4 (4) |
+| EN2002a | limpio | c1 (excl.) | 31.7 | 23.8 | 27.4 | 1.1 | 3.3 | 4/4 (4) |
+| EN2002a | limpio | actual (solap.) | 26.0 | 18.7 | 17.0 | 2.8 | 6.2 | 4/4 (4) |
+| EN2002a | limpio | actual (excl.) | 33.7 | 25.0 | 26.9 | 1.5 | 5.2 | 4/4 (4) |
+| EN2002a | opus | c1 (solap.) | 23.1 | 16.6 | 15.3 | 2.4 | 5.3 | 4/4 (4) |
+| EN2002a | opus | c1 (excl.) | 32.2 | 24.4 | 28.2 | 0.9 | 3.0 | 4/4 (4) |
+| EN2002a | opus | actual (solap.) | 25.9 | 18.7 | 17.9 | 2.6 | 5.5 | 4/4 (4) |
+| EN2002a | opus | actual (excl.) | 33.6 | 25.3 | 27.7 | 1.2 | 4.8 | 4/4 (4) |
+| ES2004a | limpio | c1 (solap.) | 18.6 | 11.2 | 12.4 | 3.2 | 3.0 | 4/5 (4) |
+| ES2004a | limpio | c1 (excl.) | 22.4 | 13.5 | 19.0 | 1.8 | 1.6 | 4/5 (4) |
+| ES2004a | limpio | actual (solap.) | 20.0 | 12.1 | 14.1 | 3.6 | 2.4 | 4/4 (4) |
+| ES2004a | limpio | actual (excl.) | 22.7 | 13.6 | 18.7 | 2.4 | 1.6 | 4/4 (4) |
+| ES2004a | opus | c1 (solap.) | 19.3 | 11.8 | 12.8 | 3.0 | 3.5 | 4/5 (4) |
+| ES2004a | opus | c1 (excl.) | 22.5 | 13.7 | 19.1 | 1.7 | 1.7 | 4/5 (4) |
+| ES2004a | opus | actual (solap.) | 20.8 | 12.7 | 14.6 | 3.3 | 2.9 | 4/4 (4) |
+| ES2004a | opus | actual (excl.) | 23.1 | 14.0 | 18.7 | 2.1 | 2.3 | 4/4 (4) |
+| IS1009a | limpio | c1 (solap.) | 19.6 | 11.6 | 8.6 | 5.6 | 5.5 | 4/4 (4) |
+| IS1009a | limpio | c1 (excl.) | 22.6 | 13.5 | 15.7 | 3.1 | 3.8 | 4/4 (4) |
+| IS1009a | limpio | actual (solap.) | 21.0 | 12.5 | 10.4 | 4.9 | 5.7 | 4/4 (4) |
+| IS1009a | limpio | actual (excl.) | 23.6 | 13.8 | 15.1 | 3.5 | 5.0 | 4/4 (4) |
+| IS1009a | opus | c1 (solap.) | 22.1 | 15.0 | 12.3 | 4.9 | 4.9 | 4/4 (4) |
+| IS1009a | opus | c1 (excl.) | 25.2 | 17.0 | 18.6 | 2.8 | 3.9 | 4/4 (4) |
+| IS1009a | opus | actual (solap.) | 21.5 | 13.6 | 12.6 | 4.7 | 4.3 | 4/4 (4) |
+| IS1009a | opus | actual (excl.) | 23.7 | 14.8 | 16.6 | 3.2 | 3.8 | 4/4 (4) |
+| TS3003a | limpio | c1 (solap.) | 17.5 | 12.7 | 11.5 | 2.8 | 3.3 | 4/4 (4) |
+| TS3003a | limpio | c1 (excl.) | 18.1 | 12.8 | 13.1 | 2.4 | 2.6 | 4/4 (4) |
+| TS3003a | limpio | actual (solap.) | 17.6 | 11.5 | 11.3 | 3.1 | 3.2 | 4/3 (3) |
+| TS3003a | limpio | actual (excl.) | 17.8 | 11.5 | 12.1 | 2.9 | 2.8 | 4/3 (3) |
+| TS3003a | opus | c1 (solap.) | 19.7 | 14.8 | 13.8 | 2.4 | 3.5 | 4/4 (4) |
+| TS3003a | opus | c1 (excl.) | 20.2 | 14.9 | 15.0 | 2.1 | 3.1 | 4/4 (4) |
+| TS3003a | opus | actual (solap.) | 19.2 | 13.2 | 13.0 | 2.8 | 3.5 | 4/3 (3) |
+| TS3003a | opus | actual (excl.) | 19.4 | 13.2 | 13.7 | 2.5 | 3.2 | 4/3 (3) |
+| jrfaz | limpio | c1 (solap.) | 6.5 | 3.9 | 4.0 | 0.9 | 1.6 | 9/9 (9) |
+| jrfaz | limpio | c1 (excl.) | 10.5 | 7.1 | 9.2 | 0.3 | 0.9 | 9/9 (9) |
+| jrfaz | limpio | actual (solap.) | 7.2 | 4.2 | 4.2 | 1.0 | 2.0 | 9/9 (9) |
+| jrfaz | limpio | actual (excl.) | 10.7 | 7.0 | 8.6 | 0.4 | 1.7 | 9/9 (9) |
+| jrfaz | opus | c1 (solap.) | 9.6 | 7.4 | 7.3 | 0.6 | 1.7 | 9/9 (9) |
+| jrfaz | opus | c1 (excl.) | 13.3 | 10.4 | 12.3 | 0.2 | 0.9 | 9/9 (9) |
+| jrfaz | opus | actual (solap.) | 8.1 | 5.3 | 5.5 | 0.8 | 1.8 | 9/9 (9) |
+| jrfaz | opus | actual (excl.) | 11.6 | 8.2 | 9.9 | 0.3 | 1.4 | 9/9 (9) |
+| uedkc | limpio | c1 (solap.) | 13.2 | 11.0 | 1.7 | 2.5 | 8.9 | 7/8 (8) |
+| uedkc | limpio | c1 (excl.) | 12.9 | 10.7 | 1.7 | 2.2 | 9.0 | 7/8 (8) |
+| uedkc | limpio | actual (solap.) | 6.8 | 4.3 | 1.1 | 2.6 | 3.0 | 7/6 (6) |
+| uedkc | limpio | actual (excl.) | 6.5 | 4.1 | 1.1 | 2.4 | 3.1 | 7/6 (6) |
+| uedkc | opus | c1 (solap.) | 13.6 | 11.5 | 3.0 | 2.1 | 8.5 | 7/9 (8) |
+| uedkc | opus | c1 (excl.) | 13.4 | 11.3 | 3.0 | 1.8 | 8.6 | 7/9 (7) |
+| uedkc | opus | actual (solap.) | 7.1 | 4.7 | 1.8 | 2.2 | 3.1 | 7/6 (6) |
+| uedkc | opus | actual (excl.) | 6.9 | 4.6 | 1.8 | 2.1 | 3.1 | 7/6 (6) |
+| vdlvr | limpio | c1 (solap.) | 4.4 | 1.6 | 0.8 | 3.2 | 0.5 | 4/4 (4) |
+| vdlvr | limpio | c1 (excl.) | 4.7 | 1.6 | 1.8 | 2.5 | 0.3 | 4/4 (4) |
+| vdlvr | limpio | actual (solap.) | 4.6 | 1.6 | 0.6 | 3.3 | 0.7 | 4/4 (4) |
+| vdlvr | limpio | actual (excl.) | 4.8 | 1.6 | 1.7 | 2.6 | 0.5 | 4/4 (4) |
+| vdlvr | opus | c1 (solap.) | 4.4 | 1.7 | 1.0 | 2.9 | 0.5 | 4/4 (4) |
+| vdlvr | opus | c1 (excl.) | 4.8 | 1.8 | 2.1 | 2.3 | 0.4 | 4/4 (4) |
+| vdlvr | opus | actual (solap.) | 4.4 | 1.5 | 0.8 | 3.1 | 0.6 | 4/4 (4) |
+| vdlvr | opus | actual (excl.) | 5.0 | 1.8 | 1.7 | 2.7 | 0.6 | 4/4 (4) |
+| zqidv | limpio | c1 (solap.) | 12.2 | 6.0 | 4.4 | 2.8 | 4.9 | 8/8 (8) |
+| zqidv | limpio | c1 (excl.) | 12.3 | 6.1 | 5.5 | 2.3 | 4.5 | 8/8 (8) |
+| zqidv | limpio | actual (solap.) | 12.3 | 4.8 | 3.5 | 3.7 | 5.2 | 8/8 (8) |
+| zqidv | limpio | actual (excl.) | 12.0 | 4.8 | 4.2 | 2.8 | 5.0 | 8/8 (8) |
+| zqidv | opus | c1 (solap.) | 13.7 | 7.4 | 5.4 | 2.5 | 5.8 | 8/8 (8) |
+| zqidv | opus | c1 (excl.) | 13.9 | 7.6 | 6.4 | 2.0 | 5.5 | 8/8 (8) |
+| zqidv | opus | actual (solap.) | 13.3 | 6.1 | 3.9 | 2.8 | 6.7 | 8/8 (8) |
+| zqidv | opus | actual (excl.) | 13.4 | 6.2 | 4.6 | 2.4 | 6.3 | 8/8 (8) |
+
+| Conjunto | Versión | Motor | DER sin collar | DER 0,25 s | Confusión | Recuento correcto |
+|---|---|---|---|---|---|---|
+| AMI | limpio | c1 (solap.) | 19.8 | 13.3 | 4.5 | 4/4 |
+| AMI | limpio | c1 (excl.) | 24.9 | 17.3 | 2.9 | 4/4 |
+| AMI | limpio | actual (solap.) | 21.8 | 14.6 | 4.6 | 3/4 |
+| AMI | limpio | actual (excl.) | 25.8 | 17.5 | 3.9 | 3/4 |
+| AMI | opus | c1 (solap.) | 21.3 | 15.0 | 4.4 | 4/4 |
+| AMI | opus | c1 (excl.) | 26.0 | 18.7 | 2.9 | 4/4 |
+| AMI | opus | actual (solap.) | 22.5 | 15.3 | 4.2 | 3/4 |
+| AMI | opus | actual (excl.) | 26.3 | 18.3 | 3.7 | 3/4 |
+| Todo | limpio | c1 (solap.) | 14.9 | 9.8 | 4.3 | 7/8 |
+| Todo | limpio | c1 (excl.) | 18.1 | 12.3 | 3.2 | 7/8 |
+| Todo | limpio | actual (solap.) | 15.3 | 9.6 | 3.7 | 6/8 |
+| Todo | limpio | actual (excl.) | 17.9 | 11.5 | 3.2 | 6/8 |
+| Todo | opus | c1 (solap.) | 16.3 | 11.3 | 4.3 | 7/8 |
+| Todo | opus | c1 (excl.) | 19.3 | 13.7 | 3.3 | 8/8 |
+| Todo | opus | actual (solap.) | 15.9 | 10.3 | 3.6 | 6/8 |
+| Todo | opus | actual (excl.) | 18.4 | 12.3 | 3.3 | 6/8 |
+| VoxConverse | limpio | c1 (solap.) | 8.9 | 5.6 | 4.0 | 3/4 |
+| VoxConverse | limpio | c1 (excl.) | 10.0 | 6.4 | 3.7 | 3/4 |
+| VoxConverse | limpio | actual (solap.) | 7.5 | 3.7 | 2.6 | 3/4 |
+| VoxConverse | limpio | actual (excl.) | 8.4 | 4.3 | 2.5 | 3/4 |
+| VoxConverse | opus | c1 (solap.) | 10.2 | 7.0 | 4.1 | 3/4 |
+| VoxConverse | opus | c1 (excl.) | 11.3 | 7.8 | 3.8 | 4/4 |
+| VoxConverse | opus | actual (solap.) | 8.0 | 4.3 | 2.9 | 3/4 |
+| VoxConverse | opus | actual (excl.) | 9.1 | 5.2 | 2.7 | 3/4 |
+
+(«Todo» = AMI + VoxConverse, ponderado por minutos puntuados; «Recuento correcto» = hablantes grandes hallados = reales.)
+
+Por grabación (RTF y pico de memoria, limpio / Opus):
+
+| Grabación | Min | Actual RTF | Actual MB | c1 RTF | c1 MB | Hablantes actual / c1 |
+|---|---|---|---|---|---|---|
+| ES2004a | 17.5 | 0.23 / 0.21 | 609 / 616 | 0.49 / 0.51 | 398 / 398 | 4 / 4 — 5 / 5 |
+| IS1009a | 14.0 | 0.13 / 0.20 | 518 / 554 | 0.90 / 0.65 | 382 / 381 | 4 / 4 — 4 / 4 |
+| TS3003a | 25.1 | 0.09 / 0.20 | 786 / 811 | 0.56 / 0.67 | 434 / 434 | 3 / 3 — 4 / 4 |
+| EN2002a | 35.7 | 0.26 / 0.19 | 1030 / 967 | 0.76 / 0.82 | 502 / 502 | 4 / 4 — 4 / 4 |
+| uedkc | 20.0 | 0.10 / 0.32 | 646 / 684 | 0.75 / 1.08 | 410 / 410 | 6 / 6 — 8 / 9 |
+| jrfaz | 20.0 | 0.29 / 0.24 | 673 / 679 | 0.92 / 0.76 | 408 / 413 | 9 / 9 — 9 / 9 |
+| zqidv | 16.9 | 0.26 / 0.36 | 601 / 623 | 0.74 / 0.68 | 396 / 396 | 8 / 8 — 8 / 8 |
+| vdlvr | 20.0 | 0.34 / 0.36 | 642 / 650 | 0.94 / 0.44 | 405 / 410 | 4 / 4 — 4 / 4 |
+
+### Reuniones largas y cosido
+
+- **92 min seguidos** (las 4 de AMI pegadas, 16 personas distintas): community-1 en una sola pasada,
+  pico de 818 MB, RTF 0,88; DER exclusivo 26,3 % (solap. 21,1 %), 17 hablantes, 16 grandes.
+  El motor actual en el mismo fichero: pico de 1.348 MB, RTF 0,07 (sin otra carga); DER exclusivo 27,1 %
+  (solap. 22,6 %), 15 hablantes (junta a dos). En reuniones largas community-1 sale algo mejor y con menos memoria.
+- Folio pasa community-1 por tramos de hasta 120 min (`speakers::WHOLE_MS`) y cose los tramos por la huella
+  de cada hablante (coseno ≥ 0,6, `STITCH`). Comprobado en EN2002a con tramos de 12 min (3 tramos): 31,6 %
+  frente a 31,7 % en una pasada, 4 hablantes; el registro da «parecido máx. entre hablantes 0,56» y «unión
+  más floja 0,94». 0,56 está cerca de 0,6: el umbral sale de un solo caso.
+
+### Integración (queda en el código, apagada)
+
+- `crates/meeting/src/community1.rs` (feature `community1` de `folio-meeting`): `Diarizer` sobre speakrs,
+  todo bajo `catch_unwind`, salida exclusiva y huellas (`speaker_centroids`, WeSpeaker ResNet34, 256 valores).
+- `speakers.rs`: motores «de reunión entera» (`Diarizer::whole`), `separate` / `separate_whole` con tramos
+  y cosido, respaldo automático (`Diarizer::fallback`) si el motor falla, huellas por hablante para el evento
+  `voices` (protocolo 7): `campp` (media de CAM++ por hablante, normalizada) con el motor actual,
+  `wespeaker-resnet34` con community-1.
+- Protocolo 8: `SpeakerModels.community1` (carpeta con los 9 ficheros; opcional y compatible hacia atrás).
+  Un worker sin la feature lo ignora y lo dice en el registro.
+- `models.rs`: `COMMUNITY1_MODELS` (9 ficheros con SHA-256, de `avencera/speakrs-models` en la revisión
+  `67f963b6a1d94fcd4678948237b3cc8bd69bf1d8`, exportación de community-1 a safetensors/npy hecha por el autor de
+  speakrs) y `community1_dir`. La app no los ofrece para descargar.
+- Si algún día se enciende: compilar el worker con `--features community1`, ofrecer los modelos en la app
+  y volver a poner la atribución CC BY 4.0 en `licenses/extra.json` (estuvo en el commit 713f2f4).
+
+### Prueba de principio a fin del worker (Linux)
+
+Con el arreglo de libstdc++ (14beb82), `real_worker` con un tramo de 5 min de AMI ES2004a y Whisper tiny:
+con community-1 compilado, 4 hablantes, evento `voices` con una huella de 256 valores y una muestra limpia
+de 5 s por hablante, pico de 560 MB. Con el worker por defecto: registra «community-1 not in this build», separa con el motor actual en 4 hablantes, `voices` con `campp` (512 valores) y pico de 615 MB. Las dos pasadas terminan (`finished`).
+
+### Sin verificar
+
+- Windows y macOS: sin hacer (nada de esto se compiló aquí en esos sistemas; speakrs usa Accelerate en
+  macOS). CoreML: sin hacer.
+- Solo 8 grabaciones; el resultado de VoxConverse lo deciden sobre todo uedkc y las versiones Opus.
+- Reproducir: `cargo build --release -p folio-meeting --features diar-eval --example diareval`;
+  `diareval hyp folio|speakrs …`, `diareval exclusive`, `diareval score <ref.rttm> <uem|-> <hyp.rttm> <collar>`.
+  Cifras en `crates/meeting/eval/2026-12-16/` (solo números).

@@ -454,21 +454,40 @@ fn read_tools_return_data_with_ids() {
 }
 
 #[test]
-fn can_read_hides_pages() {
+fn can_read_hides_content_not_pages() {
     let (_d, mut s) = store();
     let (open, _) = page(&mut s, None, "Pública", &[blk("paragraph", "Receta de tortilla")]);
     let (secret, _) = page(&mut s, None, "Privada", &[blk("paragraph", "Receta secreta de tortilla")]);
+    let (_, _) = page(&mut s, Some(&secret), "Hija privada", &[blk("todo", "Comprar huevos")]);
     index(&mut s);
     let cancel = CancelToken::new();
     let allowed = open.clone();
     let f = move |p: &str| p == allowed;
     let mut c = ReadCtx::new(0, &cancel);
     c.can_read = Some(&f);
+    // buscar: passages only of readable pages; the others are named (title and id), without their text
     let r = run_read(&s, &call(tools::T_BUSCAR, json!({"consulta": "tortilla"})), &c);
+    assert!(r.ok, "{}", r.content);
     assert!(r.sources.iter().all(|x| x.page_id.as_deref() == Some(open.as_str())));
     assert_eq!(r.sources.len(), 1);
+    assert!(r.content.contains("Privada") && r.content.contains(&secret) && r.content.contains("leer_pagina"), "{}", r.content);
+    assert!(!r.content.contains("secreta"), "{}", r.content);
+    // reading the content is refused here (the MCP host asks the user before calling this)
     assert!(!run_read(&s, &call(tools::T_LEER_PAGINA, json!({"pagina": secret})), &c).ok);
+    // listar_paginas: every page, marked when reading it would ask; subpages of any page too
     let r = run_read(&s, &call(tools::T_LISTAR_PAGINAS, json!({})), &c);
-    assert!(!r.content.contains("Privada"));
-    assert_eq!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_LEER_PAGINA, json!({"pagina": "Privada"}))), vec![secret]);
+    assert!(r.content.contains("Privada") && r.content.contains("pide permiso al leerla"), "{}", r.content);
+    let r = run_read(&s, &call(tools::T_LISTAR_PAGINAS, json!({"pagina": secret})), &c);
+    assert!(r.ok && r.content.contains("Hija privada"), "{}", r.content);
+    // listar_tareas: tasks of unreadable pages are counted per page, never shown
+    let r = run_read(&s, &call(tools::T_LISTAR_TAREAS, json!({"filtro": "todas"})), &c);
+    assert!(r.ok, "{}", r.content);
+    assert!(!r.content.contains("huevos") && r.content.contains("Hija privada") && r.content.contains("1 tarea"), "{}", r.content);
+    // what the host asks about: reading content, not listing titles
+    assert_eq!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_LEER_PAGINA, json!({"pagina": "Privada"}))), vec![secret.clone()]);
+    assert!(folio_quill::read_tools::pages_targeted(&s, &call(tools::T_LISTAR_PAGINAS, json!({"pagina": secret}))).is_empty());
+    // Quill itself (no list) sees everything as before
+    let all = ReadCtx::new(0, &cancel);
+    let r = run_read(&s, &call(tools::T_BUSCAR, json!({"consulta": "tortilla"})), &all);
+    assert_eq!(r.sources.len(), 2, "{}", r.content);
 }

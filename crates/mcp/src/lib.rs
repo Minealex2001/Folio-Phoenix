@@ -197,6 +197,11 @@ pub trait McpHost: Send + Sync + 'static {
     fn list_tools(&self, client: &ClientInfo) -> Vec<ToolDescriptor>;
     /// Runs a tool that `list_tools` returned (the server checks the name first). `args` is a JSON object.
     fn call_tool(&self, client: &ClientInfo, name: &str, args: serde_json::Value) -> ToolResult;
+    /// [`McpHost::call_tool`] with the request's `params._meta`, which the server calls. Default: ignores it.
+    /// (GitHub Copilot CLI 1.0.127 puts its ACP tool call id there as `com.github.copilot/toolCallId`.)
+    fn call_tool_with_meta(&self, client: &ClientInfo, name: &str, args: serde_json::Value, _meta: Option<&serde_json::Value>) -> ToolResult {
+        self.call_tool(client, name, args)
+    }
     /// One event per HTTP exchange, for the app's log. Default: nothing.
     fn on_request(&self, _event: &RequestEvent) {}
 }

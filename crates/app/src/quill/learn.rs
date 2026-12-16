@@ -491,7 +491,7 @@ pub struct Learner {
 }
 
 impl Learner {
-    fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         if let Some(s) = self.shared.take() {
             s.stop.store(true, Ordering::SeqCst);
             s.cancel_running();

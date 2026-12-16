@@ -87,7 +87,8 @@ impl QuillHub {
             Action::CreatePage => "Páginas nuevas, como una agenda o un resumen.",
             Action::OrganizePages => "Renombrar, mover o cambiar el icono de una página.",
             Action::Tasks => "Crear tareas, completarlas, cambiar su fecha o su prioridad.",
-            Action::Trash => "Se puede recuperar desde la papelera.",
+            Action::Calendar => "Crear, cambiar o borrar eventos de los calendarios propios de la libreta. Los de cuentas, no.",
+            Action::Trash => "Mover páginas a la papelera o sacarlas de ella. Se pueden recuperar.",
             Action::DeleteForever => "Vaciar la papelera o borrar una página sin papelera. No se puede deshacer.",
             Action::Appearance => "Solo el tema, el color de acento y la letra de los títulos.",
         };
@@ -271,7 +272,7 @@ impl QuillHub {
         if c.kind == ProviderKind::Copilot {
             facts.push(c.custom_url().map(|u| u.trim_start_matches("https://").to_string()).unwrap_or_else(|| "github.com".into()));
             // Ajustes › Quill › Herramientas externas › «Dejar que GitHub Copilot use herramientas»
-            facts.push(if self.prefs.copilot_tools { "con herramientas (te pregunta antes de cada uso)".into() } else { "solo preguntar, sin herramientas".into() });
+            facts.push(if self.prefs.copilot_tools { "con las herramientas de Quill (los cambios, con tus permisos)".into() } else { "solo preguntar, sin herramientas".into() });
         }
         if c.kind.needs_key() {
             facts.push(match keys::known(&c.id) {

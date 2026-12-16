@@ -50,6 +50,8 @@ pub mod mcp_glue;
 pub mod settings_mcp;
 // Quill using other apps' MCP servers: the client glue and Ajustes › Quill › «Herramientas externas (MCP)».
 pub mod ext_mcp;
+// Quill's own tools for GitHub Copilot inside Quill: a private MCP server per question on the chat's host.
+pub mod copilot_bridge;
 pub mod settings_ext_mcp;
 mod models;
 mod panel;
@@ -101,6 +103,8 @@ impl Global for SettingsPane {}
 
 impl Quill {
     pub fn new<V: 'static>(cx: &mut Context<V>) -> Self {
+        // Calendar tools read and write local wall times (`folio_quill::actions`).
+        folio_quill::actions::set_local_offset(crate::cal_data::offset_at);
         let hub = cx.new(QuillHub::new);
         let mk = |place: Place, cx: &mut Context<V>| {
             let h = hub.clone();

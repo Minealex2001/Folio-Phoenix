@@ -825,7 +825,7 @@ impl Render for ExtSettings {
         let hub = self.hub.clone();
         let copilot = SettingsGroup::new().row(
             SettingsRow::new("Dejar que GitHub Copilot use herramientas")
-                .description("Con Copilot como modelo, le da los servidores de esta página que estén encendidos y, si «Conectar otras apps» está en marcha, el de Folio. Sus herramientas propias (terminal, ficheros, web) siguen apagadas. Folio te pregunta antes de cada uso con la misma tarjeta.")
+                .description("Con Copilot como modelo, Copilot trabaja como Quill: lee la libreta y, si se lo pides, la cambia con las herramientas de Quill, con tus mismos permisos («Permitir siempre», «una vez», «Nunca») y deshacer. También le da los servidores de esta página que estén encendidos. Sus herramientas propias (terminal, ficheros, web) siguen apagadas. No hace falta «Conectar otras apps».")
                 .control(Switch::new("ext-copilot", copilot_tools).on_change(move |on, _, cx| hub.update(cx, |h, cx| h.change_prefs(|p| p.copilot_tools = on, cx)))),
         );
 

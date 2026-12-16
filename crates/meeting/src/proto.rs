@@ -20,7 +20,12 @@ use serde_json::Value;
 /// 6: [`META_EXPECTED_SPEAKERS`] in `meta` (of `start` or a later `meta`): how many people should be heard
 /// on the system track, a hint for speaker separation. An older worker keeps it as any other meta and
 /// separates without it.
-pub const PROTOCOL: u32 = 6;
+/// 7: `voices` (one voice print per separated speaker, sent just before `finished`), for «Voces
+/// conocidas». An older app ignores it; with an older worker no voice is recognised.
+/// 8: `community1` in `speakers` (the folder of the pyannote community-1 models): the worker separates
+/// with them and keeps segmentation 3.0 + CAM++ as the fallback. Optional: an older worker ignores it and
+/// separates as before; an older app does not send it.
+pub const PROTOCOL: u32 = 8;
 
 /// Key of `meta` (in `start`, or sent later with `meta`) with how many people should be heard on the
 /// system track: the calendar event's attendees minus the owner, who is on the microphone. A soft hint
@@ -103,11 +108,15 @@ pub struct StartArgs {
     pub speakers: Option<SpeakerModels>,
 }
 
-/// The two model files of speaker separation (pyannote segmentation 3.0 and CAM++).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// The model files of speaker separation: pyannote segmentation 3.0 and CAM++ (the block engine, always
+/// there as the fallback) and, when downloaded, the folder of pyannote community-1 (preferred).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SpeakerModels {
     pub segmentation: PathBuf,
     pub embedding: PathBuf,
+    /// Folder with the files of [`crate::models::COMMUNITY1_MODELS`] (protocol 8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community1: Option<PathBuf>,
 }
 
 fn yes() -> bool {
@@ -232,6 +241,23 @@ pub enum Step {
     Audio,
 }
 
+/// The voice of one separated speaker, for «Voces conocidas». Prints of different `model`s never
+/// compare: each saved voice keeps the model it was made with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoicePrint {
+    /// The label on its lines («Hablante 2»).
+    pub speaker: String,
+    /// Which embedding model made it, e.g. `wespeaker-resnet34` or `campp`. Never a path.
+    pub model: String,
+    /// L2-normalised: cosine similarity is the dot product.
+    pub vector: Vec<f32>,
+    /// How much this speaker spoke (ms): short voices make weak prints.
+    pub speech_ms: i64,
+    /// About 5 s where only this speaker talks, to play back («Escuchar»). `None`: no clean stretch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample: Option<(i64, i64)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "ev", rename_all = "snake_case")]
 pub enum Event {
@@ -260,6 +286,8 @@ pub enum Event {
     },
     Progress { step: Step, done: u32, total: u32 },
     Problem { kind: ProblemKind, message: String, #[serde(default)] free_mb: Option<u64> },
+    /// After speaker separation, just before `finished`: one print per «Hablante N» of the system track.
+    Voices { voices: Vec<VoicePrint> },
     Finished { lines: Vec<Line>, audio: Option<PathBuf>, duration_ms: i64, model: String },
     Failed { kind: ProblemKind, message: String },
     Pong,
@@ -300,7 +328,7 @@ mod tests {
             language: Some("es".into()),
             live: true,
             meta: serde_json::json!({"page": "p1"}),
-            speakers: Some(SpeakerModels { segmentation: "s.onnx".into(), embedding: "e.onnx".into() }),
+            speakers: Some(SpeakerModels { segmentation: "s.onnx".into(), embedding: "e.onnx".into(), community1: Some("c1".into()) }),
         });
         let s = serde_json::to_string(&c).unwrap();
         assert!(!s.contains('\n') && s.contains(r#""cmd":"start""#), "{s}");

@@ -25,6 +25,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # --example diar|diarbench`. Off by default: the normal build neither downloads nor links sherpa-onnx.
 # Apache-2.0.
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"], optional = true }
+# pyannote community-1 pipeline in native Rust (segmentation 3.0 + WeSpeaker ResNet34 + PLDA + VBx): the
+# worker's preferred speaker separation (`community1`, src/community1.rs) and the real-recording bench
+# (`--features diar-eval --example diareval`). Apache-2.0. `cpu` only: no ONNX Runtime, no CUDA, no
+# downloads (`online` off); on macOS it multiplies with Accelerate.
+speakrs = { version = "=0.8.1", default-features = false, features = ["cpu"], optional = true }
 
 # Linux: the PipeWire host, which can capture an output device (its monitor) as cpal does with WASAPI
 # loopback on Windows and CoreAudio process taps on macOS 14.6+. Build needs libpipewire-0.3-dev and clang.
@@ -55,6 +60,8 @@ libc = "0.2"
 
 [features]
 diar-spike = ["dep:sherpa-onnx"]
+community1 = ["dep:speakrs"]
+diar-eval = ["diar-spike", "community1"]
 
 [[example]]
 name = "diar"
@@ -66,3 +73,7 @@ required-features = ["diar-spike"]
 
 [dev-dependencies]
 tempfile = "3"
+
+[[example]]
+name = "diareval"
+required-features = ["diar-eval"]

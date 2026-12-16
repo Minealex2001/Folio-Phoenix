@@ -90,6 +90,13 @@ pub struct MeetingPrefs {
     pub skip_silence: bool,
     /// Name the voices of the system track «Hablante 1..N» when a recording stops (needs its models).
     pub speakers: bool,
+    /// «Voces conocidas» (`voices.rs`): name the speakers whose voice is saved in the notebook (on by default; with
+    /// no saved voice it does nothing).
+    pub voices_recognise: bool,
+    /// «Ofrecer recordar una voz al nombrarla»: «Recordar esta voz» starts ticked (owner, 2026-12-16).
+    pub voices_remember: bool,
+    /// «Buscar primero entre los asistentes del evento».
+    pub voices_attendees_first: bool,
     /// «Desde el calendario» (`cal_meet.rs`): the card and system notice when an event with a meeting
     /// link starts, and how many minutes before (0, 1, 5 or 10).
     pub cal_warn: bool,
@@ -131,6 +138,9 @@ impl Default for MeetingPrefs {
             muted: false,
             skip_silence: false,
             speakers: true,
+            voices_recognise: true,
+            voices_remember: true,
+            voices_attendees_first: true,
             cal_warn: true,
             cal_warn_min: 0,
             cal_prep: true,
@@ -161,6 +171,9 @@ impl MeetingPrefs {
             "muted": self.muted,
             "skipSilence": self.skip_silence,
             "speakers": self.speakers,
+            "voicesRecognise": self.voices_recognise,
+            "voicesRemember": self.voices_remember,
+            "voicesAttendeesFirst": self.voices_attendees_first,
             "calWarn": self.cal_warn,
             "calWarnMin": self.cal_warn_min,
             "calPrep": self.cal_prep,
@@ -193,6 +206,9 @@ impl MeetingPrefs {
             muted: b("muted", d.muted),
             skip_silence: b("skipSilence", d.skip_silence),
             speakers: b("speakers", d.speakers),
+            voices_recognise: b("voicesRecognise", d.voices_recognise),
+            voices_remember: b("voicesRemember", d.voices_remember),
+            voices_attendees_first: b("voicesAttendeesFirst", d.voices_attendees_first),
             cal_warn: b("calWarn", d.cal_warn),
             cal_warn_min: v.get("calWarnMin").and_then(Value::as_u64).map(|n| n as u32).filter(|n| WARN_MINS.contains(n)).unwrap_or(d.cal_warn_min),
             cal_prep: b("calPrep", d.cal_prep),
@@ -286,6 +302,7 @@ mod tests {
         assert!(!d.cal_auto && d.cal_auto_calendars.is_empty(), "Folio never records without asking unless the user turns it on");
         assert!(d.cal_warn && d.cal_warn_min == 0 && d.cal_prep && d.cal_prep_min == 5 && d.cal_end_ask && d.cal_notes_new_tab);
         assert!(d.call_detect && d.call_muted.is_empty());
+        assert!(d.voices_recognise && d.voices_remember && d.voices_attendees_first, "«Voces conocidas»: the owner's defaults (2026-12-16)");
     }
 
     #[test]
@@ -306,6 +323,9 @@ mod tests {
             cal_auto_calendars: vec!["cal_a".into(), "src_b".into()],
             call_detect: false,
             call_muted: vec!["teams".into()],
+            voices_recognise: false,
+            voices_remember: false,
+            voices_attendees_first: false,
             ..Default::default()
         };
         assert_eq!(MeetingPrefs::from_json(&p.to_json()), p);

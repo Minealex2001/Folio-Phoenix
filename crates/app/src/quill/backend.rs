@@ -347,17 +347,28 @@ pub struct HostSetup {
     pub appearance: folio_quill::tools::AppearanceChange,
     /// Other apps' MCP servers enabled for Quill (`ext_mcp.rs`): their tools are offered with Quill's own.
     pub external: super::ext_mcp::ExtPrefs,
-    /// GitHub Copilot with «Dejar que Copilot use herramientas»: Folio's local server while it runs (address,
-    /// token). `None` inside `Some`: the switch is on but the server is off.
-    pub copilot_tools: Option<Option<(String, String)>>,
+    /// GitHub Copilot with «Dejar que Copilot use herramientas»: Quill's own tools go to it through the question's
+    /// bridge (`copilot_bridge.rs`, Quill's chat rules; it does not need «Conectar otras apps»), and the external
+    /// servers enabled for Quill go to Copilot directly.
+    pub copilot_tools: bool,
 }
 
-/// GitHub Copilot with tools: the external servers and Folio's own, each use asked through `tx` (blocking: reads the
+/// No tools here: GitHub Copilot with tools reaches Quill's through the bridge, not through `answer`'s loop.
+pub struct NoTools;
+
+impl folio_quill::agent::ToolHost for NoTools {
+    fn call(&mut self, call: &folio_llm::ToolCall, _taint: folio_quill::tools::Taint) -> folio_quill::agent::ToolOutcome {
+        folio_quill::agent::ToolOutcome::error(format!("La herramienta «{}» no está disponible ahora.", call.name))
+    }
+}
+
+/// GitHub Copilot with tools: Quill's own through `folio` (the question's bridge; `None`: it could not start, so
+/// Copilot gets only the external servers) and the external servers, each use asked through `tx` (blocking: reads the
 /// keyring). The cards and tool rows go to the conversation like Quill's own.
 pub fn copilot_with_tools(
     setup: &ProviderSetup,
     ext: &super::ext_mcp::ExtPrefs,
-    folio: Option<(String, String)>,
+    folio: Option<super::copilot_bridge::BridgeLink>,
     tx: futures::channel::mpsc::UnboundedSender<super::host::HostMsg>,
     cancel: CancelToken,
 ) -> Box<dyn ChatProvider> {
@@ -374,19 +385,24 @@ pub fn copilot_with_tools(
             available.extend(s.available.iter().cloned());
         }
     }
-    if let Some((url, token)) = folio {
-        values.push(serde_json::json!({ "type": "http", "name": "folio", "url": url, "headers": [{ "name": "Authorization", "value": format!("Bearer {token}") }] }));
-        available.push("folio".into());
+    const QUILL: &str = folio_quill::prompt::AGENT_SERVER;
+    if let Some(link) = &folio {
+        values.push(serde_json::json!({ "type": "http", "name": QUILL, "url": link.url, "headers": [{ "name": "Authorization", "value": format!("Bearer {}", link.token) }] }));
+        available.push(QUILL.into());
     }
+    // what the turn read (a meeting, another app's data): shared with Quill's tools, so either side's rules see it
+    let (taint, pending, busy) = match &folio {
+        Some(l) => (l.state.taint.clone(), Some(l.state.clone()), l.state.busy.clone()),
+        None => (Arc::new(super::copilot_bridge::TurnTaint::default()), None, Arc::default()),
+    };
     // which Folio server each Copilot name is, and the rules as they change during the answer
     let by_name: std::collections::HashMap<String, super::ext_mcp::ExtServer> =
         servers.iter().filter_map(|s| Some((s.acp_name.clone(), ext.get(&s.server_id)?.clone()))).collect();
     let by_name = Arc::new(Mutex::new(by_name));
-    let tainted = Arc::new(AtomicBool::new(false));
-    let (bn, tn, txp, cancel_p) = (by_name.clone(), tainted.clone(), tx.clone(), cancel.clone());
+    let (bn, tn, txp, cancel_p) = (by_name.clone(), taint.clone(), tx.clone(), cancel.clone());
     let on_permission = Arc::new(move |a: &folio_llm::acp::PermissionAsk| -> Option<PermissionAnswer> {
-        // Folio's own server asks the user itself (reads in the read list, every change with its card).
-        if a.server.as_deref() == Some("folio") {
+        // Quill's own tools ask the user themselves (the chat's host: its rules and cards).
+        if a.server.as_deref() == Some(QUILL) {
             return Some(PermissionAnswer::AllowOnce);
         }
         let Some(server) = a.server.as_ref().and_then(|n| bn.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned()) else {
@@ -405,7 +421,7 @@ pub fn copilot_with_tools(
         let target = super::ext_mcp::Target { server: server.clone(), tool: tool.clone() };
         let mut ask = ExtAsk::of(&target, &a.input);
         ask.via = Some("GitHub Copilot".into());
-        let taint = folio_quill::tools::Taint { meeting_text: false, external: tn.load(Ordering::Relaxed) };
+        let taint = tn.get();
         let send = |m: HostMsg| {
             let _ = txp.unbounded_send(m);
         };
@@ -421,7 +437,8 @@ pub fn copilot_with_tools(
             }
             Gate::Ask { can_always, tainted } => {
                 let (reply, rx) = std::sync::mpsc::channel();
-                send(HostMsg::AskExternal(ExtPermAsk { call_id, ask, tainted, from_app: tainted, can_always, reply }));
+                let from_app = taint.external && !taint.meeting_text;
+                send(HostMsg::AskExternal(ExtPermAsk { call_id, ask, tainted, from_app, can_always, reply }));
                 let d = loop {
                     if cancel_p.is_cancelled() {
                         break folio_quill::tools::Decision::No;
@@ -451,20 +468,31 @@ pub fn copilot_with_tools(
         // Copilot read another app's data.
         Some(if allowed { PermissionAnswer::AllowOnce } else { PermissionAnswer::Reject })
     });
-    let (bn, tn, txt) = (by_name, tainted, tx);
+    let (bn, tn, txt) = (by_name, taint, tx);
     let ext_calls: Mutex<std::collections::HashSet<String>> = Mutex::default();
+    let quill_calls: Mutex<std::collections::HashSet<String>> = Mutex::default();
     let on_tool = Arc::new(move |e: AcpToolEvent| {
         let ev = match e {
+            // Quill's own tool: its id waits for the bridge's call (so the card goes to this row), and the row reads as
+            // in Quill's own loop
+            AcpToolEvent::Started { id, server: Some(server), tool, input } if server == QUILL => {
+                if let Some(st) = &pending {
+                    st.pending.push(&tool, id.clone());
+                }
+                quill_calls.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
+                let call = folio_llm::ToolCall { id: id.clone(), name: tool.clone(), raw: input.to_string(), valid_json: true, arguments: input };
+                let summary = if folio_quill::tools::find(&tool).is_some() { folio_quill::tools::describe_call(&call) } else { tool.clone() };
+                AgentEvent::ToolStarted { call_id: id, tool, summary }
+            }
             AcpToolEvent::Started { id, server, tool, .. } => {
                 let known = server.as_deref().and_then(|n| bn.lock().unwrap_or_else(|e| e.into_inner()).get(n).cloned());
                 let who = match (server.as_deref(), &known) {
-                    (Some("folio"), _) => "Folio".to_string(),
                     (_, Some(s)) => s.label(),
                     (Some(n), None) => n.to_string(),
                     (None, None) => "Copilot".to_string(),
                 };
                 let label = known.as_ref().and_then(|s| s.tools.iter().find(|t| t.name == tool)).map(|t| t.label()).unwrap_or_else(|| tool.clone());
-                if server.as_deref().is_some_and(|n| n != "folio") {
+                if server.is_some() {
                     ext_calls.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
                 }
                 AgentEvent::ToolStarted { call_id: id, tool: tool.clone(), summary: folio_quill::external::describe(&who, &label) }
@@ -472,16 +500,23 @@ pub fn copilot_with_tools(
             AcpToolEvent::Finished { id, ok, text } => {
                 if ok && ext_calls.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
                     // what came back is another app's data: later requests ask even with «Siempre»
-                    tn.store(true, Ordering::Relaxed);
+                    tn.add(folio_quill::tools::Taint { meeting_text: false, external: true });
                 }
-                let summary = if ok { "Hecho".to_string() } else { text.chars().take(120).collect::<String>().trim().to_string() };
-                AgentEvent::ToolFinished { call_id: id, ok, summary: if summary.is_empty() { "No se pudo hacer.".into() } else { summary } }
+                let summary = if ok {
+                    "Hecho".to_string()
+                } else if quill_calls.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+                    super::copilot_bridge::failure_line(&text)
+                } else {
+                    let s = text.chars().take(120).collect::<String>().trim().to_string();
+                    if s.is_empty() { "No se pudo hacer.".into() } else { s }
+                };
+                AgentEvent::ToolFinished { call_id: id, ok, summary }
             }
         };
         let _ = txt.unbounded_send(HostMsg::Event(ev));
     });
     let cfg = ProviderConfig { kind: ProviderKind::Copilot, base_url: setup.base_url.clone(), model: setup.model.clone(), api_key: None, timeout: timeout_for(ProviderKind::Copilot) };
-    let tools = AcpTools { mcp_servers: values, available, on_permission, on_tool };
+    let tools = AcpTools { mcp_servers: values, available, on_permission, on_tool, busy };
     // (the CLI is found as for questions without tools: `FOLIO_COPILOT_CLI`, the PATH…)
     super::usage::Counting::wrap(Box::new(CopilotAcp::new(cfg).with_tools(tools)), &setup.key.id, &setup.base_url)
 }
@@ -501,19 +536,31 @@ pub fn answer(
     tools: bool,
     external: Vec<folio_llm::ToolSpec>,
     agent_tools: bool,
+    agent_folio: Option<&dyn Fn() -> Vec<Source>>,
     host: &mut dyn folio_quill::agent::ToolHost,
     cancel: &CancelToken,
     on_token: &mut dyn FnMut(&str),
     on_event: &mut dyn FnMut(folio_quill::agent::AgentEvent),
 ) -> Result<Answer, LlmError> {
     let today = crate::clock::Clock::now().today();
-    let opts = folio_quill::ask::AskOptions { images, profile, summary, context_tokens: Some(context_tokens as u32), agent_tools, ..folio_quill::ask::AskOptions::for_context(context_tokens) };
+    let opts = folio_quill::ask::AskOptions {
+        images,
+        profile,
+        summary,
+        context_tokens: Some(context_tokens as u32),
+        agent_tools,
+        agent_folio: agent_tools && agent_folio.is_some(),
+        ..folio_quill::ask::AskOptions::for_context(context_tokens)
+    };
     if !tools || agent_tools {
         // a small context (Bajo, 4K): the tools' descriptions would take most of it; Quill only answers. An agent
-        // with its own tools (Copilot) uses them itself.
-        return folio_quill::ask::answer_with(provider, question, history, sources, today, &opts, cancel, on_token);
+        // with tools (Copilot) uses them itself: Quill's own through the bridge (`agent_folio`: what its reads found,
+        // for the citations).
+        let none = Vec::new;
+        return folio_quill::ask::answer_with_more(provider, question, history, sources, today, &opts, agent_folio.unwrap_or(&none), cancel, on_token);
     }
-    let mut specs = folio_quill::tools::specs();
+    // The same set the context meter counts (`context.rs`): a small context gets the compact one.
+    let mut specs = folio_quill::tools::specs_for_context(context_tokens);
     specs.extend(external);
     let r = folio_quill::ask::answer_with_tools(provider, question, history, sources, today, &opts, &specs, host, cancel, on_token, on_event)?;
     if r.tools_unavailable {
@@ -1004,6 +1051,11 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
     let mut first = true;
     let cancel = CancelToken::new();
     let mut was_paused = false;
+    // The embedding model failing as a whole (not loaded, crashed, its server down): wait longer each time before
+    // asking it again (3 s, 6 s, 12 s… up to 10 min), instead of every step. Inputs it refuses are handled by
+    // `embed_store` (marked, not retried).
+    let mut embed_failures: u32 = 0;
+    let mut embed_retry_at = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         let paused = pause.load(Ordering::SeqCst);
         if paused != was_paused {
@@ -1024,13 +1076,25 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
             let ix = indexer.clone();
             let rep = job(&writer, move |s| ix.step(s, 8))?;
             let mut embedded = 0;
-            if let Some(e) = embedder.as_deref() {
+            if let Some(e) = embedder.as_deref().filter(|_| Instant::now() >= embed_retry_at) {
                 let model = e.model_id().to_string();
                 if let Some(j) = job(&writer, move |s| folio_quill::index::embed_fetch(s, &model, 16))? {
                     // A failing embedding model only costs the meaning search: full text still works.
-                    if let Ok(v) = folio_quill::index::embed_compute(&j, e, &cancel) {
-                        let dim = e.dim();
-                        embedded = job(&writer, move |s| folio_quill::index::embed_store(s, &j, dim, v))?;
+                    match folio_quill::index::embed_compute(&j, e, &cancel) {
+                        Ok(v) => {
+                            if embed_failures > 0 {
+                                crate::diag::info("quill: index: embedding model works again", &[("failures", embed_failures.into())]);
+                            }
+                            embed_failures = 0;
+                            let dim = e.dim();
+                            embedded = job(&writer, move |s| folio_quill::index::embed_store(s, &j, dim, v))?;
+                        }
+                        Err(_) => {
+                            embed_failures = embed_failures.saturating_add(1);
+                            let wait = embed_backoff(embed_failures);
+                            embed_retry_at = Instant::now() + wait;
+                            crate::diag::debug("quill: index: embedding model failed, waiting", &[("failures", embed_failures.into()), ("wait_s", wait.as_secs().into())]);
+                        }
                     }
                 }
             }
@@ -1062,6 +1126,11 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
     }
 }
 
+/// How long the index waits before asking a failing embedding model again, after `failures` failures in a row.
+fn embed_backoff(failures: u32) -> Duration {
+    Duration::from_secs((3u64 << failures.saturating_sub(1).min(8)).min(600))
+}
+
 fn sleep_unless(stop: &AtomicBool, d: Duration) {
     let until = Instant::now() + d;
     while Instant::now() < until && !stop.load(Ordering::SeqCst) {
@@ -1084,6 +1153,12 @@ pub fn rebuild_index(writer: &WriterHandle) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_waits_longer_for_a_failing_embedding_model() {
+        let secs: Vec<u64> = [1, 2, 3, 4, 8, 9, 10, 50].iter().map(|n| embed_backoff(*n).as_secs()).collect();
+        assert_eq!(secs, vec![3, 6, 12, 24, 384, 600, 600, 600]);
+    }
     use folio_quill::SourceKind;
 
     fn src(n: u32, text: &str) -> Source {

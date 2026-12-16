@@ -551,6 +551,7 @@ impl FolioApp {
         self.update_tick(cx);
         self.crash_tick(cx);
         self.quill_tick(cx);
+        self.voices_settings_tick(cx);
         if self.page.update(cx, |p, _| p.refresh_stats()) {
             cx.notify();
         }

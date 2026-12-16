@@ -497,6 +497,15 @@ impl WorkerEngine {
                 }
                 self.out.push(EngineEvent::Problem(p));
             }
+            // «Voces conocidas» consumes these (wip); until then only counted.
+            Event::Voices { voices } => {
+                // sizes only: never a name (the labels are «Hablante N») nor a vector
+                let dims = voices.first().map(|v| v.vector.len()).unwrap_or(0);
+                diag::info("meetings: voice prints received", &[("speakers", voices.len().into()), ("dims", dims.into()), ("model", voices.first().map(|v| diag::text(&v.model)).into())]);
+                if self.session.is_some() {
+                    self.out.push(EngineEvent::Voices(voices));
+                }
+            }
             Event::Finished { lines, audio, duration_ms, model } => {
                 let Some(s) = self.session.take() else { return };
                 diag::info("meetings: engine finished", &[("lines", lines.len().into()), ("duration_ms", duration_ms.into()), ("with_audio", audio.is_some().into()), ("model", diag::text(&model)), ("mode", diag::text(format!("{:?}", s.mode)))]);

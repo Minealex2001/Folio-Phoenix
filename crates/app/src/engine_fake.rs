@@ -7,6 +7,10 @@
 //! `FOLIO_FAKE_MEETING_LONG=1` (or `=2`, three times as long: more than the transcript panel shows) swaps the script for one speaker talking 25 s on without a pause (a
 //! partial of 480+ characters, words arriving steadily), then a short answer: the in-progress line that
 //! must wrap on the page and show its tail in the floating window.
+//! `FOLIO_FAKE_MEETING_VOICES=a,b~,c` (default `a,b`): the voice print of each «Hablante N» of the system track
+//! («Voces conocidas»): the letter is the person (the same letter is the same voice in every meeting), `~` makes it
+//! sound like them through a bad line (a proposal, «¿Marta Gil?»), `!` gives it too little speech, `-` sends no
+//! prints at all (an older engine). A third letter turns one line of «Hablante 1» into «Hablante 3».
 //! `FOLIO_FAKE_MEETING_AUDIO=1` hands back a synthetic recording (a hum where each line is said, exact
 //! silence between them) so playback, «Saltar silencios», trimming and export can be tried.
 
@@ -107,6 +111,62 @@ fn synthetic_audio(segs: &[Segment]) -> Option<String> {
     let path = std::env::temp_dir().join(format!("folio-fake-meeting-{}-{n}.wav", std::process::id()));
     folio_meeting::wav::write_atomic(&path, 1, RATE as u32, &samples).ok()?;
     Some(path.to_string_lossy().into_owned())
+}
+
+/// A unit vector of 192 numbers for fake person `who` (the same letter, the same voice).
+fn fake_vector(who: char, noise: f32, salt: u64) -> Vec<f32> {
+    let rand_vec = |seed: u64| {
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut v: Vec<f32> = (0..192)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x % 2000) as f32 / 1000. - 1.
+            })
+            .collect();
+        folio_meeting::voices::normalise(&mut v);
+        v
+    };
+    let base = rand_vec(who as u64 + 1);
+    let n = rand_vec(salt.wrapping_add(7_919));
+    let mut v: Vec<f32> = base.iter().zip(&n).map(|(a, b)| a + noise * b).collect();
+    folio_meeting::voices::normalise(&mut v);
+    v
+}
+
+/// The prints of the fake meeting's system speakers (`FOLIO_FAKE_MEETING_VOICES`, see the top of this file); with a
+/// third person, one line of «Hablante 1» becomes «Hablante 3». `None`: no prints (an older engine).
+pub fn fake_voices(mut segs: Vec<Segment>, spec: Option<&str>) -> (Vec<Segment>, Option<Vec<folio_meeting::proto::VoicePrint>>) {
+    let spec = spec.unwrap_or("a,b");
+    if spec.trim() == "-" {
+        return (segs, None);
+    }
+    let people: Vec<&str> = spec.split(',').map(str::trim).filter(|p| !p.is_empty()).collect();
+    if people.len() >= 3
+        && let Some(s) = segs.iter_mut().filter(|s| s.speaker == "Hablante 1").nth(2)
+    {
+        s.speaker = "Hablante 3".into();
+    }
+    // every meeting sounds a little different
+    let salt = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    let prints = people
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let speaker = format!("Hablante {}", i + 1);
+            let mine: Vec<&Segment> = segs.iter().filter(|s| s.speaker == speaker).collect();
+            let first = mine.first()?;
+            let who = p.chars().next()?;
+            let noise = if p.contains('~') { 1.25 } else { 0.25 };
+            // the fake meeting is short: its prints pretend to come from ten times as much speech
+            let spoken: i64 = mine.iter().map(|s| s.end_ms.unwrap_or(0) - s.start_ms.unwrap_or(0)).sum::<i64>() * 10;
+            let speech_ms = if p.contains('!') { 2_000 } else { spoken };
+            let (a, b) = (first.start_ms.unwrap_or(0), first.end_ms.unwrap_or(0));
+            Some(folio_meeting::proto::VoicePrint { speaker, model: "campp".into(), vector: fake_vector(who, noise, salt.wrapping_add(i as u64)), speech_ms, sample: Some((a, b.min(a + 5_000))) })
+        })
+        .collect();
+    (segs, Some(prints))
 }
 
 fn wave(k: f32) -> (f32, f32) {
@@ -288,6 +348,10 @@ impl MeetingEngine for FakeEngine {
                     .map(|(_, l)| l)
                     .map(|l| Segment { end_ms: Some(l.at_ms + l.say_ms), start_ms: Some(l.at_ms), speaker: l.speaker.into(), text: l.text.into() })
                     .collect();
+                let (segments, prints) = fake_voices(segments, std::env::var("FOLIO_FAKE_MEETING_VOICES").ok().as_deref());
+                if let Some(p) = prints {
+                    out.push(EngineEvent::Voices(p));
+                }
                 let audio = if std::env::var("FOLIO_FAKE_MEETING_AUDIO").as_deref() == Ok("1") { synthetic_audio(&segments) } else { None };
                 let duration_ms = if audio.is_some() { segments.iter().filter_map(|s: &Segment| s.end_ms).max().unwrap_or(0) + 2_000 } else { self.elapsed_ms() };
                 out.push(EngineEvent::Finished { segments, audio, duration_ms });
@@ -413,7 +477,9 @@ mod tests {
         e.advance(2_000);
         assert!(matches!(e.poll()[0], EngineEvent::Progress { step: Step::Speakers, .. }));
         e.advance(2_000);
-        match &e.poll()[0] {
+        let ev = e.poll();
+        assert!(matches!(&ev[0], EngineEvent::Voices(p) if p.len() == 2 && p.iter().all(|p| p.vector.len() == 192)), "{:?}", ev.first().map(std::mem::discriminant));
+        match &ev[1] {
             EngineEvent::Finished { segments, duration_ms, .. } => {
                 assert_eq!(segments.len(), 8);
                 assert_eq!(*duration_ms, 45_000);
@@ -454,5 +520,34 @@ mod tests {
             assert!(!crate::engine::NoEngine.status().installed);
             assert_eq!(crate::engine::NoEngine.start(&cfg()), Err(EngineError::NotInstalled));
         }
+    }
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use folio_meeting::voices::{Ask, KnownVoice, Verdict, recognise};
+
+    fn segs() -> Vec<Segment> {
+        SCRIPT.iter().map(|l| Segment { start_ms: Some(l.at_ms), end_ms: Some(l.at_ms + l.say_ms), speaker: l.speaker.into(), text: l.text.into() }).collect()
+    }
+
+    #[test]
+    fn fake_prints_are_recognised_meeting_after_meeting() {
+        let (_, p1) = fake_voices(segs(), Some("a,b"));
+        let p1 = p1.unwrap();
+        let saved = vec![
+            KnownVoice { id: 1, name: "Ana".into(), model: "campp".into(), vector: p1[0].vector.clone() },
+            KnownVoice { id: 2, name: "Marta".into(), model: "campp".into(), vector: p1[1].vector.clone() },
+        ];
+        let (s2, p2) = fake_voices(segs(), Some("a,b~,c"));
+        assert!(s2.iter().any(|s| s.speaker == "Hablante 3"));
+        let a = recognise(&p2.unwrap(), &saved, &Ask::default());
+        assert_eq!(a[0].verdict, Verdict::Known { voice_id: 1, name: "Ana".into() });
+        assert!(matches!(a[1].verdict, Verdict::Proposal { voice_id: 2, .. }), "{:?}", a[1].verdict);
+        assert_eq!(a[2].verdict, Verdict::New);
+        assert!(fake_voices(segs(), Some("-")).1.is_none());
+        let (_, short) = fake_voices(segs(), Some("a!"));
+        assert_eq!(recognise(&short.unwrap(), &saved, &Ask::default())[0].verdict, Verdict::TooShort);
     }
 }

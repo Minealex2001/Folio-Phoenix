@@ -161,3 +161,44 @@ fn chat_through_the_openai_client_streams_cancels_and_reloads_after_an_unload() 
     assert_eq!(text, "t0 t1 ");
     assert_ne!(engine.endpoint(Slot::Chat).unwrap().pid, pid);
 }
+
+/// The owner's bug: dense text (no spaces: URLs, code, base64…) made chunks of far more than the 2048 tokens
+/// of the embedding slot; llama-server refused the whole batch («input (3300 tokens) is too large to
+/// process…», HTTP 500) and the indexer asked again forever. Now every input is cut to fit before it is
+/// sent, a refused one is cut further, and one that still cannot go only costs its own vector.
+#[test]
+fn inputs_longer_than_the_slot_are_cut_and_one_bad_input_does_not_sink_the_batch() {
+    let Some((d, paths)) = setup() else { return };
+    let engine = Engine::new(paths);
+    let spec = catalog::get(catalog::DEFAULT_EMBED);
+    let embedder = |name: &str, body: &str| EngineEmbedder::new(engine.clone(), spec, model(d.path(), name, body)).unwrap().with_batch(8);
+    let dense = "https://example.org/a/b?c=d&e=f#".repeat(200); // 6400 characters, not one space
+    let cjk = "索引の断片".repeat(900); // 4500 characters, 13500 bytes
+    let texts = vec!["nota corta".to_string(), dense.clone(), cjk.clone(), "otra nota".to_string()];
+    let ok = CancelToken::new();
+
+    // counted with /tokenize and cut in proportion
+    let e = embedder("tok.gguf", "dim=768");
+    assert!(e.token_budget() < spec.ctx as usize);
+    let v = e.embed_each(&texts, false, &ok).unwrap();
+    assert!(v.iter().all(Option::is_some), "everything fits once cut");
+    assert_eq!(e.embed(&texts, false, &ok).unwrap().len(), 4);
+    // a long question is cut too, never refused
+    assert_eq!(e.embed(&[dense.clone()], true, &ok).unwrap().len(), 1);
+
+    // a server without /tokenize: cut to the budget in bytes (a token is at least one byte)
+    let e = embedder("notok.gguf", "dim=768\ntokenize=0");
+    assert!(e.embed_each(&texts, false, &ok).unwrap().iter().all(Option::is_some));
+
+    // the count was wrong (the server refuses the cut text): cut again from the tokens it reports
+    let e = embedder("under.gguf", "dim=768\nundercount=1");
+    let v = e.embed_each(&texts, false, &ok).unwrap();
+    assert!(v.iter().all(Option::is_some), "refused once, then cut further and embedded");
+
+    // an input the server never takes: only that one is left without a vector
+    let e = embedder("poison.gguf", "dim=768\npoison=VENENO");
+    let bad = vec!["nota corta".to_string(), "esto lleva VENENO dentro".to_string(), dense];
+    let v = e.embed_each(&bad, false, &ok).unwrap();
+    assert!(v[0].is_some() && v[1].is_none() && v[2].is_some(), "{:?}", v.iter().map(Option::is_some).collect::<Vec<_>>());
+    assert_eq!(e.embed(&bad, false, &ok).unwrap_err().kind, ErrorKind::ContextTooLong, "embed() cannot leave a hole");
+}

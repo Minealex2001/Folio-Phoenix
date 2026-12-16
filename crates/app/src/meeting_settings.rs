@@ -59,47 +59,193 @@ fn edit_click(cx: &Context<SettingsView>, f: impl Fn(&mut meeting_prefs::Meeting
     }
 }
 
-/// One row per device, the chosen one ticked; the first row is the system default (stored as "").
-fn device_list(t: &folio_ui::Tokens, id: &'static str, cur: &str, list: &[String], installed: bool, cx: &Context<SettingsView>, set: fn(&mut meeting_prefs::MeetingPrefs, String)) -> AnyElement {
+/// The device dropdown that is open in Ajustes › Reuniones › Grabación (one at a time).
+pub(crate) struct DeviceMenu {
+    presence: folio_ui::motion::Presence,
+    pos: gpui::Point<gpui::Pixels>,
+    /// Which one: the trigger's id (`mt-mic` / `mt-sys`).
+    of: &'static str,
+    /// Where each trigger was drawn (microphone, system), so the list opens right under it.
+    at: std::rc::Rc<std::cell::Cell<[gpui::Bounds<gpui::Pixels>; 2]>>,
+}
+
+impl Default for DeviceMenu {
+    fn default() -> Self {
+        Self { presence: folio_ui::motion::Presence::new(false), pos: gpui::point(px(0.), px(0.)), of: "", at: Default::default() }
+    }
+}
+
+/// The choices of a device dropdown: the system default first (stored as ""), then each device.
+fn device_options(list: &[String]) -> Vec<(String, String)> {
+    let mut options = vec![(String::new(), format!("Predeterminado del sistema · {}", list[0]))];
+    options.extend(list.iter().map(|d| (d.clone(), d.clone())));
+    options
+}
+
+fn close_device_menu(this: &mut SettingsView, cx: &mut Context<SettingsView>) {
+    let hold = folio_ui::tokens(cx).motion_base;
+    this.dev_menu.presence.set(false, hold, cx);
+}
+
+/// A dropdown: the chosen device in a button; a click opens the list under it.
+fn device_list(t: &folio_ui::Tokens, menu: &DeviceMenu, id: &'static str, cur: &str, list: &[String], installed: bool, cx: &Context<SettingsView>, set: fn(&mut meeting_prefs::MeetingPrefs, String)) -> AnyElement {
     if list.is_empty() {
         let text = if installed { crate::wording::no_devices() } else { "Sin motor de audio".into() };
         return div().text_size(t.text_sm).text_color(t.text_faint).child(text).into_any_element();
     }
     let chosen = if list.iter().any(|d| d == cur) { cur.to_string() } else { String::new() };
-    let mut options = vec![(String::new(), format!("Predeterminado del sistema · {}", list[0]))];
-    options.extend(list.iter().map(|d| (d.clone(), d.clone())));
-    let rows = options.into_iter().enumerate().map(|(i, (value, label))| {
-        let on = value == chosen;
-        folio_ui::tap(SharedString::from(format!("{id}-{i}")))
-            .flex()
-            .items_center()
-            .gap(t.space_2)
-            .px(t.space_3)
-            .h(t.control_md)
-            .rounded(t.radius_sm)
-            .text_size(t.text_sm)
-            .text_color(if on { t.text_strong } else { t.text })
-            .cursor_pointer()
-            .hover(|s| s.bg(t.surface_hover))
-            .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)))
-            .children(on.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)))
-            .on_click(edit_click(cx, move |p| set(p, value.clone())))
+    let options = device_options(list);
+    let label = options.iter().find(|(v, _)| *v == chosen).map(|(_, l)| l.clone()).unwrap_or_default();
+    let open = menu.presence.is_open() && menu.of == id;
+    let slot = usize::from(id != "mt-mic");
+    let at = menu.at.clone();
+    // records where the button is drawn (the list opens under it)
+    let spot = gpui::canvas(move |b, _, _| {
+        let mut all = at.get();
+        all[slot] = b;
+        at.set(all);
+    }, |_, _, _, _| {})
+    .absolute()
+    .size_full();
+    let trigger = folio_ui::tap(SharedString::from(id))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(t.space_1_5)
+        .w(px(320.))
+        .h(px(30.))
+        .px(t.space_2)
+        .rounded(t.radius_md)
+        .border_1()
+        .border_color(if open { t.accent_border } else { t.border })
+        .bg(if open { t.surface_hover } else { t.bg_content })
+        .cursor_pointer()
+        .hover(|s| s.bg(t.surface_hover))
+        .text_size(t.text_sm)
+        .text_color(t.text)
+        .relative()
+        .child(spot)
+        .child(Icon::new(if id == "mt-mic" { IconName::Mic } else { IconName::Volume2 }).size(t.icon_xs).color(t.text_faint))
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)))
+        .child(Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(t.icon_xs).color(t.text_faint))
+        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+            let hold = folio_ui::tokens(cx).motion_base;
+            if this.dev_menu.presence.is_open() && this.dev_menu.of == id {
+                this.dev_menu.presence.set(false, hold, cx);
+                return;
+            }
+            let b = this.dev_menu.at.get()[slot];
+            this.dev_menu.pos = gpui::point(b.origin.x, b.origin.y + b.size.height + px(4.));
+            this.dev_menu.of = id;
+            this.dev_menu.presence.set(true, hold, cx);
+        }));
+    let popup = (menu.of == id).then(|| {
+        let rows = options.into_iter().enumerate().map(|(i, (value, label))| {
+            let on = value == chosen;
+            folio_ui::tap(SharedString::from(format!("{id}-{i}")))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(t.space_2)
+                .px(t.space_2)
+                .min_h(t.tree_row)
+                .rounded(t.radius_sm)
+                .cursor_pointer()
+                .text_size(t.text_sm)
+                .text_color(if on { t.text_strong } else { t.text })
+                .when(on, |d| d.bg(t.accent_soft))
+                .when(!on, |d| d.hover(|s| s.bg(t.surface_raised_hover)))
+                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)))
+                .children(on.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let v = value.clone();
+                    meeting_prefs::update(cx, |p| set(p, v));
+                    close_device_menu(this, cx);
+                    cx.notify();
+                }))
+        });
+        let list = div().id(SharedString::from(format!("{id}-list"))).flex().flex_col().max_h(px(320.)).overflow_y_scroll().children(rows);
+        // (a press inside never takes the focus away from what had it)
+        let card = div().capture_any_mouse_down(|_, w, _| w.prevent_default()).child(folio_ui::overlays::Popover::new().width(px(320.)).padding(t.space_1).child(list));
+        let me = cx.entity();
+        folio_ui::overlays::floating_presence(menu.pos, card, &menu.presence, move |_, cx| me.update(cx, |this, cx| close_device_menu(this, cx)), cx)
     });
-    div().w(px(320.)).flex().flex_col().p(t.space_1).rounded(t.radius_md).border_1().border_color(t.border).children(rows).into_any_element()
+    div().child(trigger).children(popup.flatten()).into_any_element()
 }
 
-pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<SettingsView>) -> AnyElement {
+/// The sub-pages of Ajustes › Reuniones, listed under it in the sidebar (same pattern as `quill::SettingsPage`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MeetingsPage {
+    /// Devices and language, floating window, shortcuts.
+    #[default]
+    Recording,
+    /// Whisper models and where they come from.
+    Transcription,
+    /// Speaker separation and known voices.
+    Speakers,
+    /// From the calendar, call detection.
+    Calendar,
+    /// What happens to the audio.
+    Storage,
+}
+
+impl MeetingsPage {
+    pub fn offered() -> &'static [MeetingsPage] {
+        &[MeetingsPage::Recording, MeetingsPage::Transcription, MeetingsPage::Speakers, MeetingsPage::Calendar, MeetingsPage::Storage]
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            MeetingsPage::Recording => "Grabación",
+            MeetingsPage::Transcription => "Transcripción",
+            MeetingsPage::Speakers => "Hablantes",
+            MeetingsPage::Calendar => "Calendario y llamadas",
+            MeetingsPage::Storage => "Almacenamiento",
+        }
+    }
+    /// Extra words for the Ajustes search.
+    pub fn keywords(self) -> &'static str {
+        match self {
+            MeetingsPage::Recording => "dispositivos microfono salida del sistema idioma ventana flotante pildora atajos marcador teclado",
+            MeetingsPage::Transcription => "modelo transcripcion whisper descargar origen hugging face replica importar fichero motor",
+            MeetingsPage::Speakers => "hablantes separar voces conocidas diarizacion nombres",
+            MeetingsPage::Calendar => "calendario eventos avisar grabar sin preguntar deteccion llamadas teams zoom meet nota preparada",
+            MeetingsPage::Storage => "almacenamiento audio conservar borrar retencion disco",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct MeetingsPageGlobal(MeetingsPage);
+impl gpui::Global for MeetingsPageGlobal {}
+
+/// The current sub-page of Ajustes › Reuniones.
+pub fn settings_page(cx: &gpui::App) -> MeetingsPage {
+    cx.try_global::<MeetingsPageGlobal>().map(|g| g.0).unwrap_or_default()
+}
+
+/// Remember the sub-page (the settings view redraws itself).
+pub fn set_settings_page(page: MeetingsPage, cx: &mut gpui::App) {
+    cx.set_global(MeetingsPageGlobal(page));
+}
+
+pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: &mut Context<SettingsView>) -> AnyElement {
     let p = meeting_prefs::get(cx);
     let installed = status.installed;
     let mut col = div().flex().flex_col().gap(t.space_6);
-    col = col.child(
-        div().text_color(t.text_muted).text_size(t.text_sm).child("Se graban en este equipo y se transcriben en este equipo. Aquí eliges cómo se guarda y cómo se manejan desde cualquier aplicación."),
-    );
+    let page = settings_page(cx);
+    if page == MeetingsPage::Recording {
+        col = col.child(
+            div().text_color(t.text_muted).text_size(t.text_sm).child("Se graban en este equipo y se transcriben en este equipo. Aquí eliges cómo se guarda y cómo se manejan desde cualquier aplicación."),
+        );
+    }
 
-    col = col.child(from_calendar(t, &p, cx));
-    col = col.child(call_detection(t, &p, cx));
+    if page == MeetingsPage::Calendar {
+        col = col.child(from_calendar(t, &p, cx));
+        col = col.child(call_detection(t, &p, cx));
+    }
 
     // Model
+    if page == MeetingsPage::Transcription {
     let mut models = SettingsGroup::new().row(
         SettingsRow::new("Elegir el modelo automáticamente")
             .description("Con tarjeta gráfica se usará el modelo más grande; sin ella, uno pequeño.")
@@ -188,9 +334,10 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     if crate::meeting_models::dir().is_some() {
         col = col.child(crate::model_source_ui::section(cx));
     }
+    }
 
     // Speakers: the switch, and while it is on, the download of what is missing (same rows as Whisper's)
-    if installed && !crate::engine::fake_enabled() {
+    if page == MeetingsPage::Speakers && installed && !crate::engine::fake_enabled() {
         use folio_meeting::models::SPEAKER_MODELS;
         let missing: Vec<&'static folio_meeting::models::ModelSpec> = SPEAKER_MODELS.iter().filter(|m| crate::meeting_models::state(m) != crate::meeting_models::ModelState::Ready).collect();
         let size = crate::meeting_models::size_label(SPEAKER_MODELS.iter().map(|m| m.bytes).sum());
@@ -214,7 +361,11 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         }
         g = g.row(SettingsRow::new("Licencias de los modelos").description(SharedString::from(SPEAKER_MODELS.iter().map(|m| format!("{}{}", m.name, model_license_note(m))).collect::<Vec<_>>().join(" · "))));
         // (the models section above already repaints while a download runs)
-        col = col.child(SettingsSection::new("Hablantes").child(g));
+        col = col.child(SettingsSection::new("Separación de voces").child(g));
+    }
+    // «Voces conocidas» (under «Hablantes»; with the simulated engine too, which separates speakers)
+    if page == MeetingsPage::Speakers {
+        col = col.child(crate::voices_settings::section(cx));
     }
 
     // Devices and language
@@ -223,27 +374,31 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         let f = edit(cx, |p, ix: usize| p.language = LANGS[ix].0.to_string());
         move |ix, w, app| f(ix, w, app)
     });
+    if page == MeetingsPage::Recording {
     col = col.child(
         SettingsSection::new("Dispositivos e idioma").child(
             SettingsGroup::new()
                 .row(SettingsRow::new("Micrófono").description("Tu voz («Tú»).").control(
-                    device_list(t, "mt-mic", &p.mic, &status.mic_devices, installed, cx, |p, v| p.mic = v),
+                    device_list(t, menu, "mt-mic", &p.mic, &status.mic_devices, installed, cx, |p, v| p.mic = v),
                 ))
                 .row(SettingsRow::new("Salida del sistema").description("Lo que suena en el equipo («Otros», o cada voz por separado con «Separar hablantes»): las voces de una videollamada.").control(
-                    device_list(t, "mt-sys", &p.system, &status.system_devices, installed, cx, |p, v| p.system = v),
+                    device_list(t, menu, "mt-sys", &p.system, &status.system_devices, installed, cx, |p, v| p.system = v),
                 ))
                 .row(SettingsRow::new("Idioma por defecto").description("Idioma de la transcripción; se puede cambiar en cada reunión.").control(langs)),
         ),
     );
 
+    }
+
     // Storage
+    if page == MeetingsPage::Storage {
     let ret_ix = Retention::ALL.iter().position(|r| *r == p.retention).unwrap_or(0);
     let retention = Segmented::new("mt-ret", Retention::ALL.iter().map(|r| (SharedString::from(r.label()), None)).collect(), ret_ix).on_select({
         let f = edit(cx, |p, ix: usize| p.retention = Retention::ALL[ix]);
         move |ix, w, app| f(ix, w, app)
     });
     col = col.child(
-        SettingsSection::new("Almacenamiento").child(
+        SettingsSection::new("Audio de las reuniones").child(
             SettingsGroup::new()
                 .row(SettingsRow::new("Conservar el audio").description(p.retention.explain()).control(retention))
                 .row(SettingsRow::new("Cuándo se borra").description(
@@ -252,7 +407,10 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         ),
     );
 
+    }
+
     // Shortcuts
+    if page == MeetingsPage::Recording {
     col = col.child(
         SettingsSection::new("Atajos").child(
             SettingsGroup::new()
@@ -285,6 +443,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
                 ),
         ),
     );
+    }
     col = col.child(div().flex().items_center().gap(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint)).child("Procesamiento 100 % local en tu equipo. Nada de esto sale de aquí."));
     col.into_any_element()
 }

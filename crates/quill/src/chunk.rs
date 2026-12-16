@@ -5,6 +5,10 @@
 //!   cut between blocks; a heading starts a new chunk once the current one has some body
 //!   ([`MIN_SECTION_WORDS`]), and a chunk that starts inside a section repeats its heading as first line.
 //!   A single block longer than [`MAX_WORDS`] is cut into windows of [`TARGET_WORDS`] words.
+//! - Sizes are in **weighted words** ([`weight`]): the words, or the bytes / [`BYTES_PER_WORD`] when that is
+//!   more. Prose is unchanged (a Spanish word is ~6 bytes with its space); text with few spaces (links, code,
+//!   tables, JSON, base64, CJK) is cut by its bytes, so a chunk never holds thousands of tokens in a handful
+//!   of «words» (the embedding model takes 2048 tokens; the embedder cuts whatever is still longer).
 //! - Every **task** block is its own chunk (kind `task`): its title, status, dates, priority, assignee,
 //!   tags, description and subtasks written out in Spanish, so «¿qué vence el viernes?» finds it and a
 //!   citation opens that exact block. Simple to-dos (`todo`) stay in the page text as `[ ]` / `[x]` lines.
@@ -30,8 +34,18 @@ use sha2::{Digest, Sha256};
 
 use crate::SourceKind;
 
-/// Bump when the chunk text changes for the same input: the index is rebuilt (unchanged texts keep vectors).
-pub const CHUNKER_VERSION: u32 = 1;
+/// Bump when the chunk text changes for the same input: every source is chunked again; chunks whose text
+/// did not change keep their rows and vectors (the hash does not include this version, see [`HASH_VERSION`]).
+/// 2: sizes in weighted words ([`weight`]), so long text with few spaces is cut by its bytes.
+pub const CHUNKER_VERSION: u32 = 2;
+/// Part of each chunk's hash. Bump only when the same text must get a new vector (never so far): bumping it
+/// re-embeds the whole notebook.
+const HASH_VERSION: u32 = 1;
+/// One weighted word per this many bytes (UTF-8): MAX_WORDS × 8 = 3200 bytes at most per chunk. Measured
+/// with EmbeddingGemma 2 on llama-server b12977 (`/tokenize`): links and base64 take ~1.7 bytes per token,
+/// CJK ~3.7, Spanish prose ~4.4; so even the densest chunk stays under ~1900 tokens of the 2048 the model
+/// takes, and the embedder cuts whatever is still longer. Prose (~6 bytes per word) is measured by its words.
+pub const BYTES_PER_WORD: usize = 8;
 pub const TARGET_WORDS: usize = 300;
 pub const MAX_WORDS: usize = 400;
 /// A heading closes the current chunk only if it already has this many words (tiny sections merge).
@@ -58,9 +72,51 @@ fn words(s: &str) -> usize {
     s.split_whitespace().count()
 }
 
+/// The size of a text for chunking: its words, or its bytes / [`BYTES_PER_WORD`] when that is more.
+pub fn weight(s: &str) -> usize {
+    words(s).max(s.len().div_ceil(BYTES_PER_WORD))
+}
+
+/// A text heavier than [`MAX_WORDS`] → pieces of about [`TARGET_WORDS`] weighted words, cut between words;
+/// a single «word» longer than that (a long link, base64) is cut inside, on a character boundary.
+fn windows(text: &str) -> Vec<String> {
+    let max_bytes = TARGET_WORDS * BYTES_PER_WORD;
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut cur_words = 0usize;
+    let push = |cur: &mut String, cur_words: &mut usize, out: &mut Vec<String>| {
+        if !cur.is_empty() {
+            out.push(std::mem::take(cur));
+        }
+        *cur_words = 0;
+    };
+    for w in text.split_whitespace() {
+        let mut w = w;
+        while w.len() > max_bytes {
+            push(&mut cur, &mut cur_words, &mut out);
+            let cut = w.floor_char_boundary(max_bytes);
+            out.push(w[..cut].to_string());
+            w = &w[cut..];
+        }
+        if w.is_empty() {
+            continue;
+        }
+        if cur_words + 1 > TARGET_WORDS || cur.len() + 1 + w.len() > max_bytes {
+            push(&mut cur, &mut cur_words, &mut out);
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(w);
+        cur_words += 1;
+    }
+    push(&mut cur, &mut cur_words, &mut out);
+    out
+}
+
 fn hash_of(kind: SourceKind, owner: &str, title: &str, text: &str) -> String {
     let mut h = Sha256::new();
-    h.update(CHUNKER_VERSION.to_le_bytes());
+    h.update(HASH_VERSION.to_le_bytes());
     for part in [kind.id(), owner, title, text] {
         h.update((part.len() as u64).to_le_bytes());
         h.update(part.as_bytes());
@@ -376,7 +432,7 @@ fn meeting_chunks(page_id: &str, page_title: &str, b: &Block, ctx: &ChunkCtx) ->
         *cur_words = 0;
     };
     for t in turns {
-        let w = words(t);
+        let w = weight(t);
         if w > MAX_WORDS {
             flush(&mut cur, &mut cur_words, &mut out);
             // A very long turn: keep the speaker label on each piece.
@@ -384,13 +440,12 @@ fn meeting_chunks(page_id: &str, page_title: &str, b: &Block, ctx: &ChunkCtx) ->
                 Some((l, rest)) if l.len() <= 40 && !l.contains('.') => (Some(l), rest),
                 _ => (None, t),
             };
-            let ws: Vec<&str> = body.split_whitespace().collect();
-            for piece in ws.chunks(TARGET_WORDS) {
+            for piece in windows(body) {
                 let line = match label {
-                    Some(l) => format!("{l}: {}", piece.join(" ")),
-                    None => piece.join(" "),
+                    Some(l) => format!("{l}: {piece}"),
+                    None => piece,
                 };
-                cur_words = piece.len();
+                cur_words = weight(&line);
                 cur.push(line);
                 flush(&mut cur, &mut cur_words, &mut out);
             }
@@ -439,7 +494,7 @@ pub fn chunk_page(page_id: &str, title: &str, blocks: &[Block], ctx: &ChunkCtx) 
     let start_with_heading = |acc: &mut Acc, heading: &Option<String>| {
         if acc.lines.is_empty() {
             if let Some(h) = heading {
-                acc.words += words(h);
+                acc.words += weight(h);
                 acc.lines.push(h.clone());
             }
         }
@@ -461,25 +516,24 @@ pub fn chunk_page(page_id: &str, title: &str, blocks: &[Block], ctx: &ChunkCtx) 
         if heading_level(&b.kind).is_some() {
             let Some(text) = block_text(b) else { continue };
             // Close the chunk at a heading once it has some body; tiny sections merge with the next one.
-            if acc.body >= MIN_SECTION_WORDS || (acc.body > 0 && acc.words + words(&text) > MAX_WORDS) {
+            if acc.body >= MIN_SECTION_WORDS || (acc.body > 0 && acc.words + weight(&text) > MAX_WORDS) {
                 flush(&mut acc, &mut out);
             }
             heading = Some(text.clone());
-            acc.words += words(&text);
+            acc.words += weight(&text);
             acc.lines.push(text);
             acc.ids.push(b.id.clone());
             continue;
         }
         let Some(text) = block_text(b) else { continue };
-        let w = words(&text);
+        let w = weight(&text);
         if w > MAX_WORDS {
             flush(&mut acc, &mut out);
-            let ws: Vec<&str> = text.split_whitespace().collect();
-            for piece in ws.chunks(TARGET_WORDS) {
+            for piece in windows(&text) {
                 start_with_heading(&mut acc, &heading);
-                acc.lines.push(piece.join(" "));
+                acc.body += weight(&piece).max(1);
+                acc.lines.push(piece);
                 acc.ids.push(b.id.clone());
-                acc.body += piece.len();
                 flush(&mut acc, &mut out);
             }
             continue;
@@ -564,6 +618,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const PROSE_HASH_V1: &str = "51ca942dcf695ba26829e7bae6530830";
+
     fn blk(id: &str, kind: &str, text: &str) -> Block {
         Block { id: id.into(), kind: kind.into(), text: text.into(), depth: 0, checked: None, extra: Map::new() }
     }
@@ -604,6 +660,41 @@ mod tests {
         let c = chunk_page("p", "T", &[blk("g", "paragraph", &lorem(1000, "x"))], &ChunkCtx::default());
         assert_eq!(c.len(), 4);
         assert!(c.iter().all(|ch| ch.block_ids == vec!["g"]));
+    }
+
+    #[test]
+    fn text_with_few_spaces_is_cut_by_its_bytes() {
+        let max = MAX_WORDS * BYTES_PER_WORD + 64; // + a repeated heading
+        // one «word» of 20 KB (base64, a pasted log line), a link-dense list, CJK without spaces
+        let base64 = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3".repeat(500);
+        let links = (0..300).map(|i| format!("https://example.org/ruta/muy/larga/{i}?q=abcdefghij&r=klmnopqrst")).collect::<Vec<_>>().join(" ");
+        let cjk = "索引の断片を作る".repeat(400);
+        for text in [&base64, &links, &cjk] {
+            let c = chunk_page("p", "T", &[blk("h", "h2", "Datos"), blk("g", "paragraph", text)], &ChunkCtx::default());
+            assert!(c.len() > 1, "cut");
+            for ch in &c {
+                assert!(ch.text.len() <= max, "{} bytes", ch.text.len());
+            }
+            // nothing lost: every character of the block is in some chunk
+            let kept: usize = c.iter().map(|ch| ch.text.trim_start_matches("### Datos").chars().filter(|c| !c.is_whitespace()).count()).sum();
+            assert_eq!(kept, text.chars().filter(|c| !c.is_whitespace()).count());
+        }
+        // a long meeting turn without spaces too
+        let mut b = blk("m", "meeting_note", &format!("Ana: {base64}"));
+        b.extra.insert("meetingNoteTitle".into(), json!("Revisión"));
+        let c = chunk_page("p", "T", &[b], &ChunkCtx::default());
+        assert!(c.iter().all(|ch| ch.text.len() <= max + 100), "{:?}", c.iter().map(|ch| ch.text.len()).collect::<Vec<_>>());
+        assert!(c.iter().skip(1).all(|ch| ch.text.contains("\nAna: ")), "the speaker on every piece");
+    }
+
+    #[test]
+    fn prose_chunks_keep_their_hash_across_chunker_versions() {
+        // Version 2 changed only text with few spaces: prose keeps its chunks and, since the hash does not
+        // include CHUNKER_VERSION, its vectors. The value is the hash version 1 gave for this chunk.
+        let c = chunk_page("p", "T", &[blk("a", "paragraph", "Reunión con el equipo de ventas el martes.")], &ChunkCtx::default());
+        assert_eq!(c[0].hash, PROSE_HASH_V1);
+        assert_eq!(weight("hola qué tal"), 3);
+        assert_eq!(weight(&"x".repeat(79)), 10);
     }
 
     #[test]

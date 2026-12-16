@@ -185,11 +185,12 @@ pub fn queued(m: &ModelSpec) -> bool {
     NEXT.lock().unwrap().iter().any(|n| n.id == m.id)
 }
 
-/// The speaker separation models, when both are on disk.
+/// The speaker separation models, when both are on disk; with the pyannote community-1 folder when all its
+/// files are there too (the worker prefers it and keeps the other two as the fallback).
 pub fn speaker_models() -> Option<folio_meeting::proto::SpeakerModels> {
     let dir = dir()?;
     let [s, e] = &models::SPEAKER_MODELS;
-    (models::on_disk(&dir, s) == OnDisk::Ready && models::on_disk(&dir, e) == OnDisk::Ready).then(|| folio_meeting::proto::SpeakerModels { segmentation: models::path(&dir, s), embedding: models::path(&dir, e) })
+    (models::on_disk(&dir, s) == OnDisk::Ready && models::on_disk(&dir, e) == OnDisk::Ready).then(|| folio_meeting::proto::SpeakerModels { segmentation: models::path(&dir, s), embedding: models::path(&dir, e), community1: models::community1_dir(&dir) })
 }
 
 /// The model to use: the automatic choice for this computer's GPUs, or the one picked in Settings.

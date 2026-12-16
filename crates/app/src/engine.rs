@@ -16,6 +16,9 @@ use crate::meeting::{BookmarkType, Segment};
 pub enum Step {
     Transcribe,
     Speakers,
+    /// «Reconocer voces conocidas»: the app compares the speakers' prints with the notebook's saved voices
+    /// (`voices.rs`). Never fed by the engine.
+    Voices,
     /// Quill writes the summary. Never fed by the engine: Quill does not exist yet.
     Summary,
 }
@@ -117,6 +120,9 @@ pub enum EngineEvent {
     Progress { step: Step, fraction: Option<f32>, detail: String },
     /// A non-fatal problem; recording goes on.
     Problem(EngineError),
+    /// One voice print per separated speaker of the system track (protocol 7), just before `Finished`. An older
+    /// engine never sends it: then no voice is recognised.
+    Voices(Vec<folio_meeting::proto::VoicePrint>),
     /// Processing finished: the whole transcript, the audio path (inside the notebook's attachments or
     /// the engine's folder) and the length.
     Finished { segments: Vec<Segment>, audio: Option<String>, duration_ms: i64 },

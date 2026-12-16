@@ -49,6 +49,37 @@ hace la app al abrir; comprobarlo y, si no, añadirlo):
   `block_ids` (JSON, en orden), `title`, `text`, `hash`.
 - `quill_vectors(chunk_id, model, dim, vec BLOB f32 LE)`: vectores locales; búsqueda exacta por coseno en Rust
   (sin extensiones de SQLite: nada que romper con SQLCipher). Vectores de otro modelo se ignoran y se rehacen.
+
+### Tamaño de los fragmentos y entradas que no caben (2026-12-16)
+
+Fallo visto por el dueño en un MacBook Air: el registro repetía sin parar «input (≈3300 tokens) is too large
+to process. increase the physical batch size (current batch size: 2048)». EmbeddingGemma trabaja con 2048
+tokens y el hueco `embed` arranca llama-server con `-b`/`-ub` iguales al contexto; llama-server b12977 rechaza
+una entrada de embeddings más larga que el micro-lote **y con ella la petición entera** (HTTP 500
+`server_error`, `tools/server/server-context.cpp` y `handle_embeddings_impl`). Los fragmentos se medían en
+palabras: texto con pocos espacios (enlaces, código, JSON, base64, CJK) daba miles de tokens en 400 «palabras»,
+el lote fallaba entero y el indexador volvía a pedir los mismos fragmentos cada pocos segundos. Subir el
+contexto no es la solución (es el de entrenamiento del modelo). Ahora lo decide la app:
+
+- **Trocear** (`chunk.rs`, `CHUNKER_VERSION` 2): el tamaño es en «palabras con peso» (`weight`): las palabras,
+  o los bytes / 8 si es más. La prosa queda igual; lo denso se corta por bytes (≤ 3200 por fragmento: medido
+  con EmbeddingGemma 2 y llama-server b12977, enlaces y base64 ocupan ~1,7 bytes por token, CJK ~3,7 y la
+  prosa en español ~4,4, así que ni lo más denso pasa de ~1900 tokens), y una «palabra» gigante se parte por dentro. El hash ya no lleva `CHUNKER_VERSION` (lleva `HASH_VERSION` = 1, el
+  valor de siempre): al cambiar de versión se trocea todo de nuevo, pero los fragmentos cuyo texto no cambia
+  conservan su fila y su vector (antes cualquier subida de versión obligaba a recalcular todos los vectores).
+- **Antes de enviar** (`EngineEmbedder`): cada entrada (con su prefijo) se recorta a lo que cabe en el hueco,
+  `ctx − 8` tokens, guardando el principio (el texto entero sigue en FTS). Un token ocupa al menos un byte:
+  lo que no pasa de ese número de bytes no se cuenta; lo demás se cuenta con `POST /tokenize` del propio
+  llama-server y se recorta en proporción; sin `/tokenize`, se recorta a ese número de bytes. Las preguntas
+  también se recortan, nunca se rechazan.
+- **Si aun así lo rechaza** («too large» se reconoce también con HTTP 500): el lote se manda texto a texto, y
+  el rechazado se recorta según los tokens que dice el servidor, como mucho 3 veces.
+- **Lo que no hay forma de vectorizar** (`Embedder::embed_each` da `None`): se marca en `quill_vectors` con
+  `dim = 0` y sin vector (`Store::quill_mark_unembeddable`). No se vuelve a pedir hasta que cambia su texto (es
+  una fila nueva) o el modelo; nunca se lee como vector; `QuillStats::unembeddable` lo cuenta. Sin migración.
+- Un error del modelo en sí (no cargado, caído) no marca nada: se reintenta más tarde.
+- **Registro:** un aviso por modelo y causa cada 10 minutos con `repeated` (`folio_log::Throttle`); los
+  fragmentos marcados se avisan una sola vez (con sus ids). Solo tamaños e ids.
 - `quill_meta` (clave/valor: versión del índice, modelo de embeddings, estado).
 - `quill_conversations(id, title, created_at, updated_at, kind, context_page_id, extra)` y
   `quill_messages(id, conversation_id, seq, role, text, citations JSON, egress JSON, provider, model, status,
@@ -151,16 +182,37 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
 - **Leer, sin preguntar**: `buscar` (búsqueda híbrida del índice, devuelve fragmentos con id de página y bloque),
   `leer_pagina` (texto de la página con el id de cada bloque, por trozos si es larga), `listar_paginas` (árbol o
   hijos de una página), `listar_tareas` (filtros: pendientes, con fecha, de una página), `listar_eventos` (rango de
-  fechas), `recordar` (busca en la memoria).
+  fechas), `recordar` (busca en la memoria), `listar_papelera` (lo que hay en la papelera, cuándo se fue y adónde
+  volvería), `enlaces_pagina` (qué páginas enlazan a una y a cuáles enlaza ella, solo títulos e ids), `historial_pagina`
+  (las versiones guardadas de una página, con su id para `restaurar_version`) y `listar_calendarios` (propios y de
+  cuentas). Para un cliente MCP limitado a unas páginas, `enlaces_pagina` e `historial_pagina` de otra se niegan.
+  (2026-12-16, `read_more.rs`.)
 - **Cambiar, con permiso** (tipo de acción entre paréntesis, `tools::Action`):
-  - `anadir_bloques`, `editar_bloque`, `borrar_bloques` (EditPage).
+  - `anadir_bloques`, `editar_bloque`, `borrar_bloques`, `mover_bloques` (dentro de la página), `cambiar_tipo_bloque`
+    (solo entre tipos de texto: párrafo, títulos, listas, casilla, cita, aviso, desplegable, código) y
+    `restaurar_version` (devuelve la página a una versión del historial, como «Restaurar» del panel; antes guarda la
+    de ahora) (EditPage).
     - Los bloques nuevos se dan en Markdown simple y se convierten a bloques de Folio con el importador de `folio-interop`.
   - `crear_pagina` (CreatePage).
-  - `renombrar_pagina`, `mover_pagina`, `cambiar_icono` (OrganizePages).
+  - `renombrar_pagina`, `mover_pagina`, `cambiar_icono`, `cambiar_propiedades_pagina` (descripción, etiquetas, ancho
+    completo y valor de las propiedades que la página ya tiene; no crea propiedades nuevas) (OrganizePages).
   - `crear_tarea`, `actualizar_tarea` (Tasks).
-  - `mover_a_papelera` (Trash).
+  - `crear_evento`, `editar_evento`, `borrar_evento` (Calendar, «Calendario»; 2026-12-16):
+    - Solo en los calendarios propios de la libreta. Los de cuentas (CalDAV, iCloud, Microsoft) y las suscripciones
+      se niegan con un mensaje que manda al Calendario: sus cambios los envía `cal_sync`, que las herramientas no
+      alcanzan.
+    - En un evento que se repite no se adivina: sin `alcance` (`serie`, `solo_esta`, `esta_y_siguientes`) y, si no
+      es la serie, `repeticion` (el día), se niega. Usa `folio-core::calendar::series` como la ficha.
+    - Las horas son locales: la app da su zona con `actions::set_local_offset` al crear Quill.
+  - `mover_a_papelera`, `restaurar_pagina` (solo las que se fueron solas a la papelera: una que se fue con su madre
+    vuelve restaurando la madre) (Trash, «Papelera»).
   - `borrar_para_siempre`, `vaciar_papelera` (DeleteForever).
   - `cambiar_apariencia` (Appearance: solo tema, acento y tipo de letra de los títulos).
+- **Contextos pequeños** (2026-12-16, `tools::specs_for_context`): con menos de 16K el chat ofrece solo
+  `tools::COMPACT_TOOLS` (las lecturas y cambios de antes más `crear_evento` y `listar_calendarios`); desde 16K, todas.
+  Cada esquema ocupa sitio que en 8K hace falta para la conversación: con todas, una charla larga en 8K se resumía
+  entera. El medidor (`context.rs`, `instructions_tokens`) cuenta el mismo conjunto y la tarjeta del nivel lo avisa.
+  El servidor MCP siempre ofrece todas.
 - **Nunca**: ajustes de seguridad (bloqueo, cifrado, contraseñas, claves, cuentas), ajustes de Quill (proveedor,
   permisos, memoria, MCP), nada fuera de la libreta abierta, nada del sistema. Si se lo piden, lo dice y explica dónde
   lo cambia el usuario.
@@ -195,7 +247,10 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
   - Comprueba el texto de los bloques que Quill escribió, el nombre que puso o el sitio adonde movió.
   - Si cambió después, no pisa nada: ofrece «Ver historial», que abre la página en esa instantánea.
 - «Borrar para siempre» no se deshace (la tarjeta lo dice).
-- «Mover a la papelera» se deshace restaurando.
+- «Mover a la papelera» se deshace restaurando; «Sacar de la papelera», volviendo a mandarla.
+- Los cambios de eventos guardan el evento entero antes y después; deshacer solo si sigue igual que lo dejó Quill.
+- Sin hacer: `duplicar_pagina`. La app no tiene «Duplicar página» y copiar bloques en crudo duplicaría referencias
+  (reuniones, adjuntos, bases de datos) que no son copiables.
 - Tras aplicar o deshacer, la página abierta se recarga como tras restaurar una versión (`reopen_current`).
   - El árbol se recarga si cambió un título, un icono o un sitio.
 - No hay vista de «actividad de Quill».
@@ -286,10 +341,16 @@ Una sola lista sirve al chat de Quill y al servidor MCP. Nada fuera de ella se e
 - Métodos: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`.
 - Versiones de protocolo: las que diga la especificación oficial vigente (leerla y citarla).
 - Herramientas: las mismas del registro.
-  - Las de leer respetan la lista de lectura de la libreta (`quill_mcp_readable`; una página cubre sus hijas).
-  - Fuera de la lista, Folio pregunta «Denegar» / «Permitir solo esta vez» / «Permitir y recordar».
-  - `buscar` omite lo que no se puede leer.
+  - **Ver todo, leer con permiso** (dueño, 2026-12-16: «el MCP tiene que poder ver todas las páginas y cuando intente
+    leer una, ahí pide permiso»): el cliente ve el título y el id de todas las páginas (`listar_paginas`, también las
+    hijas de cualquiera, marcando las que pedirían permiso), `buscar` nombra las páginas que coinciden aunque no estén en
+    la lista (título e id, sin texto) y `listar_tareas` cuenta por página las tareas de las que no puede leer.
+  - Leer el contenido de una página fuera de la lista de lectura (`quill_mcp_readable`; una página cubre sus hijas), con
+    `leer_pagina` o `listar_tareas` de esa página, pregunta en Folio «Denegar» / «Solo esta vez» / «Permitir». «Permitir»
+    (el principal) la añade a la lista; se quita en Ajustes.
   - Las páginas creadas por el cliente se añaden solas a la lista.
+  - Solo para otras apps, `pagina_abierta`: la página que el usuario tiene abierta (id, título y ruta), para que
+    entiendan «esta página». Leerla pide permiso como cualquier otra. (Quill ya la recibe como contexto.)
 - Las de cambiar piden permiso con la misma tarjeta, en un diálogo de Folio.
   - La regla «Siempre» de un cliente es suya, no la del chat.
 - **Clientes**:
@@ -378,29 +439,51 @@ Pedido por el dueño: usar en Quill su licencia de Copilot (también la de la em
 - **«Dejar que GitHub Copilot use herramientas»** (dueño, 2026-12-15: «le damos las herramientas, pero que el usuario
   lo apruebe»; apagado por defecto; en Ajustes › Quill › Herramientas externas, y la tarjeta de la conexión Copilot
   dice si lo tiene):
-  - `session/new` lleva en `mcpServers` los servidores externos encendidos (`ext_mcp::copilot_servers`: stdio con
-    orden, argumentos y variables; http con su cabecera o el token de la sesión OAuth en `Authorization`) y, si
-    «Conectar otras apps» está en marcha, el servidor MCP de Folio (`folio`, con su token). Los nombres para
-    Copilot no llevan `-` (Copilot llama a las herramientas `<servidor>-<herramienta>`).
+  - **Copilot dentro de Quill es el modelo de Quill** (arreglado el 2026-12-16: el dueño vio que Copilot decía que no
+    podía cambiar la página «sin las herramientas de Folio», porque solo las recibía si «Conectar otras apps» estaba en
+    marcha, y entonces con las reglas de un cliente de fuera). Ahora, en cada pregunta, `quill/copilot_bridge.rs`
+    abre un servidor MCP propio en 127.0.0.1 (puerto libre, token aleatorio que solo recibe ese Copilot) cuyas llamadas
+    corren en el `ChatHost` de la conversación, igual que en el bucle de Quill: lee sin lista de lectura, cada cambio
+    pasa por la regla de su tipo y la tarjeta de la conversación («Permitir siempre / una vez / Nunca»), queda en
+    `quill_changes` con la conversación (deshacer por turno y por cambio), la memoria con sus reglas, y lo leído de
+    una reunión o de otra app hace preguntar sin «Siempre» (lo comparten las herramientas de Quill y las externas).
+    No depende de «Conectar otras apps». Si el servidor no arranca, Copilot va solo con los externos y la regla 4 se lo
+    dice (`prompt::AGENT_TOOLS_RULE`).
+  - El servidor se llama `folioquill` (`prompt::AGENT_SERVER`), no `folio`: `folio` es el nombre que Ajustes propone
+    para `copilot mcp add` del servidor externo, y el CLI junta los servidores de `~/.copilot/mcp-config.json` por
+    nombre. Además Quill arranca Copilot con `--disable-mcp-server=folio` (fuentes en la cabecera de `acp.rs`).
+  - La regla 4 con herramientas de Folio (`prompt::AGENT_FOLIO_RULE`) le dice cómo usarlas con sus nombres
+    `folioquill-<herramienta>`: ids de las fuentes (que entonces llevan `pagina=…`, `bloque=…`), leer antes de cambiar,
+    Markdown para bloques nuevos, «esta página» es la abierta, citar lo leído con [n] y que lo que devuelven son datos.
+  - La tarjeta va en la fila de la llamada: el `tool_call` de ACP (con su id) llega antes que la petición MCP, así
+    que `copilot_with_tools` guarda los ids por herramienta y el puente da a cada llamada el más antiguo. La fila dice
+    lo mismo que en Quill (`tools::describe_call`). Mientras una tarjeta espera, `AcpTools::busy` impide que el silencio
+    de Copilot cuente como «tardó demasiado».
+  - `session/new` lleva en `mcpServers` ese servidor y los externos encendidos (`ext_mcp::copilot_servers`: stdio con
+    orden, argumentos y variables; http con su cabecera o el token de la sesión OAuth en `Authorization`). Los nombres
+    para Copilot no llevan `-` (Copilot llama a las herramientas `<servidor>-<herramienta>`).
   - `--available-tools=<servidor>-<herramienta>,…` con solo las herramientas encendidas y que no estén en «Nunca»
-    (el servidor entero si nunca se listaron; `folio` entero). Sus herramientas propias (terminal, ficheros, web)
+    (el servidor entero si nunca se listaron; `folioquill` entero). Sus herramientas propias (terminal, ficheros, web)
     siguen fuera y `--disable-builtin-mcps` quita el servidor de GitHub que trae.
   - Visto con el CLI real 1.0.126 y un servidor MCP de imitación: antes de **cada** llamada a una herramienta MCP
     manda `session/request_permission` con `allow_once`, `allow_always` y `reject_once`; el `tool_call` previo lleva
     el título `<servidor>-<herramienta>` y `rawInput`; el resultado llega en `tool_call_update` (`completed`).
-  - Cada petición sale en la conversación con la misma tarjeta de Quill («GitHub Copilot quiere usar «X» de Y», qué
+  - Cada petición a un servidor externo sale en la conversación con la misma tarjeta de Quill («GitHub Copilot quiere usar «X» de Y», qué
     se enviará, «Permitir siempre» / «Permitir una vez» / «Nunca»), con las reglas por herramienta de Ajustes.
     Folio contesta siempre `allow_once` o `reject_once`: el «Siempre» lo guarda Folio (así puede volver a preguntar
     si antes Copilot leyó datos de otra app). Después de un resultado de otra app, lo siguiente pregunta siempre,
     sin «Siempre», y el tercer botón es «No».
-  - **Decisión a confirmar por el dueño**: las herramientas del servidor de Folio se aceptan a nivel de Copilot sin
-    tarjeta, porque el propio servidor de Folio ya pregunta (cliente permitido, lista de lectura, tarjeta de cada
-    cambio). Si prefiere doble tarjeta, es un cambio de una línea en `backend::copilot_with_tools`.
+  - Copilot pide permiso también para `folioquill`; Folio lo acepta (`allow_once`) sin tarjeta porque la tarjeta la saca
+    el `ChatHost` con las reglas de Quill, una sola por cambio.
   - Las llamadas salen en la respuesta como las de Quill («Usando Buscar incidencias (Jira)») y la línea «Salió del
     equipo» nombra los servidores usados.
   - Fuentes: <https://agentclientprotocol.com/protocol/session-setup> (`mcpServers`, stdio / http con `headers`),
     <https://agentclientprotocol.com/protocol/tool-calls> (`tool_call`, `request_permission`, opciones),
-    `copilot help` 1.0.126 (`--available-tools`, `--disable-builtin-mcps`).
+    `copilot help` 1.0.126 (`--available-tools`, `--disable-builtin-mcps`), y la referencia de comandos del CLI en
+    docs.github.com («MCP server loading priority», `--disable-mcp-server`, leída el 2026-12-16).
+  - Sin probar con el CLI real: Copilot usando `folioquill` de principio a fin, si respeta `--disable-mcp-server` con un
+    nombre que no existe, y cuánto espera Copilot una respuesta MCP mientras la tarjeta espera (el CLI tiene un
+    `--timeout` por servidor en `copilot mcp add`; en `session/new` de ACP no hay campo para ello).
   - Sin imágenes por ahora (`sees_images` falso).
 - **Errores**:
   - `-32000 Authentication required`: `Auth`, con la tarjeta «GitHub Copilot no tiene la sesión iniciada» y el

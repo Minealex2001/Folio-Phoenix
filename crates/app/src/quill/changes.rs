@@ -344,7 +344,11 @@ pub fn change_state(stored: &str) -> ChangeState {
 pub fn row_from_store(c: &QuillChange, title: Option<String>) -> Option<ChangeRow> {
     let action = Action::from_id(&c.action)?;
     let undo = actions::Undo::from_json(&c.undo);
-    let dest = if action == Action::Appearance { "Ajustes › Apariencia".to_string() } else { title.unwrap_or_else(|| "Una página que ya no está".into()) };
+    let dest = match action {
+        Action::Appearance => "Ajustes › Apariencia".to_string(),
+        Action::Calendar => "Calendario".to_string(),
+        _ => title.unwrap_or_else(|| "Una página que ya no está".into()),
+    };
     Some(ChangeRow {
         id: c.id,
         action,
@@ -705,7 +709,11 @@ impl QuillHub {
                     .flex_col()
                     .items_start()
                     .gap(t.space_1)
-                    .child(div().text_size(t.text_xs).text_color(t.warning).line_height(relative(t.line_normal)).child("Esto cambió después de que Quill lo tocara, así que no se ha deshecho nada. En el historial de la página está la versión de antes."));
+                    .child(div().text_size(t.text_xs).text_color(t.warning).line_height(relative(t.line_normal)).child(if c.action == Action::Calendar {
+                        "Este evento cambió después de que Quill lo tocara, así que no se ha deshecho nada."
+                    } else {
+                        "Esto cambió después de que Quill lo tocara, así que no se ha deshecho nada. En el historial de la página está la versión de antes."
+                    }));
                 if let (Some(p), Some(s)) = (page, snap) {
                     note = note.child(div().child(Button::new(("quill-conflict-hist", id as usize), "Ver historial").sm().ghost().icon(IconName::History).on_click(cx.listener(move |_, _, _, cx| cx.emit(QuillEvent::OpenHistory { page_id: p.clone(), snapshot_id: s })))));
                 }

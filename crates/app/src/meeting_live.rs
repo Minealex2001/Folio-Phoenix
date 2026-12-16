@@ -16,7 +16,21 @@ pub enum Phase {
 }
 
 /// The "Terminando la reunión" steps. The summary step belongs to Quill and is never fed by the engine.
-pub const STEPS: [Step; 3] = [Step::Transcribe, Step::Speakers, Step::Summary];
+/// «Reconocer voces conocidas» belongs to the app (`voices.rs`): it runs after the engine finished.
+pub const STEPS: [Step; 4] = [Step::Transcribe, Step::Speakers, Step::Voices, Step::Summary];
+
+/// Where «Reconocer voces conocidas» is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum VoicesStep {
+    /// Nothing to recognise (no prints: an older engine, separation off, recognition off).
+    #[default]
+    None,
+    /// The engine finished with prints: the app recognises them before the result is kept.
+    Pending,
+    Running,
+    /// Who was recognised (one assignment per print).
+    Done(Vec<folio_meeting::voices::Assignment>),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepState {
@@ -87,6 +101,11 @@ pub struct Live {
     pub system_muted: bool,
     /// The bookmark just added, while its confirmation is up.
     pub mark: Option<Mark>,
+    /// The voice prints the engine sent (protocol 7) and whether they are to be recognised (set at start from
+    /// «Reconocer voces conocidas» and «Separar hablantes»).
+    pub voice_prints: Vec<folio_meeting::proto::VoicePrint>,
+    pub recognise: bool,
+    pub voices: VoicesStep,
     talk_score: u32,
     talking_muted: bool,
     /// Recording time since which the system track is exactly silent.
@@ -121,6 +140,9 @@ impl Live {
             mic_muted: false,
             system_muted: false,
             mark: None,
+            voice_prints: Vec::new(),
+            recognise: false,
+            voices: VoicesStep::None,
             talk_score: 0,
             talking_muted: false,
             silent_since: None,
@@ -271,14 +293,26 @@ impl Live {
                     self.problems.push(p);
                 }
             }
+            EngineEvent::Voices(v) => self.voice_prints = v,
             EngineEvent::Finished { segments, audio, duration_ms } => {
+                let recognise = self.recognise && !self.voice_prints.is_empty();
                 for s in &mut self.steps {
-                    if s.step != Step::Summary {
+                    if s.step != Step::Summary && (s.step != Step::Voices || !recognise) {
                         s.done = true;
                         s.fraction = Some(1.);
                     }
                 }
-                self.phase = Phase::Done;
+                // with prints to recognise, the app finishes the processing (`voices_done`)
+                if recognise {
+                    self.phase = Phase::Processing;
+                    self.voices = VoicesStep::Pending;
+                    if let Some(s) = self.steps.iter_mut().find(|s| s.step == Step::Voices) {
+                        s.fraction = None;
+                        s.detail = "Comparando con las voces de esta libreta".into();
+                    }
+                } else {
+                    self.phase = Phase::Done;
+                }
                 self.elapsed_ms = duration_ms;
                 self.result = Some((segments, audio, duration_ms));
             }
@@ -320,9 +354,28 @@ impl Live {
         }
     }
 
+    /// «Reconocer voces conocidas» is over: its line says who was recognised. The phase goes to `Done` with
+    /// [`Live::finish_voices`] (the app keeps the step on screen for a moment first).
+    pub fn voices_done(&mut self, a: Vec<folio_meeting::voices::Assignment>) {
+        let detail = crate::voices::outcome_line(&a);
+        if let Some(s) = self.steps.iter_mut().find(|s| s.step == Step::Voices) {
+            s.done = true;
+            s.fraction = Some(1.);
+            s.detail = detail;
+        }
+        self.voices = VoicesStep::Done(a);
+    }
+
+    /// The processing is over (after «Reconocer voces conocidas»).
+    pub fn finish_voices(&mut self) {
+        if self.phase == Phase::Processing && self.result.is_some() {
+            self.phase = Phase::Done;
+        }
+    }
+
     /// Overall processing progress, 0..=1, over the steps the engine owns.
     pub fn processing_fraction(&self) -> f32 {
-        let own: Vec<&StepState> = self.steps.iter().filter(|s| s.step != Step::Summary).collect();
+        let own: Vec<&StepState> = self.steps.iter().filter(|s| !matches!(s.step, Step::Summary | Step::Voices)).collect();
         let sum: f32 = own.iter().map(|s| if s.done { 1. } else { s.fraction.unwrap_or(0.) }).sum();
         sum / own.len().max(1) as f32
     }
@@ -379,8 +432,30 @@ mod tests {
         assert!((l.processing_fraction() - 0.75).abs() < 1e-6);
         l.apply(EngineEvent::Finished { segments: vec![], audio: None, duration_ms: 77 });
         assert_eq!(l.phase, Phase::Done);
-        assert!(l.steps[1].done && !l.steps[2].done, "Quill's step is never completed by the engine");
+        assert!(l.steps[1].done && !l.steps[3].done, "Quill's step is never completed by the engine");
+        assert!(l.steps[2].done, "no prints: nothing to recognise");
         assert_eq!(l.result.as_ref().unwrap().2, 77);
+    }
+
+    #[test]
+    fn with_prints_the_app_recognises_before_the_result_is_kept() {
+        use folio_meeting::voices::{Assignment, Verdict};
+        let mut l = live();
+        l.recognise = true;
+        l.apply(EngineEvent::Voices(vec![folio_meeting::proto::VoicePrint { speaker: "Hablante 1".into(), model: "campp".into(), vector: vec![1.], speech_ms: 9_000, sample: None }]));
+        l.apply(EngineEvent::Finished { segments: vec![], audio: None, duration_ms: 77 });
+        assert_eq!((l.phase, &l.voices), (Phase::Processing, &VoicesStep::Pending));
+        assert!(!l.steps[2].done);
+        l.voices_done(vec![Assignment { speaker: "Hablante 1".into(), verdict: Verdict::Known { voice_id: 1, name: "Ana Ruiz".into() } }]);
+        assert!(l.steps[2].done && l.steps[2].detail.contains("Ana Ruiz"));
+        assert_eq!(l.phase, Phase::Processing, "the line stays a moment");
+        l.finish_voices();
+        assert_eq!(l.phase, Phase::Done);
+        // recognition off: prints are ignored
+        let mut l = live();
+        l.apply(EngineEvent::Voices(vec![folio_meeting::proto::VoicePrint { speaker: "Hablante 1".into(), model: "campp".into(), vector: vec![1.], speech_ms: 9_000, sample: None }]));
+        l.apply(EngineEvent::Finished { segments: vec![], audio: None, duration_ms: 77 });
+        assert_eq!((l.phase, &l.voices), (Phase::Done, &VoicesStep::None));
     }
 
     #[test]

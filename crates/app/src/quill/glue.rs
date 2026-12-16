@@ -73,6 +73,9 @@ impl FolioApp {
                 if *tree_changed || (page_id.is_some() && *page_id == current) {
                     // As after restoring a version: the tree, then the page on screen.
                     self.after_restore(cx);
+                } else {
+                    // Calendar events, tasks of another page…: the side screens read them again.
+                    self.screens_dirty(cx);
                 }
             }
             QuillEvent::Appearance(ch) => {

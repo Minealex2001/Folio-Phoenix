@@ -46,7 +46,11 @@ Notas de build (del prototipo): `env.ps1` fuerza `/O2` (el crate `cmake` lo quit
 
 ## 4. Diarización
 
-El propietario decidió: **sin perfiles de voz persistentes entre reuniones.** Etiquetas por reunión.
+~~El propietario decidió: sin perfiles de voz persistentes entre reuniones.~~ **Cambiado el 2026-12-16**: el dueño
+aprobó «Voces conocidas» (maqueta `crates/ui/mockup/reuniones/voces/`). Las etiquetas siguen siendo por reunión
+(«Hablante N»), pero Folio guarda, **dentro de cada libreta y cifrada con ella**, la huella de las voces que el usuario
+nombra y la usa para poner el nombre en las reuniones siguientes de esa libreta (o preguntar «¿Es …?»). Dónde se
+guarda, umbrales y límites: `docs/PLAN_MIGRACION.md`, sección «Voces conocidas».
 
 1. **Atribución por canal (fase 1, coste casi nulo)**: segmento procedente de la pista mic = «Tú»; pista sistema = «Otros». Se decide por energía relativa de cada pista durante el segmento (con eco/altavoces, el mic recoge el sistema: aplicar umbral y preferir sistema si su energía es dominante; usar cascos lo evita). Precisión: muy alta cuando se usan cascos; **sin medir** con altavoces.
 2. **Varios interlocutores remotos («Otros» → Speaker 1..N)** requiere diarización real sobre la pista sistema:

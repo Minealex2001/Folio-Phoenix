@@ -18,6 +18,10 @@ vulkan = ["whisper-rs/vulkan", "whisper-rs/raw-api"]
 # Apple GPU (macOS): `--no-default-features --features metal`.
 # `raw-api` (both) re-exports whisper-rs-sys: the GPU list reads ggml's device registry (no new crate).
 metal = ["whisper-rs/metal", "whisper-rs/raw-api"]
+# pyannote community-1 through speakrs (native Rust on the processor, no ONNX Runtime), tried before sherpa
+# when the app sends its models. Off: on real recordings it did not beat sherpa (docs/INVESTIGACION_DIARIZACION.md,
+# 2026-12-16), so the shipped worker carries neither speakrs nor its CC-BY-4.0 models.
+community1 = ["folio-meeting/community1"]
 
 [dependencies]
 folio-meeting = { path = "../meeting" }
@@ -30,9 +34,18 @@ serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
-# macOS and Linux: linked statically (sherpa-onnx's prebuilt static libraries), so nothing to ship beside it.
-[target.'cfg(not(windows))'.dependencies]
+# Linux: shared too (libsherpa-onnx-c-api.so and libonnxruntime.so next to the worker, found through the
+# `$ORIGIN` run path sherpa-onnx-sys sets). The prebuilt static libraries are built with GCC 11 and the old
+# libstdc++ string ABI (`_GLIBCXX_USE_CXX11_ABI=0`); linked statically, their inline copies of std::regex's
+# `_Scanner<char>` (same symbol names in both ABIs) replaced whisper.cpp's, and whisper_tokenize aborted
+# with `free(): invalid pointer`. The shared libraries export only sherpa's C API, so each keeps its own.
+[target.'cfg(target_os = "linux")'.dependencies]
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
+# macOS: linked statically (nothing to ship beside it). libc++ has a single string ABI, so the clash above
+# does not apply there (docs/PLAN_MIGRACION.md, fase 5, «Worker en Linux»).
+[target.'cfg(target_os = "macos")'.dependencies]
 sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["static"] }
+[target.'cfg(not(windows))'.dependencies]
 libc = "0.2"
 
 [profile.release]

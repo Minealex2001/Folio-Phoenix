@@ -53,7 +53,13 @@ impl Harness {
             gpus: Box::new(Vec::new),
             threads: 1,
             loader: Box::new(|_, _| echo_loader(5)),
-            diarizer: Some(Box::new(|_| Box::new(|| Ok(Box::new(crate::speakers::testing::Loudness) as Box<dyn crate::speakers::Diarizer>)))),
+            // `community1` set: a whole engine as community-1 ("broken": one that fails, to reach the fallback)
+            diarizer: Some(Box::new(|m: crate::proto::SpeakerModels| {
+                Box::new(move || match &m.community1 {
+                    Some(p) => Ok(Box::new(crate::speakers::testing::LoudnessWhole::new(p.ends_with("broken"))) as Box<dyn crate::speakers::Diarizer>),
+                    None => Ok(Box::new(crate::speakers::testing::Loudness) as Box<dyn crate::speakers::Diarizer>),
+                })
+            })),
         };
         let thread = std::thread::spawn(move || serve(BufReader::new(r), emit, backend));
         Self { tx: Some(w), rx, seen: Vec::new(), thread: Some(thread) }
@@ -399,7 +405,7 @@ fn speakers_are_named_and_a_line_with_two_voices_is_cut() {
     let mic = file(d.path(), "mic.wav", 16_000, &[(6_000, 1_000)]);
     let seg = d.path().join("seg.onnx");
     std::fs::write(&seg, b"x").unwrap();
-    let models = crate::proto::SpeakerModels { segmentation: seg.clone(), embedding: seg };
+    let models = crate::proto::SpeakerModels { segmentation: seg.clone(), embedding: seg, community1: None };
     let mut h = Harness::new();
     let Command::Start(mut a) = start(&d.path().join("s"), Some(mic.clone()), Some(sys.clone()), 0.0, &model) else { unreachable!() };
     a.speakers = Some(models.clone());
@@ -409,7 +415,21 @@ fn speakers_are_named_and_a_line_with_two_voices_is_cut() {
     let Event::Finished { lines, .. } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!("{:?}", h.seen) };
     // the log says how the voices were grouped, in numbers only
     let log: Vec<&String> = h.seen.iter().filter_map(|e| if let Event::Log { message } = e { Some(message) } else { None }).collect();
-    assert!(log.iter().any(|m| m.starts_with("speakers: blocks 1 · groups 2 → speakers 2 (expected 2)")), "{log:?}");
+    assert!(log.iter().any(|m| m.starts_with("speakers: engine campp · blocks 1 · groups 2 → speakers 2 (expected 2)")), "{log:?}");
+    // «Voces conocidas»: one print per «Hablante N», right before `finished` (protocol 7)
+    let at = h.seen.iter().position(|e| matches!(e, Event::Voices { .. })).expect("voices");
+    assert!(matches!(h.seen[at + 1], Event::Finished { .. }), "{:?}", h.seen);
+    let Event::Voices { voices } = &h.seen[at] else { unreachable!() };
+    let names: Vec<&str> = voices.iter().map(|v| v.speaker.as_str()).collect();
+    assert_eq!(names, vec!["Hablante 1", "Hablante 2"]);
+    for v in voices {
+        assert_eq!(v.model, crate::speakers::MODEL_CAMPP);
+        assert!((v.vector.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 1e-4, "L2-normalised: {v:?}");
+        assert!(v.speech_ms > 1_000, "{v:?}");
+        let (a, b) = v.sample.expect("a clean stretch");
+        assert!((2_000..=5_000).contains(&(b - a)), "{v:?}");
+    }
+    assert_ne!(voices[0].vector, voices[1].vector);
     let got: Vec<(i64, &str)> = lines.iter().map(|l| (l.start_ms / 100, l.who())).collect();
     assert_eq!(got.iter().map(|g| g.1).collect::<Vec<_>>(), vec!["Hablante 1", "Hablante 2", "Tú", "Hablante 2", "Hablante 1"], "{lines:?}");
     // the cut falls where the voice changes, and each piece has its own (re-transcribed) text
@@ -420,10 +440,26 @@ fn speakers_are_named_and_a_line_with_two_voices_is_cut() {
     let st = journal::read(&d.path().join("s")).unwrap();
     assert!(st.speakers_tried, "the journal records the attempt, so a crash in it is not repeated by recovery");
     h.close();
+    // the preferred whole engine (as community-1): same names and cut, its own prints
+    for (folder, want, logged) in [("c1", crate::speakers::testing::MODEL_TEST, "speakers: engine test-whole · blocks 1 · groups 2 → speakers 2 (expected 2)"), ("broken", crate::speakers::MODEL_CAMPP, "speakers: test-whole failed (broken on purpose); using campp")] {
+        let mut h = Harness::new();
+        let Command::Start(mut a) = start(&d.path().join(folder), Some(mic.clone()), Some(sys.clone()), 0.0, &model) else { unreachable!() };
+        a.speakers = Some(crate::proto::SpeakerModels { community1: Some(d.path().join(folder)), ..models.clone() });
+        a.meta[crate::proto::META_EXPECTED_SPEAKERS] = 2.into();
+        h.send(&Command::Start(a));
+        let Event::Finished { lines, .. } = h.until(30, |e| matches!(e, Event::Finished { .. } | Event::Failed { .. })) else { panic!("{:?}", h.seen) };
+        let log: Vec<&String> = h.seen.iter().filter_map(|e| if let Event::Log { message } = e { Some(message) } else { None }).collect();
+        assert!(log.iter().any(|m| m.starts_with(logged)), "{log:?}");
+        assert_eq!(lines.iter().map(|l| l.who()).collect::<Vec<_>>(), vec!["Hablante 1", "Hablante 2", "Tú", "Hablante 2", "Hablante 1"], "{lines:?}");
+        let Some(Event::Voices { voices }) = h.seen.iter().find(|e| matches!(e, Event::Voices { .. })) else { panic!("{:?}", h.seen) };
+        assert_eq!(voices.len(), 2);
+        assert!(voices.iter().all(|v| v.model == want && (v.vector.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 1e-4), "{voices:?}");
+        h.close();
+    }
     // no models on disk: exactly as before
     let mut h = Harness::new();
     let Command::Start(mut a) = start(&d.path().join("t"), Some(mic), Some(sys), 0.0, &model) else { unreachable!() };
-    a.speakers = Some(crate::proto::SpeakerModels { segmentation: d.path().join("none.onnx"), embedding: d.path().join("none.onnx") });
+    a.speakers = Some(crate::proto::SpeakerModels { segmentation: d.path().join("none.onnx"), embedding: d.path().join("none.onnx"), community1: None });
     h.send(&Command::Start(a));
     let Event::Finished { lines, .. } = h.until(30, |e| matches!(e, Event::Finished { .. })) else { unreachable!() };
     assert_eq!(lines.iter().filter(|l| l.lane == Lane::System).count(), 3, "{lines:?}");

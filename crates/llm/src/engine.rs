@@ -909,8 +909,66 @@ impl EngineEmbedder {
         self
     }
 
-    fn post(&self, ep: &Endpoint, texts: &[String], query: bool) -> Result<Vec<Vec<f32>>, LlmError> {
-        let input: Vec<String> = texts.iter().map(|t| prefixed(&self.info, t, query)).collect();
+    /// Tokens one input may have. The `embed` slot starts llama-server with `-b` and `-ub` equal to the
+    /// context (llm-worker `server.rs`), and llama-server refuses an embedding input longer than the
+    /// micro-batch, whatever the batch (b12977 `tools/server/server-context.cpp`: «input (%d tokens) is too
+    /// large to process. increase the physical batch size», HTTP 500 `server_error`). A few tokens stay free
+    /// for the ones the tokenizer adds (BOS/EOS).
+    pub fn token_budget(&self) -> usize {
+        (self.opts.ctx as usize).saturating_sub(TOKEN_MARGIN).max(16)
+    }
+
+    /// Tokens of `text` as the slot counts them (`POST /tokenize`, with the special tokens the embedding
+    /// adds). `None` when the server cannot say (an older server, a network error): the caller then falls
+    /// back to the byte bound.
+    fn count_tokens(&self, ep: &Endpoint, text: &str) -> Option<usize> {
+        let body = serde_json::json!({ "content": text, "add_special": true });
+        let mut resp = self
+            .agent
+            .post(format!("{}/tokenize", ep.base_url))
+            .header("Authorization", &format!("Bearer {}", ep.api_key.as_str()))
+            .header("Content-Type", "application/json")
+            .send(body.to_string())
+            .ok()?;
+        if resp.status().as_u16() != 200 {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(&resp.body_mut().read_to_string().ok()?).ok()?;
+        v["tokens"].as_array().map(Vec::len)
+    }
+
+    /// `text` (already with its prefix) cut to what fits one input of the slot; `true` when it was cut. The
+    /// start is kept: the whole text stays in the word index. Every token stands for at least one byte of
+    /// the text, so a text no longer (in bytes) than the budget always fits and is not counted; a longer one
+    /// is counted with `/tokenize` and cut in proportion (at most four counts), or cut to the budget in bytes
+    /// when the server cannot count.
+    fn fit(&self, ep: &Endpoint, text: String) -> (String, bool) {
+        let budget = self.token_budget();
+        if text.len() <= budget {
+            return (text, false);
+        }
+        let Some(mut n) = self.count_tokens(ep, &text) else { return (cut_bytes(&text, budget).to_string(), true) };
+        if n <= budget {
+            return (text, false);
+        }
+        let mut cur: &str = &text;
+        for _ in 0..4 {
+            let keep = ((cur.len() as f64) * (budget as f64) / (n as f64) * 0.95) as usize;
+            let c = cut_bytes(cur, keep.max(budget));
+            match self.count_tokens(ep, c) {
+                Some(m) if m <= budget => return (c.to_string(), true),
+                Some(m) if c.len() < cur.len() => {
+                    cur = c;
+                    n = m;
+                }
+                _ => break,
+            }
+        }
+        (cut_bytes(&text, budget).to_string(), true)
+    }
+
+    /// Send texts as they are (prefixed and fitted by the caller).
+    fn post(&self, ep: &Endpoint, input: &[String]) -> Result<Vec<Vec<f32>>, LlmError> {
         let body = serde_json::json!({ "input": input, "model": self.spec.id, "encoding_format": "float" });
         let resp = self
             .agent
@@ -922,12 +980,9 @@ impl EngineEmbedder {
         let code = resp.status().as_u16();
         let text = resp.body_mut().read_to_string().map_err(|e| LlmError::new(ErrorKind::Network, "El motor de Folio no responde.").with_detail(format!("embeddings, reading the response (HTTP {code}): {e}")))?;
         if code != 200 {
-            let low = text.to_ascii_lowercase();
             let why = format!("embeddings: HTTP {code}: {}", crate::sse::error_text(&text));
             return Err(match code {
-                400 | 413 if low.contains("too large") || low.contains("exceed") || low.contains("context") => {
-                    LlmError::new(ErrorKind::ContextTooLong, "Un fragmento es demasiado largo para el modelo de búsqueda.")
-                }
+                400 | 413 | 500 if too_large(&text) => LlmError::new(ErrorKind::ContextTooLong, "Un fragmento es demasiado largo para el modelo de búsqueda."),
                 401 | 403 => engine_err("El motor de Folio rechazó la petición."),
                 400 => LlmError::new(ErrorKind::BadRequest, "El modelo de búsqueda rechazó la petición."),
                 _ => LlmError::new(ErrorKind::Server, "El modelo de búsqueda dio un error."),
@@ -946,9 +1001,9 @@ impl EngineEmbedder {
             })
             .collect();
         rows.sort_by_key(|(i, _)| *i);
-        if rows.len() != texts.len() || rows.iter().enumerate().any(|(n, (i, v))| *i != n || v.len() != self.info.dim) {
+        if rows.len() != input.len() || rows.iter().enumerate().any(|(n, (i, v))| *i != n || v.len() != self.info.dim) {
             let dims: Vec<usize> = rows.iter().take(3).map(|(_, v)| v.len()).collect();
-            return Err(LlmError::new(ErrorKind::Server, "El modelo de búsqueda devolvió vectores que no encajan.").with_detail(format!("embeddings: {} vectors for {} texts, expected dimension {}, seen {dims:?}", rows.len(), texts.len(), self.info.dim)));
+            return Err(LlmError::new(ErrorKind::Server, "El modelo de búsqueda devolvió vectores que no encajan.").with_detail(format!("embeddings: {} vectors for {} texts, expected dimension {}, seen {dims:?}", rows.len(), input.len(), self.info.dim)));
         }
         Ok(rows
             .into_iter()
@@ -961,36 +1016,43 @@ impl EngineEmbedder {
             })
             .collect())
     }
-}
 
-impl Embedder for EngineEmbedder {
-    fn model_id(&self) -> &str {
-        self.spec.id
-    }
-    fn dim(&self) -> usize {
-        self.info.dim
-    }
-    fn embed(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError> {
-        let started = Instant::now();
-        let mut out = Vec::with_capacity(texts.len());
-        let mut opts = self.opts.clone();
-        opts.cancel = Some(cancel.clone());
-        let r = self.embed_all(texts, query, cancel, &mut out, &opts);
-        let chars: usize = texts.iter().map(|t| t.chars().count()).sum();
-        match &r {
-            Ok(()) => folio_log::debug("llm: embeddings", &[("model", folio_log::text(self.spec.id)), ("texts", texts.len().into()), ("chars", chars.into()), ("query", query.into()), ("ms", folio_log::since(started))]),
-            Err(e) if e.kind == ErrorKind::Cancelled => folio_log::debug("llm: embeddings cancelled", &[("texts", texts.len().into())]),
-            Err(e) => folio_log::warn(
-                "llm: embeddings fallidos",
-                &[("model", folio_log::text(self.spec.id)), ("texts", texts.len().into()), ("chars", chars.into()), ("kind", kind_word(e.kind).into()), ("detail", folio_log::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", folio_log::since(started))],
-            ),
+    /// One text the server refused with the batch: alone, cut down further each time it is refused as too
+    /// large (in proportion to the tokens it reports, or by half), at most [`SHRINK_TRIES`] times. `None`
+    /// when it still cannot be embedded; `Err` only for failures of the model itself.
+    fn embed_one(&self, ep: &Endpoint, text: &str, stats: &mut FitStats) -> Result<Option<Vec<f32>>, LlmError> {
+        let budget = self.token_budget();
+        let mut t: &str = text;
+        for attempt in 0..=SHRINK_TRIES {
+            match self.post(ep, &[t.to_string()]) {
+                Ok(mut v) => return Ok(v.pop()),
+                Err(e) if e.kind == ErrorKind::ContextTooLong && attempt < SHRINK_TRIES => {
+                    let reported = e.detail.as_deref().and_then(reported_tokens).filter(|n| *n > 0);
+                    let keep = match reported {
+                        Some(n) => ((t.len() as f64) * (budget as f64) / (n as f64) * 0.9) as usize,
+                        None => t.len() / 2,
+                    };
+                    let c = cut_bytes(t, keep.min(t.len().saturating_sub(1)));
+                    if c.is_empty() {
+                        break;
+                    }
+                    t = c;
+                    stats.shrunk += 1;
+                }
+                Err(e) if is_input_error(e.kind) => {
+                    stats.last_refusal = Some(kind_word(e.kind));
+                    break;
+                }
+                Err(e) => return Err(e),
+            }
         }
-        r.map(|()| out)
+        stats.refused += 1;
+        Ok(None)
     }
-}
 
-impl EngineEmbedder {
-    fn embed_all(&self, texts: &[String], query: bool, cancel: &CancelToken, out: &mut Vec<Vec<f32>>, opts: &LoadOptions) -> Result<(), LlmError> {
+    /// Every text, fitted and in batches; `None` for a text the server refused even alone and cut down.
+    fn embed_inner(&self, texts: &[String], query: bool, cancel: &CancelToken, opts: &LoadOptions, stats: &mut FitStats) -> Result<Vec<Option<Vec<f32>>>, LlmError> {
+        let mut out = Vec::with_capacity(texts.len());
         for chunk in texts.chunks(self.batch) {
             let mut retried = false;
             loop {
@@ -999,9 +1061,30 @@ impl EngineEmbedder {
                 }
                 let ep = self.engine.ensure_loaded(Slot::Embed, &self.model_path, opts)?;
                 self.engine.touch(Slot::Embed);
-                match self.post(&ep, chunk, query) {
+                let mut cut = 0;
+                let input: Vec<String> = chunk
+                    .iter()
+                    .map(|t| {
+                        let (s, was_cut) = self.fit(&ep, prefixed(&self.info, t, query));
+                        cut += was_cut as usize;
+                        s
+                    })
+                    .collect();
+                match self.post(&ep, &input) {
                     Ok(v) => {
-                        out.extend(v);
+                        stats.cut += cut;
+                        out.extend(v.into_iter().map(Some));
+                        break;
+                    }
+                    // llama-server fails the whole request when one input is refused: the others go alone
+                    Err(e) if is_input_error(e.kind) => {
+                        stats.cut += cut;
+                        for t in &input {
+                            if cancel.is_cancelled() {
+                                return Err(LlmError::cancelled());
+                            }
+                            out.push(self.embed_one(&ep, t, stats)?);
+                        }
                         break;
                     }
                     // unloaded (idle) or crashed between the check and the request: load it again, once
@@ -1014,7 +1097,109 @@ impl EngineEmbedder {
                 }
             }
         }
-        Ok(())
+        Ok(out)
+    }
+
+    /// [`Self::embed_inner`] with its log: what was cut or refused (counts only), and failures once per
+    /// cause and window (the indexer asks again every few seconds while the model is down).
+    fn embed_logged(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Option<Vec<f32>>>, LlmError> {
+        let started = Instant::now();
+        let mut opts = self.opts.clone();
+        opts.cancel = Some(cancel.clone());
+        let mut stats = FitStats::default();
+        let r = self.embed_inner(texts, query, cancel, &opts, &mut stats);
+        let chars: usize = texts.iter().map(|t| t.chars().count()).sum();
+        match &r {
+            Ok(_) => {
+                folio_log::debug(
+                    "llm: embeddings",
+                    &[("model", folio_log::text(self.spec.id)), ("texts", texts.len().into()), ("chars", chars.into()), ("query", query.into()), ("cut_to_fit", stats.cut.into()), ("ms", folio_log::since(started))],
+                );
+                if stats.shrunk > 0 || stats.refused > 0 {
+                    let cause = format!("{}:refused", self.spec.id);
+                    if let Some(skipped) = EMBED_WARNINGS.check(&cause) {
+                        folio_log::warn(
+                            "llm: embeddings, the server refused inputs cut to fit",
+                            &[("model", folio_log::text(self.spec.id)), ("token_budget", self.token_budget().into()), ("cut_again", stats.shrunk.into()), ("refused", stats.refused.into()), ("last_kind", stats.last_refusal.unwrap_or("context").into()), ("repeated", skipped.into())],
+                        );
+                    }
+                }
+                EMBED_WARNINGS.clear(&format!("{}:failed", self.spec.id));
+            }
+            Err(e) if e.kind == ErrorKind::Cancelled => folio_log::debug("llm: embeddings cancelled", &[("texts", texts.len().into())]),
+            Err(e) => {
+                if let Some(skipped) = EMBED_WARNINGS.check(&format!("{}:failed", self.spec.id)) {
+                    folio_log::warn(
+                        "llm: embeddings failed",
+                        &[("model", folio_log::text(self.spec.id)), ("texts", texts.len().into()), ("chars", chars.into()), ("kind", kind_word(e.kind).into()), ("detail", folio_log::text(e.detail.as_deref().unwrap_or(&e.message))), ("ms", folio_log::since(started)), ("repeated", skipped.into())],
+                    );
+                } else {
+                    folio_log::debug("llm: embeddings failed again", &[("kind", kind_word(e.kind).into())]);
+                }
+            }
+        }
+        r
+    }
+}
+
+/// Tokens left free in each input for the ones the tokenizer adds (BOS/EOS).
+const TOKEN_MARGIN: usize = 8;
+/// A text refused as too large is cut down and sent again at most this many times.
+const SHRINK_TRIES: usize = 3;
+/// Embedding failures: one line per model and cause every ten minutes.
+static EMBED_WARNINGS: folio_log::Throttle = folio_log::Throttle::new(Duration::from_secs(600));
+
+#[derive(Default)]
+struct FitStats {
+    /// Inputs cut before sending.
+    cut: usize,
+    /// Times an input refused as too large was cut further.
+    shrunk: usize,
+    /// Inputs given up.
+    refused: usize,
+    last_refusal: Option<&'static str>,
+}
+
+/// The longest start of `s` of at most `max` bytes, on a character boundary.
+fn cut_bytes(s: &str, max: usize) -> &str {
+    &s[..s.floor_char_boundary(max.min(s.len()))]
+}
+
+/// An error body of llama-server that means "this input does not fit" (b12977 `server-context.cpp`:
+/// «input (N tokens) is too large to process…» as `server_error`/500, «input (N tokens) is larger than the
+/// max context size» and «request (N tokens) exceeds the available context size» as
+/// `exceed_context_size_error`/400).
+fn too_large(body: &str) -> bool {
+    let low = body.to_ascii_lowercase();
+    low.contains("too large") || low.contains("exceed_context_size") || low.contains("exceeds the available context") || low.contains("larger than the max context")
+}
+
+/// The token count llama-server reports in «input (N tokens) …».
+fn reported_tokens(detail: &str) -> Option<usize> {
+    let i = detail.find("input (")? + "input (".len();
+    let rest = &detail[i..];
+    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    rest[..end].parse().ok()
+}
+
+impl Embedder for EngineEmbedder {
+    fn model_id(&self) -> &str {
+        self.spec.id
+    }
+    fn dim(&self) -> usize {
+        self.info.dim
+    }
+    /// Every text, cut to fit the slot when needed (a question is never refused for its length). A text
+    /// the server refuses even cut down fails the call: [`Embedder::embed_each`] skips it instead.
+    fn embed(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Vec<f32>>, LlmError> {
+        let v = self.embed_logged(texts, query, cancel)?;
+        if v.iter().any(Option::is_none) {
+            return Err(LlmError::new(ErrorKind::ContextTooLong, "Un fragmento es demasiado largo para el modelo de búsqueda.").with_detail(format!("embeddings: {} of {} texts refused even cut down", v.iter().filter(|x| x.is_none()).count(), v.len())));
+        }
+        Ok(v.into_iter().flatten().collect())
+    }
+    fn embed_each(&self, texts: &[String], query: bool, cancel: &CancelToken) -> Result<Vec<Option<Vec<f32>>>, LlmError> {
+        self.embed_logged(texts, query, cancel)
     }
 }
 
@@ -1041,6 +1226,19 @@ mod tests {
         let s = r#"{"ev":"status","version":"0.1.0","protocol":1,"server_found":true,"server_ok":true,"devices":[{"id":"Vulkan0","name":"RTX","total_mib":16000,"free_mib":15000}],"ram_mib":65000,"avx2":true,"os":"windows","arch":"x86_64","slots":[]}"#;
         assert!(matches!(serde_json::from_str::<Ev>(s), Ok(Ev::Status(st)) if st.devices[0].free_mib == 15000));
         assert!(matches!(serde_json::from_str::<Ev>(r#"{"ev":"loaded","slot":"chat","base_url":"http://127.0.0.1:1","api_key":"k","secs":1.5,"pid":7}"#), Ok(Ev::Loaded { pid: 7, .. })));
+    }
+
+    #[test]
+    fn llama_server_too_large_errors_are_recognised() {
+        // b12977 tools/server/server-context.cpp and server-common.cpp (format_error_response)
+        let ub = r#"{"error":{"code":500,"message":"input (3300 tokens) is too large to process. increase the physical batch size (current batch size: 2048)","type":"server_error"}}"#;
+        assert!(too_large(ub));
+        assert!(too_large(r#"{"error":{"code":400,"message":"input (5000 tokens) is larger than the max context size (4096 tokens). skipping","type":"exceed_context_size_error"}}"#));
+        assert!(!too_large(r#"{"error":{"code":500,"message":"something else","type":"server_error"}}"#));
+        assert_eq!(reported_tokens("embeddings: HTTP 500: input (3300 tokens) is too large to process"), Some(3300));
+        assert_eq!(reported_tokens("embeddings: HTTP 500: boom"), None);
+        assert_eq!(cut_bytes("añb", 2), "a", "never inside a character");
+        assert_eq!(cut_bytes("abc", 10), "abc");
     }
 
     #[test]

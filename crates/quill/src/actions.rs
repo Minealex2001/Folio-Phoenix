@@ -16,8 +16,10 @@
 //! version 4) or to-dos (`todo` blocks with `checked`).
 
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use folio_core::Block;
+use folio_core::calendar::OwnEvent;
 use folio_llm::ToolCall;
 use folio_store::{SnapshotReason, Store};
 use serde::{Deserialize, Serialize};
@@ -41,6 +43,23 @@ pub struct UndoCtx {
     pub snapshot_id: Option<i64>,
     /// The appearance the app has now.
     pub appearance: AppearanceChange,
+}
+
+#[path = "actions_more.rs"]
+mod more;
+
+// ------------------------------------------------------------------ local time
+
+static LOCAL_OFFSET: OnceLock<fn(i64) -> i64> = OnceLock::new();
+
+/// The local zone's UTC offset (ms) at a UTC instant (ms), for the calendar tools (events at a wall time, an
+/// occurrence of a series) and dates of page properties. The app sets it once at start; without it, UTC.
+pub fn set_local_offset(f: fn(i64) -> i64) {
+    let _ = LOCAL_OFFSET.set(f);
+}
+
+pub(crate) fn local_offset(utc_ms: i64) -> i64 {
+    LOCAL_OFFSET.get().map(|f| f(utc_ms)).unwrap_or(0)
 }
 
 // ------------------------------------------------------------------ types
@@ -69,6 +88,17 @@ pub enum Op {
     DeleteForever { page_id: String, ids: Vec<String>, trashed: bool },
     EmptyTrash { ids: Vec<String> },
     Appearance { before: AppearanceChange, after: AppearanceChange },
+    /// Reorder blocks of one page: `ids` (in page order) go, in that order, after `to_after` (`None`: at the start).
+    /// `from` is where each was: (previous block, next block).
+    MoveBlocks { page_id: String, ids: Vec<String>, from: Vec<(Option<String>, Option<String>)>, to_after: Option<String> },
+    /// Bring a page (a root of the trash) back.
+    RestorePage { page_id: String },
+    /// Page header fields (`folio_store::PAGE_FIELDS`): each key with its value before and after (`None`: absent).
+    PageFields { page_id: String, before: Vec<(String, Option<Value>)>, after: Vec<(String, Option<Value>)> },
+    /// Restore a page to one of its history snapshots.
+    RestoreVersion { page_id: String, version: i64 },
+    /// Own calendar events: each id as it is now (`before`) and as it will be (`after`); `None`: absent.
+    Events { ids: Vec<String>, before: Vec<Option<OwnEvent>>, after: Vec<Option<OwnEvent>> },
 }
 
 /// One block in a preview.
@@ -151,6 +181,13 @@ pub enum Undo {
     Icon { page_id: String, before: Option<String>, after: Option<String> },
     Trashed { page_id: String },
     Appearance { before: AppearanceChange, after: AppearanceChange },
+    MovedBlocks { page_id: String, ids: Vec<String>, from: Vec<(Option<String>, Option<String>)>, to_after: Option<String> },
+    /// Brought back from the trash, with the pages that came back with it.
+    Restored { page_id: String, ids: Vec<String> },
+    PageFields { page_id: String, before: Vec<(String, Option<Value>)>, after: Vec<(String, Option<Value>)> },
+    /// Restored to snapshot `version`; `before` is the snapshot the store took of what there was.
+    RestoredVersion { page_id: String, version: i64, before: i64 },
+    Events { ids: Vec<String>, before: Vec<Option<OwnEvent>>, after: Vec<Option<OwnEvent>> },
 }
 
 impl Undo {
@@ -166,7 +203,7 @@ impl Undo {
     /// The page to reload after undoing or redoing.
     pub fn page_id(&self) -> Option<&str> {
         match self {
-            Undo::None | Undo::Appearance { .. } => None,
+            Undo::None | Undo::Appearance { .. } | Undo::Events { .. } => None,
             Undo::AddedBlocks { page_id, .. }
             | Undo::EditedBlock { page_id, .. }
             | Undo::DeletedBlocks { page_id, .. }
@@ -174,12 +211,27 @@ impl Undo {
             | Undo::Renamed { page_id, .. }
             | Undo::Moved { page_id, .. }
             | Undo::Icon { page_id, .. }
-            | Undo::Trashed { page_id } => Some(page_id),
+            | Undo::Trashed { page_id }
+            | Undo::MovedBlocks { page_id, .. }
+            | Undo::Restored { page_id, .. }
+            | Undo::PageFields { page_id, .. }
+            | Undo::RestoredVersion { page_id, .. } => Some(page_id),
         }
     }
     /// Undoing or redoing it changes the page tree (titles, icons, places, pages).
     pub fn tree_changed(&self) -> bool {
-        matches!(self, Undo::CreatedPage { .. } | Undo::Renamed { .. } | Undo::Moved { .. } | Undo::Icon { .. } | Undo::Trashed { .. })
+        // Header fields (full width) and a restored version (its title, icon) show in the tree too.
+        matches!(
+            self,
+            Undo::CreatedPage { .. }
+                | Undo::Renamed { .. }
+                | Undo::Moved { .. }
+                | Undo::Icon { .. }
+                | Undo::Trashed { .. }
+                | Undo::Restored { .. }
+                | Undo::PageFields { .. }
+                | Undo::RestoredVersion { .. }
+        )
     }
 }
 
@@ -791,6 +843,10 @@ pub fn plan(store: &Store, call: &ToolCall, ctx: &PlanCtx) -> Result<Plan, Strin
             let summary = format!("Cambiar la apariencia: {}", rows.iter().map(|r| format!("{} {}", r.label.to_lowercase(), r.after.to_lowercase())).collect::<Vec<_>>().join(", "));
             Ok(mk(summary, Preview::Settings(rows), None, Op::Appearance { before, after: ch }))
         }
+        name if more::handles(name) => {
+            let (summary, preview, page_id, op) = more::plan(store, name, m)?;
+            Ok(mk(summary, preview, page_id, op))
+        }
         other => Err(format!("«{other}» no es una herramienta de cambio.")),
     }
 }
@@ -1023,6 +1079,7 @@ pub fn apply(store: &mut Store, plan: &Plan) -> Result<Applied, String> {
             a.appearance = Some(*after);
             Ok(a)
         }
+        Op::MoveBlocks { .. } | Op::RestorePage { .. } | Op::PageFields { .. } | Op::RestoreVersion { .. } | Op::Events { .. } => more::apply(store, plan),
     }
 }
 
@@ -1160,6 +1217,7 @@ pub fn undo(store: &mut Store, u: &Undo, ctx: &UndoCtx) -> Result<UndoOutcome, S
             }
             Ok(UndoOutcome::Appearance(*before))
         }
+        Undo::MovedBlocks { .. } | Undo::Restored { .. } | Undo::PageFields { .. } | Undo::RestoredVersion { .. } | Undo::Events { .. } => more::undo(store, u, ctx),
     }
 }
 
@@ -1263,6 +1321,7 @@ pub fn redo(store: &mut Store, u: &Undo, ctx: &UndoCtx) -> Result<UndoOutcome, S
             }
             Ok(UndoOutcome::Appearance(*after))
         }
+        Undo::MovedBlocks { .. } | Undo::Restored { .. } | Undo::PageFields { .. } | Undo::RestoredVersion { .. } | Undo::Events { .. } => more::redo(store, u, ctx),
     }
 }
 

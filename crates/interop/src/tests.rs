@@ -747,3 +747,42 @@ fn registered_importers_name_what_the_engine_reads() {
     assert!(reg.importer(folio_core::extensions::ids::IMPORT_NOTION).unwrap().reads_file("Export.zip"));
     assert!(reg.importer(folio_core::extensions::ids::IMPORT_BACKUP).unwrap().reads_file(&format!("x.{}", folio_store::backup::BACKUP_EXT)));
 }
+
+/// «Voces conocidas»: the notebook's voices (names and prints) live in its database but never go into an export.
+#[test]
+fn voices_never_go_into_an_export() {
+    const NAME: &str = "NombreDeVozSecretoLambda";
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = store(dir.path(), "a.folio");
+    fixture(&mut a);
+    let v: Vec<f32> = vec![0.6, 0.8];
+    a.voices_record_meeting(
+        "m1",
+        "raiz",
+        &[folio_store::NewMeetingVoice { speaker: "Hablante 1".into(), model: "campp".into(), vector: v, speech_ms: 30_000, sample: None, state: folio_store::VOICE_NEW.into(), voice_id: None }],
+    )
+    .unwrap();
+    a.voice_meeting_name("m1", "Hablante 1", &folio_store::NameAs::Name { name: NAME.into(), remember: true }).unwrap();
+    assert_eq!(a.voices_count().unwrap(), 1);
+    let out = dir.path().join("todo");
+    export_to(&a, ExportFormat::Markdown, ExportScope::Notebook, &out, false);
+    export_to(&a, ExportFormat::Html, ExportScope::Page("raiz".into()), &out.join("p.html"), false);
+    export_to(&a, ExportFormat::Pdf, ExportScope::Page("raiz".into()), &out.join("p.pdf"), false);
+    let mut files = 0;
+    let mut stack = vec![out.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            files += 1;
+            let b = std::fs::read(&p).unwrap();
+            for needle in [NAME, "voice_meeting", "campp"] {
+                assert!(!b.windows(needle.len()).any(|w| w == needle.as_bytes()), "{needle} in {}", p.display());
+            }
+        }
+    }
+    assert!(files >= 3, "{files}");
+}

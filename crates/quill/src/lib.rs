@@ -14,6 +14,7 @@ pub mod index;
 pub mod meeting_ai;
 pub mod memory;
 pub mod prompt;
+pub mod read_more;
 pub mod read_tools;
 pub mod retrieve;
 pub mod tools;

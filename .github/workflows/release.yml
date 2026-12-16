@@ -457,6 +457,8 @@ jobs:
           APPDIR=dist/Folio.AppDir
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons"
           cp target/release/folio target/worker/release/folio-meeting-worker "$APPDIR/usr/bin/"
+          # sherpa-onnx, shared on Linux (crates/meeting-worker/Cargo.toml): found next to the worker ($ORIGIN)
+          cp target/worker/release/libsherpa-onnx-c-api.so target/worker/release/libonnxruntime.so "$APPDIR/usr/bin/"
           cp tools/linux/folio.desktop "$APPDIR/folio.desktop"
           [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's/^Name=Folio$/Name=Folio Nightly/' "$APPDIR/folio.desktop"
           cp "$APPDIR/folio.desktop" "$APPDIR/usr/share/applications/"
@@ -482,9 +484,10 @@ jobs:
           mkdir -p "$T"
           (cd "$T" && "$A" --appimage-extract > /dev/null)
           R="$T/squashfs-root"
-          for f in LICENSE THIRD-PARTY-NOTICES.md folio.png folio.desktop usr/bin/folio usr/bin/folio-meeting-worker usr/share/icons/hicolor/256x256/apps/folio.png; do
+          for f in LICENSE THIRD-PARTY-NOTICES.md folio.png folio.desktop usr/bin/folio usr/bin/folio-meeting-worker usr/bin/libsherpa-onnx-c-api.so usr/bin/libonnxruntime.so usr/share/icons/hicolor/256x256/apps/folio.png; do
             [ -e "$R/$f" ] || fail "missing $f in the AppImage"
           done
+          ldd "$R/usr/bin/folio-meeting-worker" | grep "not found" && fail "the worker misses libraries"
           "$R/usr/bin/folio-meeting-worker" --status | tee "$T/status.json"
           grep -q '"gpu_backend":"vulkan"' "$T/status.json" || fail "the worker was not built with Vulkan"
           # Quill's engine: folio-llm-worker finds the bundled llama-server and it starts
