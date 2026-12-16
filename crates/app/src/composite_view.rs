@@ -53,7 +53,7 @@ pub fn kind_choice(name: &str) -> (&'static str, IconName) {
         "h3" => ("Título 3", IconName::Heading3),
         "bullet" => ("Lista", IconName::List),
         "numbered" => ("Lista numerada", IconName::ListOrdered),
-        "todo" => ("Tarea", IconName::SquareCheck),
+        "todo" => ("Casilla", IconName::SquareCheck),
         "quote" => ("Cita", IconName::Quote),
         "callout" => ("Aviso", IconName::Info),
         "code" => ("Código", IconName::Code),
@@ -67,6 +67,22 @@ pub fn kind_choice(name: &str) -> (&'static str, IconName) {
 pub enum Mode {
     Columns,
     Template,
+    /// One list of blocks with nothing around it: the description of a task (`kanban_sheet.rs`). The text is
+    /// [`document_source`].
+    Document,
+}
+
+/// Key context of a [`Mode::Document`] view.
+pub const DOCUMENT_CONTEXT: &str = "FolioDocument";
+
+/// Blocks as the text a [`Mode::Document`] view takes and hands back.
+pub fn document_source(blocks: Vec<Block>) -> String {
+    Template { label: String::new(), blocks, extra: Map::new() }.encode()
+}
+
+/// The blocks of a [`document_source`] text.
+pub fn document_blocks(source: &str) -> Vec<Block> {
+    Template::load(source).blocks
 }
 
 /// What a view asks its page to do.
@@ -227,6 +243,7 @@ impl CompositeView {
         match self.mode {
             Mode::Columns => "col",
             Mode::Template => "tpl",
+            Mode::Document => "desc",
         }
     }
 
@@ -246,7 +263,7 @@ impl CompositeView {
                 self.col_extra = c.columns.iter().map(|c| c.extra.clone()).collect();
                 self.lists = c.columns.into_iter().map(|c| Self::list_doc(c.blocks, prefix)).collect();
             }
-            Mode::Template => {
+            Mode::Template | Mode::Document => {
                 let t = Template::load(source);
                 self.extra = t.extra;
                 self.label = t.label;
@@ -272,7 +289,7 @@ impl CompositeView {
                 extra: self.extra.clone(),
             }
             .encode(),
-            Mode::Template => Template { label: self.label.clone(), blocks: self.lists[0].blocks_snapshot(), extra: self.extra.clone() }.encode(),
+            Mode::Template | Mode::Document => Template { label: self.label.clone(), blocks: self.lists[0].blocks_snapshot(), extra: self.extra.clone() }.encode(),
         }
     }
 
@@ -284,6 +301,11 @@ impl CompositeView {
             cx.emit(CompositeEvent::Write { json, typing });
         }
         cx.notify();
+    }
+
+    /// The text as last written or received.
+    pub fn source(&self) -> &str {
+        &self.source
     }
 
     /// The page's text for the block (after undo, redo or any change from outside). Keeps the
@@ -557,6 +579,9 @@ impl CompositeView {
                 Nav::Up(x) | Nav::Down(x) => Some(x),
                 _ => None,
             };
+            if self.mode == Mode::Document {
+                return; // nothing around it to go to: the caret stays
+            }
             self.stop_editing(cx);
             cx.emit(CompositeEvent::Leave { up, x });
             return;
@@ -579,7 +604,7 @@ impl CompositeView {
     fn paste_blocks(&mut self, l: usize, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(items) = crate::selection::clip_blocks(cx) else { return };
         let items = match self.mode {
-            Mode::Columns => column_paste(&items),
+            Mode::Columns | Mode::Document => column_paste(&items),
             Mode::Template => items.into_iter().map(|mut b| {
                 b.extra.remove("syncGroupId");
                 b
@@ -783,7 +808,14 @@ impl CompositeView {
     /// The read-only (or edited) text part of inner block `b`, clickable to edit.
     fn text_part(&self, l: usize, b: &DocBlock, theme: &Theme, struck: bool, cx: &mut Context<Self>) -> AnyElement {
         if self.editing == Some((l, b.uid)) {
-            return div().flex_1().min_w_0().child(self.editor.clone()).into_any_element();
+            let hint = self.mode == Mode::Document && b.source.is_empty() && self.lists.get(l).is_some_and(|d| d.blocks.len() == 1);
+            return div()
+                .flex_1()
+                .min_w_0()
+                .relative()
+                .child(self.editor.clone())
+                .when(hint, |d| d.child(div().absolute().top_0().left_0().text_color(theme.text_faint).child("Escribe / para títulos, listas, casillas…")))
+                .into_any_element();
         }
         let code = code_like(b);
         let (el, layout) = if code { plain_el(&b.source) } else { crate::blocks::rich_text(b, theme, struck) };
@@ -792,6 +824,9 @@ impl CompositeView {
         let placeholder = match type_name(b) {
             "equation" => "Ecuación en LaTeX",
             "code" => "Código",
+            _ if self.mode == Mode::Document => {
+                if self.lists.get(l).is_some_and(|d| d.blocks.len() == 1) { "Añade una descripción… Escribe / para títulos, listas, casillas" } else { "" }
+            }
             // An empty column always says so, or it looks missing while another is edited.
             _ if self.editing.is_none() || self.lists.get(l).is_some_and(|d| d.blocks.len() == 1) => "Escribe algo…",
             _ => "",
@@ -1180,6 +1215,32 @@ impl CompositeView {
         div().relative().w_full().child(row).children(add).into_any_element()
     }
 
+    /// The blocks, and the space under them (a press there goes on writing).
+    fn render_document(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let below = div()
+            .id("doc-below")
+            .w_full()
+            .h(px(40.))
+            .cursor_text()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.click_below(0, window, cx);
+                }),
+            );
+        // The grips hang in the margin, so the text lines up with the title above.
+        div().w_full().flex().flex_col().child(div().ml(px(-20.)).flex().flex_col().children(self.list_el(0, theme, cx))).child(below).into_any_element()
+    }
+
+    /// Ctrl+Z / Ctrl+Y while the document is being written: its own history.
+    fn step_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.lists.first_mut() else { return };
+        let Some(a) = (if redo { d.redo() } else { d.undo() }) else { return };
+        self.editing = None;
+        self.after_edit(0, a.caret, window, cx);
+    }
+
     fn render_template(&mut self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let t = tokens(cx).clone();
         let label = SharedString::from(Template { label: self.label.clone(), blocks: Vec::new(), extra: Map::new() }.shown_label().to_string());
@@ -1320,6 +1381,7 @@ impl Render for CompositeView {
         let body = match self.mode {
             Mode::Columns => self.render_columns(&theme, cx),
             Mode::Template => self.render_template(&theme, window, cx),
+            Mode::Document => self.render_document(&theme, cx),
         };
         let menu = self.render_menu(cx);
         let slash = self.render_slash(cx);
@@ -1343,6 +1405,11 @@ impl Render for CompositeView {
             .text_color(theme.text)
             // Presses inside the block are the block's: the page must not start a selection or take focus.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(self.mode == Mode::Document, |d| {
+                d.key_context(DOCUMENT_CONTEXT)
+                    .on_action(cx.listener(|this, _: &crate::page::Undo, window, cx| this.step_history(false, window, cx)))
+                    .on_action(cx.listener(|this, _: &crate::page::Redo, window, cx| this.step_history(true, window, cx)))
+            })
             .child(body)
             .children(menu)
             .children(slash)
@@ -1520,7 +1587,7 @@ fn inner_line(b: &Block, num: u32) -> String {
     }
 }
 
-fn inner_lines(blocks: &[Block]) -> Vec<String> {
+pub(crate) fn inner_lines(blocks: &[Block]) -> Vec<String> {
     let mut num = 0;
     blocks
         .iter()

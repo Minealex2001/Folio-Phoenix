@@ -1,4 +1,4 @@
-//! The Tasks screen: every to-do and task block of the notebook, grouped by
+//! The Tasks screen: every task of the notebook (plain checklist items are not tasks), grouped by
 //! date or by page, filtered with the old hub's presets, searchable, in a
 //! virtualised list. It only shows data; the app (`screens.rs`) loads it and
 //! performs the writes the view asks for through `TasksEvent`.
@@ -44,18 +44,16 @@ pub enum GroupBy {
     Page,
 }
 
-/// The filters of the screen (the old hub's presets, search and the to-do switch).
+/// The filters of the screen (the old hub's presets and search).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filters {
     pub preset: TaskFilter,
-    /// Include simple to-do blocks besides `task` blocks (default yes, as in the old hub).
-    pub include_todos: bool,
     pub query: String,
 }
 
 impl Default for Filters {
     fn default() -> Self {
-        Self { preset: TaskFilter::Open, include_todos: true, query: String::new() }
+        Self { preset: TaskFilter::Open, query: String::new() }
     }
 }
 
@@ -117,8 +115,7 @@ pub fn select(items: &[TaskItem], f: &Filters, today: &str, keep: &HashSet<&str>
         .iter()
         .enumerate()
         .filter(|(_, t)| {
-            (f.include_todos || t.kind != folio_store::TaskKind::Todo)
-                && matches_query(t, &q)
+            matches_query(t, &q)
                 && (f.preset.matches(t, today) || keep.contains(t.block_id.as_str()))
         })
         .map(|(i, _)| i)
@@ -610,7 +607,6 @@ impl Render for TasksView {
             .child(self.pill("f-7", "Próximos 7 días", p == TaskFilter::Next7Days, cx, |v, cx| v.set_preset(TaskFilter::Next7Days, cx)))
             .child(self.pill("f-over", "Atrasadas", p == TaskFilter::Overdue, cx, |v, cx| v.set_preset(TaskFilter::Overdue, cx)))
             .child(self.pill("f-none", "Sin fecha", p == TaskFilter::NoDate, cx, |v, cx| v.set_preset(TaskFilter::NoDate, cx)));
-        let include = self.filters.include_todos;
         let group = self.group;
         let options = div()
             .flex()
@@ -627,12 +623,6 @@ impl Render for TasksView {
                 v.group = GroupBy::Page;
                 v.rebuild();
                 cx.notify();
-            }))
-            .child(div().w(t.space_3))
-            .child(self.pill("i-todos", "Incluir to-dos simples", include, cx, |v, cx| {
-                v.filters.include_todos = !v.filters.include_todos;
-                v.rebuild();
-                cx.notify();
             }));
         let search = InputShell::new("tasks-search")
             .icon(IconName::Search)
@@ -643,7 +633,7 @@ impl Render for TasksView {
             div().into_any_element()
         } else if self.items.is_empty() {
             EmptyState::new(IconName::CircleCheck, "Aún no hay tareas")
-                .description("Las listas de tareas de tus páginas aparecen aquí. Empieza un bloque con [] o crea una desde Inicio.")
+                .description("Escribe una arriba, o usa /tarea o un tablero en cualquier página. Las casillas de una lista no cuentan como tareas.")
                 .into_any_element()
         } else if self.rows.is_empty() {
             EmptyState::new(IconName::Search, "Nada que mostrar")
@@ -895,7 +885,7 @@ mod tests {
     }
 
     #[test]
-    fn presets_search_and_todo_switch() {
+    fn presets_and_search() {
         let items = sample();
         let sel = |f: Filters| select(&items, &f, TODAY, &HashSet::new()).len();
         assert_eq!(sel(Filters::default()), 5);
@@ -904,7 +894,6 @@ mod tests {
         assert_eq!(sel(Filters { preset: TaskFilter::Overdue, ..Default::default() }), 1);
         assert_eq!(sel(Filters { preset: TaskFilter::NoDate, ..Default::default() }), 2);
         assert_eq!(sel(Filters { preset: TaskFilter::Next7Days, ..Default::default() }), 1);
-        assert_eq!(sel(Filters { include_todos: false, ..Default::default() }), 3);
         assert_eq!(sel(Filters { query: "  LUZ ".into(), ..Default::default() }), 1);
         assert_eq!(sel(Filters { query: "página p2".into(), ..Default::default() }), 2);
         assert_eq!(sel(Filters { query: "nada".into(), ..Default::default() }), 0);

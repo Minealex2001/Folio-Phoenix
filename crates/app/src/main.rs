@@ -118,6 +118,7 @@ mod canvas_raster;
 mod canvas_preview;
 mod task_block;
 mod task_view;
+mod task_when;
 mod code;
 mod mention;
 mod paste;

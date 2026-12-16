@@ -43,7 +43,7 @@ const BLOCK_MENU: [(BlockChoice, &str, IconName); 8] = [
     (BlockChoice::H3, "Título 3", IconName::Heading3),
     (BlockChoice::Bullet, "Lista", IconName::List),
     (BlockChoice::Numbered, "Lista numerada", IconName::ListOrdered),
-    (BlockChoice::Todo, "Tarea", IconName::SquareCheck),
+    (BlockChoice::Todo, "Casilla", IconName::SquareCheck),
     (BlockChoice::Quote, "Cita", IconName::Quote),
 ];
 

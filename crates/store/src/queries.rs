@@ -25,9 +25,6 @@ use crate::store::Store;
 
 const DAY_MS: i64 = 86_400_000;
 
-/// Characters SQL 	rim must strip to agree with Rust's str::trim on the usual cases: tab, LF, VT,
-/// FF, CR, space, no-break space, line/paragraph separators and the ideographic space.
-const SQL_WHITESPACE: &str = "char(9,10,11,12,13,32,160,8232,8233,12288)";
 
 /// Ops that mean "the page's content or title changed".
 const EDIT_KINDS: &str = "'block.text','block.update','block.insert','block.delete','block.move','page.create','page.rename',\
@@ -101,7 +98,8 @@ pub struct RecentPage {
 /// Which block type a task came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskKind {
-    /// A to-do block (`checked` column).
+    /// A to-do block (`checked` column) that carries a due date or a priority. A plain checklist item is not a
+    /// task and never becomes a [`TaskItem`].
     Todo,
     /// The richer `task` block: JSON in `text` with `status`, `dueDate`, `priority`.
     Task,
@@ -250,6 +248,11 @@ fn task_from_row(
     }
     let extra: Option<Value> = extra.and_then(|e| serde_json::from_str(&e).ok());
     let get = |k: &str| extra.as_ref().and_then(|v| v.get(k)).and_then(Value::as_str);
+    let due = get("dueDate").and_then(normalize_due);
+    let priority = get("priority").and_then(TaskPriority::parse);
+    if due.is_none() && priority.is_none() {
+        return None; // a plain checklist item, not a task
+    }
     Some(TaskItem {
         block_id,
         page_id,
@@ -257,8 +260,8 @@ fn task_from_row(
         kind: TaskKind::Todo,
         text,
         done: checked.unwrap_or(0) != 0,
-        due: get("dueDate").and_then(normalize_due),
-        priority: get("priority").and_then(TaskPriority::parse),
+        due,
+        priority,
         raw: None,
         tags: Vec::new(),
         assignee: None,
@@ -369,13 +372,13 @@ impl Store {
 
     // ------------------------------------------------------------ tasks
 
-    /// Every to-do and task block of live pages that passes `filter`, in
-    /// notebook order. `today` is `YYYY-MM-DD` (local). `limit` caps the result.
+    /// Every task of live pages that passes `filter`, in notebook order: the `task` blocks, and the to-dos with
+    /// a date or a priority (plain checklist items are not tasks). `today` is `YYYY-MM-DD` (local). `limit` caps the result.
     pub fn tasks(&self, filter: TaskFilter, today: &str, limit: Option<usize>) -> Result<Vec<TaskItem>> {
         let mut st = self.conn.prepare_cached(
             "SELECT b.id, b.page_id, p.title, b.kind, b.text, b.checked, b.extra
                FROM blocks b JOIN pages p ON p.id = b.page_id
-              WHERE b.kind IN ('todo','task') AND p.trashed_at IS NULL
+              WHERE (b.kind = 'task' OR (b.kind = 'todo' AND (b.extra LIKE '%\"dueDate\"%' OR b.extra LIKE '%\"priority\"%'))) AND p.trashed_at IS NULL
               ORDER BY b.seq",
         )?;
         let mut q = st.query([])?;
@@ -395,27 +398,9 @@ impl Store {
         Ok(out)
     }
 
-    /// How many tasks pass `filter`. `All`, `Open` and `Done` are answered in SQL
-    /// without reading to-do text; date filters read the tasks.
+    /// How many tasks pass `filter`.
     pub fn count_tasks(&self, filter: TaskFilter, today: &str) -> Result<i64> {
-        let done_flag = match filter {
-            TaskFilter::Open => Some(0),
-            TaskFilter::Done => Some(1),
-            TaskFilter::All => None,
-            _ => return Ok(self.tasks(filter, today, None)?.len() as i64),
-        };
-        // `?1` = -1 means "either state".
-        let sql = format!(
-            "SELECT COUNT(*) FROM blocks b JOIN pages p ON p.id = b.page_id
-              WHERE b.kind IN ('todo','task') AND p.trashed_at IS NULL AND (
-                (b.kind = 'todo' AND trim(b.text, {WS}) <> '' AND (?1 < 0 OR COALESCE(b.checked, 0) = ?1))
-                OR (b.kind = 'task' AND json_valid(b.text)
-                    AND trim(COALESCE(json_extract(b.text, '$.title'), ''), {WS}) <> ''
-                    AND COALESCE(json_extract(b.text, '$.parentTaskId'), '') = ''
-                    AND (?1 < 0 OR (COALESCE(json_extract(b.text, '$.status'), 'todo') = 'done') = ?1)))",
-            WS = SQL_WHITESPACE
-        );
-        Ok(self.conn.prepare_cached(&sql)?.query_row([done_flag.unwrap_or(-1)], |r| r.get(0))?)
+        Ok(self.tasks(filter, today, None)?.len() as i64)
     }
 
     // ------------------------------------------------------------ activity
@@ -507,7 +492,7 @@ impl Store {
         let mut st = self.conn.prepare_cached(
             "SELECT b.id, b.page_id, p.title, b.kind, b.text, b.checked, b.extra
                FROM blocks b JOIN pages p ON p.id = b.page_id
-              WHERE b.page_id = ?1 AND b.kind IN ('todo','task') AND p.trashed_at IS NULL
+              WHERE b.page_id = ?1 AND (b.kind = 'task' OR (b.kind = 'todo' AND (b.extra LIKE '%\"dueDate\"%' OR b.extra LIKE '%\"priority\"%'))) AND p.trashed_at IS NULL
               ORDER BY b.ord",
         )?;
         let mut q = st.query([page_id])?;
@@ -648,19 +633,18 @@ mod tests {
         let today = "2026-12-10";
         let all = s.tasks(TaskFilter::All, today, None).unwrap();
         let ids: Vec<&str> = all.iter().map(|t| t.block_id.as_str()).collect();
-        assert_eq!(ids, ["t1", "t2", "t5", "t6", "t7"]);
+        assert_eq!(ids, ["t1", "t5", "t6"], "plain checklist items are not tasks");
         assert_eq!(all[0].priority, Some(TaskPriority::High));
         assert_eq!(all[0].page_title, "Proyecto");
-        assert_eq!(all[2].text, "Escribir informe");
-        assert_eq!(all[2].due.as_deref(), Some("2026-12-01"));
-        assert!(!all[2].done && all[3].done && all[1].done);
-        assert_eq!(all[4].text, "Sin fecha");
+        assert_eq!(all[1].text, "Escribir informe");
+        assert_eq!(all[1].due.as_deref(), Some("2026-12-01"));
+        assert!(!all[1].done && all[2].done);
 
         let open = s.tasks(TaskFilter::Open, today, None).unwrap();
-        assert_eq!(open.len(), 3);
+        assert_eq!(open.len(), 2);
         assert_eq!(s.tasks(TaskFilter::DueToday, today, None).unwrap().len(), 1);
         assert_eq!(s.tasks(TaskFilter::Overdue, today, None).unwrap()[0].block_id, "t5");
-        assert_eq!(s.tasks(TaskFilter::NoDate, today, None).unwrap()[0].block_id, "t7");
+        assert!(s.tasks(TaskFilter::NoDate, today, None).unwrap().is_empty());
         assert_eq!(s.tasks(TaskFilter::All, today, Some(2)).unwrap().len(), 2);
 
         // the count-only variants agree with the full ones

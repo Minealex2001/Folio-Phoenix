@@ -192,13 +192,14 @@ mod tests {
         let today = clock.today_iso();
 
         let only_count = load(&db, &Request { clock, home: None, tasks: false }).unwrap();
-        assert_eq!(only_count.open_tasks, 2);
+        // «sin fecha» is a plain checklist item: not a task.
+        assert_eq!(only_count.open_tasks, 1);
         assert!(only_count.home.is_none() && only_count.tasks.is_none());
 
         let (y, m, _) = folio_store::queries::civil_from_days(clock.today());
         let req = Request { clock, home: Some(HomeRequest { year: y as i32, month: m, selected_day: Some(clock.today()) }), tasks: true };
         let all = load(&db, &req).unwrap();
-        assert_eq!(all.tasks.as_ref().unwrap().len(), 2);
+        assert_eq!(all.tasks.as_ref().unwrap().len(), 1);
         let home = all.home.unwrap();
         assert_eq!(home.pages, 1);
         assert_eq!(home.recent.len(), 1);

@@ -22,7 +22,7 @@ use gpui::{
 };
 
 use crate::blocks::inline_text;
-use crate::clock::{Clock, due_label};
+use crate::clock::Clock;
 use crate::editor::{EditorEvent, TextEditor};
 use crate::kanban::{self, Card, Config, ConfigEdit, Dir, DropPlan, Group, Lane, Preset, Sort, Tint, View, Wip};
 use crate::task_block::Edit;
@@ -530,11 +530,11 @@ impl BoardView {
         if k.key == "escape" {
             if self.cancel_drag(cx) {
                 cx.stop_propagation();
-            } else if self.sheet.is_some() {
-                self.close_sheet(cx);
-                cx.stop_propagation();
             } else if self.menu.take().is_some() {
                 cx.notify();
+                cx.stop_propagation();
+            } else if self.sheet.is_some() {
+                self.close_sheet(cx);
                 cx.stop_propagation();
             } else if self.selected.take().is_some() {
                 cx.notify();
@@ -546,6 +546,15 @@ impl BoardView {
             return;
         }
         if self.title_edit.is_some() || self.adding.is_some() || self.renaming.is_some() {
+            return;
+        }
+        // The card keys (Space, Enter, arrows…) are for the board itself: never while a text is being typed in
+        // the sheet, whose keys bubble up to here, nor behind an open sheet.
+        let on_board = self.focus.is_focused(window);
+        if !on_board || self.sheet_key().is_some() {
+            if on_board && !(m.alt || m.control || m.platform) {
+                cx.stop_propagation();
+            }
             return;
         }
         let Some(sel) = self.selected.clone() else { return };
@@ -963,8 +972,7 @@ impl BoardView {
             meta = meta.child(bars);
             has_meta = true;
         }
-        if let Some(due) = d.due_date() {
-            let label = due_label(&due, today);
+        if let Some(label) = crate::task_view::due_text(d, today) {
             let (fg, bg, bd) = if overdue {
                 (t.danger_text, Some(t.danger_soft), Some(t.danger_border))
             } else if due_today {
@@ -1650,6 +1658,7 @@ impl Render for BoardView {
             .child(listeners)
             .children(self.render_sheet(&t, theme, narrow, window, view_cx))
             .children(self.render_menu(&t, view_cx))
+            .children(self.render_when(view_cx))
             .children(ghost);
         crate::trace!("board render: {} cards, {} lanes, dragging {}: {:.2} ms", self.data.cards.len(), self.lanes.len(), self.drag.is_some(), started.elapsed().as_secs_f64() * 1000.);
         root

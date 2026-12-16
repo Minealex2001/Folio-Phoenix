@@ -372,7 +372,7 @@ devuelve un trozo y dice desde qué bloque seguir.",
         },
         ToolDef {
             name: T_LISTAR_TAREAS,
-            description: "Lista tareas y casillas de la libreta con su id de bloque, su página, si están hechas y su fecha.",
+            description: "Lista las tareas de la libreta (las casillas sueltas de una lista no son tareas) con su id de bloque, su página, si están hechas y su fecha.",
             parameters: obj(
                 json!({
                     "filtro": en("Qué tareas: pendientes (por defecto), hechas, todas, hoy, atrasadas, proximos_7_dias o sin_fecha.", &TASK_FILTERS),
