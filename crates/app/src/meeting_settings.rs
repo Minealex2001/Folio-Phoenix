@@ -88,18 +88,79 @@ fn device_list(t: &folio_ui::Tokens, id: &'static str, cur: &str, list: &[String
     div().w(px(320.)).flex().flex_col().p(t.space_1).rounded(t.radius_md).border_1().border_color(t.border).children(rows).into_any_element()
 }
 
+/// The sub-pages of Ajustes › Reuniones, listed under it in the sidebar (same pattern as `quill::SettingsPage`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MeetingsPage {
+    /// Devices and language, floating window, shortcuts.
+    #[default]
+    Recording,
+    /// Whisper models and where they come from.
+    Transcription,
+    /// Speaker separation and known voices.
+    Speakers,
+    /// From the calendar, call detection.
+    Calendar,
+    /// What happens to the audio.
+    Storage,
+}
+
+impl MeetingsPage {
+    pub fn offered() -> &'static [MeetingsPage] {
+        &[MeetingsPage::Recording, MeetingsPage::Transcription, MeetingsPage::Speakers, MeetingsPage::Calendar, MeetingsPage::Storage]
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            MeetingsPage::Recording => "Grabación",
+            MeetingsPage::Transcription => "Transcripción",
+            MeetingsPage::Speakers => "Hablantes",
+            MeetingsPage::Calendar => "Calendario y llamadas",
+            MeetingsPage::Storage => "Almacenamiento",
+        }
+    }
+    /// Extra words for the Ajustes search.
+    pub fn keywords(self) -> &'static str {
+        match self {
+            MeetingsPage::Recording => "dispositivos microfono salida del sistema idioma ventana flotante pildora atajos marcador teclado",
+            MeetingsPage::Transcription => "modelo transcripcion whisper descargar origen hugging face replica importar fichero motor",
+            MeetingsPage::Speakers => "hablantes separar voces conocidas diarizacion nombres",
+            MeetingsPage::Calendar => "calendario eventos avisar grabar sin preguntar deteccion llamadas teams zoom meet nota preparada",
+            MeetingsPage::Storage => "almacenamiento audio conservar borrar retencion disco",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct MeetingsPageGlobal(MeetingsPage);
+impl gpui::Global for MeetingsPageGlobal {}
+
+/// The current sub-page of Ajustes › Reuniones.
+pub fn settings_page(cx: &gpui::App) -> MeetingsPage {
+    cx.try_global::<MeetingsPageGlobal>().map(|g| g.0).unwrap_or_default()
+}
+
+/// Remember the sub-page (the settings view redraws itself).
+pub fn set_settings_page(page: MeetingsPage, cx: &mut gpui::App) {
+    cx.set_global(MeetingsPageGlobal(page));
+}
+
 pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<SettingsView>) -> AnyElement {
     let p = meeting_prefs::get(cx);
     let installed = status.installed;
     let mut col = div().flex().flex_col().gap(t.space_6);
-    col = col.child(
-        div().text_color(t.text_muted).text_size(t.text_sm).child("Se graban en este equipo y se transcriben en este equipo. Aquí eliges cómo se guarda y cómo se manejan desde cualquier aplicación."),
-    );
+    let page = settings_page(cx);
+    if page == MeetingsPage::Recording {
+        col = col.child(
+            div().text_color(t.text_muted).text_size(t.text_sm).child("Se graban en este equipo y se transcriben en este equipo. Aquí eliges cómo se guarda y cómo se manejan desde cualquier aplicación."),
+        );
+    }
 
-    col = col.child(from_calendar(t, &p, cx));
-    col = col.child(call_detection(t, &p, cx));
+    if page == MeetingsPage::Calendar {
+        col = col.child(from_calendar(t, &p, cx));
+        col = col.child(call_detection(t, &p, cx));
+    }
 
     // Model
+    if page == MeetingsPage::Transcription {
     let mut models = SettingsGroup::new().row(
         SettingsRow::new("Elegir el modelo automáticamente")
             .description("Con tarjeta gráfica se usará el modelo más grande; sin ella, uno pequeño.")
@@ -188,9 +249,10 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
     if crate::meeting_models::dir().is_some() {
         col = col.child(crate::model_source_ui::section(cx));
     }
+    }
 
     // Speakers: the switch, and while it is on, the download of what is missing (same rows as Whisper's)
-    if installed && !crate::engine::fake_enabled() {
+    if page == MeetingsPage::Speakers && installed && !crate::engine::fake_enabled() {
         use folio_meeting::models::SPEAKER_MODELS;
         let missing: Vec<&'static folio_meeting::models::ModelSpec> = SPEAKER_MODELS.iter().filter(|m| crate::meeting_models::state(m) != crate::meeting_models::ModelState::Ready).collect();
         let size = crate::meeting_models::size_label(SPEAKER_MODELS.iter().map(|m| m.bytes).sum());
@@ -214,10 +276,12 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         }
         g = g.row(SettingsRow::new("Licencias de los modelos").description(SharedString::from(SPEAKER_MODELS.iter().map(|m| format!("{}{}", m.name, model_license_note(m))).collect::<Vec<_>>().join(" · "))));
         // (the models section above already repaints while a download runs)
-        col = col.child(SettingsSection::new("Hablantes").child(g));
+        col = col.child(SettingsSection::new("Separación de voces").child(g));
     }
     // «Voces conocidas» (under «Hablantes»; with the simulated engine too, which separates speakers)
-    col = col.child(crate::voices_settings::section(cx));
+    if page == MeetingsPage::Speakers {
+        col = col.child(crate::voices_settings::section(cx));
+    }
 
     // Devices and language
     let lang_ix = LANGS.iter().position(|(k, _)| *k == p.language).unwrap_or(0);
@@ -225,6 +289,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         let f = edit(cx, |p, ix: usize| p.language = LANGS[ix].0.to_string());
         move |ix, w, app| f(ix, w, app)
     });
+    if page == MeetingsPage::Recording {
     col = col.child(
         SettingsSection::new("Dispositivos e idioma").child(
             SettingsGroup::new()
@@ -238,14 +303,17 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         ),
     );
 
+    }
+
     // Storage
+    if page == MeetingsPage::Storage {
     let ret_ix = Retention::ALL.iter().position(|r| *r == p.retention).unwrap_or(0);
     let retention = Segmented::new("mt-ret", Retention::ALL.iter().map(|r| (SharedString::from(r.label()), None)).collect(), ret_ix).on_select({
         let f = edit(cx, |p, ix: usize| p.retention = Retention::ALL[ix]);
         move |ix, w, app| f(ix, w, app)
     });
     col = col.child(
-        SettingsSection::new("Almacenamiento").child(
+        SettingsSection::new("Audio de las reuniones").child(
             SettingsGroup::new()
                 .row(SettingsRow::new("Conservar el audio").description(p.retention.explain()).control(retention))
                 .row(SettingsRow::new("Cuándo se borra").description(
@@ -254,7 +322,10 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
         ),
     );
 
+    }
+
     // Shortcuts
+    if page == MeetingsPage::Recording {
     col = col.child(
         SettingsSection::new("Atajos").child(
             SettingsGroup::new()
@@ -287,6 +358,7 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, cx: &mut Context<Settin
                 ),
         ),
     );
+    }
     col = col.child(div().flex().items_center().gap(t.space_2).text_size(t.text_sm).text_color(t.text_muted).child(Icon::new(IconName::ShieldCheck).size(t.icon_sm).color(t.text_faint)).child("Procesamiento 100 % local en tu equipo. Nada de esto sale de aquí."));
     col.into_any_element()
 }

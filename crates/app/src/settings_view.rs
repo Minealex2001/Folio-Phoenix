@@ -99,6 +99,7 @@ pub fn filter_categories(query: &str) -> Vec<usize> {
                 || fold(label).contains(&q)
                 || fold(kw).contains(&q)
                 || (*c == Cat::Quill && crate::quill::SettingsPage::offered().iter().any(|p| fold(p.label()).contains(&q) || fold(p.keywords()).contains(&q)))
+                || (*c == Cat::Meetings && crate::meeting_settings::MeetingsPage::offered().iter().any(|p| fold(p.label()).contains(&q) || fold(p.keywords()).contains(&q)))
         })
         .map(|(i, _)| i)
         .collect()
@@ -283,6 +284,50 @@ impl SettingsView {
     fn select_quill_page(&mut self, page: crate::quill::SettingsPage, cx: &mut Context<Self>) {
         if crate::quill::settings_page(cx) != page {
             crate::quill::set_settings_page(page, cx);
+            self.cat_epoch += 1;
+            cx.notify();
+        }
+    }
+
+    /// The sub-pages of «Reuniones» under it in the sidebar (same look as `quill_subnav`).
+    fn meetings_subnav(&self, t: &folio_ui::Tokens, cx: &mut Context<Self>) -> AnyElement {
+        use gpui::AnimationExt as _;
+        let current = crate::meeting_settings::settings_page(cx);
+        let mut col = div().flex().flex_col().gap(t.space_0_5).ml(t.space_5).pl(t.space_2).border_l_1().border_color(t.border_subtle);
+        for (i, &page) in crate::meeting_settings::MeetingsPage::offered().iter().enumerate() {
+            let on = page == current;
+            col = col.child(
+                div()
+                    .id(SharedString::from(format!("set-meet-sub-{i}")))
+                    .flex()
+                    .items_center()
+                    .h(t.control_md)
+                    .px(t.space_2_5)
+                    .rounded(t.radius_md)
+                    .cursor_pointer()
+                    .text_size(t.text_sm)
+                    .bg(if on { t.surface_hover } else { gpui::transparent_black() })
+                    .text_color(if on { t.text_strong } else { t.text_muted })
+                    .when(on, |d| d.font_weight(FontWeight::MEDIUM))
+                    .hover(|s| if on { s } else { s.bg(t.surface_hover).text_color(t.text) })
+                    .child(page.label())
+                    .on_click(cx.listener(move |this, _, _, cx| this.select_meetings_page(page, cx))),
+            );
+        }
+        if t.reduce_motion {
+            return col.into_any_element();
+        }
+        col.with_animation(
+            folio_ui::motion::replay_id("set-meet-sub", self.cat_epoch),
+            folio_ui::motion::anim(t, t.motion_base, t.ease_out),
+            |d, v| d.opacity(v).mt(px(-6. * (1. - v))),
+        )
+        .into_any_element()
+    }
+
+    fn select_meetings_page(&mut self, page: crate::meeting_settings::MeetingsPage, cx: &mut Context<Self>) {
+        if crate::meeting_settings::settings_page(cx) != page {
+            crate::meeting_settings::set_settings_page(page, cx);
             self.cat_epoch += 1;
             cx.notify();
         }
@@ -625,7 +670,7 @@ impl SettingsView {
             Cat::Security => self.security_pane(t, cx),
             Cat::About => self.about_pane(t, cx),
             Cat::Backups => self.backups_pane(t, cx),
-            Cat::Meetings => SettingsSection::new("Reuniones").child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
+            Cat::Meetings => SettingsSection::new(crate::meeting_settings::settings_page(cx).label()).child(crate::meeting_settings::pane(t, &crate::meeting_settings::current_status(cx), cx)).into_any_element(),
             // Each sub-page of «Quill e IA» on its own (the sidebar lists them under it).
             Cat::Quill => {
                 let page = crate::quill::settings_page(cx);
@@ -689,6 +734,9 @@ impl Render for SettingsView {
             // «Quill e IA» opens its sub-pages under it, indented, only while it is selected.
             if c == Cat::Quill && on {
                 list = list.child(self.quill_subnav(&t, cx));
+            }
+            if c == Cat::Meetings && on {
+                list = list.child(self.meetings_subnav(&t, cx));
             }
         }
         if hits.is_empty() {
@@ -799,6 +847,15 @@ impl Render for SettingsView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_finds_meeting_sub_pages() {
+        for q in ["voces", "Calendario y llamadas", "almacenamiento", "whisper", "ventana flotante"] {
+            let hits = filter_categories(q);
+            assert!(hits.iter().any(|&i| CATS[i].0 == Cat::Meetings), "{q}");
+        }
+        assert_eq!(crate::meeting_settings::MeetingsPage::offered().len(), 5);
+    }
 
     #[test]
     fn search_matches_labels_and_keywords_without_accents() {
