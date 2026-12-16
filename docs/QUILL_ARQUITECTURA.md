@@ -49,6 +49,37 @@ hace la app al abrir; comprobarlo y, si no, añadirlo):
   `block_ids` (JSON, en orden), `title`, `text`, `hash`.
 - `quill_vectors(chunk_id, model, dim, vec BLOB f32 LE)`: vectores locales; búsqueda exacta por coseno en Rust
   (sin extensiones de SQLite: nada que romper con SQLCipher). Vectores de otro modelo se ignoran y se rehacen.
+
+### Tamaño de los fragmentos y entradas que no caben (2026-12-16)
+
+Fallo visto por el dueño en un MacBook Air: el registro repetía sin parar «input (≈3300 tokens) is too large
+to process. increase the physical batch size (current batch size: 2048)». EmbeddingGemma trabaja con 2048
+tokens y el hueco `embed` arranca llama-server con `-b`/`-ub` iguales al contexto; llama-server b12977 rechaza
+una entrada de embeddings más larga que el micro-lote **y con ella la petición entera** (HTTP 500
+`server_error`, `tools/server/server-context.cpp` y `handle_embeddings_impl`). Los fragmentos se medían en
+palabras: texto con pocos espacios (enlaces, código, JSON, base64, CJK) daba miles de tokens en 400 «palabras»,
+el lote fallaba entero y el indexador volvía a pedir los mismos fragmentos cada pocos segundos. Subir el
+contexto no es la solución (es el de entrenamiento del modelo). Ahora lo decide la app:
+
+- **Trocear** (`chunk.rs`, `CHUNKER_VERSION` 2): el tamaño es en «palabras con peso» (`weight`): las palabras,
+  o los bytes / 8 si es más. La prosa queda igual; lo denso se corta por bytes (≤ 3200 por fragmento: medido
+  con EmbeddingGemma 2 y llama-server b12977, enlaces y base64 ocupan ~1,7 bytes por token, CJK ~3,7 y la
+  prosa en español ~4,4, así que ni lo más denso pasa de ~1900 tokens), y una «palabra» gigante se parte por dentro. El hash ya no lleva `CHUNKER_VERSION` (lleva `HASH_VERSION` = 1, el
+  valor de siempre): al cambiar de versión se trocea todo de nuevo, pero los fragmentos cuyo texto no cambia
+  conservan su fila y su vector (antes cualquier subida de versión obligaba a recalcular todos los vectores).
+- **Antes de enviar** (`EngineEmbedder`): cada entrada (con su prefijo) se recorta a lo que cabe en el hueco,
+  `ctx − 8` tokens, guardando el principio (el texto entero sigue en FTS). Un token ocupa al menos un byte:
+  lo que no pasa de ese número de bytes no se cuenta; lo demás se cuenta con `POST /tokenize` del propio
+  llama-server y se recorta en proporción; sin `/tokenize`, se recorta a ese número de bytes. Las preguntas
+  también se recortan, nunca se rechazan.
+- **Si aun así lo rechaza** («too large» se reconoce también con HTTP 500): el lote se manda texto a texto, y
+  el rechazado se recorta según los tokens que dice el servidor, como mucho 3 veces.
+- **Lo que no hay forma de vectorizar** (`Embedder::embed_each` da `None`): se marca en `quill_vectors` con
+  `dim = 0` y sin vector (`Store::quill_mark_unembeddable`). No se vuelve a pedir hasta que cambia su texto (es
+  una fila nueva) o el modelo; nunca se lee como vector; `QuillStats::unembeddable` lo cuenta. Sin migración.
+- Un error del modelo en sí (no cargado, caído) no marca nada: se reintenta más tarde.
+- **Registro:** un aviso por modelo y causa cada 10 minutos con `repeated` (`folio_log::Throttle`); los
+  fragmentos marcados se avisan una sola vez (con sus ids). Solo tamaños e ids.
 - `quill_meta` (clave/valor: versión del índice, modelo de embeddings, estado).
 - `quill_conversations(id, title, created_at, updated_at, kind, context_page_id, extra)` y
   `quill_messages(id, conversation_id, seq, role, text, citations JSON, egress JSON, provider, model, status,
