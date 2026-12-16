@@ -1050,6 +1050,11 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
     let mut first = true;
     let cancel = CancelToken::new();
     let mut was_paused = false;
+    // The embedding model failing as a whole (not loaded, crashed, its server down): wait longer each time before
+    // asking it again (3 s, 6 s, 12 s… up to 10 min), instead of every step. Inputs it refuses are handled by
+    // `embed_store` (marked, not retried).
+    let mut embed_failures: u32 = 0;
+    let mut embed_retry_at = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         let paused = pause.load(Ordering::SeqCst);
         if paused != was_paused {
@@ -1070,13 +1075,25 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
             let ix = indexer.clone();
             let rep = job(&writer, move |s| ix.step(s, 8))?;
             let mut embedded = 0;
-            if let Some(e) = embedder.as_deref() {
+            if let Some(e) = embedder.as_deref().filter(|_| Instant::now() >= embed_retry_at) {
                 let model = e.model_id().to_string();
                 if let Some(j) = job(&writer, move |s| folio_quill::index::embed_fetch(s, &model, 16))? {
                     // A failing embedding model only costs the meaning search: full text still works.
-                    if let Ok(v) = folio_quill::index::embed_compute(&j, e, &cancel) {
-                        let dim = e.dim();
-                        embedded = job(&writer, move |s| folio_quill::index::embed_store(s, &j, dim, v))?;
+                    match folio_quill::index::embed_compute(&j, e, &cancel) {
+                        Ok(v) => {
+                            if embed_failures > 0 {
+                                crate::diag::info("quill: index: embedding model works again", &[("failures", embed_failures.into())]);
+                            }
+                            embed_failures = 0;
+                            let dim = e.dim();
+                            embedded = job(&writer, move |s| folio_quill::index::embed_store(s, &j, dim, v))?;
+                        }
+                        Err(_) => {
+                            embed_failures = embed_failures.saturating_add(1);
+                            let wait = embed_backoff(embed_failures);
+                            embed_retry_at = Instant::now() + wait;
+                            crate::diag::debug("quill: index: embedding model failed, waiting", &[("failures", embed_failures.into()), ("wait_s", wait.as_secs().into())]);
+                        }
                     }
                 }
             }
@@ -1108,6 +1125,11 @@ pub fn index_loop(db: PathBuf, writer: WriterHandle, embed: bool, engine: Engine
     }
 }
 
+/// How long the index waits before asking a failing embedding model again, after `failures` failures in a row.
+fn embed_backoff(failures: u32) -> Duration {
+    Duration::from_secs((3u64 << failures.saturating_sub(1).min(8)).min(600))
+}
+
 fn sleep_unless(stop: &AtomicBool, d: Duration) {
     let until = Instant::now() + d;
     while Instant::now() < until && !stop.load(Ordering::SeqCst) {
@@ -1130,6 +1152,12 @@ pub fn rebuild_index(writer: &WriterHandle) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_waits_longer_for_a_failing_embedding_model() {
+        let secs: Vec<u64> = [1, 2, 3, 4, 8, 9, 10, 50].iter().map(|n| embed_backoff(*n).as_secs()).collect();
+        assert_eq!(secs, vec![3, 6, 12, 24, 384, 600, 600, 600]);
+    }
     use folio_quill::SourceKind;
 
     fn src(n: u32, text: &str) -> Source {
