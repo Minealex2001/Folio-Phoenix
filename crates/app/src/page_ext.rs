@@ -378,6 +378,7 @@ impl PageView {
             | EditorEvent::SelectBlocks { .. }
             | EditorEvent::DragOutOfText(_)
             | EditorEvent::PasteBlocks
+            | EditorEvent::PasteMarkdown { .. }
             | EditorEvent::QuillSpace => {}
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
         }

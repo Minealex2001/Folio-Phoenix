@@ -495,7 +495,15 @@ impl CompositeView {
                 cx.emit(CompositeEvent::Done);
             }
             EditorEvent::Blurred => self.stop_editing(cx),
-            EditorEvent::PasteBlocks => self.paste_blocks(l, ix, window, cx),
+            EditorEvent::PasteBlocks => {
+                if let Some(items) = crate::selection::clip_blocks(cx) {
+                    self.paste_blocks(l, ix, items, window, cx);
+                }
+            }
+            EditorEvent::PasteMarkdown { text } => {
+                let items = folio_interop::markdown_to_blocks(text);
+                self.paste_blocks(l, ix, items, window, cx);
+            }
             EditorEvent::PasteUrl { url } => {
                 let url = url.clone();
                 self.editor.update(cx, |e, cx| e.insert_text(&url, window, cx));
@@ -601,8 +609,7 @@ impl CompositeView {
 
     /// Ctrl+V with blocks copied inside Folio: they go after the block being edited (an empty
     /// paragraph is replaced). Columns keep only the kinds a column holds.
-    fn paste_blocks(&mut self, l: usize, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(items) = crate::selection::clip_blocks(cx) else { return };
+    fn paste_blocks(&mut self, l: usize, ix: usize, items: Vec<folio_core::Block>, window: &mut Window, cx: &mut Context<Self>) {
         let items = match self.mode {
             Mode::Columns | Mode::Document => column_paste(&items),
             Mode::Template => items.into_iter().map(|mut b| {

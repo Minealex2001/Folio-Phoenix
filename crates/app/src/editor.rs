@@ -142,6 +142,8 @@ pub enum EditorEvent {
     DuplicateBlock,
     /// Ctrl+V of a bare URL in an empty block: the page offers what to make of it.
     PasteUrl { url: String },
+    /// Ctrl+V of multi-line Markdown: the page inserts it as blocks.
+    PasteMarkdown { text: String },
     /// Ctrl+A with the whole text of the block already selected: select every block.
     SelectAllBlocks,
     /// Shift+Up / Shift+Down at the first / last line with the text selected up to the edge:
@@ -933,6 +935,10 @@ impl TextEditor {
             // Blocks copied inside Folio come back as blocks, not as their Markdown text.
             if self.smart_paste && self.code.is_none() && crate::selection::is_block_clip(cx, &text) {
                 cx.emit(EditorEvent::PasteBlocks);
+                return;
+            }
+            if self.smart_paste && self.code.is_none() && crate::paste::looks_like_markdown(&text) {
+                cx.emit(EditorEvent::PasteMarkdown { text });
                 return;
             }
             match crate::paste::plan(&text, &self.content, self.selected_range.clone(), self.code.is_some() || !self.smart_paste) {

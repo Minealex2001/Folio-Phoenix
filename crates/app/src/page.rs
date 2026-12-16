@@ -1416,6 +1416,12 @@ impl PageView {
                 self.refresh_slash(cx);
                 #[cfg(debug_assertions)]
                 self.debug_paste_hook(cx);
+                // Debug builds: typing `<<pastemd>>` runs a real Ctrl+V (the test clipboard,
+                // `FOLIO_TEST_CLIPBOARD=memory` + `FOLIO_TEST_PASTE_TEXT`), which cannot be typed by the UI tests.
+                #[cfg(debug_assertions)]
+                if self.editor_state(cx).is_some_and(|(t, _)| t.ends_with("<<pastemd>>")) {
+                    window.dispatch_action(Box::new(crate::editor::Paste), cx);
+                }
             }
             EditorEvent::MenuKey(key) => self.on_menu_key(*key, window, cx),
             EditorEvent::PasteImage { bytes } => {
@@ -1428,6 +1434,9 @@ impl PageView {
             EditorEvent::DragOutOfText(pos) => self.drag_out_of_text(*pos, window, cx),
             EditorEvent::PasteBlocks => {
                 self.paste_blocks(window, cx);
+            }
+            EditorEvent::PasteMarkdown { text } => {
+                self.insert_blocks(folio_interop::markdown_to_blocks(text), window, cx);
             }
             EditorEvent::OpenLink { url } => self.open_edited_link(url, cx),
             EditorEvent::QuillSpace => {
