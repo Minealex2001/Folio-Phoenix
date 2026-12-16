@@ -470,6 +470,10 @@ Sin verificar o verde:
   árbol, carpetas, renombrar en línea, icono, portada, descripción, propiedades y etiquetas en la cabecera.
   Probado en Linux bajo Xvfb; Windows y macOS sin probar.
 - **Grafo:** estados de error, vacío y bloqueo.
+- **Editor y ventana** (2026-12-16, `claude/editor-zen-historial`, detalle en el plan): modo zen (F11), historial
+  atrás/adelante (`nav_history.rs`), pegar Markdown como bloques, embeds con vista previa (`embed_preview.rs`,
+  `FOLIO_TEST_OEMBED`), bloquear página (`locked`) y matemáticas en línea `\( \)` (`inline_math.rs`). Ctrl+V,
+  Alt+flechas y botones 4/5 del ratón los prueba el dueño; `kdrive.ps1` añade `xback:`/`xfwd:`.
 
 Después: Quill, conectores (Outlook/Jira), selector amable de recurrencia, límite de caché de imágenes
 remotas y bloqueo de redirecciones locales, «Abrir al inicio», papelera de libretas, reproductor de medios.
