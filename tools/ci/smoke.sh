@@ -20,7 +20,16 @@ mkdir -p "$T"
 D="$T/data"
 LOG="$T/first.log"
 OS="$(uname -s)"
-fail() { echo "::error::$1"; echo "--- log of the first Folio ---"; cat "$LOG" || true; exit 1; }
+fail() {
+  echo "::error::$1"; echo "--- console of the Folio under test ---"; cat "$LOG" || true
+  if [ -n "${FLOG:-}" ]; then echo "--- its lines in Folio's log ---"; cat "$FLOG" || true; fi
+  exit 1
+}
+# Folio's own log (crates/log) is <data>/logs/folio.log, in English, and most of what this script checks is
+# only there, not on the console. Every start appends to it: a check reads only the lines its own start
+# wrote (log_mark before starting it, log_since after). Lines are written straight to the file, unbuffered.
+log_mark() { if [ -f "$1/logs/folio.log" ]; then wc -l < "$1/logs/folio.log" | tr -d ' '; else echo 0; fi; }
+log_since() { tail -n "+$(( $2 + 1 ))" "$1/logs/folio.log" 2>/dev/null || true; }
 
 # -- 4. autostart (no window needed) ----------------------------------------------------------------
 export FOLIO_AUTOSTART_NAME="Folio CI"
@@ -46,8 +55,9 @@ FOLIO_DEBUG_FONTS=1 FOLIO_AUTO_NOTEBOOK=1 "$BIN" --data-dir "$D" --background > 
 PID=$!
 sleep 20
 kill -0 "$PID" 2>/dev/null || fail "Folio did not keep running"
-# Without gpui's `font-kit` feature the window shows no text at all (NoopTextSystem) on macOS.
-if grep -q "without the \`font-kit\` feature\| 0 font families" "$LOG"; then fail "GPUI has no text system: no text would be drawn"; fi
+# Without gpui's `font-kit` feature the window shows no text at all (NoopTextSystem) on macOS. gpui's own
+# warning goes to Folio's log; the font count (FOLIO_DEBUG_FONTS) to the console.
+if grep -qs "without the \`font-kit\` feature\| 0 font families" "$LOG" "$D/logs/folio.log"; then fail "GPUI has no text system: no text would be drawn"; fi
 echo "ok: Folio runs (pid $PID)"
 
 # -- 5. Linux: --background withdraws the window ---------------------------------------------------------
@@ -119,28 +129,38 @@ grep -q "^Versión: " "$R" || fail "the report has no version"
 grep -q "^Sistema: " "$R" || fail "the report has no system"
 grep -q "Traza:" "$R" || fail "the report has no backtrace"
 if grep -qF "$HOME" "$R" "$C"/logs/folio.log*; then fail "a path under the home folder reached the report or the log"; fi
-grep -q "cambios pendientes escritos ok=true" "$C/logs/folio.log" || fail "the writer did not write its queue from the panic hook"
+FLOG="$C/logs/folio.log"
+grep -q "crash: pending changes written ok=true" "$C/logs/folio.log" || fail "the writer did not write its queue from the panic hook"
+FLOG=
 echo "ok: the crash left a scrubbed report"
-offered() {
-  # $1: log file. Starts Folio on the crashed data folder, waits for the start-up, quits it.
-  FOLIO_AUTO_NOTEBOOK=1 "$BIN" --data-dir "$C" > "$1" 2>&1 &
-  P=$!
-  # «updater:» is printed while the app is built, right before the report is offered (or not).
-  for _ in $(seq 1 60); do grep -q "updater:" "$1" 2>/dev/null && break; sleep 1; done
-  grep -q "updater:" "$1" || { LOG="$1"; fail "Folio did not start on the crashed data folder"; }
+started() {
+  # $1: data folder, $2: console file, $3: log mark. Waits for the start-up, quits Folio (pid $P), and
+  # leaves the lines this start wrote to Folio's log in $2.folio (FLOG, shown by fail).
+  # «update: updater ready» is logged while the app is built, right before a report is offered (or not).
+  for _ in $(seq 1 60); do log_since "$1" "$3" | grep -q "update: updater ready" && break; sleep 1; done
+  FLOG="$2.folio"; log_since "$1" "$3" > "$FLOG"
+  grep -q "update: updater ready" "$FLOG" || { kill "$P" 2>/dev/null; LOG="$2"; fail "Folio did not start on the data folder of the earlier test"; }
   sleep 2
   kill "$P" 2>/dev/null || true
   wait "$P" 2>/dev/null || true
+  log_since "$1" "$3" > "$FLOG"
+}
+offered() {
+  # $1: console file. Starts Folio on the crashed data folder and quits it once it is up.
+  M="$(log_mark "$C")"
+  FOLIO_AUTO_NOTEBOOK=1 "$BIN" --data-dir "$C" > "$1" 2>&1 &
+  P=$!
+  started "$C" "$1" "$M"
 }
 offered "$T/crash2.log"
 LOG="$T/crash2.log"
-grep -q "crash report offered: $(basename "$R" .txt)" "$T/crash2.log" || fail "the report was not offered on the next start"
+grep -q "crash: report offered.*$(basename "$R" .txt)" "$FLOG" || fail "the report was not offered on the next start"
 echo "ok: the next start offered the report"
 offered "$T/crash3.log"
 LOG="$T/crash3.log"
-if grep -q "crash report offered" "$T/crash3.log"; then fail "the same report was offered twice"; fi
+if grep -q "crash: report offered" "$FLOG"; then fail "the same report was offered twice"; fi
 echo "ok: it is not offered a second time"
-LOG="$T/first.log"
+LOG="$T/first.log"; FLOG=
 
 # -- 7. an error Folio survives is offered while it runs, once ---------------------------------------------
 E7="$T/error"
@@ -150,8 +170,10 @@ EL="$T/error1.log"
 LOG="$EL"
 FOLIO_AUTO_NOTEBOOK=1 FOLIO_DEBUG_ERROR=5000 "$BIN" --data-dir "$E7" > "$EL" 2>&1 &
 EP=$!
-for _ in $(seq 1 60); do grep -q "offered while running" "$EL" && break; sleep 1; done
-grep -q "error report offered while running: fallo-" "$EL" || { kill "$EP" 2>/dev/null; fail "the error was not offered while Folio ran"; }
+FLOG="$EL.folio"
+for _ in $(seq 1 60); do log_since "$E7" 0 | grep -q "crash: error report offered" && break; sleep 1; done
+log_since "$E7" 0 > "$FLOG"
+grep -q "crash: error report offered.*report=«fallo-" "$FLOG" || { kill "$EP" 2>/dev/null; fail "the error was not offered while Folio ran"; }
 sleep 2
 kill -0 "$EP" 2>/dev/null || fail "Folio did not survive an error on a background thread"
 ls "$E7"/informes/fallo-*.txt >/dev/null 2>&1 || fail "the error left no report"
@@ -160,11 +182,10 @@ kill "$EP"; wait "$EP" 2>/dev/null || true
 echo "ok: an error Folio survives was offered while it ran"
 E2L="$T/error2.log"
 LOG="$E2L"
+M="$(log_mark "$E7")"
 FOLIO_AUTO_NOTEBOOK=1 "$BIN" --data-dir "$E7" > "$E2L" 2>&1 &
-EP=$!
-for _ in $(seq 1 60); do grep -q "updater:" "$E2L" && break; sleep 1; done
-sleep 2
-kill "$EP" 2>/dev/null || true; wait "$EP" 2>/dev/null || true
-if grep -q "crash report offered" "$E2L"; then fail "an error already offered was offered again on the next start"; fi
+P=$!
+started "$E7" "$E2L" "$M"
+if grep -qE "crash: (error )?report offered" "$FLOG"; then fail "an error already offered was offered again on the next start"; fi
 echo "ok: it is not offered again on the next start"
-LOG="$T/first.log"
+LOG="$T/first.log"; FLOG=

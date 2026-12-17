@@ -540,10 +540,10 @@ impl FolioApp {
             crate::crash::mark_seen(&d, &report.id);
         }
         if !self.settings.crash_reports {
-            crate::diag::info("crash: report saved without offering", &[]);
+            crate::diag::info("crash: report saved without offering", &[("report", crate::diag::text(&report.id))]);
             return;
         }
-        crate::diag::info("crash: report offered", &[]);
+        crate::diag::info("crash: report offered", &[("report", crate::diag::text(&report.id))]);
         self.show_crash_report(report, false, cx);
     }
 
@@ -558,10 +558,13 @@ impl FolioApp {
             }
         }
         if !self.settings.crash_reports {
-            crate::diag::info("crash: error report saved without offering (crash reports off)", &[("count", live.len().into())]);
+            crate::diag::info(
+                "crash: error report saved without offering (crash reports off)",
+                &[("count", live.len().into()), ("report", crate::diag::text(&last.id))],
+            );
             return;
         }
-        crate::diag::info("crash: error report offered", &[("count", live.len().into())]);
+        crate::diag::info("crash: error report offered", &[("count", live.len().into()), ("report", crate::diag::text(&last.id))]);
         let message = if live.len() == 1 {
             "Folio ha tenido un error, pero sigue abierto.".to_string()
         } else {
