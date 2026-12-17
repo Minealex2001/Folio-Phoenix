@@ -1,1 +1,6 @@
 * text=auto eol=lf
+
+# GitHub's language statistics (Linguist): the HTML mockups weigh more than all the Rust code and would make
+# GitHub show the repository as HTML. They are design documents, not part of Folio.
+# https://github.com/github-linguist/linguist/blob/main/docs/overrides.md
+crates/ui/mockup/** linguist-documentation

@@ -459,13 +459,8 @@ jobs:
           cp target/release/folio target/worker/release/folio-meeting-worker "$APPDIR/usr/bin/"
           # sherpa-onnx, shared on Linux (crates/meeting-worker/Cargo.toml): found next to the worker ($ORIGIN)
           cp target/worker/release/libsherpa-onnx-c-api.so target/worker/release/libonnxruntime.so "$APPDIR/usr/bin/"
-          cp tools/linux/folio.desktop "$APPDIR/folio.desktop"
-          [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's/^Name=Folio$/Name=Folio Nightly/' "$APPDIR/folio.desktop"
-          cp "$APPDIR/folio.desktop" "$APPDIR/usr/share/applications/"
-          # AppStream metadata, which appimagetool looks for: https://docs.appimage.org/packaging-guide/optional/appstream.html
-          mkdir -p "$APPDIR/usr/share/metainfo"
-          cp tools/linux/folio.appdata.xml "$APPDIR/usr/share/metainfo/"
-          [ "$FOLIO_CHANNEL" = nightly ] && sed -i 's|<id>app.folio</id>|<id>app.folio.nightly</id>|; s|<name>Folio</name>|<name>Folio Nightly</name>|' "$APPDIR/usr/share/metainfo/folio.appdata.xml"
+          # Launcher entry and AppStream metadata for this channel (ci.yml validates the same on every push).
+          tools/linux/appdir-meta.sh "$APPDIR"
           cp dist/icons/folio.png "$APPDIR/folio.png"
           cp -R dist/icons/hicolor "$APPDIR/usr/share/icons/"
           cp THIRD-PARTY-NOTICES.md LICENSE "$APPDIR/"
@@ -484,7 +479,9 @@ jobs:
           mkdir -p "$T"
           (cd "$T" && "$A" --appimage-extract > /dev/null)
           R="$T/squashfs-root"
-          for f in LICENSE THIRD-PARTY-NOTICES.md folio.png folio.desktop usr/bin/folio usr/bin/folio-meeting-worker usr/bin/libsherpa-onnx-c-api.so usr/bin/libonnxruntime.so usr/share/icons/hicolor/256x256/apps/folio.png; do
+          META=usr/share/metainfo/app.folio.folio.metainfo.xml
+          [ "$FOLIO_CHANNEL" = nightly ] && META=usr/share/metainfo/app.folio.nightly.metainfo.xml
+          for f in LICENSE THIRD-PARTY-NOTICES.md folio.png folio.desktop usr/share/applications/folio.desktop "$META" usr/bin/folio usr/bin/folio-meeting-worker usr/bin/libsherpa-onnx-c-api.so usr/bin/libonnxruntime.so usr/share/icons/hicolor/256x256/apps/folio.png; do
             [ -e "$R/$f" ] || fail "missing $f in the AppImage"
           done
           ldd "$R/usr/bin/folio-meeting-worker" | grep "not found" && fail "the worker misses libraries"
