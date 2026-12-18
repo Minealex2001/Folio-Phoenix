@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- AppStream metadata for the AppImage (release.yml copies it to usr/share/metainfo/; Nightly changes
-     the id and the name). https://www.freedesktop.org/software/appstream/docs/chap-Quickstart.html -->
+<!-- AppStream metadata for the AppImage. tools/linux/appdir-meta.sh copies it into the AppDir as
+     usr/share/metainfo/<id>.metainfo.xml, changing the id and the name for Nightly.
+     https://www.freedesktop.org/software/appstream/docs/chap-Quickstart.html -->
 <component type="desktop-application">
-  <id>app.folio</id>
+  <id>app.folio.folio</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-proprietary</project_license>
   <name>Folio</name>
