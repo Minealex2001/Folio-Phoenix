@@ -1047,6 +1047,8 @@ impl PageView {
                     paste::Choice::Embed => PopItem { label: "Insertar con vista previa".into(), icon: IconName::Play, act: PopAct::Url(c) },
                     paste::Choice::Page => PopItem { label: "Guardar como página".into(), icon: IconName::FileText, act: PopAct::Url(c) },
                     paste::Choice::Text => PopItem { label: "Solo la dirección".into(), icon: IconName::Type, act: PopAct::Url(c) },
+                    paste::Choice::PageEmbed => PopItem { label: "Página incrustada".into(), icon: IconName::BookOpen, act: PopAct::Url(c) },
+                    paste::Choice::Mention => PopItem { label: "Mención".into(), icon: IconName::AtSign, act: PopAct::Url(c) },
                 })
                 .collect(),
         }
@@ -1084,6 +1086,18 @@ impl PageView {
             PopAct::CreatePage(title) => self.create_mention_page(title, window, cx),
             PopAct::Url(choice) => {
                 let Some(PopMode::Url(url)) = self.ext.slash.as_ref().map(|s| s.mode.clone()) else { return };
+                if let Some(id) = paste::page_link(&url) {
+                    let title = self.ext.dir.as_ref().and_then(|d| d.get(&id)).map(|e| e.title.clone()).unwrap_or_default();
+                    match choice {
+                        paste::Choice::PageEmbed => self.link_to_embed(id, window, cx),
+                        paste::Choice::Mention => self.replace_trigger_text(mention::markdown(&title, &id), window, cx),
+                        _ => {
+                            let label = if title.trim().is_empty() { "Sin título" } else { title.trim() };
+                            self.replace_trigger_text(paste::link_markdown(label, &folio_store::links::folio_page_uri(&id)), window, cx)
+                        }
+                    }
+                    return;
+                }
                 match paste::text_for(choice, &url) {
                     Some(md) => self.replace_trigger_text(md, window, cx),
                     None if choice == paste::Choice::Bookmark => self.url_to_bookmark(url, window, cx),

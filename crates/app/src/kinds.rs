@@ -56,11 +56,13 @@ pub struct KindsState {
     pub drive: crate::drive_glue::DriveState,
     /// Canvas blocks (`canvas_host.rs`).
     pub cv: crate::canvas_host::CanvasState,
+    /// «Página incrustada» blocks (`page_embed_glue.rs`).
+    pub embeds: crate::page_embed_glue::EmbedState,
 }
 
 impl KindsState {
     pub fn new() -> Self {
-        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new(), cv: Default::default() }
+        Self { task_pop: None, files: RefCell::new(HashMap::new()), pending: RefCell::new(Vec::new()), boards: HashMap::new(), boards_dirty: true, full: None, full_presence: folio_ui::motion::Presence::new(false), page_bounds: Default::default(), drive: crate::drive_glue::DriveState::new(), cv: Default::default(), embeds: Default::default() }
     }
 }
 
@@ -86,6 +88,8 @@ pub struct KindUi {
     pub database_full: bool,
     /// Canvas blocks: the canvas and whether it is shown full screen.
     pub canvas: Option<(gpui::Entity<crate::canvas_view::CanvasView>, bool)>,
+    /// «Página incrustada» blocks: the live page view (`page_embed.rs`).
+    pub embed: Option<gpui::AnyView>,
 }
 
 /// Does this block use [`KindUi`]? Its registered type says so (`BlockCaps::host_ui`).
@@ -122,6 +126,10 @@ pub fn row_ui(page: &PageView, block: &DocBlock) -> Option<KindUi> {
         }
         "canvas" => {
             ui.canvas = crate::canvas_host::row(page, block.uid);
+            return Some(ui);
+        }
+        crate::page_embed_data::KIND => {
+            ui.embed = page.ext.k.embeds.views.get(&block.uid).map(|(v, _)| v.clone().into());
             return Some(ui);
         }
         "breadcrumb" => {
@@ -443,6 +451,7 @@ impl PageView {
             SlashAction::Audio => KindSpec { name: "audio", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Video => KindSpec { name: "video", text: String::new(), extra: Vec::new(), pick: true, edit_title: false },
             SlashAction::Embed => KindSpec { name: "embed", text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
+            SlashAction::PageEmbed => KindSpec { name: crate::page_embed_data::KIND, text: String::new(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Drive => KindSpec { name: "drive", text: crate::drive_data::DriveData::default().encode(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::Columns => KindSpec { name: "column_list", text: crate::composite_view::new_columns_text(), extra: Vec::new(), pick: false, edit_title: false },
             SlashAction::TemplateButton => KindSpec { name: "template_button", text: folio_interop::composite::Template::default_new().encode(), extra: Vec::new(), pick: false, edit_title: false },
@@ -504,6 +513,8 @@ impl PageView {
                 self.start_task_editing(uid, None, window, cx);
             } else if name == "column_list" {
                 self.composite_focus_first(uid, window, cx);
+            } else if name == crate::page_embed_data::KIND {
+                self.embed_focus_picker(uid, window, cx);
             }
         }
         true
@@ -865,7 +876,7 @@ pub fn insert_kind(doc: &mut Doc, at: Option<usize>, name: &str, text: String, s
 
 /// After inserting a non-text block at `j`: the caret goes to the block below (or to a new empty
 /// paragraph when it is the last one).
-fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
+pub(crate) fn trailing_paragraph(doc: &mut Doc, j: usize, now: u64) -> Edited {
     if let Some(next) = doc.blocks.get(j + 1)
         && next.kind.is_text()
     {
@@ -954,7 +965,7 @@ mod tests {
 
     #[test]
     fn host_data_follows_the_registry() {
-        let with: Vec<&str> = ["file", "audio", "video", "bookmark", "breadcrumb", "toc", "kanban", "drive", "column_list", "template_button", "database", "canvas"].to_vec();
+        let with: Vec<&str> = ["file", "audio", "video", "bookmark", "breadcrumb", "toc", "kanban", "drive", "column_list", "template_button", "database", "canvas", "pageEmbed"].to_vec();
         for t in crate::slash::registry().block_types() {
             assert_eq!(needs_ui(&t.type_name), with.contains(&t.type_name.as_str()), "{}", t.type_name);
         }

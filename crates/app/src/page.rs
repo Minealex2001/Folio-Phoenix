@@ -574,6 +574,10 @@ impl PageView {
         self.last_change = Instant::now();
         self.touch_edited();
         self.send_changes();
+        // Embeds of this page elsewhere (a page card on a canvas…) read it again.
+        if let Some(id) = self.page_id.clone() {
+            crate::page_embed::page_changed(&id, None, cx);
+        }
         self.quill_check(cx);
         cx.emit(PageEvent::Changed);
         cx.notify();
@@ -636,6 +640,8 @@ impl PageView {
         self.stats_ready = false;
         self.stats_dirty = false;
         self.crumbs.clear();
+        // Embeds belong to the page they sit in (their loops are counted from it).
+        self.ext.k.embeds.views.clear();
         self.reset_ext(cx);
         self.reset_header(cx);
         cx.emit(PageEvent::Changed);
@@ -2126,12 +2132,17 @@ impl Render for PageView {
             self.refresh_drives(window, cx);
             self.refresh_composites(window, cx);
             self.refresh_canvases(window, cx);
+            self.refresh_embeds(window, cx);
         }
         if (self.rows_dirty || self.ext.db.dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_databases(window, cx);
         }
         self.apply_full_page(window, cx);
         self.sync_composite_focus(window, cx);
+        if !self.ext.k.embeds.views.is_empty() {
+            self.sync_embed_focus(window, cx);
+            self.embeds_dir_changed(window, cx);
+        }
         if self.rows_dirty {
             let m = self.page_metrics(cx);
             self.rebuild_rows(m);

@@ -153,6 +153,9 @@ pub struct Settings {
     pub drive_delete_originals: bool,
     /// Where the editor's format bar goes: at the top, floating over the selection, or both.
     pub format_bar: FormatBar,
+    /// «Páginas incrustadas» (Ajustes › Editor): shown as a link card instead of the page inside
+    /// (default: the page inside, like Obsidian). Each block can override it.
+    pub page_embeds_as_link: bool,
     /// The sidebar's navigation: a row of icons (default) or a short list.
     pub nav: NavLayout,
     /// The head of Home: landscape, colours, motion or the user's picture.
@@ -227,6 +230,7 @@ impl Default for Settings {
             crash_reports: false,
             drive_delete_originals: false,
             format_bar: FormatBar::Float,
+            page_embeds_as_link: false,
             nav: NavLayout::Row,
             home: Default::default(),
             browser_search: None,
@@ -259,6 +263,7 @@ impl Settings {
             "driveDeleteOriginalsOnUpload": self.drive_delete_originals,
             // (a new name: every file from before has the old default «both» in `formatBar`, chosen or not)
             "textBar": self.format_bar.key(),
+            "pageEmbeds": if self.page_embeds_as_link { "link" } else { "inside" },
             "sidebarNav": NAV_LAYOUTS.iter().find(|(l, ..)| *l == self.nav).map(|(_, k, _)| *k),
             "homeHeader": self.home.to_json(),
             "browserSearch": self.browser_search,
@@ -301,6 +306,7 @@ impl Settings {
         if let Some(f) = bar("textBar").or_else(|| bar("formatBar").filter(|f| *f != FormatBar::Both)) {
             s.format_bar = f;
         }
+        s.page_embeds_as_link = v.get("pageEmbeds").and_then(Value::as_str) == Some("link");
         if let Some((l, ..)) = v.get("sidebarNav").and_then(Value::as_str).and_then(|k| NAV_LAYOUTS.into_iter().find(|(_, key, _)| *key == k)) {
             s.nav = l;
         }
@@ -431,6 +437,14 @@ mod tests {
         let l = Settings::from_json(&v);
         assert_eq!(l.auto_lock_minutes, Some(60));
         assert!(!l.remote_images);
+    }
+
+    #[test]
+    fn page_embeds_default_inside_and_round_trip() {
+        assert!(!Settings::default().page_embeds_as_link);
+        let s = Settings { page_embeds_as_link: true, ..Settings::default() };
+        assert!(Settings::from_json(&s.to_json()).page_embeds_as_link);
+        assert!(!Settings::from_json(&json!({"pageEmbeds": "otra"})).page_embeds_as_link);
     }
 
     #[test]

@@ -9,6 +9,8 @@
 //! * a bare `folio://open/<pageId>` anywhere in the text (the old backlink scan matched the regex
 //!   `folio://[^\s)"]+` over the raw block text, code spans included).
 //! * a `child_page` block: `text` is the id of the child page (`vault_session.backlinkPagesFor`).
+//! * a `pageEmbed` block («Página incrustada», new in this app): `text` is JSON with `pageId`. It
+//!   counts as a link (kind `Link`) to the page it shows.
 //! * external links: `[label](https://…)` and bare `https://…` in the text, and the `url`
 //!   field of bookmark / embed / video blocks (kept in `blocks.extra`). They go to `link_urls`.
 //!
@@ -477,6 +479,15 @@ pub fn extract_links(kind: &str, text: &str, extra_json: Option<&str>) -> Extrac
             out.pages.push(PageLink { target: id.to_string(), kind: LinkKind::Child, snippet: String::new() });
             seen.insert(id.to_string());
         }
+    } else if kind == PAGE_EMBED {
+        let id = serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|v| v.get("pageId").and_then(|p| p.as_str().map(|s| s.trim().to_string())))
+            .filter(|id| !id.is_empty());
+        if let Some(id) = id {
+            seen.insert(id.clone());
+            out.pages.push(PageLink { target: id, kind: LinkKind::Link, snippet: "Página incrustada".into() });
+        }
     } else if text.contains("://") {
         let s = scan(text);
         for (target, k, pos) in s.pages {
@@ -510,6 +521,9 @@ pub fn extract_links(kind: &str, text: &str, extra_json: Option<&str>) -> Extrac
 
 // -------------------------------------------------------------------------- schema
 
+/// The «Página incrustada» block kind.
+const PAGE_EMBED: &str = "pageEmbed";
+
 const LINKS_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS link_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS links (
@@ -527,12 +541,12 @@ CREATE TABLE IF NOT EXISTS link_urls (
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS link_dirty (block_seq INTEGER PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS links_ai AFTER INSERT ON blocks
-  WHEN new.kind = 'child_page' OR instr(new.text, '://') > 0 OR instr(new.extra, '\"url\"') > 0
+  WHEN new.kind IN ('child_page', 'pageEmbed') OR instr(new.text, '://') > 0 OR instr(new.extra, '\"url\"') > 0
 BEGIN
   INSERT OR IGNORE INTO link_dirty(block_seq) VALUES (new.seq);
 END;
 CREATE TRIGGER IF NOT EXISTS links_au AFTER UPDATE OF text, kind, extra ON blocks
-  WHEN new.kind = 'child_page' OR old.kind = 'child_page'
+  WHEN new.kind IN ('child_page', 'pageEmbed') OR old.kind IN ('child_page', 'pageEmbed')
     OR instr(new.text, '://') > 0 OR instr(old.text, '://') > 0
     OR instr(new.extra, '\"url\"') > 0 OR instr(old.extra, '\"url\"') > 0
 BEGIN
@@ -555,12 +569,21 @@ pub(crate) fn ensure_links_schema(conn: &Connection) -> Result<()> {
     if have < 7 {
         conn.execute_batch(LINKS_SCHEMA)?;
     }
+    // Triggers from before `pageEmbed` blocks counted as links: make them again, and index the
+    // embeds already there.
+    let ai: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'links_ai'", [], |r| r.get(0))?;
+    if !ai.contains(PAGE_EMBED) {
+        conn.execute_batch("DROP TRIGGER IF EXISTS links_ai; DROP TRIGGER IF EXISTS links_au;")?;
+        conn.execute_batch(LINKS_SCHEMA)?;
+        conn.execute("INSERT OR IGNORE INTO link_dirty(block_seq) SELECT seq FROM blocks WHERE kind = 'pageEmbed'", [])?;
+        process_dirty(conn)?;
+    }
     Ok(())
 }
 
 // -------------------------------------------------------------------- maintenance
 
-const NEEDS_LINKS: &str = "(kind = 'child_page' OR instr(text, '://') > 0 OR instr(extra, '\"url\"') > 0)";
+const NEEDS_LINKS: &str = "(kind IN ('child_page', 'pageEmbed') OR instr(text, '://') > 0 OR instr(extra, '\"url\"') > 0)";
 
 /// Rewrite the index rows of one block from its current content.
 fn reindex_block(conn: &Connection, seq: i64) -> Result<(usize, usize)> {
@@ -1116,6 +1139,31 @@ mod tests {
     fn same_target_twice_is_one_link() {
         let t = format!("[a](folio://open/{ID}) and [b](folio://open/{ID})");
         assert_eq!(extract_links("paragraph", &t, None).pages.len(), 1);
+    }
+
+    #[test]
+    fn page_embed_block_links_to_its_page() {
+        let l = extract_links("pageEmbed", &format!(r#"{{"pageId":"{ID}","heading":"Plan"}}"#), None);
+        assert_eq!(l.pages, vec![PageLink { target: ID.into(), kind: LinkKind::Link, snippet: "Página incrustada".into() }]);
+        assert!(extract_links("pageEmbed", r#"{"missing":"Nota"}"#, None).pages.is_empty());
+        assert!(extract_links("pageEmbed", "", None).pages.is_empty());
+    }
+
+    #[test]
+    fn embeds_are_indexed_on_insert_and_in_old_notebooks() {
+        let (_d, mut s) = open();
+        let a = s.create_page(None, "A").unwrap();
+        let b = s.create_page(None, "B").unwrap();
+        add(&mut s, &b.id, "e1", "pageEmbed", &format!(r#"{{"pageId":"{}"}}"#, a.id));
+        assert_eq!(s.backlinks(&a.id, 100).unwrap()[0].page_id, b.id);
+        // A notebook whose triggers predate embeds: they are made again and its embeds indexed.
+        s.conn.execute_batch("DROP TRIGGER links_ai; DROP TRIGGER links_au; DELETE FROM links;").unwrap();
+        s.conn
+            .execute_batch(&LINKS_SCHEMA.replace("IN ('child_page', 'pageEmbed')", "= 'child_page'").replace("new.kind = 'child_page' OR old.kind = 'child_page'", "new.kind = 'child_page'"))
+            .unwrap();
+        assert!(s.backlinks(&a.id, 100).unwrap().is_empty());
+        ensure_links_schema(&s.conn).unwrap();
+        assert_eq!(s.backlinks(&a.id, 100).unwrap()[0].page_id, b.id);
     }
 
     #[test]

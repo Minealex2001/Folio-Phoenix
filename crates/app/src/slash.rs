@@ -52,6 +52,8 @@ pub enum SlashAction {
     Embed,
     /// Drive block: visual folders of attached files.
     Drive,
+    /// Another page shown inside this one, live (`page_embed.rs`).
+    PageEmbed,
     /// Two or three columns of blocks.
     Columns,
     /// A button that inserts a set of blocks.
@@ -95,6 +97,7 @@ const NATIVE: &[(&str, SlashAction, IconName)] = &[
     ("folio.command.audio", SlashAction::Audio, IconName::Music),
     ("folio.command.video", SlashAction::Video, IconName::Video),
     ("folio.command.embed", SlashAction::Embed, IconName::ExternalLink),
+    ("folio.command.page-embed", SlashAction::PageEmbed, IconName::BookOpen),
     ("folio.command.drive", SlashAction::Drive, IconName::FolderOpen),
     ("folio.command.columns", SlashAction::Columns, IconName::PanelLeft),
     ("folio.command.template-button", SlashAction::TemplateButton, IconName::Layers),

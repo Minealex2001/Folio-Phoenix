@@ -265,6 +265,8 @@ fn block_text(b: &Block) -> Option<String> {
         }
         // Media, attachments, navigation, Kanban (its cards are task blocks), template buttons, integrations.
         "divider" | "image" | "file" | "audio" | "video" | "drive" | "template_button" | "child_page" | "toc" | "breadcrumb" | "kanban"
+        // A «Página incrustada»: its text lives (and is indexed) in the page it shows.
+        | "pageEmbed"
         | "spotify" | "systemMedia" => return None,
         // Unknown kinds: their text if it reads like text.
         _ => {

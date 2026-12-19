@@ -35,6 +35,24 @@ pub enum Choice {
     Embed,
     /// The URL as typed.
     Text,
+    /// A link to a page of the notebook: the block becomes a «Página incrustada» of it.
+    PageEmbed,
+    /// A link to a page: an `@` mention of it.
+    Mention,
+}
+
+/// The page a pasted text links to, when it is only that: `folio://open/<id>` or `[label](folio://open/<id>)`.
+pub fn page_link(clip: &str) -> Option<String> {
+    let t = clip.trim();
+    if t.contains('\n') {
+        return None;
+    }
+    if let Some(id) = folio_store::links::parse_folio_uri(t) {
+        return Some(id);
+    }
+    let inner = t.strip_prefix('[')?.strip_suffix(')')?;
+    let (_, uri) = inner.rsplit_once("](")?;
+    folio_store::links::parse_folio_uri(uri)
 }
 
 /// `Some(url)` when the clipboard text is a single http(s) URL (surrounding whitespace ignored).
@@ -76,6 +94,9 @@ pub fn link_markdown(label: &str, url: &str) -> String {
 /// How `Ctrl+V` of `clip` behaves: `content` is the edited text, `sel` the selection in it.
 /// `code`: a code block never rewrites what is pasted.
 pub fn plan(clip: &str, content: &str, sel: Range<usize>, code: bool) -> Plan {
+    if !code && sel.is_empty() && content.trim().is_empty() && page_link(clip).is_some() {
+        return Plan::Offer(clip.trim().to_string());
+    }
     let Some(url) = as_url(clip) else { return Plan::Plain };
     if code {
         return Plan::Plain;
@@ -96,6 +117,9 @@ pub fn plan(clip: &str, content: &str, sel: Range<usize>, code: bool) -> Plan {
 
 /// The entries of the paste menu for `url`, in order.
 pub fn choices(url: &str) -> Vec<Choice> {
+    if page_link(url).is_some() {
+        return vec![Choice::Link, Choice::PageEmbed, Choice::Mention];
+    }
     let mut v = vec![Choice::Link];
     if looks_like_image(url) {
         v.push(Choice::Image);
@@ -112,7 +136,7 @@ pub fn text_for(choice: Choice, url: &str) -> Option<String> {
     match choice {
         Choice::Link => Some(link_markdown(host_of(url).unwrap_or(url), url)),
         Choice::Text => Some(url.to_string()),
-        Choice::Image | Choice::Bookmark | Choice::Embed | Choice::Page => None,
+        Choice::Image | Choice::Bookmark | Choice::Embed | Choice::Page | Choice::PageEmbed | Choice::Mention => None,
     }
 }
 
@@ -167,6 +191,18 @@ mod tests {
         assert!(!looks_like_markdown("#etiqueta\notra línea"));
         assert!(!looks_like_markdown("2026 fue\nun buen año"));
         assert!(!looks_like_markdown("####### siete\nno"));
+    }
+
+    #[test]
+    fn a_page_link_offers_link_embed_and_mention() {
+        assert_eq!(page_link(" folio://open/abc "), Some("abc".into()));
+        assert_eq!(page_link("[Plan](folio://open/p%201)"), Some("p 1".into()));
+        assert_eq!(page_link("mira [Plan](folio://open/abc)"), None);
+        assert_eq!(page_link("https://e.com"), None);
+        assert_eq!(plan("folio://open/abc", "", 0..0, false), Plan::Offer("folio://open/abc".into()));
+        assert_eq!(plan("folio://open/abc", "texto", 5..5, false), Plan::Plain);
+        assert_eq!(plan("folio://open/abc", "", 0..0, true), Plan::Plain);
+        assert_eq!(choices("folio://open/abc"), vec![Choice::Link, Choice::PageEmbed, Choice::Mention]);
     }
 
     #[test]
