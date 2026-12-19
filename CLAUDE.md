@@ -121,6 +121,10 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
 - **Secciones por libreta** (dueño, 2026-12-19, como los teamspaces de Notion; detalle en el plan): una sección es una
   página de primer nivel con `isSection` (`crates/store/src/sections.rs`). Con secciones, ninguna otra página va en la
   raíz (`create_page(None)` va a la primera sección). Importar de Notion: cada teamspace, una sección o su libreta.
+- **Barra de título y menús propios** (dueño, 2026-12-19, maqueta `crates/ui/mockup/marco/`; detalle en el plan): la tira de
+  pestañas es la barra de título en los tres sistemas (`titlebar.rs`, `window_frame.rs` para el marco de Linux). Un solo
+  menú (`app_menu.rs`): barra de menús y Dock en macOS, botón «≡» (y F10) en Windows y Linux. Entradas nuevas del menú
+  van ahí, no en otro sitio. Sin probar en la app con ratón; macOS y Linux «solo compila».
 - Los controles que vayan abajo a la derecha dejan sitio a Quill (`Look::button_width`, `corner_height`).
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión

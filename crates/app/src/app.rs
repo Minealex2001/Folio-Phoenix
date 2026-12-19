@@ -93,6 +93,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", ConfirmTrash, Some(CONFIRM_CONTEXT)),
         KeyBinding::new("escape", CancelTrash, Some(CONFIRM_CONTEXT)),
     ]);
+    crate::app_menu::bind_keys(cx);
 }
 
 /// The running writer, reachable from the window-close and quit hooks.
@@ -262,6 +263,8 @@ pub struct FolioApp {
     pub(crate) menu_at: Point<Pixels>,
     /// The block that was being edited when the block-type menu opened.
     pub(crate) menu_block: Option<u64>,
+    /// The «≡» menu of the title bar and the last state shown in the macOS menu bar (`app_menu.rs`).
+    pub(crate) app_menu: crate::app_menu::AppMenu,
     pub(crate) panel: Presence,
     /// The panel closed itself because the window is narrow (it reopens when wide again).
     pub(crate) panel_auto_closed: bool,
@@ -506,6 +509,7 @@ impl FolioApp {
             menu_kind: None,
             menu_at: point(px(0.), px(0.)),
             menu_block: None,
+            app_menu: crate::app_menu::AppMenu::new(),
             panel: Presence::new(true),
             panel_auto_closed: false,
             was_narrow: None,

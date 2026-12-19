@@ -1763,3 +1763,29 @@ limita a unas 400 peticiones por hora).
 - Sin hacer: Graph para libretas solo en la nube; elegir una carpeta que tiene dentro varias libretas (hay que elegir
   cada una); si el dueño quiere, cada libreta de OneNote como sección de Folio (hablarlo antes, como con Notion);
   una libreta real grande (las muestras de más de 50 MB no se probaron en la app).
+
+## Marco propio de la ventana y menú único (2026-12-19, rama `claude/onenote`)
+
+Pedido por el dueño: la misma ventana en los tres sistemas y usar la barra de menús de macOS. Maqueta aprobada:
+`crates/ui/mockup/marco/index.html` (su cajón «Notas» resume lo decidido).
+
+- **Barra de título propia** (`titlebar.rs`): la tira de pestañas es la barra. Fila de arriba a todo el ancho: celda sobre
+  la barra lateral («≡» en Windows y Linux, sitio para los semáforos en macOS, ← →), pestañas con un hueco que mueve la
+  ventana, y botones de ventana. Debajo, barra lateral | principal | panel. Zen (F11) pliega la fila entera.
+  - Windows: `appears_transparent`; huecos `WindowControlArea::Drag` y botones `Min/Max/Close` (Windows hace Snap,
+    doble clic y menú del sistema). Un área Drag nunca envuelve nada que se pulse: gpui la elige aunque haya algo encima.
+  - macOS: semáforos del sistema dentro de la fila (`traffic_light_position`), `app_owns_titlebar_drag` y
+    `start_window_move`; doble clic con `titlebar_double_click`.
+  - Linux: pide decoraciones propias; con marco del sistema no pinta botones; con las suyas, botones redondos (Adwaita),
+    sombra, esquinas y bordes para estirar (`window_frame.rs`).
+- **Menú único** (`app_menu.rs`, `app_menu_ui.rs`): una sola definición. macOS: barra de menús (Folio, Archivo, Edición,
+  Ver, Ir, Reunión, Ventana, Ayuda) y menú del Dock. Windows y Linux: botón «≡» (también F10) con los mismos menús;
+  lo del menú «Folio» va abajo. Cada entrada llama a una función que ya existía; atajos solo del keymap (nuevos: F10 fuera
+  de macOS; ⌘Q, ⌘H, ⌥⌘H, ⌘M, ⌃⌘F solo en macOS). «Reunión» sigue el estado de la grabación.
+- Fuera por no existir la función: «Barra lateral» (no se puede ocultar), «Atajos de teclado» (no hay pantalla),
+  «Grabar desde el próximo evento». La lista de salto de Windows (`set_dock_menu` también la hace) no se usa: lo cubre
+  la bandeja.
+- Estado: compila y pasan las pruebas de `folio-app` y `folio-ui`. En Windows se vio en la app maximizar/restaurar, el
+  «+», ← y F11. **Sin probar** (el dueño pidió parar las pruebas; las hará otro agente): arrastrar, doble clic, clic
+  derecho, el menú de «Ajustar», Aero Snap, botones atenuados sin foco, el «≡» con ratón y teclado (F10, que no se cuelen
+  teclas al editor), Edición › Copiar sobre el editor. macOS y Linux: «solo compila» (alto de los semáforos estimado).

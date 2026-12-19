@@ -7,6 +7,7 @@ use std::ops::Range;
 use folio_ui::overlays::{DialogButton, MenuLabel, MenuSeparator, floating_presence};
 use folio_ui::prelude::*;
 use folio_ui::{Appearance, TitleFont, Tokens, tokens};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point,
@@ -514,14 +515,16 @@ impl FolioApp {
         if let Some(bar) = self.meet_bar(cx) {
             strip = strip.trailing(bar);
         }
+        // The strip is the title bar (`titlebar.rs`): the room after the tabs moves the window.
         strip
-            .leading(self.render_nav_buttons(cx))
+            .embedded()
+            .filler(crate::titlebar::drag_area("title-drag").size_full())
             .on_new_tab(cx.listener(|this, _, _, cx| this.new_page(None, Dest::NewTab, cx)))
             .into_any_element()
     }
 
-    /// ← → before the tabs: back and forward through what was shown (`nav_history.rs`).
-    fn render_nav_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// ← → in the title bar, over the sidebar: back and forward through what was shown (`nav_history.rs`).
+    pub(crate) fn render_nav_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
         let (back, fwd) = crate::nav_history::keys(cfg!(target_os = "macos"));
         let caps = |k: &str| crate::wording::shortcut(&k.replace("cmd-", "Mod+").replace("alt-", "Alt+").replace("left", "←").replace("right", "→"));
         div()
@@ -1369,9 +1372,11 @@ impl Render for FolioApp {
             .h_full()
             .flex()
             .flex_col()
-            .bg(t.bg_content)
-            .children(fold(self.render_tabs(cx, &t), None, Some(t.tab_strip_height)));
-        let view = window.viewport_size();
+            .bg(t.bg_content);
+        let tabs = self.render_tabs(cx, &t);
+        let title = self.render_title_row(tabs, &t, window, cx);
+        let title = fold(title, None, Some(t.tab_strip_height));
+        let view = window.viewport_size() - crate::window_frame::taken(window);
         let area = gpui::size(view.width - t.sidebar_width, view.height - t.tab_strip_height - t.status_bar_height);
         main = match self.render_screen(area, cx) {
             Some(screen) => main.child(screen),
@@ -1451,14 +1456,16 @@ impl Render for FolioApp {
             .size_full()
             .relative()
             .flex()
-            .flex_row()
+            .flex_col()
             .bg(t.bg_window)
+            .when_some(crate::window_frame::corner(window), |d, r| d.rounded_t(r))
             .text_color(t.text)
             .font_family(t.sans.clone())
             .text_size(t.text_md)
-            .children(sidebar)
-            .child(main)
-            .children(panel);
+            // The title row over everything (`titlebar.rs`), then sidebar | main | side panel.
+            .children(title)
+            .child(div().flex_1().min_h_0().w_full().flex().flex_row().children(sidebar).child(main).children(panel));
+        root = crate::app_menu::bind(root, cx);
         if cfg!(debug_assertions) {
             root = root.on_key_down(cx.listener(Self::debug_key));
         }
@@ -1466,6 +1473,9 @@ impl Render for FolioApp {
             root = root.child(exit);
         }
         if let Some(menu) = self.render_menu(&t, cx) {
+            root = root.child(menu);
+        }
+        if let Some(menu) = self.render_app_menu(cx) {
             root = root.child(menu);
         }
         if let Some(pop) = self.render_row_icon_pop(cx) {
@@ -1525,14 +1535,16 @@ impl Render for FolioApp {
         let root = root.children(crate::onb_scene::preview::overlay(window, cx));
         // Painted last: marks the end of the frame's CPU work.
         // (and tells Quill's mascots that a frame was drawn: one no longer painted stops its clock)
-        root.child(
+        let root = root.child(
             canvas(|_, _, _| (), move |_, _, window, cx| {
                 perf.borrow_mut().end_frame();
                 crate::quill::mascot::frame_drawn(window, cx);
             })
             .absolute()
             .size_0(),
-        )
+        );
+        // Linux with client-side decorations: Folio's frame around it all (`window_frame.rs`).
+        crate::window_frame::wrap(root.into_any_element(), window)
     }
 }
 

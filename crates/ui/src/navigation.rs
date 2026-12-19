@@ -970,12 +970,26 @@ pub struct TabStrip {
     new_tab: Option<Handler>,
     leading: Option<AnyElement>,
     trailing: Option<AnyElement>,
+    filler: Option<AnyElement>,
+    embedded: bool,
 }
 
 impl TabStrip {
     /// Empty strip.
     pub fn new() -> Self {
-        Self { tabs: Vec::new(), new_tab: None, leading: None, trailing: None }
+        Self { tabs: Vec::new(), new_tab: None, leading: None, trailing: None, filler: None, embedded: false }
+    }
+    /// Fills the free room after the tabs and "+" (the app's title bar makes it the place to drag the window).
+    /// It is laid out `flex_1`, full height.
+    pub fn filler(mut self, el: impl IntoElement) -> Self {
+        self.filler = Some(el.into_any_element());
+        self
+    }
+    /// Part of a bigger bar that paints the background and the bottom line: the strip only lays out its
+    /// content and takes the room it is given.
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
     }
     /// Append a tab.
     pub fn tab(mut self, tab: Tab) -> Self {
@@ -1008,18 +1022,13 @@ impl Default for TabStrip {
 impl RenderOnce for TabStrip {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens(cx);
-        div()
-            .id("tab-strip")
-            .flex()
-            .items_center()
-            .gap(t.space_0_5)
-            .h(t.tab_strip_height)
-            .w_full()
-            .flex_none()
-            .px(t.space_2)
-            .bg(t.bg_chrome)
-            .border_b_1()
-            .border_color(t.border_subtle)
+        let strip = div().id("tab-strip").flex().items_center().gap(t.space_0_5).px(t.space_2);
+        let strip = if self.embedded {
+            strip.flex_1().min_w_0().h_full()
+        } else {
+            strip.h(t.tab_strip_height).w_full().flex_none().bg(t.bg_chrome).border_b_1().border_color(t.border_subtle)
+        };
+        strip
             .when_some(self.leading, |d, el| d.child(div().flex_none().flex().items_center().mr(t.space_1).child(el)))
             .child(div().min_w_0().flex().items_center().gap(t.space_0_5).children(self.tabs))
             .when_some(self.new_tab, |d, h| {
@@ -1029,6 +1038,7 @@ impl RenderOnce for TabStrip {
                     ),
                 )
             })
+            .when_some(self.filler, |d, el| d.child(div().flex_1().min_w(px(24.)).h_full().flex().child(el)))
             .when_some(self.trailing, |d, el| {
                 d.child(div().ml_auto().flex_none().self_center().flex().items_center().gap(t.space_3).child(el))
             })
