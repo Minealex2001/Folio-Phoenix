@@ -670,6 +670,173 @@ impl RenderOnce for TreeRow {
 }
 
 // ---------------------------------------------------------------------------
+// Tree section row
+// ---------------------------------------------------------------------------
+
+/// The header of a section of the page tree (like Notion's teamspaces): a row as tall as a [`TreeRow`], in
+/// the small label style of [`SectionHeader`], with an optional emoji, a chevron shown on hover and while
+/// folded (it turns as the section opens or folds) and hover actions («…», «+»). A click folds or unfolds
+/// it: a section is not a page that opens.
+#[derive(IntoElement)]
+pub struct TreeSectionRow {
+    id: ElementId,
+    label: SharedString,
+    emoji: Option<SharedString>,
+    editor: Option<AnyElement>,
+    open: bool,
+    drop_target: bool,
+    dimmed: bool,
+    /// Keep the actions shown (its menu is open).
+    pinned: bool,
+    actions: Option<AnyElement>,
+    on_click: Option<Handler>,
+    on_aux: Option<Handler>,
+    on_icon: Option<Handler>,
+}
+
+impl TreeSectionRow {
+    /// A section header, open.
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            emoji: None,
+            editor: None,
+            open: true,
+            drop_target: false,
+            dimmed: false,
+            pinned: false,
+            actions: None,
+            on_click: None,
+            on_aux: None,
+            on_icon: None,
+        }
+    }
+    /// The section's icon (an emoji); without one the label stands alone.
+    pub fn emoji(mut self, emoji: Option<SharedString>) -> Self {
+        self.emoji = emoji.filter(|e| !e.trim().is_empty());
+        self
+    }
+    /// Whether its pages show.
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+    /// Show this element (an inline rename field) instead of the label.
+    pub fn editor(mut self, editor: impl IntoElement) -> Self {
+        self.editor = Some(editor.into_any_element());
+        self
+    }
+    /// Highlight it as the place a dragged page would go into.
+    pub fn drop_target(mut self, on: bool) -> Self {
+        self.drop_target = on;
+        self
+    }
+    /// Fade it (the section being dragged).
+    pub fn dimmed(mut self, on: bool) -> Self {
+        self.dimmed = on;
+        self
+    }
+    /// Keep the actions visible without hover (while its menu is open).
+    pub fn pinned(mut self, on: bool) -> Self {
+        self.pinned = on;
+        self
+    }
+    /// Elements shown on the right while hovered.
+    pub fn actions(mut self, actions: impl IntoElement) -> Self {
+        self.actions = Some(actions.into_any_element());
+        self
+    }
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(handler(f));
+        self
+    }
+    /// Middle or right click.
+    pub fn on_aux_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_aux = Some(handler(f));
+        self
+    }
+    /// Make the emoji a button of its own (change the icon).
+    pub fn on_icon_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_icon = Some(handler(f));
+        self
+    }
+}
+
+impl RenderOnce for TreeSectionRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens(cx);
+        const GROUP: &str = "tree-section";
+        let feel = Feel { hover_bg: Some(row_hover(t)), hover_fg: Some(t.text_secondary), active_bg: Some(t.surface_hover), ..Feel::none() };
+        let editing = self.editor.is_some();
+        let el = div()
+            .id(self.id.clone())
+            .group(GROUP)
+            .flex()
+            .items_center()
+            .gap(t.space_1_5)
+            .h(t.tree_row)
+            .pl(t.space_2)
+            .pr(t.space_1)
+            .rounded(t.radius_sm)
+            .text_size(t.text_xs)
+            .font_weight(FontWeight::MEDIUM)
+            .when_some(self.on_aux, |d, h| d.on_aux_click(move |e, w, cx| h(e, w, cx)));
+        let lead = self.emoji.map(|e| {
+            let icon = div().flex_none().w(t.icon_md).flex().items_center().justify_center().text_size(t.text_sm).line_height(t.tree_row).child(e);
+            match self.on_icon.clone() {
+                Some(h) => {
+                    let btn = div()
+                        .id(sub_id(&self.id, "icon"))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .h(t.icon_md + t.space_1)
+                        .px(t.space_0_5)
+                        .mx(-t.space_0_5)
+                        .rounded(t.radius_sm)
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(icon);
+                    interactive(btn, t, false, Some(stop(h)), Feel::bg(t.surface_raised_hover, t.chip)).into_any_element()
+                }
+                None => icon.into_any_element(),
+            }
+        });
+        // Pointing right while folded, a quarter turn down while open; shown on hover and while folded.
+        let chevron = tween_bool(
+            Icon::new(IconName::ChevronRight).size(t.icon_xs).color(t.text_faint),
+            sub_id(&self.id, "chevron"),
+            t,
+            self.open,
+            t.motion_base,
+            0.,
+            |i, v| i.rotate(0.25 * v),
+        );
+        let chevron = div().flex_none().when(self.open && !self.pinned, |d| d.invisible().group_hover(GROUP, |s| s.visible())).child(chevron);
+        let el = interactive(el, t, false, self.on_click, feel)
+            .children(lead)
+            .child(match self.editor {
+                Some(editor) => div().flex_1().min_w_0().text_size(t.text_sm).font_weight(FontWeight::NORMAL).child(editor),
+                None => div().min_w_0().truncate().child(self.label),
+            })
+            .when(!editing, |d| d.child(chevron).child(div().flex_1()))
+            .when_some(self.actions.filter(|_| !editing), |d, actions| {
+                let a = div().flex_none().flex().items_center();
+                d.child(if self.pinned { a } else { a.invisible().group_hover(GROUP, |s| s.visible()) }.child(actions))
+            });
+        let (faint, accent, soft) = (t.text_faint, t.accent, t.accent_soft);
+        let target = self.drop_target;
+        let el = tween_bool(el.border_1(), sub_id(&self.id, "fill"), t, target, t.motion_base, 0., move |d, v| {
+            d.bg(blend(clear(soft), soft, v)).border_color(blend(clear(accent), accent, v)).text_color(blend(faint, accent, v))
+        });
+        tween_bool(div().w_full().flex().flex_col().child(el), sub_id(&self.id, "dim"), t, self.dimmed, t.motion_fast, 0., |d, v| {
+            d.opacity(1. - 0.55 * v)
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tabs
 // ---------------------------------------------------------------------------
 

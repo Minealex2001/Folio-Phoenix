@@ -54,6 +54,8 @@ pub(crate) struct TreeUi {
     pub(crate) icon_presence: Presence,
     /// Rows just opened or folded away under a row, while they move.
     pub(crate) fold: Option<Fold>,
+    /// The deletion dialog of a section is open: where its pages go (the option chosen).
+    pub(crate) section_fate: Option<SectionFate>,
 }
 
 /// A row opening or closing: its children come out one by one while the rows below make room (or the rows
@@ -107,8 +109,19 @@ impl Default for TreeUi {
             icon_pop: None,
             icon_presence: Presence::new(false),
             fold: None,
+            section_fate: None,
         }
     }
+}
+
+/// What happens to the pages of a section being deleted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SectionFate {
+    /// To the end of this other section.
+    To(String),
+    Trash,
+    /// The last section: its pages stay at the top level and the notebook has no sections any more.
+    Loose,
 }
 
 pub(crate) struct IconPop {
@@ -189,12 +202,10 @@ impl FolioApp {
     pub(crate) fn show_folder(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(ix) else { return };
         let id = row.id.clone();
-        self.expanded.insert(id.clone());
+        self.expand_id(&id);
         self.reveal_row(ix);
         self.selected = Some(ix);
-        if let Some(v) = self.visible.iter().position(|&r| r == ix) {
-            self.sidebar_scroll.scroll_to_item(v, gpui::ScrollStrategy::Nearest);
-        }
+        self.scroll_to_row(ix);
         self.flash_row(&id, cx);
         cx.notify();
     }
@@ -296,7 +307,8 @@ impl FolioApp {
         if let Some(r) = expand {
             let can_open = self.rows.get(r).is_some_and(|row| row.folder) || self.has_children(r);
             if can_open && !self.row_expanded(r) {
-                self.expanded.insert(self.rows[r].id.clone());
+                let id = self.rows[r].id.clone();
+                self.expand_id(&id);
                 self.recompute_visible();
                 let again = self.compute_drop_target(cx);
                 if let Some(d) = self.tree_ui.drag.as_mut() {
@@ -318,9 +330,28 @@ impl FolioApp {
         }
         let dragged = self.rows.iter().position(|r| r.id == drag.id)?;
         let oy = self.sidebar_scroll.0.borrow().base_handle.offset().y;
-        let y_rows = f32::from(at.y - b.top() - oy) / f32::from(t.tree_row);
-        let level = f32::from(at.x - b.left() - t.space_2) / f32::from(t.tree_indent) - 0.5;
-        tree_dnd::hit(&self.depths, &self.visible, dragged, y_rows, level, |r| self.rows[r].folder)
+        let y_items = (f32::from(at.y - b.top() - oy) / f32::from(t.tree_row)).max(0.);
+        let sections = self.has_sections();
+        // Pages under a section are drawn one level to the left of their depth.
+        let level = f32::from(at.x - b.left() - t.space_2) / f32::from(t.tree_indent) - 0.5 + if sections { 1. } else { 0. };
+        let kind = |r: usize| match &self.rows[r] {
+            row if row.section => tree_dnd::Kind::Section,
+            row if row.folder => tree_dnd::Kind::Folder,
+            _ => tree_dnd::Kind::Page,
+        };
+        // The list's lines to the rows' maths: the hint of an empty section means «inside it».
+        let y_rows = match self.items.get(y_items as usize) {
+            Some(crate::tree::Item::Row(v)) => *v as f32 + y_items.fract(),
+            Some(crate::tree::Item::Empty(sec)) => {
+                let v = self.visible.iter().position(|r| r == sec)?;
+                if !self.rows[dragged].section {
+                    return tree_dnd::inside_section(&self.depths, dragged, v, *sec);
+                }
+                v as f32 + 0.99 // a section: as over the lower half of that header
+            }
+            _ => self.visible.len() as f32 + 0.5,
+        };
+        tree_dnd::hit(&self.depths, &self.visible, dragged, y_rows, level, sections, kind)
     }
 
     /// While dragging: scroll near the list's edges, and keep the hover timer running without moves.
@@ -379,15 +410,13 @@ impl FolioApp {
             this.update(cx, |this, cx| match r {
                 Ok(Ok(())) => {
                     if let Some(p) = parent {
-                        this.expanded.insert(p);
+                        this.expand_id(&p);
                     }
                     let moved = id.clone();
                     this.after_tree.push(Box::new(move |this, cx| {
                         if let Some(ix) = this.rows.iter().position(|r| r.id == moved) {
                             this.reveal_row(ix);
-                            if let Some(v) = this.visible.iter().position(|&r| r == ix) {
-                                this.sidebar_scroll.scroll_to_item(v, gpui::ScrollStrategy::Nearest);
-                            }
+                            this.scroll_to_row(ix);
                             this.flash_row(&moved, cx);
                         }
                     }));
@@ -407,24 +436,35 @@ impl FolioApp {
             return;
         }
         self.commit_rename(cx);
+        if self.rows[ix].section {
+            return; // a section moves among the sections only (drag it, or «Subir»/«Bajar»)
+        }
         let end = tree_dnd::subtree_end(&self.depths, ix);
         let current = tree_dnd::parent_of(&self.depths, ix);
-        let mut all = vec![Candidate {
-            id: None,
-            title: SharedString::default(),
-            emoji: None,
-            folder: false,
-            depth: 0,
-            path: SharedString::default(),
-            current: current.is_none(),
-        }];
+        // With sections, a page goes inside one: the root is not a destination.
+        let mut all = Vec::new();
+        if !self.has_sections() {
+            all.push(Candidate {
+                id: None,
+                title: SharedString::default(),
+                emoji: None,
+                folder: false,
+                section: false,
+                depth: 0,
+                path: SharedString::default(),
+                current: current.is_none(),
+            });
+        }
         for (r, row) in self.rows.iter().enumerate() {
             if (ix..end).contains(&r) {
                 continue;
             }
             let path = crate::tree::ancestors(&self.depths, r)
                 .into_iter()
-                .map(|a| self.rows[a].display_title().to_string())
+                .map(|a| match (&self.rows[a].emoji, self.rows[a].section) {
+                    (Some(e), true) => format!("{e} {}", self.rows[a].display_title()),
+                    _ => self.rows[a].display_title().to_string(),
+                })
                 .collect::<Vec<_>>()
                 .join(" › ");
             all.push(Candidate {
@@ -432,6 +472,7 @@ impl FolioApp {
                 title: row.title.clone(),
                 emoji: row.emoji.clone(),
                 folder: row.folder,
+                section: row.section,
                 depth: row.depth,
                 path: path.into(),
                 current: current == Some(r),
@@ -485,9 +526,7 @@ impl FolioApp {
             return;
         }
         self.reveal_row(ix);
-        if let Some(v) = self.visible.iter().position(|&r| r == ix) {
-            self.sidebar_scroll.scroll_to_item(v, gpui::ScrollStrategy::Nearest);
-        }
+        self.scroll_to_row(ix);
         let title = self.rows[ix].title.to_string();
         let field = cx.new(|cx| {
             let mut f = TextField::plain("tree-rename", "Sin título", cx).compact().max_chars(200);
@@ -576,7 +615,7 @@ impl FolioApp {
             this.update(cx, |this, cx| match r {
                 Ok(Ok(meta)) => {
                     if let Some(p) = &parent {
-                        this.expanded.insert(p.clone());
+                        this.expand_id(p);
                     }
                     let id = meta.id.clone();
                     this.after_tree.push(Box::new(move |this, cx| {
@@ -615,7 +654,7 @@ impl FolioApp {
                             crate::tabs::Closed::Switch(_) => this.show_active_tab(cx),
                             crate::tabs::Closed::Empty => this.show_no_page(cx),
                         }
-                        this.expanded.insert(id.clone());
+                        this.expand_id(&id);
                     }
                     let shown = id.clone();
                     this.after_tree.push(Box::new(move |this, cx| {
@@ -697,7 +736,7 @@ impl FolioApp {
             this.update(cx, |this, cx| match r {
                 Ok(Ok(())) => {
                     this.refresh_trash_count(cx);
-                    this.expanded.insert(folder.clone());
+                    this.expand_id(&folder);
                     let f = folder.clone();
                     this.after_tree.push(Box::new(move |this, cx| {
                         if let Some(ix) = this.rows.iter().position(|r| r.id == f) {
@@ -708,6 +747,146 @@ impl FolioApp {
                 }
                 Ok(Err(e)) => this.toast(format!("No se pudo deshacer: {e}"), ToastTone::Danger, None, cx),
                 Err(_) => this.toast("No se pudo deshacer: tiempo agotado", ToastTone::Danger, None, cx),
+            })
+            .ok();
+        }));
+    }
+
+    // -- sections ----------------------------------------------------------------------------------
+
+    /// «Nueva sección»: made last (the first one gathers the pages at the top into «Páginas»), then renamed
+    /// in place.
+    pub(crate) fn new_section(&mut self, cx: &mut Context<Self>) {
+        let Some(w) = self.writer.clone() else { return };
+        let first = !self.has_sections() && !self.rows.is_empty();
+        let rx = w.create_section("Nueva sección");
+        self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(20)) }).await;
+            this.update(cx, |this, cx| match r {
+                Ok(Ok(meta)) => {
+                    let id = meta.id.clone();
+                    this.after_tree.push(Box::new(move |this, cx| {
+                        if let Some(ix) = this.rows.iter().position(|r| r.id == id) {
+                            this.scroll_to_row(ix);
+                            this.flash_row(&id, cx);
+                            this.tree_ui.pending_rename = Some(id.clone());
+                            cx.notify();
+                        }
+                    }));
+                    if first {
+                        this.toast(format!("Lo que ya había está ahora en la sección «{}».", folio_store::FIRST_SECTION), ToastTone::Neutral, None, cx);
+                    }
+                    this.reload_tree(None, cx);
+                }
+                Ok(Err(e)) => this.toast(format!("No se pudo crear la sección: {e}"), ToastTone::Danger, None, cx),
+                Err(_) => this.toast("No se pudo crear la sección: tiempo agotado", ToastTone::Danger, None, cx),
+            })
+            .ok();
+        }));
+    }
+
+    /// The sections' row indices, in order.
+    pub(crate) fn section_rows(&self) -> Vec<usize> {
+        (0..self.rows.len()).filter(|&r| self.rows[r].section).collect()
+    }
+
+    /// «Subir» (`-1`) / «Bajar» (`1`) a section among the sections.
+    pub(crate) fn step_section(&mut self, id: &str, delta: isize, cx: &mut Context<Self>) {
+        let secs = self.section_rows();
+        let Some(i) = secs.iter().position(|&r| self.rows[r].id == id) else { return };
+        let to = i as isize + delta;
+        if to < 0 || to >= secs.len() as isize {
+            return;
+        }
+        // Up: after the one two above (or first); down: after the next one.
+        let after = if delta < 0 { i.checked_sub(2).map(|j| secs[j]) } else { Some(secs[i + 1]) };
+        let after = after.map(|r| self.rows[r].id.clone());
+        self.move_page_to(id.to_string(), None, after, cx);
+    }
+
+    /// «Plegar las demás»: every other section folds, this one opens.
+    pub(crate) fn fold_other_sections(&mut self, id: &str, cx: &mut Context<Self>) {
+        for r in self.section_rows() {
+            let rid = self.rows[r].id.clone();
+            if rid == id {
+                self.expanded.remove(&rid);
+            } else {
+                self.expanded.insert(rid);
+            }
+        }
+        // ponytail: no fold animation when several sections fold at once (`Fold` moves one block of rows).
+        self.recompute_visible();
+        cx.notify();
+    }
+
+    /// The other sections a deleted section's pages can go to (row indices).
+    pub(crate) fn other_sections(&self, id: &str) -> Vec<usize> {
+        self.section_rows().into_iter().filter(|&r| self.rows[r].id != id).collect()
+    }
+
+    /// The top-level pages of section row `ix`.
+    pub(crate) fn section_pages(&self, ix: usize) -> Vec<String> {
+        let d = self.depths[ix];
+        (ix + 1..tree_dnd::subtree_end(&self.depths, ix)).filter(|&r| self.depths[r] == d + 1).map(|r| self.rows[r].id.clone()).collect()
+    }
+
+    /// «Borrar sección…» confirmed: its pages go to section `to`, to the trash (`SectionFate::Trash`), or, for the
+    /// last section, stay at the top level without sections (`Loose`).
+    pub(crate) fn delete_section(&mut self, id: &str, fate: SectionFate, cx: &mut Context<Self>) {
+        let Some(w) = self.writer.clone() else { return };
+        let Some(ix) = self.rows.iter().position(|r| r.id == id) else { return };
+        let title = self.rows[ix].display_title();
+        let subtree: Vec<String> = (ix..tree_dnd::subtree_end(&self.depths, ix)).map(|r| self.rows[r].id.clone()).collect();
+        let kids = self.section_pages(ix);
+        let sid = id.to_string();
+        let rx = match &fate {
+            SectionFate::To(to) => w.delete_section(id, Some(to)),
+            SectionFate::Trash => w.delete_section(id, None),
+            SectionFate::Loose => w.run_job("quitar sección", move |s| {
+                s.set_page_field(&sid, "isSection", None)?;
+                let mut after: Option<String> = None;
+                for k in &kids {
+                    s.move_page(k, None, after.as_deref())?;
+                    after = Some(k.clone());
+                }
+                s.trash_page(&sid)?;
+                Ok(())
+            }),
+        };
+        let to_name = match &fate {
+            SectionFate::To(to) => self.rows.iter().find(|r| &r.id == to).map(|r| r.display_title()),
+            _ => None,
+        };
+        if let SectionFate::To(to) = &fate {
+            self.expand_id(to);
+        }
+        self.tree_ui.op = Some(cx.spawn(async move |this, cx| {
+            let r = cx.background_spawn(async move { rx.recv_timeout(Duration::from_secs(30)) }).await;
+            this.update(cx, |this, cx| match r {
+                Ok(Ok(())) => {
+                    match (&fate, to_name) {
+                        (SectionFate::Trash, _) => {
+                            this.after_trash(subtree.clone(), title.clone(), cx);
+                            match this.tabs.remove_pages(&subtree) {
+                                crate::tabs::Closed::Same => {}
+                                crate::tabs::Closed::Switch(_) => this.show_active_tab(cx),
+                                crate::tabs::Closed::Empty => this.show_no_page(cx),
+                            }
+                        }
+                        (_, Some(to)) => {
+                            this.refresh_trash_count(cx);
+                            this.toast(format!("Sección «{title}» borrada; sus páginas están en «{to}»."), ToastTone::Neutral, None, cx);
+                        }
+                        _ => {
+                            this.refresh_trash_count(cx);
+                            this.toast(format!("Sección «{title}» borrada; la libreta ya no tiene secciones."), ToastTone::Neutral, None, cx);
+                        }
+                    }
+                    this.screens_dirty(cx);
+                    this.reload_tree(None, cx);
+                }
+                Ok(Err(e)) => this.toast(format!("No se pudo borrar la sección: {e}"), ToastTone::Danger, None, cx),
+                Err(_) => this.toast("No se pudo borrar la sección: tiempo agotado", ToastTone::Danger, None, cx),
             })
             .ok();
         }));
@@ -736,7 +915,7 @@ impl FolioApp {
         }
         self.commit_rename(cx);
         self.reveal_row(ix);
-        let Some(v) = self.visible.iter().position(|&r| r == ix) else { return };
+        let Some(v) = self.item_of_row(ix) else { return };
         self.sidebar_scroll.scroll_to_item(v, gpui::ScrollStrategy::Nearest);
         let t = tokens(cx).clone();
         let at = match self.tree_ui.list.get() {
@@ -748,7 +927,7 @@ impl FolioApp {
                     f32::from(oy),
                     f32::from(b.size.height),
                     v,
-                    self.rows[ix].depth,
+                    self.shown_depth(ix),
                     (f32::from(t.tree_row), f32::from(t.tree_indent), f32::from(t.space_2), f32::from(t.icon_xs) + f32::from(t.space_1_5)),
                 );
                 // Not enough room under the row: above it, so the row stays in sight.
