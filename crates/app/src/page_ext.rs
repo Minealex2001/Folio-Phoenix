@@ -63,6 +63,8 @@ pub enum MenuKind {
     Card,
     /// The address field of a bookmark or embed card.
     Address,
+    /// The colours of «Resaltar» (the chevron next to it in the format bars).
+    Highlight,
 }
 
 pub struct BlockMenu {
@@ -491,6 +493,7 @@ impl PageView {
             MenuKind::Appearance => return self.render_appearance_menu(uid, pos, cx),
             MenuKind::Card => return self.render_card_menu(uid, pos, cx),
             MenuKind::Address => return self.render_address_popover(uid, pos, cx),
+            MenuKind::Highlight => return self.render_highlight_menu(pos, cx),
             MenuKind::Table { row, col } => {
                 let tb = self.doc.blocks[ix].table();
                 let item = |label: &'static str, icon: IconName, op: TableOp, enabled: bool, danger: bool, cx: &mut Context<Self>| {

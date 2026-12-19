@@ -139,8 +139,8 @@ pub enum Format {
     Bold,
     Italic,
     Code,
-    /// `==text==`.
-    Highlight,
+    /// `==text==` and its colours; `None` is the button (the last colour, or off).
+    Highlight(Option<crate::markup::HighlightOp>),
     Link,
     /// Inline formula `\( … \)`.
     Math,
@@ -808,7 +808,7 @@ impl PageView {
             Format::Bold => e.toggle("**", window, cx),
             Format::Italic => e.toggle("*", window, cx),
             Format::Code => e.toggle("`", window, cx),
-            Format::Highlight => e.toggle("==", window, cx),
+            Format::Highlight(op) => e.highlight(op.unwrap_or(crate::markup::HighlightOp::Toggle(crate::editor::last_highlight())), window, cx),
             Format::Link => e.insert_link(window, cx),
             Format::Math => e.toggle_math(window, cx),
         });
@@ -1526,6 +1526,8 @@ impl PageView {
                 self.doc.history.seal();
                 self.refresh_slash(cx);
             }
+            // The highlight colours leave the focus in the editor: Escape closes them first.
+            EditorEvent::Escape if self.ext.menu.as_ref().is_some_and(|m| m.kind == crate::page_ext::MenuKind::Highlight) => self.close_block_menu(cx),
             EditorEvent::Escape => self.end_editing(Some(window), cx),
             EditorEvent::ReadOnly => {}
             EditorEvent::Blurred => {

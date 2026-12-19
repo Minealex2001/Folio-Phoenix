@@ -70,6 +70,19 @@ actions!(
 
 const CONTEXT: &str = "FolioEditor";
 
+/// The colour the «Resaltar» button and Ctrl+Shift+H use: the last one picked (yellow at first).
+static LAST_HIGHLIGHT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn last_highlight() -> folio_core::Highlight {
+    let i = LAST_HIGHLIGHT.load(std::sync::atomic::Ordering::Relaxed) as usize;
+    folio_core::Highlight::ALL.get(i).copied().unwrap_or_default()
+}
+
+fn set_last_highlight(h: folio_core::Highlight) {
+    let i = folio_core::Highlight::ALL.iter().position(|x| *x == h).unwrap_or(0);
+    LAST_HIGHLIGHT.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
@@ -1084,7 +1097,37 @@ impl TextEditor {
     }
 
     fn toggle_highlight(&mut self, _: &ToggleHighlight, window: &mut Window, cx: &mut Context<Self>) {
-        self.toggle("==", window, cx);
+        self.highlight(markup::HighlightOp::Toggle(last_highlight()), window, cx);
+    }
+
+    /// Highlight, recolour or un-highlight the selection (the «Resaltar» button, its colours and the
+    /// shortcut). A colour used becomes the button's colour.
+    pub fn highlight(&mut self, op: markup::HighlightOp, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only {
+            cx.emit(EditorEvent::ReadOnly);
+            return;
+        }
+        if self.code.is_some() {
+            return;
+        }
+        if let markup::HighlightOp::Set(h) | markup::HighlightOp::Toggle(h) = op {
+            set_last_highlight(h);
+        }
+        let before = self.selected_range.clone();
+        let (new_text, sel) = markup::highlight(&self.content, before.clone(), op);
+        if new_text == self.content {
+            return;
+        }
+        self.content = new_text;
+        self.selected_range = sel;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.changed(before, false, true, window, cx);
+    }
+
+    /// The colour of the highlight the selection is in.
+    pub fn highlight_here(&self) -> Option<folio_core::Highlight> {
+        markup::highlight_at(&self.content, self.selected_range.clone())
     }
 
     fn duplicate_block(&mut self, _: &DuplicateBlock, _: &mut Window, cx: &mut Context<Self>) {
@@ -1531,7 +1574,8 @@ struct RunStyle {
     marker: Hsla,
     link: Hsla,
     code_bg: Hsla,
-    mark_bg: Hsla,
+    /// Highlight colours, in `Highlight::ALL` order.
+    marks: [Hsla; 5],
     /// The wavy line under a formula that does not draw.
     error: Hsla,
     mono: SharedString,
@@ -1548,7 +1592,7 @@ impl RunStyle {
             marker: theme.marker,
             link: theme.link,
             code_bg: theme.inline_code_bg,
-            mark_bg: theme.mark_bg,
+            marks: theme.marks,
             error: theme.error,
             mono: theme.mono.clone(),
             tok_colors: [
@@ -1590,8 +1634,8 @@ impl RunStyle {
                 if m.italic {
                     font.style = FontStyle::Italic;
                 }
-                if m.highlight {
-                    background_color = Some(self.mark_bg);
+                if let Some(h) = m.highlight {
+                    background_color = Some(crate::theme::mark(&self.marks, h));
                 }
                 if m.code {
                     font.family = self.mono.clone();
@@ -2119,7 +2163,7 @@ mod tests {
             marker: gpui::white(),
             link: gpui::red(),
             code_bg: gpui::blue(),
-            mark_bg: gpui::yellow(),
+            marks: [gpui::yellow(); 5],
             error: gpui::red(),
             mono: "Mono".into(),
             tok_colors: [gpui::red(); 7],

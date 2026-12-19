@@ -139,6 +139,23 @@ fn find_emph_close(chars: &[char], from: usize, end: usize, m: char, n: usize) -
     None
 }
 
+/// For `==` at `i`: where the highlighted text starts (after `==` and an optional `{name}`) and its
+/// colour, if what follows can start a highlight (not a space). Same rule as the editor's
+/// `markup::highlight_open`.
+pub fn highlight_open(chars: &[char], i: usize, end: usize) -> Option<(usize, crate::Highlight)> {
+    let mut inner = i + 2;
+    let mut colour = crate::Highlight::Yellow;
+    if inner < end && chars[inner] == '{' {
+        let name: String = chars[inner + 1..end].iter().take_while(|c| c.is_ascii_lowercase()).take(16).collect();
+        let close = inner + 1 + name.len();
+        if !name.is_empty() && close < end && chars[close] == '}' {
+            colour = crate::Highlight::from_name(&name);
+            inner = close + 1;
+        }
+    }
+    (inner < end && !chars[inner].is_whitespace()).then_some((inner, colour))
+}
+
 fn find_pair_close(chars: &[char], from: usize, end: usize, c: char) -> Option<usize> {
     let mut j = from;
     while j < end {
@@ -355,12 +372,13 @@ fn parse_range(
                     i += 1;
                 }
             }
-            '=' if i + 2 < end && chars[i + 1] == '=' && !chars[i + 2].is_whitespace() => {
-                if let Some(cs) = find_pair_close(chars, i + 2, end, '=') {
+            '=' if i + 2 < end && chars[i + 1] == '=' && highlight_open(chars, i, end).is_some() => {
+                let (inner, colour) = highlight_open(chars, i, end).unwrap_or((i + 2, crate::Highlight::Yellow));
+                if let Some(cs) = find_pair_close(chars, inner, end, '=') {
                     flush!();
                     let mut m = marks;
-                    m.highlight = true;
-                    parse_range(chars, i + 2, cs, m, link.clone(), out, depth + 1);
+                    m.highlight = Some(colour);
+                    parse_range(chars, inner, cs, m, link.clone(), out, depth + 1);
                     i = cs + 2;
                 } else {
                     lit.push('=');
@@ -417,12 +435,32 @@ mod tests {
     #[test]
     fn highlight_pairs() {
         let s = parse("a ==hola **x**== b");
-        let hl: String = s.iter().filter(|s| s.marks.highlight).map(|s| s.text.as_str()).collect();
+        let hl: String = s.iter().filter(|s| s.marks.highlight.is_some()).map(|s| s.text.as_str()).collect();
         assert_eq!(hl, "hola x");
-        assert!(s.iter().any(|s| s.marks.highlight && s.marks.bold));
+        assert!(s.iter().any(|s| s.marks.highlight == Some(crate::Highlight::Yellow) && s.marks.bold));
+        // Colours: `=={name}`; unknown names are yellow; `{…}` that is no name is text.
+        for h in crate::Highlight::ALL {
+            let t = format!("a {}x y== b", h.opener());
+            let s = parse(&t);
+            assert_eq!(s.iter().find(|s| s.marks.highlight.is_some()).map(|s| (s.text.as_str(), s.marks.highlight)), Some(("x y", Some(h))), "{t}");
+        }
+        assert_eq!(parse("=={violeta}v==")[0].marks.highlight, Some(crate::Highlight::Yellow));
+        assert_eq!(parse("=={violeta}v==")[0].text, "v");
+        assert_eq!(parse("=={x y}z==")[0].text, "{x y}z");
+        assert!(parse("=={green} x==").iter().all(|s| s.marks.highlight.is_none()));
+        // Nearest colour of foreign highlights.
+        use crate::Highlight as H;
+        assert_eq!(H::from_css("#FFF3A3A6"), Some(H::Yellow));
+        assert_eq!(H::from_css("#BBFABBA6;"), Some(H::Green));
+        assert_eq!(H::from_css("#FF5582"), Some(H::Pink));
+        assert_eq!(H::from_css("#ABF7F7A6"), Some(H::Blue));
+        assert_eq!(H::from_css("rgba(255, 184, 108, 0.6)"), Some(H::Orange));
+        assert_eq!(H::from_css("#CACFD9"), Some(H::Yellow));
+        assert_eq!(H::from_css("#006400"), Some(H::Green));
+        assert_eq!(H::from_css("nope"), None);
         // Comparisons and unbalanced pairs stay literal.
         for t in ["a == b", "x ==y", "== y==", "a ==b ==", "`==c==`"] {
-            assert!(parse(t).iter().all(|s| !s.marks.highlight), "{t}");
+            assert!(parse(t).iter().all(|s| s.marks.highlight.is_none()), "{t}");
         }
         assert_eq!(parse("a == b").iter().map(|s| s.text.as_str()).collect::<String>(), "a == b");
     }

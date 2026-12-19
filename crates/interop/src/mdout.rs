@@ -53,8 +53,14 @@ impl Rewrites<'_> {
         Some(new)
     }
 
+    /// A block text kept in Folio's syntax (the `folio` markers): only its links change.
     fn text(&mut self, text: &str) -> String {
         rewrite_links(text, |u| self.dest(u))
+    }
+
+    /// A block text written as Markdown: also the highlight colours other apps read.
+    fn md(&mut self, text: &str) -> String {
+        crate::inline::to_markdown(&self.text(text))
     }
 
     fn address(&mut self, a: &str) -> String {
@@ -122,7 +128,7 @@ fn text_md(text: &str, cont: &str) -> String {
 }
 
 fn table_md(rows: &[Vec<String>], rw: &mut Rewrites) -> String {
-    let cell = |c: &str, rw: &mut Rewrites| rw.text(c).replace('|', "\\|").replace('\n', "<br>");
+    let cell = |c: &str, rw: &mut Rewrites| rw.md(c).replace('|', "\\|").replace('\n', "<br>");
     let cols = rows.first().map(Vec::len).unwrap_or(1).max(1);
     let mut o = String::new();
     for (i, r) in rows.iter().enumerate() {
@@ -217,23 +223,23 @@ fn meeting_md(b: &Block) -> String {
 fn readable(b: &Block, num: u32, rw: &mut Rewrites) -> (String, Option<usize>) {
     let text = || b.text.clone();
     match b.kind.as_str() {
-        "paragraph" | "text" => (text_md(&rw.text(&text()), ""), None),
+        "paragraph" | "text" => (text_md(&rw.md(&text()), ""), None),
         "h1" | "h2" | "h3" => {
             let n = b.kind[1..].parse::<usize>().unwrap_or(1);
-            (format!("{} {}", "#".repeat(n), rw.text(&b.text).replace('\n', " ")).trim_end().to_string(), None)
+            (format!("{} {}", "#".repeat(n), rw.md(&b.text).replace('\n', " ")).trim_end().to_string(), None)
         }
-        "bullet" | "bulleted" | "toggle" => (format!("- {}", text_md(&rw.text(&text()), "  ")), Some(2)),
+        "bullet" | "bulleted" | "toggle" => (format!("- {}", text_md(&rw.md(&text()), "  ")), Some(2)),
         "todo" | "checkbox" => {
             let x = if b.checked == Some(true) { 'x' } else { ' ' };
-            (format!("- [{x}] {}", text_md(&rw.text(&text()), "  ")), Some(2))
+            (format!("- [{x}] {}", text_md(&rw.md(&text()), "  ")), Some(2))
         }
         "numbered" => {
             let m = format!("{num}. ");
             let w = m.len();
-            (format!("{m}{}", text_md(&rw.text(&text()), &" ".repeat(w))), Some(w))
+            (format!("{m}{}", text_md(&rw.md(&text()), &" ".repeat(w))), Some(w))
         }
-        "quote" => (format!("> {}", text_md(&rw.text(&text()), "> ")), None),
-        "callout" => (format!("> [!NOTE]\n> {}", text_md(&rw.text(&text()), "> ")), None),
+        "quote" => (format!("> {}", text_md(&rw.md(&text()), "> ")), None),
+        "callout" => (format!("> [!NOTE]\n> {}", text_md(&rw.md(&text()), "> ")), None),
         "divider" => ("---".into(), None),
         "code" => (fence(&b.text, s(&b.extra, "codeLanguage")), None),
         "equation" => (math_md(&b.text), None),

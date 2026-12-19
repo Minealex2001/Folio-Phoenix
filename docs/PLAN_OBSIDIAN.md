@@ -35,8 +35,12 @@ falta para que «importar mi bóveda» salga bien sin retoques.
    tiene ancla de bloque (no la encontré en los enlaces `folio://open/…`: comprobarlo antes); si no, a la página.
    Quitar el `^id` del texto.
 5. **Formato en línea**: `==resaltado==` es una marca de Folio (hecho, 2026-12-19: `Marks::highlight`, se escribe
-   `==así==` en el texto del bloque, fondo de acento suave, botón «Resaltar» y Ctrl+Shift+H; al importar también
-   `<mark>` de Notion y el resaltado de OneNote; al exportar `==…==`, `<mark>` en HTML y una caja en PDF), `%%comentario%%` (se
+   `==así==` en el texto del bloque, botón «Resaltar» y Ctrl+Shift+H). Colores por resaltado (dueño, 2026-12-19): amarillo
+   (por defecto), verde, rosa, azul y naranja, con tonos por tema (`Tokens::highlighters`); los demás se escriben
+   `=={green}así==` (`Highlight::opener`); un nombre desconocido es amarillo. «Resaltar» usa el último color y la flecha de
+   al lado abre los colores y «Quitar resaltado» (barra flotante y fija). Markdown: amarillo `==…==`, los demás como el
+   plugin Highlightr, `<mark style="background: #RRGGBBA6;">`; al importar, `<mark>` con estilo (color más cercano), clases
+   `hltr-*` y `highlight-*` de Notion, y el color de OneNote más cercano; HTML con su color y caja de color en PDF), `%%comentario%%` (se
    quita y se cuenta en el resumen), `#etiqueta` y `#a/b` en el texto (a etiquetas de la página; el texto se queda).
 6. **Propiedades** de Obsidian (fecha, número, casilla, lista, texto) → propiedades de Folio con su tipo, como ya se
    hace con Notion (`notion_props.rs`); `aliases` y `cssclasses` se quedan en `frontMatter`.

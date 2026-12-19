@@ -4,7 +4,7 @@
 //! Notion's `<aside>` callouts (text only, tags dropped); any other HTML block is kept as a code
 //! block so nothing is lost and nothing runs.
 
-use folio_core::{Block, Marks, Span};
+use folio_core::{Block, Highlight, Marks, Span};
 use pulldown_cmark::{BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use serde_json::{Map, Value};
 
@@ -643,9 +643,10 @@ impl Builder<'_> {
                     "<br>" | "<br/>" | "<br />" => self.push_text("\n", false),
                     "<u>" => self.marks.underline = true,
                     "</u>" => self.marks.underline = false,
-                    // Notion's and Obsidian's HTML highlight (`<mark class="highlight-yellow">`).
-                    _ if l == "<mark>" || l.starts_with("<mark ") => self.marks.highlight = true,
-                    "</mark>" => self.marks.highlight = false,
+                    // HTML highlights: Notion's `<mark class="highlight-yellow">`, Highlightr's
+                    // `<mark style="background: #FFF3A3A6;">` / `<mark class="hltr-green">`.
+                    _ if l == "<mark>" || l.starts_with("<mark ") => self.marks.highlight = Some(mark_colour(&l)),
+                    "</mark>" => self.marks.highlight = None,
                     _ if l.starts_with("<!--") => {}
                     _ => self.push_text(&h, false),
                 }
@@ -870,6 +871,33 @@ impl Builder<'_> {
     }
 }
 
+/// The colour of an HTML `<mark …>` (lower-cased): a `background` in its style, the nearest of
+/// Folio's five; else a colour name in its class (`highlight-pink`, `highlight-blue_background`,
+/// `hltr-green`); else yellow.
+fn mark_colour(tag: &str) -> Highlight {
+    if let Some(at) = tag.find("background") {
+        let rest = tag[at..].trim_start_matches("background-color").trim_start_matches("background");
+        let value = rest.trim_start().trim_start_matches(':').trim_start();
+        let end = value.find([';', '"', '\'', '>']).unwrap_or(value.len());
+        // `rgba(…)` holds commas and spaces: up to its closing parenthesis.
+        let end = if value.starts_with("rgb") { value.find(')').map(|p| p + 1).unwrap_or(end) } else { end };
+        if let Some(h) = Highlight::from_css(&value[..end]) {
+            return h;
+        }
+    }
+    if let Some(at) = tag.find("class=") {
+        let v = tag[at + 6..].trim_start_matches(['"', '\'']);
+        let v = &v[..v.find(['"', '\'', '>']).unwrap_or(v.len())];
+        for c in v.split_whitespace() {
+            let name = c.trim_start_matches("highlight-").trim_start_matches("hltr-").trim_end_matches("_background");
+            if name != c {
+                return Highlight::from_name(name);
+            }
+        }
+    }
+    Highlight::Yellow
+}
+
 /// `==text==` (Obsidian's highlight; CommonMark leaves it as text): the pairs, found by Folio's own
 /// rule (no space inside the markers, never in code or across a link), become the highlight mark.
 /// Unpaired `==` stays text. It runs over the whole block so a pair can enclose other emphasis.
@@ -882,12 +910,15 @@ fn highlights(spans: Vec<Span>) -> Vec<Span> {
     let plain = |k: usize| !spans[chars[k].1].marks.code && !spans[chars[k].1].marks.math;
     let pair = |k: usize| k + 1 < chars.len() && chars[k].0 == '=' && chars[k + 1].0 == '=' && plain(k) && plain(k + 1);
     let link = |k: usize| &spans[chars[k].1].link;
-    let mut on = vec![false; chars.len()];
+    let mut on: Vec<Option<Highlight>> = vec![None; chars.len()];
+    let flat: Vec<char> = chars.iter().map(|c| c.0).collect();
     let mut drop = vec![false; chars.len()];
     let mut i = 0;
     while i < chars.len() {
-        if pair(i) && i + 2 < chars.len() && !chars[i + 2].0.is_whitespace() {
-            let mut j = i + 3;
+        // `=={green}`: Folio's own colours (Quill and pasted Folio text write them).
+        let open = if pair(i) { folio_core::highlight_open(&flat, i, flat.len()) } else { None };
+        if let Some((start, colour)) = open {
+            let mut j = start + 1;
             let mut close = None;
             while j + 1 < chars.len() && link(j) == link(i) {
                 if pair(j) && !chars[j - 1].0.is_whitespace() {
@@ -897,11 +928,10 @@ fn highlights(spans: Vec<Span>) -> Vec<Span> {
                 j += 1;
             }
             if let Some(j) = close {
-                drop[i] = true;
-                drop[i + 1] = true;
+                drop[i..start].iter_mut().for_each(|x| *x = true);
                 drop[j] = true;
                 drop[j + 1] = true;
-                on[i + 2..j].iter_mut().for_each(|x| *x = true);
+                on[start..j].iter_mut().for_each(|x| *x = Some(colour));
                 i = j + 2;
                 continue;
             }
@@ -914,7 +944,7 @@ fn highlights(spans: Vec<Span>) -> Vec<Span> {
             continue;
         }
         let mut marks = spans[si].marks;
-        marks.highlight |= on[k];
+        marks.highlight = on[k].or(marks.highlight);
         match out.last_mut() {
             Some(l) if l.marks == marks && l.link == spans[si].link => l.text.push(c),
             _ => out.push(Span { text: c.to_string(), marks, link: spans[si].link.clone() }),
@@ -946,9 +976,10 @@ mod tests {
 
     #[test]
     fn highlight_markdown() {
-        let k = kinds("Di ==hola **mundo**== ya, a == b, `==c==`, ==x\n\n<mark class=\"highlight-yellow\">n</mark> y\n\n| ==t== |\n| - |\n");
+        let k = kinds("Di ==hola **mundo**== ya, a == b, `==c==`, ==x\n\n<mark class=\"highlight-yellow\">n</mark> y\n\n| ==t== |\n| - |\n\n<mark style=\"background: #BBFABBA6;\">v</mark> <mark class=\"highlight-red_background\">r</mark> <mark class=\"hltr-blue\">a</mark> <mark style=\"background-color: rgba(255, 184, 108, 0.4)\">o</mark> =={pink}p== <mark class=\"x\">m</mark>\n");
         assert_eq!(k[0].1, "Di ==hola **mundo**== ya, a == b, `==c==`, ==x");
         assert_eq!(k[1].1, "==n== y");
+        assert_eq!(k[3].1, "=={green}v== =={pink}r== =={blue}a== =={orange}o== =={pink}p== ==m==");
         assert_eq!(crate::table::parse(&k[2].1), vec![vec!["==t=="]]);
     }
 

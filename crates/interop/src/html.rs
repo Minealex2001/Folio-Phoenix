@@ -68,8 +68,9 @@ fn inline(text: &str, links: &mut PageLinks) -> String {
         if sp.marks.underline {
             t = format!("<u>{t}</u>");
         }
-        if sp.marks.highlight {
-            t = format!("<mark>{t}</mark>");
+        if let Some(h) = sp.marks.highlight {
+            let (r, g, b) = h.rgb();
+            t = format!("<mark style=\"background: #{r:02X}{g:02X}{b:02X}\">{t}</mark>");
         }
         if let Some(u) = &sp.link {
             let href = if let Some(id) = u.strip_prefix("folio://open/") {

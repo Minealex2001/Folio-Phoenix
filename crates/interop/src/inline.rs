@@ -1,29 +1,45 @@
 //! Folio's inline Markdown (the block `text`): writing formatted runs back into it, and rewriting
 //! the link addresses inside it.
 
-use folio_core::{Marks, Span, parse_inline};
+use folio_core::{Highlight, Marks, Span, parse_inline};
 
 /// Folio inline text for `spans`. The plain spelling is used when Folio reads it back as the same
 /// runs; otherwise the markup characters inside the text are escaped.
 pub fn to_folio(spans: &[Span]) -> String {
-    let spans = merge(spans);
-    let plain = write(&spans, false);
-    if same(&parse_inline(&plain), &spans) {
-        return plain;
+    let (spans, esc) = choose(spans);
+    write(&spans, esc, false)
+}
+
+/// A block text for a Markdown file: the same, except that highlights in a colour other than yellow
+/// (`=={green}…==`, which only Folio reads) are written as `<mark style="background: #RRGGBBA6;">…</mark>`,
+/// the way Obsidian's Highlightr plugin writes them. Yellow stays `==…==`.
+pub fn to_markdown(text: &str) -> String {
+    let spans = parse_inline(text);
+    if !spans.iter().any(|s| s.marks.highlight.is_some_and(|h| h != Highlight::Yellow)) {
+        return text.to_string();
     }
-    let esc = write(&spans, true);
-    if same(&parse_inline(&esc), &spans) {
-        return esc;
+    let (spans, esc) = choose(&spans);
+    write(&spans, esc, true)
+}
+
+/// The runs to write and whether their text needs escaping, so Folio reads them back the same.
+fn choose(spans: &[Span]) -> (Vec<Span>, bool) {
+    let spans = merge(spans);
+    if same(&parse_inline(&write(&spans, false, false)), &spans) {
+        return (spans, false);
+    }
+    if same(&parse_inline(&write(&spans, true, false)), &spans) {
+        return (spans, true);
     }
     // Emphasis cannot start or end on a space (`**b* c***`): move the spaces at the edges of a
     // run out to the marks its neighbours share. Only the spaces change formatting.
     let shifted = merge(&shift_spaces(&spans));
-    let plain = write(&shifted, false);
-    if same(&parse_inline(&plain), &shifted) { plain } else { write(&shifted, true) }
+    let plain = same(&parse_inline(&write(&shifted, false, false)), &shifted);
+    (shifted, !plain)
 }
 
 fn common(a: &Marks, b: &Marks) -> Marks {
-    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, highlight: a.highlight && b.highlight, code: false, math: false }
+    Marks { bold: a.bold && b.bold, italic: a.italic && b.italic, strike: a.strike && b.strike, underline: a.underline && b.underline, highlight: if a.highlight == b.highlight { a.highlight } else { None }, code: false, math: false }
 }
 
 fn shift_spaces(spans: &[Span]) -> Vec<Span> {
@@ -72,7 +88,7 @@ enum M {
     Bold,
     Italic,
     Strike,
-    Mark,
+    Mark(Highlight),
     Under,
 }
 
@@ -81,25 +97,32 @@ fn has(m: &Marks, k: M) -> bool {
         M::Bold => m.bold,
         M::Italic => m.italic,
         M::Strike => m.strike,
-        M::Mark => m.highlight,
+        M::Mark(h) => m.highlight == Some(h),
         M::Under => m.underline,
     }
 }
 
-fn open(k: M) -> &'static str {
+/// `md`: for a Markdown file (see [`to_markdown`]).
+fn open(k: M, md: bool) -> String {
     match k {
-        M::Bold => "**",
-        M::Italic => "*",
-        M::Strike => "~~",
-        M::Mark => "==",
-        M::Under => "<u>",
+        M::Bold => "**".into(),
+        M::Italic => "*".into(),
+        M::Strike => "~~".into(),
+        M::Mark(h) if md && h != Highlight::Yellow => {
+            let (r, g, b) = h.rgb();
+            format!("<mark style=\"background: #{r:02X}{g:02X}{b:02X}A6;\">")
+        }
+        M::Mark(h) => h.opener(),
+        M::Under => "<u>".into(),
     }
 }
 
-fn close(k: M) -> &'static str {
+fn close(k: M, md: bool) -> String {
     match k {
-        M::Under => "</u>",
-        other => open(other),
+        M::Under => "</u>".into(),
+        M::Mark(h) if md && h != Highlight::Yellow => "</mark>".into(),
+        M::Mark(_) => "==".into(),
+        other => open(other, md),
     }
 }
 
@@ -126,7 +149,7 @@ fn code(t: &str) -> String {
     format!("{fence}{pad}{t}{pad}{fence}")
 }
 
-fn write(spans: &[Span], esc: bool) -> String {
+fn write(spans: &[Span], esc: bool, md: bool) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < spans.len() {
@@ -135,7 +158,7 @@ fn write(spans: &[Span], esc: bool) -> String {
         while j < spans.len() && spans[j].link == link {
             j += 1;
         }
-        let inner = write_marks(&spans[i..j], esc);
+        let inner = write_marks(&spans[i..j], esc, md);
         match link {
             Some(url) => {
                 out.push('[');
@@ -151,17 +174,18 @@ fn write(spans: &[Span], esc: bool) -> String {
     out
 }
 
-fn write_marks(spans: &[Span], esc: bool) -> String {
+fn write_marks(spans: &[Span], esc: bool, md: bool) -> String {
     let mut out = String::new();
     let mut stack: Vec<M> = Vec::new();
     for s in spans {
         while stack.iter().any(|k| !has(&s.marks, *k)) {
             let k = stack.pop().unwrap();
-            out.push_str(close(k));
+            out.push_str(&close(k, md));
         }
-        for k in [M::Bold, M::Italic, M::Strike, M::Mark, M::Under] {
+        let mark = s.marks.highlight.map(M::Mark);
+        for k in [Some(M::Bold), Some(M::Italic), Some(M::Strike), mark, Some(M::Under)].into_iter().flatten() {
             if has(&s.marks, k) && !stack.contains(&k) {
-                out.push_str(open(k));
+                out.push_str(&open(k, md));
                 stack.push(k);
             }
         }
@@ -177,7 +201,7 @@ fn write_marks(spans: &[Span], esc: bool) -> String {
         }
     }
     while let Some(k) = stack.pop() {
-        out.push_str(close(k));
+        out.push_str(&close(k, md));
     }
     out
 }
@@ -264,10 +288,21 @@ mod tests {
 
     #[test]
     fn writes_highlight() {
-        let hl = Span { text: "hola".into(), marks: Marks { highlight: true, bold: true, ..Default::default() }, link: None };
-        let t = to_folio(&[sp("di ", false, false, None), hl.clone()]);
+        let hl = |h: Highlight| Span { text: "hola".into(), marks: Marks { highlight: Some(h), bold: true, ..Default::default() }, link: None };
+        let t = to_folio(&[sp("di ", false, false, None), hl(Highlight::Yellow)]);
         assert_eq!(t, "di **==hola==**");
-        assert_eq!(merge(&parse_inline(&t)), vec![sp("di ", false, false, None), hl]);
+        assert_eq!(merge(&parse_inline(&t)), vec![sp("di ", false, false, None), hl(Highlight::Yellow)]);
+        // Every colour round-trips; two colours side by side stay two highlights.
+        for h in Highlight::ALL {
+            let t = to_folio(&[sp("di ", false, false, None), hl(h)]);
+            assert_eq!(merge(&parse_inline(&t)), vec![sp("di ", false, false, None), hl(h)], "{t}");
+        }
+        let two = [Span { text: "a".into(), marks: Marks { highlight: Some(Highlight::Green), ..Default::default() }, link: None }, Span { text: "b".into(), marks: Marks { highlight: Some(Highlight::Pink), ..Default::default() }, link: None }];
+        assert_eq!(to_folio(&two), "=={green}a===={pink}b==");
+        assert_eq!(merge(&parse_inline(&to_folio(&two))), two.to_vec());
+        // For a Markdown file: yellow stays `==`, the others go to Highlightr's `<mark style=…>`.
+        assert_eq!(to_markdown("a ==y== =={green}g== b"), "a ==y== <mark style=\"background: #BBFABBA6;\">g</mark> b");
+        assert_eq!(to_markdown("sin ==nada== más"), "sin ==nada== más");
         // A literal `==x==` is escaped.
         assert_eq!(plain(&to_folio(&[sp("==x==", false, false, None)])), "==x==");
     }

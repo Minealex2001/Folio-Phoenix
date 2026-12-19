@@ -751,6 +751,70 @@ impl PageView {
         floating_presence(pos, pop, &self.ext.menu_presence, dismiss, cx)
     }
 
+    /// The colours of «Resaltar»: five highlighter swatches (the one of the selection ringed) and
+    /// «Quitar resaltado». A colour recolours the highlight the selection is in, or highlights it.
+    pub(crate) fn render_highlight_menu(&self, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::markup::HighlightOp;
+        use folio_core::Highlight;
+        let tk = tokens(cx).clone();
+        let marks = cx.global::<crate::theme::Theme>().marks;
+        let here = self.editor.as_ref().and_then(|(e, _)| e.read(cx).highlight_here());
+        let mut row = div().flex().gap(tk.space_1_5);
+        for (n, h) in Highlight::ALL.into_iter().enumerate() {
+            let selected = here == Some(h);
+            row = row.child(
+                folio_ui::tap(("hl-c", n))
+                    .size(tk.control_sm)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(crate::theme::mark(&marks, h))
+                    .border_2()
+                    .border_color(if selected { tk.accent } else { tk.border })
+                    .cursor_pointer()
+                    .text_size(tk.text_xs)
+                    .text_color(tk.text)
+                    .child("A")
+                    .tooltip(folio_ui::primitives::Tooltip::text(highlight_name(h)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_block_menu(cx);
+                        this.format(crate::page::Format::Highlight(Some(HighlightOp::Set(h))), window, cx);
+                    })),
+            );
+        }
+        let remove = MenuItem::new("Quitar resaltado").id(("hl-off", 0usize)).icon(IconName::X).disabled(here.is_none()).on_click(cx.listener(
+            move |this, _, window, cx| {
+                this.close_block_menu(cx);
+                this.format(crate::page::Format::Highlight(Some(HighlightOp::Remove)), window, cx);
+            },
+        ));
+        let pop = Popover::new()
+            .width(tk.menu_width)
+            .child(folio_ui::primitives::SectionLabel::new("Resaltado"))
+            .child(div().px(tk.space_2).child(row))
+            .child(Menu::new().width(tk.menu_width - tk.space_4).entry(MenuSeparator).entry(remove));
+        let weak = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            weak.update(cx, |p, cx| p.close_block_menu(cx)).ok();
+        };
+        // The focus stays in the editor (passive layer, and a press on a swatch must not move it): blurring
+        // it would end the editing and lose the selection the colours act on.
+        let pop = div().capture_any_mouse_down(|_, window, _| window.prevent_default()).child(pop);
+        if !self.ext.menu_presence.mounted() {
+            return None;
+        }
+        folio_ui::overlays::floating_presence_passive(pos, pop, &self.ext.menu_presence, dismiss)
+    }
+
+    /// Open the highlight colours for the block being edited.
+    pub(crate) fn open_highlight_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some((uid, _)) = self.editing_block() {
+            self.open_block_menu(uid, MenuKind::Highlight, at, cx);
+        }
+    }
+
     /// Open the appearance popover of block `uid` where the grip menu was.
     pub(crate) fn open_appearance_menu(&mut self, uid: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.open_block_menu(uid, MenuKind::Appearance, at, cx);
@@ -988,4 +1052,54 @@ mod tests {
         assert!(PageView::slash_kind_spec(SlashAction::Table).is_none());
         assert!(PageView::slash_kind_spec(SlashAction::File).unwrap().pick);
     }
+}
+
+/// The Spanish name of a highlight colour (menu tooltips).
+pub(crate) fn highlight_name(h: folio_core::Highlight) -> &'static str {
+    use folio_core::Highlight::*;
+    match h {
+        Yellow => "Amarillo",
+        Green => "Verde",
+        Pink => "Rosa",
+        Blue => "Azul",
+        Orange => "Naranja",
+    }
+}
+
+/// «Resaltar» as a split button for the format bars: the highlighter (a strip under it in the colour it
+/// will use) and a chevron that opens the colours.
+pub(crate) fn highlight_button(
+    id: &'static str,
+    disabled: bool,
+    main: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    menu: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let t = tokens(cx).clone();
+    let colour = crate::theme::mark(&cx.global::<crate::theme::Theme>().marks, crate::editor::last_highlight());
+    let tip = format!("Resaltar ({})", crate::wording::shortcut("Mod+Mayús+H"));
+    let part = |sub: &'static str| {
+        folio_ui::tap((id, if sub == "m" { 0usize } else { 1 }))
+            .h(px(28.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .rounded(t.radius_sm)
+            .when(!disabled, |d| d.cursor_pointer().hover(|s| s.bg(t.surface_hover)))
+            .when(disabled, |d| d.opacity(0.4))
+    };
+    let main_el = part("m")
+        .w(px(26.))
+        .gap(px(2.))
+        .child(folio_ui::Icon::new(IconName::Highlighter).size(t.icon_md).color(t.text_secondary))
+        .child(div().w(px(14.)).h(px(3.)).rounded(px(1.5)).bg(colour))
+        .tooltip(folio_ui::primitives::Tooltip::text(tip))
+        .when(!disabled, |d| d.on_click(main));
+    let chevron = part("c")
+        .w(px(14.))
+        .child(folio_ui::Icon::new(IconName::ChevronDown).size(t.icon_xs).color(t.text_muted))
+        .tooltip(folio_ui::primitives::Tooltip::text("Color del resaltado"))
+        .when(!disabled, |d| d.on_click(menu));
+    div().flex().items_center().child(main_el).child(chevron).into_any_element()
 }

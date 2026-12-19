@@ -111,7 +111,7 @@ fn rich_text_of(
                 color: run.link.then_some(theme.link),
                 font_weight: m.bold.then_some(FontWeight::BOLD),
                 font_style: m.italic.then_some(FontStyle::Italic),
-                background_color: if m.code { Some(theme.inline_code_bg) } else { m.highlight.then_some(theme.mark_bg) },
+                background_color: if m.code { Some(theme.inline_code_bg) } else { m.highlight.map(|h| crate::theme::mark(&theme.marks, h)) },
                 underline: (m.underline || run.link).then_some(UnderlineStyle {
                     thickness: px(1.),
                     color: Some(if run.link { theme.link } else { theme.text_muted }),

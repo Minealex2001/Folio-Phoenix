@@ -15,6 +15,7 @@ mod queue;
 mod vault;
 mod write;
 
+pub use inline::highlight_open;
 pub use queue::{SaveError, SaveQueue, SaveQueueOptions};
 pub use write::{
     ReadOnlyVault, TreeRepairReport, blocks_to_jsonl, page_meta_to_canonical_json,
@@ -107,11 +108,109 @@ pub struct Marks {
     pub code: bool,
     pub strike: bool,
     pub underline: bool,
-    /// `==highlight==` (Obsidian's syntax; `<mark>` in HTML).
-    pub highlight: bool,
+    /// Highlighted, in one of the highlighter colours (see [`Highlight`]).
+    pub highlight: Option<Highlight>,
     /// Inline maths `\( … \)`: the span's text is the whole source, delimiters included (never
     /// merged with a neighbour, so each formula is one span).
     pub math: bool,
+}
+
+/// Colour of a highlight. Stored in block text as `==text==` (yellow, Obsidian's syntax) or
+/// `=={green}text==` for the others: the `{name}` right after the opening `==` is part of the
+/// marker (lower-case ASCII letters only, so `=={x y}==` or `=={1}==` stay text); an unknown name
+/// reads as yellow. The closing marker is always `==`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Highlight {
+    #[default]
+    Yellow,
+    Green,
+    Pink,
+    Blue,
+    Orange,
+}
+
+impl Highlight {
+    pub const ALL: [Highlight; 5] = [Highlight::Yellow, Highlight::Green, Highlight::Pink, Highlight::Blue, Highlight::Orange];
+
+    /// The name written in `=={name}`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Highlight::Yellow => "yellow",
+            Highlight::Green => "green",
+            Highlight::Pink => "pink",
+            Highlight::Blue => "blue",
+            Highlight::Orange => "orange",
+        }
+    }
+
+    /// By name: ours, and the usual highlighter / Notion colour names mapped to the closest one.
+    /// Anything else is yellow.
+    pub fn from_name(name: &str) -> Highlight {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "green" | "teal" | "lime" => Highlight::Green,
+            "pink" | "red" | "purple" | "magenta" => Highlight::Pink,
+            "blue" | "cyan" => Highlight::Blue,
+            "orange" | "brown" => Highlight::Orange,
+            _ => Highlight::Yellow,
+        }
+    }
+
+    /// The colour written in exports: the default palette of Obsidian's Highlightr plugin (its
+    /// `settingsData.ts`), which writes `<mark style="background: #RRGGBBA6;">`.
+    pub fn rgb(self) -> (u8, u8, u8) {
+        match self {
+            Highlight::Yellow => (0xFF, 0xF3, 0xA3),
+            Highlight::Green => (0xBB, 0xFA, 0xBB),
+            Highlight::Pink => (0xFF, 0xB8, 0xEB),
+            Highlight::Blue => (0xAD, 0xCC, 0xFF),
+            Highlight::Orange => (0xFF, 0xB8, 0x6C),
+        }
+    }
+
+    /// The closest of the five to an RGB colour, by hue (so a dark green is still green); greys are yellow.
+    pub fn nearest(r: u8, g: u8, b: u8) -> Highlight {
+        fn hue(r: u8, g: u8, b: u8) -> Option<f32> {
+            let (r, g, b) = (r as f32 / 255., g as f32 / 255., b as f32 / 255.);
+            let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+            let d = mx - mn;
+            if d < 0.08 {
+                return None;
+            }
+            let h = if mx == r { ((g - b) / d).rem_euclid(6.) } else if mx == g { (b - r) / d + 2. } else { (r - g) / d + 4. };
+            Some(h * 60.)
+        }
+        let Some(h) = hue(r, g, b) else { return Highlight::Yellow };
+        let dist = |x: Highlight| {
+            let (r, g, b) = x.rgb();
+            let d = (h - hue(r, g, b).unwrap_or(0.)).abs();
+            d.min(360. - d)
+        };
+        Highlight::ALL.into_iter().min_by(|x, y| dist(*x).total_cmp(&dist(*y))).unwrap_or_default()
+    }
+
+    /// `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(…)` / `rgba(…)`: the nearest of the five, if it reads.
+    pub fn from_css(css: &str) -> Option<Highlight> {
+        let c = css.trim().trim_end_matches(';').trim();
+        if let Some(hex) = c.strip_prefix('#') {
+            let v: Vec<u8> = match hex.len() {
+                3 | 4 => hex.chars().take(3).map(|ch| ch.to_digit(16).map(|d| (d * 17) as u8)).collect::<Option<_>>()?,
+                6 | 8 => (0..3).map(|i| hex.get(i * 2..i * 2 + 2).and_then(|x| u8::from_str_radix(x, 16).ok())).collect::<Option<_>>()?,
+                _ => return None,
+            };
+            return Some(Highlight::nearest(v[0], v[1], v[2]));
+        }
+        let inner = c.strip_prefix("rgba(").or_else(|| c.strip_prefix("rgb("))?.strip_suffix(')')?;
+        let v: Vec<u8> = inner.split(',').take(3).map(|n| n.trim().parse::<f32>().ok().map(|f| f.clamp(0., 255.) as u8)).collect::<Option<_>>()?;
+        (v.len() == 3).then(|| Highlight::nearest(v[0], v[1], v[2]))
+    }
+
+    /// The opening marker in block text: `==` or `=={name}`.
+    pub fn opener(self) -> String {
+        match self {
+            Highlight::Yellow => "==".into(),
+            other => format!("=={{{}}}", other.id()),
+        }
+    }
 }
 
 /// A run of plain text with uniform formatting.
@@ -162,7 +261,7 @@ impl Vault {
 
 /// Parse Folio's Markdown-inline subset into formatted runs:
 /// `**bold**`, `*italic*` / `_italic_`, `` `code` ``, `~~strike~~`,
-/// `<u>underline</u>`, `==highlight==`, `[label](url)`. Unbalanced markers stay literal.
+/// `<u>underline</u>`, `==highlight==` / `=={green}highlight==`, `[label](url)`. Unbalanced markers stay literal.
 pub fn parse_inline(text: &str) -> Vec<Span> {
     inline::parse(text)
 }
