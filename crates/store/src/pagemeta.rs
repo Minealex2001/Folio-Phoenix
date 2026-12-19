@@ -9,6 +9,7 @@
 //!   `{"kind": "image", "value": "<attachment path or https URL>"}`, plus an optional
 //!   `"offset"` (0..=100, vertical position of an image).
 //! - `isFolder`: `true` (absent = page).
+//! - `isSection`: `true` on a top-level page that is a section of the notebook (`sections.rs`).
 //! - `properties`: array of `{"id", "name", "type", "value"?, "options"?, "visibility"?}`, `type` one of
 //!   text, number, date (ms since epoch), select, status, url, checkbox (the previous Folio's) and
 //!   multi_select (value: array of strings; Notion's multi-select). `visibility`: "always" (default,
@@ -26,7 +27,7 @@ use serde_json::{Map, Value};
 use crate::store::{Store, extra_from_sql, log_op};
 
 /// The `extra` keys `set_page_field` accepts.
-pub const PAGE_FIELDS: &[&str] = &["description", "cover", "isFolder", "properties", "tags", "fullWidth", "propsCollapsed", "locked"];
+pub const PAGE_FIELDS: &[&str] = &["description", "cover", "isFolder", "isSection", "properties", "tags", "fullWidth", "propsCollapsed", "locked"];
 
 /// Property types of the previous Folio, in its order.
 pub const PROPERTY_TYPES: &[&str] = &["text", "number", "date", "select", "status", "url", "checkbox", "multi_select"];
@@ -44,7 +45,7 @@ fn check(key: &str, v: &Value) -> Result<()> {
             matches!(o.get("kind").and_then(Value::as_str), Some("color" | "image"))
                 && o.get("value").is_some_and(Value::is_string)
         }),
-        "isFolder" | "fullWidth" | "propsCollapsed" | "locked" => v.is_boolean(),
+        "isFolder" | "isSection" | "fullWidth" | "propsCollapsed" | "locked" => v.is_boolean(),
         "properties" => v.as_array().is_some_and(|a| {
             a.iter().all(|p| {
                 p.get("id").is_some_and(Value::is_string)
@@ -70,7 +71,7 @@ fn normalise(key: &str, v: Option<Value>) -> Option<Value> {
             let s = s.trim().to_string();
             (!s.is_empty()).then_some(Value::String(s))
         }
-        ("isFolder" | "fullWidth" | "propsCollapsed" | "locked", Some(Value::Bool(false))) => None,
+        ("isFolder" | "isSection" | "fullWidth" | "propsCollapsed" | "locked", Some(Value::Bool(false))) => None,
         ("tags", Some(Value::Array(a))) => {
             let mut seen = Vec::<String>::new();
             for t in a.into_iter().filter_map(|t| t.as_str().map(|s| s.trim().to_string())) {

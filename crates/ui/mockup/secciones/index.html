@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Folio · Secciones de la libreta (maqueta)</title>
+<style>
+:root{
+  --bg-window:#111210;--bg-chrome:#141513;--bg-content:#181917;--sunken:#1b1c19;--surface:#1e1f1c;--raised:#232421;
+  --hover:#242522;--raised-hover:#2c2d29;--chip:#262724;--b-subtle:#222320;--b:#2a2b27;--b-strong:#33342f;
+  --t-strong:#f4f3ed;--t:#ecebe5;--t-2:#b4b5ab;--t-muted:#a3a49b;--t-faint:#8a8b82;
+  --ac:#a9c06a;--on-ac:#161a0c;--ac-soft:color-mix(in srgb,var(--ac) 16%,transparent);
+  --danger:#e5735f;--backdrop:#00000099;
+  --sans:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;--serif:'Source Serif 4',Georgia,serif;
+  --fast:120ms;--base:200ms;--slow:280ms;--ease:cubic-bezier(.2,.8,.2,1);
+}
+.light{
+  --bg-window:#e9e8e1;--bg-chrome:#f1f0ea;--bg-content:#fbfaf6;--sunken:#f7f6f1;--surface:#fff;--raised:#fff;
+  --hover:#e6e5dd;--raised-hover:#f0efe8;--chip:#e4e3db;--b-subtle:#e2e1d9;--b:#d8d7ce;--b-strong:#c4c3b9;
+  --t-strong:#191a16;--t:#23241f;--t-2:#4b4c45;--t-muted:#5c5d55;--t-faint:#6c6d64;--ac:#5f7a2e;--on-ac:#fff;--backdrop:#2b2c2766;
+}
+.calm{--fast:0ms;--base:0ms;--slow:0ms}
+*{box-sizing:border-box}
+body{margin:0;background:#0b0b0a;color:var(--t);font:13px/1.4 var(--sans);display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px}
+.light body,body.light{background:#cfcec6}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:1180px;width:100%}
+.bar b{color:var(--t-strong);margin-right:6px}
+.bar button{background:var(--surface);color:var(--t);border:1px solid var(--b);border-radius:6px;padding:5px 10px;font:inherit;cursor:pointer}
+.bar button.on{border-color:var(--ac);color:var(--ac)}
+.notes{max-width:1180px;width:100%;color:var(--t-muted);font-size:12.5px;line-height:1.55}
+.notes h3{color:var(--t-strong);font-size:13px;margin:10px 0 4px}
+.notes ul{margin:0;padding-left:18px}
+
+.win{width:1180px;height:720px;display:flex;background:var(--bg-window);border:1px solid var(--b);border-radius:10px;overflow:hidden;position:relative}
+/* ---------- barra lateral ---------- */
+.side{width:264px;flex:none;background:var(--bg-chrome);border-right:1px solid var(--b-subtle);display:flex;flex-direction:column;min-height:0}
+.nb{display:flex;align-items:center;gap:8px;padding:12px 12px 8px;font-weight:600;color:var(--t-strong)}
+.nb .dot{width:22px;height:22px;border-radius:6px;background:var(--ac-soft);color:var(--ac);display:grid;place-items:center;font-size:12px}
+.nb .chev{margin-left:auto;color:var(--t-faint)}
+.nav{display:flex;gap:4px;padding:4px 10px 8px}
+.nav span{flex:1;height:30px;border-radius:7px;display:grid;place-items:center;color:var(--t-muted);transition:background var(--fast),color var(--fast)}
+.nav span:hover{background:var(--hover);color:var(--t)}
+.nav span.on{background:var(--ac-soft);color:var(--ac)}
+.search{margin:0 10px 6px;height:28px;border-radius:7px;background:var(--sunken);border:1px solid var(--b-subtle);display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--t-faint);font-size:12px}
+.search kbd{margin-left:auto;font:11px var(--sans);color:var(--t-faint)}
+.scroll{flex:1;overflow-y:auto;padding:4px 6px 10px;min-height:0}
+.scroll::-webkit-scrollbar{width:8px}.scroll::-webkit-scrollbar-thumb{background:var(--b);border-radius:4px}
+
+.sec{margin-top:10px}
+.sec-h{display:flex;align-items:center;gap:6px;height:26px;padding:0 6px;border-radius:6px;color:var(--t-faint);font-size:11.5px;font-weight:600;letter-spacing:.02em;cursor:pointer;user-select:none;transition:background var(--fast),color var(--fast)}
+.sec-h:hover{background:var(--hover);color:var(--t-2)}
+.sec-h .ico{font-size:13px;width:16px;text-align:center;filter:saturate(.9)}
+.sec-h .name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec-h .cv{width:14px;height:14px;color:var(--t-faint);transition:transform var(--base) var(--ease);opacity:0}
+.sec-h:hover .cv,.sec.closed .cv{opacity:1}
+.sec.closed .cv{transform:rotate(-90deg)}
+.sec-h .acts{display:flex;gap:2px;opacity:0;transition:opacity var(--fast)}
+.sec-h:hover .acts,.sec-h.menu-open .acts{opacity:1}
+.ib{width:22px;height:22px;border-radius:5px;display:grid;place-items:center;color:var(--t-muted);transition:background var(--fast),transform var(--fast)}
+.ib:hover{background:var(--raised-hover);color:var(--t)}
+.ib:active{transform:translateY(1px)}
+.sec-b{display:grid;grid-template-rows:1fr;transition:grid-template-rows var(--slow) var(--ease),opacity var(--base)}
+.sec.closed .sec-b{grid-template-rows:0fr;opacity:0}
+.sec-b>div{overflow:hidden}
+.sec.drop .sec-h{background:var(--ac-soft);color:var(--ac)}
+.sec.new{animation:secIn var(--slow) var(--ease)}
+@keyframes secIn{from{opacity:0;transform:translateY(-4px)}}
+
+.row{display:flex;align-items:center;gap:6px;height:28px;padding:0 6px;border-radius:6px;color:var(--t-2);cursor:pointer;transition:background var(--fast),color var(--fast)}
+.row:hover{background:var(--hover);color:var(--t)}
+.row.on{background:var(--surface);color:var(--t-strong)}
+.row .tw{width:14px;color:var(--t-faint);font-size:10px;text-align:center}
+.row .em{width:18px;text-align:center}
+.row .lbl{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row[draggable]{cursor:grab}
+.row.dragging{opacity:.4}
+.empty{padding:4px 6px 4px 30px;color:var(--t-faint);font-size:12px}
+.add-sec{display:flex;align-items:center;gap:6px;height:28px;margin-top:12px;padding:0 6px;border-radius:6px;color:var(--t-faint);cursor:pointer;transition:background var(--fast),color var(--fast)}
+.add-sec:hover{background:var(--hover);color:var(--t)}
+.namer{display:flex;align-items:center;gap:6px;height:28px;margin-top:10px;padding:0 6px;border:1px solid var(--ac);border-radius:6px;background:var(--sunken)}
+.namer input{flex:1;background:none;border:0;outline:0;color:var(--t);font:inherit}
+.foot{border-top:1px solid var(--b-subtle);padding:8px 12px;color:var(--t-faint);font-size:12px;display:flex;gap:8px;align-items:center}
+
+/* ---------- contenido ---------- */
+.main{flex:1;display:flex;flex-direction:column;background:var(--bg-content);min-width:0}
+.tabs{height:38px;background:var(--bg-chrome);border-bottom:1px solid var(--b-subtle);display:flex;align-items:flex-end;padding:0 10px;gap:4px}
+.tab{height:30px;padding:0 12px;border-radius:7px 7px 0 0;background:var(--bg-content);display:flex;align-items:center;gap:6px;color:var(--t-strong);font-size:12.5px}
+.crumb{padding:12px 56px 0;color:var(--t-faint);font-size:12px;display:flex;gap:6px;align-items:center}
+.crumb .s{color:var(--t-muted)}
+.page{padding:28px 56px;max-width:760px}
+.page h1{font:600 34px/1.15 var(--serif);color:var(--t-strong);margin:8px 0 14px}
+.page p{color:var(--t-2);line-height:1.6}
+
+/* ---------- menú y diálogo ---------- */
+.menu{position:absolute;z-index:20;min-width:220px;background:var(--raised);border:1px solid var(--b);border-radius:9px;padding:5px;box-shadow:0 12px 32px #0006;transform-origin:top left;animation:pop var(--base) var(--ease)}
+@keyframes pop{from{opacity:0;transform:scale(.96) translateY(-3px)}}
+.mi{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;color:var(--t);cursor:pointer;transition:background var(--fast)}
+.mi:hover{background:var(--raised-hover)}
+.mi .k{margin-left:auto;color:var(--t-faint);font-size:11.5px}
+.mi.danger{color:var(--danger)}
+.sep{height:1px;background:var(--b-subtle);margin:4px 2px}
+.scrim{position:absolute;inset:0;background:var(--backdrop);display:grid;place-items:center;z-index:30;animation:fade var(--base)}
+@keyframes fade{from{opacity:0}}
+.dlg{width:520px;background:var(--surface);border:1px solid var(--b);border-radius:12px;padding:20px 22px;animation:pop var(--slow) var(--ease)}
+.dlg h2{margin:0 0 4px;font:600 20px var(--serif);color:var(--t-strong)}
+.dlg .sub{color:var(--t-muted);margin-bottom:14px}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--b-subtle);border-radius:8px;margin-bottom:8px;cursor:pointer;transition:border-color var(--fast),background var(--fast)}
+.opt:hover{background:var(--hover)}
+.opt.on{border-color:var(--ac);background:var(--ac-soft)}
+.opt .r{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--b-strong);margin-top:2px;flex:none;transition:border var(--fast)}
+.opt.on .r{border:4px solid var(--ac)}
+.opt small{display:block;color:var(--t-muted);margin-top:2px}
+.ts{display:flex;align-items:center;gap:8px;height:30px;padding:0 6px;border-radius:6px}
+.ts input{accent-color:var(--ac)}
+.ts .n{flex:1}.ts .c{color:var(--t-faint);font-size:12px}
+.btns{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.btn{height:32px;padding:0 14px;border-radius:7px;border:1px solid var(--b);background:var(--surface);color:var(--t);font:inherit;cursor:pointer;transition:background var(--fast),transform var(--fast)}
+.btn:hover{background:var(--raised-hover)}.btn:active{transform:translateY(1px)}
+.btn.pri{background:var(--ac);border-color:var(--ac);color:var(--on-ac);font-weight:600}
+.toast{position:absolute;right:16px;bottom:16px;background:var(--raised);border:1px solid var(--b);border-radius:9px;padding:10px 14px;z-index:40;animation:pop var(--base) var(--ease)}
+svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>Secciones por libreta</b>
+  <button data-state="secs" class="on">Libreta con secciones</button>
+  <button data-state="none">Libreta sin secciones (como hoy)</button>
+  <button data-act="import">Importar de Notion…</button>
+  <span style="flex:1"></span>
+  <button data-act="theme">Tema claro</button>
+  <button data-act="calm">Reducir movimiento</button>
+</div>
+
+<div class="win" id="win">
+  <aside class="side">
+    <div class="nb"><span class="dot">E</span>Libreta de ejemplo<span class="chev">▾</span></div>
+    <div class="nav">
+      <span class="on" title="Inicio"><svg viewBox="0 0 24 24"><path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></span>
+      <span title="Tareas"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg></span>
+      <span title="Calendario"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span>
+      <span title="Reuniones"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+    </div>
+    <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Buscar<kbd>Ctrl K</kbd></div>
+    <div class="scroll" id="tree"></div>
+    <div class="foot">♪ Sin reproducir</div>
+  </aside>
+  <section class="main">
+    <div class="tabs"><div class="tab" id="tabname">📄 Hoja de ruta</div></div>
+    <div class="crumb" id="crumb"></div>
+    <div class="page">
+      <h1 id="title">Hoja de ruta</h1>
+      <p>Página de ejemplo. La barra lateral de la izquierda es lo que se propone: pasa el ratón por el nombre de una sección,
+      ábrela o pliégala, usa su «+» y su «…», arrastra páginas de una sección a otra y crea secciones nuevas.</p>
+    </div>
+  </section>
+</div>
+
+<div class="notes">
+  <h3>Qué es una sección</h3>
+  <ul>
+    <li>Un grupo de páginas de la libreta con nombre e icono, como los teamspaces de Notion. Cada página de primer nivel está en una sola sección; sus subpáginas van con ella.</li>
+    <li>Una libreta nueva no tiene secciones y se ve como hoy. Al crear la primera, lo que ya había pasa a una sección «Páginas» (se puede renombrar).</li>
+    <li>«Favoritas» sigue arriba y no es una sección. Las carpetas siguen existiendo dentro de cada sección.</li>
+    <li>Plegar una sección se recuerda por libreta. Las secciones se reordenan arrastrando su nombre.</li>
+    <li>Ctrl+K y la ruta de la página muestran la sección. Exportar a Markdown hace una carpeta por sección.</li>
+    <li>Importar de Notion: cada teamspace pasa a ser una sección (o, si se elige, cada uno a su libreta).</li>
+    <li>Más adelante, cuando haya compartir, la sección es lo que se comparte, como en Notion.</li>
+  </ul>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+let calm=false,light=false,state='secs',menu=null,naming=false,current='Hoja de ruta';
+let secs=[
+  {id:'priv',name:'Privado',icon:'🔒',open:true,pages:[{t:'Hoja de ruta',e:'📄',kids:1},{t:'Ideas sueltas',e:'💡'},{t:'Diario',e:'📓',kids:1}]},
+  {id:'prod',name:'Producto',icon:'🧭',open:true,pages:[{t:'Especificaciones',e:'📐',kids:1},{t:'Lanzamientos',e:'🚀'},{t:'Tareas del equipo',e:'✅'}]},
+  {id:'cli',name:'Clientes',icon:'🤝',open:false,pages:[{t:'Contratos',e:'📁',kids:1},{t:'Reuniones con clientes',e:'🎙️'}]},
+  {id:'per',name:'Personal',icon:'🌿',open:true,pages:[]},
+];
+const plain=()=>secs.flatMap(s=>s.pages);
+const fav=[{t:'Hoja de ruta',e:'📄'},{t:'Lanzamientos',e:'🚀'}];
+const ic={plus:'<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',dots:'<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>',cv:'<svg class="cv" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>'};
+function row(p,sec){return `<div class="row ${p.t===current?'on':''}" draggable="true" data-page="${p.t}" data-sec="${sec||''}"><span class="tw">${p.kids?'▸':''}</span><span class="em">${p.e}</span><span class="lbl">${p.t}</span></div>`}
+function render(){
+  let h=`<div class="sec"><div class="sec-h" data-fav><span class="name">Favoritas</span></div><div class="sec-b"><div>${fav.map(p=>row(p)).join('')}</div></div></div>`;
+  if(state==='none'){
+    h+=`<div class="sec"><div class="sec-h"><span class="name">Páginas</span><span class="acts"><span class="ib" title="Nueva página">${ic.plus}</span></span></div><div class="sec-b"><div>${plain().map(p=>row(p)).join('')}</div></div></div>`;
+  }else{
+    for(const s of secs){
+      h+=`<div class="sec ${s.open?'':'closed'} ${s.fresh?'new':''}" data-sec="${s.id}">
+        <div class="sec-h" draggable="true" data-head="${s.id}"><span class="ico">${s.icon}</span><span class="name">${s.name}</span>${ic.cv}
+        <span class="acts"><span class="ib" data-more="${s.id}" title="Más">${ic.dots}</span><span class="ib" data-add="${s.id}" title="Nueva página en ${s.name}">${ic.plus}</span></span></div>
+        <div class="sec-b"><div>${s.pages.length?s.pages.map(p=>row(p,s.id)).join(''):`<div class="empty">Sin páginas. Arrastra una aquí o pulsa +.</div>`}</div></div></div>`;
+      s.fresh=false;
+    }
+  }
+  h+=naming?`<div class="namer"><span>📁</span><input id="nm" placeholder="Nombre de la sección"></div>`:`<div class="add-sec" data-newsec>${ic.plus}Nueva sección</div>`;
+  $('#tree').innerHTML=h;
+  if(naming){const i=$('#nm');i.focus();i.onkeydown=e=>{if(e.key==='Enter'&&i.value.trim()){addSec(i.value.trim())}if(e.key==='Escape'){naming=false;render()}};i.onblur=()=>{naming=false;render()}}
+  const s=secs.find(s=>s.pages.some(p=>p.t===current));
+  $('#crumb').innerHTML=state==='secs'&&s?`<span class="s">${s.icon} ${s.name}</span>›<span>${current}</span>`:`<span>${current}</span>`;
+  $('#title').textContent=current;$('#tabname').textContent='📄 '+current;
+}
+function addSec(name){
+  if(state==='none'){secs=[{id:'pag',name:'Páginas',icon:'📄',open:true,pages:plain()}];state='secs';setState('secs',true);toast('Lo que ya había está ahora en la sección «Páginas».')}
+  secs.push({id:'s'+Date.now(),name,icon:'📁',open:true,pages:[],fresh:true});naming=false;render();
+}
+function closeMenu(){menu?.remove();menu=null;document.querySelectorAll('.menu-open').forEach(e=>e.classList.remove('menu-open'))}
+function openMenu(id,anchor){
+  closeMenu();const s=secs.find(x=>x.id===id),r=anchor.getBoundingClientRect(),w=$('#win').getBoundingClientRect();
+  anchor.closest('.sec-h').classList.add('menu-open');
+  menu=document.createElement('div');menu.className='menu';menu.style.left=(r.left-w.left)+'px';menu.style.top=(r.bottom-w.top+4)+'px';
+  menu.innerHTML=`<div class="mi" data-m="rename">✏️ Renombrar</div><div class="mi" data-m="icon">😀 Cambiar icono</div><div class="mi" data-m="fold">${s.open?'▾ Plegar':'▸ Desplegar'}</div><div class="mi" data-m="foldall">Plegar las demás</div>
+  <div class="sep"></div><div class="mi" data-m="up">↑ Subir<span class="k">o arrastra</span></div><div class="mi" data-m="down">↓ Bajar</div>
+  <div class="sep"></div><div class="mi" data-m="export">Exportar sección…</div><div class="mi" data-m="lib">Pasar a una libreta nueva…</div>
+  <div class="sep"></div><div class="mi danger" data-m="del">Borrar sección…</div>`;
+  menu.onclick=e=>{const m=e.target.closest('[data-m]')?.dataset.m;if(!m)return;const i=secs.indexOf(s);
+    if(m==='rename'){const n=prompt('Nombre de la sección',s.name);if(n)s.name=n}
+    if(m==='icon'){const n=prompt('Icono (emoji)',s.icon);if(n)s.icon=n}
+    if(m==='fold')s.open=!s.open;
+    if(m==='foldall')secs.forEach(x=>x.open=x===s);
+    if(m==='up'&&i>0)[secs[i-1],secs[i]]=[secs[i],secs[i-1]];
+    if(m==='down'&&i<secs.length-1)[secs[i+1],secs[i]]=[secs[i],secs[i+1]];
+    if(m==='export')toast('Exporta solo esta sección (Markdown, HTML o PDF).');
+    if(m==='lib')toast('Crea una libreta nueva con esta sección y la quita de aquí (con copia antes).');
+    if(m==='del'){closeMenu();delDlg(s);return}
+    closeMenu();render()};
+  $('#win').appendChild(menu);
+}
+function delDlg(s){
+  const others=secs.filter(x=>x!==s);
+  const d=document.createElement('div');d.className='scrim';
+  d.innerHTML=`<div class="dlg"><h2>Borrar «${s.name}»</h2><div class="sub">Tiene ${s.pages.length} páginas de primer nivel. ¿Qué hacemos con ellas?</div>
+   <div class="opt on" data-o="move"><span class="r"></span><div>Moverlas a otra sección<small>${others.length?`a «${others[0].name}»`:'a «Páginas»'}</small></div></div>
+   <div class="opt" data-o="trash"><span class="r"></span><div>Mandarlas a la papelera<small>Se pueden recuperar durante 30 días.</small></div></div>
+   <div class="btns"><button class="btn" data-x>Cancelar</button><button class="btn pri" data-ok>Borrar sección</button></div></div>`;
+  let o='move';d.onclick=e=>{const op=e.target.closest('[data-o]');if(op){o=op.dataset.o;d.querySelectorAll('.opt').forEach(x=>x.classList.toggle('on',x===op))}
+    if(e.target.closest('[data-x]')||e.target===d)d.remove();
+    if(e.target.closest('[data-ok]')){if(o==='move'&&others[0])others[0].pages.push(...s.pages);secs=others;if(!secs.length)state='none';d.remove();render();toast(o==='move'?'Sección borrada; sus páginas se movieron.':'Sección borrada; sus páginas están en la papelera.')}};
+  $('#win').appendChild(d);
+}
+function importDlg(){
+  const ts=[['Privado',12],['Producto',40],['Ingeniería',79],['Clientes',30],['Diseño',10],['Ventas',7],['Operaciones',8]];
+  const d=document.createElement('div');d.className='scrim';
+  d.innerHTML=`<div class="dlg"><h2>Importar de Notion</h2><div class="sub">El ZIP trae ${ts.length} teamspaces. Elige cuáles importar y dónde.</div>
+   <div style="max-height:190px;overflow:auto;margin-bottom:12px">${ts.map(([n,c])=>`<label class="ts"><input type="checkbox" checked><span class="n">${n}</span><span class="c">${c} páginas</span></label>`).join('')}</div>
+   <div class="opt on" data-o="sec"><span class="r"></span><div>Cada teamspace como una sección de esta libreta<small>Lo normal: todo junto, Quill lo ve todo.</small></div></div>
+   <div class="opt" data-o="nb"><span class="r"></span><div>Cada teamspace en su propia libreta<small>Separadas: contraseña, bloqueo y memoria de Quill propios.</small></div></div>
+   <div class="btns"><button class="btn" data-x>Cancelar</button><button class="btn pri" data-ok>Importar</button></div></div>`;
+  d.onclick=e=>{const op=e.target.closest('[data-o]');if(op)d.querySelectorAll('.opt').forEach(x=>x.classList.toggle('on',x===op));
+    if(e.target.closest('[data-x]')||e.target===d)d.remove();
+    if(e.target.closest('[data-ok]')){d.remove();toast('(Maqueta) Aquí se importaría; cada teamspace aparece como sección.')}};
+  $('#win').appendChild(d);
+}
+function toast(t){document.querySelectorAll('.toast').forEach(x=>x.remove());const e=document.createElement('div');e.className='toast';e.textContent=t;$('#win').appendChild(e);setTimeout(()=>e.remove(),3200)}
+function setState(s,keep){state=s;document.querySelectorAll('[data-state]').forEach(b=>b.classList.toggle('on',b.dataset.state===s));if(!keep)render()}
+
+$('#tree').addEventListener('click',e=>{
+  const more=e.target.closest('[data-more]');if(more){e.stopPropagation();openMenu(more.dataset.more,more);return}
+  const add=e.target.closest('[data-add]');if(add){const s=secs.find(x=>x.id===add.dataset.add);s.open=true;s.pages.push({t:'Sin título',e:'📄'});current='Sin título';render();return}
+  if(e.target.closest('[data-newsec]')){naming=true;render();return}
+  const head=e.target.closest('[data-head]');if(head){const s=secs.find(x=>x.id===head.dataset.head);s.open=!s.open;render();return}
+  const r=e.target.closest('[data-page]');if(r){current=r.dataset.page;render()}
+});
+document.addEventListener('click',e=>{if(menu&&!menu.contains(e.target))closeMenu()});
+// arrastrar páginas entre secciones y reordenar secciones
+let drag=null;
+$('#tree').addEventListener('dragstart',e=>{const r=e.target.closest('[data-page]'),h=e.target.closest('[data-head]');
+  if(r&&r.dataset.sec){drag={page:r.dataset.page,from:r.dataset.sec};r.classList.add('dragging')}else if(h){drag={sec:h.dataset.head}}else e.preventDefault()});
+$('#tree').addEventListener('dragover',e=>{const s=e.target.closest('.sec[data-sec]');if(!drag||!s)return;e.preventDefault();document.querySelectorAll('.sec.drop').forEach(x=>x!==s&&x.classList.remove('drop'));s.classList.add('drop')});
+$('#tree').addEventListener('dragend',()=>{document.querySelectorAll('.drop,.dragging').forEach(x=>x.classList.remove('drop','dragging'));drag=null});
+$('#tree').addEventListener('drop',e=>{const s=e.target.closest('.sec[data-sec]');if(!drag||!s)return;e.preventDefault();const to=secs.find(x=>x.id===s.dataset.sec);
+  if(drag.page){const from=secs.find(x=>x.id===drag.from);const i=from.pages.findIndex(p=>p.t===drag.page);const[p]=from.pages.splice(i,1);to.pages.push(p);to.open=true}
+  else if(drag.sec&&drag.sec!==to.id){const a=secs.findIndex(x=>x.id===drag.sec);const[m]=secs.splice(a,1);secs.splice(secs.indexOf(to),0,m)}
+  drag=null;render()});
+document.querySelectorAll('[data-state]').forEach(b=>b.onclick=()=>setState(b.dataset.state));
+document.querySelector('[data-act=import]').onclick=importDlg;
+document.querySelector('[data-act=theme]').onclick=e=>{light=!light;document.body.classList.toggle('light',light);document.documentElement.classList.toggle('light',light);e.target.classList.toggle('on',light)};
+document.querySelector('[data-act=calm]').onclick=e=>{calm=!calm;document.documentElement.classList.toggle('calm',calm);e.target.classList.toggle('on',calm)};
+if(matchMedia('(prefers-reduced-motion: reduce)').matches){calm=true;document.documentElement.classList.add('calm')}
+render();
+</script>
+</body>
+</html>

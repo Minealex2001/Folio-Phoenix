@@ -1700,3 +1700,20 @@ se protegen; lo visual y lo del equipo sigue siendo global.
   no en el fichero; al reabrir y al cambiar de libreta cada una conserva lo suyo. Sin probar en la app: las filas de
   bloqueo (solo salen con la libreta cifrada), retirar un proveedor y los servidores externos. macOS y Linux: solo
   compila (nada propio de sistema).
+
+## Secciones por libreta e importar teamspaces de Notion (propuesta, 2026-12-19, sin validar)
+
+Pedido por el dueño: algo parecido a los teamspaces de Notion, «secciones por libreta». Maqueta en
+`crates/ui/mockup/secciones/index.html`, pendiente de que la valide.
+
+- Una sección es un grupo de páginas de primer nivel con nombre e icono. Cada página está en una sola sección y sus
+  subpáginas van con ella. «Favoritas» no es una sección. Las carpetas siguen dentro de las secciones.
+- Una libreta sin secciones se ve como hoy; al crear la primera, lo que había pasa a «Páginas».
+- Menú de la sección: renombrar, icono, plegar, plegar las demás, subir/bajar (o arrastrar), exportar la sección,
+  pasarla a una libreta nueva y borrar (mover sus páginas a otra sección o a la papelera).
+- Propuesta de almacén: la sección es una página de primer nivel marcada en su `extra` (como `isFolder`), sin tabla
+  nueva ni migración; por decidir con el dueño.
+- Importar de Notion: cada teamspace (carpeta sin id bajo `Export-<uuid>/`) pasa a sección, o cada uno a su libreta;
+  se eligen cuáles. Probado el importador actual con una exportación real (2026-12-19): sale una página titulada con
+  el id de la carpeta contenedora de cada teamspace, y las páginas con subpáginas salen duplicadas porque la carpeta
+  de subpáginas viene sin id (`Página/` junto a `Página <id>.md`). Las carpetas importadas no llevan `isFolder`.
