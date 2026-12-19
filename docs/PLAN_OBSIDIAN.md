@@ -1,4 +1,4 @@
-# Importar Obsidian: plan (2026-12-19, sin empezar)
+# Importar Obsidian: plan (2026-12-19, sin empezar; decisiones del dueño en los puntos 3 y 7)
 
 Pedido por el dueño después de las secciones y OneNote. La app antigua no importaba Obsidian (solo tenía un tema
 llamado así). Hoy el importador de Markdown (`crates/interop`) ya lee una bóveda como carpeta; este plan es lo que
@@ -24,9 +24,13 @@ falta para que «importar mi bóveda» salga bien sin retoques.
    de plantillas y de notas diarias (`templates.json`, `daily-notes.json`) se marcan, no se saltan.
 2. **Carpetas como carpetas** (`isFolder`), no como páginas vacías. «Nota de carpeta» (una nota con el nombre de su
    carpeta, dentro o al lado): esa nota es la página y la carpeta sus subpáginas.
-3. **Incrustar notas** `![[otra nota]]` y `![[nota#Título]]`: hoy no hay bloque de «nota incrustada». Propuesta: un
-   enlace a la página en su propio bloque (mención grande) y una línea en el resumen. Alternativa: copiar el texto
-   (se pierde la sincronía). **Decidir con el dueño.**
+3. **Página incrustada** (decidido por el dueño, 2026-12-19): `![[otra nota]]` se ve **como en Obsidian, la página
+   dentro de la página**, en vivo (si cambia la otra, cambia aquí). `![[nota#Título]]` muestra solo esa sección y
+   `![[nota#^id]]` solo ese bloque. Es un **bloque nuevo de Folio** («Página incrustada»), no solo de importación: se
+   puede crear desde `/` y al pegar un enlace a una página. En **Ajustes › Editor**, una opción para verlas como
+   enlace en vez de la página dentro; **por defecto, la página dentro**. Faltan: maqueta (cómo se distingue lo
+   incrustado, editar dentro o solo leer, qué pasa con una página incrustada en sí misma o en un bucle, borrada o
+   bloqueada), exportar a Markdown como `![[…]]` y el resto de formatos con el contenido copiado.
 4. **Referencias a bloques** `[[nota#^id]]` y las marcas `^id` al final de un párrafo: enlazar al bloque si Folio
    tiene ancla de bloque (no la encontré en los enlaces `folio://open/…`: comprobarlo antes); si no, a la página.
    Quitar el `^id` del texto.
@@ -35,9 +39,19 @@ falta para que «importar mi bóveda» salga bien sin retoques.
    quita y se cuenta en el resumen), `#etiqueta` y `#a/b` en el texto (a etiquetas de la página; el texto se queda).
 6. **Propiedades** de Obsidian (fecha, número, casilla, lista, texto) → propiedades de Folio con su tipo, como ya se
    hace con Notion (`notion_props.rs`); `aliases` y `cssclasses` se quedan en `frontMatter`.
-7. **Lienzos** `.canvas` (JSON Canvas, formato abierto): el lienzo de Folio es de dibujo a mano, no de tarjetas.
-   Propuesta: una página por lienzo con sus tarjetas de texto como bloques y las de nota como enlaces, en orden de
-   posición, y una línea en el resumen. **Decidir con el dueño** si vale o se espera a tener un lienzo de tarjetas.
+7. **Lienzos con tarjetas como Obsidian** (decidido por el dueño, 2026-12-19, «importante»). Corrijo lo que dije
+   antes: el lienzo de Folio no es solo de dibujo a mano; ya tiene notas de texto, formas, imágenes, marcos,
+   conectores con etiqueta y color, y bloques de Folio dentro (`folio-core::canvas`, `canvas_*.rs`). Para hacer lo
+   mismo que un lienzo de Obsidian (formato abierto JSON Canvas, jsoncanvas.org) falta:
+   - **Tarjeta de página**: una página de la libreta dentro del lienzo, en vivo; el mismo componente que la página
+     incrustada del punto 3. También archivos (imagen, PDF, audio, vídeo).
+   - **Tarjeta de enlace web**: título, imagen y resumen de la página (reusar `embed_preview.rs`), y abrirla.
+   - **Markdown en las tarjetas de texto** (negrita, listas, enlaces `[[…]]`, tareas), editable en el sitio.
+   - **Conectores**: de qué lado sale y a qué lado llega cada flecha, punta en un extremo, en los dos o en ninguno.
+   - **Grupos** con nombre y color de fondo (hoy marcos), y los seis colores de Obsidian.
+   - Importar `.canvas` a un bloque lienzo de una página con el nombre del fichero; exportar un lienzo a `.canvas`.
+   Lleva maqueta antes (`crates/ui/mockup/`), como toda pantalla nueva, y respeta la compatibilidad con el JSON de
+   la app antigua (claves desconocidas se conservan).
 8. **Plugins comunes**, solo lo que se puede leer sin el plugin: Dataview (la consulta queda como bloque de código con
    una nota en el resumen), Excalidraw (`.excalidraw.md`: el dibujo, si trae la imagen exportada; si no, aviso), Tasks
    (fechas `📅 2026-12-20` y prioridad en tareas → fecha y prioridad de la tarea de Folio).
@@ -53,5 +67,8 @@ falta para que «importar mi bóveda» salga bien sin retoques.
 
 ## Reparto sugerido
 
-Un agente para 1, 2, 4, 5, 6 y 9 (`crates/interop`, importador y Markdown); 3, 7 y 8 después de que el dueño decida.
-El diálogo (`impex_ui.rs`) solo cambia el nombre que muestra.
+1. Un agente para 1, 2, 4, 5, 6 y 9 (`crates/interop`, importador y Markdown). El diálogo (`impex_ui.rs`) solo cambia
+   el nombre que muestra.
+2. Maquetas de la página incrustada y del lienzo con tarjetas; el dueño las valida.
+3. Página incrustada (bloque, ajuste, importar y exportar) y lienzo con tarjetas en paralelo, compartiendo el
+   componente de «página dentro». El 8 al final.

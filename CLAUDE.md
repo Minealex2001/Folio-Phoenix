@@ -414,6 +414,9 @@ Sin verificar o verde:
 - **Importar una libreta solo crea una libreta nueva** (dueño, 2026-12-19): dentro de una libreta, «Importar páginas…»
   acepta solo `.md`, `.txt` y `.csv` sueltos; OneNote, Notion, Obsidian, una carpeta o un ZIP se ofrecen como libreta
   nueva (`impex_ui.rs`, `Phase::IsNotebook`). Plan de Obsidian: `docs/PLAN_OBSIDIAN.md`.
+- **Obsidian** (dueño, 2026-12-19, plan en `docs/PLAN_OBSIDIAN.md`): «Página incrustada» como bloque nuevo que muestra
+  la página dentro de la página, en vivo (por defecto; en Ajustes › Editor se puede ver como enlace). El lienzo tiene
+  que poder hacer lo de Obsidian (tarjetas de página, de enlace, Markdown, lados de las flechas, grupos): «importante».
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
