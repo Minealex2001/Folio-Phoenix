@@ -575,6 +575,7 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 | Diseño | Catálogo de widgets y rejilla de Home | 6 |
 | Importar/Exportar | Importar Markdown y HTML | 6 |
 | Importar/Exportar | Importar Notion | 6 |
+| Importar/Exportar | Importar OneNote (nuevo, no estaba en la app antigua) | Hecho el 2026-12-19 |
 | Importar/Exportar | Importar PDF con anotaciones | 6 |
 | Importar/Exportar | Exportar MD, HTML, TXT, PDF | 6 |
 | Plantillas | Galería y plantillas de página | 6 |
@@ -654,6 +655,10 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 
 - **Kanban**: es un bloque dentro de la página, con botón «Pantalla completa» (no sustituye a la página como en la app antigua).
+  - **«Ocupar toda la página»** (dueño, 2026-12-19): en el menú del bloque de Kanban, Lienzo, Drive y Base de datos, un
+    interruptor que lo guarda en el bloque (`fullPage: true`) y hace que, al abrir la página, el bloque la ocupe entera,
+    como en la app antigua (`full_page.rs`). Usa la misma vista que «Pantalla completa»: «Volver a la página» enseña la
+    página hasta que se vuelva a abrir. Apagado por defecto, también en lo importado de la app antigua.
 - **Columnas**: un tablero nace con las tres habituales (por hacer, en progreso, hecho) y el usuario puede añadir, quitar, renombrar y personalizar columnas. Vale también para el tablero de la pantalla de Tareas.
 - **Límite de trabajo en curso**: solo avisa, no impide soltar la tarjeta.
 - **Agrupar por etiqueta**: una tarjeta con varias etiquetas aparece en la columna de cada una.
@@ -1700,3 +1705,87 @@ se protegen; lo visual y lo del equipo sigue siendo global.
   no en el fichero; al reabrir y al cambiar de libreta cada una conserva lo suyo. Sin probar en la app: las filas de
   bloqueo (solo salen con la libreta cifrada), retirar un proveedor y los servidores externos. macOS y Linux: solo
   compila (nada propio de sistema).
+
+## Secciones por libreta e importar teamspaces de Notion (2026-12-19, PR #57)
+
+Pedido por el dueño: algo parecido a los teamspaces de Notion. Maqueta aprobada en `crates/ui/mockup/secciones/`.
+
+- Almacén (`crates/store/src/sections.rs`): una sección es una página de primer nivel con `isSection: true` en su
+  `extra`, sin tabla nueva ni migración. Con secciones, ninguna otra página queda en la raíz: `create_page(None)` va a
+  la primera sección y `move_page` se niega. Crear la primera mete lo que había en «Páginas» (`ensure_sections`).
+  `delete_section` mueve las páginas a otra sección o las manda a la papelera.
+- Barra lateral (`chrome.rs`, `tree.rs`, `tree_ui.rs`, `tree_dnd.rs`, `move_dialog.rs`, `search.rs`; componente
+  `TreeSectionRow` en `crates/ui/src/navigation.rs`): cabecera con plegar (se recuerda por libreta: en
+  `ui.tree_expanded` el id de una sección quiere decir plegada), «…» y «+», «Nueva sección» en el menú «+» de «Notas» y
+  al final de la lista, menú (renombrar, icono, plegar las demás, subir/bajar, exportar, pasar a una libreta nueva,
+  borrar: a otra sección, a la papelera o, si es la última, dejarlas sueltas), arrastrar páginas entre secciones y
+  secciones entre sí, «Mover a…» sin la raíz, la sección en Ctrl+K y en la ruta de la página.
+- Notion (`crates/interop/src/notion_spaces.rs`, `import.rs`): un teamspace es una carpeta sin id justo debajo de
+  `Export-<uuid>/` sin página emparejada. Cada uno pasa a sección o, si se elige, a su propia libreta
+  (`ImportOptions::teamspaces`, `teamspaces_flat`; `notion_teamspaces` los lista sin importar). Arreglado con una
+  exportación real: las carpetas nombradas solo con un id son transparentes, la carpeta de subpáginas (sin id) se
+  empareja por título, las carpetas llevan `isFolder`, y los enlaces a páginas que no venían van en su propia línea.
+  Importar a una libreta con secciones sin teamspaces crea una sección «Importado · …».
+- «Pasar a una libreta nueva…» (`notion_spaces::copy_children`, `Job::SectionOut`): copia por Markdown a una libreta
+  nueva y, solo si sale bien, manda la sección a la papelera.
+- Probado: `x.ps1 test --workspace`; los controles en la app en Windows con `kdrive.ps1` (lo hicieron los agentes).
+  Sin probar: atajos con Ctrl/Alt, «Reducir movimiento», «Pasar a una libreta nueva…» en la app (la nueva sale sin
+  cifrar aunque la de origen lo esté; se avisa), macOS y Linux (solo compila). Pendiente: restaurar una sección cuando
+  la libreta ya no tiene secciones deja las páginas sueltas encima de ellas (se ven y se arrastran, pero no se pueden
+  volver a la raíz).
+
+## Importar OneNote (2026-12-19, rama `claude/onenote`)
+
+Pedido por el dueño; la app antigua no lo tenía. Decidido con él: **desde los archivos**, sin internet (la API de
+Microsoft Graph queda para más adelante, para las libretas de trabajo que solo están en la nube: no trae la tinta y
+limita a unas 400 peticiones por hora).
+
+- Lee con `onenote_parser` 2.1 (MPL-2.0, sin modificar; función `onepkg` para los `.onepkg`): `.one` (una sección),
+  `.onetoc2` o la carpeta de la libreta, `.onepkg` (exportación del OneNote de escritorio de Windows) y el ZIP que da
+  «Exportar libreta» en OneNote para la web. Funciona con los archivos del OneNote de escritorio y los de OneDrive.
+- `crates/interop/src/onenote.rs` escribe la libreta como una carpeta de Markdown con marcadores `folio-block` (cada
+  bloque llega tal cual lo escribiría Folio) y el importador común la lee: mismas comprobaciones, misma transacción,
+  y hereda lo que haga el importador con las secciones de Folio (rama `claude/secciones`). El enganche en `import.rs`
+  son cuatro líneas, para no chocar con esa rama.
+- Equivalencias: grupos de secciones y secciones de OneNote → carpetas de Folio (`isFolder`); páginas y subpáginas
+  (niveles) → páginas y subpáginas, en su orden, con sus fechas; títulos h1–h3, cita y código por el estilo del
+  párrafo; listas con viñetas y numeradas con su sangría; casillas → `todo` (marcadas o no); demás etiquetas
+  (Importante, Pregunta…) → etiquetas de la página; negrita, cursiva, subrayado, tachado y enlaces web; tablas;
+  imágenes y archivos adjuntos; **tinta → lienzo** con los mismos trazos (los trazos seguidos de una página van
+  juntos; la escritura a mano dentro de un párrafo, en un lienzo debajo).
+- Aproximado y contado en el resumen: la disposición libre de la página (contenedores en columnas quedan uno debajo
+  de otro), colores y resaltados, ecuaciones (como texto), enlaces a otras páginas de OneNote (como texto), imágenes
+  o archivos dentro de celdas, vídeos incrustados (queda su imagen). La papelera de OneNote no se importa.
+- Pruebas: `onenote_section_as_file_folder_and_zip` con una muestra MIT de Microsoft (`crates/interop/testdata/onenote`,
+  con su licencia) y `FOLIO_TEST_ONENOTE_DIR=<carpeta>` para pasar todas las muestras públicas de onenote.rs (las de
+  Joplin son AGPL: solo en local, nunca en el repositorio). Probado en la app en Windows (diálogo Importar, árbol,
+  página con tinta, listas, casillas, tablas e imágenes). macOS y Linux: «solo compila» hasta que pase la CI.
+- Sin hacer: Graph para libretas solo en la nube; elegir una carpeta que tiene dentro varias libretas (hay que elegir
+  cada una); si el dueño quiere, cada libreta de OneNote como sección de Folio (hablarlo antes, como con Notion);
+  una libreta real grande (las muestras de más de 50 MB no se probaron en la app).
+
+## Marco propio de la ventana y menú único (2026-12-19, rama `claude/onenote`)
+
+Pedido por el dueño: la misma ventana en los tres sistemas y usar la barra de menús de macOS. Maqueta aprobada:
+`crates/ui/mockup/marco/index.html` (su cajón «Notas» resume lo decidido).
+
+- **Barra de título propia** (`titlebar.rs`): la tira de pestañas es la barra. Fila de arriba a todo el ancho: celda sobre
+  la barra lateral («≡» en Windows y Linux, sitio para los semáforos en macOS, ← →), pestañas con un hueco que mueve la
+  ventana, y botones de ventana. Debajo, barra lateral | principal | panel. Zen (F11) pliega la fila entera.
+  - Windows: `appears_transparent`; huecos `WindowControlArea::Drag` y botones `Min/Max/Close` (Windows hace Snap,
+    doble clic y menú del sistema). Un área Drag nunca envuelve nada que se pulse: gpui la elige aunque haya algo encima.
+  - macOS: semáforos del sistema dentro de la fila (`traffic_light_position`), `app_owns_titlebar_drag` y
+    `start_window_move`; doble clic con `titlebar_double_click`.
+  - Linux: pide decoraciones propias; con marco del sistema no pinta botones; con las suyas, botones redondos (Adwaita),
+    sombra, esquinas y bordes para estirar (`window_frame.rs`).
+- **Menú único** (`app_menu.rs`, `app_menu_ui.rs`): una sola definición. macOS: barra de menús (Folio, Archivo, Edición,
+  Ver, Ir, Reunión, Ventana, Ayuda) y menú del Dock. Windows y Linux: botón «≡» (también F10) con los mismos menús;
+  lo del menú «Folio» va abajo. Cada entrada llama a una función que ya existía; atajos solo del keymap (nuevos: F10 fuera
+  de macOS; ⌘Q, ⌘H, ⌥⌘H, ⌘M, ⌃⌘F solo en macOS). «Reunión» sigue el estado de la grabación.
+- Fuera por no existir la función: «Barra lateral» (no se puede ocultar), «Atajos de teclado» (no hay pantalla),
+  «Grabar desde el próximo evento». La lista de salto de Windows (`set_dock_menu` también la hace) no se usa: lo cubre
+  la bandeja.
+- Estado: compila y pasan las pruebas de `folio-app` y `folio-ui`. En Windows se vio en la app maximizar/restaurar, el
+  «+», ← y F11. **Sin probar** (el dueño pidió parar las pruebas; las hará otro agente): arrastrar, doble clic, clic
+  derecho, el menú de «Ajustar», Aero Snap, botones atenuados sin foco, el «≡» con ratón y teclado (F10, que no se cuelen
+  teclas al editor), Edición › Copiar sobre el editor. macOS y Linux: «solo compila» (alto de los semáforos estimado).

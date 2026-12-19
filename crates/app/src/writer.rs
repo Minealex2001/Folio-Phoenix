@@ -266,6 +266,18 @@ impl WriterHandle {
         rx
     }
 
+    /// A new section, last (`folio_store::sections`; the first one gathers the pages at the top).
+    pub fn create_section(&self, title: &str) -> Receiver<Result<PageMeta, String>> {
+        let title = title.to_string();
+        self.run_job("nueva sección", move |s| s.create_section(&title))
+    }
+
+    /// Delete section `id`: its pages move to the end of section `to`, or (`None`) go to the trash with it.
+    pub fn delete_section(&self, id: &str, to: Option<&str>) -> Receiver<Result<(), String>> {
+        let (id, to) = (id.to_string(), to.map(str::to_string));
+        self.run_job("borrar sección", move |s| s.delete_section(&id, to.as_deref()))
+    }
+
     pub fn repair_ids(&self, page: &str) -> Receiver<Result<usize, String>> {
         let (reply, rx) = channel();
         self.send(Cmd::RepairIds { page: page.to_string(), reply }, 1);

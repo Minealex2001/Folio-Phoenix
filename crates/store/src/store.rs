@@ -536,8 +536,15 @@ impl Store {
     }
 
     /// Create a page like folio-core's `create_page`: UUID id, one empty
-    /// paragraph `<id>_b0`, appended last.
+    /// paragraph `<id>_b0`, appended last. In a notebook with sections, `None` means the first
+    /// section (`sections.rs`).
     pub fn create_page(&mut self, parent: Option<&str>, title: &str) -> Result<PageMeta> {
+        let first = if parent.is_none() { self.first_section()? } else { None };
+        self.create_page_raw(parent.or(first.as_deref()), title)
+    }
+
+    /// `create_page` without the sections rule (a section itself is made at the top).
+    pub(crate) fn create_page_raw(&mut self, parent: Option<&str>, title: &str) -> Result<PageMeta> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(p) = parent {
@@ -749,6 +756,7 @@ impl Store {
         if after == Some(page_id) {
             bail!("cannot place a page after itself");
         }
+        self.check_section_move(page_id, new_parent)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let live = |id: &str| -> Result<bool> {
             let t: Option<Option<String>> = tx.query_row("SELECT trashed_at FROM pages WHERE id = ?1", [id], |r| r.get(0)).optional()?;

@@ -48,6 +48,12 @@ mod tests {
         let folder = PageLook { folder: true, ..Default::default() };
         assert_eq!(hit_icon(false, &folder), (IconName::Folder, None));
         let e = PageLook { emoji: Some("🥘".into()), ..Default::default() };
+        // the section comes first, the hits move along with the text
+        let (d, h) = hit_detail(Some("🧭 Producto"), "el plan".into(), vec![3..7], None);
+        assert_eq!(d, "🧭 Producto · el plan");
+        assert_eq!(&d[h[0].clone()], "plan");
+        assert_eq!(hit_detail(Some("S"), String::new(), vec![], Some("Carpeta")).0, "S · Carpeta");
+        assert_eq!(hit_detail(None, String::new(), vec![], None).0, "");
         assert_eq!(hit_icon(false, &e).1.as_deref(), Some("🥘"));
     }
 }
@@ -69,6 +75,8 @@ struct Hit {
     snippet: String,
     emoji: Option<SharedString>,
     folder: bool,
+    section: Option<String>,
+    is_section: bool,
 }
 
 /// What the palette shows of a page besides the hit: its shown title, its own icon and whether it is a
@@ -78,6 +86,22 @@ pub struct PageLook {
     pub title: String,
     pub emoji: Option<SharedString>,
     pub folder: bool,
+    /// The section the page is in («🧭 Producto»), shown first in its detail; a section itself has none.
+    pub section: Option<String>,
+    /// It is a section itself.
+    pub is_section: bool,
+}
+
+/// A result's detail: its section first, then the snippet (with the hits moved along) or what it is.
+pub(crate) fn hit_detail(section: Option<&str>, snippet: String, hits: Vec<std::ops::Range<usize>>, kind: Option<&str>) -> (String, Vec<std::ops::Range<usize>>) {
+    let rest = if snippet.is_empty() { kind.unwrap_or_default().to_string() } else { snippet };
+    let Some(sec) = section else { return (rest, hits) };
+    if rest.is_empty() {
+        return (sec.to_string(), Vec::new());
+    }
+    let head = format!("{sec} · ");
+    let n = head.len();
+    (head + &rest, hits.into_iter().map(|r| r.start + n..r.end + n).collect())
 }
 
 /// The icon of a result row: a block hit shows the text icon; a page its emoji, else a folder or a page.
@@ -87,6 +111,7 @@ pub(crate) fn hit_icon(block: bool, look: &PageLook) -> (IconName, Option<Shared
     }
     match (&look.emoji, look.folder) {
         (Some(e), _) => (if look.folder { IconName::Folder } else { IconName::FileText }, Some(e.clone())),
+        (None, true) if look.is_section => (IconName::Layers, None),
         (None, true) => (IconName::Folder, None),
         (None, false) => (IconName::FileText, None),
     }
@@ -226,6 +251,8 @@ impl SearchView {
                                 title: look.title,
                                 emoji: look.emoji,
                                 folder: look.folder,
+                                section: look.section,
+                                is_section: look.is_section,
                                 page_id: h.page_id,
                                 block_id: h.block_id,
                                 snippet: h.snippet,
@@ -275,7 +302,7 @@ impl Render for SearchView {
             for (i, h) in self.hits.iter().enumerate() {
                 let i = i + off;
                 let (detail, hits) = if h.block_id.is_some() { folio_store::search::split_hits(&crate::composite_view::tidy_snippet(&h.snippet).unwrap_or_else(|| h.snippet.clone()).replace('\n', " ")) } else { (String::new(), Vec::new()) };
-                let look = PageLook { title: String::new(), emoji: h.emoji.clone(), folder: h.folder };
+                let look = PageLook { title: String::new(), emoji: h.emoji.clone(), folder: h.folder, section: None, is_section: h.is_section };
                 let (icon, emoji) = hit_icon(h.block_id.is_some(), &look);
                 let mut item = PaletteItem::new(icon, SharedString::from(h.title.clone()))
                 .emoji(emoji)
@@ -284,10 +311,15 @@ impl Render for SearchView {
                     this.selected = i;
                     this.open_selected(cx);
                 }));
+                let kind = match (h.is_section, h.folder) {
+                    _ if h.block_id.is_some() => None,
+                    (true, _) => Some("Sección"),
+                    (_, true) => Some("Carpeta"),
+                    _ => None,
+                };
+                let (detail, hits) = hit_detail(h.section.as_deref(), detail, hits, kind);
                 if !detail.is_empty() {
                     item = item.detail_hits(detail, hits);
-                } else if h.folder && h.block_id.is_none() {
-                    item = item.detail("Carpeta");
                 }
                 palette = palette.item(item);
             }

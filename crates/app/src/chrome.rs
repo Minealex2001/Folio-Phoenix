@@ -7,6 +7,7 @@ use std::ops::Range;
 use folio_ui::overlays::{DialogButton, MenuLabel, MenuSeparator, floating_presence};
 use folio_ui::prelude::*;
 use folio_ui::{Appearance, TitleFont, Tokens, tokens};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, Focusable, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point,
@@ -149,13 +150,13 @@ impl FolioApp {
     fn render_tree_list(&self, t: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let list = uniform_list(
             "page-tree",
-            self.visible.len(),
+            self.items.len(),
             cx.processor(|this, range: Range<usize>, window: &mut Window, cx| {
                 let fold = this.tree_ui.fold.and_then(|f| f.progress(tokens(cx)).map(|p| (f, p)));
                 if fold.is_some() {
                     window.request_animation_frame(); // until the rows are in their place
                 }
-                range.map(|v| this.render_tree_row(v, fold, cx)).collect::<Vec<_>>()
+                range.map(|i| this.render_tree_item(i, fold, cx)).collect::<Vec<_>>()
             }),
         )
         .track_scroll(&self.sidebar_scroll)
@@ -201,10 +202,19 @@ impl FolioApp {
     /// The line where a dragged page would land between rows (it glides from gap to gap).
     fn render_drop_line(&self, t: &Tokens) -> Option<AnyElement> {
         let drag = self.tree_ui.drag.as_ref()?;
-        let crate::tree_dnd::Indicator::Line { gap, depth } = drag.target?.indicator else { return None };
+        let target = drag.target?;
+        let crate::tree_dnd::Indicator::Line { gap, depth } = target.indicator else { return None };
         let oy = f32::from(self.sidebar_scroll.0.borrow().base_handle.offset().y);
-        let y = gap as f32 * f32::from(t.tree_row) + oy - 1.;
-        let x = t.space_2 + t.tree_indent * depth as f32 + t.icon_xs * 0.5;
+        // The gap before visible row `gap` is above that row's line of the list (after the last: below the
+        // last line that is not «Nueva sección»).
+        let line = match self.visible.get(gap) {
+            Some(&r) => self.item_of_row(r)?,
+            None => self.items.iter().rposition(|it| *it != crate::tree::Item::NewSection).map_or(0, |p| p + 1),
+        };
+        let y = line as f32 * f32::from(t.tree_row) + oy - 1.;
+        // Inside a section the pages are drawn one level to the left.
+        let shift = target.place.parent.is_some_and(|p| self.shown_depth(p) < self.depths[p] || self.rows[p].section);
+        let x = t.space_2 + t.tree_indent * (depth - u32::from(shift && depth > 0)) as f32 + t.icon_xs * 0.5;
         let dot = div()
             .absolute()
             .left(-px(3.))
@@ -233,6 +243,7 @@ impl FolioApp {
         let row = self.rows.iter().find(|r| r.id == drag.id)?;
         let lead = match (&row.emoji, row.folder) {
             (Some(e), _) => div().flex_none().text_size(t.text_sm).child(e.clone()).into_any_element(),
+            (None, true) if row.section => Icon::new(IconName::Layers).size(t.icon_sm).color(t.text_muted).into_any_element(),
             (None, true) => Icon::new(IconName::Folder).size(t.icon_sm).color(t.text_muted).into_any_element(),
             (None, false) => Icon::new(IconName::FileText).size(t.icon_sm).color(t.text_muted).into_any_element(),
         };
@@ -264,7 +275,111 @@ impl FolioApp {
         )
     }
 
-    fn render_tree_row(&self, v: usize, fold: Option<(crate::tree_ui::Fold, f32)>, cx: &mut Context<Self>) -> AnyElement {
+    /// One line of the list (`self.items`): a row, the hint of an empty section or «Nueva sección».
+    fn render_tree_item(&self, i: usize, fold: Option<(crate::tree_ui::Fold, f32)>, cx: &mut Context<Self>) -> AnyElement {
+        let t = tokens(cx).clone();
+        let line: AnyElement = match self.items[i] {
+            crate::tree::Item::Row(v) if self.rows[self.visible[v]].section => self.render_section_row(v, i, cx),
+            crate::tree::Item::Row(v) => self.render_tree_row(v, i, cx),
+            crate::tree::Item::Empty(sec) => {
+                let drag_in = self.tree_ui.drag.as_ref().and_then(|d| d.target).is_some_and(|tg| {
+                    tg.place.parent == Some(sec) && matches!(tg.indicator, crate::tree_dnd::Indicator::Inside { .. })
+                });
+                let hint = div()
+                    .h(t.tree_row)
+                    .flex()
+                    .items_center()
+                    .pl(t.space_2)
+                    .text_size(t.text_xs)
+                    .text_color(t.text_faint)
+                    .child(div().min_w_0().truncate().child("Sin páginas. Arrastra una aquí o pulsa +."));
+                folio_ui::motion::tween_bool(hint, ("tree-empty", sec), &t, drag_in, t.motion_fast, 0., |d, v| d.opacity(1. - 0.6 * v)).into_any_element()
+            }
+            crate::tree::Item::NewSection => folio_ui::tap("tree-new-section")
+                .h(t.tree_row)
+                .flex()
+                .items_center()
+                .gap(t.space_1_5)
+                .pl(t.space_2)
+                .rounded(t.radius_sm)
+                .text_size(t.text_sm)
+                .text_color(t.text_faint)
+                .cursor_pointer()
+                .hover(|s| s.bg(t.surface_hover).text_color(t.text))
+                .child(Icon::new(IconName::Plus).size(t.icon_sm).color(t.text_faint))
+                .child("Nueva sección")
+                .on_click(cx.listener(|this, _, _, cx| this.new_section(cx)))
+                .into_any_element(),
+        };
+        let (shift, shown) = fold.map(|(f, p)| f.offset(i, p)).unwrap_or((0., 1.));
+        div().relative().top(t.tree_row * shift).opacity(shown).child(line).into_any_element()
+    }
+
+    /// The selection's fill, drawn by the selected line, from where it was to its place. A new length of the
+    /// list moves the lines themselves, so then it just appears where it belongs.
+    fn tree_mark(&self, i: usize, t: &Tokens) -> AnyElement {
+        let h = f32::from(t.tree_row);
+        let fill = div().absolute().left_0().w_full().h(t.tree_row).rounded(t.radius_sm).bg(t.accent.opacity(if t.appearance == Appearance::Dark { 0.20 } else { 0.18 }));
+        folio_ui::motion::tween(fill, ("tree-mark", self.items.len()), t, i as f32, t.motion_slow, 0., move |d, at| d.top(px((at - i as f32) * h))).into_any_element()
+    }
+
+    /// A section's header: folds and unfolds, «…» (its menu) and «+» (a page in it) on hover.
+    fn render_section_row(&self, v: usize, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let ix = self.visible[v];
+        let t = tokens(cx).clone();
+        let row = &self.rows[ix];
+        let id = row.id.clone();
+        let eid = ElementId::Name(SharedString::from(format!("section-{id}")));
+        let menu_open = self.menu.is_open() && self.menu_kind.as_ref() == Some(&MenuKind::Section(id.clone()));
+        let (more_id, add_id) = (id.clone(), id.clone());
+        let actions = div()
+            .flex()
+            .items_center()
+            .child(IconButton::new(sub(&eid, "more"), IconName::Ellipsis).sm().tooltip("Más").on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_menu(MenuKind::Section(more_id.clone()), point(ev.position().x - px(8.), ev.position().y + px(12.)), cx);
+            })))
+            .child(IconButton::new(sub(&eid, "add"), IconName::Plus).sm().tooltip(format!("Nueva página en {}", row.display_title())).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.new_page(Some(add_id.clone()), Dest::Current, cx);
+                },
+            )));
+        let drag = self.tree_ui.drag.as_ref();
+        let dimmed = drag.is_some_and(|d| d.id == id);
+        let target = drag.and_then(|d| d.target).is_some_and(|tg| tg.indicator == crate::tree_dnd::Indicator::Inside { v });
+        let landed = self.tree_ui.landed.as_deref() == Some(id.as_str());
+        let (click_id, aux_id, press_id, icon_id) = (id.clone(), id.clone(), id.clone(), id.clone());
+        let mut header = TreeSectionRow::new(eid, row.display_title())
+            .emoji(row.emoji.clone())
+            .open(self.row_expanded(ix))
+            .drop_target(target || landed)
+            .dimmed(dimmed)
+            .pinned(menu_open)
+            .actions(actions)
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| this.tree_click(&click_id, ev.click_count(), false, window, cx)))
+            .on_aux_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                if ev.is_right_click() {
+                    this.open_menu(MenuKind::Section(aux_id.clone()), ev.position(), cx);
+                }
+            }))
+            .on_icon_click(cx.listener(move |this, _, window, cx| this.open_row_icon_pop(&icon_id, window, cx)));
+        if let Some(r) = self.tree_ui.rename.as_ref().filter(|r| r.id == id) {
+            header = header.editor(r.field.clone());
+        }
+        // Keyboard selection (the arrows walk the headers too).
+        let current = self.selected == Some(ix) && self.screens.main == MainView::Page;
+        div()
+            .relative()
+            .children(current.then(|| self.tree_mark(i, &t)))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                this.tree_press(&press_id, ev.position, cx);
+            }))
+            .child(header)
+            .into_any_element()
+    }
+
+    fn render_tree_row(&self, v: usize, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let ix = self.visible[v];
         // One place is marked at a time: on a screen of its own (Inicio, Tareas…) no note is.
         let current = self.selected == Some(ix) && matches!(self.screens.main, MainView::Page | MainView::Preview | MainView::Meeting);
@@ -310,7 +425,7 @@ impl FolioApp {
         let landed = self.tree_ui.landed.as_deref() == Some(id.as_str());
         let (click_id, aux_id, press_id) = (id.clone(), id.clone(), id.clone());
         let mut tree_row = TreeRow::new(eid, row.display_title())
-            .depth(row.depth as usize)
+            .depth(self.shown_depth(ix) as usize)
             .icon(match (folder, expanded) {
                 (true, true) => IconName::FolderOpen,
                 (true, false) => IconName::Folder,
@@ -344,18 +459,9 @@ impl FolioApp {
             tree_row = tree_row.editor(r.field.clone());
         }
         let t = tokens(cx).clone();
-        // The selection's fill: drawn by the selected row, from where it was to its place. A new length of the
-        // list moves the rows themselves, so then it just appears where it belongs.
-        let mark = current.then(|| {
-            let h = f32::from(t.tree_row);
-            let fill = div().absolute().left_0().w_full().h(t.tree_row).rounded(t.radius_sm).bg(t.accent.opacity(if t.appearance == Appearance::Dark { 0.20 } else { 0.18 }));
-            folio_ui::motion::tween(fill, ("tree-mark", self.visible.len()), &t, v as f32, t.motion_slow, 0., move |d, at| d.top(px((at - v as f32) * h)))
-        });
-        let (shift, shown) = fold.map(|(f, p)| f.offset(v, p)).unwrap_or((0., 1.));
+        let mark = current.then(|| self.tree_mark(i, &t));
         div()
             .relative()
-            .top(t.tree_row * shift)
-            .opacity(shown)
             .children(mark)
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 this.tree_press(&press_id, ev.position, cx);
@@ -409,14 +515,16 @@ impl FolioApp {
         if let Some(bar) = self.meet_bar(cx) {
             strip = strip.trailing(bar);
         }
+        // The strip is the title bar (`titlebar.rs`): the room after the tabs moves the window.
         strip
-            .leading(self.render_nav_buttons(cx))
+            .embedded()
+            .filler(crate::titlebar::drag_area("title-drag").size_full())
             .on_new_tab(cx.listener(|this, _, _, cx| this.new_page(None, Dest::NewTab, cx)))
             .into_any_element()
     }
 
-    /// ← → before the tabs: back and forward through what was shown (`nav_history.rs`).
-    fn render_nav_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// ← → in the title bar, over the sidebar: back and forward through what was shown (`nav_history.rs`).
+    pub(crate) fn render_nav_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
         let (back, fwd) = crate::nav_history::keys(cfg!(target_os = "macos"));
         let caps = |k: &str| crate::wording::shortcut(&k.replace("cmd-", "Mod+").replace("alt-", "Alt+").replace("left", "←").replace("right", "→"));
         div()
@@ -551,9 +659,12 @@ impl FolioApp {
         let ix = self.current_page_id().and_then(|id| self.rows.iter().position(|r| r.id == id));
         if let Some(ix) = ix {
             for (id, title) in self.crumbs_for(ix) {
-                let folder = self.rows.iter().any(|r| r.id == id && r.folder);
+                let folder = self.rows.iter().any(|r| r.id == id && r.folder && !r.section);
                 crumbs = crumbs.link(title, cx.listener(move |this, _, window, cx| {
-                    if folder {
+                    // A section (first, with its icon) is shown in the tree, unfolded.
+                    if let Some(ix) = this.rows.iter().position(|r| r.id == id && r.section) {
+                        this.show_folder(ix, cx);
+                    } else if folder {
                         this.tree_click(&id, 1, false, window, cx);
                     } else {
                         this.go_to(&id, Dest::Current, None, false, cx);
@@ -791,9 +902,13 @@ impl FolioApp {
                     })));
                 if self.db.is_some() && !self.in_memory {
                     menu = menu
-                        .entry(MenuItem::new("Importar…").icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
+                        .entry(MenuItem::new("Importar páginas…").icon(IconName::Download).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);
                             this.open_import(cx);
+                        })))
+                        .entry(MenuItem::new("Importar una libreta…").icon(IconName::BookOpen).on_click(cx.listener(|this, _, _, cx| {
+                            this.close_menu(cx);
+                            this.open_import_new(cx);
                         })))
                         .entry(MenuItem::new("Exportar libreta…").icon(IconName::Upload).on_click(cx.listener(|this, _, _, cx| {
                             this.close_menu(cx);
@@ -895,7 +1010,67 @@ impl FolioApp {
                 .entry(MenuItem::new("Nueva carpeta").icon(IconName::Folder).on_click(cx.listener(|this, _, _, cx| {
                     this.close_menu(cx);
                     this.new_folder(None, cx);
+                })))
+                .entry(MenuSeparator)
+                .entry(MenuItem::new("Nueva sección").icon(IconName::Layers).on_click(cx.listener(|this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.new_section(cx);
                 }))),
+            MenuKind::Section(section_id) => {
+                let Some(ix) = self.rows.iter().position(|r| r.id == section_id) else { return None };
+                let open = self.row_expanded(ix);
+                let secs = self.section_rows();
+                let pos = secs.iter().position(|&r| r == ix).unwrap_or(0);
+                let id = move || section_id.clone();
+                let (r, i, f, o, u, d, e, n, x) = (id(), id(), id(), id(), id(), id(), id(), id(), id());
+                Menu::new()
+                    .width(t.menu_width)
+                    .entry(MenuItem::new("Renombrar").icon(IconName::Pencil).on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_menu(cx);
+                        this.start_rename(&r, window, cx);
+                    })))
+                    .entry(MenuItem::new("Cambiar icono…").icon(IconName::Smile).on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_menu(cx);
+                        this.open_row_icon_pop(&i, window, cx);
+                    })))
+                    .entry(MenuItem::new(if open { "Plegar" } else { "Desplegar" }).icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.close_menu(cx);
+                            if let Some(ix) = this.rows.iter().position(|r| r.id == f) {
+                                this.toggle_row(ix, cx);
+                            }
+                        },
+                    )))
+                    .entry(MenuItem::new("Plegar las demás").icon(IconName::Minimize2).disabled(secs.len() < 2).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.fold_other_sections(&o, cx);
+                    })))
+                    .entry(MenuSeparator)
+                    .entry(MenuItem::new("Subir").icon(IconName::ArrowUp).shortcut("o arrastra").disabled(pos == 0).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.step_section(&u, -1, cx);
+                    })))
+                    .entry(MenuItem::new("Bajar").icon(IconName::ArrowDown).disabled(pos + 1 >= secs.len()).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.step_section(&d, 1, cx);
+                    })))
+                    .entry(MenuSeparator)
+                    .entry(MenuItem::new("Exportar sección…").icon(IconName::Upload).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.open_export(Some(&e), cx);
+                    })))
+                    .entry(MenuItem::new("Pasar a una libreta nueva…").icon(IconName::BookOpen).on_click(cx.listener(move |this, _, _, cx| {
+                        this.close_menu(cx);
+                        this.open_section_to_notebook(&n, cx);
+                    })))
+                    .entry(MenuSeparator)
+                    .entry(MenuItem::new("Borrar sección…").icon(IconName::Trash2).danger(true).on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_menu(cx);
+                        if let Some(ix) = this.rows.iter().position(|r| r.id == x) {
+                            this.ask_trash(ix, window, cx);
+                        }
+                    })))
+            }
             MenuKind::PageMore => {
                 let (can_undo, can_redo, locked) = {
                     let p = self.page.read(cx);
@@ -965,7 +1140,9 @@ impl FolioApp {
         let target = self.trash_target.as_ref().and_then(|(id, _)| self.rows.iter().position(|r| &r.id == id));
         let folder = target.is_some_and(|ix| self.rows[ix].folder);
         let full_folder = self.trash_target_is_full_folder();
-        let dialog = if full_folder {
+        let dialog = if let (Some(fate), Some(ix)) = (self.tree_ui.section_fate.clone(), target) {
+            self.render_section_delete(ix, fate, &title, cx)
+        } else if full_folder {
             // A folder that holds pages: keep them (one level up) or send everything to the trash.
             let t = tokens(cx).clone();
             let option = |id: &'static str, icon: IconName, label: &'static str, detail: &'static str| {
@@ -1031,6 +1208,69 @@ impl FolioApp {
                 .child(dialog)
                 .into_any_element(),
         )
+    }
+
+    /// «Borrar sección…»: where its pages go (each other section, out of sections when it is the last one,
+    /// or the trash), then «Borrar sección».
+    fn render_section_delete(&self, ix: usize, fate: crate::tree_ui::SectionFate, title: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        use crate::tree_ui::SectionFate;
+        let t = tokens(cx).clone();
+        let id = self.rows[ix].id.clone();
+        let pages = self.section_pages(ix).len();
+        let mut choices: Vec<(SectionFate, SharedString, SharedString, IconName)> = Vec::new();
+        if pages > 0 {
+            for r in self.other_sections(&id) {
+                let row = &self.rows[r];
+                let name = match &row.emoji {
+                    Some(e) => format!("{e} {}", row.display_title()),
+                    None => row.display_title().to_string(),
+                };
+                choices.push((SectionFate::To(row.id.clone()), format!("Moverlas a «{name}»").into(), "Van al final de esa sección.".into(), IconName::ArrowRight));
+            }
+            if choices.is_empty() {
+                choices.push((SectionFate::Loose, "Dejarlas sueltas".into(), "La libreta se queda sin secciones, como antes.".into(), IconName::FileText));
+            }
+        }
+        choices.push((
+            SectionFate::Trash,
+            if pages > 0 { "Mandarlas a la papelera".into() } else { "Mandar la sección a la papelera".into() },
+            "Se pueden recuperar desde la papelera.".into(),
+            IconName::Trash2,
+        ));
+        let list = choices.into_iter().enumerate().map(|(n, (f, label, detail, icon))| {
+            let on = f == fate;
+            let danger = f == SectionFate::Trash;
+            let mut row = ListRow::new(label).id(SharedString::from(format!("section-fate-{n}"))).icon(icon).secondary(detail).selected(on).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.tree_ui.section_fate = Some(f.clone());
+                    cx.notify();
+                },
+            ));
+            if danger {
+                row = row.icon_color(t.danger);
+            }
+            row
+        });
+        let subtitle = match pages {
+            0 => "No tiene páginas.".to_string(),
+            1 => "Tiene 1 página de primer nivel. ¿Qué hacemos con ella?".to_string(),
+            n => format!("Tiene {n} páginas de primer nivel. ¿Qué hacemos con ellas?"),
+        };
+        Dialog::new(format!("Borrar «{title}»"))
+            .subtitle(subtitle)
+            .icon(IconName::Layers, false)
+            .layer(true)
+            .leaving(!self.trash_dialog.is_open())
+            .epoch(self.trash_dialog.epoch())
+            .on_backdrop_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx)))
+            .child(div().id("section-fates").max_h(px(260.)).overflow_y_scroll().flex().flex_col().gap(t.space_1).children(list))
+            .action(DialogButton::new("Cancelar").on_click(cx.listener(|this, _, window, cx| this.cancel_trash(window, cx))))
+            .action(
+                DialogButton::new("Borrar sección")
+                    .kind(folio_ui::overlays::DialogButtonKind::Danger)
+                    .on_click(cx.listener(|this, _, window, cx| this.do_trash(window, cx))),
+            )
+            .into_any_element()
     }
 
     /// Modo zen's way out, top right: it shows while the mouse moves and fades once it is still.
@@ -1132,9 +1372,11 @@ impl Render for FolioApp {
             .h_full()
             .flex()
             .flex_col()
-            .bg(t.bg_content)
-            .children(fold(self.render_tabs(cx, &t), None, Some(t.tab_strip_height)));
-        let view = window.viewport_size();
+            .bg(t.bg_content);
+        let tabs = self.render_tabs(cx, &t);
+        let title = self.render_title_row(tabs, &t, window, cx);
+        let title = fold(title, None, Some(t.tab_strip_height));
+        let view = window.viewport_size() - crate::window_frame::taken(window);
         let area = gpui::size(view.width - t.sidebar_width, view.height - t.tab_strip_height - t.status_bar_height);
         main = match self.render_screen(area, cx) {
             Some(screen) => main.child(screen),
@@ -1214,14 +1456,16 @@ impl Render for FolioApp {
             .size_full()
             .relative()
             .flex()
-            .flex_row()
+            .flex_col()
             .bg(t.bg_window)
+            .when_some(crate::window_frame::corner(window), |d, r| d.rounded_t(r))
             .text_color(t.text)
             .font_family(t.sans.clone())
             .text_size(t.text_md)
-            .children(sidebar)
-            .child(main)
-            .children(panel);
+            // The title row over everything (`titlebar.rs`), then sidebar | main | side panel.
+            .children(title)
+            .child(div().flex_1().min_h_0().w_full().flex().flex_row().children(sidebar).child(main).children(panel));
+        root = crate::app_menu::bind(root, cx);
         if cfg!(debug_assertions) {
             root = root.on_key_down(cx.listener(Self::debug_key));
         }
@@ -1229,6 +1473,9 @@ impl Render for FolioApp {
             root = root.child(exit);
         }
         if let Some(menu) = self.render_menu(&t, cx) {
+            root = root.child(menu);
+        }
+        if let Some(menu) = self.render_app_menu(cx) {
             root = root.child(menu);
         }
         if let Some(pop) = self.render_row_icon_pop(cx) {
@@ -1288,14 +1535,16 @@ impl Render for FolioApp {
         let root = root.children(crate::onb_scene::preview::overlay(window, cx));
         // Painted last: marks the end of the frame's CPU work.
         // (and tells Quill's mascots that a frame was drawn: one no longer painted stops its clock)
-        root.child(
+        let root = root.child(
             canvas(|_, _, _| (), move |_, _, window, cx| {
                 perf.borrow_mut().end_frame();
                 crate::quill::mascot::frame_drawn(window, cx);
             })
             .absolute()
             .size_0(),
-        )
+        );
+        // Linux with client-side decorations: Folio's frame around it all (`window_frame.rs`).
+        crate::window_frame::wrap(root.into_any_element(), window)
     }
 }
 

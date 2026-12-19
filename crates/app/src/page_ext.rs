@@ -186,6 +186,8 @@ pub struct PageExt {
     pub db: crate::database::host::DbState,
     /// The Mermaid diagram shown full screen (see `formula_view.rs`).
     pub fm: crate::formula_view::FullState,
+    /// The page just opened: a block marked "Ocupar toda la página" still has to fill it (see `full_page.rs`).
+    pub full_page_pending: bool,
 }
 
 impl PageExt {
@@ -215,6 +217,7 @@ impl PageExt {
             composites: Default::default(),
             db: crate::database::host::DbState::new(),
             fm: crate::formula_view::FullState::new(),
+            full_page_pending: false,
         }
     }
 }
@@ -571,6 +574,17 @@ impl PageView {
                         folio_ui::overlays::MenuItem::new("Convertir en").icon(IconName::RefreshCw).on_click(cx.listener(
                             move |this, _, _, cx| this.open_block_menu(uid, MenuKind::Convert, pos, cx),
                         )),
+                    );
+                }
+                if n == 1 && crate::full_page::can(&self.doc.blocks[ix]) {
+                    menu = menu.entry(
+                        folio_ui::overlays::MenuItem::new("Ocupar toda la página")
+                            .icon(IconName::Maximize2)
+                            .checked(crate::full_page::is_on(&self.doc.blocks[ix]))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_block_menu(cx);
+                                this.toggle_full_page(uid, window, cx);
+                            })),
                     );
                 }
                 menu = self.composite_menu_entries(menu, uid, group, cx);

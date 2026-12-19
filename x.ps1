@@ -1,6 +1,18 @@
 # Runs cargo with the MSVC toolchain environment set up by hand
 # (VsDevCmd.bat fails on this machine, and rustc does not auto-detect VS 2026).
 # Usage: ./x.ps1 run -p folio-app     (any cargo arguments)
+# Never fill the disk (owner, 2026-12-19: a full disk locked Windows up). A fresh worktree's first build
+# takes ~25 GB, so refuse to run cargo with less than 30 GB free on this checkout's drive.
+$drive = (Get-Item $PSScriptRoot).PSDrive
+if ($drive.Free -lt 30GB) {
+    Write-Error ("Only {0:N1} GB free on {1}: — need 30 GB. Delete finished worktrees and their target folders first (see CLAUDE.md, 'Disco')." -f ($drive.Free / 1GB), $drive.Name)
+    exit 1
+}
+# Agent worktrees (where .git is a file, not the main checkout's folder) build with line tables only, like CI:
+# about half the target size, same code; only full debugger info is lost. An explicit setting wins.
+if ((Test-Path (Join-Path $PSScriptRoot ".git") -PathType Leaf) -and -not $env:CARGO_PROFILE_DEV_DEBUG) {
+    $env:CARGO_PROFILE_DEV_DEBUG = "line-tables-only"
+}
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { Write-Error "Visual Studio C++ build tools not found"; exit 1 }
 $msvc = Get-ChildItem (Join-Path $vs "VC\Tools\MSVC") | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName

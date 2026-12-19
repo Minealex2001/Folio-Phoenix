@@ -5,6 +5,8 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod app_menu;
+mod app_menu_ui;
 mod crash;
 mod crash_ui;
 mod formula_view;
@@ -18,7 +20,9 @@ mod autostart;
 mod wording;
 mod instance;
 mod shell;
+mod titlebar;
 mod tray;
+mod window_frame;
 mod field;
 mod textarea;
 mod quill;
@@ -154,6 +158,7 @@ mod doc;
 mod edit;
 mod editor;
 mod fold;
+mod full_page;
 mod inline_math;
 mod heights;
 mod history;
@@ -422,15 +427,22 @@ fn main() {
         canvas_view::bind_keys(cx);
         app::bind_keys(cx);
 
+        crate::app_menu::install(cx);
+
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let row = folio_ui::tokens(cx).tab_strip_height;
         let perf = Rc::new(RefCell::new(perf::Perf::default()));
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // Folio draws its own title bar on the three systems (`titlebar.rs`, `window_frame.rs`).
                 titlebar: Some(TitlebarOptions {
                     title: Some(theme::window_title().into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(titlebar::traffic_light_position(row)),
                 }),
+                app_owns_titlebar_drag: true,
+                window_decorations: Some(gpui::WindowDecorations::Client),
                 focus: !background,
                 // `--background` (autostart): only the tray icon until the user opens the window.
                 show: !background,
@@ -461,6 +473,8 @@ fn main() {
                         if window.is_window_active() {
                             shell::show_if_hidden(cx);
                         }
+                        // The title bar dims with the window.
+                        cx.notify();
                     })
                     .detach();
                     FolioApp::new(startup, perf, settings_dir, cx)

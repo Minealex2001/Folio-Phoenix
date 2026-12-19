@@ -23,6 +23,8 @@ mod pagemeta;
 mod quill;
 mod quill_memory;
 mod secrets;
+mod sections;
+pub use sections::FIRST_SECTION;
 mod store;
 mod trash;
 mod trashops;

@@ -716,6 +716,7 @@ impl PageView {
         self.heights.borrow_mut().clear();
         self.rows_dirty = true;
         self.state = PageState::Ready;
+        self.ext.full_page_pending = true;
         self.timings = Some(Timings {
             load,
             first_frame: None,
@@ -2129,6 +2130,7 @@ impl Render for PageView {
         if (self.rows_dirty || self.ext.db.dirty) && matches!(self.state, PageState::Ready) {
             self.refresh_databases(window, cx);
         }
+        self.apply_full_page(window, cx);
         self.sync_composite_focus(window, cx);
         if self.rows_dirty {
             let m = self.page_metrics(cx);

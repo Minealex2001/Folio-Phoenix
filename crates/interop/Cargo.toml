@@ -29,6 +29,11 @@ resvg = { version = "0.49", default-features = false, features = ["text", "syste
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "png-format"] }
 # Equations and Mermaid diagrams drawn in HTML (SVG) and PDF (sharp PNG) exports.
 folio-formula = { path = "../formula" }
+# OneNote notebooks (.one, .onetoc2, .onepkg through the `cab` crate), read only. MPL-2.0: file-level
+# copyleft, used unmodified as a dependency. typed-path and time: the types its API takes and returns.
+onenote_parser = { version = "2.1", features = ["onepkg"] }
+typed-path = "0.12"
+time = "0.3"
 
 [dev-dependencies]
 tempfile = "3"

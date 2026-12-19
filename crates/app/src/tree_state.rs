@@ -2,6 +2,7 @@
 //! kept it per notebook too). Stored like the side panel's state: in the notebook's own `kv` table
 //! (`ui.tree_expanded`, a JSON list of page ids), so it travels with the notebook, is encrypted with
 //! it, and holds no titles. Ids of pages that no longer exist are dropped whenever the tree is read.
+//! A section is the other way round (sections start open): its id here means it is folded.
 
 use std::collections::HashSet;
 

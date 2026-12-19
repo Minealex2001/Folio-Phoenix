@@ -118,6 +118,13 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   preguntar» y sus calendarios, proveedores en la nube aceptados por Quill, «Aprender de» y servidores MCP externos en uso.
   Se guardan en la libreta (kv `settings.notebook`); los ficheros globales guardan el valor de partida de una libreta
   nueva. En Ajustes llevan la marca «Solo esta libreta» (`notebook_prefs::chip`). Lo demás es global.
+- **Secciones por libreta** (dueño, 2026-12-19, como los teamspaces de Notion; detalle en el plan): una sección es una
+  página de primer nivel con `isSection` (`crates/store/src/sections.rs`). Con secciones, ninguna otra página va en la
+  raíz (`create_page(None)` va a la primera sección). Importar de Notion: cada teamspace, una sección o su libreta.
+- **Barra de título y menús propios** (dueño, 2026-12-19, maqueta `crates/ui/mockup/marco/`; detalle en el plan): la tira de
+  pestañas es la barra de título en los tres sistemas (`titlebar.rs`, `window_frame.rs` para el marco de Linux). Un solo
+  menú (`app_menu.rs`): barra de menús y Dock en macOS, botón «≡» (y F10) en Windows y Linux. Entradas nuevas del menú
+  van ahí, no en otro sitio. Sin probar en la app con ratón; macOS y Linux «solo compila».
 - Los controles que vayan abajo a la derecha dejan sitio a Quill (`Look::button_width`, `corner_height`).
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión
@@ -242,6 +249,21 @@ interfaz de proveedor (`folio-core::calendar`, `CalendarProvider` + registro; IC
 pantalla ni en el almacén puede dar por hecho que la fuente es ICS. Las reuniones guardan el identificador
 del evento externo y su proveedor.
 
+## Disco (dueño, 2026-12-19: «que no vuelva a ocurrir nunca, jamás»)
+
+El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya terminados y Windows se quedó bloqueado. Normas:
+
+- Cada copia de trabajo (worktree) con su `target` ocupa unos **25 GB** en la primera compilación. Antes de lanzar
+  agentes con copia propia, comprobar el espacio libre: hace falta **30 GB por cada copia nueva más 30 GB de margen**.
+  Si no hay, se lanzan menos agentes a la vez o se libera antes.
+- `./x.ps1` se niega a compilar con menos de 30 GB libres en su disco. No saltárselo.
+- En las copias de los agentes (donde `.git` es un fichero), `./x.ps1` compila con `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, como la CI: el `target` ocupa más o menos la mitad y el código es el mismo. La copia principal sigue con depuración completa.
+- **En cuanto se fusiona el trabajo de un agente, se borra su copia y su rama** (`git worktree remove --force`,
+  `git branch -D`, `git worktree prune`). También las copias de fusión (como `fobs`) una vez subida la rama. No se
+  dejan copias «por si acaso»: la rama subida o el commit ya lo guardan.
+- Carpetas de prueba (`--data-dir`, salidas de `kdrive`/`idrive`, capturas): se borran al acabar la prueba.
+- Al terminar una tanda de agentes y antes de dar el trabajo por cerrado, `git worktree list` y espacio libre.
+  Los agentes lo llevan en su encargo: borrar sus datos temporales al terminar.
 ## Compilar y ejecutar
 
 - Solo con `./x.ps1 <argumentos de cargo>` desde PowerShell en la raíz de `Octavo`
@@ -272,6 +294,11 @@ del evento externo y su proveedor.
 
 ## Probar en la app
 
+- **Todo el flujo de una vez** (dueño, 2026-12-19): se abre la app **una sola vez** y se recorre el flujo entero
+  hasta el final, con todas las capturas que hagan falta (`snap:` en la misma `-Seq`). Nunca abrir, hacer un
+  paso o una captura, cerrar y volver a abrir para el siguiente: gasta recursos y tiempo. Solo se reabre si la
+  prueba es justo eso (reinicio, segunda instancia, recuperar tras un cierre) o si la app se ha caído.
+  Vale también para los subagentes: ponerlo en sus encargos.
 - Guiones en `tools/ui-test/` (PID propio, `PrintWindow` + `PostMessage`):
   - `kdrive.ps1 -Exe -ExeArgs @('--data-dir',…) -Out -Seq -Wait`: una ventana. Verbos separados por `|`:
     `click:x,y`, `hold:x,y` (pulsación lenta), `move:x,y` (pasar el ratón sin pulsar), `rhold:`, `drag:`, `scroll:x,y,n`, `key:N`, `text:`,
@@ -296,7 +323,7 @@ del evento externo y su proveedor.
   (aprender en segundos), `FOLIO_QUILL_TEST_SERVER=http://127.0.0.1:<puerto>` (proveedores reales contra un
   servidor de imitación), `FOLIO_TEST_NO_KEYRING=1`, `FOLIO_TEST_PASTE_TEXT=<fichero>`, `FOLIO_TEST_AREA_DRAFT`,
   `FOLIO_TEST_OEMBED=http://127.0.0.1:<puerto>` (solo debug: las consultas oEmbed de la vista previa de `embed`/`spotify` van a `/youtube`, `/vimeo` y `/spotify` de un servidor local; ver `embed_preview.rs`),
-  `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
+  `FOLIO_TEST_ONENOTE_DIR=<carpeta>` (muestras públicas de OneNote para `onenote_samples_from_env`), `FOLIO_TEST_PICK_MODEL=<fichero>` («Importar desde un fichero» de modelos), `FOLIO_BACKUP_DIR` (los guiones de `tools/ui-test` ya lo mandan a una carpeta temporal), `FOLIO_QUILL_IDLE_SECS`, `FOLIO_QUILL_SLEEP_SECS=<s>` (la mascota se duerme antes), `FOLIO_START_VIEW=quill`, `FOLIO_SEED_DIR` + `FOLIO_SEED_PAGES` (libreta de prueba),
   `FOLIO_LLM_WORKER` / `FOLIO_LLAMA_DIR`,
   `FOLIO_CAL_EXPORT_DIR`, `FOLIO_DEBUG_SAVE_DIR`, `FOLIO_TEST_PASTE_URL`, `FOLIO_TEST_PASTE_EMPTY`,
   `FOLIO_TEST_NO_CLIPBOARD=1`, `FOLIO_FAKE_SYSCAL=<json>` (calendario del sistema simulado; cada evento admite `attendees`), y el actualizador contra un servidor local (solo debug):
@@ -408,11 +435,18 @@ Sin verificar o verde:
   una ranura externa; la DEK nunca se guarda fuera. Cambiar la contraseña lo apaga; papelera y borrado borran la
   entrada; nada en las copias. Linux probado en CI (gnome-keyring, Xvfb) y a mano; macOS: llavero probado en CI,
   Touch ID solo compila; Windows Hello solo compila: los pasos para el dueño están en el documento.
+- **Importar una libreta solo crea una libreta nueva** (dueño, 2026-12-19): dentro de una libreta, «Importar páginas…»
+  acepta solo `.md`, `.txt` y `.csv` sueltos; OneNote, Notion, Obsidian, una carpeta o un ZIP se ofrecen como libreta
+  nueva (`impex_ui.rs`, `Phase::IsNotebook`). Plan de Obsidian: `docs/PLAN_OBSIDIAN.md`.
+- **Obsidian** (dueño, 2026-12-19, plan en `docs/PLAN_OBSIDIAN.md`): «Página incrustada» como bloque nuevo que muestra
+  la página dentro de la página, en vivo (por defecto; en Ajustes › Editor se puede ver como enlace). El lienzo tiene
+  que poder hacer lo de Obsidian (tarjetas de página, de enlace, Markdown, lados de las flechas, grupos): «importante».
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);
   importa Markdown/Obsidian y el ZIP de Notion. Entradas: menú de la página, menú de libretas y pantalla
-  de nueva libreta. Pruebas con variables de entorno en lugar de los selectores nativos. Sin verificar:
+  de nueva libreta. Pruebas con variables de entorno en lugar de los selectores nativos. OneNote (2026-12-19,
+  `onenote.rs`): `.one`, `.onetoc2`, `.onepkg` y el ZIP de la web, sin internet; detalle en el plan. Sin verificar:
   una exportación real de Notion (solo un ejemplo hecho a mano), cancelar una exportación, una libreta
   cifrada de verdad, los selectores de fichero nativos. El PDF no lleva enlaces entre páginas, no parte
   palabras y una fila larga de tabla no se divide.

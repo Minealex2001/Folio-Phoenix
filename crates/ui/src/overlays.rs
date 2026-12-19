@@ -791,8 +791,12 @@ pub struct MenuItem {
     checked: bool,
     disabled: bool,
     danger: bool,
+    submenu: bool,
     on_click: Option<ClickHandler>,
+    on_hover: Option<HoverHandler>,
 }
+
+type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 impl MenuItem {
     /// An item with this label (the label doubles as its element id).
@@ -807,7 +811,9 @@ impl MenuItem {
             checked: false,
             disabled: false,
             danger: false,
+            submenu: false,
             on_click: None,
+            on_hover: None,
         }
     }
     /// Override the element id (when two menus share labels).
@@ -848,6 +854,16 @@ impl MenuItem {
     /// Called when the item is clicked.
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
+        self
+    }
+    /// Opens a submenu: a chevron at the right instead of a shortcut.
+    pub fn submenu(mut self, submenu: bool) -> Self {
+        self.submenu = submenu;
+        self
+    }
+    /// Called when the pointer enters (`true`) or leaves (`false`) the row (to open a submenu).
+    pub fn on_hover(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Rc::new(f));
         self
     }
 }
@@ -1010,11 +1026,16 @@ impl RenderOnce for Menu {
                         .children(item.icon.map(|i| lively(Icon::new(i).size(t.icon_md).color(icon_fg), i, live)))
                         .child(div().flex_1().truncate().child(item.label))
                         .children(item.shortcut.map(|s| div().text_size(t.text_caption).text_color(t.text_faint).child(s)))
-                        .children(item.checked.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)));
+                        .children(item.checked.then(|| Icon::new(IconName::Check).size(t.icon_sm).color(t.accent)))
+                        .children(item.submenu.then(|| Icon::new(IconName::ChevronRight).size(t.icon_sm).color(icon_fg)));
                     let feel = Feel { active_bg: Some(if item.danger { mix(t.danger, base, 0.22) } else { t.chip }), ..Feel::none() };
                     let state = state.clone();
+                    let on_hover = item.on_hover.filter(|_| !item.disabled);
                     interactive(row, &t, item.disabled, Some(item.on_click.unwrap_or_else(noop_handler)), feel)
-                        .on_hover(move |on, _, cx| {
+                        .on_hover(move |on, window, cx| {
+                            if let Some(f) = &on_hover {
+                                f(*on, window, cx);
+                            }
                             state.update(cx, |s, cx| {
                                 if *on {
                                     s.over = Some(ix);

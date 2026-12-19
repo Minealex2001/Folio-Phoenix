@@ -33,8 +33,15 @@ impl Store {
     /// children of an existing parent). `cancelled` is polled between pages: when it returns true
     /// the transaction is rolled back and an error returned.
     pub fn insert_pages(&mut self, pages: &[NewPage], cancelled: &dyn Fn() -> bool) -> Result<usize> {
+        self.insert_pages_gathering(pages, None, cancelled)
+    }
+
+    /// [`insert_pages`](Self::insert_pages), and, in the same transaction, the live pages that were at the top
+    /// move, in their order, into `gather` (one of `pages`, at the top): an import that brings a notebook's
+    /// first sections puts what was there in a section of its own.
+    pub fn insert_pages_gathering(&mut self, pages: &[NewPage], gather: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<usize> {
         let t0 = std::time::Instant::now();
-        let r = self.insert_pages_inner(pages, cancelled);
+        let r = self.insert_pages_inner(pages, gather, cancelled);
         match &r {
             Ok(n) => folio_log::info("import: pages inserted", &[("pages", (*n).into()), ("requested", pages.len().into()), ("ms", folio_log::since(t0))]),
             Err(e) => folio_log::warn("import: pages not inserted (rolled back)", &[("requested", pages.len().into()), ("sqlite", crate::store::sqlite_code(e)), ("error", folio_log::err(e)), ("ms", folio_log::since(t0))]),
@@ -42,9 +49,26 @@ impl Store {
         r
     }
 
-    fn insert_pages_inner(&mut self, pages: &[NewPage], cancelled: &dyn Fn() -> bool) -> Result<usize> {
+    fn insert_pages_inner(&mut self, pages: &[NewPage], gather: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<usize> {
         let actor = self.actor.clone();
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(g) = gather {
+            if !pages.iter().any(|p| p.id == g && p.parent.is_none()) {
+                bail!("the page to gather into is not a new page at the top");
+            }
+            // The same notion of "at the top" as `move_page`. Sort keys stay: the order is kept.
+            let moved: Vec<String> = tx
+                .prepare(
+                    "SELECT id FROM pages WHERE trashed_at IS NULL AND (parent_id IS NULL OR parent_id = '' OR parent_id = id
+                       OR NOT EXISTS (SELECT 1 FROM pages q WHERE q.id = pages.parent_id AND q.trashed_at IS NULL))",
+                )?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for id in &moved {
+                tx.execute("UPDATE pages SET parent_id = ?1 WHERE id = ?2", params![g, id])?;
+                log_op(&tx, &actor, Some(id), None, "page.move", Some(&serde_json::json!({ "parent": g }).to_string()))?;
+            }
+        }
         // Sort keys per sibling group.
         let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
         let mut gix: HashMap<Option<&str>, usize> = HashMap::new();
@@ -170,5 +194,25 @@ mod tests {
         assert!(s.insert_pages(&more, &|| { n.set(n.get() + 1); n.get() > 1 }).is_err());
         assert_eq!(s.counts().unwrap(), before);
         assert!(!s.page_op_times().unwrap().contains_key("a"), "an import is not an edit");
+    }
+
+    #[test]
+    fn gathering_the_top_pages_is_part_of_the_insert() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::create(dir.path().join("g.folio"), StoreOptions::default()).unwrap();
+        let a = s.create_page(None, "A").unwrap();
+        s.create_page(None, "B").unwrap();
+        let mut sec = page("sec", None, &[]);
+        sec.extra.insert("isSection".into(), Value::Bool(true));
+        let pages = vec![sec.clone(), page("t", None, &[])];
+        let before = s.page_tree().unwrap().len();
+        let n = std::cell::Cell::new(0);
+        assert!(s.insert_pages_gathering(&pages, Some("sec"), &|| { n.set(n.get() + 1); n.get() > 1 }).is_err());
+        assert_eq!(s.page_tree().unwrap().len(), before);
+        assert_eq!(s.page_meta(&a.id).unwrap().unwrap().parent_id, None, "rolled back");
+        assert!(s.insert_pages_gathering(&pages, Some("t2"), &|| false).is_err());
+        s.insert_pages_gathering(&pages, Some("sec"), &|| false).unwrap();
+        let tree: Vec<(String, u32)> = s.page_tree().unwrap().into_iter().map(|e| (e.meta.title, e.depth)).collect();
+        assert_eq!(tree, vec![("sec".into(), 0), ("A".into(), 1), ("B".into(), 1), ("t".into(), 0)]);
     }
 }
