@@ -230,8 +230,8 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
                 let hit = hit_display_index(&layout, ev.position);
                 // A chip opens its page (Ctrl+click: in a new tab); a missing page is plain text.
                 if let Some(m) = hit.and_then(|h| mention::hit(&spans, h)).filter(|m| !m.missing) {
-                    let (id, new_tab) = (m.page.clone(), ev.modifiers.control || ev.modifiers.platform);
-                    page.update(cx, |page, cx| page.open_mention(id, new_tab, cx)).ok();
+                    let (id, block, new_tab) = (m.page.clone(), m.block.clone(), ev.modifiers.control || ev.modifiers.platform);
+                    page.update(cx, |page, cx| page.open_link_target(id, block, new_tab, cx)).ok();
                     return;
                 }
                 let hit = hit.map(|h| mention::map_back(&spans, h));
@@ -244,8 +244,8 @@ pub fn render_block(block: &DocBlock, mut rc: RowCtx<'_>) -> AnyElement {
                 let hit = hit_display_index(&layout2, ev.position);
                 if let Some(m) = hit.and_then(|h| mention::hit(&spans2, h)).filter(|m| !m.missing) {
                     cx.stop_propagation();
-                    let id = m.page.clone();
-                    page2.update(cx, |page, cx| page.open_mention(id, true, cx)).ok();
+                    let (id, block) = (m.page.clone(), m.block.clone());
+                    page2.update(cx, |page, cx| page.open_link_target(id, block, true, cx)).ok();
                 }
             })
             .child(el)

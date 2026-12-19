@@ -159,7 +159,9 @@ impl PageView {
                 if self.ext.k.cv.full.is_some() {
                     self.set_canvas_fullscreen(uid, false, window, cx);
                 }
-                cx.emit(crate::page::PageEvent::OpenPage { page_id: id.clone() });
+                // A page id, or a whole `folio://open/<id>#<block>` address from a card's link.
+                let (page, block) = crate::mention::target_of(id).unwrap_or_else(|| (id.clone(), None));
+                self.open_link_target(page, block, false, cx);
             }
             CanvasEvent::PageCreated(id) => {
                 cx.emit(crate::page::PageEvent::PageCreated);

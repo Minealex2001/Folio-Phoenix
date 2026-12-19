@@ -539,6 +539,14 @@ impl PageView {
                         },
                     )),
                 );
+                if n == 1 && !self.doc.blocks[ix].id.is_empty() {
+                    menu = menu.entry(folio_ui::overlays::MenuItem::new("Copiar enlace al bloque").icon(IconName::Link).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.close_block_menu(cx);
+                            this.copy_block_link(uid, cx);
+                        },
+                    )));
+                }
                 // Quill on these blocks (the same as Ctrl+J on the selection): only on a run of text blocks.
                 let quill_ok = if group { self.quill_sel_blocks().is_some() } else { self.doc.blocks[ix].kind.is_text() };
                 if crate::quill::inline_view::status(cx).on() {
@@ -884,11 +892,35 @@ impl PageView {
         cx.emit(if new_tab { PageEvent::OpenPageInNewTab { page_id } } else { PageEvent::OpenPage { page_id } });
     }
 
+    /// «Copiar enlace al bloque»: `folio://open/<page>#<block>` goes to the clipboard; pasted in Folio it becomes
+    /// a link labelled «Página › start of the block…» ([`LastBlockLink`]).
+    pub(crate) fn copy_block_link(&mut self, uid: u64, cx: &mut Context<Self>) {
+        let (Some(page), Some(ix)) = (self.page_id().map(str::to_string), self.doc.index_of(uid)) else { return };
+        let b = &self.doc.blocks[ix];
+        if b.id.is_empty() {
+            return;
+        }
+        let uri = mention::block_uri(&page, &b.id);
+        let text = if b.kind.is_text() { b.display().to_string() } else { String::new() };
+        let label = mention::block_label(&self.title, &text);
+        cx.set_global(LastBlockLink { uri: uri.clone(), label });
+        crate::selection::port(cx).write(gpui::ClipboardItem::new_string(uri), cx);
+        cx.emit(PageEvent::Notice { message: "Enlace al bloque copiado.".into(), error: false, open: None });
+    }
+
+    /// A link to a page, or to one of its blocks (the page opens there and the block glows).
+    pub(crate) fn open_link_target(&mut self, page_id: String, block: Option<String>, new_tab: bool, cx: &mut Context<Self>) {
+        match block {
+            Some(block) => cx.emit(PageEvent::OpenBlock { page_id, block, new_tab }),
+            None => self.open_mention(page_id, new_tab, cx),
+        }
+    }
+
     /// Ctrl+click on a folded link of the block being edited: a mention opens its page in a new
     /// tab; a web or mail address opens in the system's handler.
     pub(crate) fn open_edited_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        if let Some(id) = mention::page_id_of(url) {
-            self.open_mention(id, true, cx);
+        if let Some((id, block)) = mention::target_of(url) {
+            self.open_link_target(id, block, true, cx);
         } else if ["http://", "https://", "mailto:"].iter().any(|p| url.to_ascii_lowercase().starts_with(p)) {
             cx.open_url(url);
         }
@@ -1664,3 +1696,11 @@ mod tests {
         assert!(matches!(&ops[0], crate::edit::BlockOp::Move { id, .. } if id == "p_b0"));
     }
 }
+
+/// The last «Copiar enlace al bloque»: a paste of that address writes the link with this label.
+pub(crate) struct LastBlockLink {
+    pub(crate) uri: String,
+    pub(crate) label: String,
+}
+
+impl gpui::Global for LastBlockLink {}

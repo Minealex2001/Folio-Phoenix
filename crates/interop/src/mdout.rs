@@ -26,6 +26,11 @@ pub trait Links {
     fn embedded_block(&self, _block_id: &str) -> bool {
         false
     }
+    /// What a link to this block writes after `#`: `^id`, a heading's text, or (HTML) the block's anchor.
+    /// `None`: the link goes to the page.
+    fn block_fragment(&self, _block_id: &str) -> Option<String> {
+        None
+    }
     /// A canvas block written as a JSON Canvas file next to the page: the name to embed with
     /// `![[…]]` (Obsidian's way). `None`: drawn as a picture in the Markdown.
     fn canvas(&mut self, _text: &str) -> Option<String> {
@@ -42,8 +47,13 @@ struct Rewrites<'a> {
 impl Rewrites<'_> {
     fn dest(&mut self, url: &str) -> Option<String> {
         let u = url.trim();
-        let new = if let Some(id) = u.strip_prefix("folio://open/") {
-            self.links.page(&crate::names::decode_percent(id)).map(|p| encode_path(&p))
+        let new = if let Some(rest) = u.strip_prefix("folio://open/") {
+            let (id, frag) = rest.split_once('#').unwrap_or((rest, ""));
+            let frag = (!frag.is_empty()).then(|| self.links.block_fragment(&crate::names::decode_percent(frag))).flatten();
+            self.links.page(&crate::names::decode_percent(id)).map(|p| match frag {
+                Some(f) => format!("{}#{}", encode_path(&p), encode_path(&f)),
+                None => encode_path(&p),
+            })
         } else if u.starts_with("attachments/") {
             self.links.asset(u).map(|p| encode_path(&p))
         } else {

@@ -115,6 +115,50 @@ fn vault_embeds_anchors_inline_properties_and_folders() {
     assert_eq!(e2[0]["pageId"], json!(tid2), "{idx2:#?}");
 }
 
+#[test]
+fn links_to_blocks_and_headings_import_and_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path().join("Bóveda");
+    w(&v, ".obsidian/app.json", b"{}");
+    w(&v, "Tarea.md", "# Tarea\n\nIntro.\n\n## Detalle\n\nSolo esto.\n\nBloque marcado ^t1\n".as_bytes());
+    w(&v, "Nota.md", "Ver [[Tarea#^t1]], [[Tarea#Detalle|el detalle]], [[Tarea#^nada]] y [md](Tarea.md#^t1).\n".as_bytes());
+    let mut s = Store::create(dir.path().join("o.folio"), StoreOptions::default()).unwrap();
+    let r = import(&mut s, &ImportOptions { sources: vec![v], temp_dir: Some(dir.path().to_path_buf()), ..Default::default() }, &Progress::new()).unwrap();
+    assert!(r.approximations.lines().join("\n").contains("no se encontró: llevan a la página"));
+    let (tid, tarea) = blocks_of(&s, "Tarea");
+    let marked = tarea.iter().find(|b| b.text == "Bloque marcado").unwrap();
+    let detalle = tarea.iter().find(|b| b.kind == "h2" && b.text == "Detalle").unwrap();
+    let (_, nota) = blocks_of(&s, "Nota");
+    let text = &nota[0].text;
+    assert_eq!(text.matches(&format!("folio://open/{tid}#{})", marked.id)).count(), 2, "{text}");
+    assert!(text.contains(&format!("[el detalle](folio://open/{tid}#{})", detalle.id)), "{text}");
+    assert!(text.contains(&format!("(folio://open/{tid})")), "a missing ^id links to the page: {text}");
+    assert!(!text.contains("#@"), "{text}");
+
+    // Markdown: `Tarea.md#^id` with a `^id` on the block, `Tarea.md#Detalle` for the heading.
+    let out = dir.path().join("md");
+    let rep = export(&s, &ExportOptions { format: ExportFormat::Markdown, scope: ExportScope::Notebook, dest: out.clone(), zip: false, notebook_name: "x".into() }, &Progress::new()).unwrap();
+    let read = |name: &str| std::fs::read_to_string(find(&rep.output, name)).unwrap();
+    let md = read("Nota.md");
+    let anchor = md.split("Tarea.md#^").nth(1).and_then(|r| r.split(')').next()).expect("block link").to_string();
+    assert!(md.contains("Tarea.md#Detalle"), "{md}");
+    assert!(read("Tarea.md").contains(&format!("Bloque marcado ^{anchor}")), "{}", read("Tarea.md"));
+    // HTML: an anchor on the block and `Tarea.html#<id>`.
+    let rep_h = export(&s, &ExportOptions { format: ExportFormat::Html, scope: ExportScope::Notebook, dest: dir.path().join("html"), zip: false, notebook_name: "x".into() }, &Progress::new()).unwrap();
+    let html = std::fs::read_to_string(find(&rep_h.output, "Nota.html")).unwrap();
+    assert!(html.contains(&format!("Tarea.html#{}", marked.id)), "{html}");
+    assert!(std::fs::read_to_string(find(&rep_h.output, "Tarea.html")).unwrap().contains(&format!("<a id=\"{}\"></a>", marked.id)));
+
+    // Imported again, the links point at the new blocks.
+    let mut again = Store::create(dir.path().join("o2.folio"), StoreOptions::default()).unwrap();
+    import(&mut again, &ImportOptions { sources: vec![rep_md_root(&out)], temp_dir: Some(dir.path().to_path_buf()), ..Default::default() }, &Progress::new()).unwrap();
+    let (tid2, tarea2) = blocks_of(&again, "Tarea");
+    let m2 = tarea2.iter().find(|b| b.text == "Bloque marcado").unwrap();
+    let d2 = tarea2.iter().find(|b| b.kind == "h2").unwrap();
+    let all: String = blocks_of(&again, "Nota").1.iter().map(|b| b.text.clone()).collect();
+    assert!(all.contains(&format!("folio://open/{tid2}#{})", m2.id)) && all.contains(&format!("folio://open/{tid2}#{})", d2.id)), "{all}");
+}
+
 fn rep_md_root(out: &Path) -> PathBuf {
     out.to_path_buf()
 }

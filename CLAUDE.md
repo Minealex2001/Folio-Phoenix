@@ -445,7 +445,9 @@ Sin verificar o verde:
   (`page_embed*.rs`, vista reutilizable `PageEmbedView`), lienzo con tarjetas de página (editable dentro), enlace y
   archivo, notas en Markdown, flechas por lados, grupos y colores (`canvas_cards.rs`), y `.canvas` al importar y
   exportar (`interop/src/jsoncanvas.rs`). Resaltado (`==texto==`, `=={green}texto==`; cinco colores por
-  resaltado, «Resaltar» con el último y Ctrl+Shift+H, flecha con los colores; detalle en `docs/PLAN_OBSIDIAN.md`). Pendiente: arrastrar una página de la barra lateral al lienzo, enlaces a un bloque (`[[nota#^id]]` va a la página).
+  resaltado, «Resaltar» con el último y Ctrl+Shift+H, flecha con los colores; detalle en `docs/PLAN_OBSIDIAN.md`).
+  Enlaces a un bloque: `folio://open/<página>#<bloque>` (`mention::block_uri`, `target_of`), «Copiar enlace al bloque»
+  en el menú del bloque, `@Título#` en el buscador, importar y exportar `nota#^id` / `nota#Título`.
 - **Importar y exportar** (entregado el 2026-12-10): crate `crates/interop` (`folio-interop`),
   `crates/store/src/bulk.rs`, `impex_glue.rs`, `impex_ui.rs`. Exporta página, subárbol o libreta a
   Markdown (con marcadores `<!-- folio … -->` para lo que Markdown no expresa), HTML y PDF (printpdf);

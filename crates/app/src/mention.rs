@@ -185,6 +185,31 @@ pub fn page_id_of(href: &str) -> Option<String> {
     decode_component(rest)
 }
 
+/// `folio://open/<page>#<block>`: a link to one block of a page (a heading too: no separate syntax).
+pub fn block_uri(page_id: &str, block_id: &str) -> String {
+    format!("{}#{}", page_uri(page_id), encode_component(block_id))
+}
+
+/// The page and, for a link to one of its blocks, the block of a `folio://open/…` address.
+pub fn target_of(href: &str) -> Option<(String, Option<String>)> {
+    let page = page_id_of(href)?;
+    let block = href.trim().split_once('#').map(|(_, b)| b).filter(|b| !b.is_empty()).and_then(decode_component);
+    Some((page, block))
+}
+
+/// The label a pasted block link gets: «Página › start of the block…» (the block's plain text, cut).
+pub fn block_label(page_title: &str, block_text: &str) -> String {
+    const MAX: usize = 40;
+    let page = if page_title.trim().is_empty() { "Sin título" } else { page_title.trim() };
+    let text: String = block_text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let part = match text.char_indices().nth(MAX) {
+        Some((i, _)) => format!("{}…", text[..i].trim_end()),
+        None if text.is_empty() => "bloque".to_string(),
+        None => text,
+    };
+    format!("{page} › {part}")
+}
+
 /// The Markdown a chosen page is stored as, trailing space included.
 pub fn markdown(title: &str, page_id: &str) -> String {
     let t = title.trim();
@@ -200,6 +225,8 @@ pub struct MentionSpan {
     /// Where the chip text is in the displayed text that is drawn.
     pub new: Range<usize>,
     pub page: String,
+    /// A link to this block of the page (it keeps its own label: the page's title alone would not say which).
+    pub block: Option<String>,
     /// The page is not in the notebook (deleted or in the trash).
     pub missing: bool,
 }
@@ -225,6 +252,7 @@ pub fn substitute(
             Some(id) => {
                 let entry = dir.and_then(|d| d.get(id));
                 match (dir, entry) {
+                    (Some(_), Some(_)) if r.block.is_some() => out.push_str(&display[r.range.clone()]),
                     (Some(_), Some(e)) => match &e.emoji {
                         Some(em) => out.push_str(&format!("{em} {}", e.display_title())),
                         None => out.push_str(&format!("@{}", e.display_title())),
@@ -232,7 +260,7 @@ pub fn substitute(
                     _ => out.push_str(&display[r.range.clone()]),
                 }
                 let missing = dir.is_some() && entry.is_none();
-                spans.push(MentionSpan { orig: r.range.clone(), new: start..out.len(), page: id.to_string(), missing });
+                spans.push(MentionSpan { orig: r.range.clone(), new: start..out.len(), page: id.to_string(), block: r.block.clone(), missing });
             }
             None => out.push_str(&display[r.range.clone()]),
         }
@@ -349,8 +377,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn block_links_round_trip_and_keep_page_links() {
+        assert_eq!(block_uri("p 1", "b#2"), "folio://open/p%201#b%232");
+        assert_eq!(target_of(&block_uri("p 1", "b#2")), Some(("p 1".into(), Some("b#2".into()))));
+        assert_eq!(target_of("folio://open/abc"), Some(("abc".into(), None)));
+        assert_eq!(target_of("folio://open/abc#"), Some(("abc".into(), None)));
+        assert_eq!(page_id_of(&block_uri("abc", "x")), Some("abc".into()));
+        assert_eq!(target_of("https://e.com/#x"), None);
+        assert_eq!(block_label("Plan", "  hola\n mundo "), "Plan › hola mundo");
+        assert_eq!(block_label("", ""), "Sin título › bloque");
+        let long = "a".repeat(60);
+        assert_eq!(block_label("P", &long), format!("P › {}…", "a".repeat(40)));
+    }
+
     fn run(range: Range<usize>, mention: Option<&str>) -> InlineRun {
-        InlineRun { range, marks: Marks::default(), link: true, mention: mention.map(String::from) }
+        InlineRun { range, marks: Marks::default(), link: true, mention: mention.map(String::from), block: None }
     }
 
     #[test]

@@ -73,8 +73,10 @@ fn inline(text: &str, links: &mut PageLinks) -> String {
             t = format!("<mark style=\"background: #{r:02X}{g:02X}{b:02X}\">{t}</mark>");
         }
         if let Some(u) = &sp.link {
-            let href = if let Some(id) = u.strip_prefix("folio://open/") {
-                links.page(&crate::names::decode_percent(id)).map(|p| (encode_path(&p), true))
+            let href = if let Some(rest) = u.strip_prefix("folio://open/") {
+                let (id, frag) = rest.split_once('#').unwrap_or((rest, ""));
+                let frag = (!frag.is_empty()).then(|| links.block_fragment(&crate::names::decode_percent(frag))).flatten();
+                links.page(&crate::names::decode_percent(id)).map(|p| (encode_path(&p) + &frag.map(|f| format!("#{}", encode_path(&f))).unwrap_or_default(), true))
             } else if u.starts_with("attachments/") {
                 links.asset(u).map(|p| (encode_path(&p), false))
             } else if safe_href(u) {
@@ -308,6 +310,12 @@ fn blocks_html(blocks: &[Block], links: &mut PageLinks) -> String {
             other if !b.text.trim().is_empty() => format!("<pre{indent} title=\"{}\"><code>{}</code></pre>", esc(other), esc(&b.text)),
             _ => continue,
         };
+        {
+            // The block a link elsewhere points at: an anchor to land on (`page.html#<block id>`).
+            if !b.id.is_empty() && links.embedded_block(&b.id) {
+                body.push_str(&format!("<a id=\"{}\"></a>", esc(&b.id)));
+            }
+        }
         body.push_str(&html);
         body.push('\n');
     }

@@ -91,6 +91,17 @@ pub fn link_markdown(label: &str, url: &str) -> String {
     format!("[{label}]({url})")
 }
 
+/// The Markdown a pasted link to a block becomes: `[label](folio://open/<page>#<block>)`, with the label of
+/// the last «Copiar enlace al bloque» (`last`: address, label) when it is that address. `None`: not a block link.
+pub fn block_link_markdown(clip: &str, last: Option<(&str, &str)>) -> Option<String> {
+    let t = clip.trim();
+    if t.chars().any(char::is_whitespace) || folio_store::links::parse_folio_uri(t).is_none() || !t.split_once('#').is_some_and(|(_, b)| !b.is_empty()) {
+        return None;
+    }
+    let label = last.filter(|(u, _)| *u == t).map_or("Enlace a un bloque", |(_, l)| l);
+    Some(link_markdown(label, t))
+}
+
 /// How `Ctrl+V` of `clip` behaves: `content` is the edited text, `sel` the selection in it.
 /// `code`: a code block never rewrites what is pasted.
 pub fn plan(clip: &str, content: &str, sel: Range<usize>, code: bool) -> Plan {
@@ -203,6 +214,13 @@ mod tests {
         assert_eq!(plan("folio://open/abc", "texto", 5..5, false), Plan::Plain);
         assert_eq!(plan("folio://open/abc", "", 0..0, true), Plan::Plain);
         assert_eq!(choices("folio://open/abc"), vec![Choice::Link, Choice::PageEmbed, Choice::Mention]);
+        // A link to a block: a link at once, with the label of the copy when it is that address.
+        let uri = "folio://open/p1#b%201";
+        assert_eq!(block_link_markdown(uri, Some((uri, "Plan › [hola]"))), Some(format!("[Plan › hola]({uri})")));
+        assert_eq!(block_link_markdown(&format!(" {uri}\n"), None), Some(format!("[Enlace a un bloque]({uri})")));
+        assert_eq!(block_link_markdown("folio://open/p1", None), None);
+        assert_eq!(block_link_markdown("folio://open/p1#", None), None);
+        assert_eq!(block_link_markdown("mira folio://open/p1#b", None), None);
     }
 
     #[test]

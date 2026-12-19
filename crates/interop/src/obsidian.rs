@@ -194,6 +194,40 @@ fn block_id(line: &str) -> Option<(&str, &str)> {
     (head.is_empty() || head.ends_with(' ')).then_some((head.trim_end(), id))
 }
 
+/// A Folio export (not a vault): only its `^id` marks, which it writes on the blocks a link or an embed points
+/// at, become sentinels for [`strip_anchors`]; the rest of the text is left as it is.
+pub(crate) fn mark_block_ids(md: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut fence: Option<String> = None;
+    let is_fence = |l: &str| l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~");
+    for raw in md.lines() {
+        if let Some(f) = &fence {
+            if raw.trim_start().starts_with(f.as_str()) {
+                fence = None;
+            }
+            out.push(raw.to_string());
+            continue;
+        }
+        if is_fence(raw) {
+            fence = Some(raw.trim_start()[..3].to_string());
+            out.push(raw.to_string());
+            continue;
+        }
+        match block_id(raw) {
+            Some(("", id)) => {
+                if let Some(prev) = out.iter_mut().rev().find(|l| !l.trim().is_empty()).filter(|l| !is_fence(l)) {
+                    prev.push(SENT_OPEN);
+                    prev.push_str(id);
+                    prev.push(SENT_CLOSE);
+                }
+            }
+            Some((head, id)) => out.push(format!("{head}{SENT_OPEN}{id}{SENT_CLOSE}")),
+            None => out.push(raw.to_string()),
+        }
+    }
+    out.join("\n")
+}
+
 pub(crate) fn preprocess(md: &str) -> Pre {
     let mut pre = Pre { text: String::new(), tags: Vec::new(), comments: 0 };
     let mut out: Vec<String> = Vec::new();
@@ -328,6 +362,40 @@ pub(crate) fn split_ref(dest: &str) -> (String, Fragment) {
         Fragment::None
     };
     (name, frag)
+}
+
+/// The placeholder an imported link to a page carries for the part it points at (`Note#^id` → `#@a:id`,
+/// `Note#Heading` → `#@h:Heading`); the importer swaps it for the block's id once the blocks exist. Empty
+/// without a part. `wiki`: `[[Note#part]]`; otherwise a Markdown link `Note.md#part` (percent-encoded).
+pub(crate) fn pending_fragment(dest: &str, wiki: bool) -> String {
+    let frag = if wiki {
+        split_ref(dest).1
+    } else {
+        match dest.trim().split_once('#').map(|(_, f)| crate::names::decode_percent(f)) {
+            Some(f) if f.starts_with('^') && f.len() > 1 => Fragment::Block(f[1..].trim().to_string()),
+            Some(f) if !f.trim().is_empty() => Fragment::Heading(f.trim().to_string()),
+            _ => Fragment::None,
+        }
+    };
+    match frag {
+        Fragment::None => String::new(),
+        Fragment::Block(b) => format!("{PENDING_BLOCK}{}", crate::names::encode_path(&b.to_lowercase())),
+        Fragment::Heading(h) => format!("{PENDING_HEADING}{}", crate::names::encode_path(&h)),
+    }
+}
+
+pub(crate) const PENDING_BLOCK: &str = "#@a:";
+pub(crate) const PENDING_HEADING: &str = "#@h:";
+
+/// A link with a [`pending_fragment`]: (the link without it, the fragment).
+pub(crate) fn split_pending(url: &str) -> Option<(&str, Fragment)> {
+    for (mark, block) in [(PENDING_BLOCK, true), (PENDING_HEADING, false)] {
+        if let Some(i) = url.find(mark) {
+            let v = crate::names::decode_percent(&url[i + mark.len()..]);
+            return Some((&url[..i], if block { Fragment::Block(v) } else { Fragment::Heading(v) }));
+        }
+    }
+    None
 }
 
 /// Front-matter keys Folio already keeps elsewhere (page fields, tags) or that only Obsidian uses.

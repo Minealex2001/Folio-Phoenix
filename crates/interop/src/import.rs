@@ -117,6 +117,10 @@ pub struct Prepared {
     _unpacked: Unpacked,
     _onenote: crate::onenote::Converted,
     fixups: Vec<Fixup>,
+    /// Blocks (page, index) with links to a block or a heading still as placeholders, and the `^id` marks
+    /// they may point at: (page, lower-case id) → block index.
+    link_fixups: Vec<(String, usize)>,
+    anchors: HashMap<(String, String), usize>,
     t0: Instant,
 }
 
@@ -370,6 +374,9 @@ impl Planner<'_> {
             }
             inline_tags = pre.tags;
             std::borrow::Cow::Owned(pre.text)
+        } else if fm.get("id").is_some() {
+            // A Folio export: its `^id` marks become the blocks' anchors again (links and embeds to a block).
+            std::borrow::Cow::Owned(obsidian::mark_block_ids(body))
         } else {
             std::borrow::Cow::Borrowed(body)
         };
@@ -823,7 +830,22 @@ impl Links<'_> {
 }
 
 impl Resolver for Links<'_> {
+    /// A link to a page keeps the part it points at (`Note#^id`, `Note#Heading`) as a placeholder that
+    /// [`commit`] turns into a link to the block.
     fn resolve(&mut self, dest: &str, wiki: bool) -> Target {
+        match self.resolve_page(dest, wiki) {
+            Target::Page(id) if !dest.trim().to_ascii_lowercase().starts_with("folio://") => Target::Page(format!("{id}{}", obsidian::pending_fragment(dest, wiki))),
+            t => t,
+        }
+    }
+
+    fn embed(&mut self, dest: &str) -> Option<Embed> {
+        self.embed_page(dest)
+    }
+}
+
+impl Links<'_> {
+    fn resolve_page(&mut self, dest: &str, wiki: bool) -> Target {
         let d = dest.trim();
         if wiki {
             let d = d.split('|').next().unwrap_or(d);
@@ -865,6 +887,8 @@ impl Resolver for Links<'_> {
             return Target::Url(d.to_string());
         }
         if let Some(old) = d.strip_prefix("folio://open/") {
+            // (a link to a block of the old notebook keeps only its page: the blocks get new ids)
+            let old = old.split('#').next().unwrap_or(old);
             return match self.index.old_ids.get(&decode_percent(old)) {
                 Some(new) => Target::Page(new.clone()),
                 None => Target::Url(d.to_string()),
@@ -901,7 +925,7 @@ impl Resolver for Links<'_> {
         self.missing(&parts, false)
     }
 
-    fn embed(&mut self, dest: &str) -> Option<Embed> {
+    fn embed_page(&mut self, dest: &str) -> Option<Embed> {
         self.vault?;
         let (name, frag) = obsidian::split_ref(dest);
         let last = name.rsplit('/').next().unwrap_or("");
@@ -910,7 +934,7 @@ impl Resolver for Links<'_> {
         }
         let ext = last.rsplit_once('.').map(|(_, e)| e).filter(|e| (2..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
         let file = ext.is_some() && kind_of(last) != FileKind::Md;
-        match self.resolve(&name, true) {
+        match self.resolve_page(&name, true) {
             Target::Page(id) => {
                 let (heading, block) = match frag {
                     Fragment::None => (None, None),
@@ -1135,6 +1159,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     // `^id` marks: (page id, lower-case id) → block index; and the embeds that point at one.
     let mut anchors: HashMap<(String, String), usize> = HashMap::new();
     let mut wanted: Vec<(String, usize, Map<String, Value>, String)> = Vec::new();
+    let mut link_fixups: Vec<(String, usize)> = Vec::new();
     for &i in &seq {
         progress.check()?;
         let p = &mut plans[i];
@@ -1149,7 +1174,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 for b in blocks.iter_mut().filter(|b| b.kind == "canvas") {
                     remap_canvas_pages(b, &index.old_ids);
                 }
-                let mut marks = if src.obsidian.is_some() { obsidian::strip_anchors(&mut blocks, &mut refs) } else { Vec::new() };
+                let mut marks = obsidian::strip_anchors(&mut blocks, &mut refs);
                 // Notion (and many notes) start with the title as a heading (any capitalisation: «nota.md» → «# Nota»).
                 if !p.has_fm_title && blocks.first().is_some_and(|b| b.kind == "h1" && crate::inline::plain(&b.text).trim().to_lowercase() == p.title.trim().to_lowercase()) {
                     blocks.remove(0);
@@ -1158,6 +1183,11 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                 }
                 for (id, ix) in marks {
                     anchors.entry((p.id.clone(), id)).or_insert(ix);
+                }
+                for (ix, b) in blocks.iter().enumerate() {
+                    if b.text.contains(obsidian::PENDING_BLOCK) || b.text.contains(obsidian::PENDING_HEADING) {
+                        link_fixups.push((p.id.clone(), ix));
+                    }
                 }
                 for (ix, b) in blocks.iter_mut().enumerate().filter(|(_, b)| b.kind == "pageEmbed") {
                     if let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(&b.text)
@@ -1261,13 +1291,13 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     let mut fixups = Vec::new();
     for (page, block, json, anchor) in wanted {
         let target = json.get("pageId").and_then(Value::as_str).unwrap_or("").to_string();
-        match anchors.get(&(target.clone(), anchor)) {
+        match anchors.get(&(target.clone(), anchor.clone())) {
             Some(&target_block) => fixups.push(Fixup { page, block, target_page: target, target_block, json }),
             None => report.approximations.add("Referencias a un bloque (^id) que no se encontró: se incrusta la página entera", None),
         }
     }
     let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
-    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, fixups, t0 })
+    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, _onenote: onenote, fixups, link_fixups, anchors, t0 })
 }
 
 /// A canvas of a Folio export: its page cards point at the pages' new ids.
@@ -1417,10 +1447,55 @@ fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress
             folio_log::warn("import: could not point a page embed at its block", &[("error", folio_log::err(&e))]);
         }
     }
+    fix_block_links(store, &prep, &mut report);
     report.pages = prep.pages.len();
     report.blocks = blocks;
     report.elapsed = prep.t0.elapsed();
     Ok(report)
+}
+
+/// Links to a block (`Note#^id`) or a heading (`Note#Heading`): the placeholder becomes the block's id now that
+/// the blocks have one; a part that is not there leaves a link to the page.
+fn fix_block_links(store: &mut Store, prep: &Prepared, report: &mut ImportReport) {
+    let mut cache: HashMap<String, Vec<Block>> = HashMap::new();
+    let mut lost = 0usize;
+    let mut writes: Vec<(String, String, String)> = Vec::new();
+    for (page, ix) in &prep.link_fixups {
+        let blocks = cache.entry(page.clone()).or_insert_with(|| store.load_blocks(page).unwrap_or_default());
+        let Some(b) = blocks.get(*ix) else { continue };
+        let (id, text) = (b.id.clone(), b.text.clone());
+        let new = crate::inline::rewrite_links(&text, |u| {
+            let (base, frag) = obsidian::split_pending(u)?;
+            let target = crate::names::decode_percent(base.strip_prefix("folio://open/")?);
+            let blocks = cache.entry(target.clone()).or_insert_with(|| store.load_blocks(&target).unwrap_or_default());
+            let found = match &frag {
+                obsidian::Fragment::Block(a) => prep.anchors.get(&(target.clone(), a.to_lowercase())).and_then(|&i| blocks.get(i)),
+                obsidian::Fragment::Heading(h) => {
+                    let h = h.trim().to_lowercase();
+                    blocks.iter().find(|b| matches!(b.kind.as_str(), "h1" | "h2" | "h3") && crate::inline::plain(&b.text).trim().to_lowercase() == h)
+                }
+                obsidian::Fragment::None => None,
+            };
+            Some(match found {
+                Some(b) => format!("{base}#{}", crate::names::encode_path(&b.id)),
+                None => {
+                    lost += 1;
+                    base.to_string()
+                }
+            })
+        });
+        if new != text {
+            writes.push((page.clone(), id, new));
+        }
+    }
+    for (page, id, text) in writes {
+        if let Err(e) = store.update_block_text(&page, &id, &text) {
+            folio_log::warn("import: could not point a link at its block", &[("error", folio_log::err(&e))]);
+        }
+    }
+    if lost > 0 {
+        report.approximations.add("Enlaces a un bloque (^id) o a un título que no se encontró: llevan a la página", None);
+    }
 }
 
 /// [`prepare`] then [`commit`].

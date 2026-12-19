@@ -148,6 +148,8 @@ pub struct InlineRun {
     pub link: bool,
     /// The run is a `folio://open/<id>` mention of that page (see `mention.rs`).
     pub mention: Option<String>,
+    /// The mention links to this block of the page (`folio://open/<id>#<block>`).
+    pub block: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -372,6 +374,7 @@ pub fn inline_runs(text: &str) -> (Arc<str>, Vec<InlineRun>) {
                 marks: m,
                 link: span.link.is_some(),
                 mention: span.link.as_deref().and_then(crate::mention::page_id_of),
+                block: span.link.as_deref().and_then(crate::mention::target_of).and_then(|(_, b)| b),
             });
         }
     }

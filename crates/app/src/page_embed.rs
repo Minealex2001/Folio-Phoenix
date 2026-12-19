@@ -118,7 +118,8 @@ pub struct EmbedOptions {
 pub enum EmbedEvent {
     /// The spec is now this JSON (part, «Ver como enlace», «Mostrar todo», a page chosen…): store it.
     Spec(String),
-    Open { page_id: String, new_tab: bool },
+    /// Open the page; `block`: at the part shown (a section's heading or the embedded block).
+    Open { page_id: String, block: Option<String>, new_tab: bool },
     /// «Quitar bloque».
     Remove,
     /// «Convertir en texto»: these blocks take the embed's place (copies, no longer live).
@@ -487,7 +488,7 @@ impl PageEmbedView {
                         c
                     });
                     let sub = cx.subscribe_in(&c, window, |_, _, ev: &EmbedEvent, _, cx| match ev {
-                        EmbedEvent::Open { page_id, new_tab } => cx.emit(EmbedEvent::Open { page_id: page_id.clone(), new_tab: *new_tab }),
+                        EmbedEvent::Open { page_id, block, new_tab } => cx.emit(EmbedEvent::Open { page_id: page_id.clone(), block: block.clone(), new_tab: *new_tab }),
                         EmbedEvent::Notice(m) => cx.emit(EmbedEvent::Notice(m.clone())),
                         EmbedEvent::PagesChanged => cx.emit(EmbedEvent::PagesChanged),
                         EmbedEvent::Resized => {
@@ -622,7 +623,10 @@ impl PageEmbedView {
 
     fn open(&mut self, new_tab: bool, cx: &mut Context<Self>) {
         if let Some(id) = self.spec.page_id() {
-            cx.emit(EmbedEvent::Open { page_id: id.to_string(), new_tab });
+            // A section or one block opens at that part (the whole page, at its top).
+            let part = self.range.clone().filter(|_| self.spec.part() != Part::Whole);
+            let block = part.and_then(|r| self.page.get(r.start)).map(|b| b.id.clone());
+            cx.emit(EmbedEvent::Open { page_id: id.to_string(), block, new_tab });
         }
     }
 

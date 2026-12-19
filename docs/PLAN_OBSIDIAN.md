@@ -34,6 +34,16 @@ falta para que «importar mi bóveda» salga bien sin retoques.
 4. **Referencias a bloques** `[[nota#^id]]` y las marcas `^id` al final de un párrafo: enlazar al bloque si Folio
    tiene ancla de bloque (no la encontré en los enlaces `folio://open/…`: comprobarlo antes); si no, a la página.
    Quitar el `^id` del texto.
+   **Hecho (2026-12-19): enlaces a un bloque.** Formato `folio://open/<página>#<bloque>` (un título es un bloque
+   más: no hay sintaxis aparte). Abrirlo abre la página, lleva el bloque a la vista y lo ilumina un momento (quieto con
+   «Reducir movimiento»); si el bloque ya no está, abre la página y lo avisa. Se abre desde los enlaces del texto, la
+   cabecera de una página incrustada de una sección o un bloque, las tarjetas del lienzo y los vínculos (ya llevaban el
+   bloque). Menú del bloque › «Copiar enlace al bloque»; pegarlo en Folio escribe un enlace «Página › inicio del
+   bloque…». Los vínculos entrantes lo cuentan como enlace a la página. Importar: `[[nota#^id]]` y `[[nota#Título]]` (y
+   `[x](nota.md#^id)`) van al bloque (el importador pone el id tras insertar, como en las incrustadas); si no está, a la
+   página. Exportar: Markdown `nota.md#^id` (con `^id` en el bloque) o `nota.md#Título`; HTML `nota.html#<id>` con
+   un ancla en el bloque. Sin hacer: ofrecer «Título › bloque» en el menú `@`/`[[`; las celdas de base de datos y el
+   historial atrás/adelante abren la página, no el bloque; el PDF sigue sin enlaces entre páginas.
 5. **Formato en línea**: `==resaltado==` es una marca de Folio (hecho, 2026-12-19: `Marks::highlight`, se escribe
    `==así==` en el texto del bloque, botón «Resaltar» y Ctrl+Shift+H). Colores por resaltado (dueño, 2026-12-19): amarillo
    (por defecto), verde, rosa, azul y naranja, con tonos por tema (`Tokens::highlighters`); los demás se escriben

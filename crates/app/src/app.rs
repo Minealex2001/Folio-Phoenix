@@ -402,6 +402,9 @@ impl FolioApp {
             }
             PageEvent::OpenPage { page_id } => this.go_to(page_id, Dest::Current, None, false, cx),
             PageEvent::OpenPageInNewTab { page_id } => this.go_to(page_id, Dest::NewTab, None, false, cx),
+            PageEvent::OpenBlock { page_id, block, new_tab } => {
+                this.go_to(page_id, if *new_tab { Dest::NewTab } else { Dest::Current }, Some(block.clone()), false, cx)
+            }
             PageEvent::PageCreated => this.reload_tree(None, cx),
             // the icon or a header field was stored: tree rows and tabs pick up the new icon
             PageEvent::MetaChanged { .. } => this.reload_tree(None, cx),

@@ -201,8 +201,10 @@ pub(crate) struct PageLinks<'a> {
     pages: &'a HashMap<String, Vec<String>>,
     assets: &'a mut Assets,
     store: &'a Store,
-    /// Block ids a `pageEmbed` points at.
+    /// Block ids a `pageEmbed` or a link to a block points at (Markdown: they get a `^id`; HTML: an anchor).
     embedded: &'a std::collections::HashSet<String>,
+    /// Markdown: headings a link points at, by block id (the link names the heading: `Note.md#Heading`).
+    headings: &'a HashMap<String, String>,
     pub(crate) notes: &'a mut Tally,
     /// Markdown: canvas blocks go to `<stem>.canvas` files next to the page (`None`: other formats).
     stem: Option<&'a str>,
@@ -213,6 +215,15 @@ pub(crate) struct PageLinks<'a> {
 impl crate::mdout::Links for PageLinks<'_> {
     fn embedded_block(&self, block_id: &str) -> bool {
         self.embedded.contains(block_id)
+    }
+    fn block_fragment(&self, block_id: &str) -> Option<String> {
+        if let Some(h) = self.headings.get(block_id) {
+            return Some(h.clone());
+        }
+        if !self.embedded.contains(block_id) {
+            return None;
+        }
+        Some(if self.stem.is_some() { format!("^{}", crate::obsidian::anchor_name(block_id)) } else { block_id.to_string() })
     }
     fn page(&self, id: &str) -> Option<String> {
         self.pages.get(id).map(|p| relative(self.dir, p))
@@ -418,12 +429,39 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
         let mut notes = Tally::default();
         progress.stage("Exportando páginas", entries.len());
         let mut pdf_fonts = None;
-        // Blocks a page embed points at get a `^id` in the Markdown.
+        // Blocks a page embed or a link points at get a `^id` in the Markdown (a heading is named by its
+        // text instead) and an anchor in HTML.
         let mut embedded = std::collections::HashSet::new();
-        if opts.format == ExportFormat::Markdown {
+        let mut headings: HashMap<String, String> = HashMap::new();
+        if matches!(opts.format, ExportFormat::Markdown | ExportFormat::Html) {
+            let mut linked = std::collections::HashSet::new();
+            let mut all_headings: HashMap<String, String> = HashMap::new();
             for e in &entries {
-                for b in store.load_blocks(&e.id)?.iter().filter(|b| b.kind == "pageEmbed") {
-                    embedded.extend(crate::obsidian::embed_fields(&b.text).2);
+                for b in store.load_blocks(&e.id)? {
+                    if b.kind == "pageEmbed" && opts.format == ExportFormat::Markdown {
+                        embedded.extend(crate::obsidian::embed_fields(&b.text).2);
+                    }
+                    if matches!(b.kind.as_str(), "h1" | "h2" | "h3") {
+                        all_headings.insert(b.id.clone(), crate::inline::plain(&b.text).trim().to_string());
+                    }
+                    if b.text.contains("folio://open/") {
+                        crate::inline::rewrite_links(&b.text, |u| {
+                            if let Some((_, frag)) = u.trim().strip_prefix("folio://open/").and_then(|r| r.split_once('#')).filter(|(_, f)| !f.is_empty()) {
+                                linked.insert(crate::names::decode_percent(frag));
+                            }
+                            None
+                        });
+                    }
+                }
+            }
+            for id in linked {
+                match all_headings.remove(&id).filter(|h| !h.is_empty() && opts.format == ExportFormat::Markdown && !embedded.contains(&id)) {
+                    Some(h) => {
+                        headings.insert(id, h);
+                    }
+                    None => {
+                        embedded.insert(id);
+                    }
                 }
             }
         }
@@ -434,7 +472,7 @@ fn export_inner(store: &Store, opts: &ExportOptions, progress: &Progress) -> Res
                 blocks = crate::obsidian::expand_embeds(store, blocks, &mut vec![e.id.clone()]);
             }
             let stem = (opts.format == ExportFormat::Markdown).then_some(e.stem.as_str());
-            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, notes: &mut notes, stem, canvases: Vec::new() };
+            let mut links = PageLinks { dir: &e.dir, pages: &pages, assets: &mut assets, store, embedded: &embedded, headings: &headings, notes: &mut notes, stem, canvases: Vec::new() };
             let bytes: Vec<u8> = match opts.format {
                 ExportFormat::Markdown => {
                     let mut fm: Vec<(String, Value)> = vec![("title".into(), Value::String(e.title.clone())), ("id".into(), Value::String(e.id.clone()))];

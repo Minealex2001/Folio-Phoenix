@@ -242,8 +242,9 @@ impl CanvasView {
     /// Open what a link points at: a page (by id, or a `[[title]]` among the notebook's pages; a
     /// title no page has offers to make it), or a web address in the browser.
     pub(crate) fn follow_link(&mut self, url: &str, at: (f64, f64), cx: &mut Context<Self>) {
-        if let Some(id) = crate::mention::page_id_of(url) {
-            cx.emit(CanvasEvent::OpenPage(id));
+        if let Some((id, block)) = crate::mention::target_of(url) {
+            // A link to a block goes as its whole address: the page opens there.
+            cx.emit(CanvasEvent::OpenPage(if block.is_some() { url.trim().to_string() } else { id }));
         } else if let Some(t) = md::wiki_target(url) {
             let t = t.rsplit('/').next().unwrap_or(&t).trim();
             let t = t.strip_suffix(".md").unwrap_or(t).to_string();

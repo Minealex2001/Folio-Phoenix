@@ -105,9 +105,8 @@ impl PageView {
                     self.content_changed(cx);
                 }
             }
-            EmbedEvent::Open { page_id, new_tab } => {
-                let page_id = page_id.clone();
-                cx.emit(if *new_tab { PageEvent::OpenPageInNewTab { page_id } } else { PageEvent::OpenPage { page_id } });
+            EmbedEvent::Open { page_id, block, new_tab } => {
+                self.open_link_target(page_id.clone(), block.clone(), *new_tab, cx);
             }
             EmbedEvent::Remove => {
                 self.structural(window, cx, move |doc, now| doc.delete_subtree(doc.index_of(uid)?, now));

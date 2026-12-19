@@ -122,6 +122,8 @@ pub enum PageEvent {
     OpenPage { page_id: String },
     /// A mention was opened with Ctrl+click or middle click.
     OpenPageInNewTab { page_id: String },
+    /// A link to one block of a page (`folio://open/<id>#<block>`): open the page there.
+    OpenBlock { page_id: String, block: String, new_tab: bool },
     /// A page was created from the `@` menu: the tree has to be read again.
     PageCreated,
     /// The page's icon or one of its header fields (description, cover, properties, tags) was
@@ -735,8 +737,13 @@ impl PageView {
         self.last_change = Instant::now();
         if let Some(id) = self.scroll_to_block.take() {
             self.restore_scroll = None;
-            self.scroll_to_block_id(&id);
-            self.mark_landed(&id, cx);
+            if self.doc.blocks.iter().any(|b| b.id == id) {
+                self.scroll_to_block_id(&id);
+                self.mark_landed(&id, cx);
+            } else {
+                // A link to a block that was deleted or moved to another page: the page opens at its top.
+                cx.emit(PageEvent::Notice { message: "Ese bloque ya no está en esta página.".into(), error: false, open: None });
+            }
         } else if let Some((item_ix, off)) = self.restore_scroll.take() {
             let n = self.visible.len() + HEADER_ROWS + FOOTER_ROWS;
             self.list_state.scroll_to(ListOffset { item_ix: item_ix.min(n.saturating_sub(1)), offset_in_item: px(off) });

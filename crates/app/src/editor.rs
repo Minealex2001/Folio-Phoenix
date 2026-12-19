@@ -1175,6 +1175,13 @@ impl TextEditor {
                 cx.emit(EditorEvent::PasteBlocks);
                 return;
             }
+            if self.smart_paste && self.code.is_none() {
+                let last = cx.try_global::<crate::page_ext::LastBlockLink>().map(|l| (l.uri.clone(), l.label.clone()));
+                if let Some(md) = crate::paste::block_link_markdown(&text, last.as_ref().map(|(u, l)| (u.as_str(), l.as_str()))) {
+                    self.replace(None, &md, false, true, window, cx);
+                    return;
+                }
+            }
             if self.smart_paste && self.code.is_none() && crate::paste::looks_like_markdown(&text) {
                 cx.emit(EditorEvent::PasteMarkdown { text });
                 return;
