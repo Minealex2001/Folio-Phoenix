@@ -69,6 +69,7 @@ falta para que «importar mi bóveda» salga bien sin retoques.
 
 1. Un agente para 1, 2, 4, 5, 6 y 9 (`crates/interop`, importador y Markdown). El diálogo (`impex_ui.rs`) solo cambia
    el nombre que muestra.
-2. Maquetas de la página incrustada y del lienzo con tarjetas; el dueño las valida.
+2. Maquetas de la página incrustada y del lienzo con tarjetas (`crates/ui/mockup/obsidian/incrustada.html` y
+   `lienzo.html`, 2026-12-19); falta que el dueño las valide.
 3. Página incrustada (bloque, ajuste, importar y exportar) y lienzo con tarjetas en paralelo, compartiendo el
    componente de «página dentro». El 8 al final.

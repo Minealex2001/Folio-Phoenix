@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Folio · Página incrustada (maqueta)</title>
+<style>
+:root{
+  --bg-window:#111210;--bg-chrome:#141513;--bg-content:#181917;--sunken:#1b1c19;--surface:#1e1f1c;--raised:#232421;
+  --hover:#242522;--raised-hover:#2c2d29;--chip:#262724;--b-subtle:#222320;--b:#2a2b27;--b-strong:#33342f;
+  --t-strong:#f4f3ed;--t:#ecebe5;--t-2:#b4b5ab;--t-muted:#a3a49b;--t-faint:#8a8b82;
+  --ac:#a9c06a;--on-ac:#161a0c;--ac-soft:color-mix(in srgb,var(--ac) 16%,transparent);
+  --danger:#e5735f;--warn:#d9a95b;--backdrop:#00000099;
+  --sans:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;--serif:'Source Serif 4',Georgia,serif;
+  --fast:120ms;--base:200ms;--slow:280ms;--ease:cubic-bezier(.2,.8,.2,1);
+}
+.light{
+  --bg-window:#e9e8e1;--bg-chrome:#f1f0ea;--bg-content:#fbfaf6;--sunken:#f7f6f1;--surface:#fff;--raised:#fff;
+  --hover:#e6e5dd;--raised-hover:#f0efe8;--chip:#e4e3db;--b-subtle:#e2e1d9;--b:#d8d7ce;--b-strong:#c4c3b9;
+  --t-strong:#191a16;--t:#23241f;--t-2:#4b4c45;--t-muted:#5c5d55;--t-faint:#6c6d64;--ac:#5f7a2e;--on-ac:#fff;--backdrop:#2b2c2766;
+}
+.calm{--fast:0ms;--base:0ms;--slow:0ms}
+*{box-sizing:border-box}
+body{margin:0;background:#0b0b0a;color:var(--t);font:13px/1.4 var(--sans);display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px}
+body.light{background:#cfcec6}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:1180px;width:100%}
+.bar b{color:var(--t-strong);margin-right:6px}
+.bar .sep{width:1px;height:20px;background:var(--b);margin:0 4px}
+.bar button{background:var(--surface);color:var(--t);border:1px solid var(--b);border-radius:6px;padding:5px 10px;font:inherit;cursor:pointer}
+.bar button.on{border-color:var(--ac);color:var(--ac)}
+.notes{max-width:1180px;width:100%;color:var(--t-muted);font-size:12.5px;line-height:1.55}
+.notes h3{color:var(--t-strong);font-size:13px;margin:12px 0 4px}
+.notes ul{margin:0;padding-left:18px}
+
+.win{width:1180px;height:760px;display:flex;flex-direction:column;background:var(--bg-content);border:1px solid var(--b);border-radius:10px;overflow:hidden;position:relative}
+.tabs{height:38px;flex:none;background:var(--bg-chrome);border-bottom:1px solid var(--b-subtle);display:flex;align-items:flex-end;padding:0 10px;gap:4px}
+.tab{height:30px;padding:0 12px;border-radius:7px 7px 0 0;display:flex;align-items:center;gap:6px;color:var(--t-muted)}
+.tab.on{background:var(--bg-content);color:var(--t-strong)}
+.scroll{flex:1;overflow-y:auto;min-height:0}
+.scroll::-webkit-scrollbar{width:9px}.scroll::-webkit-scrollbar-thumb{background:var(--b);border-radius:5px}
+.page{padding:30px 0 120px;max-width:760px;margin:0 auto}
+.crumbs{color:var(--t-faint);font-size:12px;margin-bottom:10px}
+.page h1{font:600 36px/1.15 var(--serif);color:var(--t-strong);margin:6px 0 18px}
+.page h2{font:600 22px/1.25 var(--serif);color:var(--t-strong);margin:22px 0 8px}
+.page h3{font:600 17px/1.3 var(--serif);color:var(--t-strong);margin:16px 0 6px}
+.page p{color:var(--t-2);line-height:1.65;margin:6px 0}
+.page li{color:var(--t-2);line-height:1.65}
+.wl{color:var(--ac);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--ac) 40%,transparent);text-underline-offset:3px;cursor:pointer}
+.task{display:flex;gap:8px;align-items:flex-start;color:var(--t-2);line-height:1.65}
+.task i{width:15px;height:15px;border:1.5px solid var(--b-strong);border-radius:4px;margin-top:4px;flex:none}
+.task.done i{background:var(--ac);border-color:var(--ac)}
+.task.done span{text-decoration:line-through;color:var(--t-faint)}
+
+/* ---------- página incrustada ---------- */
+.emb{position:relative;margin:14px 0;border-left:2px solid var(--b-strong);border-radius:2px 8px 8px 2px;background:color-mix(in srgb,var(--sunken) 55%,transparent);
+  transition:border-color var(--base),background var(--base),box-shadow var(--base);animation:embIn var(--slow) var(--ease)}
+@keyframes embIn{from{opacity:0;transform:translateY(4px)}}
+.emb:hover{border-left-color:var(--t-faint)}
+.emb.editing{border-left-color:var(--ac);background:color-mix(in srgb,var(--ac) 5%,var(--sunken));box-shadow:0 0 0 1px color-mix(in srgb,var(--ac) 30%,transparent)}
+.emb-h{display:flex;align-items:center;gap:7px;height:30px;padding:0 8px 0 12px;color:var(--t-faint);font-size:12px}
+.emb-h .t{color:var(--t-2);font-weight:500;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.emb-h .t:hover{color:var(--ac)}
+.emb-h .part{color:var(--t-faint)}
+.emb-h .acts{margin-left:auto;display:flex;gap:2px;opacity:0;transition:opacity var(--fast)}
+.emb:hover .acts,.emb.editing .acts,.emb.menu .acts{opacity:1}
+.ib{height:24px;min-width:24px;padding:0 6px;border-radius:5px;display:flex;align-items:center;justify-content:center;gap:5px;color:var(--t-muted);cursor:pointer;transition:background var(--fast),color var(--fast),transform var(--fast)}
+.ib:hover{background:var(--raised-hover);color:var(--t)}
+.ib:active{transform:translateY(1px)}
+.emb-b{padding:0 16px 10px 14px;position:relative}
+.emb-b h1{font-size:0;margin:0}
+.emb-b h2{font-size:19px;margin:6px 0 4px}
+.emb-b h3{font-size:15.5px}
+.emb-b [contenteditable]{outline:none}
+.emb.clip .emb-b{max-height:230px;overflow:hidden}
+.emb.clip .emb-b::after{content:"";position:absolute;left:0;right:0;bottom:0;height:70px;background:linear-gradient(transparent,color-mix(in srgb,var(--sunken) 92%,var(--bg-content)))}
+.more{display:flex;justify-content:center;padding:0 0 8px}
+.more span{font-size:12px;color:var(--t-muted);padding:3px 10px;border-radius:12px;border:1px solid var(--b);cursor:pointer;background:var(--surface);transition:background var(--fast),color var(--fast)}
+.more span:hover{background:var(--raised-hover);color:var(--t)}
+.edit-note{display:none;align-items:center;gap:6px;padding:0 12px 8px;font-size:11.5px;color:var(--ac)}
+.emb.editing .edit-note{display:flex}
+.state{display:flex;align-items:center;gap:10px;padding:12px 14px;color:var(--t-muted)}
+.state .big{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--chip);flex:none}
+.state b{color:var(--t);font-weight:500}
+.state .grow{flex:1}
+.btn{height:26px;padding:0 10px;border-radius:6px;border:1px solid var(--b);background:var(--surface);color:var(--t);font:inherit;font-size:12px;cursor:pointer;transition:background var(--fast)}
+.btn:hover{background:var(--raised-hover)}
+.btn.pri{background:var(--ac);color:var(--on-ac);border-color:var(--ac)}
+.emb.warn{border-left-color:var(--warn)}
+.emb.gone{border-left-color:var(--danger)}
+.lockico{color:var(--t-faint)}
+
+/* modo enlace */
+.link-card{display:flex;align-items:center;gap:10px;margin:12px 0;padding:10px 12px;border:1px solid var(--b);border-radius:8px;background:var(--surface);cursor:pointer;transition:background var(--fast),border-color var(--fast);animation:embIn var(--slow) var(--ease)}
+.link-card:hover{background:var(--raised-hover);border-color:var(--b-strong)}
+.link-card .ico{width:30px;height:30px;border-radius:7px;background:var(--chip);display:grid;place-items:center}
+.link-card .tt{color:var(--t-strong);font-weight:500}
+.link-card .sub{color:var(--t-faint);font-size:12px}
+.link-card .go{margin-left:auto;color:var(--t-faint)}
+
+/* menú, popovers */
+.pop{position:absolute;z-index:20;background:var(--raised);border:1px solid var(--b);border-radius:9px;box-shadow:0 12px 32px #0007;padding:5px;min-width:230px;animation:pop var(--base) var(--ease);transform-origin:top right}
+@keyframes pop{from{opacity:0;transform:scale(.97) translateY(-3px)}}
+.pop .it{display:flex;align-items:center;gap:8px;height:30px;padding:0 9px;border-radius:6px;color:var(--t-2);cursor:pointer}
+.pop .it:hover{background:var(--hover);color:var(--t)}
+.pop .it .k{margin-left:auto;color:var(--t-faint);font-size:11.5px}
+.pop .it.on::after{content:"✓";margin-left:auto;color:var(--ac)}
+.pop .hd{padding:6px 9px 3px;color:var(--t-faint);font-size:11px;font-weight:600}
+.pop hr{border:0;border-top:1px solid var(--b-subtle);margin:4px 2px}
+.pop .it.danger{color:var(--danger)}
+.slash{left:calc(50% - 380px + 0px);top:0}
+.slash .it .d{color:var(--t-faint);font-size:11.5px}
+.picker{width:330px}
+.picker input{width:100%;height:30px;border-radius:6px;border:1px solid var(--b);background:var(--sunken);color:var(--t);padding:0 9px;font:inherit;outline:none;margin-bottom:4px}
+.picker input:focus{border-color:var(--ac)}
+.paste{min-width:0}
+.ghost{color:var(--t-faint)}
+.caret{display:inline-block;width:1.5px;height:17px;background:var(--t);vertical-align:-3px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* ajustes */
+.settings{position:absolute;inset:0;background:var(--backdrop);display:grid;place-items:center;z-index:30;animation:fade var(--base)}
+@keyframes fade{from{opacity:0}}
+.sdlg{width:640px;background:var(--bg-content);border:1px solid var(--b);border-radius:12px;padding:20px 22px;animation:pop var(--slow) var(--ease)}
+.sdlg h2{margin:0 0 2px;font:600 18px var(--serif);color:var(--t-strong)}
+.sdlg .sub{color:var(--t-faint);font-size:12px;margin-bottom:14px}
+.srow{display:flex;gap:16px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--b-subtle)}
+.srow .l{flex:1}
+.srow .l b{color:var(--t);font-weight:500;display:block;margin-bottom:2px}
+.srow .l span{color:var(--t-faint);font-size:12px}
+.seg{display:flex;background:var(--sunken);border:1px solid var(--b);border-radius:7px;padding:2px}
+.seg span{padding:4px 10px;border-radius:5px;color:var(--t-muted);cursor:pointer;transition:background var(--fast),color var(--fast);white-space:nowrap}
+.seg span.on{background:var(--raised-hover);color:var(--t-strong)}
+.toast{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:var(--raised);border:1px solid var(--b);border-radius:8px;padding:8px 14px;color:var(--t);box-shadow:0 10px 30px #0006;animation:pop var(--base) var(--ease);z-index:40}
+.hl{animation:hl 1.2s var(--ease)}
+@keyframes hl{0%{background:var(--ac-soft)}100%{background:transparent}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <b>Página incrustada</b>
+  <button data-s="normal" class="on">Página entera</button>
+  <button data-s="section">Solo una sección</button>
+  <button data-s="block">Solo un bloque</button>
+  <button data-s="edit">Editando dentro</button>
+  <button data-s="loop">Bucle</button>
+  <button data-s="trash">En la papelera</button>
+  <button data-s="missing">No existe</button>
+  <button data-s="locked">Bloqueada</button>
+  <span class="sep"></span>
+  <button data-a="slash">Crear desde /</button>
+  <button data-a="paste">Pegar un enlace</button>
+  <button data-a="settings">Ajustes › Editor</button>
+  <span class="sep"></span>
+  <button data-t="light">Tema claro</button>
+  <button data-t="calm">Reducir movimiento</button>
+</div>
+
+<div class="win" id="win">
+  <div class="tabs"><div class="tab on">📘 Proyecto Atlas</div><div class="tab">🗓 Reunión semanal</div></div>
+  <div class="scroll" id="scroll">
+    <div class="page" id="page"></div>
+  </div>
+</div>
+
+<div class="notes">
+  <h3>Qué es</h3>
+  <ul>
+    <li>Un bloque nuevo, «Página incrustada»: muestra otra página de la libreta dentro de esta, <b>en vivo</b>. Si cambia la otra, cambia aquí. Es lo que en Obsidian es <code>![[nota]]</code>.</li>
+    <li>Se crea con <code>/</code> › «Página incrustada», al pegar un enlace a una página («Pegar como…») y al importar Obsidian. Puede mostrar la página entera, una sección (<code>![[nota#Título]]</code>) o un bloque (<code>![[nota#^id]]</code>).</li>
+    <li>Por defecto se ve la página dentro. En Ajustes › Editor, «Páginas incrustadas: Dentro de la página / Como enlace»; cada bloque se puede cambiar suelto desde su menú.</li>
+  </ul>
+  <h3>Lo que propongo decidir (pulsa los estados de arriba)</h3>
+  <ul>
+    <li><b>Cómo se distingue:</b> una raya a la izquierda (como Obsidian) y una cabecera pequeña con el título, que lleva a la página. Las acciones salen al pasar el ratón.</li>
+    <li><b>Editar dentro:</b> sí. Al pulsar dentro, el marco se pone en verde y avisa «Editas «Diseño del panel»: se cambia en todas partes». Deshacer deshace en la página de origen. Ctrl+clic en el título la abre.</li>
+    <li><b>Páginas largas:</b> se recortan a unos 230 px con «Mostrar todo»; se recuerda por bloque.</li>
+    <li><b>Bucle</b> (A incrusta B, que incrusta A, o una página a sí misma): la segunda vez se muestra como enlace con una línea que lo explica. Nunca se repite sin fin.</li>
+    <li><b>En la papelera:</b> aviso con «Restaurar» o «Quitar bloque». <b>No existe</b> (al importar, una nota que no estaba): «Crear página». <b>Bloqueada</b>: se ve, no se edita, con candado.</li>
+    <li><b>Página con contraseña de otra libreta:</b> no aplica; solo se incrustan páginas de la misma libreta.</li>
+    <li><b>Exportar:</b> a Markdown como <code>![[…]]</code>; a HTML y PDF con el contenido copiado.</li>
+  </ul>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+let state='normal', mode='inside', expanded=false, menu=null;
+
+const target={t:'Diseño del panel',e:'🎨'};
+const body=`
+  <h2>Objetivo</h2>
+  <p>Un panel lateral que no tape el texto y que se pueda <span class="wl">plegar</span> con un gesto. Debe convivir con el modo zen.</p>
+  <h2 id="dec">Decisiones</h2>
+  <div class="task done"><i></i><span>Iconos en el borde, no pestañas</span></div>
+  <div class="task"><i></i><span>Ancho mínimo de 280 px</span></div>
+  <p id="blk">El panel recuerda su ancho por libreta.</p>
+  <h2>Pendiente</h2>
+  <p>Revisar contraste en el tema claro y la animación al cambiar de sección.</p>
+  <p>Probar con lector de pantalla.</p>`;
+
+function header(part,extra=''){
+  return `<div class="emb-h"><span>${target.e}</span><span class="t" title="Abrir (Ctrl+clic: en una pestaña nueva)">${target.t}</span>${part?`<span class="part">› ${part}</span>`:''}${extra}
+    <span class="acts"><span class="ib" title="Abrir">↗</span><span class="ib" data-menu title="Más">⋯</span></span></div>`;
+}
+function embed(){
+  if(mode==='link') return linkCard();
+  if(state==='loop') return `<div class="emb warn">${header()}
+    <div class="state"><span class="big">↻</span><span class="grow"><b>Esta página ya se muestra más arriba.</b><br>Aquí va como enlace para no repetirla sin fin.</span><button class="btn">Abrir</button></div></div>`;
+  if(state==='trash') return `<div class="emb gone"><div class="emb-h"><span>🗑</span><span class="t" style="color:var(--t-muted)">${target.t}</span></div>
+    <div class="state"><span class="big">🗑</span><span class="grow"><b>«${target.t}» está en la papelera.</b><br>Restáurala para verla aquí otra vez.</span><button class="btn" data-quit>Quitar bloque</button><button class="btn pri" data-restore>Restaurar</button></div></div>`;
+  if(state==='missing') return `<div class="emb warn"><div class="emb-h"><span>📄</span><span class="t" style="color:var(--t-muted)">Ideas sueltas</span></div>
+    <div class="state"><span class="big">＋</span><span class="grow"><b>«Ideas sueltas» no existe.</b><br>Venía en la bóveda de Obsidian, pero esa nota no estaba.</span><button class="btn" data-quit>Quitar bloque</button><button class="btn pri">Crear página</button></div></div>`;
+  let content=body, part='', cls='emb';
+  if(state==='section'){part='Decisiones';content=`<h3>Decisiones</h3><div class="task done"><i></i><span>Iconos en el borde, no pestañas</span></div><div class="task"><i></i><span>Ancho mínimo de 280 px</span></div><p>El panel recuerda su ancho por libreta.</p>`}
+  if(state==='block'){part='un párrafo';content=`<p>El panel recuerda su ancho por libreta.</p>`}
+  const lock=state==='locked'?'<span class="lockico" title="Página bloqueada: solo lectura">🔒</span>':'';
+  const editing=state==='edit';
+  const clip=!expanded&&(state==='normal'||state==='edit'||state==='locked');
+  if(editing)cls+=' editing';if(clip&&!editing)cls+=' clip';
+  return `<div class="${cls}" id="emb">${header(part,lock)}
+    <div class="edit-note">✎ Editas «${target.t}»: se cambia en todas partes donde está.</div>
+    <div class="emb-b" ${editing?'contenteditable="true"':''}>${content}${editing?'':''}</div>
+    ${clip&&!editing?`<div class="more"><span data-more>Mostrar todo</span></div>`:''}
+    ${expanded&&state==='normal'?`<div class="more"><span data-more>Mostrar menos</span></div>`:''}</div>`;
+}
+function linkCard(){
+  return `<div class="link-card"><span class="ico">${target.e}</span><span><div class="tt">${target.t}</div><div class="sub">Página incrustada · 4 secciones · editada hace 2 h</div></span><span class="go">↗</span></div>`;
+}
+function render(){
+  $('#page').innerHTML=`
+    <div class="crumbs">Trabajo / Proyecto Atlas</div>
+    <h1>Proyecto Atlas</h1>
+    <p>Resumen del proyecto. El detalle del panel vive en su propia página y aquí se ve entero, en vivo:</p>
+    ${embed()}
+    <p>Siguiente paso: llevarlo a la reunión del jueves con <span class="wl">Reunión semanal</span>.</p>
+    <p id="after"><span class="ghost">Escribe / para insertar un bloque</span></p>`;
+}
+function closeMenu(){menu?.remove();menu=null;document.querySelectorAll('.emb.menu').forEach(e=>e.classList.remove('menu'))}
+function openMenu(anchor){
+  closeMenu();const e=$('#emb');e?.classList.add('menu');
+  const r=anchor.getBoundingClientRect(),w=$('#win').getBoundingClientRect();
+  menu=document.createElement('div');menu.className='pop';
+  menu.style.right=(w.right-r.right)+'px';menu.style.top=(r.bottom-w.top+4)+'px';
+  menu.innerHTML=`<div class="hd">Mostrar</div>
+    <div class="it ${state!=='section'&&state!=='block'?'on':''}" data-show="normal">La página entera</div>
+    <div class="it ${state==='section'?'on':''}" data-show="section">Una sección…</div>
+    <div class="it ${state==='block'?'on':''}" data-show="block">Un bloque…</div><hr>
+    <div class="it" data-asl>Ver como enlace</div>
+    <div class="it">Abrir en una pestaña nueva <span class="k">Ctrl+clic</span></div>
+    <div class="it">Copiar enlace</div><hr>
+    <div class="it">Convertir en texto (deja de ser en vivo)</div>
+    <div class="it danger" data-quit>Quitar bloque</div>`;
+  $('#win').appendChild(menu);
+}
+function slash(){
+  closeMenu();const a=$('#after');a.innerHTML='/inc<span class="caret"></span>';
+  const r=a.getBoundingClientRect(),w=$('#win').getBoundingClientRect();
+  menu=document.createElement('div');menu.className='pop picker';menu.style.left=(r.left-w.left)+'px';menu.style.top=(r.bottom-w.top+4)+'px';
+  menu.innerHTML=`<div class="hd">Bloques</div>
+    <div class="it" data-pick>▣ Página incrustada <span class="k d">Otra página, aquí dentro</span></div>
+    <div class="it">↗ Enlace a una página</div>`;
+  $('#win').appendChild(menu);
+  menu.querySelector('[data-pick]').onclick=()=>{
+    menu.innerHTML=`<input placeholder="Buscar una página…" value="dise"><div class="hd">Páginas</div>
+      <div class="it" data-choose>🎨 Diseño del panel <span class="k">Trabajo</span></div>
+      <div class="it">🎨 Diseño de la ventana <span class="k">Trabajo</span></div>
+      <div class="hd">Una parte</div><div class="it">🎨 Diseño del panel › Decisiones</div>`;
+    menu.querySelector('input').focus();
+    menu.querySelector('[data-choose]').onclick=()=>{closeMenu();state='normal';render();$('#after').innerHTML=embed();setTimeout(()=>{$('#after').innerHTML='<span class="ghost">Escribe / para insertar un bloque</span>';render();toast('Página incrustada añadida.')},50)};
+  };
+}
+function paste(){
+  closeMenu();const a=$('#after');a.innerHTML='<span class="wl">Diseño del panel</span><span class="caret"></span>';
+  const r=a.getBoundingClientRect(),w=$('#win').getBoundingClientRect();
+  menu=document.createElement('div');menu.className='pop paste';menu.style.left=(r.left-w.left+120)+'px';menu.style.top=(r.bottom-w.top+4)+'px';
+  menu.innerHTML=`<div class="hd">Pegar como</div><div class="it on">Enlace</div><div class="it" data-asemb>Página incrustada</div><div class="it">Mención</div>`;
+  $('#win').appendChild(menu);
+  menu.querySelector('[data-asemb]').onclick=()=>{closeMenu();a.outerHTML=embed()+'<p id="after"><span class="ghost">Escribe / para insertar un bloque</span></p>'};
+}
+function settings(){
+  const d=document.createElement('div');d.className='settings';
+  d.innerHTML=`<div class="sdlg"><h2>Editor</h2><div class="sub">Ajustes › Editor</div>
+    <div class="srow"><div class="l"><b>Páginas incrustadas</b><span>Cómo se ven las páginas metidas en otra. Cada bloque se puede cambiar suelto desde su menú.</span></div>
+      <div class="seg"><span data-m="inside" class="${mode==='inside'?'on':''}">Dentro de la página</span><span data-m="link" class="${mode==='link'?'on':''}">Como enlace</span></div></div>
+    <div class="srow"><div class="l"><b>Recortar las largas</b><span>Muestra el principio y «Mostrar todo».</span></div><div class="seg"><span class="on">Sí</span><span>No</span></div></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px"><button class="btn pri" data-close>Hecho</button></div></div>`;
+  d.onclick=e=>{const m=e.target.closest('[data-m]');if(m){mode=m.dataset.m;d.querySelectorAll('[data-m]').forEach(x=>x.classList.toggle('on',x===m));render()}
+    if(e.target.closest('[data-close]')||e.target===d)d.remove()};
+  $('#win').appendChild(d);
+}
+function toast(t){document.querySelectorAll('.toast').forEach(x=>x.remove());const e=document.createElement('div');e.className='toast';e.textContent=t;$('#win').appendChild(e);setTimeout(()=>e.remove(),2800)}
+
+document.querySelector('.bar').onclick=e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.s){state=b.dataset.s;expanded=false;mode='inside';document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x===b));closeMenu();render()}
+  if(b.dataset.a==='slash')slash();
+  if(b.dataset.a==='paste')paste();
+  if(b.dataset.a==='settings')settings();
+  if(b.dataset.t){b.classList.toggle('on');document.body.classList.toggle(b.dataset.t);document.documentElement.classList.toggle(b.dataset.t)}
+};
+$('#win').addEventListener('click',e=>{
+  if(e.target.closest('[data-menu]')){openMenu(e.target.closest('[data-menu]'));return}
+  if(e.target.closest('[data-more]')){expanded=!expanded;render();return}
+  const show=e.target.closest('[data-show]');if(show){state=show.dataset.show;closeMenu();render();document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x.dataset.s===state));return}
+  if(e.target.closest('[data-asl]')){closeMenu();mode='link';render();toast('Este bloque se ve como enlace.');return}
+  if(e.target.closest('[data-quit]')){closeMenu();$('#emb')?.remove();document.querySelector('.emb')?.remove();toast('Bloque quitado. La página sigue en su sitio.');return}
+  if(e.target.closest('[data-restore]')){state='normal';render();$('#emb').classList.add('hl');toast('Página restaurada.');return}
+  if(e.target.closest('.emb-b')&&state==='normal'){state='edit';render();document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x.dataset.s==='edit'));return}
+  if(e.target.closest('.emb-b')&&state==='locked'){toast('«Diseño del panel» está bloqueada: desbloquéala en su página para editarla.');return}
+  if(menu&&!e.target.closest('.pop'))closeMenu();
+  if(state==='edit'&&!e.target.closest('.emb')){state='normal';render();document.querySelectorAll('[data-s]').forEach(x=>x.classList.toggle('on',x.dataset.s==='normal'))}
+});
+render();
+</script>
+</body>
+</html>
