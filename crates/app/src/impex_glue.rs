@@ -65,6 +65,13 @@ impl FolioApp {
         self.start_impex(Job::ImportNew { data }, cx);
     }
 
+    /// «Pasar a una libreta nueva…» of a section: asks first, then makes a notebook with its pages and, once that
+    /// worked, sends the section to this notebook's trash.
+    pub(crate) fn open_section_to_notebook(&mut self, section_id: &str, cx: &mut Context<Self>) {
+        let title = self.rows.iter().find(|r| r.id == section_id).map(|r| r.title.to_string()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Sección".into());
+        self.start_impex(Job::SectionOut { id: section_id.to_string(), title }, cx);
+    }
+
     /// «Folio anterior» from the first use: the guided migration, on the notebook the user chose.
     pub(crate) fn open_import_old(&mut self, dirs: Vec<std::path::PathBuf>, select: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
         let Some(data) = self.data_dir_for_menu() else { return };

@@ -22,6 +22,8 @@ pub enum Target {
     Url(String),
     /// Not followed (outside the import folder, unsafe scheme, missing): the label stays as text.
     Drop,
+    /// A page that is not in the import (the note says why): the label stays as text.
+    Missing(&'static str),
 }
 
 pub trait Resolver {
@@ -44,7 +46,7 @@ fn url_of(t: &Target) -> Option<String> {
         Target::Page(id) => Some(format!("folio://open/{id}")),
         Target::Asset { address, .. } => Some(address.clone()),
         Target::Url(u) => Some(u.clone()),
-        Target::Drop => None,
+        Target::Drop | Target::Missing(_) => None,
     }
 }
 
@@ -399,7 +401,7 @@ impl Builder<'_> {
                     hashes.extend(hash);
                     Some(address)
                 }
-                Target::Drop => None,
+                Target::Drop | Target::Missing(_) => None,
                 t => url_of(&t),
             }
         });
@@ -679,8 +681,10 @@ impl Builder<'_> {
             Tag::Link { link_type, dest_url, .. } => {
                 let wiki = matches!(link_type, LinkType::WikiLink { .. });
                 let t = self.r.resolve(&dest_url, wiki);
-                if t == Target::Drop {
-                    self.notes.add("Enlaces no seguidos (fuera de la carpeta, inexistentes o no seguros)", Some(&dest_url));
+                match &t {
+                    Target::Drop => self.notes.add("Enlaces no seguidos (fuera de la carpeta, inexistentes o no seguros)", Some(&dest_url)),
+                    Target::Missing(why) => self.notes.add(why, Some(&dest_url)),
+                    _ => {}
                 }
                 let url = url_of(&t);
                 if let (Target::Asset { address, hash }, true) = (&t, self.image.is_none()) {
@@ -698,7 +702,7 @@ impl Builder<'_> {
             Tag::Image { link_type, dest_url, .. } => {
                 let wiki = matches!(link_type, LinkType::WikiLink { .. });
                 let t = self.r.resolve(&dest_url, wiki);
-                if t == Target::Drop {
+                if matches!(t, Target::Drop | Target::Missing(_)) {
                     self.notes.add("Imágenes no encontradas o fuera de la carpeta", Some(&dest_url));
                 }
                 self.image = Some((t, String::new()));
@@ -778,7 +782,7 @@ impl Builder<'_> {
                         self.push_text(&label, false);
                         self.link.pop();
                     }
-                    Target::Drop => self.push_text(&alt, false),
+                    Target::Drop | Target::Missing(_) => self.push_text(&alt, false),
                 }
             }
             _ => {}

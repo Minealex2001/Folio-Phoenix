@@ -24,6 +24,7 @@ use serde_json::{Map, Value};
 use crate::mdin::{Resolver, Target};
 use crate::names::decode_percent;
 use crate::zipx::component;
+use crate::notion_spaces::{fit_sections, is_bare_id, is_notion, teamspaces_in, title_key, wrapper_title};
 use crate::{Progress, Tally, frontmatter};
 
 #[derive(Debug, Clone)]
@@ -59,13 +60,20 @@ impl Default for Limits {
 pub struct ImportOptions {
     /// Files (`.md`, `.markdown`, `.txt`, `.csv`, `.zip`) and folders.
     pub sources: Vec<PathBuf>,
-    /// Put everything under one new page with this title (import into an existing notebook).
+    /// Put what each ZIP or folder brings under a new folder (import into an existing notebook): this title for
+    /// the first, `Importado · <name>` for the others ([`crate::wrapper_title`]); loose files share one. In a
+    /// notebook with sections the folder is a section. Notion teamspaces imported as sections are not wrapped.
     pub wrapper_title: Option<String>,
     /// Parent of the new pages (an existing page), or the root.
     pub parent: Option<String>,
     pub limits: Limits,
     /// Where ZIPs are extracted (a new subfolder is made and removed). Default: the system temp.
     pub temp_dir: Option<PathBuf>,
+    /// The Notion teamspaces to import, by name as [`crate::notion_teamspaces`] gives them; `None`: all of them.
+    pub teamspaces: Option<Vec<String>>,
+    /// Notion teamspaces bring their pages to the top (or into the wrapper) instead of becoming one section
+    /// each («one notebook per teamspace» imports each one alone this way).
+    pub teamspaces_flat: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -75,6 +83,8 @@ pub struct ImportReport {
     pub attachments: usize,
     /// Notion databases imported as a page with a table.
     pub databases: usize,
+    /// Sections made (Notion teamspaces, the wrapper or «Páginas» in a notebook with sections).
+    pub sections: usize,
     pub notion: bool,
     /// The page to open afterwards (the wrapper, or the first imported page).
     pub first_page: Option<String>,
@@ -85,15 +95,31 @@ pub struct ImportReport {
 
 /// Parsed and ready to insert.
 pub struct Prepared {
-    pages: Vec<NewPage>,
+    pub(crate) pages: Vec<NewPage>,
     /// Files to copy, by placeholder number.
     assets: Vec<PathBuf>,
     report: ImportReport,
-    _temp: Option<TempDir>,
+    /// The wrapper folders (they become sections in a notebook with sections).
+    pub(crate) wrappers: Vec<String>,
+    /// Front-matter `id` of a Folio export → the new page's id.
+    pub(crate) old_ids: HashMap<String, String>,
+    /// The pages go under an existing page (no section rules apply).
+    pub(crate) under_parent: bool,
+    _unpacked: Unpacked,
     t0: Instant,
 }
 
-struct TempDir(PathBuf);
+/// The sources ready to read: each ZIP extracted to a temporary folder (its single top folder, if it has
+/// one, is the root), folders and files as given. The temporary folder goes when this is dropped.
+pub struct Unpacked {
+    pub roots: Vec<PathBuf>,
+    /// The source each root came from.
+    origins: Vec<PathBuf>,
+    notes: Tally,
+    _temp: Option<TempDir>,
+}
+
+pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl Drop for TempDir {
     fn drop(&mut self) {
@@ -106,13 +132,13 @@ const PENDING: &str = "folio-pending-asset:";
 // ------------------------------------------------------------------ scanning
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FileKind {
+pub(crate) enum FileKind {
     Md,
     Csv,
     Other,
 }
 
-fn kind_of(name: &str) -> FileKind {
+pub(crate) fn kind_of(name: &str) -> FileKind {
     let l = name.to_ascii_lowercase();
     if l.ends_with(".md") || l.ends_with(".markdown") || l.ends_with(".txt") {
         FileKind::Md
@@ -123,17 +149,17 @@ fn kind_of(name: &str) -> FileKind {
     }
 }
 
-struct Source {
+pub(crate) struct Source {
     root: PathBuf,
     root_canon: PathBuf,
     /// Relative paths (components) of the Markdown and CSV files, and of every folder.
-    files: Vec<(Vec<String>, FileKind)>,
+    pub(crate) files: Vec<(Vec<String>, FileKind)>,
     dirs: Vec<Vec<String>>,
     /// Only these files (a single file was given) instead of the whole folder.
     single: bool,
 }
 
-fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<Source> {
+pub(crate) fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<Source> {
     let root_canon = fs::canonicalize(root)?;
     let mut src = Source { root: root.to_path_buf(), root_canon, files: Vec::new(), dirs: Vec::new(), single: false };
     let mut stack: Vec<Vec<String>> = vec![Vec::new()];
@@ -175,7 +201,7 @@ fn scan(root: &Path, limits: &Limits, notes: &mut Tally) -> Result<Source> {
 }
 
 /// `Title 0123456789abcdef0123456789abcdef` → `Title` (Notion's file and folder names).
-fn strip_notion_id(stem: &str) -> (&str, bool) {
+pub(crate) fn strip_notion_id(stem: &str) -> (&str, bool) {
     let b = stem.as_bytes();
     if b.len() > 33 && b[b.len() - 33] == b' ' && b[b.len() - 32..].iter().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
         return (&stem[..stem.len() - 33], true);
@@ -183,7 +209,7 @@ fn strip_notion_id(stem: &str) -> (&str, bool) {
     (stem, false)
 }
 
-fn stem_of(name: &str) -> &str {
+pub(crate) fn stem_of(name: &str) -> &str {
     match name.rfind('.') {
         Some(i) if i > 0 => &name[..i],
         _ => name,
@@ -275,6 +301,10 @@ struct Planner<'a> {
     index: Index,
     limits: &'a Limits,
     report: &'a mut ImportReport,
+    /// Folders (source, path) not read as part of their parent folder: teamspaces read on their own or not chosen.
+    skip: Vec<(usize, Vec<String>)>,
+    /// Folders whose content belongs to the folder around them (teamspaces imported without sections).
+    transparent: Vec<(usize, Vec<String>)>,
 }
 
 impl Planner<'_> {
@@ -360,12 +390,16 @@ impl Planner<'_> {
 
     fn add_simple(&mut self, s: usize, title: &str, dir: Vec<String>, body: Body, parent: Option<usize>) -> usize {
         let ix = self.plans.len();
+        let mut extra = Map::new();
+        if matches!(body, Body::Folder) {
+            extra.insert("isFolder".into(), Value::Bool(true));
+        }
         self.plans.push(Plan {
             id: uuid::Uuid::new_v4().to_string(),
             parent,
             title: title.to_string(),
             emoji: None,
-            extra: Map::new(),
+            extra,
             order: None,
             src: s,
             dir,
@@ -376,6 +410,16 @@ impl Planner<'_> {
         ix
     }
 
+    /// A section at the top (a Notion teamspace).
+    fn add_section(&mut self, s: usize, title: &str, dir: Vec<String>) -> usize {
+        let ix = self.add_simple(s, title, dir, Body::Folder, None);
+        let extra = &mut self.plans[ix].extra;
+        extra.remove("isFolder");
+        extra.insert("isSection".into(), Value::Bool(true));
+        self.report.sections += 1;
+        ix
+    }
+
     /// Pages for the folder `dir` of source `s`, under `parent`.
     fn folder(&mut self, s: usize, src: &Source, dir: &[String], parent: Option<usize>, progress: &Progress) -> Result<()> {
         progress.check()?;
@@ -383,20 +427,71 @@ impl Planner<'_> {
         let here = |p: &Vec<String>| p.len() == depth && p[..dir.len()] == *dir;
         let mds: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Md && here(p)).map(|(p, _)| p.clone()).collect();
         let csvs: Vec<Vec<String>> = src.files.iter().filter(|(p, k)| *k == FileKind::Csv && here(p)).map(|(p, _)| p.clone()).collect();
-        let subdirs: Vec<Vec<String>> = src.dirs.iter().filter(|p| here(p)).cloned().collect();
+        let mut subdirs: Vec<Vec<String>> = Vec::new();
+        let mut through: Vec<Vec<String>> = Vec::new();
+        for d in src.dirs.iter().filter(|p| here(p)) {
+            let k = (s, d.clone());
+            if self.skip.contains(&k) {
+                continue;
+            }
+            if is_bare_id(d.last().unwrap()) || self.transparent.contains(&k) {
+                through.push(d.clone());
+            } else {
+                subdirs.push(d.clone());
+            }
+        }
         let mut used_dirs: Vec<String> = Vec::new();
         let has_pages = |d: &Vec<String>| src.files.iter().any(|(p, k)| *k != FileKind::Other && p.len() > d.len() && p[..d.len()] == d[..]);
-        let pair = |stem: &str| subdirs.iter().find(|d| d.last().is_some_and(|n| n.eq_ignore_ascii_case(stem))).cloned();
+        // How many pages and databases here share each title: newer Notion exports name a subpage folder by the
+        // title alone, which only tells its page apart when the title is not shared.
+        let mut shared: HashMap<String, usize> = HashMap::new();
+        for r in &mds {
+            *shared.entry(title_key(r.last().unwrap(), FileKind::Md).0).or_default() += 1;
+        }
+        let mut bases: Vec<String> = csvs
+            .iter()
+            .map(|r| {
+                let st = stem_of(r.last().unwrap());
+                st.strip_suffix("_all").unwrap_or(st).to_lowercase()
+            })
+            .collect();
+        bases.sort();
+        bases.dedup();
+        // A database shares its title with a page that has not taken the folder (a page's links point into
+        // its subpage folder): the folder holds the database's rows, so only other databases count.
+        let mut shared_db: HashMap<String, usize> = HashMap::new();
+        for b in &bases {
+            *shared.entry(strip_notion_id(b).0.to_string()).or_default() += 1;
+            *shared_db.entry(strip_notion_id(b).0.to_string()).or_default() += 1;
+        }
+        let named = |n: &str, used: &[String]| subdirs.iter().find(|d| d.last().is_some_and(|x| x.eq_ignore_ascii_case(n)) && !used.contains(&d.last().unwrap().to_lowercase())).cloned();
+        // The subpage folder of `stem` (a file's stem, Notion id included): named like it, or like its title
+        // when no other page here has that title.
+        let pair = |stem: &str, used: &[String], shared: &HashMap<String, usize>| {
+            named(stem, used).or_else(|| {
+                let (t, id) = strip_notion_id(stem);
+                (id && shared.get(&t.to_lowercase()) == Some(&1)).then(|| named(t, used)).flatten()
+            })
+        };
         for rel in mds {
             if let Some(ix) = self.add_md(s, src, &rel, parent) {
                 progress.step();
-                if let Some(d) = pair(stem_of(rel.last().unwrap())) {
+                let stem = stem_of(rel.last().unwrap());
+                // A title shared by several pages: the folder goes with the page whose links point into it.
+                let d = pair(stem, &used_dirs, &shared).or_else(|| {
+                    let (t, id) = strip_notion_id(stem);
+                    let Body::Md(text) = &self.plans[ix].body else { return None };
+                    let d = named(t, &used_dirs).filter(|_| id)?;
+                    decode_percent(text).contains(&format!("{}/", d.last().unwrap())).then_some(d)
+                });
+                if let Some(d) = d {
                     used_dirs.push(d.last().unwrap().to_lowercase());
                     self.folder(s, src, &d, Some(ix), progress)?;
                 }
             }
         }
-        // Notion databases: `Name <id>.csv` (+ `Name <id>_all.csv`, every row) and folder `Name <id>/`.
+        // Notion databases: `Name <id>.csv` and/or `Name <id>_all.csv` (every row), and a folder of row pages
+        // named `Name <id>/` or, in newer exports, `Name/`.
         let mut seen = Vec::new();
         for rel in &csvs {
             let name = rel.last().unwrap();
@@ -417,7 +512,7 @@ impl Planner<'_> {
             }
             self.report.databases += 1;
             progress.step();
-            if let Some(d) = pair(&base) {
+            if let Some(d) = pair(&base, &used_dirs, &shared_db) {
                 used_dirs.push(d.last().unwrap().to_lowercase());
                 self.folder(s, src, &d, Some(ix), progress)?;
             }
@@ -431,6 +526,9 @@ impl Planner<'_> {
             self.report.notion |= notion;
             let ix = self.add_simple(s, title, d.clone(), Body::Folder, parent);
             self.folder(s, src, &d, Some(ix), progress)?;
+        }
+        for d in through {
+            self.folder(s, src, &d, parent, progress)?;
         }
         Ok(())
     }
@@ -526,7 +624,12 @@ struct Links<'a> {
     index: &'a Index,
     plans: &'a [(String, String)],
     assets: &'a mut Assets,
+    /// A Notion export: a link to a page that is not imported says so in the summary.
+    notion: bool,
 }
+
+const ABSENT: &str = "Enlaces a páginas que no venían en la exportación de Notion";
+const NOT_CHOSEN: &str = "Enlaces a páginas de teamspaces que no se importaron";
 
 impl Links<'_> {
     fn page(&self, ix: usize) -> Target {
@@ -569,11 +672,25 @@ impl Links<'_> {
                     return Some(self.page(ix));
                 }
             }
+            // A Notion page that is not imported is not a file to attach.
+            if self.notion && p.last().is_some_and(|n| kind_of(n) != FileKind::Other) {
+                continue;
+            }
             if let Some(t) = self.asset(p) {
                 return Some(t);
             }
         }
         None
+    }
+
+    /// Why a link to `parts` (a page file of a Notion export) leads nowhere.
+    fn missing(&self, parts: &[String], outside: bool) -> Target {
+        if !self.notion || parts.last().is_none_or(|n| kind_of(n) == FileKind::Other) {
+            return Target::Drop;
+        }
+        let mut abs = self.src.root.clone();
+        abs.extend(parts.iter().map(|c| component(c)));
+        Target::Missing(if !outside && abs.is_file() { NOT_CHOSEN } else { ABSENT })
     }
 }
 
@@ -620,18 +737,21 @@ impl Resolver for Links<'_> {
         let path = d.split(['?', '#']).next().unwrap_or("");
         let path = decode_percent(path);
         let mut parts: Vec<String> = self.dir.to_vec();
+        let mut outside = false;
         for c in path.split(['/', '\\']) {
             match c {
                 "" | "." => {}
-                ".." => {
-                    if parts.pop().is_none() {
-                        return Target::Drop;
-                    }
-                }
+                ".." => outside |= parts.pop().is_none(),
                 c => parts.push(c.to_string()),
             }
         }
-        self.lookup(parts).unwrap_or(Target::Drop)
+        if outside {
+            return self.missing(&parts, true);
+        }
+        match self.lookup(parts.clone()) {
+            Some(t) => t,
+            None => self.missing(&parts, false),
+        }
     }
 }
 
@@ -653,42 +773,55 @@ pub fn prepare(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> {
     r
 }
 
+/// Extract the ZIPs of `sources` (see [`Unpacked`]); folders and files are kept as they are.
+pub fn unpack(sources: &[PathBuf], limits: &Limits, temp_dir: Option<&Path>, progress: &Progress) -> Result<Unpacked> {
+    let mut u = Unpacked { roots: Vec::new(), origins: Vec::new(), notes: Tally::default(), _temp: None };
+    let mut stats = crate::zipx::Stats { entries: 0, bytes: 0 };
+    for p in sources {
+        progress.check()?;
+        let root = if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+            let base = match &u._temp {
+                Some(t) => t.0.clone(),
+                None => {
+                    let d = temp_dir.map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir).join(format!("folio-import-{}", uuid::Uuid::new_v4().simple()));
+                    fs::create_dir_all(&d)?;
+                    u._temp = Some(TempDir(d.clone()));
+                    d
+                }
+            };
+            let dest = base.join(u.roots.len().to_string());
+            fs::create_dir(&dest)?;
+            crate::zipx::extract(p, &dest, limits, progress, &mut u.notes, 0, &mut stats)?;
+            // A ZIP holding one folder (a zipped vault, a Folio or Notion export): that folder is the root.
+            let top: Vec<_> = fs::read_dir(&dest)?.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).collect();
+            match top.as_slice() {
+                [only] if only.file_type()?.is_dir() => only.path(),
+                _ => dest,
+            }
+        } else {
+            fs::metadata(p)?;
+            p.clone()
+        };
+        u.roots.push(root);
+        u.origins.push(p.clone());
+    }
+    Ok(u)
+}
+
 fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> {
     let t0 = Instant::now();
     let mut report = ImportReport::default();
     if opts.sources.is_empty() {
         bail!("no hay nada que importar");
     }
-    let mut temp: Option<TempDir> = None;
+    let unpacked = unpack(&opts.sources, &opts.limits, opts.temp_dir.as_deref(), progress)?;
+    report.skipped.merge(unpacked.notes.clone());
     let mut sources: Vec<Source> = Vec::new();
-    let mut stats = crate::zipx::Stats { entries: 0, bytes: 0 };
-    for p in &opts.sources {
+    let mut origins: Vec<&Path> = Vec::new();
+    for (p, origin) in unpacked.roots.iter().zip(&unpacked.origins) {
         progress.check()?;
-        let meta = fs::metadata(p)?;
-        if meta.is_dir() {
+        if p.is_dir() {
             sources.push(scan(p, &opts.limits, &mut report.skipped)?);
-        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-            let base = match &temp {
-                Some(t) => t.0.clone(),
-                None => {
-                    let d = opts.temp_dir.clone().unwrap_or_else(std::env::temp_dir).join(format!("folio-import-{}", uuid::Uuid::new_v4().simple()));
-                    fs::create_dir_all(&d)?;
-                    temp = Some(TempDir(d.clone()));
-                    d
-                }
-            };
-            let dest = base.join(sources.len().to_string());
-            fs::create_dir(&dest)?;
-            crate::zipx::extract(p, &dest, &opts.limits, progress, &mut report.skipped, 0, &mut stats)?;
-            // A ZIP holding one folder (a zipped vault or Folio export): that folder is the root.
-            let mut root = dest.clone();
-            let top: Vec<_> = fs::read_dir(&dest)?.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).collect();
-            if let [only] = top.as_slice()
-                && only.file_type()?.is_dir()
-            {
-                root = only.path();
-            }
-            sources.push(scan(&root, &opts.limits, &mut report.skipped)?);
         } else {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let k = kind_of(&name);
@@ -699,14 +832,29 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
             let root = p.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
             sources.push(Source { root_canon: fs::canonicalize(&root)?, root, files: vec![(vec![name], k)], dirs: Vec::new(), single: true });
         }
+        origins.push(origin);
     }
     let total: usize = sources.iter().map(|s| s.files.iter().filter(|f| f.1 != FileKind::Other).count()).sum();
     if total == 0 {
         bail!("no se encontró ninguna nota (archivos .md, .markdown, .txt o .csv)");
     }
     progress.stage("Leyendo notas", total);
-    let mut pl = Planner { plans: Vec::new(), index: Index::default(), limits: &opts.limits, report: &mut report };
-    let wrapper = opts.wrapper_title.as_ref().map(|t| pl.add_simple(usize::MAX, t, Vec::new(), Body::Folder, None));
+    let mut pl = Planner { plans: Vec::new(), index: Index::default(), limits: &opts.limits, report: &mut report, skip: Vec::new(), transparent: Vec::new() };
+    let mut wrappers: Vec<usize> = Vec::new();
+    let mut add_wrapper = |pl: &mut Planner, origin: &Path| {
+        let title = match (&opts.wrapper_title, wrappers.is_empty()) {
+            (Some(t), true) => t.clone(),
+            _ => wrapper_title(origin),
+        };
+        let ix = pl.add_simple(usize::MAX, &title, Vec::new(), Body::Folder, None);
+        wrappers.push(ix);
+        ix
+    };
+    let chosen = |name: &str| opts.teamspaces.as_ref().is_none_or(|v| v.iter().any(|t| component(t).to_lowercase() == name.to_lowercase()));
+    // Loose files share one wrapper.
+    let mut loose_wrapper: Option<usize> = None;
+    // Teamspaces not chosen: their files are not reported as left out.
+    let mut left_out: Vec<(usize, String)> = Vec::new();
     for (s, src) in sources.iter().enumerate() {
         for (p, k) in &src.files {
             if *k == FileKind::Other {
@@ -714,6 +862,14 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
             }
         }
         if src.single {
+            let wrapper = match (opts.wrapper_title.is_some(), loose_wrapper) {
+                (false, _) => None,
+                (true, Some(w)) => Some(w),
+                (true, None) => {
+                    loose_wrapper = Some(add_wrapper(&mut pl, origins[s]));
+                    loose_wrapper
+                }
+            };
             let rel = src.files[0].0.clone();
             match src.files[0].1 {
                 FileKind::Md => {
@@ -729,11 +885,38 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                     }
                 }
             }
-        } else {
+            continue;
+        }
+        let teams = teamspaces_in(&src.files);
+        left_out.extend(teams.iter().filter(|t| !chosen(&t.name)).map(|t| (s, t.name.clone())));
+        let has_pages = |d: &str| src.files.iter().any(|(p, k)| *k != FileKind::Other && p.len() > 1 && p[0].eq_ignore_ascii_case(d));
+        if teams.is_empty() || opts.teamspaces_flat {
+            // Each chosen teamspace's pages join the top of the import; the others are left out.
+            for t in &teams {
+                let k = (s, vec![t.name.clone()]);
+                if chosen(&t.name) { pl.transparent.push(k) } else { pl.skip.push(k) }
+            }
+            let wrapper = opts.wrapper_title.is_some().then(|| add_wrapper(&mut pl, origins[s]));
             pl.folder(s, src, &[], wrapper, progress)?;
+            continue;
+        }
+        // One section per chosen teamspace with pages; what lies outside the teamspaces goes in a section too.
+        pl.skip.extend(teams.iter().map(|t| (s, vec![t.name.clone()])));
+        let outside = src.files.iter().any(|(p, k)| *k != FileKind::Other && !teams.iter().any(|t| p.len() > 1 && p[0] == t.name));
+        if outside {
+            let ix = pl.add_section(usize::MAX, &wrapper_title(origins[s]), Vec::new());
+            pl.folder(s, src, &[], Some(ix), progress)?;
+        }
+        for t in teams.iter().filter(|t| chosen(&t.name) && has_pages(&t.name)) {
+            let ix = pl.add_section(s, &t.name, vec![t.name.clone()]);
+            pl.folder(s, src, &[t.name.clone()], Some(ix), progress)?;
         }
     }
+    if !pl.plans.iter().any(|p| !matches!(p.body, Body::Folder)) {
+        bail!("no hay ninguna nota que importar en lo elegido");
+    }
     let Planner { mut plans, index, .. } = pl;
+    let notion: Vec<bool> = sources.iter().map(|s| is_notion(&s.files)).collect();
     notion_properties(&mut plans, &mut report.approximations);
 
     // Sibling order: `order` from the front matter, then the title.
@@ -765,7 +948,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         let (mut blocks, refs) = match std::mem::replace(&mut p.body, Body::Folder) {
             Body::Md(text) => {
                 let src = &sources[p.src];
-                let mut links = Links { s: p.src, src, dir: &p.dir, index: &index, plans: &ids, assets: &mut assets };
+                let mut links = Links { s: p.src, src, dir: &p.dir, index: &index, plans: &ids, assets: &mut assets, notion: notion[p.src] };
                 let parsed = crate::mdin::parse(&text, &mut links);
                 report.approximations.merge(parsed.notes);
                 let mut blocks = parsed.blocks;
@@ -813,9 +996,9 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     }
     // Files in the import that no note links to.
     let used: std::collections::HashSet<&PathBuf> = assets.list.iter().collect();
-    for src in &sources {
+    for (s, src) in sources.iter().enumerate() {
         for (p, k) in &src.files {
-            if *k == FileKind::Other && !src.single {
+            if *k == FileKind::Other && !src.single && !left_out.iter().any(|(ls, d)| *ls == s && p.len() > 1 && p[0] == *d) {
                 let mut abs = src.root.clone();
                 abs.extend(p);
                 if fs::canonicalize(&abs).map(|c| !used.contains(&c)).unwrap_or(true) {
@@ -824,8 +1007,8 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
             }
         }
     }
-    report.first_page = pages.first().map(|p| p.id.clone());
-    Ok(Prepared { pages, assets: assets.list, report, _temp: temp, t0 })
+    let wrappers = wrappers.iter().map(|&w| plans[w].id.clone()).collect();
+    Ok(Prepared { pages, assets: assets.list, report, wrappers, old_ids: index.old_ids, under_parent: opts.parent.is_some(), _unpacked: unpacked, t0 })
 }
 
 /// Replace the asset placeholders of `s` (`folio-pending-asset:N;`) with their addresses.
@@ -913,9 +1096,13 @@ fn commit_inner(store: &mut Store, mut prep: Prepared, limits: &Limits, progress
             })
             .collect();
     }
+    let gather = fit_sections(store, &mut prep, &mut report)?;
+    // Open a page with content afterwards, not a section or a folder.
+    let plain = |p: &&NewPage| !["isSection", "isFolder"].iter().any(|k| p.extra.get(*k) == Some(&Value::Bool(true)));
+    report.first_page = prep.pages.iter().find(plain).or(prep.pages.first()).map(|p| p.id.clone());
     progress.stage("Guardando", prep.pages.len());
     progress.check()?;
-    let blocks = store.insert_pages(&prep.pages, &|| progress.is_cancelled()).map_err(|e| if progress.is_cancelled() { anyhow::anyhow!(crate::Cancelled) } else { e })?;
+    let blocks = store.insert_pages_gathering(&prep.pages, gather.as_deref(), &|| progress.is_cancelled()).map_err(|e| if progress.is_cancelled() { anyhow::anyhow!(crate::Cancelled) } else { e })?;
     report.pages = prep.pages.len();
     report.blocks = blocks;
     report.elapsed = prep.t0.elapsed();
