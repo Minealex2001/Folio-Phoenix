@@ -118,6 +118,9 @@ Este fichero es la memoria del proyecto para Claude. Recoge lo acordado con el d
   preguntar» y sus calendarios, proveedores en la nube aceptados por Quill, «Aprender de» y servidores MCP externos en uso.
   Se guardan en la libreta (kv `settings.notebook`); los ficheros globales guardan el valor de partida de una libreta
   nueva. En Ajustes llevan la marca «Solo esta libreta» (`notebook_prefs::chip`). Lo demás es global.
+- **Secciones por libreta** (dueño, 2026-12-19, como los teamspaces de Notion; detalle en el plan): una sección es una
+  página de primer nivel con `isSection` (`crates/store/src/sections.rs`). Con secciones, ninguna otra página va en la
+  raíz (`create_page(None)` va a la primera sección). Importar de Notion: cada teamspace, una sección o su libreta.
 - Los controles que vayan abajo a la derecha dejan sitio a Quill (`Look::button_width`, `corner_height`).
 - La barra de formato sale al seleccionar texto; la fija es opcional (Ajustes › Editor).
 - Lo que siempre está en marcha tiene sitio fijo: reproductor (pie de la barra lateral), píldora de reunión

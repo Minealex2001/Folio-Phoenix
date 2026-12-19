@@ -1702,22 +1702,33 @@ se protegen; lo visual y lo del equipo sigue siendo global.
   bloqueo (solo salen con la libreta cifrada), retirar un proveedor y los servidores externos. macOS y Linux: solo
   compila (nada propio de sistema).
 
-## Secciones por libreta e importar teamspaces de Notion (propuesta, 2026-12-19, sin validar)
+## Secciones por libreta e importar teamspaces de Notion (2026-12-19, PR #57)
 
-Pedido por el dueño: algo parecido a los teamspaces de Notion, «secciones por libreta». Maqueta en
-`crates/ui/mockup/secciones/index.html`, pendiente de que la valide.
+Pedido por el dueño: algo parecido a los teamspaces de Notion. Maqueta aprobada en `crates/ui/mockup/secciones/`.
 
-- Una sección es un grupo de páginas de primer nivel con nombre e icono. Cada página está en una sola sección y sus
-  subpáginas van con ella. «Favoritas» no es una sección. Las carpetas siguen dentro de las secciones.
-- Una libreta sin secciones se ve como hoy; al crear la primera, lo que había pasa a «Páginas».
-- Menú de la sección: renombrar, icono, plegar, plegar las demás, subir/bajar (o arrastrar), exportar la sección,
-  pasarla a una libreta nueva y borrar (mover sus páginas a otra sección o a la papelera).
-- Propuesta de almacén: la sección es una página de primer nivel marcada en su `extra` (como `isFolder`), sin tabla
-  nueva ni migración; por decidir con el dueño.
-- Importar de Notion: cada teamspace (carpeta sin id bajo `Export-<uuid>/`) pasa a sección, o cada uno a su libreta;
-  se eligen cuáles. Probado el importador actual con una exportación real (2026-12-19): sale una página titulada con
-  el id de la carpeta contenedora de cada teamspace, y las páginas con subpáginas salen duplicadas porque la carpeta
-  de subpáginas viene sin id (`Página/` junto a `Página <id>.md`). Las carpetas importadas no llevan `isFolder`.
+- Almacén (`crates/store/src/sections.rs`): una sección es una página de primer nivel con `isSection: true` en su
+  `extra`, sin tabla nueva ni migración. Con secciones, ninguna otra página queda en la raíz: `create_page(None)` va a
+  la primera sección y `move_page` se niega. Crear la primera mete lo que había en «Páginas» (`ensure_sections`).
+  `delete_section` mueve las páginas a otra sección o las manda a la papelera.
+- Barra lateral (`chrome.rs`, `tree.rs`, `tree_ui.rs`, `tree_dnd.rs`, `move_dialog.rs`, `search.rs`; componente
+  `TreeSectionRow` en `crates/ui/src/navigation.rs`): cabecera con plegar (se recuerda por libreta: en
+  `ui.tree_expanded` el id de una sección quiere decir plegada), «…» y «+», «Nueva sección» en el menú «+» de «Notas» y
+  al final de la lista, menú (renombrar, icono, plegar las demás, subir/bajar, exportar, pasar a una libreta nueva,
+  borrar: a otra sección, a la papelera o, si es la última, dejarlas sueltas), arrastrar páginas entre secciones y
+  secciones entre sí, «Mover a…» sin la raíz, la sección en Ctrl+K y en la ruta de la página.
+- Notion (`crates/interop/src/notion_spaces.rs`, `import.rs`): un teamspace es una carpeta sin id justo debajo de
+  `Export-<uuid>/` sin página emparejada. Cada uno pasa a sección o, si se elige, a su propia libreta
+  (`ImportOptions::teamspaces`, `teamspaces_flat`; `notion_teamspaces` los lista sin importar). Arreglado con una
+  exportación real: las carpetas nombradas solo con un id son transparentes, la carpeta de subpáginas (sin id) se
+  empareja por título, las carpetas llevan `isFolder`, y los enlaces a páginas que no venían van en su propia línea.
+  Importar a una libreta con secciones sin teamspaces crea una sección «Importado · …».
+- «Pasar a una libreta nueva…» (`notion_spaces::copy_children`, `Job::SectionOut`): copia por Markdown a una libreta
+  nueva y, solo si sale bien, manda la sección a la papelera.
+- Probado: `x.ps1 test --workspace`; los controles en la app en Windows con `kdrive.ps1` (lo hicieron los agentes).
+  Sin probar: atajos con Ctrl/Alt, «Reducir movimiento», «Pasar a una libreta nueva…» en la app (la nueva sale sin
+  cifrar aunque la de origen lo esté; se avisa), macOS y Linux (solo compila). Pendiente: restaurar una sección cuando
+  la libreta ya no tiene secciones deja las páginas sueltas encima de ellas (se ven y se arrastran, pero no se pueden
+  volver a la raíz).
 
 ## Importar OneNote (2026-12-19, rama `claude/onenote`)
 
