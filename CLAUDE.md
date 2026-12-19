@@ -249,6 +249,20 @@ interfaz de proveedor (`folio-core::calendar`, `CalendarProvider` + registro; IC
 pantalla ni en el almacén puede dar por hecho que la fuente es ICS. Las reuniones guardan el identificador
 del evento externo y su proveedor.
 
+## Disco (dueño, 2026-12-19: «que no vuelva a ocurrir nunca, jamás»)
+
+El disco E: se llenó (0,1 GB libres) con copias de trabajo de agentes ya terminados y Windows se quedó bloqueado. Normas:
+
+- Cada copia de trabajo (worktree) con su `target` ocupa unos **25 GB** en la primera compilación. Antes de lanzar
+  agentes con copia propia, comprobar el espacio libre: hace falta **30 GB por cada copia nueva más 30 GB de margen**.
+  Si no hay, se lanzan menos agentes a la vez o se libera antes.
+- `./x.ps1` se niega a compilar con menos de 30 GB libres en su disco. No saltárselo.
+- **En cuanto se fusiona el trabajo de un agente, se borra su copia y su rama** (`git worktree remove --force`,
+  `git branch -D`, `git worktree prune`). También las copias de fusión (como `fobs`) una vez subida la rama. No se
+  dejan copias «por si acaso»: la rama subida o el commit ya lo guardan.
+- Carpetas de prueba (`--data-dir`, salidas de `kdrive`/`idrive`, capturas): se borran al acabar la prueba.
+- Al terminar una tanda de agentes y antes de dar el trabajo por cerrado, `git worktree list` y espacio libre.
+  Los agentes lo llevan en su encargo: borrar sus datos temporales al terminar.
 ## Compilar y ejecutar
 
 - Solo con `./x.ps1 <argumentos de cargo>` desde PowerShell en la raíz de `Octavo`
