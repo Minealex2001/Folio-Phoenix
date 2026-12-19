@@ -655,6 +655,10 @@ Esta tabla es la comprobación de que no se pierde nada. "F" = fase.
 Mockup aprobado: `crates/ui/mockup/kanban/index.html`.
 
 - **Kanban**: es un bloque dentro de la página, con botón «Pantalla completa» (no sustituye a la página como en la app antigua).
+  - **«Ocupar toda la página»** (dueño, 2026-12-19): en el menú del bloque de Kanban, Lienzo, Drive y Base de datos, un
+    interruptor que lo guarda en el bloque (`fullPage: true`) y hace que, al abrir la página, el bloque la ocupe entera,
+    como en la app antigua (`full_page.rs`). Usa la misma vista que «Pantalla completa»: «Volver a la página» enseña la
+    página hasta que se vuelva a abrir. Apagado por defecto, también en lo importado de la app antigua.
 - **Columnas**: un tablero nace con las tres habituales (por hacer, en progreso, hecho) y el usuario puede añadir, quitar, renombrar y personalizar columnas. Vale también para el tablero de la pantalla de Tareas.
 - **Límite de trabajo en curso**: solo avisa, no impide soltar la tarjeta.
 - **Agrupar por etiqueta**: una tarjeta con varias etiquetas aparece en la columna de cada una.

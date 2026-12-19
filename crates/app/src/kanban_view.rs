@@ -230,7 +230,7 @@ impl PageView {
     }
 
     /// Expand the board to the whole page area (`on`), or bring it back to its place.
-    fn set_board_fullscreen(&mut self, uid: u64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_board_fullscreen(&mut self, uid: u64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(board) = self.ext.k.boards.get(&uid).map(|b| b.0.clone()) else { return };
         let hold = folio_ui::tokens(cx).motion_slow;
         if on {

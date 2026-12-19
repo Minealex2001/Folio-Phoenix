@@ -96,7 +96,7 @@ impl PageView {
         }
     }
 
-    fn set_db_fullscreen(&mut self, uid: u64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_db_fullscreen(&mut self, uid: u64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.ext.db.views.get(&uid).map(|b| b.0.clone()) else { return };
         let hold = folio_ui::tokens(cx).motion_slow;
         if on {

@@ -150,7 +150,7 @@ impl PageView {
     }
 
     /// Expand the canvas to the whole page area (`on`), or bring it back to its place.
-    fn set_canvas_fullscreen(&mut self, uid: u64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_canvas_fullscreen(&mut self, uid: u64, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.ext.k.cv.views.get(&uid).map(|v| v.0.clone()) else { return };
         let hold = folio_ui::tokens(cx).motion_slow;
         if on {

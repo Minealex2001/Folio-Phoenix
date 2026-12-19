@@ -154,6 +154,7 @@ mod doc;
 mod edit;
 mod editor;
 mod fold;
+mod full_page;
 mod inline_math;
 mod heights;
 mod history;
