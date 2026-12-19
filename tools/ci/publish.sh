@@ -32,7 +32,10 @@ if [ "$NOW" != "$GITHUB_SHA" ]; then
     echo "Comprueba las descargas con \`SHA256SUMS\`."
     echo "Cada sistema se añade a esta versión cuando termina de compilarse: si falta el tuyo, aún no ha terminado."
     echo
-    if [ -n "$PREV" ]; then
+    if [ -n "$PREV" ] && [ "$CHANNEL" = nightly ]; then
+      echo "## Cambios desde la Nightly anterior"
+      git log --no-merges --pretty='- %s (%h)' "$PREV..HEAD"
+    elif [ -n "$PREV" ]; then
       echo "## Cambios desde $(git describe --tags --always "$PREV" 2>/dev/null || echo "$PREV")"
       git log --no-merges --pretty='- %s (%h)' "$PREV..HEAD"
     else

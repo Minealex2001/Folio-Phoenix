@@ -18,7 +18,11 @@ BASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
 cargo build --release -p folio-sign
 SIGN=target/release/folio-sign
 NOTES="$RUNNER_TEMP/notes.txt"
-printf '%s\n' "Sin firma de código: Windows avisa de editor desconocido; en macOS, ver docs/INSTALAR_EN_MAC.md." > "$NOTES"
+# What the app shows: the changes section of the release notes publish.sh wrote (the release already
+# exists here), without the download notes above it, which only matter on the GitHub page.
+# https://cli.github.com/manual/gh_release_view
+gh release view "$TAG" --json body -q .body | sed -n '/^## Cambios/,$p' > "$NOTES"
+[ -s "$NOTES" ] || echo "::warning::$TAG has no changes section: the update index has no notes"
 ASSETS=""
 add() { # platform file
   if [ -f "dist/$2" ]; then ASSETS="$ASSETS --asset $1=dist/$2=$BASE_URL/$2"; else echo "::warning::$2 is missing: no $1 update in the index"; fi
