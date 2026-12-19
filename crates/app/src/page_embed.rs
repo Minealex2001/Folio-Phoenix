@@ -454,6 +454,8 @@ impl PageEmbedView {
                 let d = cx.new(|cx| {
                     let mut d = CompositeView::new(Mode::Document, source, window, cx);
                     d.set_other_note("se ve en su página");
+                    // The 40 px strip a task's description keeps under it was the empty band at the foot of embeds.
+                    d.set_below_height(8.);
                     d
                 });
                 let sub = cx.subscribe_in(&d, window, |this, _, ev: &CompositeEvent, window, cx| this.on_doc(ev, window, cx));

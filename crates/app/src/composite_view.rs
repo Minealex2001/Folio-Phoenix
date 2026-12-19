@@ -187,6 +187,8 @@ pub struct CompositeView {
     inner_views: std::collections::HashMap<String, gpui::AnyView>,
     /// Said next to an inner block this view cannot draw.
     other_note: &'static str,
+    /// Height of the clickable strip under a document (a new line goes there).
+    below_h: f32,
     _subs: Vec<Subscription>,
 }
 
@@ -238,6 +240,7 @@ impl CompositeView {
             clock: Instant::now(),
             inner_views: Default::default(),
             other_note: "se inserta tal cual",
+            below_h: 40.,
             _subs: subs,
         };
         v.load(&source, cx);
@@ -321,6 +324,11 @@ impl CompositeView {
     /// What is said next to an inner block this view cannot draw (default «se inserta tal cual»).
     pub fn set_other_note(&mut self, note: &'static str) {
         self.other_note = note;
+    }
+
+    /// A document shown inside something else (a «Página incrustada») keeps only a thin strip below it.
+    pub fn set_below_height(&mut self, h: f32) {
+        self.below_h = h;
     }
 
     /// The text as last written or received.
@@ -1258,7 +1266,7 @@ impl CompositeView {
         let below = div()
             .id("doc-below")
             .w_full()
-            .h(px(40.))
+            .h(px(self.below_h))
             .cursor_text()
             .on_mouse_down(
                 MouseButton::Left,

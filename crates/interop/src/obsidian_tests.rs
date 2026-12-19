@@ -318,3 +318,41 @@ fn vault_canvas_imports_and_round_trips() {
     assert!(d3.nodes.iter().any(|n| n.page_id() == Some(idea3.as_str())));
     assert!(d3.nodes.iter().any(|n| n.ty == NodeType::Image && n.image_url.as_deref().is_some_and(|u| u.starts_with("attachments/"))));
 }
+
+#[test]
+fn common_plugins_dataview_tasks_and_excalidraw() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = dir.path().join("Plugins");
+    w(&v, ".obsidian/app.json", b"{}");
+    w(&v, "Lista.md", "# Lista\n\n```dataview\nTABLE file.mtime FROM #proyecto\n```\n\n- [ ] Pagar la luz ⏫ 📅 2026-12-20\n- [x] Hecha 🔽\n- [ ] Sin campos\n".as_bytes());
+    w(&v, "Plano.excalidraw.md", b"---\nexcalidraw-plugin: parsed\n---\n# Excalidraw Data\n\n## Drawing\n```compressed-json\nN4Ig\n```\n");
+    w(&v, "Plano.excalidraw.png", b"\x89PNG x");
+    w(&v, "Boceto.excalidraw.md", b"---\nexcalidraw-plugin: parsed\n---\n## Drawing\n```compressed-json\nN4Ig\n```\n");
+    let mut s = Store::create(dir.path().join("o.folio"), StoreOptions::default()).unwrap();
+    let r = import(&mut s, &ImportOptions { sources: vec![v], temp_dir: Some(dir.path().to_path_buf()), ..Default::default() }, &Progress::new()).unwrap();
+    let lines = r.approximations.lines().join("\n");
+    assert!(lines.contains("Dataview") && lines.contains("Tasks") && lines.contains("Excalidraw sin imagen"), "{lines}");
+
+    // Dataview: the query stays as code.
+    let (_, lista) = blocks_of(&s, "Lista");
+    let code = lista.iter().find(|b| b.kind == "code").expect("query kept");
+    assert!(code.text.contains("TABLE file.mtime"), "{lista:#?}");
+    // Tasks: due date and priority move to the to-do.
+    let todos: Vec<&Block> = lista.iter().filter(|b| b.kind == "todo").collect();
+    assert_eq!(todos[0].text, "Pagar la luz");
+    assert_eq!((todos[0].extra["dueDate"].as_str(), todos[0].extra["priority"].as_str()), (Some("2026-12-20"), Some("high")));
+    assert_eq!((todos[1].text.as_str(), todos[1].extra["priority"].as_str()), ("Hecha", Some("low")));
+    assert!(todos[2].extra.get("dueDate").is_none() && todos[2].extra.get("priority").is_none());
+
+    // Excalidraw: the exported picture, or a note saying there is none; never the compressed JSON.
+    let (_, plano) = blocks_of(&s, "Plano");
+    assert!(plano.iter().any(|b| b.kind == "image") && !plano.iter().any(|b| b.text.contains("N4Ig")), "{plano:#?}");
+    assert!(!plano_props(&s, "Plano").contains("excalidraw-plugin"), "the plugin's marker is not a property");
+    let (_, boceto) = blocks_of(&s, "Boceto");
+    assert!(boceto.iter().any(|b| b.kind == "callout" && b.text.contains("Excalidraw")) && !boceto.iter().any(|b| b.text.contains("N4Ig")), "{boceto:#?}");
+}
+
+fn plano_props(s: &Store, title: &str) -> String {
+    let e = s.page_tree().unwrap().into_iter().find(|e| e.meta.title == title).unwrap();
+    serde_json::to_string(&e.meta.extra).unwrap()
+}

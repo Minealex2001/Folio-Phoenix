@@ -2168,6 +2168,7 @@ impl Render for PageView {
             self.pending_title_edit = false;
             cx.defer_in(window, |this, window, cx| this.start_editing_title(window, cx));
         }
+        let (tree_zone, tree_line) = (self.tree_drop_zone(cx), self.render_tree_drop_line(window, cx));
         let theme = cx.global::<Theme>();
         let center_msg = |msg: SharedString, color| {
             div()
@@ -2294,8 +2295,10 @@ impl Render for PageView {
                         .size_full(),
                     )
                     .child(rows)
+                    .child(tree_zone)
                     .child(self.render_scrollbar(theme, cx))
                     .children(self.render_drag_layer(cx))
+                    .children(tree_line)
                     .children(self.render_sel_layer(cx))
                     .children(self.render_overlays(cx))
                     .children(self.render_header_pop(cx))

@@ -616,6 +616,9 @@ impl Builder<'_> {
                         _ if is_plain_label(&low) && looks_like_mermaid(&s) => "mermaid",
                         _ => "code",
                     };
+                    if matches!(low.as_str(), "dataview" | "dataviewjs") {
+                        self.notes.add("Consultas de Dataview: quedan como bloque de código (Folio no las ejecuta)", None);
+                    }
                     let mut extra = Map::new();
                     if kind == "code" {
                         // The app's id for the usual labels; one it does not know stays as written.

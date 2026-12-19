@@ -6,10 +6,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, DispatchPhase, Edges, ExternalPaths, MouseButton, MouseMoveEvent,
+    Anchor, AnyElement, App, Context, DispatchPhase, Edges, ExternalPaths, MouseButton, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollHandle, SharedString, Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
@@ -196,6 +196,9 @@ pub struct PageExt {
     pub fm: crate::formula_view::FullState,
     /// The page just opened: a block marked "Ocupar toda la página" still has to fill it (see `full_page.rs`).
     pub full_page_pending: bool,
+    /// A sidebar page held over this page: where it would land, and the replay epoch of the line's fade-in.
+    pub tree_drop: Option<DropTarget>,
+    pub tree_drop_epoch: usize,
 }
 
 impl PageExt {
@@ -227,8 +230,25 @@ impl PageExt {
             db: crate::database::host::DbState::new(),
             fm: crate::formula_view::FullState::new(),
             full_page_pending: false,
+            tree_drop: None,
+            tree_drop_epoch: 0,
         }
     }
+}
+
+thread_local! {
+    /// Pages painted this frame that take a sidebar page dropped on their text.
+    // ponytail: a per-frame list like `canvas_cards::DROP_ZONES`; cleared in `FolioApp::render`.
+    static PAGE_ZONES: RefCell<Vec<gpui::WeakEntity<PageView>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn clear_page_zones() {
+    PAGE_ZONES.with(|z| z.borrow_mut().clear());
+}
+
+/// The page whose text area is under `at` (the last painted wins).
+pub(crate) fn page_zone_at(at: Point<Pixels>, cx: &App) -> Option<gpui::Entity<PageView>> {
+    PAGE_ZONES.with(|z| z.borrow().iter().rev().filter_map(|w| w.upgrade()).find(|p| p.read(cx).list_state.viewport_bounds().contains(&at)))
 }
 
 /// The key an image is cached under.
@@ -1505,6 +1525,14 @@ impl PageView {
     fn drag_move(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(d) = self.ext.drag.as_ref() else { return };
         let (uid, from, roots) = (d.uid, d.from, d.roots.clone());
+        let Some(target) = self.drop_target_at(pos, cx) else { return };
+        self.ext.drag = Some(DragState { uid, from, roots, target: Some(target) });
+        self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
+        cx.notify();
+    }
+
+    /// Where a block dropped at `pos` would land (scrolling the page when `pos` is near its edges).
+    fn drop_target_at(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<DropTarget> {
         let m = self.page_metrics(cx);
         let vp = self.list_state.viewport_bounds();
         // Near the edges the page scrolls under the pointer.
@@ -1534,7 +1562,7 @@ impl PageView {
                 break;
             }
         }
-        let Some((vpos, after, line_y)) = hit else { return };
+        let (vpos, after, line_y) = hit?;
         let to = if after {
             self.visible.get(vpos + 1).copied().unwrap_or(self.doc.blocks.len())
         } else {
@@ -1543,14 +1571,91 @@ impl PageView {
         let max_depth = to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map_or(0, |b| b.depth + 1);
         let depth = drop_depth(f32::from(pos.x), col_left, m.indent_per_depth, max_depth);
         let x = col_left + depth as f32 * m.indent_per_depth;
-        self.ext.drag = Some(DragState {
-            uid,
-            from,
-            roots,
-            target: Some(DropTarget { to, depth, y: line_y, x, width: (col_w - depth as f32 * m.indent_per_depth).max(40.) }),
+        Some(DropTarget { to, depth, y: line_y, x, width: (col_w - depth as f32 * m.indent_per_depth).max(40.) })
+    }
+
+    // -- a sidebar page dropped on the text ---------------------------------------------------------
+
+    /// A page of the sidebar is held over this page (`Some`) or left it (`None`): show where it would go.
+    /// (`dragged`: the page held; over itself nothing shows.)
+    pub(crate) fn set_tree_drop(&mut self, at: Option<Point<Pixels>>, dragged: &str, cx: &mut Context<Self>) {
+        let target = match at {
+            Some(p) if !self.hdr.locked && self.page_id.as_deref() != Some(dragged) => self.drop_target_at(p, cx),
+            _ => None,
+        };
+        // A link lands as a sibling of the block above, never nested under it (the pointer comes from the
+        // sidebar, so its x says nothing about depth).
+        let ind = self.page_metrics(cx).indent_per_depth;
+        let target = target.map(|mut t| {
+            let d = t.to.checked_sub(1).and_then(|i| self.doc.blocks.get(i)).map_or(0, |b| b.depth).min(t.depth);
+            let shift = (t.depth - d) as f32 * ind;
+            (t.depth, t.x, t.width) = (d, t.x - shift, t.width + shift);
+            t
         });
-        self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
+        if self.ext.tree_drop.is_none() && target.is_some() {
+            self.ext.tree_drop_epoch += 1;
+        }
+        if target.is_some() {
+            self.sb.cause.set(self.sb.cause.get() | CAUSE_OURS | CAUSE_DRAG);
+        }
+        self.ext.tree_drop = target;
         cx.notify();
+    }
+
+    /// The sidebar page `id` was let go over this page: a paragraph with a link to it (an `@` mention)
+    /// goes where the line was, or, with `embed`, a «Página incrustada». Not onto the page itself.
+    pub(crate) fn drop_tree_page(&mut self, id: &str, title: &str, embed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.ext.tree_drop.take() else { return };
+        cx.notify();
+        if self.page_id.as_deref() == Some(id) {
+            return;
+        }
+        let (kind, text) = if embed {
+            (Kind::Other(crate::page_embed_data::KIND.into()), crate::page_embed_data::EmbedSpec::for_page(id, &crate::page_embed_data::Part::Whole).encode())
+        } else {
+            (Kind::Paragraph, mention::markdown(title, id).trim_end().to_string())
+        };
+        self.structural(window, cx, move |doc, now| {
+            let b = doc.new_block(kind, t.depth, text);
+            doc.insert_after(t.to.checked_sub(1), b, now)
+        });
+    }
+
+    /// An invisible layer over the page that tells the sidebar, each frame, that pages can be dropped here.
+    pub(crate) fn tree_drop_zone(&self, cx: &mut Context<Self>) -> AnyElement {
+        let me = cx.entity().downgrade();
+        let open = self.page_id.is_some();
+        canvas(|_, _, _| (), move |_, _, _, _| {
+            if open {
+                PAGE_ZONES.with(|z| z.borrow_mut().push(me.clone()));
+            }
+        })
+        .absolute()
+        .size_0()
+        .into_any_element()
+    }
+
+    /// The line a held sidebar page would land on: fades in, then glides between gaps.
+    pub(crate) fn render_tree_drop_line(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use gpui::AnimationExt as _;
+        let t = self.ext.tree_drop?;
+        let tok = tokens(cx).clone();
+        let accent = cx.global::<crate::theme::Theme>().accent;
+        let vp = self.list_state.viewport_bounds();
+        let key = cx.entity_id().as_u64() as usize;
+        let y = folio_ui::motion::glided(("tree-drop-y", key), &tok, t.y - f32::from(vp.top()), tok.motion_fast, 0., window, cx);
+        let x = t.x - f32::from(vp.left());
+        let line = div()
+            .absolute()
+            .top(px(y - 1.))
+            .left(px(x))
+            .w(px(t.width))
+            .h(px(2.))
+            .rounded_full()
+            .bg(accent)
+            .child(div().absolute().left(px(-3.)).top(px(-2.)).size(px(6.)).rounded_full().bg(accent))
+            .with_animation(replay_id("tree-drop-in", self.ext.tree_drop_epoch), folio_ui::motion::anim(&tok, tok.motion_base, folio_ui::motion::Ease::Out), |e, v| e.opacity(v));
+        Some(line.into_any_element())
     }
 
     fn drag_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -244,6 +244,8 @@ pub struct CanvasView {
     pub(crate) pages: HashMap<String, crate::canvas_cards::PageCard>,
     pub(crate) polling: bool,
     pub(crate) page_load_busy: bool,
+    /// Asked to read the pages again while a read was running (see `poll_pages`).
+    pub(crate) page_reload: bool,
     pub(crate) painted_at: Instant,
     /// Link cards whose preview is on its way.
     pub(crate) link_loading: HashSet<String>,
@@ -321,6 +323,7 @@ impl CanvasView {
             pages: HashMap::new(),
             polling: false,
             page_load_busy: false,
+            page_reload: false,
             painted_at: Instant::now(),
             link_loading: HashSet::new(),
             asking: None,

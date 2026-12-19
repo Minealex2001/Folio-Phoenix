@@ -123,4 +123,16 @@ falta para que «importar mi bóveda» salga bien sin retoques.
   - Página incrustada: con la página de destino bloqueada ya no sale el marco de edición ni «Editas…»; el menú es
     más ancho (no corta «Convertir en texto…»); el buscador de una sección o un bloque dice «Buscar un título…» /
     «Buscar un bloque…»; una nota importada que falta muestra su nombre en la cabecera en vez de «Sin título».
-- Pendiente: soltar una página en el texto de otra página (enlace o incrustada); el punto 8 (plugins).
+  - Soltar una página de la barra lateral en el texto de una página abierta: una línea de acento (aparece con un
+    fundido y se desliza entre huecos; sin movimiento con «Reducir movimiento») marca el hueco y al soltar queda un
+    párrafo con la mención `[@Título](folio://open/<id>)`, como el selector `@` (un paso de deshacer). Con **Alt** queda
+    una «Página incrustada» (sin probar: el dueño, a mano). Sobre la propia página, una sección o una página bloqueada
+    no hace nada (sobre sí misma ni sale la línea); queda al nivel del bloque de encima; reordenar en la barra lateral no cambia (`page_ext::page_zone_at`, registro por fotograma).
+  - El hueco vacío al pie de las páginas incrustadas: era la franja de 40 px para hacer clic bajo un documento
+    (`CompositeView`), pensada para la descripción de una tarea; en una incrustada mide 8 px.
+  - Las tarjetas de página de un lienzo muestran al momento lo editado dentro: la lectura pedida al terminar se hacía
+    antes de que se guardara el cambio (adelantaba la cola del escritor); ahora va detrás, y si ya había una lectura en
+    marcha se repite al acabar. La lectura periódica de fondo sigue sin forzar los cambios pendientes.
+  - Punto 8 (plugins): Dataview queda como bloque de código con nota en el resumen; Tasks (`📅 AAAA-MM-DD` y
+    🔺⏫🔼🔽⏬) pasa a la fecha y la prioridad de la tarea; Excalidraw (`X.excalidraw.md`) muestra la imagen que el
+    plugin exporta al lado (`X.excalidraw.png`/`.svg`) o, si no la hay, un aviso en la página y en el resumen.

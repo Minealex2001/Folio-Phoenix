@@ -166,7 +166,12 @@ impl CanvasView {
     pub(crate) fn poll_pages(&mut self, now: bool, cx: &mut Context<Self>) {
         let ids = self.page_ids();
         let Some(w) = self.writer.clone() else { return };
-        if ids.is_empty() || self.page_load_busy || (!now && self.painted_at.elapsed() > POLL * 2) {
+        if ids.is_empty() || (!now && self.painted_at.elapsed() > POLL * 2) {
+            return;
+        }
+        if self.page_load_busy {
+            // A read is running and may have started before this change: read again when it ends.
+            self.page_reload |= now;
             return;
         }
         let known: Vec<String> = ids.iter().filter(|id| self.dir.as_ref().is_none_or(|d| d.get(id).is_some())).cloned().collect();
@@ -180,18 +185,24 @@ impl CanvasView {
             self.pages.entry(id.clone()).or_insert(PageCard::Loading);
         }
         self.page_load_busy = true;
-        let rx = w.run_job_now("canvas-page-cards", move |s| {
+        let job = move |s: &mut folio_store::Store| -> anyhow::Result<Vec<_>> {
             let mut out = Vec::new();
             for id in known {
                 let blocks = s.load_blocks(&id)?;
                 out.push((id, md::from_blocks(&blocks)));
             }
             Ok(out)
-        });
+        };
+        // Asked for now (a card just edited, added or shown): after the queued edits, or the read would
+        // overtake the edit it is meant to show. The background poll does not force those edits out.
+        let rx = if now { w.run_job("canvas-page-cards", job) } else { w.run_job_now("canvas-page-cards", job) };
         cx.spawn(async move |this, cx| {
             let r = cx.background_spawn(async move { rx.recv().unwrap_or_else(|e| Err(e.to_string())) }).await;
             this.update(cx, |v, cx| {
                 v.page_load_busy = false;
+                if std::mem::take(&mut v.page_reload) {
+                    v.poll_pages(true, cx);
+                }
                 match r {
                     Ok(list) => {
                         let mut changed = false;

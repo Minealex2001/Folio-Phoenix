@@ -367,6 +367,23 @@ impl Planner<'_> {
         let (fm, body) = frontmatter::split(&text);
         let vault = src.obsidian.is_some();
         let mut inline_tags = Vec::new();
+        // Excalidraw (`X.excalidraw.md`): its JSON is not readable without the plugin; the page shows the
+        // picture the plugin exports next to it, or says there is none.
+        let excalidraw = vault && name.to_lowercase().ends_with(".excalidraw.md");
+        let drawing;
+        let body = if excalidraw {
+            let pic = obsidian::excalidraw_pictures(&name).into_iter().find(|p| abs.with_file_name(p).is_file());
+            drawing = match pic {
+                Some(p) => format!("![[{p}]]\n"),
+                None => {
+                    self.report.approximations.add("Dibujos de Excalidraw sin imagen exportada (la página lo dice)", Some(stem_of(&name).trim_end_matches(".excalidraw")));
+                    "> [!warning] Dibujo de Excalidraw\n> Folio no puede leer el dibujo sin el plugin. En Obsidian, activa la exportación automática a PNG o SVG del plugin Excalidraw y vuelve a importar la bóveda.\n".to_string()
+                }
+            };
+            drawing.as_str()
+        } else {
+            body
+        };
         let body = if vault {
             let pre = obsidian::preprocess(body);
             for _ in 0..pre.comments {
@@ -412,6 +429,11 @@ impl Planner<'_> {
         if !seen.is_empty() {
             extra.insert("tags".into(), Value::Array(seen.into_iter().map(Value::String).collect()));
         }
+        let mut fm = fm;
+        if excalidraw {
+            // The plugin's own marker, not a property of the note.
+            fm.remove("excalidraw-plugin");
+        }
         let other: Map<String, Value> = fm
             .iter()
             .filter(|(k, _)| !matches!(k.as_str(), "title" | "id" | "emoji" | "created" | "updated" | "order" | "folio"))
@@ -430,7 +452,7 @@ impl Planner<'_> {
         self.plans.push(Plan {
             id,
             parent,
-            title: fm_title.clone().unwrap_or_else(|| stem.to_string()),
+            title: fm_title.clone().unwrap_or_else(|| if excalidraw { stem.trim_end_matches(".excalidraw").to_string() } else { stem.to_string() }),
             emoji: fm.get("emoji").and_then(Value::as_str).map(str::to_string),
             extra,
             order: fm.get("order").and_then(Value::as_i64),
@@ -1175,6 +1197,11 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
                     remap_canvas_pages(b, &index.old_ids);
                 }
                 let mut marks = obsidian::strip_anchors(&mut blocks, &mut refs);
+                if src.obsidian.is_some() {
+                    for _ in 0..obsidian::tasks_fields(&mut blocks) {
+                        report.approximations.add("Tareas del plugin Tasks: 📅 y la prioridad pasan a la fecha y la prioridad de la tarea", None);
+                    }
+                }
                 // Notion (and many notes) start with the title as a heading (any capitalisation: «nota.md» → «# Nota»).
                 if !p.has_fm_title && blocks.first().is_some_and(|b| b.kind == "h1" && crate::inline::plain(&b.text).trim().to_lowercase() == p.title.trim().to_lowercase()) {
                     blocks.remove(0);

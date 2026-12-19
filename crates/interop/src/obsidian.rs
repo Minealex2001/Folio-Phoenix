@@ -424,6 +424,73 @@ pub(crate) fn fm_props(fm: &Map<String, Value>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The Tasks plugin's fields on a to-do (<https://publish.obsidian.md/tasks/Reference/Task+Formats/Tasks+Emoji+Format>):
+/// `📅 YYYY-MM-DD` becomes the due date and 🔺⏫🔼🔽⏬ the priority of the Folio to-do; the rest stays in the text.
+/// Returns how many to-dos took a field.
+pub(crate) fn tasks_fields(blocks: &mut [Block]) -> usize {
+    let mut n = 0;
+    for b in blocks.iter_mut().filter(|b| b.kind == "todo") {
+        let (text, due, prio) = take_task_fields(&b.text);
+        if due.is_none() && prio.is_none() {
+            continue;
+        }
+        b.text = text;
+        if let Some(d) = due {
+            b.extra.insert("dueDate".into(), Value::String(d));
+        }
+        if let Some(p) = prio {
+            b.extra.insert("priority".into(), Value::String(p.into()));
+        }
+        n += 1;
+    }
+    n
+}
+
+fn take_task_fields(text: &str) -> (String, Option<String>, Option<&'static str>) {
+    const PRIO: [(char, &str); 5] = [('🔺', "highest"), ('⏫', "high"), ('🔼', "medium"), ('🔽', "low"), ('⏬', "lowest")];
+    let c: Vec<char> = text.chars().collect();
+    let (mut out, mut due, mut prio) = (String::new(), None, None);
+    let mut i = 0;
+    while i < c.len() {
+        let skip_vs = |j: usize| if c.get(j) == Some(&'\u{FE0F}') { j + 1 } else { j };
+        if let Some((_, p)) = PRIO.iter().find(|(e, _)| *e == c[i]) {
+            prio.get_or_insert(*p);
+            i = skip_vs(i + 1);
+            continue;
+        }
+        if c[i] == '📅' {
+            let mut j = skip_vs(i + 1);
+            while c.get(j) == Some(&' ') {
+                j += 1;
+            }
+            let d: String = c.get(j..j + 10).map(|s| s.iter().collect()).unwrap_or_default();
+            let ok = d.len() == 10 && d.char_indices().all(|(k, ch)| if k == 4 || k == 7 { ch == '-' } else { ch.is_ascii_digit() });
+            if ok {
+                due.get_or_insert(d);
+                i = j + 10;
+                continue;
+            }
+        }
+        out.push(c[i]);
+        i += 1;
+    }
+    let mut clean = String::new();
+    for w in out.split(' ').filter(|w| !w.is_empty()) {
+        if !clean.is_empty() {
+            clean.push(' ');
+        }
+        clean.push_str(w);
+    }
+    (clean, due, prio)
+}
+
+/// Names Obsidian's Excalidraw plugin gives the picture it exports next to `X.excalidraw.md`
+/// (`getIMGFilename`: the path up to its last dot, then the picture's extension), best first.
+pub(crate) fn excalidraw_pictures(file_name: &str) -> Vec<String> {
+    let Some(base) = file_name.strip_suffix(".md").or_else(|| file_name.strip_suffix(".MD")) else { return Vec::new() };
+    ["png", "svg", "light.png", "light.svg", "dark.png", "dark.svg"].iter().map(|e| format!("{base}.{e}")).collect()
+}
+
 #[cfg(test)]
 mod unit {
     use super::*;
@@ -438,6 +505,17 @@ mod unit {
         assert!(p.text.contains(&format!("fin{SENT_OPEN}abc-1{SENT_CLOSE}")));
         assert!(p.text.contains(&format!("- item{SENT_OPEN}lista{SENT_CLOSE}")), "{}", p.text);
         assert!(!p.text.contains("varias"));
+    }
+
+    #[test]
+    fn tasks_plugin_fields() {
+        assert_eq!(take_task_fields("Pagar ⏫ 📅 2026-12-20 🔁 every week"), ("Pagar 🔁 every week".into(), Some("2026-12-20".into()), Some("high")));
+        assert_eq!(take_task_fields("Leer 🔽\u{FE0F} libro"), ("Leer libro".into(), None, Some("low")));
+        assert_eq!(take_task_fields("Fecha rara 📅 mañana"), ("Fecha rara 📅 mañana".into(), None, None));
+        let mut b = vec![Block { id: String::new(), kind: "todo".into(), text: "X 🔺 📅 2027-01-02".into(), depth: 0, checked: Some(false), extra: Map::new() }];
+        assert_eq!(tasks_fields(&mut b), 1);
+        assert_eq!((b[0].text.as_str(), b[0].extra["dueDate"].as_str(), b[0].extra["priority"].as_str()), ("X", Some("2027-01-02"), Some("highest")));
+        assert_eq!(excalidraw_pictures("Plano.excalidraw.md")[0], "Plano.excalidraw.png");
     }
 
     #[test]
