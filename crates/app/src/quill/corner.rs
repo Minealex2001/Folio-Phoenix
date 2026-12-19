@@ -28,13 +28,16 @@ use super::service::{QuillEvent, QuillHub, Surface, TurnState};
 
 /// The button and the mascot in it.
 const BTN: f32 = 52.;
-const BTN_FACE: f32 = 40.;
+/// Small enough, and a little low, that the leaf (drawn above the mascot's box) stays inside the circle.
+const BTN_FACE: f32 = 34.;
+const BTN_NUDGE: f32 = 3.;
 /// The chat that grows from the button.
 pub const CHAT_W: f32 = 360.;
 pub const CHAT_H: f32 = 460.;
 /// The button at the foot of the side rail (`CornerPrefs::in_rail`).
 const DOCK_BTN: f32 = 36.;
-const DOCK_FACE: f32 = 28.;
+const DOCK_FACE: f32 = 24.;
+const DOCK_NUDGE: f32 = 2.;
 /// Mascot sizes: the empty chat's, the small chat's greeting and its header.
 pub const FACE: f32 = 92.;
 const HI: f32 = 64.;
@@ -439,7 +442,7 @@ impl QuillHub {
             .flex()
             .items_center()
             .justify_center()
-            .child(face)
+            .child(div().mt(px(if self.look.docked { DOCK_NUDGE } else { BTN_NUDGE })).child(face))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 // (on its way in or out the pointer may be over it without anybody asking)
                 if this.look.open.is_open() || !this.look.shown.is_open() {
