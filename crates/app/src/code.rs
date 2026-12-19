@@ -66,12 +66,10 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("plaintext", "Texto plano"),
 ];
 
-/// The id to use for a stored value: the stored id if known, else the default.
+/// The id to use for a stored value: the stored id (an unknown one, like an Obsidian `dataview` fence, is kept: it
+/// shows under its own name, without colours), else the default.
 pub fn effective_language(stored: Option<&str>) -> &str {
-    match stored.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(s) => LANGUAGES.iter().find(|(id, _)| *id == s).map_or(DEFAULT_LANGUAGE, |(id, _)| id),
-        None => DEFAULT_LANGUAGE,
-    }
+    stored.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_LANGUAGE)
 }
 
 /// Label of a language id (unknown ids show as themselves).
@@ -642,7 +640,9 @@ mod tests {
         assert_eq!(effective_language(None), "dart");
         assert_eq!(effective_language(Some("  ")), "dart");
         assert_eq!(effective_language(Some("rust")), "rust");
-        assert_eq!(effective_language(Some("klingon")), "dart");
+        assert_eq!(effective_language(Some("klingon")), "klingon");
+        assert_eq!(language_label(effective_language(Some("dataview"))), "dataview");
+        assert!(highlight("dataview", "TABLE file.name FROM \"x\"").is_empty(), "unknown languages are not coloured");
         assert_eq!(language_label("sql"), "SQL");
         assert_eq!(language_label("zzz"), "zzz");
         let mut ids: Vec<_> = LANGUAGES.iter().map(|l| l.0).collect();
