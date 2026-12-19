@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use folio_core::canvas::{self as cv, Camera, CanvasData, EdgePath, Node, NodeType, Rect, ShapeType, StrokeKind};
+use folio_core::canvas::{self as cv, Camera, CanvasData, EdgePath, Node, NodeType, Rect, ShapeType, Side, StrokeKind, md};
 use folio_ui::Tokens;
 use gpui::{
     App, BorderStyle, Bounds, Corners, FontWeight, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, TextAlign, TextRun,
@@ -18,6 +18,20 @@ use gpui::{
 pub const FONT: f32 = 14.;
 pub const LINE: f32 = 19.;
 pub const PAD: f32 = 10.;
+/// Height of the title strip of page and file cards, canvas units.
+pub const CARD_HEADER: f32 = 30.;
+/// Height of a link card's picture, canvas units.
+pub const LINK_THUMB: f32 = 96.;
+/// How far out of a card its side handles sit, screen pixels (clear of the resize handles).
+pub const HANDLE_OUT: f32 = 14.;
+
+/// What the view knows about its cards beyond the data (none in the read-only previews).
+pub struct Cards<'a> {
+    pub pages: &'a HashMap<String, crate::canvas_cards::PageCard>,
+    /// Live title and icon of a page card.
+    pub titles: &'a dyn Fn(&Node) -> (String, Option<String>),
+    pub loading_links: &'a HashSet<String>,
+}
 
 /// Colours of the canvas, from the theme.
 #[derive(Clone)]
@@ -38,6 +52,12 @@ pub struct Pal {
     pub on_accent: Hsla,
     pub dark: bool,
     pub font: gpui::SharedString,
+    pub serif: gpui::SharedString,
+    pub mono: gpui::SharedString,
+    pub surface: Hsla,
+    pub chip: Hsla,
+    pub strong: Hsla,
+    pub border_subtle: Hsla,
 }
 
 impl Pal {
@@ -59,6 +79,12 @@ impl Pal {
             on_accent: t.on_accent,
             dark,
             font: t.sans.clone(),
+            serif: t.serif.clone(),
+            mono: t.mono.clone(),
+            surface: t.surface,
+            chip: t.chip,
+            strong: t.text_strong,
+            border_subtle: t.border_subtle,
         }
     }
 }
@@ -90,8 +116,29 @@ pub fn ink(c: &str, pal: &Pal) -> Hsla {
     gpui::Rgba { r, g, b, a }.into()
 }
 
+/// A JSON Canvas preset in the theme's tone.
+pub fn preset_color(p: &cv::Preset, pal: &Pal) -> Hsla {
+    hex(if pal.dark { p.dark } else { p.light }).unwrap_or(pal.accent)
+}
+
+/// `a` with `t` of `b` mixed in (as CSS `color-mix` in sRGB).
+pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let (x, y): (gpui::Rgba, gpui::Rgba) = (a.into(), b.into());
+    let l = |p: f32, q: f32| p + (q - p) * t;
+    gpui::Rgba { r: l(x.r, y.r), g: l(x.g, y.g), b: l(x.b, y.b), a: l(x.a, y.a) }.into()
+}
+
+/// Border of a node: its preset's colour, else the theme's.
+pub fn node_border(n: &Node, pal: &Pal) -> Option<Hsla> {
+    n.preset().map(|p| preset_color(p, pal))
+}
+
 /// Fill and text colour of a node.
 pub fn node_colors(n: &Node, pal: &Pal) -> (Hsla, Hsla) {
+    if let Some(p) = n.preset() {
+        // The mockup's tint: the card's own surface with a little of the colour.
+        return (mix(pal.node_fill, preset_color(p, pal), 0.10), pal.text);
+    }
     match n.color.as_deref().and_then(cv::parse_hex) {
         Some((r, g, b, a)) => {
             let fill: Hsla = gpui::Rgba { r, g, b, a }.into();
@@ -138,6 +185,12 @@ pub struct Scene<'a> {
     pub raster: Option<&'a std::cell::RefCell<crate::canvas_raster::RasterCache>>,
     /// Pictures that are not loaded stay a still placeholder (the history's preview loads none).
     pub still_images: bool,
+    pub cards: Option<Cards<'a>>,
+    /// The card showing its side handles, how far they have grown in (0..1), and whether the top one
+    /// gives way to the rotation knob.
+    pub side_handles: Option<(&'a str, f32, bool)>,
+    /// While a connector is pulled: the card and side it would attach to.
+    pub link_target: Option<(&'a str, Side)>,
 }
 
 /// Length of the small appearance animations, ms.
@@ -235,9 +288,12 @@ pub fn paint_scene(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Wi
                 continue;
             }
             let selected = s.sel_edge == Some(e.id.as_str());
-            let c = e.color.as_deref().map(|c| ink(c, pal)).unwrap_or(pal.edge);
+            let c = match e.preset() {
+                Some(p) => preset_color(p, pal),
+                None => e.color.as_deref().map(|c| ink(c, pal)).unwrap_or(pal.edge),
+            };
             let c = if selected { pal.accent } else { c };
-            paint_edge(s, &path, e.style.has_arrow(), &e.label, if selected { 2.6 } else { 1.8 }, c, origin, pal, window, cx);
+            paint_edge(s, &path, e.arrows(), &e.label, if selected { 2.6 } else { 1.8 }, c, origin, pal, window, cx);
             if selected && s.handles && matches!(path, EdgePath::Cubic { .. }) {
                 if let EdgePath::Cubic { a, c1, c2, b } = path {
                     for (from, cp) in [(a, c1), (b, c2)] {
@@ -264,6 +320,23 @@ pub fn paint_scene(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Wi
                 let b = screen_rect(&s.cam, origin, &cv_aabb(n).inflate(4. / s.cam.scale));
                 window.paint_quad(gpui::quad(b, px(6.), gpui::transparent_black(), px(if strong { 2.5 } else { 1.5 }), alpha(pal.highlight, if strong { 1. } else { 0.7 }), BorderStyle::Solid));
             }
+        }
+        // Side handles of the card under the pointer: four rings that grow in.
+        if let Some((id, t, no_top)) = s.side_handles.filter(|_| s.handles)
+            && let Some(n) = d.node(id).filter(|n| visible(n))
+        {
+            let t = if s.reduce_motion { 1. } else { ease_out(t) };
+            if t < 1. {
+                busy = true;
+            }
+            paint_side_handles(s, n, origin, pal, t, None, no_top, window);
+        }
+        if let Some((id, side)) = s.link_target
+            && let Some(n) = d.node(id)
+        {
+            let b = screen_rect(&s.cam, origin, &cv_aabb(n).inflate(3. / s.cam.scale));
+            window.paint_quad(gpui::quad(b, px(10.), gpui::transparent_black(), px(3.), alpha(pal.accent, 0.35), BorderStyle::Solid));
+            paint_side_handles(s, n, origin, pal, 1., Some(side), false, window);
         }
         // Selected strokes: a dashed box around each.
         if !s.sel_strokes.is_empty() {
@@ -393,7 +466,7 @@ fn paint_grid(s: &Scene, bounds: Bounds<Pixels>, pal: &Pal, window: &mut Window)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_edge(s: &Scene, path: &EdgePath, arrow: bool, label: &str, w: f32, c: Hsla, origin: Point<Pixels>, pal: &Pal, window: &mut Window, cx: &mut App) {
+fn paint_edge(s: &Scene, path: &EdgePath, arrows: (bool, bool), label: &str, w: f32, c: Hsla, origin: Point<Pixels>, pal: &Pal, window: &mut Window, cx: &mut App) {
     let k = s.cam.scale as f32;
     let q = |p: (f64, f64)| sp(&s.cam, origin, p);
     let mut pb = PathBuilder::stroke(px(w)).with_style(PathStyle::Stroke(StrokeOptions { line_width: w, line_cap: LineCap::Round, line_join: LineJoin::Round, miter_limit: 4. }));
@@ -414,9 +487,11 @@ fn paint_edge(s: &Scene, path: &EdgePath, arrow: bool, label: &str, w: f32, c: H
     if let Ok(p) = pb.build() {
         window.paint_path(p, c);
     }
-    if arrow && k > 0.12 {
-        let tri: Vec<Point<Pixels>> = path.arrowhead((10. * k.max(0.6)) as f64 / s.cam.scale).iter().map(|p| q(*p)).collect();
-        fill_poly(window, &tri, c);
+    for (on, p) in [(arrows.1, path.clone()), (arrows.0, path.reversed())] {
+        if on && k > 0.12 {
+            let tri: Vec<Point<Pixels>> = p.arrowhead((10. * k.max(0.6)) as f64 / s.cam.scale).iter().map(|p| q(*p)).collect();
+            fill_poly(window, &tri, c);
+        }
     }
     let label = label.trim();
     if !label.is_empty() && k > 0.35 {
@@ -431,11 +506,22 @@ fn paint_edge(s: &Scene, path: &EdgePath, arrow: bool, label: &str, w: f32, c: H
     }
 }
 
+/// [`paint_text`] at `font` canvas units, left aligned.
+#[allow(clippy::too_many_arguments)]
+fn paint_text_sized(text: &str, b: Bounds<Pixels>, k: f32, font: f32, color: Hsla, pal: &Pal, window: &mut Window, cx: &mut App) {
+    paint_text_at(text, b, k, font, font * LINE / FONT, color, false, 2., pal, window, cx)
+}
+
 /// The text of a node, wrapped into `b` (screen), clipped to it.
 #[allow(clippy::too_many_arguments)]
 fn paint_text(text: &str, b: Bounds<Pixels>, k: f32, color: Hsla, center: bool, inset_x: f32, pal: &Pal, window: &mut Window, cx: &mut App) {
+    paint_text_at(text, b, k, FONT, LINE, color, center, inset_x, pal, window, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_text_at(text: &str, b: Bounds<Pixels>, k: f32, font: f32, line: f32, color: Hsla, center: bool, inset_x: f32, pal: &Pal, window: &mut Window, cx: &mut App) {
     let text = text.trim_end();
-    let fs = FONT * k;
+    let fs = font * k;
     if text.is_empty() || fs < 4. {
         if !text.is_empty() {
             // Too small to read: a soft bar where the text is.
@@ -444,7 +530,7 @@ fn paint_text(text: &str, b: Bounds<Pixels>, k: f32, color: Hsla, center: bool, 
         }
         return;
     }
-    let lh = px(LINE * k);
+    let lh = px(line * k);
     let pad = PAD * k;
     let inner_w = (b.size.width - px(2. * (pad + inset_x))).max(px(4.));
     let run = TextRun { len: text.len(), font: gpui::font(pal.font.clone()), color, background_color: None, underline: None, strikethrough: None };
@@ -465,27 +551,339 @@ fn paint_text(text: &str, b: Bounds<Pixels>, k: f32, color: Hsla, center: bool, 
     });
 }
 
+/// A group («Grupo», stored as the old app's `frame`): a tinted area with its name in a chip above.
 fn paint_frame(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, window: &mut Window, cx: &mut App) {
     let k = s.cam.scale as f32;
     let pts: Vec<Point<Pixels>> = cv::geom::node_corners(n).iter().map(|p| sp(&s.cam, origin, *p)).collect();
-    if let Some(c) = n.color.as_deref().and_then(hex) {
-        fill_poly(window, &pts, c);
-    } else {
-        fill_poly(window, &pts, alpha(pal.text, 0.025));
+    let preset = n.preset().map(|p| preset_color(p, pal));
+    match (preset, n.color.as_deref().and_then(hex)) {
+        (Some(c), _) => fill_poly(window, &pts, alpha(c, 0.08)),
+        (None, Some(c)) => fill_poly(window, &pts, c),
+        (None, None) => fill_poly(window, &pts, alpha(pal.text, 0.025)),
     }
-    let mut pb = PathBuilder::stroke(px(1.2)).dash_array(&[px(6.), px(4.)]);
-    pb.add_polygon(&pts, true);
-    if let Ok(p) = pb.build() {
-        window.paint_path(p, pal.frame);
+    match preset {
+        Some(c) => stroke_poly(window, &pts, true, 1.5, alpha(c, 0.55)),
+        None => {
+            let mut pb = PathBuilder::stroke(px(1.2)).dash_array(&[px(6.), px(4.)]);
+            pb.add_polygon(&pts, true);
+            if let Ok(p) = pb.build() {
+                window.paint_path(p, pal.frame);
+            }
+        }
     }
     let title = n.text.trim();
     if !title.is_empty() && k > 0.25 {
-        let fs = 12.5 * k.clamp(0.6, 1.4);
+        let fs = 13. * k.clamp(0.6, 1.4);
         let mut font = gpui::font(pal.font.clone());
         font.weight = FontWeight::SEMIBOLD;
-        let run = TextRun { len: title.len(), font, color: pal.muted, background_color: None, underline: None, strikethrough: None };
+        let run = TextRun { len: title.len(), font, color: pal.strong, background_color: None, underline: None, strikethrough: None };
         let line = window.text_system().shape_line(title.to_string().into(), px(fs), &[run], None);
-        let _ = line.paint(point(pts[0].x + px(2.), pts[0].y - px(fs * 1.6)), px(fs * 1.4), TextAlign::Left, None, window, cx);
+        let (h, padx) = (fs * 1.85, fs * 0.75);
+        let chip = Bounds::new(point(pts[0].x + px(4.), pts[0].y - px(h + 4.)), size(line.width + px(2. * padx), px(h)));
+        let bg = preset.map_or(pal.chip, |c| mix(pal.surface, c, 0.24));
+        window.paint_quad(gpui::quad(chip, px(6. * k.clamp(0.6, 1.4)), bg, px(0.), gpui::transparent_black(), BorderStyle::Solid));
+        let _ = line.paint(point(chip.origin.x + px(padx), chip.origin.y + px((h - fs * 1.4) / 2.)), px(fs * 1.4), TextAlign::Left, None, window, cx);
+    }
+}
+
+/// The four side handles of a card (`near`: the one a pulled connector would attach to, filled).
+fn paint_side_handles(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, t: f32, near: Option<Side>, no_top: bool, window: &mut Window) {
+    for side in Side::ALL.into_iter().filter(|x| !no_top || *x != Side::Top) {
+        let (x, y) = cv::geom::side_point(n, side);
+        let (nx, ny) = cv::geom::side_normal(n, side);
+        let out = HANDLE_OUT as f64 / s.cam.scale;
+        let c = sp(&s.cam, origin, (x + nx * out, y + ny * out));
+        let on = near == Some(side);
+        let r = if on { 7.5 } else { 6. * (0.6 + 0.4 * t) };
+        let fill = if on { pal.accent } else { pal.bg };
+        window.paint_quad(gpui::quad(Bounds::new(c - point(px(r), px(r)), size(px(2. * r), px(2. * r))), px(r), alpha(fill, t), px(2.), alpha(pal.accent, t), BorderStyle::Solid));
+    }
+}
+
+// ------------------------------------------------------------------ Markdown and cards
+
+/// Size, weight, serif and line height (× size) of a Markdown line.
+fn md_style(kind: &md::Kind) -> (f32, FontWeight, bool, f32) {
+    match kind {
+        md::Kind::Heading(1) => (20., FontWeight::SEMIBOLD, true, 1.25),
+        md::Kind::Heading(2) => (16.5, FontWeight::SEMIBOLD, true, 1.3),
+        md::Kind::Heading(_) => (14.5, FontWeight::SEMIBOLD, false, 1.35),
+        md::Kind::Code => (12.5, FontWeight::NORMAL, false, 1.45),
+        _ => (13.5, FontWeight::NORMAL, false, 1.5),
+    }
+}
+
+/// The text and runs of one line's inline Markdown (bold, italic, code, struck, links).
+fn md_runs(src: &str, code: bool, base: &gpui::Font, color: Hsla, struck: bool, pal: &Pal) -> (String, Vec<TextRun>) {
+    let strike = struck.then(|| gpui::StrikethroughStyle { thickness: px(1.), color: Some(color) });
+    if code {
+        let mut f = base.clone();
+        f.family = pal.mono.clone();
+        return (src.to_string(), vec![TextRun { len: src.len(), font: f, color, background_color: None, underline: None, strikethrough: None }]);
+    }
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    for sp in folio_core::parse_inline(src) {
+        if sp.text.is_empty() {
+            continue;
+        }
+        let mut f = base.clone();
+        if sp.marks.bold {
+            f.weight = FontWeight::BOLD;
+        }
+        if sp.marks.italic {
+            f.style = gpui::FontStyle::Italic;
+        }
+        if sp.marks.code {
+            f.family = pal.mono.clone();
+        }
+        let link = sp.link.is_some();
+        let c = if link { pal.accent } else { color };
+        let underline = (link || sp.marks.underline).then(|| gpui::UnderlineStyle { thickness: px(1.), color: Some(alpha(c, 0.45)), wavy: false });
+        let st = if sp.marks.strike { Some(gpui::StrikethroughStyle { thickness: px(1.), color: Some(c) }) } else { strike };
+        let bg = sp.marks.code.then(|| alpha(pal.text, 0.08));
+        text.push_str(&sp.text);
+        runs.push(TextRun { len: sp.text.len(), font: f, color: c, background_color: bg, underline, strikethrough: st });
+    }
+    (text, runs)
+}
+
+/// Markdown lines drawn into `b` (screen), clipped to it, `k` the zoom. Text cards and page cards.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_md(lines: &[md::Line], b: Bounds<Pixels>, k: f32, color: Hsla, pad_x: f32, pad_top: f32, pal: &Pal, window: &mut Window, cx: &mut App) {
+    let x0 = b.origin.x + px(pad_x * k);
+    let width = (f32::from(b.size.width) - 2. * pad_x * k).max(4.);
+    let mut y = f32::from(b.origin.y) + pad_top * k;
+    let bottom = f32::from(b.bottom());
+    let clip = Bounds::new(point(b.origin.x + px(1.), b.origin.y + px(1.)), size((b.size.width - px(2.)).max(px(0.)), (b.size.height - px(2.)).max(px(0.))));
+    window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+        for (i, l) in lines.iter().enumerate() {
+            if y > bottom {
+                break;
+            }
+            let (fs0, weight, serif, lh_k) = md_style(&l.kind);
+            let fs = fs0 * k;
+            let lh = fs * lh_k;
+            if let md::Kind::Heading(_) = l.kind
+                && i > 0
+            {
+                y += 6. * k;
+            }
+            match &l.kind {
+                md::Kind::Blank => {
+                    y += 13.5 * k * 0.6;
+                    continue;
+                }
+                md::Kind::Rule => {
+                    let r = Bounds::new(point(x0, px(y + 6. * k)), size(px(width), px((k).max(1.))));
+                    window.paint_quad(gpui::quad(r, px(0.), alpha(color, 0.25), px(0.), gpui::transparent_black(), BorderStyle::Solid));
+                    y += 13. * k;
+                    continue;
+                }
+                _ => {}
+            }
+            if fs < 4. {
+                // Too small to read: a soft bar.
+                let r = Bounds::new(point(x0, px(y)), size(px(width * 0.7), px((lh * 0.5).max(1.))));
+                window.paint_quad(gpui::quad(r, px(1.), alpha(color, 0.3), px(0.), gpui::transparent_black(), BorderStyle::Solid));
+                y += lh;
+                continue;
+            }
+            let indent = l.depth as f32 * 14. * k;
+            let marker = match &l.kind {
+                md::Kind::Bullet | md::Kind::Task(_) => 16. * k,
+                md::Kind::Number(_) => 20. * k,
+                md::Kind::Quote => 12. * k,
+                _ => 0.,
+            };
+            let x = x0 + px(indent + marker);
+            let w = (width - indent - marker).max(4.);
+            let done = matches!(l.kind, md::Kind::Task(true));
+            let c = match l.kind {
+                md::Kind::Heading(_) => pal.strong,
+                md::Kind::Quote => alpha(color, 0.8),
+                _ if done => alpha(color, 0.5),
+                _ => color,
+            };
+            let mut base = gpui::font(if serif { pal.serif.clone() } else { pal.font.clone() });
+            base.weight = weight;
+            let (text, runs) = md_runs(&l.text, l.kind == md::Kind::Code, &base, c, done, pal);
+            let top = y;
+            let shaped = if text.is_empty() { None } else { window.text_system().shape_text(text.into(), px(fs), &runs, Some(px(w)), None).ok() };
+            let mut h = lh;
+            if let Some(shaped) = &shaped {
+                h = 0.;
+                for sl in shaped.iter() {
+                    let hh = f32::from(sl.size(px(lh)).height);
+                    let _ = sl.paint(point(x, px(y + h)), px(lh), TextAlign::Left, Some(Bounds::new(point(x, px(y + h)), size(px(w), px(hh)))), window, cx);
+                    h += hh;
+                }
+                h = h.max(lh);
+            }
+            // The marker, on the first line.
+            let mid = top + lh / 2.;
+            match &l.kind {
+                md::Kind::Bullet => {
+                    let r = 2.4 * k;
+                    let cxp = x0 + px(indent + 5. * k);
+                    window.paint_quad(gpui::quad(Bounds::new(point(cxp - px(r), px(mid - r)), size(px(2. * r), px(2. * r))), px(r), alpha(color, 0.7), px(0.), gpui::transparent_black(), BorderStyle::Solid));
+                }
+                md::Kind::Task(checked) => {
+                    let side = 12. * k;
+                    let cb = Bounds::new(point(x0 + px(indent), px(mid - side / 2.)), size(px(side), px(side)));
+                    paint_check(cb, *checked, color, pal, window);
+                }
+                md::Kind::Number(n) => {
+                    let mut f = base.clone();
+                    f.weight = FontWeight::NORMAL;
+                    let run = TextRun { len: n.len(), font: f, color: alpha(color, 0.7), background_color: None, underline: None, strikethrough: None };
+                    let line = window.text_system().shape_line(n.clone().into(), px(fs), &[run], None);
+                    let _ = line.paint(point(x0 + px(indent), px(top)), px(lh), TextAlign::Left, None, window, cx);
+                }
+                md::Kind::Quote => {
+                    let r = Bounds::new(point(x0 + px(indent), px(top + 2. * k)), size(px((2.5 * k).max(1.)), px(h - 4. * k)));
+                    window.paint_quad(gpui::quad(r, px(1.), alpha(color, 0.35), px(0.), gpui::transparent_black(), BorderStyle::Solid));
+                }
+                md::Kind::Code => {
+                    let r = Bounds::new(point(x0 - px(3. * k), px(top)), size(px(width + 6. * k), px(h)));
+                    window.paint_quad(gpui::quad(r, px(0.), alpha(pal.text, 0.05), px(0.), gpui::transparent_black(), BorderStyle::Solid));
+                }
+                _ => {}
+            }
+            y += h + if matches!(l.kind, md::Kind::Heading(_)) { 3. * k } else { 1.5 * k };
+        }
+    });
+}
+
+/// A single line of text, clipped to `w` (ellipsis-free: the clip cuts it).
+#[allow(clippy::too_many_arguments)]
+fn paint_line(text: &str, at: Point<Pixels>, w: f32, fs: f32, weight: FontWeight, color: Hsla, pal: &Pal, window: &mut Window, cx: &mut App) -> f32 {
+    if text.is_empty() || fs < 4. {
+        return 0.;
+    }
+    let mut font = gpui::font(pal.font.clone());
+    font.weight = weight;
+    let run = TextRun { len: text.len(), font, color, background_color: None, underline: None, strikethrough: None };
+    let line = window.text_system().shape_line(text.to_string().into(), px(fs), &[run], None);
+    let clip = Bounds::new(at, size(px(w.max(0.)), px(fs * 1.6)));
+    window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+        let _ = line.paint(at, px(fs * 1.4), TextAlign::Left, None, window, cx);
+    });
+    f32::from(line.width)
+}
+
+/// The title strip of a page or file card: icon, name in bold, the kind at the right.
+#[allow(clippy::too_many_arguments)]
+fn paint_card_header(screen: Bounds<Pixels>, k: f32, tint: Hsla, icon: &str, title: &str, kind: &str, pal: &Pal, window: &mut Window, cx: &mut App) {
+    let h = CARD_HEADER * k;
+    let r = px(9. * k.min(1.5));
+    let strip = Bounds::new(screen.origin, size(screen.size.width, px(h)));
+    window.paint_quad(gpui::quad(strip, Corners { top_left: r, top_right: r, bottom_left: px(0.), bottom_right: px(0.) }, tint, px(0.), gpui::transparent_black(), BorderStyle::Solid));
+    window.paint_quad(gpui::quad(Bounds::new(point(screen.origin.x, screen.origin.y + px(h - 1.)), size(screen.size.width, px(1.))), px(0.), pal.border_subtle, px(0.), gpui::transparent_black(), BorderStyle::Solid));
+    let fs = 12. * k;
+    if fs < 4. {
+        return;
+    }
+    let y = screen.origin.y + px((h - fs * 1.4) / 2.);
+    let mut x = screen.origin.x + px(10. * k);
+    let w = f32::from(screen.size.width);
+    let kw = if kind.is_empty() { 0. } else { kind.chars().count() as f32 * 11. * k * 0.58 + 10. * k };
+    x += px(paint_line(icon, point(x, y), 20. * k, fs, FontWeight::NORMAL, pal.muted, pal, window, cx) + 7. * k);
+    let room = w - f32::from(x - screen.origin.x) - kw - 8. * k;
+    paint_line(title, point(x, y), room, fs, FontWeight::SEMIBOLD, pal.strong, pal, window, cx);
+    if !kind.is_empty() {
+        paint_line(kind, point(screen.right() - px(kw), y + px(fs * 0.05)), kw, 11. * k, FontWeight::NORMAL, pal.faint, pal, window, cx);
+    }
+}
+
+/// Page, link and file cards (unturned).
+#[allow(clippy::too_many_arguments)]
+fn paint_card(s: &Scene, n: &Node, screen: Bounds<Pixels>, k: f32, fill: Hsla, text_c: Hsla, pal: &Pal, window: &mut Window, cx: &mut App) {
+    let tint = match node_border(n, pal) {
+        Some(c) => mix(fill, c, 0.14),
+        None => alpha(pal.text, 0.03),
+    };
+    match n.ty {
+        NodeType::Page => {
+            let (title, icon) = match &s.cards {
+                Some(c) => (c.titles)(n),
+                None => (if n.text.trim().is_empty() { "Sin título".into() } else { n.text.trim().to_string() }, None),
+            };
+            paint_card_header(screen, k, tint, icon.as_deref().unwrap_or("▤"), &title, "Página", pal, window, cx);
+            let body = Bounds::new(point(screen.origin.x, screen.origin.y + px(CARD_HEADER * k)), size(screen.size.width, (screen.size.height - px(CARD_HEADER * k)).max(px(0.))));
+            let state = s.cards.as_ref().and_then(|c| c.pages.get(n.page_id()?));
+            match state {
+                Some(crate::canvas_cards::PageCard::Ready(lines)) if !lines.is_empty() => paint_md(lines, body, k, text_c, 12., 8., pal, window, cx),
+                Some(crate::canvas_cards::PageCard::Ready(_)) => paint_text("Página vacía", body, k, pal.faint, false, 2., pal, window, cx),
+                Some(crate::canvas_cards::PageCard::Gone) | None if n.page_id().is_none() || matches!(state, Some(crate::canvas_cards::PageCard::Gone)) => {
+                    paint_text("Esta página no está en la libreta", body, k, pal.faint, false, 2., pal, window, cx)
+                }
+                _ => paint_text(if s.cards.is_some() { "Cargando…" } else { "Página de la libreta" }, body, k, pal.faint, false, 2., pal, window, cx),
+            }
+        }
+        NodeType::File => {
+            let name = n.ex("fileName").unwrap_or(&n.text).to_string();
+            let size_s = n.extra.get("fileSize").and_then(|v| v.as_u64()).map(crate::canvas_cards::size_label);
+            let ext = crate::canvas_cards::ext_label(&name);
+            let kind = match &size_s {
+                Some(sz) => format!("{ext} · {sz}"),
+                None => ext.clone(),
+            };
+            paint_card_header(screen, k, tint, "📄", &name, &kind, pal, window, cx);
+            // A sheet with the extension, centred in the body.
+            let body_top = f32::from(screen.origin.y) + CARD_HEADER * k;
+            let body_h = f32::from(screen.bottom()) - body_top;
+            let sh = (body_h - 20. * k).min(84. * k);
+            if sh > 12. {
+                let sw = sh * 0.76;
+                let c = screen.center();
+                let sheet = Bounds::new(point(c.x - px(sw / 2.), px(body_top + (body_h - sh) / 2.)), size(px(sw), px(sh)));
+                window.paint_quad(gpui::quad(sheet, px(4. * k), alpha(pal.text, 0.05), px(1.2), alpha(pal.text, 0.25), BorderStyle::Solid));
+                let fs = 11. * k;
+                let tw = ext.len() as f32 * fs * 0.62;
+                paint_line(&ext, point(c.x - px(tw / 2.), sheet.bottom() - px(fs * 2.2)), sw, fs, FontWeight::SEMIBOLD, node_border(n, pal).unwrap_or(pal.accent), pal, window, cx);
+            }
+        }
+        NodeType::Link => {
+            let thumb_h = (LINK_THUMB * k).min(f32::from(screen.size.height) * 0.5);
+            let tb = Bounds::new(screen.origin, size(screen.size.width, px(thumb_h)));
+            let r = px(9. * k.min(1.5));
+            let corners = Corners { top_left: r, top_right: r, bottom_left: px(0.), bottom_right: px(0.) };
+            let img = n.ex("linkImage").and_then(|u| s.images.get(u)).cloned().and_then(|i| i.use_render_image(window, cx));
+            match img {
+                Some(data) => {
+                    let sz = data.size(0);
+                    let (iw, ih) = (sz.width.0 as f32, sz.height.0 as f32);
+                    let (bw, bh) = (f32::from(tb.size.width), thumb_h);
+                    let sc = (bw / iw.max(1.)).max(bh / ih.max(1.));
+                    let ib = Bounds::new(point(tb.origin.x + px((bw - iw * sc) / 2.), tb.origin.y + px((bh - ih * sc) / 2.)), size(px(iw * sc), px(ih * sc)));
+                    let _ = window.paint_image(tb, ib, corners, data, 0, false);
+                }
+                None => {
+                    // The mockup's soft gradient, in the theme's colours.
+                    let a = node_border(n, pal).unwrap_or(pal.accent);
+                    window.paint_quad(gpui::quad(tb, corners, mix(pal.surface, a, 0.22), px(0.), gpui::transparent_black(), BorderStyle::Solid));
+                    let half = Bounds::new(point(tb.center().x, tb.origin.y), size(tb.size.width / 2., tb.size.height));
+                    window.paint_quad(gpui::quad(half, Corners { top_right: r, ..Default::default() }, alpha(pal.text, 0.04), px(0.), gpui::transparent_black(), BorderStyle::Solid));
+                }
+            }
+            let loading = s.cards.as_ref().is_some_and(|c| c.loading_links.contains(&n.id));
+            let fs = 11.5 * k;
+            let x = screen.origin.x + px(12. * k);
+            let w = f32::from(screen.size.width) - 24. * k;
+            let mut y = tb.bottom() + px(9. * k);
+            let url = n.url().unwrap_or("");
+            paint_line(&format!("🌐 {}", crate::canvas_cards::domain(url)), point(x, y), w, fs, FontWeight::NORMAL, pal.faint, pal, window, cx);
+            y += px(fs * 1.6);
+            let title = if loading { "Cargando vista previa…" } else { n.ex("linkTitle").unwrap_or(url) };
+            paint_line(title, point(x, y), w, 13. * k, FontWeight::SEMIBOLD, pal.strong, pal, window, cx);
+            y += px(13. * k * 1.6);
+            if let Some(d) = n.ex("linkDescription") {
+                let rest = Bounds::new(point(screen.origin.x + px(2. * k), y - px(PAD * k)), size(screen.size.width - px(4. * k), (screen.bottom() - y + px(PAD * k)).max(px(0.))));
+                paint_text_sized(d, rest, k, 12., pal.muted, pal, window, cx);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -635,19 +1033,38 @@ fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, 
             }
         }
         _ => {
-            // Text notes, embedded blocks and unknown kinds: a card.
-            let border = if n.color.is_some() { alpha(gpui::black(), 0.18) } else { pal.node_border };
+            // Text notes, cards, embedded blocks and unknown kinds: a card.
+            let preset_border = node_border(n, pal);
+            let border = preset_border.unwrap_or(if n.color.is_some() { alpha(gpui::black(), 0.18) } else { pal.node_border });
+            let bw = if preset_border.is_some() { 1.5 } else { 1. };
             if rotated {
                 let pts: Vec<Point<Pixels>> = cv::geom::node_corners(&m).iter().map(|p| sp(&s.cam, origin, *p)).collect();
                 fill_poly(window, &pts, fill);
-                stroke_poly(window, &pts, true, 1., alpha(border, fade));
+                stroke_poly(window, &pts, true, bw, alpha(border, fade));
             } else {
-                window.paint_quad(gpui::quad(screen, px(8. * k.min(1.5)), fill, px(1.), alpha(border, fade), BorderStyle::Solid));
+                let r = if matches!(n.ty, NodeType::Page | NodeType::Link | NodeType::File | NodeType::Text) { 10. } else { 8. };
+                window.paint_quad(gpui::quad(screen, px(r * k.min(1.5)), fill, px(bw), alpha(border, fade), BorderStyle::Solid));
+            }
+            let card = matches!(n.ty, NodeType::Page | NodeType::Link | NodeType::File);
+            if !rotated && card {
+                paint_card(s, n, screen, k, fill, alpha(text_c, fade), pal, window, cx);
+                return paint_lock(s, n, screen, k, pal, window);
+            }
+            if !rotated && !editing && n.ty == NodeType::Text && !n.text.trim().is_empty() {
+                paint_md(&md::lines(&n.text), screen, k, alpha(text_c, fade), 14., 12., pal, window, cx);
+                return paint_lock(s, n, screen, k, pal, window);
             }
             let todo = todo_parts(&m);
             let checked = n.folio_block_checked == Some(true);
             if !editing || todo.is_some() {
-                let mut text = if editing { String::new() } else { n.shown_text().to_string() };
+                let mut text = if editing {
+                    String::new()
+                } else if matches!(n.ty, NodeType::Text | NodeType::Page | NodeType::Link | NodeType::File) {
+                    // Turned: the card's text, level (gpui cannot turn text; the raster is plain).
+                    n.card_text()
+                } else {
+                    n.shown_text().to_string()
+                };
                 if m.ty == NodeType::FolioBlock && !editing {
                     if n.folio_block_type.as_deref() == Some("bullet") {
                         text = format!("• {text}");
@@ -689,6 +1106,10 @@ fn paint_node(s: &Scene, n: &Node, origin: Point<Pixels>, pal: &Pal, grow: f32, 
             }
         }
     }
+    paint_lock(s, n, screen, k, pal, window);
+}
+
+fn paint_lock(s: &Scene, n: &Node, screen: Bounds<Pixels>, k: f32, pal: &Pal, window: &mut Window) {
     if n.locked && s.handles && k > 0.4 {
         // A small lock mark in the corner.
         let b = Bounds::new(point(screen.right() - px(16.), screen.origin.y + px(4.)), size(px(12.), px(12.)));

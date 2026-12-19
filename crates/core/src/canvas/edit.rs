@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::geom::{self, Rect};
-use super::{CanvasData, Edge, EdgeStyle, Group, Node, NodeType, Pt, ShapeType, Stroke, StrokeKind, new_id};
+use super::{CanvasData, Edge, EdgeStyle, Group, Node, NodeType, Pt, ShapeType, Side, Stroke, StrokeKind, new_id};
 
 /// Undo steps kept (the old app kept 50; memory is cheap here and a step is one copy).
 pub const MAX_UNDO: usize = 100;
@@ -271,6 +271,26 @@ impl CanvasDoc {
             return None;
         }
         let e = Edge::new(new_id(), from, to, style);
+        let id = e.id.clone();
+        self.change(|d| {
+            d.edges.push(e);
+            true
+        });
+        Some(id)
+    }
+
+    /// Connect two cards by their sides (dragged from a side's handle; JSON Canvas `fromSide` /
+    /// `toSide`), with an arrow at the end. `None` like [`CanvasDoc::add_edge`], or when the same
+    /// sides are already joined.
+    pub fn add_edge_sides(&mut self, from: &str, from_side: Side, to: &str, to_side: Side, style: EdgeStyle) -> Option<String> {
+        if from == to || self.data.node(from).is_none() || self.data.node(to).is_none() {
+            return None;
+        }
+        if self.data.edges.iter().any(|e| e.from_node_id == from && e.to_node_id == to && e.from_side() == Some(from_side) && e.to_side() == Some(to_side)) {
+            return None;
+        }
+        let mut e = Edge::new(new_id(), from, to, style);
+        e.set_sides(Some(from_side), Some(to_side));
         let id = e.id.clone();
         self.change(|d| {
             d.edges.push(e);

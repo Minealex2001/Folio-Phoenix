@@ -872,6 +872,7 @@ impl PageView {
     /// menu use the new list from the next frame.
     pub fn set_directory(&mut self, dir: Directory, cx: &mut Context<Self>) {
         self.ext.dir = Some(Arc::new(dir));
+        self.canvas_context(cx);
         cx.notify();
     }
 

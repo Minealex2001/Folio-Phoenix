@@ -129,6 +129,9 @@ pub fn canvas_read_only(source: &str, theme: &Theme) -> AnyElement {
                     sel_strokes: &[],
                     raster: Some(raster),
                     still_images: true,
+                    cards: None,
+                    side_handles: None,
+                    link_target: None,
                 };
                 paint::paint_scene(&scene, bounds, &pal, window, cx);
                 raster.borrow_mut().drop_unused(window);

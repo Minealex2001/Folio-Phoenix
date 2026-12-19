@@ -225,13 +225,13 @@ pub fn open_path(cx: &App, path: &Path) {
 
 /// Where decrypted copies for the default application are written: outside the notebook,
 /// one folder per file so equal names do not collide.
-fn open_dir(cache: Option<&Path>) -> PathBuf {
+pub(crate) fn open_dir(cache: Option<&Path>) -> PathBuf {
     cache.map(|c| c.join("open")).unwrap_or_else(|| std::env::temp_dir().join("folio-open"))
 }
 
 /// Copies older than this are deleted whenever a new one is made (and all of them when a
 /// notebook is opened).
-const TEMP_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+pub(crate) const TEMP_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
 impl PageView {
     // -- loading ---------------------------------------------------------------------

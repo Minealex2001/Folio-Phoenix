@@ -19,6 +19,7 @@ mod formula;
 mod frontmatter;
 mod html;
 pub mod import;
+pub mod jsoncanvas;
 mod inline;
 mod mdin;
 mod mdout;

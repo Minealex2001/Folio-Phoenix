@@ -93,8 +93,19 @@ impl PageView {
             }
             view.update(cx, |v, cx| v.set_images(images, cx));
         }
+        self.canvas_context(cx);
         if !loads.is_empty() {
             self.start_image_loads(loads, cx);
+        }
+    }
+
+    /// The notebook around the canvases (its store and list of pages), for page cards and the
+    /// page picker. Again whenever the list of pages changes (renames, new pages).
+    pub(crate) fn canvas_context(&mut self, cx: &mut Context<Self>) {
+        let (writer, dir) = (self.writer.clone(), self.ext.dir.clone());
+        for (v, _) in self.ext.k.cv.views.values() {
+            let (writer, dir) = (writer.clone(), dir.clone());
+            v.update(cx, |v, cx| v.set_context(writer, dir, cx));
         }
     }
 
@@ -143,7 +154,19 @@ impl PageView {
                 }
             }
             CanvasEvent::Fullscreen(on) => self.set_canvas_fullscreen(uid, *on, window, cx),
-            CanvasEvent::PickImage(at) => self.pick_canvas_image(uid, *at, window, cx),
+            CanvasEvent::PickFile(at) => self.pick_canvas_image(uid, *at, window, cx),
+            CanvasEvent::OpenPage(id) => {
+                if self.ext.k.cv.full.is_some() {
+                    self.set_canvas_fullscreen(uid, false, window, cx);
+                }
+                cx.emit(crate::page::PageEvent::OpenPage { page_id: id.clone() });
+            }
+            CanvasEvent::OpenFile { url, name } => self.open_canvas_file(url, name, cx),
+            CanvasEvent::AllowRemote(url) => {
+                // The user made this card: its picture loads like one they asked for (this session).
+                self.ext.remote_allowed.insert(url.clone());
+                self.refresh_canvases(window, cx);
+            }
             CanvasEvent::PasteImage { bytes, at } => self.add_canvas_picture(uid, Incoming::Bytes { bytes: bytes.clone(), name: None }, *at, window, cx),
             CanvasEvent::UsesImages(urls) => self.record_canvas_images(uid, urls),
         }
@@ -174,11 +197,39 @@ impl PageView {
         cx.notify();
     }
 
-    /// "Imagen": choose a picture (native dialog; in debug builds `FOLIO_DEBUG_PICK_FILE` names
-    /// one), store it as an attachment of the page and put it on the canvas at `at`.
+    /// A file card's attachment, opened with the system's app (a decrypted copy, as file blocks do).
+    fn open_canvas_file(&mut self, url: &str, name: &str, cx: &mut Context<Self>) {
+        let src = crate::image::resolve(url, &serde_json::Map::new()).source;
+        let Some(writer) = self.writer.clone() else { return };
+        let dir = crate::kinds::open_dir(self.ext.cache_dir.as_deref());
+        let name = name.to_string();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    attach::purge_temp(&dir, crate::kinds::TEMP_MAX_AGE);
+                    let hash = attach::on_writer(&writer, {
+                        let src = src.clone();
+                        move |s| attach::resolve_hash(s, &src)
+                    })
+                    .map_err(|e| format!("{e:#}"))?;
+                    let dest = dir.join(&hash[..16.min(hash.len())]).join(attach::safe_name(&name));
+                    attach::on_writer(&writer, move |s| attach::export_to(s, &src, &dest).map(|_| dest)).map_err(|e| format!("{e:#}"))
+                })
+                .await;
+            cx.update(|cx| match result {
+                Ok(path) => crate::kinds::open_path(cx, &path),
+                Err(e) => crate::diag::warn("canvas: could not open the file of a file card", &[("error", crate::diag::text(&e))]),
+            });
+        })
+        .detach();
+    }
+
+    /// «Archivo»: choose a file (native dialog; in debug builds `FOLIO_DEBUG_PICK_FILE` names one),
+    /// store it as an attachment of the page and put it on the canvas at `at`: a picture as an image
+    /// node, anything else (PDF, audio, video…) as a file card.
     fn pick_canvas_image(&mut self, uid: u64, at: (f64, f64), window: &mut Window, cx: &mut Context<Self>) {
         let forced = if cfg!(debug_assertions) { std::env::var_os("FOLIO_DEBUG_PICK_FILE").map(PathBuf::from) } else { None };
-        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Elegir imagen".into()) }));
+        let ask = forced.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Elegir archivo".into()) }));
         cx.spawn_in(window, async move |this, cx| {
             let path = match (forced, ask) {
                 (Some(p), _) => Some(p),
@@ -212,13 +263,31 @@ impl PageView {
     }
 
     fn add_canvas_image(&mut self, uid: u64, path: PathBuf, at: (f64, f64), window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::image::is_image_name(path.file_name().and_then(|n| n.to_str()).unwrap_or("")) {
-            if let Some((v, _)) = self.ext.k.cv.views.get(&uid) {
-                v.update(cx, |v, cx| v.flash("Ese archivo no es una imagen", cx));
-            }
+        if crate::image::is_image_name(path.file_name().and_then(|n| n.to_str()).unwrap_or("")) {
+            self.add_canvas_picture(uid, Incoming::File(path), at, window, cx);
             return;
         }
-        self.add_canvas_picture(uid, Incoming::File(path), at, window, cx);
+        let (Some(writer), Some(page)) = (self.writer.clone(), self.page_id.clone()) else { return };
+        let Some(block) = self.doc.index_of(uid).map(|i| self.doc.blocks[i].id.clone()) else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let w = writer.clone();
+            let result = cx.background_spawn(async move { attach::on_writer(&w, move |s| attach::add_any_file(s, &path)).map_err(|e| format!("{e:#}")) }).await;
+            this.update(cx, |p, cx| {
+                let Some((v, _)) = p.ext.k.cv.views.get(&uid) else { return };
+                match result {
+                    Ok((stored, info)) => {
+                        attach::record_ref(&writer, stored.hash.clone(), page.clone(), block.clone());
+                        v.update(cx, |v, cx| v.add_file(stored.path, info.name, info.size, at, cx));
+                    }
+                    Err(e) => {
+                        crate::diag::warn("canvas: could not add a file", &[("error", crate::diag::text(&e))]);
+                        v.update(cx, |v, cx| v.flash("No se pudo añadir el archivo", cx));
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Store a picture (a chosen file or one pasted) as an attachment and put an image node at `at`.

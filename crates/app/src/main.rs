@@ -128,6 +128,7 @@ mod canvas_export;
 mod canvas_clip;
 mod canvas_raster;
 mod canvas_preview;
+mod canvas_cards;
 mod task_block;
 mod task_view;
 mod task_when;
