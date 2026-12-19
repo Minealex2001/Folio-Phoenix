@@ -76,6 +76,8 @@ pub struct ImportReport {
     /// Notion databases imported as a page with a table.
     pub databases: usize,
     pub notion: bool,
+    /// Pages read from OneNote (see `onenote`).
+    pub onenote: usize,
     /// The page to open afterwards (the wrapper, or the first imported page).
     pub first_page: Option<String>,
     pub approximations: Tally,
@@ -90,6 +92,7 @@ pub struct Prepared {
     assets: Vec<PathBuf>,
     report: ImportReport,
     _temp: Option<TempDir>,
+    _onenote: crate::onenote::Converted,
     t0: Instant,
 }
 
@@ -662,7 +665,10 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
     let mut temp: Option<TempDir> = None;
     let mut sources: Vec<Source> = Vec::new();
     let mut stats = crate::zipx::Stats { entries: 0, bytes: 0 };
-    for p in &opts.sources {
+    // OneNote notebooks are first written as folders of Markdown pages, then read like any folder.
+    let onenote = crate::onenote::convert_sources(&opts.sources, opts.temp_dir.as_deref(), &opts.limits, progress, &mut report.approximations, &mut report.skipped)?;
+    report.onenote = onenote.pages;
+    for p in &onenote.sources {
         progress.check()?;
         let meta = fs::metadata(p)?;
         if meta.is_dir() {
@@ -825,7 +831,7 @@ fn prepare_inner(opts: &ImportOptions, progress: &Progress) -> Result<Prepared> 
         }
     }
     report.first_page = pages.first().map(|p| p.id.clone());
-    Ok(Prepared { pages, assets: assets.list, report, _temp: temp, t0 })
+    Ok(Prepared { pages, assets: assets.list, report, _temp: temp, _onenote: onenote, t0 })
 }
 
 /// Replace the asset placeholders of `s` (`folio-pending-asset:N;`) with their addresses.
