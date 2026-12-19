@@ -4,3 +4,7 @@
 # GitHub show the repository as HTML. They are design documents, not part of Folio.
 # https://github.com/github-linguist/linguist/blob/main/docs/overrides.md
 crates/ui/mockup/** linguist-documentation
+
+# Test corpora and fixture generators (Mermaid, TeX, Dart): real files, but test data, not Folio's code.
+crates/formula/tests/corpus/** linguist-vendored
+tools/old-vault-fixtures/** linguist-vendored
