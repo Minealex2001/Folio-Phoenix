@@ -1683,3 +1683,20 @@ cancelar un guardado (no se puede todavía); macOS y Linux solo compilan.
   altura de la línea); el primer clic en una fórmula de un bloque no editado deja el cursor al lado; con imágenes
   remotas encendidas cargan todos los embeds de la página a la vez; F11 muy seguido puede dejar la pantalla completa;
   Quill puede deshacer un cambio suyo en una página que se bloqueó después.
+
+## Ajustes por libreta (2026-12-19)
+
+Decidido por el dueño tras repasar qué era global: es de la libreta lo que decide qué datos suyos salen, se aprenden o
+se protegen; lo visual y lo del equipo sigue siendo global.
+
+- **Por libreta** (`crates/app/src/notebook_prefs.rs`, kv `settings.notebook`, cifrado con la libreta): bloquear tras
+  inactividad y al minimizar, «Grabar sin preguntar» y sus calendarios, proveedores en la nube aceptados por Quill,
+  «Aprender de» (con sus permisos de nube) y qué servidores MCP externos se usan. La configuración y las claves de los
+  servidores siguen siendo globales; el servidor MCP propio ya tenía su lista de lectura por libreta.
+- Los ficheros globales (`settings.json`, `meetings.json`, `quill.json`) guardan el valor de partida: una libreta sin
+  ajustes propios toma esos al abrirse y se los queda. Todo guardado de esos ficheros pasa por `notebook_prefs::for_file`.
+- En Ajustes, esas filas llevan la marca «Solo esta libreta».
+- Probado en la app (Windows, `kdrive.ps1`): «Aprender de › Notas» y «Grabar sin preguntar» se guardan en la libreta y
+  no en el fichero; al reabrir y al cambiar de libreta cada una conserva lo suyo. Sin probar en la app: las filas de
+  bloqueo (solo salen con la libreta cifrada), retirar un proveedor y los servidores externos. macOS y Linux: solo
+  compila (nada propio de sistema).

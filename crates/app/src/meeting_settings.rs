@@ -23,6 +23,8 @@ pub const MODELS: [(&str, u32, &str); 5] = [
 static RECORDING_MODEL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// The model whose "Borrar" is waiting for a confirmation (its id).
 static CONFIRM_DELETE: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+/// «Descargar o borrar modelos» is unfolded (once a model is on disk, the full list hides behind it).
+static ALL_MODELS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Tell Settings which model a recording is using now (`None` when nothing records).
 pub fn set_recording_model(name: Option<String>) {
@@ -63,10 +65,10 @@ fn edit_click(cx: &Context<SettingsView>, f: impl Fn(&mut meeting_prefs::Meeting
 pub(crate) struct DeviceMenu {
     presence: folio_ui::motion::Presence,
     pos: gpui::Point<gpui::Pixels>,
-    /// Which one: the trigger's id (`mt-mic` / `mt-sys`).
+    /// Which one: the trigger's id (`mt-mic` / `mt-sys` / `mt-model`).
     of: &'static str,
-    /// Where each trigger was drawn (microphone, system), so the list opens right under it.
-    at: std::rc::Rc<std::cell::Cell<[gpui::Bounds<gpui::Pixels>; 2]>>,
+    /// Where each trigger was drawn (microphone, system, model), so the list opens right under it.
+    at: std::rc::Rc<std::cell::Cell<[gpui::Bounds<gpui::Pixels>; 3]>>,
 }
 
 impl Default for DeviceMenu {
@@ -94,10 +96,17 @@ fn device_list(t: &folio_ui::Tokens, menu: &DeviceMenu, id: &'static str, cur: &
         return div().text_size(t.text_sm).text_color(t.text_faint).child(text).into_any_element();
     }
     let chosen = if list.iter().any(|d| d == cur) { cur.to_string() } else { String::new() };
-    let options = device_options(list);
-    let label = options.iter().find(|(v, _)| *v == chosen).map(|(_, l)| l.clone()).unwrap_or_default();
+    let (slot, icon) = if id == "mt-mic" { (0, IconName::Mic) } else { (1, IconName::Volume2) };
+    dropdown(t, menu, id, slot, icon, device_options(list), &chosen, cx, set)
+}
+
+/// A dropdown over `options` (value, label): the chosen one in a button; a click opens the list under it.
+/// `slot` is where `DeviceMenu::at` keeps this trigger's place.
+#[allow(clippy::too_many_arguments)]
+fn dropdown(t: &folio_ui::Tokens, menu: &DeviceMenu, id: &'static str, slot: usize, icon: IconName, options: Vec<(String, String)>, chosen: &str, cx: &Context<SettingsView>, set: fn(&mut meeting_prefs::MeetingPrefs, String)) -> AnyElement {
+    let chosen = chosen.to_string();
+    let label = options.iter().find(|(v, _)| *v == chosen).map_or_else(|| "Elegir…".to_string(), |(_, l)| l.clone());
     let open = menu.presence.is_open() && menu.of == id;
-    let slot = usize::from(id != "mt-mic");
     let at = menu.at.clone();
     // records where the button is drawn (the list opens under it)
     let spot = gpui::canvas(move |b, _, _| {
@@ -125,7 +134,7 @@ fn device_list(t: &folio_ui::Tokens, menu: &DeviceMenu, id: &'static str, cur: &
         .text_color(t.text)
         .relative()
         .child(spot)
-        .child(Icon::new(if id == "mt-mic" { IconName::Mic } else { IconName::Volume2 }).size(t.icon_xs).color(t.text_faint))
+        .child(Icon::new(icon).size(t.icon_xs).color(t.text_faint))
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label)))
         .child(Icon::new(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(t.icon_xs).color(t.text_faint))
         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
@@ -260,18 +269,41 @@ pub fn pane(t: &folio_ui::Tokens, status: &EngineStatus, menu: &DeviceMenu, cx: 
         let in_use = status.model.as_ref().map(|m| m.name.clone()).unwrap_or_default();
         let recording = RECORDING_MODEL.lock().unwrap().clone();
         let confirming = *CONFIRM_DELETE.lock().unwrap();
-        for spec in folio_meeting::models::CATALOG.iter() {
+        // once a model is on disk: a dropdown of those, and the full list folded under «Descargar o borrar modelos»
+        let on_disk: Vec<_> = folio_meeting::models::CATALOG.iter().filter(|s| crate::meeting_models::state(s) == crate::meeting_models::ModelState::Ready).collect();
+        let picker = !on_disk.is_empty();
+        let unfolded = !picker || ALL_MODELS.load(std::sync::atomic::Ordering::Relaxed);
+        if picker {
+            let chosen = on_disk.iter().find(|s| s.name == in_use).map_or(p.model.as_str(), |s| s.id);
+            let ctl = if p.auto_model {
+                let missing = if on_disk.iter().any(|s| s.name == in_use) { "" } else { " (sin descargar)" };
+                div().text_size(t.text_sm).text_color(t.text_muted).child(SharedString::from(if in_use.is_empty() { "Automático".to_string() } else { format!("Automático · {in_use}{missing}") })).into_any_element()
+            } else {
+                let options = on_disk.iter().map(|s| (s.id.to_string(), format!("{} · {}", s.name, s.label))).collect();
+                dropdown(t, menu, "mt-model", 2, IconName::Brain, options, chosen, cx, |p, v| p.model = v)
+            };
+            let me = cx.entity();
+            models = models
+                .row(SettingsRow::new("Modelo").description("El que transcribe las reuniones. Solo salen los descargados.").control(ctl))
+                .row(
+                    SettingsRow::new("Descargar o borrar modelos").description("Todos los modelos, con su tamaño.").control(
+                        Button::new("mt-all-models", if unfolded { "Ocultar" } else { "Mostrar" }).ghost().sm().icon(if unfolded { IconName::ChevronUp } else { IconName::ChevronDown }).on_click(move |_, _, app| {
+                            ALL_MODELS.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+                            me.update(app, |_, cx| cx.notify());
+                        }),
+                    ),
+                );
+        }
+        for spec in folio_meeting::models::CATALOG.iter().filter(|_| unfolded) {
             let st = crate::meeting_models::state(spec);
             let ready = st == crate::meeting_models::ModelState::Ready;
             // chosen (by hand or automatically) is not the same as in use: that needs the file on disk
             let chosen = spec.name == in_use;
             let mut ctl = div().flex().items_center().gap(t.space_2);
             if ready {
+                // (choosing among the ones on disk is the dropdown's job)
                 if chosen {
                     ctl = ctl.child(Chip::new("En uso"));
-                } else if !p.auto_model {
-                    let id = spec.id;
-                    ctl = ctl.child(Button::new(SharedString::from(format!("mt-use-{id}")), "Usar").outline().sm().on_click(edit_click(cx, move |p| p.model = id.to_string())));
                 }
                 let me = cx.entity();
                 if recording.as_deref() == Some(spec.name) {
@@ -553,7 +585,7 @@ fn from_calendar(t: &folio_ui::Tokens, p: &meeting_prefs::MeetingPrefs, cx: &mut
         .child(Icon::new(IconName::TriangleAlert).size(t.icon_sm).color(if p.cal_auto { t.warning } else { t.text_faint }))
         .child("Avisa a los demás de que grabas: en muchos sitios es obligatorio pedir permiso.");
     let auto = SettingsRow::new("Grabar sin preguntar")
-        .badge(Chip::new("Apagado por defecto"))
+        .badge(crate::notebook_prefs::chip_with(Chip::new("Apagado por defecto")))
         .description("Empieza a grabar solo al llegar la hora de un evento con enlace. Solo en los calendarios que marques.")
         .control(Switch::new("mc-auto", p.cal_auto).on_change(edit(cx, |p, v: bool| p.cal_auto = v)))
         .below(

@@ -85,7 +85,7 @@ impl SettingsView {
             every_row = every_row.below(fade_in(red(e.to_string()), replay_id("set-bk-every-err", 0), t));
         }
         let keep = Slider::new("set-bk-keep", 1, backups::MAX_KEEP, p.keep)
-            .scale(["1", "25", "50", "99"])
+            .scale([(1, "1"), (25, "25"), (50, "50"), (backups::MAX_KEEP, "99")])
             .on_change(Self::bind(cx, |_: &mut Self, v: u32, cx| cx.emit(SettingsEvent::Backup(BackupAction::SetKeep(v)))));
         let folder_text = match &b.folder {
             Some(f) => f.display().to_string(),

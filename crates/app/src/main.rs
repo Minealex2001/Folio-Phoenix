@@ -47,6 +47,7 @@ mod home_header;
 mod home_hero;
 mod home_image;
 mod notified;
+mod notebook_prefs;
 mod overview;
 mod screens;
 mod tasks;

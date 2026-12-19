@@ -347,6 +347,11 @@ fn slider_key(key: &str, value: u32, min: u32, max: u32) -> Option<u32> {
     Some(v.clamp(min, max.max(min)))
 }
 
+/// Where `v` sits along a slider over `min..=max` (0..=1).
+fn scale_frac(v: u32, min: u32, max: u32) -> f32 {
+    if max > min { (v.clamp(min, max) - min) as f32 / (max - min) as f32 } else { 0. }
+}
+
 /// A slider with this many steps or fewer shows a mark at each one.
 const MARKED_STEPS: u32 = 10;
 
@@ -360,7 +365,7 @@ pub struct Slider {
     max: u32,
     value: u32,
     disabled: bool,
-    scale: Vec<SharedString>,
+    scale: Vec<(u32, SharedString)>,
     label: Option<ValueLabel>,
     on_change: Option<ValueHandler>,
 }
@@ -370,9 +375,9 @@ impl Slider {
     pub fn new(id: impl Into<ElementId>, min: u32, max: u32, value: u32) -> Self {
         Self { id: id.into(), min, max, value: value.clamp(min, max.max(min)), disabled: false, scale: Vec::new(), label: None, on_change: None }
     }
-    /// Labels spread evenly under the track.
-    pub fn scale(mut self, labels: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
-        self.scale = labels.into_iter().map(Into::into).collect();
+    /// Labels under the track, each under its own value (`(25, "25")` sits where the thumb is at 25).
+    pub fn scale(mut self, labels: impl IntoIterator<Item = (u32, impl Into<SharedString>)>) -> Self {
+        self.scale = labels.into_iter().map(|(v, l)| (v, l.into())).collect();
         self
     }
     /// How the bubble over the thumb writes a value while dragging ("15 min"); by default, the number alone.
@@ -595,15 +600,19 @@ impl RenderOnce for Slider {
             })
             .child(bar().left(t.space_1_5).right(t.space_1_5).bg(fade(t.border, t.border_strong, live.hover)))
             .child(lane);
+        // In the same stretch as the thumb's centre; the end labels line up with the ends of the track instead.
         let scale = (!self.scale.is_empty()).then(|| {
-            div()
-                .flex()
-                .justify_between()
-                .w_full()
-                .pt(t.space_1)
-                .text_size(t.text_xs)
-                .text_color(t.text_faint)
-                .children(self.scale.into_iter().map(|s| div().child(s)))
+            div().relative().h(t.text_xs * 1.5).mt(t.space_1).mx(reach).text_size(t.text_xs).text_color(t.text_faint).children(self.scale.into_iter().map(move |(v, s)| {
+                let f = scale_frac(v, min, max);
+                let label = div().absolute().top_0().whitespace_nowrap();
+                if f <= 0. {
+                    label.left(-reach).child(s)
+                } else if f >= 1. {
+                    label.right(-reach).child(s)
+                } else {
+                    label.left(relative(f)).ml(px(-60.)).w(px(120.)).flex().justify_center().child(s)
+                }
+            }))
         });
         div()
             .id(self.id)
@@ -1136,7 +1145,7 @@ pub fn gallery(window: &mut Window, cx: &mut App) -> AnyElement {
         .child(div().text_size(t.text_sm).child(format!("{sv} min")))
         .child(
             Slider::new("g-slider", 1, 60, sv)
-                .scale(["1 min", "15", "30", "60 min"])
+                .scale([(1, "1 min"), (15, "15"), (30, "30"), (60, "60 min")])
                 .value_label(|v| format!("{v} min").into())
                 .on_change(move |v, _, cx| sl.update(cx, |x, cx| {
                     *x = v;

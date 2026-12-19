@@ -334,7 +334,8 @@ impl Settings {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!("{FILE_NAME}.tmp"));
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.to_json())?)?;
+        // the notebook's own fields go to the notebook (notebook_prefs.rs)
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&crate::notebook_prefs::for_file(self).to_json())?)?;
         std::fs::rename(&tmp, Self::path(dir))
     }
 

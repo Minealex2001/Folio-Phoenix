@@ -433,6 +433,7 @@ impl FolioApp {
         let screens = Screens::new(cx, settings.week_start);
         crate::meeting_prefs::init(settings_dir.clone(), cx);
         crate::quill::prefs::init(settings_dir.clone(), cx);
+        crate::notebook_prefs::init(&settings, &crate::meeting_prefs::get(cx), &crate::quill::prefs::get(cx));
         let quill = crate::quill::Quill::new(cx);
         crate::quill::inline_view::install(&quill.hub, cx);
         crate::notified::init(settings_dir.as_deref(), crate::clock::Clock::now().now_ms);
@@ -709,6 +710,7 @@ impl FolioApp {
                 self.sidebar_message =
                     if self.rows.is_empty() { Some((format!("Aún no hay páginas. Pulsa {}", crate::wording::shortcut("Mod+N")).into(), false)) } else { None };
                 self.db = Some(n.info.db.clone());
+                self.notebook_prefs_opened(&n.info.db, n.notebook_prefs.as_deref(), cx);
                 self.backup_notebook_opened(cx);
                 self.history.update(cx, |h, _| h.set_context(Some(n.info.db.clone()), Some(n.writer.clone())));
                 self.links.update(cx, |l, cx| l.set_context(Some(n.info.db.clone()), Some(n.writer.clone()), cx));

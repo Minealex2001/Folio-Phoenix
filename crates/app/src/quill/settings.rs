@@ -226,11 +226,12 @@ impl QuillHub {
         let mut privacy = SettingsGroup::new();
         let consented: Vec<ProviderKind> = p.consent.iter().filter_map(|id| ProviderKind::from_id(id)).filter(|k| needs_consent(*k)).collect();
         if consented.is_empty() {
-            privacy = privacy.row(SettingsRow::new("Ningún proveedor en la nube tiene permiso").description("Antes de la primera pregunta a Mistral, OpenAI, Anthropic, Google, Meta o DeepSeek, Quill te dice qué enviará y te pide permiso."));
+            privacy = privacy.row(SettingsRow::new("Ningún proveedor en la nube tiene permiso").badge(crate::notebook_prefs::chip()).description("Antes de la primera pregunta a Mistral, OpenAI, Anthropic, Google, Meta o DeepSeek, Quill te dice qué enviará y te pide permiso."));
         }
         for (i, k) in consented.into_iter().enumerate() {
             privacy = privacy.row(
                 SettingsRow::new(format!("{} puede recibir fragmentos de la libreta", k.label()))
+                    .badge(crate::notebook_prefs::chip())
                     .description("Tu pregunta, los fragmentos que Quill encuentre y parte de la página abierta. Si lo retiras, te lo preguntará otra vez.")
                     .control(Button::new(("quill-set-revoke", i), "Retirar").sm().ghost().on_click(cx.listener(move |this, _, _, cx| this.revoke_consent(k, cx)))),
             );

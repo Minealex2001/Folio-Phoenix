@@ -70,7 +70,7 @@ impl QuillHub {
                             ),
                     ),
             )
-            .child(SettingsGroup::new().row(SettingsRow::new("Aprender de").description(desc).below(div().pt(t.space_1).child(switches))))
+            .child(SettingsGroup::new().row(SettingsRow::new("Aprender de").badge(crate::notebook_prefs::chip()).description(desc).below(div().pt(t.space_1).child(switches))))
             .into_any_element()
     }
 }
